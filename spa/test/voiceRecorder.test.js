@@ -120,6 +120,7 @@ describe("voice recorder", () => {
     const recorder = recorderWith(getUserMedia);
     await Promise.all([recorder.start(), recorder.start()]);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await recorder.stop();
   });
 
   it("keeps what was said when the microphone is taken away", async () => {

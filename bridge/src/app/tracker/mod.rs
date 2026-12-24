@@ -51,6 +51,7 @@ mod dispatch;
 pub(in crate::app) use deferred_delivery::DeferredDeliveryBoundary;
 mod edits;
 mod failures;
+mod filing;
 mod handoff;
 mod held_recordings;
 mod identities;

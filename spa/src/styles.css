@@ -2766,12 +2766,19 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 #notices { position:fixed; right:calc(14px + env(safe-area-inset-right, 0px));
   bottom:calc(14px + env(safe-area-inset-bottom, 0px)); z-index:200;
   display:flex; flex-direction:column; gap:8px; max-width:380px; width:calc(100vw - 28px); }
+#notices:has(.notice-actions) { max-height:45dvh; overflow:auto; }
+@media (max-width:760px) {
+  body:has(#voice-mobile:not([hidden])) #notices:has(.notice-actions) {
+    top:calc(64px + env(safe-area-inset-top, 0px)); bottom:auto;
+  }
+}
 .notice, .hosted-transport-notice { background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--dim); border-radius:10px; padding:9px 11px; font-size:12.5px; box-shadow:0 6px 24px var(--shadow); }
 .notice.error { border-left-color:var(--red); }
 .notice.success { border-left-color:var(--green); }
 .notice-head { display:flex; align-items:center; gap:8px; }
 .notice-summary { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .notice-detail { margin:8px 0 0; font-family:var(--mono); font-size:11px; white-space:pre-wrap; word-break:break-word; max-height:40vh; overflow:auto; color:var(--ink2); }
+.notice-actions { display:flex; gap:8px; margin-top:8px; }
 .notice-x, .notice-expand { background:none; border:none; color:var(--dim); cursor:pointer; font-size:13px; }
 
 /* Shared surface finish: dialogs, menus and work panes use the same cool,

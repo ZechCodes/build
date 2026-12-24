@@ -1,3 +1,4 @@
+import { VOICE_PROOF_ENABLED } from "../config.js";
 import { APP_SETTINGS_CATEGORIES } from "./appSettingsRoute.js";
 import { setting, settingsSearch } from "./settingsSearch.js";
 
@@ -20,6 +21,11 @@ const SETTINGS = [
   setting("diagnostics", "Connection diagnostics", "#diagcopy", "log events sync debug troubleshoot copy share clear"),
   setting("diagnostics", "Build version", "#buildversioncopy", "sha release about"),
   setting("diagnostics", "Local cache", null, "storage indexeddb offline"),
+  ...(VOICE_PROOF_ENABLED ? [
+    setting("voice-agent", "Voice agent", "#voice-agent-enabled", "microphone speech duplex experimental"),
+    setting("voice-agent", "Inference device", "#voice-agent-device", "voice model provider"),
+    setting("voice-agent", "Voice permissions", "#voice-agent-permissions", "always ask never approval"),
+  ] : []),
 ];
 
 export const searchAppSettings = settingsSearch(APP_SETTINGS_CATEGORIES, SETTINGS);

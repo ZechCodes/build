@@ -149,6 +149,24 @@ describe("closing a device", () => {
     expect(document.activeElement.id).toBe("draft");
   });
 
+  it("requires authorization before a guarded navigation closes the dialog", async () => {
+    await openOverview();
+    const authorize = vi.fn(async () => false);
+    const beforeCommit = vi.fn(() => true);
+    expect(await app.go(inbox, { authorize, beforeCommit })).toBe(false);
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(beforeCommit).not.toHaveBeenCalled();
+    expect(location.hash).toBe(OVERVIEW);
+    expect(dialog()).not.toBeNull();
+
+    authorize.mockImplementation(async (commit) => commit());
+    expect(await app.go(inbox, { authorize, beforeCommit })).toBe(true);
+    await gone();
+    await hashIs("#/inbox");
+    expect(beforeCommit).toHaveBeenCalledOnce();
+    expectPageUntouched();
+  });
+
   it("leaves in one go after moving between ranges", async () => {
     await openOverview();
     range.onRangeChange("7d");

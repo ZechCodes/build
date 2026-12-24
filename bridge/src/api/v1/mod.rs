@@ -286,6 +286,7 @@ answered_replies!(
     sync::HeadResult,
     sync::SnapshotResult,
     sync::ChangesResult,
+    tasks::TasksFileResult,
     crate::api::writes::StatusResult,
     crate::api::writes::SubscribeResult,
     crate::harness::inventory::model::HarnessesSnapshot,

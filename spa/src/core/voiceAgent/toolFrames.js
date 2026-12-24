@@ -1,0 +1,72 @@
+const bytes = (text) => new TextEncoder().encode(text).byteLength;
+const id = /^[A-Za-z0-9_-]{1,64}$/u;
+const MAX_CALLS = 8;
+const MAX_SEEN = 1024;
+const MAX_PAYLOAD = 4096;
+const MAX_WORK_MS = 12_000;
+const callKind = "response.function_call_arguments.done";
+const retireKind = "build.call_retired";
+const invalid = () => { throw new Error("protocol"); };
+const reasons = new Set(["cancelled", "expired"]);
+
+export const toolFrame = (frame) => frame.kind === callKind || frame.kind === retireKind;
+const isId = (value) => typeof value === "string" && id.test(value);
+
+const validArgs = (args) => args && typeof args === "object" && !Array.isArray(args)
+  && bytes(JSON.stringify(args)) <= MAX_PAYLOAD;
+
+function callOf(frame, offered) {
+  if (!isId(frame.response_id) || !isId(frame.call_id) || !offered.has(frame.name)) invalid();
+  if (!validArgs(frame.arguments)) invalid();
+  if (!Number.isInteger(frame.remaining_ms) || frame.remaining_ms < 1 || frame.remaining_ms > MAX_WORK_MS) invalid();
+  return { id: frame.call_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms };
+}
+
+function outputOf(value) {
+  let output;
+  try { output = JSON.stringify(value); } catch { /* Use the bounded error result. */ }
+  return output && bytes(output) <= MAX_PAYLOAD ? output : '{"status":"error","code":"tool_result_unavailable"}';
+}
+
+/** The dispatcher budgets work. The bridge retires calls when their provider
+ * lifetime ends. Keep the one wire reply available until the tool finishes. */
+export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
+  const offered = new Set((tools ?? []).map(({ name }) => name));
+  const seen = new Set();
+  const pending = new Set();
+
+  function retire(callId, reason) {
+    if (pending.delete(callId)) onToolRetired?.(callId, reason);
+  }
+
+  async function dispatch(call, send) {
+    let value;
+    try { value = await onToolCall?.(call); }
+    catch { value = { status: "error", code: "tool_failed" }; }
+    if (value === undefined) return retire(call.id, "cancelled");
+    if (!live() || !pending.delete(call.id)) return;
+    send({ kind: "conversation.item.create", item: {
+      type: "function_call_output", call_id: call.id, output: outputOf(value),
+    } });
+  }
+
+  function receive(frame, only, send) {
+    if (frame.kind === retireKind) {
+      only(frame, ["call_id", "reason"]);
+      if (!seen.has(frame.call_id) || !reasons.has(frame.reason)) invalid();
+      return retire(frame.call_id, frame.reason);
+    }
+    only(frame, ["response_id", "call_id", "name", "arguments", "remaining_ms"]);
+    const call = callOf(frame, offered);
+    if (seen.has(call.id) || seen.size >= MAX_SEEN || pending.size >= MAX_CALLS) invalid();
+    seen.add(call.id);
+    pending.add(call.id);
+    void dispatch(call, send);
+  }
+
+  function close() {
+    for (const callId of pending) retire(callId, "cancelled");
+  }
+
+  return { receive, close };
+}

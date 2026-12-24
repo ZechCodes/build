@@ -14,8 +14,13 @@ afterAll(async () => { await session?.close(); });
 // The pin this file was named for is gone. What it guarded is not: the
 // toolbar gives the inbox opener its slot while the side panel floats
 // (Workspace) and takes it back once the panel is docked (One column), with
-// the same nodes, focus, scroll and console bounds on every frame between.
-const settle = (page) => page.waitForTimeout(450);
+// the same nodes, focus, scroll and console bounds throughout the move.
+const settle = (page) => page.evaluate(async () => {
+  await window.__layoutModules.layout.layoutSettled();
+  const transitions = document.querySelector("#shell").getAnimations({ subtree: true })
+    .filter((animation) => animation instanceof CSSTransition);
+  await Promise.allSettled(transitions.map((transition) => transition.finished));
+});
 
 /** Open the layout menu from the inbox head's own button, as a reader does:
  *  in Workspace the panel is opened from the toolbar first. */
@@ -25,6 +30,7 @@ async function openLayoutMenu(page) {
   }
   await page.locator("#inbox-rail [data-layout-menu]:visible").first().click();
   await page.locator('[role="menuitemradio"][data-layout-choice]').first().waitFor();
+  await settle(page);
 }
 
 const toolbarGeometry = (page) => page.evaluate(() => {
@@ -35,12 +41,12 @@ const toolbarGeometry = (page) => page.evaluate(() => {
     workspaces: inset('[data-select="agents"]'), height: bar.height };
 });
 
-// Observe the real CSS/grid animation, rather than comparing only the
-// resulting markup. The toolbar must retain its nodes and focus on every frame.
+// Sample the real CSS/grid animation so the toolbar must retain its nodes
+// and focus throughout the move.
 // With the layout menu open the change is the press of its row; otherwise it
 // is the controller's own, as a width fallback or a restored preference makes it.
-async function sampleLayoutChange(page, mode, { reverseToward = null } = {}) {
-  return page.evaluate(async ({ mode, reverseToward }) => {
+async function sampleLayoutChange(page, mode, { reverse = false, holdForResize = false } = {}) {
+  return page.evaluate(async ({ mode, reverse, holdForResize }) => {
     const choose = (wanted) => {
       const row = document.querySelector(`[role="menuitemradio"][data-layout-choice="${wanted}"]`);
       if (row) row.click();
@@ -59,6 +65,7 @@ async function sampleLayoutChange(page, mode, { reverseToward = null } = {}) {
     const observer = new MutationObserver((records) => { childChanges += records.length; });
     observer.observe(toolbar, { childList: true, subtree: true });
     const frames = [];
+    const shell = document.querySelector("#shell");
     const sample = () => {
       const bar = document.querySelector("#toolbar").getBoundingClientRect();
       const current = [document.querySelector(".toolbar"), ...document.querySelectorAll(".toolbar *")];
@@ -105,44 +112,66 @@ async function sampleLayoutChange(page, mode, { reverseToward = null } = {}) {
         }),
       });
     };
+    const owned = new Set();
+    const freeze = () => shell.getAnimations({ subtree: true })
+      .filter((animation) => animation instanceof CSSTransition)
+      .map((animation) => {
+        const start = owned.has(animation) ? animation.currentTime : 0;
+        animation.pause();
+        animation.currentTime = start;
+        owned.add(animation);
+        return { animation, start, end: animation.effect.getComputedTiming().endTime };
+      });
+    const toolbarTransitions = [];
+    const seek = (moving, steps) => {
+      const padding = moving.find(({ animation }) =>
+        animation.effect.target === toolbar && animation.transitionProperty === "padding-left");
+      toolbarTransitions.push(Boolean(padding));
+      const duration = Math.max(0, ...moving.map(({ start, end }) => end - start));
+      for (let step = 0; step <= steps; step += 1) {
+        for (const { animation, start, end } of moving) {
+          animation.currentTime = Math.min(start + duration * step / 10, end);
+        }
+        sample();
+      }
+    };
     sample();
     choose(mode);
-    let pending = reverseToward !== null;
-    const reverse = () => {
-      pending = false;
+    // Flush and pause the generated CSS transitions in the same browser task.
+    seek(freeze(), reverse || holdForResize ? 5 : 10);
+    let reversal;
+    if (reverse) {
+      const before = frames.at(-1).projectInset;
+      const index = frames.length;
       choose(mode === "one" ? "workspace" : "one");
-    };
-    // Use the project breadcrumb's moving inset to wait for visible progress.
-    // A timer can undo the change before Chromium delivers a single frame.
-    // Reduced motion has no intermediate position, so keep its timed reversal.
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (pending && reduced) setTimeout(reverse, 80);
-    const started = performance.now();
-    await new Promise((resolve) => {
-      const tick = () => {
-        sample();
-        const elapsed = performance.now() - started;
-        if (pending && !reduced && elapsed < 450) {
-          const start = frames[0].projectInset;
-          const progress = (frames.at(-1).projectInset - start) / (reverseToward - start);
-          if (progress >= 0.5 && progress < 1) reverse();
-        }
-        if (elapsed >= 450) resolve();
-        else requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    });
+      seek(freeze(), 10);
+      reversal = { before, after: frames[index].projectInset };
+    }
+    if (holdForResize) window.__pausedInboxLayout = [...owned];
+    else {
+      for (const transition of owned) {
+        if (transition.playState === "paused") transition.finish();
+      }
+      await window.__layoutModules.layout.layoutSettled();
+      sample();
+    }
+    childChanges += observer.takeRecords().length;
     observer.disconnect();
-    return { frames, childChanges };
-  }, { mode, reverseToward });
+    return { frames, childChanges, toolbarTransitions, reversal };
+  }, { mode, reverse, holdForResize });
 }
 
-function expectStableTransition({ frames, childChanges }, { animated = true } = {}) {
+function expectStableTransition({ frames, childChanges, toolbarTransitions, reversal }, { animated = true } = {}) {
   expect(childChanges).toBe(0);
   expect(frames.length).toBeGreaterThan(2);
+  expect(toolbarTransitions).toEqual(reversal ? [animated, animated] : [animated]);
+  if (reversal && animated) expect(Math.abs(reversal.before - reversal.after)).toBeLessThanOrEqual(1);
   const positions = frames.map(({ projectInset }) => projectInset);
-  if (animated) expect(positions.some((left) => left > Math.min(...positions) + 1
-    && left < Math.max(...positions) - 1)).toBe(true);
+  if (animated) {
+    expect(Math.abs(positions[1] - positions[0])).toBeLessThanOrEqual(1);
+    expect(positions.some((left) => left > Math.min(...positions) + 1
+      && left < Math.max(...positions) - 1)).toBe(true);
+  }
   for (const frame of frames) {
     expect(frame.retained).toBe(true);
     expect(frame.visible).toBe(true);
@@ -243,14 +272,19 @@ for (const motion of ["no-preference", "reduce"]) {
       const dock = await sampleLayoutChange(page, "one");
       expectStableTransition(dock, { animated: motion !== "reduce" });
       expectStableTransition(await sampleLayoutChange(page, "workspace"), { animated: motion !== "reduce" });
-      const reverseToward = dock.frames.at(-1).projectInset;
-      expectStableTransition(await sampleLayoutChange(page, "one", { reverseToward }), { animated: motion !== "reduce" });
+      expectStableTransition(await sampleLayoutChange(page, "one", { reverse: true }), { animated: motion !== "reduce" });
       expect(await page.evaluate(() => document.body.dataset.layout)).toBe("workspace");
       // A narrower window while the dock is still moving falls back to
       // Workspace, and the wider one restores the choice.
-      await page.evaluate(() => window.__layoutModules.layout.setLayoutPreference("one"));
-      await page.waitForTimeout(60);
+      expectStableTransition(await sampleLayoutChange(page, "one", { holdForResize: true }), { animated: motion !== "reduce" });
       await page.setViewportSize({ width: 900, height: 800 });
+      await page.locator('body[data-layout="workspace"]').waitFor({ state: "attached" });
+      await page.evaluate(() => {
+        for (const transition of window.__pausedInboxLayout) {
+          if (transition.playState === "paused") transition.finish();
+        }
+        delete window.__pausedInboxLayout;
+      });
       await settle(page);
       expect(await page.evaluate(() => [document.body.dataset.layout, document.body.dataset.layoutPref])).toEqual(["workspace", "one"]);
       expect(await page.locator("#view").evaluate((view) => {
@@ -258,6 +292,7 @@ for (const motion of ["no-preference", "reduce"]) {
         return [style.marginLeft, style.paddingLeft];
       })).toEqual(["0px", "0px"]);
       await page.setViewportSize({ width: 1280, height: 800 });
+      await page.locator('body[data-layout="one"]').waitFor({ state: "attached" });
       await settle(page);
       expect(await page.evaluate(() => document.body.dataset.layout)).toBe("one");
       expect(await page.evaluate(() => document.querySelector(".tb-sel") === window.__keptSwitcher)).toBe(true);

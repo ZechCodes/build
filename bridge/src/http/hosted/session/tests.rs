@@ -142,6 +142,7 @@ exec /bin/sleep 3600
                 FrameClock::new(),
                 |_, _, _| Value::Null,
             )),
+            voice: None,
             transport: Default::default(),
             hosted_reachability: Reachability::unreachable(),
             executable: None,

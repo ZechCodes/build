@@ -10,6 +10,40 @@ const successful = (row) => row?.acknowledged && !row.unresolved && row.state ==
 const failure = (row) => row?.state === "failed" || row?.unresolved || row?.state === "result_expired";
 const failureDetails = (row) => row.error || row.confirmation?.error;
 const failureMessage = (row) => failureDetails(row)?.message || "A pending comment could not be sent. Edit the pending comments and try again.";
+const batchAddress = ({ deviceId, projectId, taskId, snapshot }) =>
+  uiAddress({ deviceId, entityId: projectId, kind: "draft", view: "task-review-batch", sub: JSON.stringify([taskId, snapshot.id]) });
+
+export async function readTaskReviewDraft(scope) {
+  const held = await readUiRecord(batchAddress(scope), { strict: true });
+  return held?.value ? { ...empty(), ...held.value } : empty();
+}
+
+/** Save the confirmed draft to the shared outbox. The caller owns the verdict
+ * confirmation and permission check before admitting the batch. */
+export async function submitVoiceReviewBatch(scope, expected, { summary, verdict, writeOperations, isCurrent = () => true }) {
+  if (!writeOperations?.enqueueBatch) return { error: "review_submission_unavailable" };
+  const address = batchAddress(scope);
+  let submission;
+  let refusal = "review_draft_changed";
+  const written = await updateUiRecord(address, (held) => {
+    const draft = { ...empty(), ...held };
+    if (draft.submission) {
+      refusal = "review_submission_pending";
+      return held;
+    }
+    if (!same(draft, expected)) return held;
+    submission = prepareReviewSubmission(scope, draft, summary, verdict, () => crypto.randomUUID(), []);
+    return { ...draft, submission };
+  }, isCurrent);
+  if (!written || !submission) return { error: refusal };
+  try {
+    await enqueueReviewSubmission(address, writeOperations, submission);
+    return { status: "verdict_queued", revision: scope.snapshot.number };
+  } catch {
+    return { status: "unknown" };
+  }
+}
+
 const paramsFor = (taskId, draft) => ({ task_id: taskId, body: draft.body.trim(),
   ...(draft.anchor ? { anchor: draft.anchor } : {}), ...(draft.replyTo ? { reply_to: draft.replyTo } : {}) });
 
@@ -48,6 +82,25 @@ function submissionOperations(options, drafts, summary, verdict, uuid, priorAnch
   });
 }
 
+function prepareReviewSubmission(options, state, summary, verdict, uuid, priorAnchors) {
+  const drafts = state.drafts.filter(nonempty);
+  const operations = submissionOperations(options, drafts, summary, verdict, uuid, priorAnchors);
+  return operations.length ? { id: uuid(), drafts, priorAnchors, summary, verdict, operations, acknowledged: [] } : null;
+}
+
+async function enqueueReviewSubmission(address, writeOperations, submission) {
+  const saveError = (enqueueError) => updateUiRecord(address, (held) => held?.submission?.id === submission.id
+    ? { ...held, submission: { ...held.submission, enqueueError } } : held);
+  try {
+    const ids = await writeOperations.enqueueBatch(submission.operations);
+    await saveError(null);
+    return ids;
+  } catch (error) {
+    await saveError(String(error?.message || error));
+    throw error;
+  }
+}
+
 function recoverablySettled(row) {
   return successful(row) || (row.state === "failed" && row.effect === "unapplied") || provenExpiredFailure(row);
 }
@@ -76,7 +129,7 @@ function removeSent(state, submission, acknowledgedIds) {
 export function createTaskReviewBatch(options) {
   const { deviceId, projectId, taskId, snapshot, writeOperations, callRpc, onChange = () => {} } = options;
   const uuid = options.randomUUID || (() => crypto.randomUUID());
-  const address = uiAddress({ deviceId, entityId: projectId, kind: "draft", view: "task-review-batch", sub: JSON.stringify([taskId, snapshot.id]) });
+  const address = batchAddress({ deviceId, projectId, taskId, snapshot });
   let value = empty();
   let disposed = false;
   let edits = Promise.resolve();
@@ -142,11 +195,9 @@ export function createTaskReviewBatch(options) {
     await change((state) => {
       if (state.submission) return state;
       if (verdict === "reject" && !state.summary.trim()) return state;
-      const drafts = state.drafts.filter(nonempty);
       const priorAnchors = verdict ? (options.priorAnchors?.() || []).filter((anchor) => anchor.snapshot_id === snapshot.id) : [];
-      const operations = submissionOperations(options, drafts, state.summary, verdict, uuid, priorAnchors);
-      if (!operations.length) return state;
-      return { ...state, submission: { id: uuid(), drafts, priorAnchors, summary: state.summary, verdict, operations, acknowledged: [] } };
+      const submission = prepareReviewSubmission(options, state, state.summary, verdict, uuid, priorAnchors);
+      return submission ? { ...state, submission } : state;
     });
     return value.submission;
   }
@@ -171,18 +222,10 @@ export function createTaskReviewBatch(options) {
   }
   async function enqueuePersisted(submission) {
     try {
-      const ids = await writeOperations.enqueueBatch(submission.operations);
-      await saveEnqueueError(submission.id, null);
-      return ids;
-    } catch (error) {
-      await saveEnqueueError(submission.id, String(error?.message || error));
-      throw error;
+      return await enqueueReviewSubmission(address, writeOperations, submission);
+    } finally {
+      await hydrate();
     }
-  }
-  async function saveEnqueueError(id, enqueueError) {
-    await updateUiRecord(address, (held) => held?.submission?.id === id
-      ? { ...held, submission: { ...held.submission, enqueueError } } : held);
-    await hydrate();
   }
   async function retry() {
     await ready;

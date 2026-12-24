@@ -11,6 +11,7 @@
 // `error.code` whatever it is talking to.
 
 import { managementCallSupported, usesSecretManagement } from "../../secretManagementSupport.js";
+import { VOICE_CAPABILITY } from "../../voiceAgent/descriptor.js";
 import { needsTaskApprovalWait, TASK_APPROVAL_WAIT_UPDATE } from "../../taskApprovalWaits.js";
 import { usesTaskSecrets } from "../../taskSecretSupport.js";
 import { satisfies } from "../semver.js";
@@ -203,6 +204,7 @@ function baseCapabilitiesOf(greeting, names, version) {
   const subscriptions = names.has("changes.subscriptions");
   const kinds = greeting?.changes?.kinds;
   return {
+    voice: { duplex: names.has(VOICE_CAPABILITY) },
     writes: { epoch: names.has("bridge.epoch"), ackConfirmMethods: ackConfirmMethods(greeting, names.has("bridge.epoch")) },
     changes: {
       subscriptions,
@@ -259,6 +261,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       filterChoices: names.has("tasks.filterChoices"),
       counts: names.has("tasks.counts"),
       lookup: names.has("tasks.lookup"),
+      file: names.has("tasks.file"),
       listWatched: names.has("tasks.listWatched"),
       listAttention: names.has("tasks.listAttention"),
       listLinkedWorkspace: names.has("tasks.listLinkedWorkspace"),

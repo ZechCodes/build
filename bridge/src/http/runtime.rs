@@ -47,6 +47,7 @@ mod renewal;
 mod subscriptions;
 mod terminal;
 mod terminal_tickets;
+mod voice_tickets;
 
 use opening_diagnostics::{OpeningTrace, RequestTimer, Stage};
 
@@ -84,6 +85,17 @@ fn matches_binding(identity: &HttpIdentity, binding: &HttpGrantBinding) -> bool 
 }
 
 impl VerifiedAuthority {
+    fn ensure_interactive_scope(&self) -> Result<(), AuthError> {
+        self.ensure_scope("bridge:read")?;
+        self.ensure_scope("bridge:write")
+    }
+
+    fn same_credential(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.credential_digest == other.credential_digest
+            && self.scopes == other.scopes
+    }
+
     fn from_grant(grant: VerifiedHttpGrant) -> Self {
         let binding = grant.binding();
         let identity = HttpIdentity {
@@ -195,6 +207,7 @@ struct HttpState {
     refusals: Arc<admission::Refusals>,
     discovery: Option<Arc<discovery::Discovery>>,
     terminal_tickets: Option<Arc<terminal_tickets::TerminalTickets>>,
+    voice: Option<Arc<VoiceMount>>,
     #[cfg(test)]
     output_observer: Arc<Mutex<Option<OutputObserver>>>,
     #[cfg(test)]
@@ -222,6 +235,11 @@ pub struct HttpRuntime {
     state: HttpState,
 }
 
+struct VoiceMount {
+    service: Arc<crate::voice::VoiceService>,
+    tickets: voice_tickets::VoiceTickets,
+}
+
 struct MountedOpening {
     trace: Arc<OpeningTrace>,
     session: SessionLease,
@@ -230,6 +248,7 @@ struct MountedOpening {
     budget: Arc<super::limits::OpeningBudget>,
     streams: Arc<subscriptions::Streams>,
     renewal_slots: Arc<Semaphore>,
+    voice_scope: Arc<AtomicBool>,
 }
 
 struct ResourceReplySink {
@@ -310,6 +329,9 @@ impl HttpState {
         if let Some(tickets) = &self.terminal_tickets {
             tickets.reap();
         }
+        if let Some(voice) = &self.voice {
+            voice.tickets.reap();
+        }
         count
     }
 
@@ -325,6 +347,9 @@ impl HttpState {
         opening.streams.close();
         if let Some(tickets) = &self.terminal_tickets {
             tickets.retire(&opening.session);
+        }
+        if let Some(voice) = &self.voice {
+            voice.tickets.retire(&opening.session);
         }
     }
 
@@ -344,6 +369,9 @@ impl HttpState {
         }
         if let Some(tickets) = &self.terminal_tickets {
             tickets.clear();
+        }
+        if let Some(voice) = &self.voice {
+            voice.tickets.clear();
         }
         count
     }
@@ -387,6 +415,16 @@ impl HttpRuntime {
         self
     }
 
+    pub(crate) fn with_voice(mut self, voice: Option<Arc<crate::voice::VoiceService>>) -> Self {
+        self.state.voice = voice.map(|service| {
+            Arc::new(VoiceMount {
+                service,
+                tickets: Default::default(),
+            })
+        });
+        self
+    }
+
     pub fn router(&self) -> Router {
         let router = Router::new()
             .route("/.well-known/build-bridge", post(discovery::discover))
@@ -409,6 +447,16 @@ impl HttpRuntime {
             router
                 .route(terminal_tickets::PATH, post(terminal_tickets::create))
                 .route(terminal::PATH, axum::routing::any(terminal::upgrade))
+        } else {
+            router
+        };
+        let router = if self.state.voice.is_some() {
+            router
+                .route(voice_tickets::TICKET_PATH, post(voice_tickets::create))
+                .route(
+                    voice_tickets::VOICE_PATH,
+                    axum::routing::any(voice_tickets::upgrade),
+                )
         } else {
             router
         };
@@ -446,6 +494,7 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             refusals: Arc::default(),
             discovery: None,
             terminal_tickets: Some(Arc::default()),
+            voice: None,
             #[cfg(test)]
             output_observer: Arc::new(Mutex::new(None)),
             #[cfg(test)]
@@ -607,6 +656,7 @@ struct ResourceOpening {
     authorization: RequestAuthorization,
     streams: Arc<subscriptions::Streams>,
     generation: String,
+    voice_scope: Arc<AtomicBool>,
 }
 
 fn resource_opening(
@@ -614,7 +664,7 @@ fn resource_opening(
     session_id: &str,
     authority: &VerifiedAuthority,
 ) -> HttpResult<ResourceOpening> {
-    let (budget, session, streams, generation, trace) = {
+    let (budget, session, streams, generation, trace, voice_scope) = {
         let openings = state.openings.lock().unwrap();
         let opening = openings
             .get(session_id)
@@ -628,6 +678,7 @@ fn resource_opening(
             opening.streams.clone(),
             opening.generation.clone(),
             opening.trace.clone(),
+            opening.voice_scope.clone(),
         )
     };
     let caller = authority.caller();
@@ -644,6 +695,7 @@ fn resource_opening(
         authorization: request_authorization,
         streams,
         generation,
+        voice_scope,
     })
 }
 
@@ -997,6 +1049,7 @@ async fn open_response(
         &generation,
         greeting,
         authority.deadline,
+        &authority,
     );
     let checking = Instant::now();
     let limit;
@@ -1018,6 +1071,9 @@ async fn open_response(
                     budget: Arc::new(super::limits::OpeningBudget::default()),
                     streams: Arc::default(),
                     renewal_slots: Arc::new(Semaphore::new(renewal::MAX_OPENING_RENEWALS)),
+                    voice_scope: Arc::new(AtomicBool::new(
+                        authority.ensure_interactive_scope().is_ok(),
+                    )),
                 },
             );
             None
@@ -1059,8 +1115,9 @@ fn opening_body(
     state: &HttpState,
     session_id: &str,
     generation: &str,
-    greeting: serde_json::Value,
+    mut greeting: serde_json::Value,
     deadline: Instant,
+    authority: &VerifiedAuthority,
 ) -> serde_json::Value {
     let operation_ids = super::routes::manifest()
         .operations
@@ -1082,6 +1139,7 @@ fn opening_body(
             "protocol": super::listener::terminal_upgrade::PROTOCOL,
         });
     }
+    advertise_voice(state, authority, &mut greeting, &mut transport);
     json!({
         "session_id": session_id,
         "opening_generation": generation,
@@ -1089,6 +1147,29 @@ fn opening_body(
         "grant_expires_at": grant_expiry(deadline),
         "transport": transport,
     })
+}
+
+fn advertise_voice(
+    state: &HttpState,
+    authority: &VerifiedAuthority,
+    greeting: &mut serde_json::Value,
+    transport: &mut serde_json::Value,
+) {
+    let Some(voice) = &state.voice else { return };
+    if authority.ensure_interactive_scope().is_err() {
+        return;
+    }
+    let Some(capabilities) = greeting["capabilities"].as_array_mut() else {
+        return;
+    };
+    capabilities.push(json!("voice.duplex.v1"));
+    capabilities.push(json!("voice.tools.v1"));
+    greeting["voice"] =
+        json!({"adapter": "edgeinstant", "model": voice.service.model(), "controls": 2});
+    transport["voice_websocket"] = json!({
+        "version": 1,
+        "protocol": super::listener::terminal_upgrade::VOICE_PROTOCOL,
+    });
 }
 
 fn api_range(raw: &str) -> Option<semver::VersionReq> {
@@ -1244,7 +1325,7 @@ fn error_body(code: &'static str) -> serde_json::Value {
     json!({
         "error": code,
         "error_code": code,
-        "retryable": matches!(code, "overloaded" | "unavailable" | "timeout"),
+        "retryable": matches!(code, "busy" | "overloaded" | "unavailable" | "timeout"),
     })
 }
 

@@ -17,7 +17,7 @@ beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
 /** The app with no device answering: standing in the shell, or on the gate. */
-async function openApp(page, basePath, { devices = DEVICES, theme = "light", hash = "#/inbox", gated = false } = {}) {
+async function openApp(page, basePath, { devices = DEVICES, theme = "light", hash = "#/inbox", gated = false, accountId, modules = {} } = {}) {
   page.setDefaultTimeout(15_000); // inside the test's own limit, so a failure names its step
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
   await page.route("**/app/downloads", (route) => route.fulfill({ json: downloadsPayload() }));
@@ -25,10 +25,17 @@ async function openApp(page, basePath, { devices = DEVICES, theme = "light", has
   await loadBrowserModules(page, {
     app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
     rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
+    ...modules,
   }, basePath);
-  await page.evaluate(async ({ devices, theme, hash, gated }) => {
+  await page.evaluate(async ({ devices, theme, hash, gated, accountId }) => {
     const { app, gate, cache, ring, rail, toolbar } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
+    if (accountId) {
+      const meta = document.createElement("meta");
+      meta.name = "build-account-id";
+      meta.content = accountId;
+      document.head.append(meta);
+    }
     history.replaceState(null, "", hash);
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
     app.App.devices = devices;
@@ -39,7 +46,7 @@ async function openApp(page, basePath, { devices = DEVICES, theme = "light", has
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { devices, theme, hash, gated });
+  }, { devices, theme, hash, gated, accountId });
 }
 
 const heading = (page, name) => page.getByRole("heading", { level: 1, name, exact: true });
@@ -66,7 +73,7 @@ it.each(WIDTHS.flatMap((width) => ["light", "dark"].map((theme) => ({ width, the
       await captureLayout(page, `app-settings-index-${width}-${theme}.png`);
 
       const categories = await page.locator("[data-settings-section]").evaluateAll((links) => links.map((link) => link.dataset.settingsSection));
-      expect(categories).toHaveLength(9);
+      expect(categories).toHaveLength(10);
       for (const category of categories) {
         await page.evaluate((section) => window.__layoutModules.app.go({ name: "account", page: "settings", section }), category);
         await hashIs(page, `#/account/settings/${category}`);
@@ -364,3 +371,76 @@ it("offers App alone, and says so, when no device is paired", async () => {
     await page.locator("[data-settings-scopes]").waitFor({ state: "hidden" });
   }, { width: 390, height: 800, hasTouch: true });
 }, 30_000);
+
+it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const accountId = "00000000-0000-4000-8000-000000000001";
+    const [workstation, laptop] = DEVICES;
+    const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false };
+    await openApp(page, basePath, {
+      hash: "#/device/workstation/settings", accountId, devices: [{ ...workstation, transport }, laptop],
+      modules: {
+        controller: "src/core/voiceAgent/controller.js", runtime: "src/core/voiceAgent/runtime.js",
+        support: "src/core/voiceAgent/support.js",
+      },
+    });
+    await followAppSettingsLink(page);
+    await page.locator('[data-settings-section="voice-agent"]').click();
+    await hashIs(page, "#/account/settings/voice-agent");
+    await heading(page, "Voice agent").waitFor();
+    await page.evaluate(async () => {
+      const { cache, runtime, support } = window.__layoutModules;
+      const model = "EdgeIn-Omni-2B-INT8";
+      await cache.writeCached({ deviceId: "workstation", entityId: "", kind: "voice-provider" }, { adapter: "edgeinstant", model });
+      await cache.writeCached(support.voiceControlsAddress("workstation"), { model });
+      globalThis.requestedMicrophones = 0;
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: async () => { globalThis.requestedMicrophones++; },
+      });
+      runtime.mountVoiceRuntime();
+    });
+    const voice = page.getByLabel("Enable experimental voice");
+    const device = page.getByLabel("Inference device");
+    const model = page.getByLabel("Model", { exact: true });
+    expect(await voice.isChecked()).toBe(false);
+    expect(await page.evaluate(() => window.__layoutModules.controller.voiceController.state().canStart)).toBe(false);
+    await device.selectOption("workstation");
+    await model.getByRole("option", { name: "EdgeIn-Omni-2B-INT8" }).waitFor({ state: "attached" });
+    const rows = ["Look things up", "Open pages", "Create a task", "Message an agent",
+      "Answer an approval request", "Submit a review verdict"];
+    for (const [index, label] of rows.entries()) {
+      const select = page.getByLabel(label, { exact: true });
+      expect(await select.locator("option").allTextContents()).toEqual(["Always", "Ask", "Never"]);
+      expect(await select.inputValue()).toBe(index < 3 ? "always" : "ask");
+    }
+    await voice.check();
+    await page.getByLabel("Message an agent", { exact: true }).selectOption("never");
+    await expectNoSidewaysScroll(page);
+    expect(await page.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
+    const focus = page.getByLabel("Message an agent", { exact: true });
+    await focus.focus();
+    await page.evaluate(() => { location.hash = "#/account/settings/account"; });
+    await heading(page, "Account").waitFor();
+    expect(await voice.count()).toBe(0);
+    await page.evaluate(() => { location.hash = "#/account/settings/voice-agent"; });
+    await page.waitForFunction(() => document.querySelector("#voice-permission-message")?.value === "never");
+    expect(await voice.isChecked()).toBe(true);
+    expect(await page.getByLabel("Look things up", { exact: true }).inputValue()).toBe("always");
+    await page.locator(".app-settings-detail").evaluate((detail) => { detail.scrollTop = 0; });
+    await captureLayout(page, `voice-agent-settings-${width}.png`);
+    expect(await device.inputValue()).toBe("workstation");
+    expect(await model.inputValue()).toBe("EdgeIn-Omni-2B-INT8");
+    expect(await page.getByLabel("Message an agent", { exact: true }).inputValue()).toBe("never");
+    await page.waitForFunction(() => window.__layoutModules.controller.voiceController.state().canStart);
+    // The cache can offer the provider even when its authenticated Opening has ended.
+    const error = await page.evaluate(async () => {
+      const { voiceController } = window.__layoutModules.controller;
+      await voiceController.start({ destination: voiceController.state().destination });
+      return voiceController.state().error;
+    });
+    expect(error).toBe("voice_unavailable");
+    expect(await page.evaluate(() => globalThis.requestedMicrophones)).toBe(0);
+    await voice.uncheck();
+    await page.waitForFunction(() => !window.__layoutModules.controller.voiceController.state().enabled);
+  }, { width, height: width === 375 ? 1320 : 1080, hasTouch: width === 375 });
+}, 40_000);

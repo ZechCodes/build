@@ -47,7 +47,7 @@ function sendSecretDetail(options, stands) {
 function sendTaskDetail(options, stands) {
   if (!stands() || !options.active()) return null;
   const { deviceId, taskId, before, anchor } = options;
-  if (taskSecretsAvailable(bridgeCapabilities(deviceId))) return sendSecretDetail(options, stands);
+  if (!options.excludeSecrets && taskSecretsAvailable(bridgeCapabilities(deviceId))) return sendSecretDetail(options, stands);
   if (options.secretOnly) return null;
   const params = anchor ? taskTimelineAnchorReadParams(deviceId, taskId, anchor) : taskDetailReadParams(deviceId, taskId, before);
   const legacy = !params?.timeline_paged;

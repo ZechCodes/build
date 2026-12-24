@@ -256,7 +256,7 @@ it.each([1280, 375])("keeps the machine and the controls in the project toolbar 
       await devices.cacheRenamedDevice("flow-device", longDevice);
     }, { longDevice, longProject });
     await expect.poll(() => bar.locator(".tb-project .tb-name").textContent()).toBe(longProject);
-    expect(await chip.getAttribute("title")).toBe(`Device: ${longDevice}`);
+    await expect.poll(() => chip.getAttribute("title")).toBe(`Device: ${longDevice}`);
     const layout = await bar.evaluate(measureHeader);
     expect(layout).toMatchObject({ sameRow: true, buttonFits: true, buttonHit: true, chipShowsText: true, slotEmpty: true });
     if (width === 375) {

@@ -1,4 +1,5 @@
 //! Receipt and tracker activity commit together on the existing FULL writer.
+use super::task_receipts::{ObservedTaskMutation, TaskReceipt};
 use super::{secrets, ReadConnection, ReadTransaction, Store, StoreError, TrackerTaskPublication};
 use crate::execution::CallContext;
 use crate::secrets::{TaskStageContext, TaskStageTarget};
@@ -135,29 +136,7 @@ pub(crate) struct ObservedTaskActivity<'a> {
     pub now: &'a str,
 }
 
-/// Only Applied carries a publication or permits post-commit effects.
-pub(crate) enum TaskSecretMutation<T> {
-    Applied {
-        observed: T,
-        acceptance: Option<TaskSecretAcceptance>,
-    },
-    Replayed(TaskSecretAcceptance),
-}
-
-impl<T> TaskSecretMutation<T> {
-    pub(super) fn into_ordinary(self) -> T {
-        match self {
-            Self::Applied {
-                observed,
-                acceptance: None,
-            } => observed,
-            Self::Applied { .. } => unreachable!("ordinary task writes have no receipt"),
-            Self::Replayed(acceptance) => {
-                unreachable!("ordinary task write replayed task {}", acceptance.task_id)
-            }
-        }
-    }
-}
+pub(crate) type TaskSecretMutation<T> = ObservedTaskMutation<T, TaskSecretAcceptance>;
 
 impl TaskSecretRequest {
     pub(crate) fn new(
@@ -335,57 +314,6 @@ impl TaskSecretRequest {
         )
     }
 
-    fn lookup(&self, connection: &Connection) -> Result<Option<TaskSecretAcceptance>, StoreError> {
-        self.check_scope(connection)?;
-        let row = connection
-            .prepare_cached(
-                "SELECT project_id=?4 AND method=?5 AND draft_id=?6 AND destination_task_id IS ?7
-                    AND request_digest=?8, task_id, task_number, comment_id, descriptors
-             FROM task_secret_receipts WHERE device_id=?1 AND creator=?2 AND operation_id=?3",
-            )?
-            .query_row(
-                params![
-                    self.device_id,
-                    self.creator.key(),
-                    self.operation_id,
-                    self.project_id,
-                    self.method.as_str(),
-                    self.draft_id,
-                    self.task_id,
-                    self.digest.as_slice()
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, bool>(0)?,
-                        row.get(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((matches, task_id, task_number, comment_id, descriptors)) = row else {
-            return Ok(None);
-        };
-        if !matches {
-            return Err(StoreError::OperationConflict {
-                operation_id: self.operation_id.clone(),
-            });
-        }
-        let descriptors = descriptors.ok_or(StoreError::TaskSecretUnavailable)?;
-        let secrets =
-            serde_json::from_str(&descriptors).map_err(|_| StoreError::TaskSecretUnavailable)?;
-        let task_number =
-            u64::try_from(task_number).map_err(|_| StoreError::TaskSecretUnavailable)?;
-        Ok(Some(TaskSecretAcceptance {
-            task_id,
-            task_number,
-            comment_id,
-            secrets,
-        }))
-    }
-
     /// The receipt has already revalidated this opening and project's
     /// registration on this same writer. Claim the exact new-body stage.
     pub(crate) fn claim_new_body(
@@ -503,40 +431,6 @@ impl TaskSecretRequest {
             time::OffsetDateTime::now_utc().unix_timestamp(),
         )
     }
-
-    fn insert(
-        &self,
-        tx: &Transaction<'_>,
-        acceptance: &TaskSecretAcceptance,
-    ) -> Result<(), StoreError> {
-        self.check_caller()?;
-        if !acceptance
-            .secrets
-            .iter()
-            .map(|descriptor| (&descriptor.secret_id, descriptor.scope))
-            .eq(self
-                .expected_secret_ids
-                .iter()
-                .chain(&self.secret_ids)
-                .map(|id| (id, MessageSecretScope::Project)))
-        {
-            return Err(StoreError::TaskSecretInvalid);
-        }
-        let descriptors =
-            serde_json::to_string(&acceptance.secrets).expect("descriptors serialize");
-        let task_number =
-            i64::try_from(acceptance.task_number).map_err(|_| StoreError::TaskSecretInvalid)?;
-        tx.execute(
-            "INSERT INTO task_secret_receipts
-             (device_id,creator,operation_id,method,project_id,draft_id,destination_task_id,request_digest,
-              task_id,task_number,comment_id,descriptors)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-            params![self.device_id, self.creator.key(), self.operation_id, self.method.as_str(), self.project_id,
-                    self.draft_id, self.task_id, self.digest.as_slice(), acceptance.task_id,
-                    task_number, acceptance.comment_id, descriptors],
-        )?;
-        Ok(())
-    }
 }
 
 fn canonical_uuid(request: &Value, key: &str) -> Result<String, StoreError> {
@@ -633,8 +527,7 @@ impl Store {
         &self,
         request: &TaskSecretRequest,
     ) -> Result<Option<TaskSecretAcceptance>, StoreError> {
-        self.task_secret_reader()?
-            .read(|snapshot| snapshot.replay_task_secret_write(request))?
+        self.read_task_receipt(|snapshot| snapshot.replay_task_secret_write(request))
     }
 
     pub(crate) fn task_secret_reader(&self) -> Result<ReadConnection, StoreError> {
@@ -642,31 +535,97 @@ impl Store {
             .try_acquire()
             .ok_or(StoreError::MutationBusy)
     }
+}
 
-    /// Run the observed write and freeze its acceptance in the same transaction.
-    /// The prepare and binding closures run only for a fresh request.
-    pub(super) fn observe_task_mutation<T>(
+impl TaskReceipt for TaskSecretRequest {
+    type Acceptance = TaskSecretAcceptance;
+
+    fn lookup(&self, connection: &Connection) -> Result<Option<TaskSecretAcceptance>, StoreError> {
+        self.check_scope(connection)?;
+        let row = connection
+            .prepare_cached(
+                "SELECT project_id=?4 AND method=?5 AND draft_id=?6 AND destination_task_id IS ?7
+                    AND request_digest=?8, task_id, task_number, comment_id, descriptors
+             FROM task_secret_receipts WHERE device_id=?1 AND creator=?2 AND operation_id=?3",
+            )?
+            .query_row(
+                params![
+                    self.device_id,
+                    self.creator.key(),
+                    self.operation_id,
+                    self.project_id,
+                    self.method.as_str(),
+                    self.draft_id,
+                    self.task_id,
+                    self.digest.as_slice()
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, bool>(0)?,
+                        row.get(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((matches, task_id, task_number, comment_id, descriptors)) = row else {
+            return Ok(None);
+        };
+        if !matches {
+            return Err(StoreError::OperationConflict {
+                operation_id: self.operation_id.clone(),
+            });
+        }
+        let descriptors = descriptors.ok_or(StoreError::TaskSecretUnavailable)?;
+        let secrets =
+            serde_json::from_str(&descriptors).map_err(|_| StoreError::TaskSecretUnavailable)?;
+        let task_number =
+            u64::try_from(task_number).map_err(|_| StoreError::TaskSecretUnavailable)?;
+        Ok(Some(TaskSecretAcceptance {
+            task_id,
+            task_number,
+            comment_id,
+            secrets,
+        }))
+    }
+
+    fn insert(
         &self,
-        request: Option<&TaskSecretRequest>,
-        work: impl FnOnce(&Transaction<'_>) -> Result<(T, Option<TaskSecretAcceptance>), StoreError>,
-    ) -> Result<TaskSecretMutation<T>, StoreError> {
-        self.in_waiting_on_transaction_with_durability(request.is_some(), |tx| {
-            if let Some(request) = request {
-                if let Some(acceptance) = request.lookup(tx)? {
-                    return Ok(TaskSecretMutation::Replayed(acceptance));
-                }
-            }
-            let (observed, acceptance) = work(tx)?;
-            if let Some(request) = request {
-                request.insert(
-                    tx,
-                    acceptance.as_ref().ok_or(StoreError::TaskSecretInvalid)?,
-                )?;
-            }
-            Ok(TaskSecretMutation::Applied {
-                observed,
-                acceptance,
-            })
-        })
+        tx: &Transaction<'_>,
+        acceptance: &TaskSecretAcceptance,
+    ) -> Result<(), StoreError> {
+        self.check_caller()?;
+        if !acceptance
+            .secrets
+            .iter()
+            .map(|descriptor| (&descriptor.secret_id, descriptor.scope))
+            .eq(self
+                .expected_secret_ids
+                .iter()
+                .chain(&self.secret_ids)
+                .map(|id| (id, MessageSecretScope::Project)))
+        {
+            return Err(StoreError::TaskSecretInvalid);
+        }
+        let descriptors =
+            serde_json::to_string(&acceptance.secrets).expect("descriptors serialize");
+        let task_number =
+            i64::try_from(acceptance.task_number).map_err(|_| StoreError::TaskSecretInvalid)?;
+        tx.execute(
+            "INSERT INTO task_secret_receipts
+             (device_id,creator,operation_id,method,project_id,draft_id,destination_task_id,request_digest,
+              task_id,task_number,comment_id,descriptors)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![self.device_id, self.creator.key(), self.operation_id, self.method.as_str(), self.project_id,
+                    self.draft_id, self.task_id, self.digest.as_slice(), acceptance.task_id,
+                    task_number, acceptance.comment_id, descriptors],
+        )?;
+        Ok(())
+    }
+
+    fn check_write_target(&self, task: &Task) -> Result<(), StoreError> {
+        self.check_write_target(task)
     }
 }

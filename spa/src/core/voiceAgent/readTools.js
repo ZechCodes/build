@@ -1,0 +1,146 @@
+import { readCached } from "../localCache.js";
+import { environmentsAddress, readCachedEnvironments } from "../environmentCache.js";
+import { searchResults } from "../globalSearchModel.js";
+import { createTaskLookupReader } from "../taskAggregateReads.js";
+import { knownDeviceContext } from "../deviceContexts.js";
+import { inboxTaskRoute } from "../watchedTaskRows.js";
+import { currentBuildContext, displayText, fromDevices, PAGE_SIZE, voiceDeviceName } from "./context.js";
+import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+
+const page = (rows, at, describe = (value) => value) => {
+  const start = Math.min(at ?? 0, 100);
+  const end = start + PAGE_SIZE;
+  return { rows: rows.slice(start, end).map(describe), ...(rows.length > end ? { next_offset: end } : {}) };
+};
+
+const searchRows = (directory, tab, args) => {
+  const result = searchResults(directory.sources, { tab, query: args.query });
+  const rows = result.sections.flatMap((section) => section.rows);
+  return page(rows, args.offset, directory.describe);
+};
+
+const coverage = (directory) => ({
+  incomplete: !directory.projectsKnown || !directory.tasksKnown,
+  missing_projects: directory.missingProjects,
+});
+
+const cachedResult = (value) => ({ status: "looked_up", cached: true, ...value });
+const lookedUp = (title, target, load) => ({
+  title, target, execute: async (commit) => {
+    const result = await load(commit);
+    return commit(() => result?.error ? result : { status: "looked_up", ...result });
+  },
+});
+
+async function environments(directory, offset) {
+  const lists = await fromDevices(directory.devices.map(({ id }) => id), async (id) => {
+    const known = await readCached(environmentsAddress(id));
+    return { rows: await readCachedEnvironments(id), known: Array.isArray(known?.value), device: voiceDeviceName(id) };
+  });
+  const rows = lists.flatMap(({ rows, device }) => (rows ?? []).map((row) => ({
+    name: displayText(row.name), device: displayText(device, 64),
+  })));
+  return cachedResult({ ...page(rows, offset), incomplete: lists.some(({ known }) => !known) });
+}
+
+const exactNumber = (text) => /^#?[1-9]\d{0,8}$/u.test(text ?? "") ? Number(text.replace("#", "")) : null;
+
+async function pointTask(project, number, directory, lifetime, commit) {
+  const scope = { deviceId: project.target.deviceId, projectId: project.target.projectId };
+  const context = knownDeviceContext(scope.deviceId);
+  const reader = createTaskLookupReader({ scope, callRpc: voiceRpc(scope, lifetime, commit),
+    capabilities: () => context?.adapter?.capabilities?.tasks, sessionOf: () => context?.session, active: lifetime.current });
+  await reader.refresh(number);
+  const result = await reader.read(number);
+  if (result.status !== "found") return { status: "looked_up", rows: [], incomplete: result.status === "unknown" };
+  const { task } = result;
+  const route = inboxTaskRoute(project.target.project, task, null, []);
+  const row = { kind: "task", key: `point:${project.key}:${task.id}`, device: project.device, name: task.title,
+    number, status: task.status, qualified: `#${number} ${task.title} · ${project.qualified}`,
+    target: { kind: "task", ...scope, taskId: task.id, route } };
+  directory.remember(row);
+  return { status: "looked_up", rows: [directory.describe(row)], incomplete: false };
+}
+
+async function reviewDirectorySummary(target, snapshot, directory, lifetime, commit) {
+  const listing = await reviewChanges(target, snapshot, directory, {}, lifetime, commit);
+  const paths = listing?.files ?? listing?.changes;
+  return { name: displayText(reviewDirectoryName(directory)),
+    paths: (paths ?? []).slice(0, 4).map(({ path }) => displayText(path, 100)),
+    incomplete: !paths || paths.length > 4 || listing.files_truncated === true };
+}
+
+const reviewerKind = (task) => task?.assignee?.kind ?? "user";
+
+async function reviewSummary(row, lifetime, commit) {
+  const target = row.target;
+  const found = await reviewMetadata(target, lifetime, commit);
+  const snapshot = found?.value.snapshots?.at(-1);
+  if (!snapshot) return { error: "review_unavailable" };
+  const directories = await Promise.all(snapshot.directories.slice(0, 3)
+    .map((directory) => reviewDirectorySummary(target, snapshot, directory, lifetime, commit)));
+  const verdict = found.value.pull_request?.status ?? found.value.state;
+  const task = (await taskDetail(target, lifetime, commit))?.value.task;
+  return { cached: found.cached, revision: snapshot.number, directories, verdict,
+    reviewer: reviewerKind(task),
+    incomplete: snapshot.directories.length > 3 || directories.some((directory) => directory.incomplete) };
+}
+
+function searchPlan(tab, name, args, directory, incomplete) {
+  return lookedUp(name, directory.scopeLabel, () => cachedResult({
+    ...searchRows(directory, tab, args), incomplete,
+  }));
+}
+
+export const READ_TOOL_PLANS = {
+  get_context: (_, directory, lifetime) => lookedUp("Read Build context", directory.scopeLabel,
+    () => currentBuildContext(directory, directory.describe, lifetime.revision, directory.sharedSelection)),
+  list_devices: (args, directory) => lookedUp("List Build devices", directory.scopeLabel, () =>
+    cachedResult(page(directory.devices.map(({ id }) => ({ name: displayText(voiceDeviceName(id)), kind: "device" })), args.offset))),
+  list_environments: (args, directory) => lookedUp("List environments", directory.scopeLabel, () => environments(directory, args.offset)),
+  list_workspaces: (args, directory) => searchPlan("workspaces", "List workspaces", args, directory, !directory.workspacesKnown),
+  list_agents: (args, directory) => searchPlan("agents", "List agents", args, directory, !directory.agentsKnown),
+  find_tasks: (args, directory, lifetime) => {
+    const number = exactNumber(args.query);
+    const project = args.project && directory.resolve({ handle: args.project }, ["projects"]).row;
+    if (args.project) {
+      if (!project || !number) return { error: "expected_project_and_task_number" };
+      return { ...lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit)),
+        revalidate: () => directory.currentRow(project) };
+    }
+    return lookedUp("Find tasks", directory.scopeLabel, () => cachedResult({
+      ...searchRows(directory, "tasks", args), ...coverage(directory),
+    }));
+  },
+  find_conversations: (args, directory) => lookedUp("Find conversations", directory.scopeLabel, () => {
+    const { agents, tasks } = directory.sources;
+    const rows = searchResults({ agents, tasks, projects: [], workspaces: [], uncachedProjects: 0 },
+      { query: args.query, expanded: new Set(["agents", "tasks"]) }).sections.flatMap((section) => section.rows);
+    return cachedResult({ ...page(rows, args.offset, directory.describe), ...coverage(directory) });
+  }),
+  status: (args, directory) => withTarget(args, directory, ["agents", "tasks", "projects", "workspaces"],
+    (row) => lookedUp("Read status", row.qualified, () => cachedResult(directory.describe(row)))),
+  read_task: (args, directory, lifetime) => withTarget(args, directory, ["tasks"],
+    (row) => lookedUp("Read task", row.qualified, (commit) => readTask(row.target, lifetime, commit))),
+  recent_messages: (args, directory, lifetime) => withTarget(args, directory, ["agents"],
+    (row) => lookedUp("Read recent messages", row.qualified, (commit) => recentMessages(row.target, lifetime, commit))),
+  read_review: (args, directory, lifetime) => withTarget(args, directory, ["tasks"],
+    (row) => lookedUp("Read review", row.qualified, (commit) => reviewSummary(row, lifetime, commit))),
+  list_requests: (args, directory) => lookedUp("List pending requests", directory.scopeLabel, async () => {
+    const rows = await directory.requests();
+    return cachedResult({ ...page(rows, args.offset, (row) => ({ ...directory.describe(row), request: displayText(row.text, 160) })),
+      ...coverage(directory), incomplete: true });
+  }),
+};
+
+function withTarget(args, directory, kinds, plan) {
+  const resolved = directory.resolve(args, kinds);
+  return resolved.row ? { ...plan(resolved.row), revalidate: () => directory.currentRow(resolved.row) } : { error: resolved.code };
+}
+
+export function sameOpenAsk(detail, request) {
+  if (!detail?.task) return false;
+  const asks = pendingTaskAsks(detail);
+  return asks.some((entry) => entry.id === request.requestId && entry.body === request.text)
+    && JSON.stringify(asks.map(({ id }) => id)) === JSON.stringify(request.pendingSet);
+}

@@ -3,7 +3,10 @@
 //! event pushes follow that authority, so renewal is the only way past the
 //! first grant; a refused or late renewal leaves the existing deadline alone,
 //! and an expired lifecycle stays ended.
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 use axum::{
     body::Body,
@@ -74,16 +77,18 @@ async fn renewed(
         .get::<OutputAuthority>()
         .cloned()
         .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
-    let (mounted, generation) = {
+    let (mounted, generation, voice_scope) = {
         let openings = state.openings.lock().unwrap();
         match openings.get(session_id) {
-            Some(opening) if opening.identity == authority.identity => {
-                (opening.session.clone(), opening.generation.clone())
-            }
+            Some(opening) if opening.identity == authority.identity => (
+                opening.session.clone(),
+                opening.generation.clone(),
+                opening.voice_scope.clone(),
+            ),
             _ => return Err(refusal(StatusCode::NOT_FOUND, "not_found").into()),
         }
     };
-    let session = resume(state, &mounted, &authority)?;
+    let session = resume(state, &mounted, &authority, &voice_scope)?;
     let greeting = state
         .execution
         .greeting(&session)
@@ -93,7 +98,14 @@ async fn renewed(
         .authorization()
         .deadline()
         .unwrap_or(authority.deadline);
-    let body = opening_body(state, session_id, &generation, greeting, in_force);
+    let body = opening_body(
+        state,
+        session_id,
+        &generation,
+        greeting,
+        in_force,
+        &authority,
+    );
     let encoded = serde_json::to_vec(&body).expect("the opening is plain JSON");
     let (check, deadline) = lifecycle_fences(&session);
     let ticket = output.bind(check, deadline, session.opening().clone());
@@ -131,6 +143,7 @@ fn resume(
     state: &HttpState,
     mounted: &SessionLease,
     authority: &VerifiedAuthority,
+    voice_scope: &AtomicBool,
 ) -> HttpResult<SessionLease> {
     let resume = || {
         if !state.accepting.load(Ordering::SeqCst) {
@@ -144,8 +157,11 @@ fn resume(
             .filter(|session| session.opening().is(mounted.opening()))
             .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
     };
-    match &state.terminal_tickets {
-        Some(tickets) => tickets.renew(authority, resume),
-        None => resume(),
+    match (&state.voice, state.terminal_tickets.as_deref()) {
+        (Some(voice), terminal) => voice
+            .tickets
+            .renew(authority, voice_scope, terminal, resume),
+        (None, Some(terminal)) => terminal.renew(authority, resume, |_| {}),
+        (None, None) => resume(),
     }
 }

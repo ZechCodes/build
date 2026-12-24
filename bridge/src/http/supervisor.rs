@@ -42,6 +42,7 @@ pub async fn run(
         HttpSignals {
             shutdown,
             ready: None,
+            voice: None,
         },
     )
     .await
@@ -50,6 +51,7 @@ pub async fn run(
 pub struct HttpSignals {
     pub shutdown: watch::Receiver<bool>,
     pub ready: Option<watch::Sender<bool>>,
+    pub voice: Option<Arc<crate::voice::VoiceService>>,
 }
 
 pub async fn run_with_ready(
@@ -64,6 +66,7 @@ pub async fn run_with_ready(
     let HttpSignals {
         mut shutdown,
         ready,
+        voice,
     } = signals;
     let preparation = async {
         match settings {
@@ -76,7 +79,10 @@ pub async fn run_with_ready(
                 execution,
             )
             .await
-            .map(Some),
+            .map(|mut prepared| {
+                prepared.runtime = prepared.runtime.with_voice(voice);
+                Some(prepared)
+            }),
             None => reconcile_disabled(&identity, state_path)
                 .await
                 .map(|()| None),

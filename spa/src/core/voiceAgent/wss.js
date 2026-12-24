@@ -1,0 +1,279 @@
+import { VOICE_PROTOCOL } from "./descriptor.js";
+import { createToolFrames, toolFrame } from "./toolFrames.js";
+
+const FRAME_BYTES = 16 * 1024;
+const SEND_BYTES = 12 * 1024;
+const MEDIA_SEND_BYTES = 10 * 1024;
+const BLOCK_SAMPLES = 960;
+// Match the audio graph’s 440 ms playback queue.
+const WORKLET_BLOCKS = 11;
+const MEDIA_STALL_MS = 1000;
+const DROPPED_MEDIA = Symbol("dropped voice input");
+const LEASE_MS = 6000;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
+const ticketShape = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u;
+const failures = new Set(["busy", "provider_unavailable", "model_not_ready", "slow_peer"]);
+const badFrame = () => { throw new Error("protocol"); };
+
+function only(frame, fields) {
+  const expected = ["v", "stream", "seq", "kind", ...fields];
+  if (Object.keys(frame).length !== expected.length || !expected.every((key) => Object.hasOwn(frame, key))) badFrame();
+}
+
+function decodeFrame(bytes, stream, sequence) {
+  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > FRAME_BYTES) badFrame();
+  const frame = JSON.parse(decoder.decode(bytes));
+  if (!frame || frame.v !== 1 || frame.seq !== sequence || !uuid.test(frame.stream)) badFrame();
+  if (stream && frame.stream !== stream) badFrame();
+  return frame;
+}
+
+function decodePcm(text) {
+  if (typeof text !== "string" || text.length > BLOCK_SAMPLES * 8 / 3) badFrame();
+  const binary = atob(text);
+  if (!binary.length || binary.length > BLOCK_SAMPLES * 2 || binary.length % 2 || btoa(binary) !== text) badFrame();
+  return Uint8Array.from(binary, (value) => value.charCodeAt(0));
+}
+
+function nextOutput(frame, cursor) {
+  only(frame, ["turn", "block", "start", "delta"]);
+  if (frame.block !== cursor.block || !Number.isSafeInteger(frame.turn) || frame.turn < cursor.turn) badFrame();
+  if (frame.start !== (frame.turn === cursor.turn ? cursor.end : 0)) badFrame();
+  const pcm = decodePcm(frame.delta);
+  cursor.block += 1;
+  cursor.turn = frame.turn;
+  cursor.end = frame.start + pcm.length / 2;
+  return pcm;
+}
+
+function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
+  let inputNext = 0;
+  let rendered = { turn: 0, end: 0 };
+  let serverRetiredTurn = 0;
+  let retiredTurn = 0;
+  let lastCut = { turn: 0, samples: 0 };
+  let inputOpen = null;
+  let held = false;
+  let suppressOutput = false;
+  let holdGeneration = 0;
+  const pending = [];
+  const output = { block: 0, turn: 0, end: 0 };
+  function cut(turn) {
+    const fallback = rendered.turn === turn ? rendered.end : 0;
+    retiredTurn = Math.max(retiredTurn, turn);
+    const position = controls ? onCut(turn) : onCut();
+    const limit = output.turn === turn ? output.end : 0;
+    const samples = Number.isSafeInteger(position) && position >= 0 ? Math.min(position, limit) : fallback;
+    lastCut = { turn, samples };
+    return samples;
+  }
+
+  const receive = {
+    "response.output_audio.delta"(frame) {
+      const pcm = nextOutput(frame, output);
+      const { block, turn, start } = frame;
+      if (turn <= serverRetiredTurn) badFrame();
+      if (suppressOutput) retiredTurn = Math.max(retiredTurn, turn);
+      if (turn <= retiredTurn) return;
+      // Sequence the full reply even if the local playback queue is full.
+      if (pending.length >= WORKLET_BLOCKS) return;
+      pending.push({ block, turn, start, end: output.end });
+      if (pending.length === 1) watchPlayback(true);
+      const accepted = controls ? onAudio(pcm, block, { turn, start }) : onAudio(pcm, block);
+      if (accepted !== true) finish("slow_peer");
+    },
+    "output_audio_buffer.cleared"(frame, send) {
+      only(frame, ["turn"]);
+      const { turn } = frame;
+      if (!Number.isSafeInteger(turn) || turn < output.turn || turn <= serverRetiredTurn) badFrame();
+      serverRetiredTurn = turn;
+      // A locally cut turn still needs an acknowledgement if the provider
+      // independently requested the same cut while our control was in flight.
+      const samples = turn === lastCut.turn ? lastCut.samples : cut(turn);
+      send({ kind: "playback.cut_ack", turn, samples });
+    },
+    "build.resumed"(frame) {
+      only(frame, ["generation", "turn"]);
+      const { generation, turn } = frame;
+      if (!controls || !Number.isSafeInteger(generation) || generation <= 0 || generation > holdGeneration) badFrame();
+      if (!Number.isSafeInteger(turn) || turn < 0) badFrame();
+      if (held || generation !== holdGeneration) return;
+      retiredTurn = Math.max(retiredTurn, turn);
+      suppressOutput = false;
+    },
+    heartbeat(frame) { only(frame, []); },
+    error(frame) {
+      only(frame, ["code"]);
+      finish(failures.has(frame.code) ? frame.code : "protocol");
+    },
+  };
+  return {
+    receive(frame, send) {
+      if (!Object.hasOwn(receive, frame.kind)) badFrame();
+      receive[frame.kind](frame, send);
+    },
+    sendAudio(pcm, send, current) {
+      if (controls && inputOpen !== true || !current()) return true;
+      if (!(pcm instanceof Uint8Array) || pcm.length !== BLOCK_SAMPLES * 2) return finish("protocol");
+      const audio = btoa(String.fromCharCode(...pcm));
+      const handedOff = send({ kind: "input_audio_buffer.append", start: inputNext, audio }, current);
+      if (handedOff === true) inputNext += BLOCK_SAMPLES;
+      return handedOff !== false;
+    },
+    setInputGate(open, send) {
+      if (!controls || inputOpen === open) return true;
+      inputOpen = open;
+      return send({ kind: "build.input_gate", open });
+    },
+    setHold(next, send) {
+      if (!controls || held === next) return true;
+      held = next;
+      suppressOutput = true;
+      holdGeneration += 1;
+      const turn = held ? output.turn : 0;
+      const samples = held ? cut(turn) : 0;
+      return send({ kind: "build.hold", held, turn, samples, generation: holdGeneration });
+    },
+    interrupt(send) {
+      const { turn } = output;
+      if (!controls || suppressOutput || turn <= retiredTurn) return true;
+      const samples = cut(turn);
+      return send({ kind: "playback.interrupt", turn, samples });
+    },
+    consumed(block, played, samples) {
+      const current = pending.shift();
+      if (!current || block !== current.block || typeof played !== "boolean") return finish("protocol");
+      watchPlayback(pending.length > 0);
+      const prefix = current.turn === rendered.turn ? rendered.end : 0;
+      if (prefix !== current.start) return true;
+      const heard = Number.isSafeInteger(samples) ? samples : (played ? current.end - current.start : 0);
+      rendered = { turn: current.turn, end: Math.min(current.end, current.start + Math.max(0, heard)) };
+      return true;
+    },
+  };
+}
+
+export async function openVoiceWebSocket({
+  url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, tools, onToolCall, onToolRetired,
+}) {
+  const ticket = await issueTicket(signal);
+  if (signal?.aborted || !isCurrent()) throw new Error("scope_ended");
+  if (typeof ticket !== "string" || !ticketShape.test(ticket)) badFrame();
+  return attachVoiceSocket(
+    createWebSocket(url, [VOICE_PROTOCOL, `ticket.${ticket}`]),
+    { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired },
+  );
+}
+
+function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired }) {
+  const ready = Promise.withResolvers();
+  let closed = false;
+  let stream;
+  let incoming = 0;
+  let outgoing = 0;
+  let heartbeat;
+  let watchdog;
+  let playbackWatchdog;
+  let sendWatchdog;
+  socket.binaryType = "arraybuffer";
+
+  function finish(code, notify = true) {
+    if (closed) return false;
+    closed = true;
+    toolState.close();
+    clearInterval(heartbeat);
+    clearTimeout(watchdog);
+    clearTimeout(playbackWatchdog);
+    clearTimeout(sendWatchdog);
+    signal?.removeEventListener("abort", abort);
+    socket.removeEventListener("open", opened);
+    socket.removeEventListener("message", message);
+    socket.removeEventListener("close", lost);
+    socket.removeEventListener("error", lost);
+    socket.close();
+    ready.reject(new Error(code));
+    if (stream && notify) onEnd(code);
+    return false;
+  }
+
+  const watchPlayback = (pending) => {
+    clearTimeout(playbackWatchdog);
+    if (pending) playbackWatchdog = setTimeout(() => finish("slow_peer"), MEDIA_STALL_MS);
+  };
+  const state = wireState({ onAudio, onCut, finish, controls, watchPlayback });
+  const live = () => !closed && !signal?.aborted && isCurrent();
+  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, live });
+  const abort = () => finish("scope_ended");
+  const lost = () => finish("connection_lost");
+  const watch = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(lost, LEASE_MS);
+  };
+  const dropWhileBlocked = (needed) => {
+    sendWatchdog ??= setTimeout(() => {
+      sendWatchdog = undefined;
+      if (socket.bufferedAmount + needed > MEDIA_SEND_BYTES) finish("slow_peer");
+    }, MEDIA_STALL_MS);
+    return DROPPED_MEDIA;
+  };
+  const send = (body, mediaCurrent) => {
+    if (!live() || socket.readyState !== 1) return abort();
+    const bytes = encoder.encode(JSON.stringify({ v: 1, stream, seq: outgoing, ...body }));
+    const buffered = socket.bufferedAmount + bytes.byteLength;
+    if (mediaCurrent) {
+      if (!mediaCurrent()) return DROPPED_MEDIA;
+      if (buffered > MEDIA_SEND_BYTES) return dropWhileBlocked(bytes.byteLength);
+      clearTimeout(sendWatchdog);
+      sendWatchdog = undefined;
+    } else if (buffered > SEND_BYTES) return finish("slow_peer");
+    try { socket.send(bytes); } catch { return lost(); }
+    outgoing += 1;
+    return true;
+  };
+  const handle = {
+    sendAudio: (pcm, current = () => true) => !closed && state.sendAudio(pcm, send, current),
+    consumed: (block, played, samples) => !closed && state.consumed(block, played, samples),
+    setInputGate: (open) => !closed && state.setInputGate(open, send),
+    setHold: (held) => !closed && state.setHold(held, send),
+    interrupt: () => !closed && state.interrupt(send),
+    close: () => finish("stopped", false),
+  };
+
+  function opened() {
+    if (socket.protocol !== VOICE_PROTOCOL || socket.extensions) finish("protocol");
+  }
+
+  function accept(frame) {
+    if (frame.kind === "error") return state.receive(frame, send);
+    if (frame.kind !== "session.created") badFrame();
+    only(frame, []);
+    stream = frame.stream;
+    if (!controls) heartbeat = setInterval(() => send({ kind: "heartbeat" }), 2000);
+    ready.resolve(handle);
+  }
+
+  function message(event) {
+    if (!live()) return abort();
+    try {
+      const frame = decodeFrame(event.data, stream, incoming);
+      incoming += 1;
+      watch();
+      if (!stream) accept(frame);
+      else if (toolFrame(frame)) toolState.receive(frame, only, send);
+      else state.receive(frame, send);
+    } catch {
+      finish("protocol");
+    }
+  }
+
+  signal?.addEventListener("abort", abort, { once: true });
+  socket.addEventListener("open", opened);
+  socket.addEventListener("message", message);
+  socket.addEventListener("close", lost);
+  socket.addEventListener("error", lost);
+  watch();
+  if (!live()) abort();
+  return ready.promise;
+}

@@ -49,6 +49,7 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             TasksCreateParams,
             TaskAssigned
         ),
+        v1_optional_context_method!("tasks.file", tasks_file, TasksFileParams, TasksFileResult),
         v1_optional_context_method!("tasks.update", tasks_update, TasksUpdateParams, TaskAnswer),
         v1_optional_context_method!(
             "tasks.comment",
@@ -650,6 +651,30 @@ pub struct TasksCreateParams {
     pub later: Option<bool>,
     #[serde(flatten)]
     secret_write: TaskSecretWriteFields,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TasksFileParams {
+    pub project_id: String,
+    #[serde(deserialize_with = "crate::api::writes::operation_id")]
+    pub operation_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Lookup accepts only the project, operation and optional incarnation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_only: Option<bool>,
+    /// Refuse a request bound to a replaced or restored database.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_incarnation: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TasksFileResult {
+    pub task: Option<crate::store::task_filing::TaskFilingAcceptance>,
+    pub receipt_incarnation: String,
 }
 
 /// Only the fields present are applied. An absent field is not "set this to
@@ -1890,6 +1915,15 @@ fn tasks_create(
             params.waiting_on.as_deref().unwrap_or_default(),
         )
     })
+}
+
+fn tasks_file(
+    app: &mut AppState,
+    context: Option<&CallContext>,
+    params: TasksFileParams,
+) -> Result<TasksFileResult, ApiError> {
+    let context = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
+    app.tasks_file(context, params)
 }
 
 fn tasks_attach(

@@ -71,6 +71,9 @@ pub enum ProviderEvent {
         response_id: String,
         call_ids: Vec<String>,
     },
+    /// The results of a turn did not fit the model together, so it dropped
+    /// that turn. It takes the next one as usual.
+    ResultsTooLong,
 }
 
 #[derive(Clone)]
@@ -102,6 +105,8 @@ pub struct ProviderOutput {
     tools: ToolDefinitions,
     tool_items: HashMap<String, FunctionItem>,
     prompting: Prompting,
+    /// The results of the last turn did not fit, and its error is still to come.
+    overflowed: bool,
 }
 
 /// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
@@ -150,6 +155,7 @@ async fn connect_and_configure(
         tools,
         tool_items: HashMap::new(),
         prompting: Prompting::default(),
+        overflowed: false,
     };
     verify_created(&output.next_text().await?)?;
     input.send(provider_setup(&schema)?).await?;
@@ -316,7 +322,7 @@ impl ProviderOutput {
             "response.done" => self.finish(decode(text)?).map(Some),
             // A replacement reply can already be playing after a zero cut.
             // Keep receiving its media on the newly opened turn.
-            "error" => check_provider_error(decode(text)?),
+            "error" => self.excuse(decode(text)?),
             "response.function_call_arguments.done" => self.tool_call(decode(text)?),
             "edgeinstant.function_calls.cancelled" => self.cancel_tools(decode(text)?).map(Some),
             "input_audio_buffer.speech_started" => {
@@ -388,13 +394,17 @@ impl ProviderOutput {
 
     // Tool rounds finish their response before EdgeIn receives the results.
     // If the provider drops those calls later, it cancels the IDs separately.
-    fn cancel_tools(&self, event: CancelledTools<'_>) -> Result<ProviderEvent, ProviderError> {
+    fn cancel_tools(&mut self, event: CancelledTools<'_>) -> Result<ProviderEvent, ProviderError> {
         require(
             (1..=self.last_turn).contains(&event.turn)
                 && valid_id(event.response_id)
                 && (1..=MAX_OPEN_CALLS).contains(&event.call_ids.len())
                 && event.call_ids.iter().all(|id| call_id(id)),
         )?;
+        if event.reason == Some("tool_result_too_large") {
+            self.overflowed = true;
+            return Ok(ProviderEvent::ResultsTooLong);
+        }
         Ok(ProviderEvent::ToolsCancelled {
             turn: event.turn,
             response_id: event.response_id.into(),
@@ -414,6 +424,7 @@ impl ProviderOutput {
         require(valid_id(event.item.id) && valid_id(event.response_id))?;
         self.last_turn = event.turn;
         self.prompting.turn_began(event.turn);
+        self.overflowed = false;
         self.turn = Some(Turn {
             number: event.turn,
             item_id: event.item.id.to_owned(),
@@ -455,6 +466,18 @@ impl ProviderOutput {
         let turn = self.media_turn(&stream)?;
         require(!turn.sealed)?;
         turn.sealed = true;
+        Ok(None)
+    }
+
+    /// The errors that leave the session as it was. An overflow is followed by
+    /// one, and its code alone could mean any other bad request.
+    fn excuse(&mut self, event: ErrorEvent<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
+        let excused = match event.error.code {
+            "conversation_already_has_active_response" => true,
+            "invalid_input" => std::mem::take(&mut self.overflowed),
+            _ => false,
+        };
+        require(excused && event.error.kind == "invalid_request_error")?;
         Ok(None)
     }
 
@@ -602,14 +625,6 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
 }
 
-fn check_provider_error(event: ErrorEvent<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
-    require(
-        event.error.kind == "invalid_request_error"
-            && event.error.code == "conversation_already_has_active_response",
-    )?;
-    Ok(None)
-}
-
 #[derive(Deserialize)]
 struct ErrorEvent<'a> {
     #[serde(borrow)]
@@ -704,6 +719,8 @@ struct CancelledTools<'a> {
     response_id: &'a str,
     #[serde(borrow)]
     call_ids: Vec<&'a str>,
+    #[serde(default)]
+    reason: Option<&'a str>,
 }
 
 #[derive(Deserialize)]

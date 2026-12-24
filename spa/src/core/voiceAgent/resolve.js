@@ -94,7 +94,7 @@ const nextStep = Object.freeze({
 });
 
 /** What the model hears instead of a row: why, what to do next, and names to offer. */
-export function voiceTargetRefusal({ code, choices = [] }, kinds) {
+export function voiceTargetRefusal({ code, choices = [] }, kinds, limit) {
   const noun = kinds.length === 1 ? NOUNS[kinds[0]] : "one";
-  return packedChoices({ error: code, hint: nextStep[code](noun) }, choices);
+  return packedChoices({ error: code, hint: nextStep[code](noun) }, choices, limit);
 }

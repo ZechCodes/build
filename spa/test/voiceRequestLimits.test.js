@@ -41,7 +41,7 @@ describe("refusals in a row", () => {
     expect(onStop).not.toHaveBeenCalled();
   });
 
-  it.each(["declined", "held", "cancelled", "interrupted"])("doesn't count %s, which is no mistake of the model's", async (error) => {
+  it.each(["declined", "held", "cancelled", "interrupted", "no_room"])("doesn't count %s, which is no mistake of the model's", async (error) => {
     const { call, onStop } = limits();
     expect(await inTurn(6, () => call({ error }))).toEqual(times(6, () => ({ error })));
     expect(onStop).not.toHaveBeenCalled();

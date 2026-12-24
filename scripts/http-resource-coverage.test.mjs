@@ -45,10 +45,11 @@ const metadataUses = {
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
   ],
-  // #1890: The call and result events use only the authorized Voice socket.
+  // #1890 and #1976: The call and result events use only the authorized Voice socket.
   "core/voiceAgent/toolFrames.js": [
     ["response.function_call_arguments.done","const callKind = [\"response.function_call_arguments.done\"] ; const retireKind","95dccf1ad46270d28e17f69eea385c99939c5f6ea338952d62d64ce53461a91a"],
-    ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const invalid","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
+    ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const tooLongKind","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
+    ["build.results_too_long","const tooLongKind = [\"build.results_too_long\"] ; const invalid","5b84610d5fe4e1b0729074c9cbc0e543ab452278aa4b4515d5375b574e0a992f"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
   "core/projectPages/methods.js": [
@@ -783,22 +784,26 @@ const sourceFingerprintParts = {
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
-  "core/voiceAgent/dataReads.js": ["02986390", "56dc514d", "38b6bd8b", "608a1596", "3724c075", "6a3ceca9", "cc9cf229", "75edebe3"],
+  // #1976: fits recent messages to the room there is; RPC call sites are unchanged.
+  "core/voiceAgent/dataReads.js": ["575aab63", "c7b2859a", "808cf14b", "0182b8b0", "4dd5e778", "7e602372", "5318c2f6", "d6d0774d"],
   // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
   "core/voiceAgent/filing.js": ["26b2dc5f", "5d28df24", "e9163b75", "6db9db12", "b3f5c37f", "6367dc97", "48e9181d", "d3a881da"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
   // #1950: request pages come from one held list; RPC call sites are unchanged.
   // #1950: gives a request whole when it is read; RPC call sites are unchanged.
   // #1968: an empty list says what was searched; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["b8eb6cf7", "61af982e", "7533d0c3", "ebf3885c", "8eeb1afe", "b47dad49", "014f65a1", "7b3cdfec"],
+  // #1976: fits each lookup to the room there is; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["73c29c16", "0148f4f5", "2f4ff9dd", "5d31db89", "8a103192", "9187dafb", "3b032d2c", "fdb9e0f7"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
-  "core/voiceAgent/toolFrames.js": ["a9efe79a", "0781643b", "f343dc7e", "69215cd7", "22d0fa91", "f2ec1f88", "3cbf847a", "a8198728"],
+  // #1976: hears that the results of a reply were too long; no method.
+  "core/voiceAgent/toolFrames.js": ["5d894c88", "98d9c0ae", "78dc4013", "e1b0b5d6", "d2bfe20a", "b1310b7e", "a6cef4d9", "612da30b"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
   // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["c54f94d7", "535a48fb", "3debf57e", "ca458c58", "7ce8d675", "499493fc", "8df5daac", "6a3bfc0c"],
+  // #1976: passes that on; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["5936f6de", "282046bd", "0a9ab4f5", "4c0327b2", "869661a8", "2246d524", "5490779f", "cb8856c6"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

@@ -25,16 +25,16 @@ use super::{ToolDefinitions, VoiceService, BLOCK_BYTES};
 const DEADLINE: Duration = Duration::from_secs(5);
 
 /// One voice session: the app's end of it, and the model's.
-struct Session {
+pub(super) struct Session {
     app: WebSocketStream<DuplexStream>,
-    model: WebSocketStream<TcpStream>,
+    pub(super) model: WebSocketStream<TcpStream>,
     bridge: JoinHandle<()>,
     ready: Value,
     seq: u64,
 }
 
 impl Session {
-    async fn open(tools: Value) -> Self {
+    pub(super) async fn open(tools: Value) -> Self {
         let tools: ToolDefinitions = serde_json::from_value(tools).unwrap();
         let (port, model) = synthetic_provider_offered(&tools).await;
         let (bridge, app) = tokio::io::duplex(32 * 1024);
@@ -55,7 +55,7 @@ impl Session {
         }
     }
 
-    async fn send(&mut self, mut frame: Value) {
+    pub(super) async fn send(&mut self, mut frame: Value) {
         frame["v"] = json!(1);
         frame["stream"] = self.ready["stream"].clone();
         frame["seq"] = json!(self.seq);
@@ -70,7 +70,7 @@ impl Session {
             .await;
     }
 
-    async fn answer(&mut self, call: &str) {
+    pub(super) async fn answer(&mut self, call: &str) {
         self.send(json!({"kind":"conversation.item.create", "item":{
             "type":"function_call_output", "call_id":call, "output":"{}"}}))
             .await;
@@ -81,14 +81,14 @@ impl Session {
             .await;
     }
 
-    async fn speak(&mut self, marker: u8, start: usize) {
+    pub(super) async fn speak(&mut self, marker: u8, start: usize) {
         let audio = STANDARD.encode([marker; BLOCK_BYTES]);
         self.send(json!({"kind":"input_audio_buffer.append", "start":start, "audio":audio}))
             .await;
     }
 
     /// The next message for the app.
-    async fn heard(&mut self) -> Value {
+    pub(super) async fn heard(&mut self) -> Value {
         loop {
             let frame = self.app.next().await.unwrap().unwrap();
             if let Message::Binary(frame) = frame {
@@ -98,7 +98,7 @@ impl Session {
     }
 
     /// The next event for the model.
-    async fn told(&mut self) -> Value {
+    pub(super) async fn told(&mut self) -> Value {
         let event = self.model.next().await.unwrap().unwrap();
         serde_json::from_str(event.to_text().unwrap()).unwrap()
     }
@@ -114,13 +114,13 @@ impl Session {
         assert_eq!(call["call_id"], format!("call_{turn}"));
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         drop(self.app);
         self.bridge.await.unwrap();
     }
 }
 
-fn fixture() -> Value {
+pub(super) fn fixture() -> Value {
     serde_json::from_str(include_str!("../../../fixtures/api/voice/tools.json")).unwrap()
 }
 
@@ -213,7 +213,7 @@ async fn ending_a_turn_needs_a_call_id() {
     }
 }
 
-fn print(line: &Value) {
+pub(super) fn print(line: &Value) {
     println!("{line}");
 }
 
@@ -231,70 +231,25 @@ fn read_lines() -> mpsc::UnboundedReceiver<Value> {
     lines
 }
 
-/// A model that goes on making calls for as long as it gets answers. It says
-/// what it was told, so a test can see where it stopped.
-#[derive(Default)]
-struct LoopingModel {
-    turn: u64,
-    name: String,
-    /// Each call takes the next of these arguments, and then the first again.
-    arguments: Vec<Value>,
-    made: usize,
-}
-
-impl LoopingModel {
-    async fn call(&mut self, socket: &mut WebSocketStream<TcpStream>) {
-        // Within the rates the bridge allows a model and an app.
-        sleep(Duration::from_millis(60)).await;
-        let arguments = &self.arguments[self.made % self.arguments.len()];
-        self.turn += 1;
-        self.made += 1;
-        send_synthetic_call(socket, self.turn, &self.name, arguments).await;
-    }
-
-    async fn asked(&mut self, request: &Value, socket: &mut WebSocketStream<TcpStream>) {
-        self.name = request["name"].as_str().unwrap().into();
-        self.arguments = request["arguments"].as_array().unwrap().clone();
-        self.made = 0;
-        for kind in ["speech_started", "speech_stopped"] {
-            let event = json!({"type":format!("input_audio_buffer.{kind}")});
-            socket.send(Message::Text(event.to_string())).await.unwrap();
-        }
-        self.call(socket).await;
-    }
-
-    async fn told(&mut self, event: Value, socket: &mut WebSocketStream<TcpStream>) {
-        match event["type"].as_str().unwrap() {
-            "input_audio_buffer.append" => return,
-            "conversation.item.truncate" => {
-                let turn = self.turn;
-                assert_eq!(event["item_id"], format!("item_{turn}"));
-                let ended = json!({"type":"edgeinstant.function_calls.cancelled", "turn":turn,
-                    "response_id":format!("resp_{turn}"), "call_ids":[format!("call_{turn}")], "reason":"requested"});
-                socket.send(Message::Text(ended.to_string())).await.unwrap();
-            }
-            "conversation.item.create" if event["item"]["type"] == "function_call_output" => {
-                self.call(socket).await;
-            }
-            // Speaking a line is no reason for this model to stop.
-            "response.create" => self.call(socket).await,
-            _ => {}
-        }
-        print(&json!({"model":event}));
+pub(super) async fn user_speaks(socket: &mut WebSocketStream<TcpStream>) {
+    for kind in ["speech_started", "speech_stopped"] {
+        let event = json!({"type":format!("input_audio_buffer.{kind}")});
+        socket.send(Message::Text(event.to_string())).await.unwrap();
     }
 }
 
-/// Lets `spa/test/voiceRequestLimitsWire.test.js` run the app against this
-/// adapter and a model that never stops. It speaks JSON lines, and does nothing
-/// unless that test asks for it.
-#[tokio::test]
-async fn looping_model_wire_probe() {
-    if std::env::var_os("BUILD_VOICE_LOOPING_MODEL").is_none() {
-        return;
-    }
+/// A stand-in for the model, driven by an app test over this adapter.
+pub(super) trait ProbedModel {
+    /// The user asks it for something.
+    async fn asked(&mut self, request: &Value, socket: &mut WebSocketStream<TcpStream>);
+    /// The bridge sends it an event.
+    async fn told(&mut self, event: Value, socket: &mut WebSocketStream<TcpStream>);
+}
+
+/// Runs the app's side of a session over JSON lines on stdin and stdout.
+pub(super) async fn run_wire_probe(mut model: impl ProbedModel) {
     let mut lines = read_lines();
     let mut session = Session::open(lines.recv().await.unwrap()).await;
-    let mut model = LoopingModel::default();
     print(&json!({"frame":session.ready}));
     loop {
         tokio::select! {
@@ -322,4 +277,65 @@ async fn looping_model_wire_probe() {
         }
     }
     session.close().await;
+}
+
+/// A model that goes on making calls for as long as it gets answers. It says
+/// what it was told, so a test can see where it stopped.
+#[derive(Default)]
+struct LoopingModel {
+    turn: u64,
+    name: String,
+    /// Each call takes the next of these arguments, and then the first again.
+    arguments: Vec<Value>,
+    made: usize,
+}
+
+impl LoopingModel {
+    async fn call(&mut self, socket: &mut WebSocketStream<TcpStream>) {
+        // Within the rates the bridge allows a model and an app.
+        sleep(Duration::from_millis(60)).await;
+        let arguments = &self.arguments[self.made % self.arguments.len()];
+        self.turn += 1;
+        self.made += 1;
+        send_synthetic_call(socket, self.turn, &self.name, arguments).await;
+    }
+}
+
+impl ProbedModel for LoopingModel {
+    async fn asked(&mut self, request: &Value, socket: &mut WebSocketStream<TcpStream>) {
+        self.name = request["name"].as_str().unwrap().into();
+        self.arguments = request["arguments"].as_array().unwrap().clone();
+        self.made = 0;
+        user_speaks(socket).await;
+        self.call(socket).await;
+    }
+
+    async fn told(&mut self, event: Value, socket: &mut WebSocketStream<TcpStream>) {
+        match event["type"].as_str().unwrap() {
+            "input_audio_buffer.append" => return,
+            "conversation.item.truncate" => {
+                let turn = self.turn;
+                assert_eq!(event["item_id"], format!("item_{turn}"));
+                let ended = json!({"type":"edgeinstant.function_calls.cancelled", "turn":turn,
+                    "response_id":format!("resp_{turn}"), "call_ids":[format!("call_{turn}")], "reason":"requested"});
+                socket.send(Message::Text(ended.to_string())).await.unwrap();
+            }
+            "conversation.item.create" if event["item"]["type"] == "function_call_output" => {
+                self.call(socket).await;
+            }
+            // Speaking a line is no reason for this model to stop.
+            "response.create" => self.call(socket).await,
+            _ => {}
+        }
+        print(&json!({"model":event}));
+    }
+}
+
+/// Lets `spa/test/voiceRequestLimitsWire.test.js` run the app against a model
+/// that never stops. It does nothing unless that test asks for it.
+#[tokio::test]
+async fn looping_model_wire_probe() {
+    if std::env::var_os("BUILD_VOICE_LOOPING_MODEL").is_some() {
+        run_wire_probe(LoopingModel::default()).await;
+    }
 }

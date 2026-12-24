@@ -332,3 +332,25 @@ it("says when it could not read what the task is asking", async () => {
   server.failing.add("task-1");
   await expect(call("read_task", { task: "#1" })).resolves.toMatchObject({ status: "looked_up", note: expect.stringMatching(/could not read/iu) });
 });
+
+it("counts only the requests there was room for as given", async () => {
+  const asks = ["Blue or green?", "North or south?", "Now or later?"].map((body, at) => waitingTask(at + 1, `Choose option ${at + 1}`, [ask(`tc-${at + 1}`, body)]));
+  const server = taskBridge(...asks);
+  const call = await voiceOn(server, { room: 420 });
+  const { total, rows, next_offset: next, note } = await call.thenUserSpeaks("list_requests");
+  expect([total, rows.length, next]).toEqual([3, 1, 1]);
+  expect(note).toContain("2 more not shown. Ask again with offset 1.");
+  const heard = asks.findIndex(({ timeline: [{ body }] }) => body === rows[0].request) + 1;
+  const unheard = [1, 2, 3].find((number) => number !== heard);
+  await expect(call("answer_request", { request: `#${unheard}`, text: "Yes." })).resolves.toMatchObject({ error: expect.stringMatching(/^request_/u) });
+  expect(server.comments).toEqual([]);
+  await expect(call("answer_request", { request: `#${heard}`, text: "Yes." })).resolves.toEqual({ status: "answered" });
+});
+
+it("reads a task in the room there is, and says how to get the rest", async () => {
+  const waiting = waitingTask(1, "Retry uploads", [ask("tc-1", TRIES)]);
+  waiting.task.body = "word ".repeat(120);
+  const call = await voiceOn(taskBridge(waiting), { room: 480 });
+  const answer = await call("read_task", { task: "#1" });
+  expect(answer).toMatchObject({ requests: [{ request: TRIES }], body: "", note: expect.stringContaining("Read this task again on its own to get more.") });
+});

@@ -117,6 +117,9 @@ pub(super) enum ServerFrame<'a> {
         call_id: &'a str,
         reason: &'static str,
     },
+    /// The results of a turn did not fit the model together, so nothing answers it.
+    #[serde(rename = "build.results_too_long")]
+    ResultsTooLong,
     #[serde(rename = "build.resumed")]
     Resumed { generation: u64, turn: u64 },
     #[serde(rename = "heartbeat")]

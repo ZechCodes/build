@@ -305,6 +305,30 @@ it("tells each call when the user last spoke or pressed, which approving a quest
   voice.stop();
 });
 
+it("passes on that the answers were too long, unless nobody asked for them", async () => {
+  const { voice, ready, attempt } = fixture();
+  const onResultsTooLong = vi.fn();
+  voice.setToolCallHandler(vi.fn(), { onResultsTooLong });
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  const session = attempt();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledOnce();
+  expect(voice.state().connection).toBe("live");
+
+  voice.announce("Task 7 is finished.");
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledOnce();
+  session.onHeard();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledTimes(2);
+
+  voice.stop();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledTimes(2);
+});
+
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {
   const { voice, ready, announce, attempt } = fixture();
   const run = vi.fn(async () => ({ ok: true }));

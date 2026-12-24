@@ -1963,6 +1963,23 @@ place that matches nothing is refused, never ignored. Arguments a tool cannot
 take are refused with the name of each one and what is wrong with it, without
 the value (`toolDefinitions.js`).
 
+Those 4,096 tokens are for all the results of one reply together, and a model can
+make eight calls in one. The answers of a reply therefore share 4,096 bytes, with
+32 for whatever marks one off from the next (`replyRoom.js`). A token is never
+less than a byte, so that fits in any script without counting tokens. What a
+change came to, refusals and other short answers (480 bytes, an eighth) are given
+whole and at once. Longer lookups wait until 150 ms after the reply's last call,
+and until its other calls are answered or ask the user something on screen. They
+then share what is left, and each says what it left out. A lookup on its own has
+all the room. Waiting loses no time: the provider uses no result before it has
+them all.
+
+If the provider still finds the results too long, for the reply or for the whole
+conversation, it drops the turn (`tool_result_too_large`) and keeps the session.
+So does the bridge. It sends the app `{"kind": "build.results_too_long"}` without
+the provider's words, and the app shows and speaks the reason and that voice is
+still on. Any other provider error still ends the session.
+
 Rows and choices carry an `id` such as `agent-k7p2`, and every tool that takes a
 target accepts it. `targetIds.js` draws them at random, never reuses one and
 keeps them for the whole voice session, so names and messages cannot contain a

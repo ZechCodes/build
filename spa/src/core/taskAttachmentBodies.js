@@ -115,6 +115,14 @@ function hasAllBytes(body) {
   return parts.reduce((size, part) => size + atob(part).length, 0) >= Number(body.size);
 }
 
+function loadedMedia(body) {
+  const size = Number(body.size) || 0;
+  const pages = Array.isArray(body.content_b64)
+    ? body.content_b64
+    : splitPieces([body.content_b64 || ""], size).map((page) => page.body);
+  return { mime: body.mime, size, pages };
+}
+
 /** One task's attachment loader. `load` returns `{ mime, size, pages }`, with
  *  each page a base64 string the shared Blob helper decodes independently. */
 export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
@@ -142,28 +150,30 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
     },
   });
 
+  const bodyOf = (path) => bodies.read(path) ?? answered.get(path);
+
+  /** Ask for a path that is not held, or for any path when `fresh`. A read that
+   *  stopped short of the whole file is asked for once more. */
+  async function completeBody(path, fresh) {
+    // A key whose record was looked up already goes to the wire.
+    if (fresh) await bodies.hydrate([path]);
+    if (fresh || !bodies.has(path)) await bodies.ensure([path]);
+    if (!hasAllBytes(bodyOf(path))) await bodies.ensure([path]);
+    const body = bodyOf(path);
+    answered.delete(path);
+    if (!hasAllBytes(body)) throw new Error("This attachment could not be loaded completely.");
+    return body;
+  }
+
   let swept;
   return {
     /** `fresh` asks the wire again past a copy already kept, for a Retry. */
     async load(path, { fresh = false } = {}) {
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;
-      // A key whose record was looked up already goes to the wire.
-      if (fresh) await bodies.hydrate([path]);
-      if (fresh || !bodies.has(path)) await bodies.ensure([path]);
-      let body = bodies.read(path) ?? answered.get(path);
-      if (!hasAllBytes(body)) {
-        await bodies.ensure([path]);
-        body = bodies.read(path) ?? answered.get(path);
-      }
-      answered.delete(path);
-      if (!hasAllBytes(body)) throw new Error("This attachment could not be loaded completely.");
+      const body = await completeBody(path, fresh);
       await trimNewVideo(deviceId, taskId, path, body);
-      const size = Number(body.size) || 0;
-      const pages = Array.isArray(body.content_b64)
-        ? body.content_b64
-        : splitPieces([body.content_b64 || ""], size).map((page) => page.body);
-      return { mime: body.mime, size, pages };
+      return loadedMedia(body);
     },
     forget: (path) => {
       answered.delete(path);

@@ -1932,7 +1932,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.63.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.64.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.64.0 advertises `tasks.file` and its optional HTTP resource for
+  retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
   3.63.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
   3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
   `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
@@ -3112,6 +3114,18 @@ clear uses the same receipt with an empty descriptor list. Project or row
 deletion retains the operation identity and removes the descriptors.
 Only a fresh result carries the observation used for post-commit publication
 and assignment. Ordinary task calls with no secret intent remain receipt-free.
+
+#### Voice filing receipts (#1892)
+
+`tasks.file` uses the tracker creation validator and the observed receipt
+writer. A verified device-user Opening scopes the UUID to its device.
+The project, normalized title and normalized body determine replay equality.
+One FULL transaction writes the backlog task, its `created` event with
+`source: "voice"`, and the immutable task ID and number receipt. Only the
+fresh commit publishes task changes. A receipt-only request reads that
+identity without writing. Its `receipt_incarnation` uses the database sync
+incarnation, which persists through normal restarts and rotates with store
+replacement, an explicit restore or an incompatible sync definition.
 
 #### Task secret stage storage (#1278)
 

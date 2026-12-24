@@ -112,12 +112,14 @@ describe("HTTP session adapter and fences", () => {
     session.close();
   });
 
-  it("accepts the 195-operation 3.62, 190-operation 3.61, 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings, not one missing a required operation", () => {
+  it("accepts the current and older operation sets while enforcing baseline operations", () => {
     const routes = createHttpRoutes(resources);
     const all = resources.transport.operation_ids;
-    expect(all).toHaveLength(195);
+    expect(all).toHaveLength(196);
     expect(all).toEqual(expect.arrayContaining(webhookOperations));
-    const withoutInboxActions = all.filter((id) => !inboxActionOperations.includes(id));
+    const withoutFiling = all.filter((id) => id !== "tasks_file");
+    expect(withoutFiling).toHaveLength(195);
+    const withoutInboxActions = withoutFiling.filter((id) => !inboxActionOperations.includes(id));
     expect(withoutInboxActions).toHaveLength(190);
     const withoutDetails = withoutInboxActions.filter((id) => !detailOperations.includes(id));
     expect(withoutDetails).toHaveLength(185);
@@ -128,7 +130,9 @@ describe("HTTP session adapter and fences", () => {
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.62.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.64.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.63.0", withoutFiling), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.62.0", withoutFiling), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.61.0", withoutInboxActions), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.60.0", withoutDetails), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.58.0", withoutMetrics), routes)).not.toThrow();
@@ -139,7 +143,7 @@ describe("HTTP session adapter and fences", () => {
 
   it("refuses an opening missing any operation outside the shared optional fixture", () => {
     expect(optional.legacy_client_optional).toEqual([
-      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations,
+      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations,
     ]);
     expect(optional.bridge_withheld).toEqual(webhookOperations);
     const allowed = new Set([...optional.legacy_client_optional, ...optional.bridge_withheld]);
@@ -150,13 +154,13 @@ describe("HTTP session adapter and fences", () => {
     };
     const accepted = resources.operations.map(({ operationId }) => operationId).filter(accepts);
     expect(accepted).toEqual(resources.operations.map(({ operationId }) => operationId).filter((id) => allowed.has(id)));
-    expect(accepted).toHaveLength(23);
+    expect(accepted).toHaveLength(24);
   });
 
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...webhookOperations, ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...webhookOperations, ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };

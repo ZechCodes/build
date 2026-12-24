@@ -284,7 +284,7 @@ fn valid_operation_id(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok_and(|id| id.hyphenated().to_string() == value)
 }
 
-fn operation_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+pub(crate) fn operation_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let value = String::deserialize(deserializer)?;
     if !valid_operation_id(&value) {
         return Err(D::Error::custom("operation_id must be a canonical UUID"));

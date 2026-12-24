@@ -13,7 +13,7 @@ const managementOperations = ["secrets_inventory", "secrets_edit"];
 const legacyOptionalOperations = [
   taskSecretDetailOperation, ...managementOperations,
   "project_set_task_stall_thresholds", "tasks_dismiss_ask", "thread_dismiss_failed",
-  "bridge_install_rift", "bridge_rift_install_status", "device_metrics",
+  "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics",
   "device_metrics_history", "project_activity", "project_activity_commits", "project_disk", "project_measure_disk",
   "conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze",
 ];

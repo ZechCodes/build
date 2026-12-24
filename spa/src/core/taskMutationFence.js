@@ -5,7 +5,7 @@
 // environment.delete removes only an empty environment and is also non-task.
 const taskWrites = new Set([
   "tasks.assign", "tasks.attach", "tasks.close", "tasks.comment", "tasks.create", "tasks.dismiss_ask",
-  "tasks.read_through", "tasks.reopen", "tasks.snooze", "tasks.unsnooze", "tasks.unwatch", "tasks.update",
+  "tasks.file", "tasks.read_through", "tasks.reopen", "tasks.snooze", "tasks.unsnooze", "tasks.unwatch", "tasks.update",
   "tasks.waiting_on.add", "tasks.waiting_on.remove", "tasks.watch",
   "tasks.review.act", "tasks.review.close", "tasks.review.complete", "tasks.review.merge",
   "tasks.review.open", "tasks.review.push", "tasks.review.refresh", "tasks.review.reopen",

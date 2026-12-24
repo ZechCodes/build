@@ -45,10 +45,10 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 195 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 196 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 195);
+  assert.equal(m.operations.length, 196);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -104,7 +104,7 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
   const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
@@ -132,7 +132,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 23);
+  assert.equal(accepted.length, 24);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -157,14 +157,17 @@ test("failed-message dismissal is available on new openings and optional on olde
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });
 
-test("desktop opens the 195-operation 3.62, 190-operation 3.61, 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings", () => {
+test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 195);
+  assert.equal(current.transport.operation_ids.length, 196);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const withoutInboxActions = current.transport.operation_ids.filter((id) => !inboxActions.includes(id));
+  const withoutFiling = current.transport.operation_ids.filter((id) => id !== "tasks_file");
+  assert.equal(withoutFiling.length, 195);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutFiling }));
+  const withoutInboxActions = withoutFiling.filter((id) => !inboxActions.includes(id));
   assert.equal(withoutInboxActions.length, 190);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutInboxActions }));
   const withoutDetails = withoutInboxActions.filter((id) => !detailOperations.includes(id));

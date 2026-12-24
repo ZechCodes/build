@@ -41,7 +41,7 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.63.0 has 195
+Manifest version 1 identifies the resource schema. Wire 3.64.0 has 196
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
@@ -57,6 +57,16 @@ a session with an earlier bridge.
 Failed-message dismissal uses `POST /v1/entities/{entity_id}/failed-message-dismissals`.
 The device user needs `bridge:write`. The reply carries the committed dismissal
 marker and its thread ID. Its operation is optional for earlier bridges.
+
+Voice filing uses `POST /v1/projects/{project_id}/tasks/file` through a
+verified device-user Opening with `bridge:write`. `tasks.file` is its own
+greeting capability and `tasks_file` is an optional Opening operation.
+Pass the canonical UUID as JSON `operation_id`. A reply carries the saved
+task ID and number and a `receipt_incarnation`. Pass `receipt_only: true`
+with the operation ID and no task text to read the receipt, or to obtain the
+incarnation before submitting. An absent receipt returns `task: null`.
+Supply the saved `receipt_incarnation` on reconciliation or resubmission
+to refuse a request against a different database incarnation.
 
 The OpenAPI describes actual placement, headers, auth and wire envelopes. Its
 domain parameter/result schemas are explicitly incomplete: the registry has no

@@ -4,7 +4,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { loadChatOverviewModules, seedChatOverview } from "./chatOverviewSeed.mjs";
+import { chatOverviewModuleGroups, loadChatOverviewModules, seedChatOverview } from "./chatOverviewSeed.mjs";
 
 const directory = process.env.CAPTURE_DIR || "/tmp/thing-icons-evidence";
 await mkdir(directory, { recursive: true });
@@ -23,6 +23,8 @@ const MODULES = {
   inbox: "src/core/inboxGroupView.js",
   review: "src/core/taskReviewSummaryRender.js",
 };
+// The app first: its module graph has a cycle that only resolves from there.
+const APP = { app: "src/app.js" };
 const VIEWPORTS = [["desktop", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844, hasTouch: true }]];
 
 /** Runs in the page. */
@@ -40,23 +42,29 @@ function drawSurfaces() {
     <p>${review.taskReviewSummaryHtml({ status: "open" })}</p>
     <div id="inbox-rail" style="position:static;width:280px;height:200px"><div id="inbox-add"></div></div>`;
   inbox.mountInboxAdd(document.querySelector("#inbox-add"), () => {});
-  document.querySelector("#inbox-add button").click();
+  document.querySelector("#inbox-add .caret").click();
 }
 
-const session = await openLayoutSession({ moduleGroups: [MODULES] });
+/** One surface failing leaves the others to be drawn; the run still fails. */
+async function attempt(name, draw) {
+  try { await draw(); } catch (error) { process.exitCode = 1; console.error(`${name}:`, error); }
+}
+
+const session = await openLayoutSession({ moduleGroups: [...chatOverviewModuleGroups(), MODULES].map(Object.values) });
 try {
   for (const [label, viewport] of VIEWPORTS) {
     for (const theme of ["light", "dark"]) {
-      await session.withPage(async ({ page, basePath }) => {
+      await attempt(`surfaces ${label} ${theme}`, () => session.withPage(async ({ page, basePath }) => {
         await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
         await mountLayout(page, '<main id="surfaces"></main>', { basePath, styles: "#surfaces{padding:16px;display:grid;gap:16px}" });
+        await loadBrowserModules(page, APP, basePath);
         await loadBrowserModules(page, MODULES, basePath);
         await page.evaluate((name) => { document.documentElement.dataset.theme = name; }, theme);
         await page.evaluate(drawSurfaces);
         await page.screenshot({ path: join(directory, `surfaces-${label}-${theme}.png`), fullPage: true });
-      }, viewport);
+      }, viewport));
     }
-    await session.withPage(async ({ page, basePath }) => {
+    await attempt(`overview ${label}`, () => session.withPage(async ({ page, basePath }) => {
       const shell = `<div id="shell"><div id="view"><div id="view-head"><header id="toolbar"></header><nav id="dir-rail"></nav></div>
         <div id="view-body"><main id="root"></main><aside id="agent-rail" aria-label="Agents"></aside></div></div></div>`;
       await mountLayout(page, shell, { basePath });
@@ -68,6 +76,6 @@ try {
       await toggle.click();
       await page.locator(".rail-overview-add").first().waitFor();
       await page.screenshot({ path: join(directory, `overview-${label}.png`) });
-    }, viewport);
+    }, viewport));
   }
 } finally { await session.close(); }

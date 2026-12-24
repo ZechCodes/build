@@ -135,7 +135,7 @@
 .task-chat-item.has-head { padding-top: 14px; }
 .task-chat-column { min-width: 0; }
 .task-chat-message { padding-top: 10px; }
-.task-chat-user-body { --task-comment-background: color-mix(in srgb, var(--mint) 12%, var(--chat)); }
+:is(.task-chat-message, .task-chat-brief) > .task-chat-user-body { --task-comment-background: color-mix(in srgb, var(--mint) 12%, var(--chat)); }
 /* A pinned author row stands at the transcript's top edge: sticky offsets
    start inside the scroller's top padding, so `top:0` left a strip of moving
    text above it (#1723). The row's glass reaches up through the card's 9px top

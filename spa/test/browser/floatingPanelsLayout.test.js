@@ -94,10 +94,10 @@ function seen() {
   const list = document.querySelector("[data-floating-panels-body]");
   const field = document.querySelector("[data-task-composer] textarea");
   return {
-    chat: box("#task-chat"), header: box(".task-chat-header"), identity: box("[data-task-chat-identity]"),
+    chat: box("#task-chat"), header: box(".task-chat-header"), controls: box("[data-task-chat-meta]"),
     bar: box("[data-floating-panels-bar]"), clip: box("[data-floating-panels-clip]"), panel: box(".floating-panels-panel"),
     veil: box(".floating-panels-veil"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
-    first: box(".task-chat-transcript > li"), scrollTop: scroller.scrollTop,
+    first: box("[data-task-chat-message]:not([hidden]), .task-chat-transcript > li"), scrollTop: scroller.scrollTop,
     listScrolls: list.scrollHeight > list.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth
       || list.scrollWidth > list.clientWidth,
     cutStatuses: [...document.querySelectorAll(".task-relation .task-status")]
@@ -128,7 +128,7 @@ describe.each([
       expect(before.bar.top).toBeGreaterThanOrEqual(before.header.bottom);
       expect((before.bar.left + before.bar.right) / 2).toBeCloseTo((before.chat.left + before.chat.right) / 2, 0);
       expect(before.clip.height).toBe(0);
-      expect(before.identity.right).toBeLessThanOrEqual(before.chat.right);
+      expect(before.controls.right).toBeLessThanOrEqual(before.chat.right);
       expect(before.scroll.top).toBeCloseTo(before.header.bottom, 0);
 
       await pill(page, "subtasks").click();
@@ -177,13 +177,13 @@ it.each([
 ])("says %s under the title, and the device once beside the project", async (name, over, words) => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { over });
-    const line = page.locator("[data-task-chat-identity]");
-    expect(await line.locator("> .task-status").innerText()).toBe(words[0]);
-    expect(await line.locator("> .task-status + *").innerText()).toContain(words[1]);
+    const controls = page.locator("[data-task-chat-meta]");
+    expect(await controls.locator("[data-task-status-menu]").innerText()).toBe(words[0]);
+    expect(await controls.locator("[data-task-assign]").innerText()).toContain(words[1]);
     expect(await page.locator(".task-chat-header").getByText("Studio", { exact: true }).count()).toBe(1);
     expect(await page.locator("[data-task-chat-crumb]").getByText("Studio", { exact: true }).count()).toBe(1);
-    const { identity, chat } = await page.evaluate(seen);
-    expect(identity.right).toBeLessThanOrEqual(chat.right);
+    const { controls: row, chat } = await page.evaluate(seen);
+    expect(row.right).toBeLessThanOrEqual(chat.right);
     await captureLayout(page, `task-header-${words[0].split(" ")[0].toLowerCase()}-320.png`);
   }, { width: 320, height: 640 });
 }, 60_000);

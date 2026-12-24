@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 import tools from "../../fixtures/api/voice/tools.json";
+import map from "../../fixtures/api/voice/starting-map.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
@@ -76,6 +77,14 @@ describe("Voice WSS", () => {
       expect(f.onEnd).toHaveBeenCalledExactlyOnceWith(reason);
     },
   );
+
+  it("sends the starting map before anything else", async () => {
+    const f = fixture({ controls: true, startingMap: map });
+    const stream = await handshake(f);
+    stream.setInputGate(true);
+    expect(f.socket.sent.map(({ seq, kind }) => [seq, kind])).toEqual([[0, "build.context"], [1, "build.input_gate"]]);
+    expect(f.socket.sent[0]).toEqual(frame(0, { kind: "build.context", ...map }));
+  });
 
   it("waits for the reason while the socket is closing", async () => {
     const f = fixture();

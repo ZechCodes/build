@@ -15,6 +15,7 @@ import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
+import { startingMap } from "./startingMap.js";
 import { voiceTargetIds } from "./targetIds.js";
 import { createVoiceConfirmations } from "./toolPreview.js";
 import { VOICE_TOOLS } from "./toolDefinitions.js";
@@ -196,7 +197,13 @@ export function mountBuildVoiceTools(account) {
     const offered = await policy.offered([...definitions.keys()]);
     return offered.map((name) => definitions.get(name));
   };
-  voiceController.setToolCallHandler(handler, { tools });
+  /** Names the user lets voice look up without asking, and otherwise none. */
+  const mapForModel = async ({ signal }) => {
+    const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted });
+    const { value } = await policy.dispatch("get_context", async (settings) => startingMap(await context.directory(settings)));
+    return value;
+  };
+  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel });
   return () => {
     session = null;
     voiceController.setToolCallHandler(null);

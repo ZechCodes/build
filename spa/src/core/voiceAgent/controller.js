@@ -185,7 +185,7 @@ export function createVoiceController({ connect } = {}) {
         publish({ outputLevel, playback: outputLevel ? "playing" : "idle" });
       },
       onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
-      schema: tools.schema, onToolRetired: tools.retire,
+      schema: tools.schema, startingMap: tools.startingMap, onToolRetired: tools.retire,
       // Until the user is heard or approves a question after an update, nobody may have asked for the call.
       onHeard: () => {
         if (!current() || !canSend()) return;
@@ -200,8 +200,8 @@ export function createVoiceController({ connect } = {}) {
     };
   }
 
-  function setToolCallHandler(handler, { tools } = {}) {
-    const registration = { handler, tools };
+  function setToolCallHandler(handler, { tools, startingMap } = {}) {
+    const registration = { handler, tools, startingMap };
     attempt?.tools.cancelAll("cancelled");
     toolRegistration = registration;
     return () => {

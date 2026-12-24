@@ -33,7 +33,7 @@ function callControls(lifetime, { isLive, isHeld, onApproved }, remainingMs) {
 }
 
 /** Each admitted call has authority only until its session or call is retired. */
-export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isRegistered, onApproved = () => {} }) {
+export function createToolDispatch({ handler, tools, startingMap, signal, isLive, isHeld, isRegistered, onApproved = () => {} }) {
   const pending = new Map();
 
   function retire(id, reason = "cancelled") {
@@ -41,13 +41,19 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
     pending.delete(id);
   }
 
-  async function schema() {
+  /** What the registration supplies for this session, and nothing when it can't. */
+  async function supplied(source) {
     try {
-      const definitions = typeof tools === "function" ? await tools({ signal }) : tools;
-      return !signal.aborted && isRegistered() && Array.isArray(definitions) ? definitions : [];
+      const value = typeof source === "function" ? await source({ signal }) : source;
+      return !signal.aborted && isRegistered() ? value : undefined;
     } catch {
-      return [];
+      return undefined;
     }
+  }
+
+  async function schema() {
+    const definitions = await supplied(tools);
+    return Array.isArray(definitions) ? definitions : [];
   }
 
   function refusal(call) {
@@ -86,7 +92,7 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
   }
 
   return {
-    schema, dispatch, retire,
+    schema, startingMap: () => supplied(startingMap), dispatch, retire,
     busy: () => pending.size > 0,
     cancelAll: (reason) => { for (const id of pending.keys()) retire(id, reason); },
   };

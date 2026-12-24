@@ -1,3 +1,4 @@
+import map from "../../fixtures/api/voice/starting-map.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as transport from "@build/secure-transport";
 // What the real bridge adds to its `session.hello` reply on a peer connection.
@@ -88,7 +89,7 @@ async function talking() {
 describe("what a peer session offers", () => {
   it("takes the bridge's own greeting for voice, and makes no channel for it", async () => {
     const { session, peer } = await greeted();
-    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true });
+    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true });
     expect(session.voiceSupport()).toBe(session.voiceSupport());
     expect(peer.link.voiceChannel).not.toHaveBeenCalled();
   });
@@ -263,6 +264,19 @@ const spokenFrames = async (peer) => (await peer.heard())
 const asksFor = (text) => ({ kind: "conversation.item.create",
   item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
 
+describe("the starting map on a peer", () => {
+  it.each([["takes it", greeting, ["build.context", "build.input_gate"]],
+    ["did not offer it", { ...greeting, capabilities: greeting.capabilities.filter((name) => name !== "voice.context.v1") }, ["build.input_gate"]],
+  ])("reaches only a bridge that %s", async (_name, said, kinds) => {
+    const { session, peer } = await greeted(said);
+    const { ready } = start(session, { startingMap: map });
+    peer.channel().open();
+    await admit(peer);
+    (await ready).setInputGate(true);
+    await vi.waitFor(async () => expect((await spokenFrames(peer)).map(({ kind }) => kind)).toEqual(kinds));
+  });
+});
+
 describe("spoken updates on a peer", () => {
   const FINISHED = "Read this sentence aloud exactly as written: Task 7 is finished.";
   const createTask = { name: "create_task", arguments: { title: "Nobody asked for this" } };
@@ -387,7 +401,7 @@ describe("what ends voice, and nothing else", () => {
     await ended(stood, "scope_ended");
     expect(stood.session.voiceSupport()).toBeNull();
     stood.peer.recover(false);
-    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true });
+    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true });
     const from = (await stood.peer.heard()).length;
     const next = start(stood.session);
     await admit(stood.peer, from);

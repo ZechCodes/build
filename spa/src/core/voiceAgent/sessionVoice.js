@@ -1,6 +1,6 @@
 import { httpFailure } from "../httpEndpoint.js";
 import { createPeerVoiceLine } from "../peerVoiceLine.js";
-import { voicePeerSupport } from "./descriptor.js";
+import { supportedVoice, voicePeerSupport } from "./descriptor.js";
 import { openPeerVoice } from "./peerVoice.js";
 import { createSoleVoice } from "./soleVoice.js";
 
@@ -34,8 +34,7 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
         return openPeerVoice({
           line, deviceId, sessionId, bridgeEpoch: bridgeEpoch.current()?.bridge_epoch,
           signal: session.signal, isCurrent: session.isCurrent,
-          tools: support.tools ? session.tools : undefined, controls: support.controls === 2,
-          announcements: support.announcements === true,
+          ...supportedVoice(support, session),
           onAudio: session.onAudio, onCut: session.onCut, onEnd: session.onEnd,
           onToolCall: session.onToolCall, onToolRetired: session.onToolRetired,
         });

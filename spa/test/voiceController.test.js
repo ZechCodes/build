@@ -149,9 +149,11 @@ it("requires deliberate takeover, forwards its opaque choice, and recovers with 
 it("fails closed on schema read errors and fences retired calls", async () => {
   const { voice, ready, attempt } = fixture();
   const run = vi.fn(() => new Promise(() => {}));
-  voice.setToolCallHandler(run, { tools: () => Promise.reject(new Error("Cache unavailable")) });
+  const unavailable = () => Promise.reject(new Error("Cache unavailable"));
+  voice.setToolCallHandler(run, { tools: unavailable, startingMap: unavailable });
   const started = voice.start();
   await expect(attempt().schema()).resolves.toEqual([]);
+  await expect(attempt().startingMap()).resolves.toBeUndefined();
   ready.resolve();
   await started;
   const call = attempt().onToolCall({ id: "retired", name: "read", arguments: {} });

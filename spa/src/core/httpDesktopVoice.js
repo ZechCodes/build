@@ -1,6 +1,6 @@
 import { nativeVoiceApi, voiceProofBrowser } from "../config.js";
 import { httpFailure } from "./httpEndpoint.js";
-import { VOICE_PROTOCOL, voiceOpeningSupport } from "./voiceAgent/descriptor.js";
+import { supportedVoice, VOICE_PROTOCOL, voiceOpeningSupport } from "./voiceAgent/descriptor.js";
 
 function voiceValue(envelope) {
   if (envelope?.ok === true) return;
@@ -78,11 +78,11 @@ class NativeVoiceSocket extends EventTarget {
   }
 }
 
-function voiceRequest({ opening_generation }, support, { takeover, tools }) {
+function voiceRequest({ opening_generation }, { tools }, { takeover }) {
   return {
     opening_generation,
     ...(takeover != null && { takeover }),
-    ...(support.tools && tools?.length && { tools }),
+    ...(tools && { tools }),
   };
 }
 
@@ -118,8 +118,8 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
   async function dial(held, options, { signal, isCurrent, release }) {
     const { attachVoiceSocket } = await import("./voiceAgent/wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
-    const support = voiceOpeningSupport(held);
-    const request = voiceRequest(held, support, options);
+    const supported = supportedVoice(voiceOpeningSupport(held), options);
+    const request = voiceRequest(held, supported, options);
     const socket = new NativeVoiceSocket(api);
     const abandon = () => socket.close();
     signal.addEventListener("abort", abandon, { once: true });
@@ -129,8 +129,7 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
       if (!isCurrent()) throw httpFailure("scope_ended");
       const { onAudio, onCut, onEnd, onToolCall, onToolRetired } = options;
       const ready = attachVoiceSocket(socket, {
-        signal, isCurrent, onAudio, onCut, onToolCall, onToolRetired,
-        controls: support.controls === 2, announcements: support.announcements === true, tools: request.tools,
+        signal, isCurrent, onAudio, onCut, onToolCall, onToolRetired, ...supported,
         onEnd: (code) => { release(); onEnd?.(reason(code)); },
       });
       socket.start();

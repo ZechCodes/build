@@ -3,7 +3,13 @@ import { canonicalBridgeOrigin, httpFailure } from "../httpEndpoint.js";
 export const VOICE_CAPABILITY = "voice.duplex.v1";
 export const VOICE_TOOLS_CAPABILITY = "voice.tools.v1";
 export const VOICE_ANNOUNCEMENTS_CAPABILITY = "voice.announcements.v1";
+export const VOICE_CONTEXT_CAPABILITY = "voice.context.v1";
 export const VOICE_PROTOCOL = "build.voice.v1";
+
+/** The options a bridge may offer beside voice itself, by the name each has here. */
+const OPTIONAL_CAPABILITIES = {
+  tools: VOICE_TOOLS_CAPABILITY, announcements: VOICE_ANNOUNCEMENTS_CAPABILITY, context: VOICE_CONTEXT_CAPABILITY,
+};
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
 
@@ -14,12 +20,21 @@ function voiceGreetingSupport(greeting) {
   if (!Array.isArray(greeting?.capabilities) || !greeting.capabilities.includes(VOICE_CAPABILITY)) return null;
   const { adapter, model, controls } = greeting.voice ?? {};
   if (adapter !== "edgeinstant" || !isVoiceModelName(model)) return null;
-  const names = (capability) => greeting.capabilities.includes(capability);
+  const offered = Object.entries(OPTIONAL_CAPABILITIES).filter(([, capability]) => greeting.capabilities.includes(capability));
   return {
     adapter, model,
     ...(controls === 2 ? { controls } : {}),
-    ...(names(VOICE_TOOLS_CAPABILITY) ? { tools: true } : {}),
-    ...(names(VOICE_ANNOUNCEMENTS_CAPABILITY) ? { announcements: true } : {}),
+    ...Object.fromEntries(offered.map(([option]) => [option, true])),
+  };
+}
+
+/** What a session may use of what it was given, on a bridge that offered `support`.
+ * The starting map explains the tools' answers, so it never goes without them. */
+export function supportedVoice(support, { tools, startingMap }) {
+  const offered = support?.tools && tools?.length ? tools : undefined;
+  return {
+    controls: support?.controls === 2, announcements: support?.announcements === true, tools: offered,
+    startingMap: offered && support.context ? startingMap : undefined,
   };
 }
 

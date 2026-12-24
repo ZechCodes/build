@@ -4,15 +4,15 @@ export const ANSWER_BYTES = 4096;
 const encoder = new TextEncoder();
 const size = (value) => encoder.encode(JSON.stringify(value)).length;
 
-/** The most rows that fit, in order, in the answer `wrap` makes of them. */
-function packed(rows, wrap) {
+/** The answer `wrap` makes of the most rows, in order, that fit in it. */
+export function mostThatFit(rows, wrap, limit = ANSWER_BYTES) {
   const whole = wrap(rows);
-  if (size(whole) <= ANSWER_BYTES) return whole;
+  if (size(whole) <= limit) return whole;
   let fits = 0;
   let tooMany = rows.length;
   while (tooMany - fits > 1) {
     const middle = Math.floor((fits + tooMany) / 2);
-    if (size(wrap(rows.slice(0, middle))) <= ANSWER_BYTES) fits = middle;
+    if (size(wrap(rows.slice(0, middle))) <= limit) fits = middle;
     else tooMany = middle;
   }
   return wrap(rows.slice(0, fits));
@@ -24,7 +24,7 @@ const moreAfter = (left, next) => `${left} more not shown. Ask again with offset
  * plain word about anything left out. */
 export function packedList(rows, { at = 0, notes = [] } = {}) {
   const total = rows.length;
-  return packed(rows.slice(at), (shown) => {
+  return mostThatFit(rows.slice(at), (shown) => {
     const next = at + shown.length;
     const left = Math.max(0, total - next);
     const pastEnd = at > 0 && at >= total;
@@ -35,7 +35,7 @@ export function packedList(rows, { at = 0, notes = [] } = {}) {
 
 /** A refusal with the names to offer, as many as fit. */
 export function packedChoices({ error, hint }, choices) {
-  return packed(choices, (shown) => {
+  return mostThatFit(choices, (shown) => {
     const left = choices.length - shown.length;
     return { error, hint: left ? `${hint} ${left} more match and are not shown.` : hint, choices: shown };
   });

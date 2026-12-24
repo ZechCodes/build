@@ -187,7 +187,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, onToolCall, onToolRetired }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, startingMap, onToolCall, onToolRetired }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -275,6 +275,8 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     if (frame.kind !== "session.created") badFrame();
     only(frame, []);
     stream = frame.stream;
+    // The bridge takes it only before the first audio.
+    if (startingMap) send({ kind: "build.context", ...startingMap });
     if (!controls) heartbeat = setInterval(() => send({ kind: "heartbeat" }), 2000);
     ready.resolve(handle);
   }

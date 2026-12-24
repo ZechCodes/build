@@ -159,9 +159,9 @@ function filedTimeHtml(at, now) {
   return `<time class="chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(`${chatDateLabel(day, now)}, ${clock(at)}`)}</time>`;
 }
 
-/** Who filed the task, and when. */
-export const taskChatMessageHeadHtml = (task, context) =>
-  speakerHeadHtml(task.created_by, context, filedTimeHtml(task.created_at, context.now));
+/** Who filed the task, and when, with a comment's copy button. */
+export const taskChatMessageHeadHtml = (task, context) => speakerHeadHtml(task.created_by, context,
+  `${filedTimeHtml(task.created_at, context.now)}${commentCopyButtonHtml({ actor: task.created_by, body: task.body })}`);
 
 function actionHeadHtml(item, context) {
   if (!item.head) return "";

@@ -96,6 +96,18 @@ it("draws the message's files in the state each is known to be in", async () => 
   expect(query(".media-card").dataset.mediaPhase).toBe("failed");
 });
 
+it("copies the message as a comment is copied: an agent's words, as written", async () => {
+  const agent = { kind: "agent", agent_id: "agent-1" };
+  const { taskChatMessageHeadHtml } = await import("../src/core/taskChatRender.js");
+  const copied = (over) => {
+    host.innerHTML = taskChatMessageHeadHtml({ ...base, ...over }, { now: Date.now(), identities: {} });
+    return query(".message-copy")?.getAttribute("data-copy-text");
+  };
+  expect(copied({ created_by: agent })).toBe(base.body);
+  expect(copied({ created_by: agent, body: "" }), "no words to copy").toBeUndefined();
+  expect(copied({}), "the user's own, as on their comments").toBeUndefined();
+});
+
 it("shows nothing extra for a task without a body", async () => {
   await mount({ body: "" });
   expect(message().hidden).toBe(true);

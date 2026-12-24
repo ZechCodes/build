@@ -622,30 +622,30 @@ test("pending reads and writes reserve bounded aggregate response bytes; metadat
   await errorCheck;
 });
 
-test("credential rotation fences first, revokes only tracked families with old OAuth, and cannot resurrect offline", async (t) => {
+test("abandoned tokens are fenced first, logged out once, and cannot resurrect offline", async (t) => {
   const h = harness(t, {
     fetch: async (url, opts) => {
-      if (url.includes("/http-credentials/") && opts.method === "DELETE")
+      if (url.endsWith("/api/bridge-http/logout"))
         throw new Error("offline");
     },
   });
   const { handle } = await h.bridge.discover(h.owner, "https://bridge.test");
-  const retiring = h.bridge.revoke("fixture-old-hosted-token");
+  const retiring = h.bridge.revoke(["fixture-old-hosted-token", "fixture-older-hosted-token"]);
   await assert.rejects(h.bridge.open(h.owner, handle, "1"), {
     code: "invalid_handle",
   });
   const result = await retiring;
-  assert.equal(result.failed, 1);
-  const deletion = h.requests.find((r) => r.opts.method === "DELETE");
-  assert.equal(
-    deletion.url,
-    "https://getbuild.ing/api/devices/device/http-credentials/family",
+  assert.equal(result.failed, 2);
+  const logouts = () => h.requests.filter((r) => r.url === "https://getbuild.ing/api/bridge-http/logout");
+  assert.deepEqual(
+    logouts().map(({ opts }) => [opts.method, opts.headers.Authorization, opts.body]),
+    [
+      ["POST", "Bearer fixture-old-hosted-token", "{}"],
+      ["POST", "Bearer fixture-older-hosted-token", "{}"],
+    ],
   );
-  assert.equal(
-    deletion.opts.headers.Authorization,
-    "Bearer fixture-old-hosted-token",
-  );
-  assert.equal((await h.bridge.revoke("other")).failed, 0);
+  assert.equal((await h.bridge.revoke(["other"])).failed, 0);
+  assert.equal(logouts().length, 2);
 });
 
 test("near-expiry derived credential caps opening and stream deadline without grace", async (t) => {
@@ -659,22 +659,18 @@ test("near-expiry derived credential caps opening and stream deadline without gr
   );
 });
 
-test("revocation of one native account context cannot close another context or revoke its family", async (t) => {
+test("revocation of one native account context cannot close another context or log it out", async (t) => {
   const one = harness(t);
   const two = harness(t, { mint: { family_id: "other-family" } });
   const first = await one.bridge.discover(one.owner, "https://bridge.test");
   const second = await two.bridge.discover(two.owner, "https://bridge.test");
-  await one.bridge.revoke("first-account-issuance");
+  await one.bridge.revoke(["first-account-issuance"]);
   await assert.rejects(one.bridge.open(one.owner, first.handle, "1"), {
     code: "invalid_handle",
   });
   assert.ok(await two.bridge.open(two.owner, second.handle, "1"));
   assert.equal(
-    two.requests.some((r) => r.opts.method === "DELETE"),
-    false,
-  );
-  assert.equal(
-    one.requests.some((r) => r.url.includes("other-family")),
+    two.requests.some((r) => r.url.endsWith("/logout")),
     false,
   );
 });

@@ -15,7 +15,7 @@ const edits = {
   "./main.mjs": (source) => replaced(
     replaced(source, 'app.setAsDefaultProtocolClient("getbuilding");', ""),
     "void startAuthentication().finally(() => { starting = false; });",
-    "accessToken = globalThis.qualificationAccessToken; delete globalThis.qualificationAccessToken;" +
+    "accessTokens.replace(globalThis.qualificationAccessToken, 900, { routine: false }); delete globalThis.qualificationAccessToken;" +
       "mainWindow = createWindow(); starting = false;"),
 };
 

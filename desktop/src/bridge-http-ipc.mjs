@@ -226,7 +226,7 @@ export function installBridgeHttpIpc({
     attach,
     retire,
     clear: () => bridge.clear(),
-    revoke: (token) => bridge.revoke(token),
+    revoke: (accessTokens) => bridge.revoke(accessTokens),
   };
 }
 

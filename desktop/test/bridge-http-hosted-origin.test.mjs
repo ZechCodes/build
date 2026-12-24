@@ -50,15 +50,15 @@ test("a local hosted origin never accepts the production issuer as a substitute"
   await assert.rejects(h.bridge.discover(h.owner, bridgeOrigin), { code: "binding_mismatch" });
 });
 
-test("main-process hosted origin also binds resume and family cleanup", async (t) => {
+test("main-process hosted origin also binds resume and sign-out", async (t) => {
   const h = harness(t);
   await h.bridge.resume(h.owner, {
     deviceId: "device", origin: bridgeOrigin, familyId: "family", endpointEpoch: "epoch",
   });
-  assert.deepEqual(await h.bridge.revoke("fixture-hosted-token"), { failed: 0 });
+  assert.deepEqual(await h.bridge.revoke(["fixture-hosted-token"]), { failed: 0 });
   assert.deepEqual(h.requests, [
     `${localIssuer}/api/devices/device/http-credentials`,
-    `${localIssuer}/api/devices/device/http-credentials/family`,
+    `${localIssuer}/api/bridge-http/logout`,
   ]);
 });
 

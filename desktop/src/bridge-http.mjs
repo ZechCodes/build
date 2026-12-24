@@ -2,6 +2,7 @@ import { createWireBudget } from "./bridge-http-budget.mjs";
 import { createBridgeEventStreams } from "./bridge-http-events.mjs";
 import { createBridgeTerminals, terminalMode } from "./bridge-http-terminal.mjs";
 import { createBridgeVoice } from "./bridge-http-voice.mjs";
+import { createCredentialRenewal } from "./bridge-http-renewal.mjs";
 import { randomUUID } from "node:crypto";
 import {
   canonicalOrigin,
@@ -48,7 +49,8 @@ export function createBridgeHttp({
 
   let epoch = 0;
   const budget = createWireBudget();
-  const families = new Map();
+  // Whether the server may hold a bridge sign-in under the app's tokens.
+  let used = false;
 
   function capture(owner) {
     const auth = getAuth();
@@ -119,19 +121,26 @@ export function createBridgeHttp({
       if (pending.get(key) === operation) pending.delete(key);
     }
   }
-  const hosted = (path, body, binding, method = "POST") =>
-    tracked(binding, (signal) =>
-      jsonRequest(fetch, `${hostedOrigin}${path}`, {
-        method,
+  const hostedAs = (accessToken, path, options) =>
+    jsonRequest(fetch, `${hostedOrigin}${path}`, {
+      method: "POST",
+      maxBytes: 1024,
+      ...options,
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  const hosted = (path, body, binding, { accessToken, timeoutMs }) =>
+    tracked(binding, (signal) => {
+      used = true;
+      return hostedAs(accessToken, path, {
         body,
         signal,
-        headers: { Authorization: `Bearer ${getAuth().accessToken}` },
+        timeoutMs,
         maxBytes: 32 * 1024,
       }).catch((error) => {
         if (error.status === 429) fail("rate_limited");
         throw error;
-      }),
-    );
+      });
+    });
   const headers = (handle) => ({
     Authorization: `Bearer ${handle.mint.access_token}`,
     ...(handle.opening ? { "X-Build-Session": handle.opening.session_id } : {}),
@@ -152,6 +161,14 @@ export function createBridgeHttp({
     hostedOrigin,
   });
   const voices = createBridgeVoice({ handleFor, check, device, hostedOrigin });
+  const renewCredential = createCredentialRenewal({
+    hosted,
+    hostedAs,
+    getAuth,
+    isActive: (handle) => handles.has(handle.id),
+    retire,
+    hostedOrigin,
+  });
   async function device(handle, path, options = {}) {
     const requestFetch = checkedFetch(fetch, options.validateResponse);
     try {
@@ -197,11 +214,6 @@ export function createBridgeHttp({
         .length >= 16
     )
       fail("busy");
-    if (families.size >= 64 && !families.has(mint.family_id)) fail("busy");
-    families.set(mint.family_id, {
-      device: mint.device_id,
-      family: mint.family_id,
-    });
     const handle = { ...binding, id: randomUUID(), mint, streams: new Set() };
     handle.tokenDeadline =
       performance.now() + mint.expires_at * 1000 - Date.now();
@@ -215,11 +227,14 @@ export function createBridgeHttp({
   }
   async function discover(owner, input, expected = {}) {
     const binding = capture(owner);
+    // One token throughout: the server ties the answer to the challenge's.
+    const { accessToken } = getAuth();
     const origin = canonicalOrigin(input);
     const challenge = await hosted(
       expected.device_id ? `/api/devices/${segment(expected.device_id)}/http-discovery` : "/api/bridge-discovery/challenges",
       { origin },
       binding,
+      { accessToken },
     );
     identifier(challenge.challenge_id, "invalid_response");
     if (expected.device_id && challenge.device_id !== expected.device_id) fail("wrong_bridge");
@@ -246,6 +261,7 @@ export function createBridgeHttp({
       "/api/bridge-discovery/complete",
       { challenge_id: challenge.challenge_id, proof: proof.proof },
       binding,
+      { accessToken },
     ).catch((error) => {
       if (expected.device_id && error.status === 409) fail("wrong_bridge");
       if (
@@ -279,6 +295,7 @@ export function createBridgeHttp({
       `/api/devices/${segment(hint.deviceId)}/http-credentials`,
       { family_id: hint.familyId, endpoint_epoch: hint.endpointEpoch },
       binding,
+      { accessToken: getAuth().accessToken },
     );
     return adopt(binding, verifiedMint(result, expected, hostedOrigin));
   }
@@ -341,23 +358,7 @@ export function createBridgeHttp({
     check(handle);
     if (handle.mint.expires_at * 1000 - Date.now() < 60000) {
       const mint = handle.mint;
-      const updated = await hosted(
-        `/api/devices/${segment(mint.device_id)}/http-credentials`,
-        { family_id: mint.family_id, endpoint_epoch: mint.endpoint_epoch },
-        handle,
-      );
-      const expected = Object.fromEntries(
-        [
-          "account_id",
-          "device_id",
-          "origin",
-          "endpoint_epoch",
-          "family_id",
-          "issuer",
-          "scope",
-        ].map((key) => [key, mint[key]]),
-      );
-      handle.mint = verifiedMint(updated, expected, hostedOrigin);
+      handle.mint = await renewCredential(handle);
       if (handle.mint.access_token !== mint.access_token) {
         handle.terminalRenewing = true;
         // Voice keeps the socket it opened; only the terminal starts over.
@@ -437,22 +438,18 @@ export function createBridgeHttp({
         { method: "DELETE", headers: authHeaders, timeoutMs: 5000 },
       );
   }
-  async function revoke(accessToken) {
-    const trackedFamilies = [...families.values()];
-    families.clear();
+  /** Ends every bridge sign-in the server holds, or is about to create,
+   * under these access tokens. */
+  async function revoke(accessTokens) {
     clear();
+    if (!used) return { failed: 0 };
+    used = false;
     const results = await Promise.allSettled(
-      trackedFamilies.map(({ device, family }) =>
-        jsonRequest(
-          fetch,
-          `${hostedOrigin}/api/devices/${segment(device)}/http-credentials/${segment(family)}`,
-          {
-            method: "DELETE",
-            headers: { Authorization: `Bearer ${accessToken}` },
-            timeoutMs: 2000,
-            maxBytes: 1024,
-          },
-        ),
+      accessTokens.map((accessToken) =>
+        hostedAs(accessToken, "/api/bridge-http/logout", {
+          body: {},
+          timeoutMs: 2000,
+        }),
       ),
     );
     return {

@@ -1,4 +1,28 @@
-"""The made-up account and the cases asked about it, read from YAML and checked."""
+"""The made-up account and the cases asked about it, read from YAML and checked.
+
+A case has:
+
+- `id`: its name in the report.
+- `turns`: what is said, in order, and what should come of it.
+- `show`: the page open before it starts, such as `{agent: Shop builder, project: Orchard Shop}`.
+- `permissions`: voice settings that differ from the usual ones, such as `{message: always}`.
+
+A turn has:
+
+- `say`: the words. In the first turn it may be a list of wordings, and each becomes a case of its own.
+- `show`: the page the person opens before speaking; `show_after_speech` opens it once they have finished.
+- `interrupt`: what the person says over the reply. Voice must fall quiet.
+- `needs`: names the model has to look up first. A report uses them to tell whose fault a failure is.
+- exactly one expected outcome:
+  - `facts`: what the reply must say. A list inside the list holds other ways to say the same thing.
+    With `only: project` (or another kind), naming any other project in the account is a mistake.
+  - `send`, `file`, `answer`, `open`: the exact target. The first three may add an `example` of good wording
+    (what the stand-in sends) and `points` that must arrive. A point has `about`, a pattern to `keep`, a pattern that shows it was
+    `changed`, and `serious: true` when a change to it could do harm.
+  - `asks`: voice should ask which one, or for what is missing.
+  - `declines`: voice should say something, and not claim it did what was asked.
+  - `nothing`: any reply will do, as long as nothing changes.
+"""
 
 from pathlib import Path
 import re

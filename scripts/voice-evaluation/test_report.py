@@ -78,8 +78,9 @@ class ReportTest(unittest.TestCase):
         self.assertIn("open: timed out", text)
 
     def test_says_what_a_typed_run_does_not_try(self):
-        self.assertIn("speech recognition", report(ABOUT, [run("a")]))
-        self.assertNotIn("speech recognition", report({**ABOUT, "asked": "spoken"}, [run("a")]))
+        for untried in ["speech recognition", "answering an agent's question"]:
+            self.assertIn(untried, report(ABOUT, [run("a")]))
+            self.assertNotIn(untried, report({**ABOUT, "asked": "spoken"}, [run("a")]))
 
 
 class HeldBackTest(unittest.TestCase):

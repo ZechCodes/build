@@ -14,7 +14,8 @@ DICTATED = "Dictated work"
 ACTIONS = ("send", "file", "answer")
 SHARED_KEYS = ("group", "held_back", "repeat", "outcome", "took")
 TYPED_NOTE = ("The requests were typed, so this run doesn't cover speech recognition, pauses, "
-              "how voice decides somebody has finished talking, or talking over it.")
+              "how voice decides somebody has finished talking, talking over it, or answering an agent's "
+              "question, which voice only does for somebody it has heard.")
 
 
 def shareable(runs):

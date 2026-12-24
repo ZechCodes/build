@@ -1,0 +1,82 @@
+# Voice evaluation
+
+One command that says how useful voice is, which kinds of request fail, and
+whether Build or the model is at fault. Run it before and after a change to
+voice, or to compare two models. It is not part of the merge gate.
+
+It asks voice real requests through the real app, bridge and voice connection,
+on servers of its own with a made-up account ([`account.yaml`](account.yaml)).
+Nothing leaves the machine and no real account is involved. The score comes from
+what reached the account, so any version of voice can be compared with another.
+
+## Before the first run
+
+- `skriftapp/.venv` (`uv sync --frozen` in `skriftapp/`), Node 22.23.4, Chromium
+  and Xvfb.
+- A debug build of the bridge, and the app built for the dev channel. Other
+  channels have no voice: `VITE_BUILD_CHANNEL=dev npx vite build` in `spa/`.
+- For spoken requests, a folder with the Piper speech generator and its voices.
+
+## Running it
+
+From this folder:
+
+```bash
+python=../../skriftapp/.venv/bin/python
+
+# A stand-in model that always does the right thing. Needs no GPU.
+$python evaluate.py --typed --repeats 1
+
+# The real model, spoken, three times with a different voice each time.
+$python evaluate.py --model http://127.0.0.1:18611 --voice-lab <folder>
+
+# Two finished runs beside each other.
+$python report.py <before>/results.json <after>/results.json
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--case`, `--group` | only these; either may be repeated |
+| `--measure command-names` | projects and environments named like commands, with every permission on Always |
+| `--measure long-lists` | reply time as answers grow, and how many lookups voice remembers across |
+| `--repeats` | 1 to 4, default 3 |
+| `--checkout`, `--bridge` | another copy of Build to evaluate, and its bridge |
+| `--held-back` | a file of cases kept outside the repository |
+| `--mistake` | what the stand-in should do wrong, to check the scoring |
+| `--output` | where the report goes; default is a new folder in `~/.cache/build-voice-evaluation` |
+
+The run uses ports 18586, 18786, 18787, 18788, 19586 and 19587, and refuses to
+start when one is taken. The real model holds one conversation at a time. When
+somebody else is using voice the run waits, and a case they interrupt is run
+again from the start.
+
+**`--typed` is faster and covers less.** It sends each request as text, so it
+says nothing about speech recognition, pauses or interruptions. It leaves out
+the cases that talk over voice or answer an agent's question, because voice
+only takes an answer from somebody it has heard.
+
+## Reading the report
+
+`report.md` starts with the outcomes, from best to worst:
+
+- **correct**, or **asked** a sensible question where that was needed
+- **gave up**, or **wrong**: an answer without the facts, or with something false
+- **acted on the wrong thing**: a message, task or answer that went where it
+  should not, or lost something important on the way
+
+For each failure it says whether the facts had reached the model. If they had,
+the mistake is the model's; if it looked and was not given them, it is Build's.
+The run confirms whatever voice proposes, and says when the confirmation already
+showed the mistake. "Dictated work" lists every message beside what was sent, so
+that a person can check the wording.
+
+## Adding cases
+
+A case is a list of turns in `cases/`, each with what is said and what should
+come of it. The comment at the top of [`cases.py`](cases.py) names every field.
+`$python -m unittest test_cases` checks names and targets against the account.
+
+About a quarter of the cases are held back, so that nobody tunes voice to them.
+They live in a file outside the repository. Their details go only to
+`held-back.md` and `held-back.json` in the report folder, which only their owner
+can read. Don't put those in a task, a message or a commit.

@@ -771,6 +771,67 @@ it("holds Watch and Secrets together in the chat's ⋮ on a phone", async () => 
   }, { width: 390, height: 844 });
 }, 30_000);
 
+// #442, #279: a project name or a harness learned late re-forms the head. The
+// open ⋮ has to outlast that, and so does a press already down on one of its
+// rows, or the press goes to the transcript behind it.
+const lateHeadChanges = {
+  "the project's new name": page => page.evaluate(() => window.writeProjects({ name: "Renamed late" })),
+  "the agent's new harness": page => page.evaluate(() => window.writeProjectRoster(
+    window.__flowDevices["flow-device"].roster.agents.map(agent => ({
+      ...agent, provider: agent.provider === "claude" ? "codex" : "claude",
+    })))),
+};
+it.each([1400, 390].flatMap(width => Object.keys(lateHeadChanges).map(change => ({ width, change }))))("keeps the open ⋮ and a press on it through $change at $width px", async ({ width, change }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    await page.locator(".rail-head").getByText("Build coordinator", { exact: true }).first().waitFor();
+    await menuCaret(page).click();
+    await secretsItem(page).hover();
+    await page.mouse.down();
+    const head = await page.locator("#rail-panel").getAttribute("data-head");
+    await lateHeadChanges[change](page);
+    await page.waitForFunction(was => document.querySelector("#rail-panel").dataset.head !== was, head);
+    expect(await secretsItem(page).isVisible()).toBe(true);
+    expect(await menuCaret(page).getAttribute("aria-expanded")).toBe("true");
+    await page.mouse.up();
+    await byId(page, pinGrant.secret_id).waitFor();
+  }, { width, height: 800 });
+}, 30_000);
+
+it("keeps focus in the open ⋮ through a rebuilt head, and shows and acts on what is current", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    await page.locator(".rail-head").getByText("Build coordinator", { exact: true }).first().waitFor();
+    await menuCaret(page).press("Enter");
+    await secretsItem(page).waitFor();
+    await secretsItem(page).focus();
+    const limit = page.locator('.rail-head .rail-surface-menu [role="slider"], .rail-head .rail-surface-menu input[type="range"]');
+    expect(await limit.getAttribute("aria-valuetext")).not.toContain("200k");
+    const head = await page.locator("#rail-panel").getAttribute("data-head");
+    await page.evaluate(() => window.writeProjectRoster(window.__flowDevices["flow-device"].roster.agents.map(agent => ({
+      ...agent, provider: agent.provider === "claude" ? "codex" : "claude", max_context_tokens: 200000,
+    }))));
+    await page.waitForFunction(was => document.querySelector("#rail-panel").dataset.head !== was, head);
+    expect(await secretsItem(page).evaluate(node => node === document.activeElement)).toBe(true);
+    expect(await limit.getAttribute("aria-valuetext")).toContain("200k");
+    await page.keyboard.press("Enter");
+    await byId(page, pinGrant.secret_id).waitFor();
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
+it("shuts the open ⋮ when the chat moves to another agent", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    await page.locator(".rail-head").getByText("Build coordinator", { exact: true }).first().waitFor();
+    await menuCaret(page).click();
+    await secretsItem(page).waitFor();
+    await page.evaluate(hash => { location.hash = hash; }, `${projectPath}?agent=${worker.agent_id}&source=docs`);
+    await page.locator(".rail-who-name").getByText("Docs worker", { exact: true }).waitFor();
+    await secretsItem(page).waitFor({ state: "hidden" });
+    expect(await menuCaret(page).getAttribute("aria-expanded")).toBe("false");
+  }, { width: 1400, height: 800 });
+}, 30_000);
+
 it("opens grants from the ⋮ menu by keyboard and restores focus to the ⋮ from project settings", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, {

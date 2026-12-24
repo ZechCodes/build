@@ -53,5 +53,6 @@ export function undeliveredPostActionsHtml(message, { canRetry }) {
   const retry = accepted ? "" : retryLabel(message, canRetry);
   return `<div class="thread-post-actions" role="group" aria-label="Undelivered message actions" data-thread-local-post="${esc(message.operation_id || "")}"${sequence}>${
     isUnconfirmedRecording(message) ? MAY_HAVE_ARRIVED : ""}${
+    message.retired_post_thread_id ? '<span class="thread-post-note">From an earlier conversation.</span>' : ""}${
     retry ? actionButton("retry", retry) : ""}${actionButton("edit-failed", "Edit")}${actionButton("dismiss-failed", "Dismiss")}</div>`;
 }

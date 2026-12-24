@@ -22,6 +22,7 @@ import {
   ICON_FILE_SPREADSHEET,
   ICON_FILE_TEXT,
   ICON_FILE_VIDEO,
+  ICON_LOCK,
   ICON_MIC,
   ICON_PAPERCLIP,
   ICON_SEND,
@@ -34,6 +35,7 @@ import { composerExpansionOf } from "./composerExpansion.js";
 import { mountComposerSettings } from "./composerSettings.js";
 import { wireComposerTips } from "./composerTip.js";
 import { applyFieldTraits, fieldTraits } from "./fieldTraits.js";
+import { attachSecretAgainLabel, failedAttachmentProblem, isSecretPlaceholder } from "./secretPlaceholder.js";
 
 /// Mirrors the bridge's own cap (`ATTACHMENT_MAX_BYTES`). Checked here too, so
 /// a file that cannot land is refused before it is read rather than after a
@@ -129,6 +131,7 @@ export const attachmentNote = (entry) => (CHIP_NOTES[entry.status] || CHIP_NOTES
 /// picture, and its Remove is in the preview. Any other file keeps its name and
 /// actions in the popover it opens (core/composerAttachmentPopover.js).
 const chipHtml = (entry, index) => {
+  if (isSecretPlaceholder(entry)) return secretPlaceholderHtml(entry, index);
   const direct = opensPreview(entry);
   const picture = isImageAttachment(entry.mime) && entry.dataUrl
     ? `<img class="composer-chip-thumb" src="${esc(entry.dataUrl)}" alt="">`
@@ -136,6 +139,13 @@ const chipHtml = (entry, index) => {
   const label = `${direct ? "Preview " : ""}${entry.name}, ${attachmentNote(entry)}`;
   return `<button type="button" class="composer-chip ${esc(entry.status)}" data-index="${index}" data-composer-tip="${esc(entry.name)}"
     aria-haspopup="dialog"${direct ? "" : ' aria-expanded="false"'} aria-label="${esc(label)}">${picture}</button>`;
+};
+
+const secretPlaceholderHtml = (entry, index) => {
+  const label = esc(attachSecretAgainLabel(entry.name));
+  return `<button type="button" class="composer-chip secret-chip ${esc(entry.status)}" data-index="${index}"
+    aria-haspopup="dialog" aria-expanded="false" aria-label="${label}"><span class="secret-chip-icon" aria-hidden="true">${ICON_LOCK}</span>
+    <span class="secret-chip-label">${label}</span></button>`;
 };
 
 /// The extension a name ends in, lower-case, or "" for none.
@@ -591,6 +601,18 @@ export function mountComposerAttachments(root, {
     },
     hasFailed() {
       return entries.some((entry) => entry.status === "failed");
+    },
+    /// What the reader must do about a failed entry before sending, or "".
+    failure() {
+      const failed = entries.filter((entry) => entry.status === "failed");
+      return failed.length ? failedAttachmentProblem(failed) : "";
+    },
+    /// The reader attached secrets under these names again.
+    dropSecretPlaceholders(names) {
+      const kept = entries.filter((entry) => !isSecretPlaceholder(entry) || !names.includes(entry.name));
+      if (kept.length === entries.length) return;
+      entries = kept;
+      persist();
     },
     /// Whether the tray holds anything at all — including a chip still going
     /// up, which is what makes an empty-bodied send worth waiting for.

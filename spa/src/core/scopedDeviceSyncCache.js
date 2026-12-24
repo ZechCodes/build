@@ -11,6 +11,7 @@ import { summaryPatch } from "./taskSummaryProjection.js";
 import { taskAddress, tasksAddress } from "./trackerCache.js";
 import { pushFence, pushedSince } from "./pushFence.js";
 import { deviceOwnedProjection } from "./scopedDeviceFields.js";
+import { advanceCachedThread, advancesCachedThread } from "./conversationReset.js";
 import { deviceArchive, deviceConversationRecords, deviceDirectories, deviceFamilies, deviceFeed, deviceListedOwners, deviceOwners,
   devicePendingConversationOwners, deviceProjectRosters, deviceRecordAddress,
   deviceProjectReplica, deviceRecordId, deviceRoot, removedDeviceRecord } from "./scopedDeviceSyncRecords.js";
@@ -206,12 +207,21 @@ function writeOwners(rows, owners, rosters, held, writer, deviceId) {
       if (current) visible.set(owner, current);
       continue;
     }
+    advanceOwnerThreads(writer, deviceId, owner, rosters.get(owner)?.agents || row.agents);
     visible.set(owner, row);
     writer.set(deviceRoot(deviceId, "row", owner), row);
     if (rosters.has(owner)) writer.set(deviceRoot(deviceId, "project-agents", owner),
       { ...held("project-agents", owner), ...rosters.get(owner) });
   }
   return visible;
+}
+
+function advanceOwnerThreads(writer, deviceId, owner, agents) {
+  for (const agent of agents) {
+    const address = deviceRoot(deviceId, "thread", owner, agent.conversation_id || agent.id);
+    const next = advanceCachedThread(writer.get(address)?.value, agent);
+    if (next) writer.set(address, next);
+  }
 }
 
 function removeUnclassifiedOwners(rows, owners, rosters, writer, deviceId) {
@@ -290,13 +300,40 @@ function applyPublication(all, options) {
   const writer = projectionWriter(addresses, held);
   if (!publicationRecordsCurrent(rows, selected, writer, options)) return null;
   for (const record of selected) writer.set(deviceRecordAddress(deviceId, record.kind, record.key), record);
-  if (selected.length || snapshot) {
+  writePublicationProjections(rows, selected, writer, options);
+  writer.set(cursor, cursorValue(response, held[0]?.value, bridgeIdentity, snapshot, records));
+  return [...writer.values(), ...fragments.flatMap(({ fragment }) => fragment.addresses.map(() => null))];
+}
+
+function writePublicationProjections(rows, selected, writer, { deviceId, projects, snapshot }) {
+  const changed = selected.length || snapshot;
+  // An opening or a targeted wake can confirm the cursor without deltas.
+  // Republish when its confirmed agent rows can repair the held view.
+  if (changed || needsThreadProjection(rows, writer, deviceId)) {
     writeDirectories(rows, writer, deviceId, snapshot);
+  }
+  if (changed) {
     writeTasks(selected, writer, deviceId, projects);
     writeAuxiliary(rows, selected, writer, deviceId, projects, snapshot);
   }
-  writer.set(cursor, cursorValue(response, held[0]?.value, bridgeIdentity, snapshot, records));
-  return [...writer.values(), ...fragments.flatMap(({ fragment }) => fragment.addresses.map(() => null))];
+}
+
+function needsThreadProjection(rows, writer, deviceId) {
+  for (const record of rows.values()) {
+    if (record.kind !== "agent" || record.deleted) continue;
+    const agent = record.row;
+    const thread = writer.get(deviceRoot(deviceId, "thread", agent.owner_id, agent.conversation_id || agent.id))?.value;
+    if (advancesCachedThread(thread, agent) || rosterBehindThread(writer, deviceId, agent, thread)) return true;
+  }
+  return false;
+}
+
+function rosterBehindThread(writer, deviceId, agent, thread) {
+  if (!thread?.thread_id || agent.thread_id !== thread.thread_id) return false;
+  return ["row", "project-agents"].some((kind) => {
+    const held = cachedOwnerAgent(writer, deviceId, kind, agent);
+    return advancesCachedThread(held, thread);
+  });
 }
 
 function publicationRecordsCurrent(rows, selected, writer, options) {

@@ -212,6 +212,27 @@ function applyJoin(held, join) {
   return { ...draft, ...storedBody(appendDraftBody(draftBodyParts(held), join.parts, join.id)) };
 }
 
+/** A second tab may catch up after the first already sent its carried draft.
+ * Track the source ranges and files independently of the current draft. */
+function applyGenerationJoin(held, join) {
+  const recoveredParts = held.recoveredDraftParts || [];
+  const recoveredFiles = new Set(held.recoveredDraftFiles || []);
+  const liveFiles = new Set((held.attachments || []).map(attachmentKey));
+  const parts = without(join.parts, recoveredParts);
+  const attachments = join.draft.attachments.filter(file => {
+    const key = attachmentKey(file);
+    if (recoveredFiles.has(key)) return false;
+    recoveredFiles.add(key);
+    return !liveFiles.has(key);
+  });
+  const draft = parts.length || attachments.length ? applyJoin(held, { ...join, parts, draft: { ...join.draft, attachments } }) : held;
+  return {
+    ...draft,
+    recoveredDraftParts: [...recoveredParts, ...parts.map(span)],
+    recoveredDraftFiles: [...recoveredFiles],
+  };
+}
+
 export function rejectedDraftJoin(operationId, draft) {
   const id = `restore:${operationId}`;
   const { body, attachments = [], secrets = [], ...rest } = draft;
@@ -222,7 +243,7 @@ export function rejectedDraftJoin(operationId, draft) {
   };
 }
 
-function mergeDraft(held = {}, value) {
+function mergeDraft(held = {}, value, clearedJoins) {
   if (!value.edits) return value;
   let draft = held;
   const applied = { ...held.appliedDraftEdits };
@@ -231,12 +252,32 @@ function mergeDraft(held = {}, value) {
     // left. Return only its successors, even if another view cleared its text.
     if ((applied[owner] || 0) >= sequence) continue;
     if (join) {
-      if (!join.once || !applied[join.id]) draft = { ...applyJoin(draft, join), owner };
+      if (!join.once || !applied[join.id]) {
+        draft = { ...draft, ...mergeDraftJoin(draft, join, clearedJoins), owner };
+      }
       if (join.once) applied[join.id] = 1;
-    } else draft = { ...applyDraftEdit(draft, edit), owner };
+    } else draft = { ...draft, ...applyDraftEdit(draft, edit), owner };
     applied[owner] = sequence;
   }
   return { ...draft, appliedDraftEdits: applied };
+}
+
+/** A join from a cleared conversation counts as applied, so its source can go,
+ *  and adds nothing. */
+function mergeDraftJoin(draft, join, clearedJoins) {
+  if (clearedJoins?.has(join.id)) return draft;
+  return join.generation ? applyGenerationJoin(draft, join) : applyJoin(draft, join);
+}
+
+/** The options a write needs to see whether the reader cleared a conversation
+ *  its joins come from, in the transaction that would add their words. */
+function clearedJoinCheck({ edits = [] }, merge) {
+  const joins = edits.flatMap(({ join }) => (join?.clearMarker ? [join] : []));
+  return {
+    related: joins.map((join) => join.clearMarker),
+    merge: (held, value, cleared) => merge(held, value,
+      new Set(joins.filter((_, index) => cleared[index]).map((join) => join.id))),
+  };
 }
 
 export function combineDraftEdits(previous, value) {
@@ -247,15 +288,15 @@ export const editDraftFiles = collectionEdit;
 export const applyDraftFileEdit = applyCollectionEdit;
 
 export function createDraftStore(normalize = (draft, write) => write(draft)) {
-  const merge = (held, value) => normalize(held, draft => mergeDraft(draft, value));
-  const write = (address, value, options) => writeUiRecord(address, value, { ...options, merge });
+  const merge = (held, value, clearedJoins) => normalize(held, draft => mergeDraft(draft, value, clearedJoins));
+  const write = (address, value, options) => writeUiRecord(address, value, { ...options, ...clearedJoinCheck(value, merge) });
   return {
     write, retryEdits: true,
     replay(address, value, options) {
       if (value.edits) return write(address, value, options);
       return writeUiRecordIfNewer(address, value, options);
     },
-    unstored: merge,
+    unstored: (held, value) => merge(held, value),
   };
 }
 

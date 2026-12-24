@@ -31,6 +31,23 @@ const OPERATIONS_GREETING = {
 const operationContract = JSON.parse(readFileSync(resolve("../fixtures/api/v1/thread.post.json"), "utf8")).operations;
 
 describe("chat controller ownership", () => {
+  it("carries typed words and an inactive file to the newly observed generation", async () => {
+    const repository = createRepository();
+    const previous = address({ threadId: "old-thread", threadGenerationRevision: 1 });
+    const current = address({ threadId: "new-thread", threadGenerationRevision: 2 });
+    const controller = repository.controller(previous);
+    controller.writeDraft({ body: "still composing", attachments: [
+      { name: "notes.txt", status: "ready", descriptor: { path: "uploads/notes.txt" } },
+    ] });
+
+    repository.observeThreadGeneration(current.conversationId, current.threadId, current.threadGenerationRevision);
+
+    await vi.waitFor(() => expect(repository.controller(current).readDraft()).toMatchObject({
+      body: "still composing", attachments: [{ name: "notes.txt", status: "failed", descriptor: null }],
+    }));
+    repository.dispose();
+  });
+
   it("restores chat drafts and local chat settings after a reload", () => {
     const values = new Map();
     const storage = {
@@ -409,6 +426,22 @@ describe("chat controller ownership", () => {
     expect(remount.writeAttachments([{ name: "new", status: "ready" }])).toBe(true);
     expect(firstMount.writeAttachments([{ name: "old", status: "ready" }])).toBe(false);
     expect(controller.readAttachments()).toEqual([{ name: "new", status: "ready" }]);
+  });
+
+  it("lets a composer change the files it has read, and refuses once newer ones arrive", () => {
+    const controller = createRepository().controller(address());
+    const composer = controller.bindDraft();
+    controller.writeAttachments([{ name: "carried", status: "failed" }]);
+    expect(composer.readAttachments()).toEqual([{ name: "carried", status: "failed" }]);
+    expect(composer.writeAttachments([{ name: "carried", status: "ready" }])).toBe(true);
+
+    controller.writeAttachments([{ name: "newer", status: "ready" }]);
+    expect(composer.writeAttachments([])).toBe(false);
+    expect(controller.readAttachments()).toEqual([{ name: "newer", status: "ready" }]);
+
+    expect(composer.readAttachments()).toEqual([{ name: "newer", status: "ready" }]);
+    expect(composer.writeAttachments([])).toBe(true);
+    expect(controller.readAttachments()).toEqual([]);
   });
 });
 

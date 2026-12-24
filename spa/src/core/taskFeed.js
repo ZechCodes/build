@@ -26,6 +26,7 @@ import { liveContexts } from "./deviceContexts.js";
 import { createFeedCacheReader } from "./feedCacheReader.js";
 import { entityIdOf } from "./entityId.js";
 import { mergeFeeds, withoutProject } from "./feedMerge.js";
+import { onAlertsChanged } from "./alertStore.js";
 import { syncDevice } from "./cacheSync.js";
 import { DEVICES_ADDRESS, readCached, subscribeCache } from "./localCache.js";
 import { isAtLeastAsFresh, withCacheFreshness } from "./cacheFreshness.js";
@@ -74,6 +75,8 @@ const feedConversations = ({ items = [], projects = [], runs = [] }) => [...item
 
 /** A snooze's end changes what every surface counts, with nothing written. */
 const snoozes = createSnoozeClock(() => deliverFeed());
+// Every surface painted from the feed wears the alerts' bubble too (#422).
+onAlertsChanged(() => deliverFeed());
 
 /** Hand every subscriber the merge as it stands, with nothing read. The cache
  *  reads deliver after they land; this is for the other reason a surface's

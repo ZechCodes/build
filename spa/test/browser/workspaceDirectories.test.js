@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
@@ -181,7 +182,7 @@ for (const warmRunCache of [false, true]) {
       ]);
       // Let Alpha's startup writes settle before choosing the cache path. A
       // populated run cache makes a new git.log RPC unnecessary on rebind.
-      await page.waitForFunction(async () => {
+      await waitForAsync(page, async () => {
         const { cache } = window.__layoutModules;
         const address = { deviceId: "directory-refresh", entityId: "workspace-run" };
         const [status, log, unpushed] = await Promise.all(["status", "log", "unpushed"].map((kind) => cache.readCached({ ...address, kind })));
@@ -202,7 +203,7 @@ for (const warmRunCache of [false, true]) {
       await page.locator('[data-directory="a"]').waitFor({ state: "detached" });
       if (!warmRunCache) {
         // Let the cold pull commit its reply before publishing fixture history.
-        await page.waitForFunction(async () => {
+        await waitForAsync(page, async () => {
           const pulled = window.__calls.some((call) => call.method === "git.log"
             && call.params.source_id === "b" && call.params.entity_id === "workspace-run");
           if (!pulled) return false;

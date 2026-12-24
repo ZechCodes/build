@@ -625,11 +625,14 @@ fn project_agent_reviewers_decide_after_opening_and_generic_assignment() {
         let watched = task["watched"].clone();
         for (verdict, expected) in [("approve", "approved"), ("reject", "rejected")] {
             let finishing = verdict == "reject";
-            let frame = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            let mut frame = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"comment_task","arguments":{"task_id":task_id,"body":"Deciding coordinator reason",
                     "opinion":{"snapshot_id":opened["review"]["snapshots"][0]["id"],"verdict":verdict},
-                    "track":finishing,"notify_user":finishing,"mention_user":finishing}
+                    "track":finishing}
             }});
+            if finishing {
+                frame["params"]["arguments"]["alert"] = json!({"kind":"ask"});
+            }
             let action = crate::mcp::DoneServer::new(&agent)
                 .handle_message(&frame.to_string())
                 .action

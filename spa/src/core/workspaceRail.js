@@ -70,7 +70,7 @@ export function mountWorkspaceRail(host, { route, feed, workspace, onSelect, nav
   const keepTasksCount = () => {
     const cell = host.querySelector("[data-tab=tasks]");
     if (tasks) tasks.retarget(cell);
-    else tasks = mountWorkspaceTasks(cell, { deviceId: route.deviceId, projectId: route.projectId, agents: () => agentsOf(feed, route) });
+    else tasks = mountWorkspaceTasks(cell, { deviceId: route.deviceId, projectId: route.projectId, workspaceId: route.workspaceId, agents: () => agentsOf(feed, route) });
   };
 
   return {

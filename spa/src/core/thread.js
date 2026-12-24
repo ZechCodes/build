@@ -1,3 +1,4 @@
+import { alertOutcomeHtml } from "./alertOutcome.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { messageCopyButtonHtml } from "./copyButton.js";
 import { agentName } from "./agentName.js";
@@ -13,7 +14,7 @@ import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop }
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
-import { ACTIVITY_PREVIEW_ROWS, FULL_ACTIVITY_PREVIEW_ROWS, activityRunSummary, digestCovering, firstLine, heldRunComplete, mergeActivityDigests } from "./activityDigest.js";
+import { ACTIVITY_PREVIEW_ROWS, FULL_ACTIVITY_PREVIEW_ROWS, activityRunSummary, digestCovering, digestsOver, firstLine, heldRunComplete, mergeActivityDigests } from "./activityDigest.js";
 import { EARLIER_ENTRY, sliceTimeline } from "./timelineSlice.js";
 import {
   autoGrow,
@@ -938,7 +939,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${body ? `<div class="thread-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
       ${messageAttachmentsHtml(message, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
-      ${optionsHtml(message, live, offer, threadState)}
+      ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, live, offer, threadState)}
       ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, context) : ""}
     `;
 }
@@ -1425,10 +1426,9 @@ function sequenceAttribute(event) {
 /// activity.
 ///
 /// A kind this client has never heard of is deliberately NOT activity: it
-/// renders as the plain row it always did, and it ends a run rather than being
-/// swept into one. The five kinds are a closed set the daemon and this client
-/// agree on, and a row nobody can classify is better read as something that
-/// happened than hidden inside a fold.
+/// renders as the plain lifecycle row it always did. The five kinds are a
+/// closed set the daemon and this client agree on, and they are what a digest
+/// counts. Folding is a wider rule: every event joins the run around it.
 const activityMetaOf = (event) => {
   const meta = EVENT_META[event.event];
   return meta && meta.activity ? meta : null;
@@ -1570,8 +1570,8 @@ export function firstSequenceInView(scroller) {
   return null;
 }
 
-/// The newest sequence one timeline row stands for: its own for a message or a
-/// lifecycle event, the whole folded span for a run, and nothing for a row
+/// The newest sequence one timeline row stands for: its own for a message,
+/// the whole folded span for a run, and nothing for a row
 /// nobody said (the unread line).
 function rowReachesSequence(row) {
   const own = Number(row.getAttribute("data-sequence") ?? NaN);
@@ -1634,24 +1634,28 @@ function mergeRunRows(run, fetched, view) {
 
 const runRowsHtml = (rows) => rows.map((row) => row.html).join("");
 
+/// The bridge runs a stretch of a fold reaches. The bridge ends a run at every
+/// stored message and lifecycle event, so one fold can span several of them,
+/// and a page may have shipped no row at all of one in the middle.
+function digestsUnder(rows, digests) {
+  const sequences = rows.map((row) => Number(row.key)).filter(Number.isFinite);
+  if (!sequences.length) return [];
+  return digestsOver(digests, { oldest: Math.min(...sequences), newest: Math.max(...sequences) });
+}
+
 /// The first held row supplies the DOM key. A digest can reach behind that
 /// row, and the held rows can reach past a digest as new activity lands.
 function runSpan(run, digests) {
   const key = run[0].key;
-  const covered = new Set(run.filter((row) => row.item.type === "event")
-    .map((row) => digestCovering(digests, Number(row.key))).filter(Boolean));
-  const digestStarts = [...covered].map((digest) => digest.from_sequence);
-  const digestSpans = [...covered].map((digest) => `${digest.from_sequence}:${digest.through_sequence}`).join(" ");
+  const covered = digestsUnder(run, digests);
+  const digestStarts = covered.map((digest) => digest.from_sequence);
+  const digestSpans = covered.map((digest) => `${digest.from_sequence}:${digest.through_sequence}`).join(" ");
   const from = Math.min(Number(key), ...digestStarts);
   return { key, from: Number.isFinite(from) ? from : key, through: runThroughSequence(run), digestStarts, digestSpans };
 }
 
-function previewDigestsOf(run, digests, sourceItems, limit) {
-  const covered = new Set(run.slice(-limit)
-    .filter((row) => row.item.type === "event")
-    .map((row) => digestCovering(digests, Number(row.key))).filter(Boolean));
-  return [...covered].filter((digest) => !heldRunComplete(digest, sourceItems));
-}
+const previewDigestsOf = (run, digests, sourceItems, limit) =>
+  digestsUnder(run.slice(-limit), digests).filter((digest) => !heldRunComplete(digest, sourceItems));
 
 // A previewed parent already carries the actions in its own detail fold.
 const actionRowCount = (rows) => rows.reduce((count, row) => count + (row.activity?.rows.length ?? 0), 0);
@@ -1707,8 +1711,8 @@ function runLoadStateHtml(key, state) {
   return `<div class="thread-activity-state" role="alert">Could not load this activity. <button class="btn" data-activity-retry="${esc(key)}">Retry</button></div>`;
 }
 
-/// Fold every maximal run of consecutive activity into one entry apiece, and
-/// leave everything else exactly where it was.
+/// Fold everything between two messages into one entry, and leave the messages
+/// exactly where they were.
 function foldActivityRuns(rows, digests, view) {
   const entries = [];
   let run = [];
@@ -1729,17 +1733,30 @@ function foldActivityRuns(rows, digests, view) {
   return entries;
 }
 
-// eslint-disable-next-line complexity -- ratchet: eventHtml is at 11, cap 10 — reduce it, then drop this line
+/// An event kind this client has never heard of still has a name to show.
+const eventMetaOf = (event) =>
+  EVENT_META[event.event] || { label: String(event.event || "event").replaceAll("_", " "), icon: "•" };
+
+const lifecycleLabel = (event, meta, agentLabel) =>
+  event.event === "compaction" && event.summary ? event.summary : eventLabel(meta, agentLabel);
+
+/// The kinds whose name already says all their summary does here.
+const NAMED_WHOLE = new Set(["done", "compaction"]);
+
+function lifecycleDetailHtml(event, place) {
+  if (event.revision_id) {
+    return `<button class="thread-revision-link" data-revision="${esc(event.revision_id)}">${esc(event.revision_id)}</button>`;
+  }
+  if (NAMED_WHOLE.has(event.event) || !event.summary) return "";
+  return markdownHtml(event.summary, { place, taskLabelScope: `event:${messageKey(event)}` });
+}
+
 function eventHtml(event, agentLabel = "Agent", foldedChildrenHtml = "", place = null) {
-  const meta = EVENT_META[event.event] || { label: String(event.event || "event").replaceAll("_", " "), icon: "•" };
+  const meta = eventMetaOf(event);
   if (meta.activity) return activityHtml(event, meta, agentLabel, foldedChildrenHtml, place);
-  const label = event.event === "compaction" && event.summary
-    ? event.summary
-    : eventLabel(meta, agentLabel);
-  const detail = event.revision_id
-    ? `<button class="thread-revision-link" data-revision="${esc(event.revision_id)}">${esc(event.revision_id)}</button>`
-    : event.event !== "done" && event.event !== "compaction" && event.summary ? markdownHtml(event.summary, { place, taskLabelScope: `event:${messageKey(event)}` }) : "";
-  return `<div class="thread-event ${meta.tone || ""}">
+  const label = lifecycleLabel(event, meta, agentLabel);
+  const detail = lifecycleDetailHtml(event, place);
+  return `<div class="thread-event ${meta.tone || ""}"${sequenceAttribute(event)}>
     <span class="thread-event-icon" aria-hidden="true">${esc(meta.icon)}</span>
     <div class="thread-event-content"><div><strong>${esc(label)}</strong> ${timeHtml(event.created_at)}</div>${detail ? `<div class="thread-event-detail">${detail}</div>` : ""}${linksHtml(event.links)}</div>
   </div>`;
@@ -1860,19 +1877,26 @@ function withLazyHtml(row, build) {
   });
 }
 
+/// What happened, and the first line of why when the event says.
+function lifecycleMeat(event, meta, agentLabel) {
+  const label = lifecycleLabel(event, meta, agentLabel);
+  const reason = event.event === "done" ? "" : firstLine(event.summary);
+  return reason && reason !== label ? `${label}: ${reason}` : firstLine(label);
+}
+
 function activityRow(item, index, agentLabel, folding) {
   const event = item.data || {};
-  const meta = activityMetaOf(event);
+  const meta = eventMetaOf(event);
   const row = withLazyHtml(
     { key: rowKey(event, index), item },
     () => eventHtml(event, agentLabel, folding.foldedChildrenHtmlOf(event.sequence), folding.place),
   );
-  if (!meta) return row;
   return Object.assign(row, {
     activity: {
       icon: meta.icon,
+      statusLine: !meta.activity,
       sequence: event.sequence,
-      meat: activityMeat(event, meta, agentLabel),
+      meat: meta.activity ? activityMeat(event, meta, agentLabel) : lifecycleMeat(event, meta, agentLabel),
       outcome: event.outcome,
       createdAt: event.created_at,
       // What this row stands for, which is not always itself: a call that
@@ -1896,16 +1920,25 @@ const drawsNoRow = (message) =>
   // would be the same words a second time.
   || !!message.answers_options_of;
 
-const foldableTaskMessage = (message, notice) => notice
-  ? !notice.standalone && !notice.mentions_user
-  : Boolean(message.task_action);
+/// Whether a stored message is a status line: a task notice of any kind, an
+/// action this agent took on a task, or a notice of Build's own. Everything
+/// else is somebody speaking, which is the only thing that ends a run. The
+/// order is `messageHtml`'s, so a message folds as the thing it is drawn as.
+const isStatusLine = (message, notice) => Boolean(notice || message.task_action
+  || (!message.sent_to && message.from_build));
 
-function taskMessageActivity(message, { place, agentLabels, notice }) {
+function statusLineText(message, notice, reading) {
+  if (notice) return noticeLineText(notice, reading);
+  return message.task_action ? taskActionLineText(message.task_action, reading) : buildNoticeSummary(message);
+}
+
+function statusLineActivity(message, { place, agentLabels, notice }) {
   const reading = { agentLabels, projectName: place?.projectName || "" };
   const { sequence } = message;
   return {
     sequence,
-    meat: notice ? noticeLineText(notice, reading) : taskActionLineText(message.task_action, reading),
+    statusLine: true,
+    meat: statusLineText(message, notice, reading),
     createdAt: message.created_at,
     rows: [{ sequence }],
     toolCalls: [],
@@ -1924,7 +1957,7 @@ function messageRow(item, index, agentLabel, { threadId, spoken, continues, view
     live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases,
   };
   const row = withLazyHtml({ key: rowKey(message, index), item, agentSequences }, () => messageHtml(message, agentLabel, context));
-  if (foldableTaskMessage(message, notice)) row.activity = taskMessageActivity(message, context);
+  if (isStatusLine(message, notice)) row.activity = statusLineActivity(message, context);
   return [row];
 }
 
@@ -1988,13 +2021,11 @@ const sliceAnchor = (data, index) => {
 
 /// Where each entry of a timeline starts, and the span of the conversation it
 /// stands for, read off the items without drawing any of them — the same
-/// entries `foldActivityRuns` makes of the rows: a message or a lifecycle event
-/// is one, and a run of activity is one however long. Also how many rows the
+/// entries `foldActivityRuns` makes of the rows: a message is one, and
+/// everything between two messages is one however long. Also how many rows the
 /// whole of it draws, which is what the title counts.
-function itemIsFoldable(item, taskEvents) {
-  if (item.type === "message") return foldableTaskMessage(item.data || {}, taskEvents.events.get(item)?.notice);
-  return Boolean(activityMetaOf(item.data || {}));
-}
+const itemIsFoldable = (item, taskEvents) =>
+  item.type !== "message" || isStatusLine(item.data || {}, taskEvents.events.get(item)?.notice);
 
 function entrySpansOf(topLevelItems, taskEvents) {
   const spans = [];
@@ -2057,9 +2088,8 @@ const userMessageTicksOf = (topLevelItems) =>
 ///
 /// One entry per top-level row, keyed so the reconciler can leave a row nobody
 /// changed alone: a message under its sequence, a folded run under the sequence
-/// it starts at, a lifecycle event under its own. `openRuns` says which runs
-/// draw what they stand for, and `runItemsOf(key)` answers the items fetched
-/// for one — both the pane's (core/activityRuns.js).
+/// it starts at. `openRuns` says which runs draw what they stand for, and
+/// `runItemsOf(key)` answers the items fetched for one — both the pane's (core/activityRuns.js).
 ///
 /// `itemCount` is how many conversation items the entries were drawn from,
 /// which is not how many entries there are: a run of activity is many items

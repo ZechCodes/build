@@ -167,8 +167,7 @@ fn worker_comments(state: &mut AppState, handed: &HandedOver, task_id: &str) -> 
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .expect("an agent comments");

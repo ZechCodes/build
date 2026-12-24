@@ -12,6 +12,7 @@ use crate::run::RunState;
 use crate::thread::{RunCensus, ThreadItem};
 use std::collections::{HashMap, HashSet};
 
+mod alerts;
 mod conversations;
 mod delivery_intents;
 mod documents;

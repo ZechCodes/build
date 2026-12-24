@@ -118,7 +118,9 @@ fn final_reply(app: &mut AppState, agent: &str) -> String {
             crate::mcp::BridgeAction::PostThreadMessage {
                 still_working: false,
                 body: REPLY.into(),
-                options: Vec::new(),
+                waiting: false,
+                blocked: false,
+                alert: None,
                 attachments: Vec::new(),
             },
         )

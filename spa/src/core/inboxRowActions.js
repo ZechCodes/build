@@ -1,8 +1,11 @@
 // What an Inbox row's menu does (#343). Each verb is sent, and the answer is
 // written into the cache every surface paints from; the push that follows says
-// the same. A refusal changes nothing and is said in a notice. Watching a task
-// is the one optimistic move (core/inboxTaskWatch.js).
+// the same. A refusal changes nothing and is said in a notice. A level
+// (core/levelChanges.js) and, on an older bridge, watching a task
+// (core/inboxTaskWatch.js) show at once.
 
+import { keepsAlerts } from "./alertStore.js";
+import { levelOfOptionId } from "./attentionLevel.js";
 import { captureAgentRow, patchAgentIfUnwritten } from "./agentRowRecord.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { scopeFor } from "./cacheScope.js";
@@ -11,6 +14,7 @@ import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupp
 import { CHAT_ROW } from "./inboxConversations.js";
 import { verbCall } from "./inboxDevices.js";
 import { inboxRowOptions, presetOf } from "./inboxRowOptions.js";
+import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
 import { presetUntil } from "./snooze.js";
 import { captureTaskAction, dispatchTaskAction } from "./taskActionDispatch.js";
 import { writeTaskStatus } from "./trackerBoardModel.js";
@@ -111,12 +115,14 @@ export function createInboxRowActions({ redraw, taskWatch }) {
   const followed = new Map(); // deviceId -> stop following it
   const busy = new Set(); // keys of the rows a verb is in flight for
   const stopMethods = onDeviceMethodSupportChanged(redraw);
+  const stopLevels = onLevelPicked(redraw);
 
   const lockOf = (row) => workspaceLockState(row.workspace, lockSupport.get(row.deviceId));
   const supportFor = (row) => ({
     snooze: deviceMethodSupport(row.deviceId, SNOOZE_METHOD) === true,
     completeChat: deviceMethodSupport(row.deviceId, COMPLETE_CHAT_METHOD) === true,
     lock: isChat(row) ? lockOf(row) : null,
+    level: keepsAlerts(row.deviceId) ? shownLevel(row, row) : null,
   });
 
   const toggleLock = (row) => {
@@ -166,6 +172,8 @@ export function createInboxRowActions({ redraw, taskWatch }) {
     optionsFor: (row, now) => inboxRowOptions(row, supportFor(row), now),
     /** One press at a time per row; a second while it is in flight is dropped. */
     async act(row, action) {
+      const level = levelOfOptionId(action);
+      if (level) return pickLevel(row, level); // a later pick replaces one under way
       if (busy.has(row.key)) return;
       busy.add(row.key);
       try {
@@ -176,6 +184,7 @@ export function createInboxRowActions({ redraw, taskWatch }) {
     },
     dispose() {
       stopMethods();
+      stopLevels();
       follow([]);
     },
   };

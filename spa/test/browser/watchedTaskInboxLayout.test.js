@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import unwatchFixture from "../../../fixtures/api/v1/tasks.unwatch.json";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
 import { ASK_TASK, QUIET_TASK, WATCH_DEVICE, WATCH_PROJECT, adoptWatchedTaskSession,
@@ -91,7 +92,7 @@ for (const { label, width, height, hasTouch } of [
       const reply = { task: { ...unwatchFixture.result.task, id: QUIET_TASK, project_id: WATCH_PROJECT, number: 475,
         title: "Quiet task", updated_at: new Date().toISOString() } };
       await page.evaluate((answer) => window.__settleWatchedTaskUnwatch.resolve(answer), reply);
-      await page.waitForFunction(async ({ deviceId, projectId, taskId }) => {
+      await waitForAsync(page, async ({ deviceId, projectId, taskId }) => {
         const record = await window.__layoutModules.tracker.readTasksRecord(deviceId, projectId);
         const held = record.tasks.find((task) => task.id === taskId);
         return held.watched === false && !("__task_watch_intent" in held);

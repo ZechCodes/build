@@ -95,7 +95,7 @@ pub(super) fn fact_rows(table: &str) -> String {
     let (agent_comment, mentions, service_mention) = if table == "tracker_comments" {
         (
             "json_extract(record,'$.author.kind')='agent'",
-            "CASE WHEN json_extract(record,'$.author.kind')='agent' AND json_extract(record,'$.mentions_user')=1 THEN 2 WHEN json_extract(record,'$.author.kind')='agent' AND json_extract(record,'$.notifies_user')=1 THEN 1 WHEN json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1 THEN 1 ELSE 0 END",
+            "CASE WHEN json_extract(record,'$.author.kind')='agent' AND json_extract(record,'$.mentions_user')=1 THEN 2 WHEN json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1 THEN 1 ELSE 0 END",
             "json_extract(record,'$.author.kind')='build' AND json_extract(record,'$.review_notice') IN ('revision_ready','verdict_undelivered','revision_undelivered') AND json_extract(record,'$.mentions_user')=1",
         )
     } else {
@@ -164,6 +164,7 @@ fn base_record() -> String {
         'closed_at',substr(json_extract(t.record,'$.closed_at'),1,64),
         'done_at',substr(json_extract(t.record,'$.done_at'),1,64),
         'watched',json(CASE WHEN json_extract(t.record,'$.watched')=1 THEN 'true' ELSE 'false' END),
+        'level',json_extract(t.record,'$.level'),
         '_summary_invalid_labels',json(CASE WHEN json_array_length(t.record,'$.labels')>20 OR
             EXISTS(SELECT 1 FROM json_each(t.record,'$.labels') WHERE type<>'text' OR value='' OR value<>trim(value) OR length(CAST(value AS BLOB))>40)
             THEN 'true' ELSE 'false' END),

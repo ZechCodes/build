@@ -502,7 +502,7 @@ pub(in crate::app) const TAB_CLOSED_UNDER_A_TURN: &str =
 /// harness is opened for it — the third answer to a start, beside "live" and
 /// a spawn that failed.
 pub(in crate::app) const AGENT_START_DECLINED_SESSION_OVER: &str =
-    "no session to open: this entity's session is over";
+    crate::agent::START_DECLINED_SESSION_OVER;
 
 /// Why a screen the spawn was supposed to fill is closed instead.
 ///

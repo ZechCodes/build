@@ -209,7 +209,12 @@ fn deciding_user_assignment_yields_to_author_until_the_next_revision() {
         store.save_tracker_task_activity(&task, &[], &[]).unwrap();
         assert!(asked(), "reading leaves the ask pending");
         store
-            .dismiss_task_ask(&task.project_path, &task.id, &explicit.id)
+            .dismiss_task_ask(
+                &task.project_path,
+                &task.id,
+                &explicit.id,
+                &crate::store::now_rfc3339(),
+            )
             .unwrap();
         assert!(!asked(), "dismissing the ask leaves the author in charge");
         let current = store.load_review(&task.id).unwrap().unwrap();

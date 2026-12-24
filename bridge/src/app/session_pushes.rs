@@ -1,11 +1,11 @@
 //! The pushes `session.hello` starts for a greeted session:
 //! `bridge.update_status`, `models.changed`, `harnesses.changed`,
-//! `project.library_changed` and, while webhooks are offered,
-//! `webhooks.changed`. Each
-//! follows a service of its own, so registering them needs nothing of
-//! `AppState`. The registry is a leaf lock, shared by the app (session close
-//! and output cleanup) and the session-control lane (#1549), which greets a
-//! reconnecting client while the app mutex is held by someone else.
+//! `project.library_changed` and, while webhooks and alerts are offered,
+//! `webhooks.changed` and `alerts.changed`. Each follows a service of its own,
+//! so registering them needs nothing of `AppState`. The registry is a leaf
+//! lock, shared by the app (session close and output cleanup) and the
+//! session-control lane (#1549), which greets a reconnecting client while the
+//! app mutex is held by someone else.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
+use super::alerts::AlertFeed;
 use crate::changes::{harnesses_changed_payload, library_changed_payload, models_changed_payload};
 use crate::execution::CallContext as SessionSender;
 use crate::harness::installed::Readings;
@@ -31,6 +32,8 @@ pub(in crate::app) struct PushSources {
     pub(in crate::app) library: Arc<ProjectLibrary>,
     /// Present only while webhooks are offered on a device with settings.
     pub(in crate::app) webhooks: Option<Arc<dyn WebhookSettings>>,
+    /// Present only while alerts are offered.
+    pub(in crate::app) alerts: Option<Arc<AlertFeed>>,
 }
 
 /// One push per greeted session: the context it pushes through and the task
@@ -50,6 +53,7 @@ pub(in crate::app) struct SessionPushes {
     pub(in crate::app) harnesses: Producers,
     pub(in crate::app) webhooks: Producers,
     pub(in crate::app) library: Producers,
+    pub(in crate::app) alerts: Producers,
 }
 
 impl SessionPushes {
@@ -77,6 +81,9 @@ impl SessionPushes {
         if let Some(settings) = &sources.webhooks {
             self.subscribe_webhooks_changed(settings.as_ref(), sender, runtime);
         }
+        if let Some(alerts) = &sources.alerts {
+            self.subscribe_alerts_changed(alerts, sender, runtime);
+        }
     }
 
     /// Stop every push for `session_id`.
@@ -102,13 +109,14 @@ impl SessionPushes {
         }
     }
 
-    fn all(&self) -> [&Producers; 5] {
+    fn all(&self) -> [&Producers; 6] {
         [
             &self.update,
             &self.models,
             &self.harnesses,
             &self.webhooks,
             &self.library,
+            &self.alerts,
         ]
     }
 
@@ -216,6 +224,20 @@ impl SessionPushes {
         });
     }
 
+    /// Each committed alert change from here on, in any project.
+    fn subscribe_alerts_changed(&self, feed: &AlertFeed, sender: &SessionSender, runtime: &Handle) {
+        let mut changes = feed.subscribe();
+        Self::replace(&self.alerts, sender, |sender| {
+            runtime.spawn(async move {
+                while let Some(change) = changes.next().await {
+                    if !sender.push(change) {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
     /// Idempotent: a client may greet again after a reconnect, and its newer
     /// binding retires the older push.
     fn replace(
@@ -249,6 +271,7 @@ impl super::AppState {
             inventory: Arc::clone(&self.harness_inventory),
             library: Arc::clone(&self.project_library),
             webhooks: self.offered_webhook_settings(),
+            alerts: crate::api::v1::alerts::enabled().then(|| Arc::clone(&self.alert_feed)),
         }
     }
 

@@ -176,7 +176,7 @@ import {
 import { createActivityRuns } from "./activityRuns.js";
 import { createUnreadMarker } from "./unreadAnchor.js";
 import { wireExpansionReveal } from "./revealExpanded.js";
-import { digestCovering, runDigestToFetch } from "./activityDigest.js";
+import { digestCovering, lastRunBoundary, runDigestToFetch } from "./activityDigest.js";
 import { timedPaint } from "./paintTiming.js";
 import { mountAgentActivity } from "./agentActivity.js";
 import { openSurfaceOverlay } from "./agentSurfaces.js";
@@ -192,6 +192,7 @@ import { surfaceMenuGroup, surfacesAfterGrace } from "./agentSurfacesModel.js";
 import {
   detailLevelMenuGroup,
   detailLevelOfOptionId,
+  digestsAtDetailLevel,
   itemsAtDetailLevel,
   defaultDetailLevel,
   readThroughHiddenItems,
@@ -211,6 +212,12 @@ import {
 } from "./conversationCompaction.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
+import { createAlertPanelSlot } from "./alertPanel.js";
+import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
+import { STARTING_LEVEL, levelMenuGroup, levelOfOptionId } from "./attentionLevel.js";
+import { levelFieldHtml, levelParam, mountLevelField } from "./levelField.js";
+import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
+import { alertsAt, alertsAtPlaces, bubbleOf } from "./attentionBubble.js";
 import { mountComposerClearance } from "./composerClearance.js";
 import { captureOutgoingMessage, createOutgoingSends } from "./outgoingMotion.js";
 import { createChatPanelMotion } from "./chatPanelMotion.js";
@@ -647,8 +654,9 @@ const stripRunsAcross = () => chatOverlaysPage();
  *  a control rather than a conversation, so nothing is ever waiting on it. */
 const bubbleCountHtml = (bubble) => {
   if (bubble.type === "add") return "";
-  if (!bubble.unread) return `<span class="rail-count" hidden></span>`;
-  return `<span class="rail-count">${esc(String(bubble.unread))}</span>`;
+  const says = bubbleOf(bubble);
+  if (!says) return `<span class="rail-count" hidden></span>`;
+  return `<span class="rail-count${says.className}">${esc(says.mark)}</span>`;
 };
 
 /** A pattern IS the bubble's face, so it takes the label's place: a canvas for
@@ -678,7 +686,7 @@ const bubbleClasses = (bubble) => {
 const bubbleAccessibleName = (bubble) =>
   [bubble.title, bubble.type === "project" || bubble.title === "Project agent"
     ? bubble.tooltip?.workMode && agentWorkLabel(bubble.tooltip.workMode) : "",
-    bubble.unread ? `${bubble.unread} unread` : ""].filter(Boolean).join(", ");
+    bubbleOf(bubble)?.label].filter(Boolean).join(", ");
 
 export function bubbleHtml(bubble) {
   // The line between the project's agent and this work item's own. It says
@@ -710,7 +718,7 @@ export function syncStripPainters(bubbles, painted, faces) {
     face.renderer.setWorking(!!bubble.working);
     // An unread count sits centred on the face, so the face gets out of its
     // way: dimmed, and in the same amber the number is drawn in.
-    const unread = bubble.unread > 0;
+    const unread = Boolean(bubbleOf(bubble));
     const ink = unread ? unreadInk() : restingInk(painted[index]);
     if (face.ink !== ink) {
       face.ink = ink;
@@ -1695,8 +1703,21 @@ function mountRailOnContext(host, context, swap) {
   const agentOf = (id) => visibleAgents().find((agent) => agent.id === id) || null;
   /** The agents as the strip carries them (#105): the open one watched as its
    *  switch says, which moves under the press before the row does. */
-  const stripAgents = () => visibleAgents().map((agent) => (agent.id === selectedId && watchState
-    ? { ...agent, watched: watchState.watching } : agent));
+  const stripAgents = () => visibleAgents().map((agent) => {
+    if (agent.id !== selectedId) return agent;
+    if (keepsAlerts(context.deviceId)) return atShownLevel(agent);
+    return watchState ? { ...agent, watched: watchState.watching } : agent;
+  });
+  /** The conversation a level is picked for, on a device that keeps levels. */
+  const levelPlace = (agent) => (agent && entity.entityId && keepsAlerts(context.deviceId) ? {
+    deviceId: context.deviceId, entityId: entity.entityId, agentId: agent.id,
+    workspaceId: context.kind === "project" ? null : entity.entityId,
+    threadId: controllerForAgent(agent)?.identity.threadId,
+  } : null);
+  const atShownLevel = (agent) => {
+    const level = shownLevel({ deviceId: context.deviceId, agentId: agent.id }, agent);
+    return { ...agent, level, watched: level !== "muted" };
+  };
   /** An agent chosen by name that the roster does not list yet (#245). */
   const awaitedAgent = createAwaitedAgent({
     onMissing: () => void requestRoster(),
@@ -1888,12 +1909,13 @@ function mountRailOnContext(host, context, swap) {
       // Omitted when the reader chose no role, so the device default stands
       // rather than being spelled out here.
       ...(work.role ? { role: work.role } : {}),
+      ...levelParam(context.deviceId, choice.level),
     };
   };
 
   /** What the reader said this agent is for. Kept beside the name, and for the
    *  same reason: it belongs to the one agent about to be made. */
-  let pendingWork = { role: "" };
+  let pendingWork = { role: "", level: STARTING_LEVEL };
   const newAgentWork = () => pendingWork;
   const writeNewAgentWork = (field, value) => {
     pendingWork = { ...pendingWork, [field]: String(value || "") };
@@ -2421,7 +2443,8 @@ function mountRailOnContext(host, context, swap) {
     const list = host.querySelector(".rail-overview-list");
     if (!list) return;
     const markup = overviewHtml(read.rows, { showProjectAgents: !!projectId, scope: overviewScope,
-      workspaces: read.workspaces, tasks: read.tasks || [], takesNewAgent });
+      workspaces: read.workspaces, tasks: read.tasks || [], takesNewAgent,
+      alertsOf: (kind, id) => alertsAt(context.deviceId, kind, id) });
     patchInnerHtml(list, markup);
     list.onclick = (event) => {
       const add = overviewAddFor(event.target);
@@ -2506,6 +2529,14 @@ function mountRailOnContext(host, context, swap) {
     return onProjectAgentRail ? below.canAdd : null;
   };
 
+  /** A bubble counts the alerts of the conversation it opens; the project's
+   *  bubble, which stands for all of the project's agents, counts each of them. */
+  const withAlerts = (bubble) => {
+    const agentIds = bubble.type === "project" ? projectAgentEntry().agents.map(({ id }) => id) : [bubble.id];
+    const places = bubble.type === "add" ? [] : agentIds.map((id) => ({ deviceId: context.deviceId, kind: "agent", id }));
+    return { ...bubble, ...alertsAtPlaces(places) };
+  };
+
   const stripBubbles = () => {
     const below = belowTheLine();
     const bubbles = railBubbles({
@@ -2522,7 +2553,7 @@ function mountRailOnContext(host, context, swap) {
     const overviewBubble = { type: "overview", id: "", title: "Chat overview",
       active: selectedKind === "overview", label: "", unread: 0, working: false };
     const opened = (bubble) => ({ ...bubble, expanded: panelVisible && Boolean(bubble.active) });
-    return [...bubbles, overviewBubble].map(opened);
+    return [...bubbles.map(withAlerts), overviewBubble].map(opened);
   };
 
   /** The strip alone, for a change that moves nothing else on the rail. */
@@ -2780,7 +2811,17 @@ function mountRailOnContext(host, context, swap) {
     });
   };
 
+  const alertPanel = createAlertPanelSlot({
+    deviceId: context.deviceId, nameOf: (agentId) => conversationAgentLabels()[agentId],
+  });
+  const syncAlertPanel = (panel) => {
+    const awaitedId = rememberedConversationIsLoading() ? selectedId : null;
+    const agentId = shownPanelMode() === "chat" ? settledAgentInFocus()?.id || awaitedId : null;
+    alertPanel.show(panel.querySelector("[data-alert-panel]"), agentId ? { kind: "agent", agentId } : null);
+  };
+
   const releaseConversationChrome = () => {
+    alertPanel.dispose();
     disposeSurfaces();
     disposeComposerClearance?.();
     disposeComposerClearance = null;
@@ -2807,6 +2848,7 @@ function mountRailOnContext(host, context, swap) {
     releaseConversationChrome();
     standing.outerHTML = composerRowHtml();
     wireComposer(panel);
+    syncAlertPanel(panel);
     deliverDroppedFiles();
   };
 
@@ -2922,6 +2964,7 @@ function mountRailOnContext(host, context, swap) {
     // take the surface menu and the title's motion with it.
     paintSurfaceMenu();
     syncSurfaceOverlay();
+    syncAlertPanel(panel);
     if (shownMode === "chat") {
       paintChat();
       paintRailStatus();
@@ -3380,6 +3423,7 @@ function mountRailOnContext(host, context, swap) {
             <option value="">No particular role</option>
             ${AGENT_ROLES.map((role) => `<option value="${esc(role.id)}"${role.id === newAgentWork().role ? " selected" : ""}>${esc(role.label)}</option>`).join("")}
           </select></label>
+        ${levelFieldHtml(context.deviceId, newAgentWork().level)}
       </div>
       <p class="dim rail-newagent-resolved" data-new-agent-resolved></p>
     </div>`;
@@ -3414,6 +3458,7 @@ function mountRailOnContext(host, context, swap) {
       writeNewAgentWork("role", event.target.value);
       preview();
     };
+    mountLevelField(body, (level) => writeNewAgentWork("level", level));
     preview();
     wireHarnessChooser(body);
   };
@@ -3558,6 +3603,7 @@ function mountRailOnContext(host, context, swap) {
       .map(([id, label]) => `${id}:${label}`)
       .join(",");
 
+  let alertPaints = 0; // moves with the device's alerts
   const chatFingerprintOf = (thread, agentLabel) => {
     const openRuns = conversationRuns().openKeys();
     const controller = controllerInFocus();
@@ -3575,7 +3621,7 @@ function mountRailOnContext(host, context, swap) {
       secretMetadata: secretMetadataSignature(),
       slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}`,
       ...threadOfferState(controller.threadState),
-    }) + `|${controller.canDismissFailed()}`;
+    }) + `|${controller.canDismissFailed()}|${alertPaints}`;
   };
 
   /// The conversation, unless nothing it is drawn from has moved.
@@ -3624,7 +3670,7 @@ function mountRailOnContext(host, context, swap) {
       loadPaintedPreview(runs);
       return;
     }
-    const digests = digestsOf(thread);
+    const digests = digestsAtDetailLevel(digestsOf(thread), detailLevel());
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
     const controller = controllerInFocus();
@@ -3811,9 +3857,9 @@ function mountRailOnContext(host, context, swap) {
     const body = host.querySelector("#rail-body");
     // Read the live span and all its bridge runs before toggling repaints it.
     const runThrough = activityRunThroughAt(body, runKey);
-    const latestMessage = paintedThreadItems.findLast((item) => item.type === "message")?.data?.sequence || 0;
+    const boundary = lastRunBoundary(paintedThreadItems);
     const digests = activityRunDigestsAt(body, runKey).map((start) =>
-      runDigestToFetch(digestsInHand(), start, paintedThreadItems, latestMessage > start ? 0 : runThrough));
+      runDigestToFetch(digestsInHand(), start, paintedThreadItems, boundary > start ? 0 : runThrough));
     const opened = runs.toggle(runKey, activityRunOpenKeysAt(body, runKey));
     const loading = opened ? digests.filter(Boolean).map((digest) => loadActivityRun(runs, digest)) : [];
     await Promise.all([runs.whenFoldPainted(), ...loading]);
@@ -3858,6 +3904,7 @@ function mountRailOnContext(host, context, swap) {
     `<div class="rail-footer${resettingConversation ? " rail-clearing" : ""}" id="rail-footer">
       ${railObservationHostHtml()}
       ${railStatusRowHtml()}
+      <div id="rail-alerts" data-alert-panel hidden></div>
       <p class="rail-start-error" id="rail-start-error" role="status" hidden></p>
       <div class="chat-recovery" id="rail-chat-recovery"></div>
       <div class="rail-composer" id="rail-composer">${composerHtml({
@@ -4263,6 +4310,7 @@ function mountRailOnContext(host, context, swap) {
     surfaceMenuGroup(surfacesWithTasks(surfacesSeen().surfaces)),
     detailLevelMenuGroup(detailLevel()),
     compactionMenuGroupInFocus(),
+    levelMenuGroupInFocus(),
     conversationMenuGroup(),
   ].filter(Boolean);
 
@@ -4273,8 +4321,15 @@ function mountRailOnContext(host, context, swap) {
     return options.length ? { id: "conversation", label: "Conversation", options } : null;
   };
 
-  /** The watch switch (#65) as a row that is checked while the reader watches. */
-  const watchMenuOption = () => watchState && ({
+  /** What this conversation brings the reader, where its device keeps levels. */
+  const levelMenuGroupInFocus = () => {
+    const agent = settledAgentInFocus();
+    return levelPlace(agent) && levelMenuGroup(atShownLevel(agent).level);
+  };
+
+  /** The watch switch (#65) as a row that is checked while the reader watches,
+   *  for a device that keeps no levels. */
+  const watchMenuOption = () => watchState && !keepsAlerts(context.deviceId) && ({
     id: WATCH_OPTION, label: "Watch", toggled: watchState.watching, disabled: watchState.pending,
     description: watchTitle(watchState),
   });
@@ -4489,16 +4544,23 @@ function mountRailOnContext(host, context, swap) {
     });
   };
 
-  /** One menu, four kinds of choice: a conversation verb acts on it, a level
-   *  is a way of reading what is already here, a compaction row is when the
+  /** One menu, five kinds of choice: a conversation verb acts on it, its
+   *  attention level says what reaches the reader, a detail level is a way of reading what is already here, a compaction row is when the
    *  conversation compacts, a surface kind opens what the agent made. */
   const chooseFromSurfaceMenu = (optionId) => {
     const level = detailLevelOfOptionId(optionId);
     const compaction = compactionLimitOfOptionId(optionId);
+    const attention = levelOfOptionId(optionId);
     if (Object.hasOwn(conversationVerbs, optionId)) conversationVerbs[optionId]();
+    else if (attention) chooseAttentionLevel(attention);
     else if (level) chooseDetailLevel(level);
     else if (compaction) return chooseCompaction(compaction.maxContextTokens);
     else openSurfaceOverlayForKind(optionId);
+  };
+
+  const chooseAttentionLevel = (level) => {
+    const place = levelPlace(settledAgentInFocus());
+    if (place) void pickLevel(place, level);
   };
 
   const chooseCompaction = (maxContextTokens) => {
@@ -4941,10 +5003,11 @@ function mountRailOnContext(host, context, swap) {
       assertNewAgentName();
       const submission = controller.captureProvisionalSubmission(
         message,
-        { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
+        { ...newAgentChoice(), level: newAgentWork().level, projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
         { ...sharing(), standalone },
       );
       outgoingSends.hold(submission.operationId, controller, sent);
+      writeNewAgentWork("level", STARTING_LEVEL); // the next agent starts there again
       void postProvisional(controller, submission);
       return undefined;
     }
@@ -5266,6 +5329,20 @@ function mountRailOnContext(host, context, swap) {
     paint();
     paintOverviewRows(overviewRead);
   };
+  // The ⋮ shuts as a level is chosen; its mark moves once it has shut.
+  const stopFollowingLevels = onLevelPicked((place) => {
+    if (place.deviceId !== context.deviceId || place.agentId !== selectedId || !firstPaintDone) return;
+    repaintStrip();
+    motionSettled().then(paintSurfaceMenu);
+  });
+  const stopFollowingAlerts = onAlertsChanged((changed) => {
+    if (changed !== context.deviceId || !firstPaintDone) return;
+    alertPaints += 1;
+    repaintStrip();
+    paintChat(); // a message says how the alert it raised ended
+    paintSurfaceMenu(); // a device that has just said it keeps levels
+    paintOverviewRows(overviewRead);
+  });
   const unsubscribeFeed = subscribeFeed((feed) => {
     // One machine's rows, not the merge: this work item is on the machine its
     // link named, and every machine mints a `proj-1` — so the row is looked for
@@ -5386,6 +5463,8 @@ function mountRailOnContext(host, context, swap) {
     stopFollowingCatalog();
     unsubscribePending();
     unsubscribeFeed();
+    stopFollowingAlerts();
+    stopFollowingLevels();
     unsubscribeReferenceIndex();
     stopFollowingDevices();
     secretEnvironmentContext.dispose();
@@ -5494,6 +5573,7 @@ function mountRailOnContext(host, context, swap) {
       completionTracker.reset();
       disposeComposerClearance?.();
       disposeComposerClearance = null;
+      alertPanel.dispose();
       closeSurfaceMenu?.();
       composerControl?.dispose?.();
       disposeComposerModelMenu();

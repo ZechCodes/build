@@ -191,6 +191,8 @@
      green here because #5affc2 is 1.2:1 on a light ground. --mint is mint as a
      FILL, the same in both themes, and only ever carries --on-mint. */
   --accent:#00684f; --mint:#5affc2; --on-mint:#131313;
+  /* An open question, the same in both themes. */
+  --ask:#ff9f1c; --on-ask:#131313;
   --selected:#e0f8ee; --selected-border:#94d7bc; --selected-text:#005940;
   /* The names the rest of the client was written against. Each one is the
      approved token it always meant, so those rules follow the palette without
@@ -541,6 +543,10 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .model-update-note { color:var(--dim); font-size:12px; margin-top:4px; }
 /* shared chrome bits (used by the inbox rail and gate/settings views) */
 .badge { background:var(--accent-fill); color:var(--accent-ink); border-radius:999px; font-size:10px; padding:0 5px; font-weight:700; }
+/* What the user is asked, and what they are told (core/attentionBubble.js).
+   Specific enough to stand over each row's own badge colours. */
+.alert-ask.alert-ask.alert-ask { background:var(--ask); color:var(--on-ask); }
+.alert-update.alert-update.alert-update { background:var(--mint); color:var(--on-mint); }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--green); display:inline-block; margin-right:5px; }
 .inbox-account.has-bridge-update { position:relative; }
 .bridge-update-dot { position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--amber); box-shadow:0 0 0 2px var(--panel); }
@@ -2732,6 +2738,9 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
    test/quietRows.test.js refuses a rule that sets a quiet row's box by kind. */
 .thread-quiet-row { min-height:0; margin:0; padding:1px 0; }
 .thread-quiet-row .thread-event-icon { position:static; flex:none; }
+/* A lifecycle line folded into a run is not a quiet row itself: its icon keeps
+   the gutter beside its words, where it stands outside a run. */
+.thread-quiet-row .thread-event:not(.thread-quiet-row) > .thread-event-icon { position:absolute; }
 /* Consecutive rows read as a list rather than as separate messages, so they
    pull back against the timeline's own gap — and only against each other, and
    only where that gap is: a real message either side keeps the full gap

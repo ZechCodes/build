@@ -911,7 +911,7 @@ impl AppState {
             }
             BridgeAction::AddWorkspaceAgent {
                 workspace_id,
-                notify_user,
+                level,
                 harness,
                 model,
                 effort,
@@ -932,15 +932,20 @@ impl AppState {
                     capability: capability.as_deref(),
                 },
                 name.as_deref(),
-                *notify_user,
+                *level,
             ),
             BridgeAction::RemoveWorkspaceAgent {
                 workspace_id,
                 agent_id: removed,
-            } => self.project_agent_remove_workspace_agent(entity_id, workspace_id, removed),
+            } => self.project_agent_remove_workspace_agent(
+                entity_id,
+                workspace_id,
+                removed,
+                agent_id,
+            ),
             BridgeAction::ListProjectAgents => self.project_agent_project_agents(entity_id),
             BridgeAction::AddProjectAgent {
-                notify_user,
+                level,
                 harness,
                 model,
                 effort,
@@ -960,7 +965,7 @@ impl AppState {
                     capability: capability.as_deref(),
                 },
                 name.as_deref(),
-                *notify_user,
+                *level,
             ),
             BridgeAction::MessageWorkspaceAgent {
                 workspace_id,
@@ -1038,7 +1043,7 @@ impl AppState {
                 self.project_agent_create_workspace(entity_id, name, isolation.as_deref())
             }
             BridgeAction::DeleteWorkspace { workspace_id } => {
-                self.project_agent_delete_workspace(entity_id, workspace_id)
+                self.project_agent_delete_workspace(entity_id, agent_id, workspace_id)
             }
             BridgeAction::ReclaimWorkspace { workspace_id } => {
                 self.project_agent_reclaim_workspace(entity_id, agent_id, workspace_id)
@@ -1148,6 +1153,9 @@ impl AgentWrite<'_> {
         if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
             return answered;
         }
+        if let Some(answered) = self.alert_tool_action(agent_id, &action) {
+            return answered.map(VerbReply::from);
+        }
         // Copying a file in happens off the app mutex, with the reply.
         if let Some(answered) = self.library_tool_action(entity_id, agent_id, &action) {
             return answered;
@@ -1200,10 +1208,17 @@ impl AgentWrite<'_> {
             return self.set_workspace_name(entity_id, name);
         }
         let attachments = if let BridgeAction::PostThreadMessage {
-            body, attachments, ..
+            body,
+            attachments,
+            waiting,
+            alert,
+            ..
         } = &action
         {
             crate::app::conversations::validate_agent_message_body(body)?;
+            if *waiting {
+                self.require_an_open_ask(agent_id, alert.as_ref())?;
+            }
             self.take_in_agent_message_files(entity_id, agent_id, attachments)?
         } else {
             Vec::new()
@@ -1488,7 +1503,7 @@ mod scope_tests {
                 let mut requests = [
                     json!({"discover": crate::mcp::TASK_APPROVAL_EDGES}),
                     json!({"request":{"action": "set_topic", "topic":"testing"}}),
-                    json!({"request":{"action": "post_thread_message", "still_working":true, "options":[], "body":"progress"}}),
+                    json!({"request":{"action": "post_thread_message", "still_working":true, "body":"progress"}}),
                 ];
                 for frame in &mut requests {
                     frame["task_id"] = json!(caller.agent_id);

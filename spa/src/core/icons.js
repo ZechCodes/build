@@ -37,6 +37,7 @@ export { default as ICON_CLOCK } from "lucide-static/icons/clock.svg?raw";
 export { default as ICON_PIN } from "lucide-static/icons/pin.svg?raw";
 export { default as ICON_CHEVRON_DOWN } from "lucide-static/icons/chevron-down.svg?raw";
 export { default as ICON_SETTINGS } from "lucide-static/icons/settings.svg?raw";
+export { default as ICON_MANAGE_WORKSPACES } from "lucide-static/icons/monitor-cog.svg?raw";
 export { default as ICON_WIFI_OFF } from "lucide-static/icons/wifi-off.svg?raw";
 export { default as ICON_HOURGLASS } from "lucide-static/icons/hourglass.svg?raw";
 export { default as ICON_EYE } from "lucide-static/icons/eye.svg?raw";

@@ -161,8 +161,9 @@ impl DeferredGitWork for DeleteRecordedProject {
 
 fn finish_stored_project(store: &Store, plan: &ProjectDeletionPlan) -> Result<(), String> {
     for id in &plan.run_ids {
+        // Only the user deletes a project.
         store
-            .delete_run_retaining_inbox_messages(id, &plan.project_id)
+            .delete_run_retaining_inbox_messages(id, &plan.project_id, &crate::tracker::Actor::User)
             .map_err(|e| e.to_string())?;
     }
     for id in &plan.plan_ids {

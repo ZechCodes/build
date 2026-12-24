@@ -314,3 +314,19 @@ it("only says caught up when a chosen device's list is in the cache", () => {
   update({ feed: empty({ laptop: true, server: false }), deviceFilter: ["server"] });
   expect(hint()).toBe("No conversations synced yet");
 });
+
+it("puts every device's unread count on the app icon, whatever the filters list", () => {
+  const icon = { setAppBadge: vi.fn(async () => {}), clearAppBadge: vi.fn(async () => {}) };
+  vi.stubGlobal("navigator", icon);
+  try {
+    mount();
+    update();
+    expect(icon.setAppBadge).toHaveBeenLastCalledWith(3);
+    toggleFilter("device", "server");
+    expect(icon.setAppBadge).toHaveBeenCalledTimes(1);
+    update({ feed: feedOf("laptop", [agent("quiet")]) });
+    expect(icon.clearAppBadge).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

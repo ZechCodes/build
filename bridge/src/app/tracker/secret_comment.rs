@@ -167,7 +167,13 @@ impl AppState {
             })
             .expect("accepted comment appears in the observed timeline");
         let advisory = is_advisory_opinion(saved, &observation.current.task);
-        write.comments[0] = saved.clone();
+        // The alert is not part of the stored record, and who is told of the
+        // comment depends on it.
+        let raises = write.comments[0].raises.take();
+        write.comments[0] = TaskComment {
+            raises,
+            ..saved.clone()
+        };
         let comment = json!(saved);
         let mut reply = self.finish_task_write(project_id, write, observation, events);
         reply["comment"] = comment;

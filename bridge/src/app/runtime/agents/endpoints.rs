@@ -1,3 +1,4 @@
+use crate::alert::{AttentionLevel, LevelSetBy};
 use crate::app::runtime::terminals::{terminal_scope_root, TerminalAttachError};
 use crate::app::transactions::AgentWrite;
 use crate::app::{
@@ -11,11 +12,13 @@ use crate::execution::CallContext as SessionSender;
 use crate::harness::installed::held_refusal;
 use crate::harness::AgentStatus;
 use crate::models::{AgentProvider, ModelChoice};
+use crate::orchestrator::ActiveRun;
 use crate::reaper::Retirement;
 use crate::screen::ScreenHandle;
 use crate::store::now_rfc3339;
 use crate::thread::SessionInstance;
 use crate::timing::FrameTimer;
+use crate::tracker::Actor;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -407,16 +410,30 @@ pub(in crate::app) fn listed<const N: usize>(words: [&str; N]) -> String {
     }
 }
 
-/// Whether the user should see this conversation in their inbox.
+/// The attention level a request names.
+pub(in crate::app) fn asked_level(params: &Value) -> Option<AttentionLevel> {
+    let level = params.get("level")?;
+    serde_json::from_value(level.clone()).ok()
+}
+
+/// How much of a new conversation reaches the user, and who chose that.
 ///
-/// `notify_user` says so outright. Absent, the answer is whoever asked: the
-/// UI's own creates carry no agent caller and are the user's own doing, and an
-/// agent's do.
-fn watching_asked(params: &Value) -> bool {
-    if let Some(asked) = params.get("notify_user").and_then(Value::as_bool) {
-        return asked;
+/// `level` says so outright, and `notify_user` as Watch did. Absent, the answer
+/// is whoever asked: the UI's own creates carry no agent caller and are the
+/// user's own doing, at the level they `picked` for the conversation if they
+/// did, and an agent's do.
+fn starting_level(params: &Value, picked: Option<AttentionLevel>) -> (AttentionLevel, LevelSetBy) {
+    let flag = |name: &str| params.get(name).and_then(Value::as_bool);
+    let made_by_agent = flag("made_by_agent") == Some(true);
+    let asked = asked_level(params).or_else(|| flag("notify_user").map(AttentionLevel::from_watch));
+    match (asked, made_by_agent) {
+        (Some(level), true) => (level, LevelSetBy::Agent),
+        (None, true) => (AttentionLevel::Muted, LevelSetBy::Build),
+        (level, false) => (
+            level.or(picked).unwrap_or(AttentionLevel::Messages),
+            LevelSetBy::User,
+        ),
     }
-    params.get("made_by_agent").and_then(Value::as_bool) != Some(true)
 }
 
 pub(in crate::app) fn has_agent_choice(params: &Value) -> bool {
@@ -843,7 +860,7 @@ impl AppState {
             .collect();
         let _retiring = self.retire_agent_tabs(&root);
         for instance in ended {
-            self.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
+            self.record_agent_session_closed(&instance);
         }
         root
     }
@@ -893,7 +910,7 @@ impl AppState {
             .collect();
         let retirements = self.retire_agent_tabs(root);
         for instance in ended {
-            self.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
+            self.record_agent_session_closed(&instance);
         }
         retirements
     }
@@ -1188,6 +1205,7 @@ impl AppState {
         if active.agents.is_empty() {
             active.model_choice = choice.clone();
         }
+        let picked = active.agents.first_level();
         let (added, created) = match creation_id.as_deref() {
             Some(creation_id) => active
                 .agents
@@ -1204,12 +1222,12 @@ impl AppState {
                 // Given a name, so never asked for one.
                 agent.name_asked = true;
             }
-            // Whether the user sees this conversation in their inbox. A
-            // creation the UI made is the user's own and is watched; one an
-            // agent made for itself is not, until it says `notify_user` —
-            // otherwise an agent spawning three puts three rows in front of
-            // somebody who asked for one thing.
-            agent.watched = watching_asked(params);
+            // A creation the UI made is the user's own and starts at their
+            // pick, or at messages. One an agent made starts muted unless it
+            // asks for more: an agent spawning three must not put three rows
+            // in front of somebody who asked for one thing.
+            let (level, set_by) = starting_level(params, picked);
+            agent.set_level(level, set_by, 0);
             // Which agent's Build MCP call this is (#216). Only the bridge's
             // own callers set it: `agent.add` over the wire declares no such
             // param, so a client cannot claim a creator.
@@ -1360,7 +1378,10 @@ impl AppState {
     /// nothing can route to — the same hazard
     /// [`retire_agent_tabs`](Self::retire_agent_tabs) exists for — so its session is
     /// killed and reaped and everything that could reach it goes too.
-    pub(crate) fn agent_remove(&mut self, params: &Value) -> Result<Value, String> {
+    ///
+    /// `by` is who asked: alerts in the agent's thread go with it only when the
+    /// user did.
+    pub(crate) fn agent_remove(&mut self, params: &Value, by: &Actor) -> Result<Value, String> {
         let entity_id = require_str(params, "entity_id")?;
         let agent_id = require_str(params, "agent_id")?;
         if self.plans.contains_key(&entity_id) {
@@ -1417,7 +1438,7 @@ impl AppState {
                 return Err(format!("agent.remove: {refused}"));
             }
         };
-        let persisted = self.finish_run_mutation(entity_id.clone(), active);
+        let persisted = self.persist_agent_removal(&entity_id, active, &removed.id, by);
         // Retirement is a real runtime effect even when the canonical save
         // failed; never restore the process or a queued delivery from a copy.
         self.retire_agent(&root, &removed.id);
@@ -1448,6 +1469,22 @@ impl AppState {
             "agent_id": removed.id,
             "agents": self.agent_digests(&entity_id, DigestScope::List),
         }))
+    }
+
+    /// Save the roster without the agent. The user removing it takes its alerts
+    /// too, which the same write records.
+    fn persist_agent_removal(
+        &mut self,
+        entity_id: &str,
+        without: ActiveRun,
+        agent_id: &str,
+        by: &Actor,
+    ) -> Result<(), String> {
+        let entity_id = entity_id.to_string();
+        match by {
+            Actor::User => self.finish_run_without_users_agent(entity_id, without, agent_id),
+            _ => self.finish_run_mutation(entity_id, without),
+        }
     }
 
     /// Kill, reap and forget ONE agent's session, plus everything else that

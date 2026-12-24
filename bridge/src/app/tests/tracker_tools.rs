@@ -122,8 +122,7 @@ fn a_coding_agent_files_a_task_signed_by_itself() {
             priority: Some("high".into()),
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: None,
+            level: None,
             placement: Default::default(),
         },
     )
@@ -145,38 +144,36 @@ fn a_coding_agent_files_a_task_signed_by_itself() {
 }
 
 #[test]
-fn mcp_create_task_can_ask_the_user_on_its_created_event() {
+fn a_task_an_agent_files_starts_muted_or_at_the_level_it_names() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "ask here");
-    let settings = state.handle(req(
-        "settings.set",
-        json!({ "watch_agent_filed_tasks": false }),
-    ));
-    assert_eq!(settings["ok"], true, "{settings:?}");
-    let frame = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": "create_task", "arguments": {
-            "title": "Choose the plan", "body": "Which route should we take?",
-            "mention_user": true, "notify_user": false
-        }}
-    });
-    let action = DoneServer::for_owner(&who.1)
-        .handle_message(&frame.to_string())
-        .action
-        .expect("MCP frame emits a tracker create action");
-    let filed = call(&mut state, &who, action).unwrap();
-    let task_id = filed["task"]["id"].as_str().unwrap();
-    assert_eq!(filed["task"]["watched"], true);
-    let fetched = state.handle(req("tasks.get", json!({ "task_id": task_id })));
-    assert_eq!(fetched["result"]["task"]["watched"], true);
-    let created = &fetched["result"]["timeline"][0];
-    assert_eq!(created["type"], "event");
-    assert_eq!(created["kind"], "created");
-    assert_eq!(created["actor"]["kind"], "agent");
-    assert_eq!(created["mentions_user"], true);
-    assert!(filed["task"].get("mentions_user").is_none());
+    for (named, level, watched) in [
+        (None, "muted", false),
+        (Some("muted"), "muted", false),
+        (Some("alerts"), "alerts", false),
+        (Some("messages"), "messages", true),
+    ] {
+        let mut arguments = json!({ "title": "Choose the plan" });
+        if let Some(named) = named {
+            arguments["level"] = json!(named);
+        }
+        let frame = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "create_task", "arguments": arguments }
+        });
+        let action = DoneServer::for_owner(&who.1)
+            .handle_message(&frame.to_string())
+            .action
+            .expect("MCP frame emits a tracker create action");
+        let filed = call(&mut state, &who, action).unwrap();
+        let task_id = filed["task"]["id"].as_str().unwrap();
+        let fetched = state.handle(req("tasks.get", json!({ "task_id": task_id })));
+        let task = &fetched["result"]["task"];
+        assert_eq!(task["level"], level, "{named:?}: {task}");
+        assert_eq!(task["watched"] == true, watched, "{named:?}: {task}");
+    }
 }
 
 /// A comment and an event are signed by the calling agent.
@@ -200,8 +197,7 @@ fn a_comment_and_a_move_are_signed_by_the_agent_that_made_them() {
             refs: Vec::new(),
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: None,
+            alert: None,
         },
     )
     .expect("an agent comments");
@@ -372,7 +368,7 @@ fn assert_label_removal_and_validation(
 }
 
 /// A real MCP frame carries the mention through the action, durable record,
-/// task timeline, and read_comment answer. Mentioning also watches the task.
+/// task timeline, and read_comment answer. The task keeps the level it had.
 #[test]
 fn mcp_comment_mention_round_trips_through_the_bridge() {
     let tmp = tempfile::tempdir().unwrap();
@@ -394,8 +390,7 @@ fn mcp_comment_mention_round_trips_through_the_bridge() {
             priority: None,
             attachments: Vec::new(),
             track: None,
-            notify_user: None,
-            mention_user: None,
+            level: None,
             placement: Default::default(),
         },
     )
@@ -407,21 +402,18 @@ fn mcp_comment_mention_round_trips_through_the_bridge() {
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": "comment_task", "arguments": {
             "task_id": task_id, "body": "Which option should I use?",
-            "mention_user": true, "notify_user": false
+            "alert": { "kind": "ask" }
         }}
     });
     let parsed = DoneServer::new(&who.1).handle_message(&frame.to_string());
     let action = parsed.action.expect("MCP frame emits a comment action");
     assert!(matches!(
         &action,
-        BridgeAction::TrackerCommentTask {
-            mention_user: Some(true),
-            ..
-        }
+        BridgeAction::TrackerCommentTask { alert: Some(alert), .. } if alert.is_ask()
     ));
     let commented = call(&mut state, &who, action).unwrap();
     assert_eq!(commented["comment"]["mentions_user"], true);
-    assert_eq!(commented["task"]["watched"], true);
+    assert_ne!(commented["task"]["watched"], true);
     let comment_id = commented["comment"]["id"].as_str().unwrap();
 
     let timeline = call(
@@ -432,7 +424,7 @@ fn mcp_comment_mention_round_trips_through_the_bridge() {
         },
     )
     .unwrap();
-    assert_eq!(timeline["task"]["watched"], true);
+    assert_ne!(timeline["task"]["watched"], true);
     assert_eq!(
         timeline["timeline"]
             .as_array()
@@ -475,96 +467,6 @@ fn mcp_comment_mention_round_trips_through_the_bridge() {
     );
 }
 
-/// A real MCP frame's `notify_user` is kept on the comment (#144), through the
-/// answer, the timeline and read_comment, apart from `mentions_user`: the
-/// inbox counts a question put to the user, not every comment on a task
-/// the user watches. A comment without it carries neither.
-#[test]
-fn mcp_comment_notify_user_is_kept_on_the_comment() {
-    let tmp = tempfile::tempdir().unwrap();
-    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
-    let (_home, mut state, project_id) = tracked(&state_root);
-    let who = coding_agent(&mut state, &project_id, "here");
-    state.handle(req(
-        "settings.set",
-        json!({ "watch_agent_filed_tasks": false }),
-    ));
-    let created = call(
-        &mut state,
-        &who,
-        BridgeAction::TrackerCreateTask {
-            title: "Needs an answer".into(),
-            body: None,
-            status: None,
-            labels: Vec::new(),
-            priority: None,
-            attachments: Vec::new(),
-            track: None,
-            notify_user: None,
-            mention_user: None,
-            placement: Default::default(),
-        },
-    )
-    .unwrap();
-    let task_id = created["task"]["id"].as_str().unwrap();
-    let comment = |id: u64, arguments: Value| {
-        let frame = json!({
-            "jsonrpc": "2.0", "id": id, "method": "tools/call",
-            "params": { "name": "comment_task", "arguments": arguments }
-        });
-        DoneServer::new(&who.1)
-            .handle_message(&frame.to_string())
-            .action
-            .expect("MCP frame emits a comment action")
-    };
-
-    let asked = call(
-        &mut state,
-        &who,
-        comment(
-            1,
-            json!({ "task_id": task_id, "body": "Ship it tonight?", "notify_user": true }),
-        ),
-    )
-    .unwrap();
-    assert_eq!(asked["comment"]["notifies_user"], true);
-    assert!(asked["comment"].get("mentions_user").is_none());
-    assert_eq!(asked["task"]["watched"], true);
-    let asked_id = asked["comment"]["id"].as_str().unwrap().to_string();
-
-    let quiet = call(
-        &mut state,
-        &who,
-        comment(2, json!({ "task_id": task_id, "body": "Rebased." })),
-    )
-    .unwrap();
-    assert!(quiet["comment"].get("notifies_user").is_none());
-
-    let timeline = state.handle(req("tasks.get", json!({ "task_id": task_id })));
-    let entry = |id: &Value| {
-        timeline["result"]["timeline"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| &entry["id"] == id)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(entry(&json!(asked_id))["notifies_user"], true);
-    assert!(entry(&quiet["comment"]["id"])
-        .get("notifies_user")
-        .is_none());
-    let read = call(
-        &mut state,
-        &who,
-        BridgeAction::TrackerReadComment {
-            comment_id: asked_id,
-        },
-    )
-    .unwrap();
-    assert_eq!(read["notifies_user"], true);
-}
-
 /// A task of another project is unknown to this agent — not forbidden.
 /// It cannot list it and cannot have been handed it, and saying an id it
 /// guessed exists somewhere else tells it more than it asked.
@@ -604,8 +506,7 @@ fn a_task_of_another_project_is_unknown_to_this_agents_tools() {
             refs: Vec::new(),
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: None,
+            alert: None,
         },
     ] {
         let name = action.tool_name();
@@ -681,8 +582,7 @@ fn a_project_agent_runs_the_same_board_the_client_reads() {
             priority: None,
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: None,
+            level: None,
             placement: Default::default(),
         },
     )
@@ -721,7 +621,6 @@ fn an_agent_hands_a_task_to_another_agent_of_its_project() {
             assignee: json!({ "kind": "agent", "agent_id": them.1 }),
             note: Some("the parser is the part that matters".into()),
             track: None,
-            notify_user: None,
         },
     )
     .expect("an agent assigns to another agent of its project");
@@ -757,84 +656,49 @@ fn an_agent_hands_a_task_to_another_agent_of_its_project() {
         .contains("the parser is the part that matters"));
 }
 
+/// The assignee names what to make, never who hears it: the agent it makes
+/// starts muted, whatever an older client's `notify_user` says.
 #[test]
-fn an_agent_assigning_a_task_can_choose_whether_the_new_agent_is_watched() {
+fn an_agent_made_by_an_assignment_starts_muted() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let caller = coding_agent(&mut state, &project_id, "caller");
     let workspace_id = workspace(&mut state, &project_id, "workers");
 
-    for (notify_user, watched) in [(None, false), (Some(true), true)] {
-        let id = filed(&mut state, &project_id, "new worker")["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let mut assignee = json!({ "kind": "new_agent", "workspace_id": workspace_id });
-        if let Some(notify_user) = notify_user {
-            assignee["notify_user"] = json!(notify_user);
-        }
-        let assigned = call(
-            &mut state,
-            &caller,
-            BridgeAction::TrackerAssignTask {
-                task_id: id,
-                assignee,
-                note: None,
-                track: None,
-                notify_user: None,
-            },
-        )
-        .expect("the MCP call assigns to a new agent");
+    for assignee in [
+        json!({ "kind": "new_agent", "workspace_id": workspace_id }),
+        json!({ "kind": "new_agent", "workspace_id": workspace_id, "notify_user": true }),
+        json!({ "kind": "new_workspace", "isolation": "worktree", "notify_user": true }),
+    ] {
+        let id = task_id_of(&filed(&mut state, &project_id, "new worker"));
+        let assigned = state
+            .agent_action(
+                &caller.0,
+                &caller.1,
+                BridgeAction::TrackerAssignTask {
+                    task_id: id,
+                    assignee,
+                    note: None,
+                    track: None,
+                },
+            )
+            .expect("the MCP call assigns to a new agent");
         let entity_id = assigned["dispatch"]["entity_id"].as_str().unwrap();
         let agent_id = assigned["dispatch"]["agent_id"].as_str().unwrap();
         let agent = state.runs[entity_id].agents.by_id(agent_id).unwrap();
-        assert_eq!(agent.watched, watched, "{assigned:?}");
+        assert!(!agent.watched, "{assigned:?}");
+        let made_in = assigned["dispatch"]["workspace_id"].as_str().unwrap();
+        assert_eq!(
+            state.workspaces.get(made_in).unwrap().created_by_agent,
+            made_in != workspace_id,
+            "a workspace cut for the work keeps its agent origin"
+        );
     }
 }
 
-#[test]
-fn an_agent_assigning_a_task_can_watch_a_new_workspace_agent() {
-    let tmp = tempfile::tempdir().unwrap();
-    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
-    let (_home, mut state, project_id) = tracked(&state_root);
-    let caller = coding_agent(&mut state, &project_id, "caller");
-    let id = filed(&mut state, &project_id, "new workspace worker")["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
-    let assigned = state
-        .agent_action(
-            &caller.0,
-            &caller.1,
-            BridgeAction::TrackerAssignTask {
-                task_id: id,
-                assignee: json!({
-                    "kind": "new_workspace",
-                    "isolation": "worktree",
-                    "notify_user": true,
-                }),
-                note: None,
-                track: None,
-                notify_user: None,
-            },
-        )
-        .expect("the MCP call cuts a workspace and assigns its agent");
-    let entity_id = assigned["dispatch"]["entity_id"].as_str().unwrap();
-    let agent_id = assigned["dispatch"]["agent_id"].as_str().unwrap();
-    let workspace_id = assigned["dispatch"]["workspace_id"].as_str().unwrap();
-    assert!(
-        state.workspaces.get(workspace_id).unwrap().created_by_agent,
-        "the workspace keeps its agent origin even though this agent is watched"
-    );
-    assert!(
-        state.runs[entity_id]
-            .agents
-            .by_id(agent_id)
-            .unwrap()
-            .watched
-    );
+fn task_id_of(task: &Value) -> String {
+    task["id"].as_str().unwrap().to_string()
 }
 
 /// An agent of another project cannot be assigned to, and the task is left
@@ -864,7 +728,6 @@ fn an_agent_cannot_hand_a_task_outside_its_own_project() {
             assignee: json!({ "kind": "agent", "agent_id": foreign }),
             note: None,
             track: None,
-            notify_user: None,
         },
     )
     .expect_err("an agent outside the project");
@@ -905,7 +768,6 @@ fn a_tools_harness_becomes_the_wires_provider() {
             }),
             note: None,
             track: None,
-            notify_user: None,
         },
     )
     .expect("a tool names a harness");

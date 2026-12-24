@@ -250,8 +250,7 @@ fn a_write_that_finishes_a_task_does_not_start_tracking_it() {
             priority: None,
             attachments: Vec::new(),
             track: None,
-            notify_user: None,
-            mention_user: None,
+            level: None,
             placement: Default::default(),
         },
     )

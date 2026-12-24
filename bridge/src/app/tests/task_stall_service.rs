@@ -91,8 +91,7 @@ fn stall_service_delivers_to_a_coordinator_holding_the_task_until_they_act() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .unwrap();

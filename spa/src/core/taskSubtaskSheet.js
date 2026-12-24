@@ -1,7 +1,8 @@
+import { alertsAtPlaces, bubbleOf } from "./attentionBubble.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { openModal } from "./modal.js";
 import { patchList } from "./patchList.js";
-import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
+import { askKey, subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
 import { subtaskAsksSheetHtml, subtaskFilterLabel, subtaskHref, subtaskRowHtml, subtaskSheetHtml } from "./taskSubtaskSectionRender.js";
 import { sumUnread } from "./taskSubtaskUnread.js";
 import { unreadBubbleHtml } from "./taskUnread.js";
@@ -14,15 +15,16 @@ function tabUnread(rows, nested, unreadByChild) {
   }, sumUnread(nested));
 }
 
-function paintTabUnread(tab, rowCount, unread) {
+function paintTabUnread(tab, rowCount, unread, alerts) {
+  const bubble = bubbleOf({ ...alerts, unread });
   const badge = tab.querySelector("[data-subtasks-filter-unread]");
-  badge.hidden = !unread;
-  patchInnerHtml(badge, unreadBubbleHtml(unread));
-  if (unread) tab.setAttribute("aria-label", `${subtaskFilterLabel(tab.dataset.subtasksFilter)} ${rowCount}, ${unread} unread`);
+  badge.hidden = !bubble;
+  patchInnerHtml(badge, unreadBubbleHtml(unread, { alerts }));
+  if (bubble) tab.setAttribute("aria-label", `${subtaskFilterLabel(tab.dataset.subtasksFilter)} ${rowCount}, ${bubble.label}`);
   else tab.removeAttribute("aria-label");
 }
 
-function paintTabs(tabs, { lists, nested, unreadByChild }, filter) {
+function paintTabs(tabs, { lists, nested, unreadByChild }, filter, deviceId) {
   for (const tab of tabs) {
     const id = tab.dataset.subtasksFilter;
     const selected = id === filter;
@@ -33,7 +35,8 @@ function paintTabs(tabs, { lists, nested, unreadByChild }, filter) {
     const count = tab.querySelector("[data-subtasks-filter-count]");
     const words = String(lists[id].length);
     if (count.textContent !== words) count.textContent = words;
-    paintTabUnread(tab, words, tabUnread(lists[id], nested[id], unreadByChild));
+    paintTabUnread(tab, words, tabUnread(lists[id], nested[id], unreadByChild),
+      alertsAtPlaces(lists[id].map((child) => ({ deviceId, kind: "task", id: child.id }))));
   }
 }
 
@@ -81,7 +84,7 @@ function openSubtaskModal(dialogHtml, opener, onClose) {
 
 function paintAskRows(list, asks, place) {
   patchList(list, asks, {
-    keyOf: (ask) => ask.task.id,
+    keyOf: askKey,
     render: (ask) => subtaskAskRowHtml(ask, (task) => subtaskHref(place, task.id)),
   });
 }
@@ -125,7 +128,7 @@ export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDra
   }
 
   function paintRows({ lists, columns, asks, pending, readOnly, reviewsHtml, unreadByChild, nested }) {
-    const askById = new Map(asks.map((ask) => [ask.task.id, ask]));
+    const askById = new Map(asks.map((ask) => [ask.task.id, ask]).reverse());
     patchList(list, lists[filter], {
       keyOf: (child) => child.id,
       render: (child) => subtaskRowHtml(child, {
@@ -156,7 +159,7 @@ export function openSubtaskSheet({ place, opener, onClose, onPlace, onAdd, onDra
     const hadFocus = dialog.contains(active);
     const top = scroll.scrollTop;
     current = next;
-    paintTabs(tabs, next, filter);
+    paintTabs(tabs, next, filter, place.deviceId);
     paintRows(next);
     paintControls(next);
     if (scroll.scrollTop !== top) scroll.scrollTop = top;

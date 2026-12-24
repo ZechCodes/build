@@ -615,6 +615,10 @@ and `Tasks Spec.md` for what it lands.
 
 ### S7 — SPA: Needs you and inbox from the parent
 
+> On a bridge with `alerts.v1`, the parent page and Needs you list the sub-tasks'
+> open alerts, one row each, instead of the asks below (#425). See the
+> [Alerts and Levels Contract](<Alerts and Levels Contract.md>).
+
 - **Scope:** inbox row "#parent › #child" from the row's `parent`; parent
   page "question for you" links.
 - **Files:** `watchedTaskRows.js`, `inboxView.js`, `trackerAttentionModel.js`.

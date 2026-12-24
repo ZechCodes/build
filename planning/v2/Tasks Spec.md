@@ -1223,6 +1223,11 @@ somebody says they are.
 
 ### What needs the user (#144)
 
+> On a bridge with `alerts.v1`, the
+> [Alerts and Levels Contract](<Alerts and Levels Contract.md>) replaces this
+> section: Needs you lists the open alerts the user holds, and only answering,
+> clearing or withdrawing one removes it. What follows is for older bridges.
+
 An active task with a pending agent ask stays in Needs you. A comment posted with
 `mention_user` opens an ask for that comment ID. Any later comment by the
 user on the same task answers earlier asks in timeline order. Dismiss acts

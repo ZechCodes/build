@@ -155,8 +155,10 @@ const focusQuietly = (element) => element?.focus({ preventScroll: true });
 const typesOnGlass = () => Boolean(window.matchMedia?.("(pointer: coarse)").matches);
 /** The agent's composer. Never a control of the head: the rail repaints its
  *  head as it stands up, and focus put there would fall off the page with it.
- *  While there is nothing to type in, focus waits on the panel. */
-const agentFocusTarget = () => $("#agent-rail")?.querySelector("textarea:not([disabled])");
+ *  Nor an alert's answer, which stands above the composer. While there is
+ *  nothing to type in, focus waits on the panel. */
+const agentFocusTarget = () => [...($("#agent-rail")?.querySelectorAll("textarea:not([disabled])") || [])]
+  .find((field) => !field.closest("[data-alert-panel]"));
 
 const DETAIL_FOCUS = {
   task: () => task.chat.focusComposer(),
@@ -248,7 +250,9 @@ function mountTask(row, context, projectOrigin) {
   releaseChat({ preserveRoute: Boolean(projectOrigin) });
   // The discussion refuses changes while its own project is archived, whatever
   // page stands beside it.
-  const lock = mountArchivedProjectLock($("#task-chat"), { deviceId: row.deviceId, projectId: row.projectId });
+  const lock = mountArchivedProjectLock($("#task-chat"), {
+    deviceId: row.deviceId, projectId: row.projectId, onArchiveChanged: () => task?.chat.feedMoved(),
+  });
   const mounted = { key: row.key, row, projectOrigin, chat: null, snapshot: null, header: headerFor(), visible: detailShown(), stopFeed: null, lock };
   mounted.stopFeed = subscribeFeed((snapshot) => {
     mounted.snapshot = snapshot;
@@ -268,6 +272,9 @@ function mountTask(row, context, projectOrigin) {
     readOnly: lock.readOnly,
     onBack: closeConversation,
     onOpenInProject: openInProject,
+    navigate: openInProject,
+    catalog: () => context.modelCatalog(),
+    refreshCatalog: () => context.refreshModelCatalog(),
   });
   task = mounted;
   fillTaskHeaderSlot();

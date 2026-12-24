@@ -5,6 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
+import { cacheAlertSupport } from "./alertsFixture.js";
+
 const mocks = vi.hoisted(() => ({
   call: vi.fn(), navigate: vi.fn(), newRepo: vi.fn(), wizard: vi.fn(), notifyError: vi.fn(), draftWrite: null, capabilities: { agents: { projectWorkers: true } },
 }));
@@ -123,6 +125,40 @@ describe("making an agent", () => {
     pick("dev-1/proj-2");
     expect(field("[name=inbox-create-placement]:checked").value).toBe("project");
     expect(field("[name=workspace]").value).toBe("");
+  });
+
+  describe("on a device that keeps levels", () => {
+    beforeEach(() => cacheAlertSupport("dev-1"));
+    afterEach(() => cacheAlertSupport("dev-1", false));
+    const added = () => mocks.call.mock.calls.find(([method]) => method === "agent.add")[1];
+
+    it("starts the agent on Messages unless another level is chosen", async () => {
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      expect(field("[data-level-choice]").value).toBe("messages");
+      type("[name=agent-label]", "Rail");
+      field("form").requestSubmit();
+      await flush();
+      expect(added()).toMatchObject({ level: "messages" });
+    });
+
+    it("sends the level chosen", async () => {
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      type("[name=agent-label]", "Rail");
+      field("[data-level-choice]").value = "alerts";
+      field("[data-level-choice]").dispatchEvent(new Event("change", { bubbles: true }));
+      field("form").requestSubmit();
+      await flush();
+      expect(added()).toMatchObject({ level: "alerts" });
+    });
+  });
+
+  it("offers no level on an older device", async () => {
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    expect(field("[data-level-choice]")).toBeNull();
+    type("[name=agent-label]", "Rail");
+    field("form").requestSubmit();
+    await flush();
+    expect(mocks.call.mock.calls.at(-1)[1]).not.toHaveProperty("level");
   });
 
   it("adds a named project worker and opens its conversation", async () => {

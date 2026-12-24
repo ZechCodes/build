@@ -253,7 +253,12 @@ fn dismiss_ask_reserved<'a>(
         .map_err(dismiss_ask_error)?
         .ok_or_else(|| ApiError::not_found(format!("unknown task_id: {}", request.task_id)))?;
     let publication = store
-        .dismiss_task_ask(&project_key, &request.task_id, &request.comment_id)
+        .dismiss_task_ask(
+            &project_key,
+            &request.task_id,
+            &request.comment_id,
+            &crate::store::now_rfc3339(),
+        )
         .map_err(dismiss_ask_error)?;
 
     #[cfg(test)]

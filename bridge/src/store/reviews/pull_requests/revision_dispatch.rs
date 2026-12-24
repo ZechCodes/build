@@ -47,13 +47,12 @@ pub(super) fn enqueue(
                 opinion: None,
                 mentions_user: true,
                 ask_pending: false,
-                notifies_user: false,
+                raises: None,
                 refs: Vec::new(),
                 attachments: Vec::new(),
                 created_at: now.clone(),
                 author_context: None,
             };
-            task.set_watched(true);
             task.dismissed_through = None;
             task.updated_at = now;
             write_tracker_task(tx, &task)?;
@@ -155,8 +154,9 @@ impl Store {
         now_ms: i64,
     ) -> Result<(), StoreError> {
         self.in_transaction(|tx| {
-            let current: Option<(String,i64)> = tx.query_row("SELECT state,attempts FROM review_revision_dispatches WHERE snapshot_id=?1",[snapshot_id], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
-            let Some((_, attempts)) = current.filter(|(state,_)| state == "pending") else { return Ok(()); };
+            let current: Option<(String,i64,String)> = tx.query_row("SELECT state,attempts,task_id FROM review_revision_dispatches WHERE snapshot_id=?1",[snapshot_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
+            let Some((_, attempts, task_id)) = current.filter(|(state,..)| state == "pending") else { return Ok(()); };
+            crate::store::sync::touch_task(tx, &task_id, false)?;
             let attempts = attempts + i64::from(recipient.is_some() || error.is_some());
             let retry = error.is_some() && transient && attempts < 7;
             let state = if retry { "pending" } else if error.is_some() { "failed" } else if recipient.is_some() { "delivered" } else { "superseded" };

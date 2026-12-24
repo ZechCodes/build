@@ -407,9 +407,9 @@ describe("a run of activity between messages", () => {
     expect(document.querySelector(".thread-message").textContent).toContain("The lock has to move.");
   });
 
-  // A lifecycle row is not activity — it is something that HAPPENED, and it
-  // carries a tone and a summons. It ends the run like a message does.
-  it("starts a new run after a lifecycle event", () => {
+  // Only a message ends a run (#463). A lifecycle row keeps its own drawing and
+  // folds with the activity on both sides of it.
+  it("keeps a lifecycle event inside the run around it", () => {
     document.body.innerHTML = openThreadHtml({
       items: [
         event({ event: "narration", summary: "Running the suite." }),
@@ -418,15 +418,14 @@ describe("a run of activity between messages", () => {
       ],
     });
 
-    expect(groups()).toHaveLength(2);
-    expect(timeline()[1].classList.contains("thread-event")).toBe(true);
-    expect(timeline()[1].textContent).toContain("Agent reported done");
+    expect(timeline()).toHaveLength(1);
+    expect(groups()).toHaveLength(1);
+    expect(groups()[0].querySelector(".thread-event:not(.thread-activity)").textContent).toContain("Agent reported done");
   });
 
-  // An event kind this client has never heard of is not swept into the run:
-  // it renders as the plain row it always did, and it ends the run, exactly as
-  // the timeline treated it before runs existed.
-  it("leaves an unknown kind out of the run, and ends the run with it", () => {
+  // An event kind this client has never heard of renders as a plain row, and
+  // nobody said it, so it folds like every other event.
+  it("folds an unknown kind into the run around it", () => {
     document.body.innerHTML = openThreadHtml({
       items: [
         event({ event: "tool_use", summary: "Read bridge/src/app.rs" }),
@@ -435,11 +434,11 @@ describe("a run of activity between messages", () => {
       ],
     });
 
-    expect(groups()).toHaveLength(2);
-    expect(timeline()[1].classList.contains("thread-activity-group")).toBe(false);
-    expect(timeline()[1].textContent).toContain("some new kind");
+    expect(timeline()).toHaveLength(1);
+    expect(groups()).toHaveLength(1);
+    expect(groups()[0].querySelector(".thread-event:not(.thread-activity)").textContent).toContain("some new kind");
     // The legacy standalone answer row is activity, and rides the run.
-    expect(groups()[1].querySelector(".thread-activity-preview").textContent).toBe("17 matches");
+    expect(groups()[0].textContent).toContain("17 matches");
   });
 
   it("uses the singular for a collapsed older run of one", () => {

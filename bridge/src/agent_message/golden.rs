@@ -186,6 +186,15 @@ fn moved_notice() -> ThreadMessage {
     }))
 }
 
+/// Build telling an agent how its ask on a task ended.
+fn alert_answered() -> ThreadMessage {
+    message(serde_json::json!({
+        "body": "Your ask on #42 Fix the parser was answered by the user.\n\nAsk: Which grammar?\n\nAnswer: The strict one.",
+        "from_build": true,
+        "from_task": task_envelope(),
+    }))
+}
+
 /// Build telling an agent that a task was blocked again.
 fn dependency_notice(operation_id: &str) -> ThreadMessage {
     message(serde_json::json!({
@@ -288,6 +297,7 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             )],
         ),
         legacy("task_moved", vec![moved_notice()]),
+        legacy("alert_answered", vec![alert_answered()]),
         Scenario {
             scope: Scope::Native(DEPENDENCY_NOTICE_OPERATION),
             ..native(

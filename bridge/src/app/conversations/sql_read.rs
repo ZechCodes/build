@@ -189,6 +189,12 @@ impl ThreadReadContext {
                     .thread_retention_boundary(&thread.agent.id)
                     .map_err(conversation_error)?;
                 attach_retention_boundary(&mut value, &thread.id, boundary.as_ref());
+                crate::app::alerts::attach_message_alerts(
+                    &mut value["items"],
+                    &thread.agent.id,
+                    |agent, messages| transaction.alerts_carried(agent, messages),
+                )
+                .map_err(conversation_error)?;
             }
         }
         Ok((value, fence))

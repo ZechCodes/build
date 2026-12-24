@@ -27,8 +27,7 @@ fn filed(state: &mut AppState, who: &(String, String), title: &str) -> String {
             priority: None,
             attachments: Vec::new(),
             track: None,
-            notify_user: None,
-            mention_user: None,
+            level: None,
             placement: Default::default(),
         },
     )

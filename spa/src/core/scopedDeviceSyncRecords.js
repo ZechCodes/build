@@ -1,5 +1,6 @@
 // Device rows are durable summaries, never live process or filesystem state.
 // Rebuild the existing cache projections; mounted views never read this wire.
+import { takesMessages } from "./conversationUnread.js";
 import { stampProject, stampRow, stampWorkspace } from "./feedMerge.js";
 import { deviceRuntimeRowFields } from "./scopedDeviceFields.js";
 
@@ -167,7 +168,7 @@ function ownerKind(owner, first, previous, projectOwnerIds) {
 }
 
 function ownerAttention(agents) {
-  const watched = agents.filter((agent) => agent.watched !== false);
+  const watched = agents.filter(takesMessages);
   const unread = watched.reduce((total, agent) => total + (agent.unread_count || 0), 0);
   return { unread: unread > 0, unread_count: unread, needs_attention: unread > 0,
     unread_reason: watched.find((agent) => agent.unread_count > 0)?.unread_reason ?? null };

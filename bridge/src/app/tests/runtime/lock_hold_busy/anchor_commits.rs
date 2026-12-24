@@ -201,7 +201,7 @@ async fn mcp_anchor_commit_validation_leaves_app_mutex_free() {
         .handle_message(
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"comment_task",
             "arguments":{"task_id":fixture.task,"body":"saved commit line","anchor":fixture.anchor,
-                "track":true,"mention_user":true}}})
+                "track":true,"alert":{"kind":"ask"}}}})
             .to_string(),
         )
         .action
@@ -231,7 +231,7 @@ async fn mcp_anchor_commit_validation_leaves_app_mutex_free() {
     );
     assert_eq!(unrelated.unwrap()["ok"], true);
     assert_eq!(response["result"]["comment"]["mentions_user"], true);
-    assert_eq!(response["result"]["task"]["watched"], true);
+    assert_eq!(response["result"]["comment"]["ask_pending"], true);
     let app = fixture.state.lock().unwrap();
     let stored = app
         .tracker_store()
@@ -240,7 +240,6 @@ async fn mcp_anchor_commit_validation_leaves_app_mutex_free() {
         .unwrap()
         .unwrap();
     assert!(stored.is_tracked_by(&fixture.agent));
-    assert!(stored.watched);
 }
 
 #[test]

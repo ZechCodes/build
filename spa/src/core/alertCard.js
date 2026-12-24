@@ -1,0 +1,170 @@
+// One alert, read and answered in place (#425): the words, the choices, a
+// custom answer and Clear. The panel above a composer shows one card at a
+// time; a detached alert's card stands in its Needs you row.
+//
+// The parts are fixed and written in place, so a repaint never takes the caret
+// or the scroll out of an answer being written.
+
+import { answerAlert, clearAlert } from "./alertActions.js";
+import { alertDraft, dropAlertDraft, editAlertDraft } from "./alertDrafts.js";
+import { answerOf, draftHasAnswer, endingText, isAsk, isOpen, resolutionWords, toggleOption } from "./alertModel.js";
+import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
+import { fieldTraits } from "./fieldTraits.js";
+import { markdownHtml } from "./markdown.js";
+import { esc } from "./text.js";
+import { ICON_CHECK } from "./icons.js";
+import "../styles/alerts.css";
+
+let cardsMounted = 0;
+
+const frameHtml = (id) => `<div class="alert-card-body" data-alert-body>
+    <div class="alert-card-text" id="${id}-text" data-alert-text></div>
+    <div class="alert-card-options" data-alert-options aria-labelledby="${id}-text" hidden></div>
+    <textarea class="alert-card-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" hidden></textarea>
+    <div class="alert-card-ending" data-alert-ending role="status" hidden></div>
+    <p class="alert-card-error" data-alert-error role="alert" hidden></p>
+  </div>
+  <div class="alert-card-actions">
+    <button type="button" class="btn mini ghost" data-alert-clear>Clear</button>
+    <button type="button" class="btn mini primary" data-alert-send hidden>Send answer</button>
+    <button type="button" class="btn mini" data-alert-done hidden>Done</button>
+  </div>`;
+
+const PROBLEMS = Object.freeze({ "too-long": "This answer is too long. Shorten it to send." });
+
+const TYPES = Object.freeze({ single: "radio", multi: "checkbox" });
+
+const optionHtml = (alert, name, chosen) => ({ id, label }) => `<label class="alert-option">
+    <input type="${TYPES[alert.selection] || TYPES.single}" autocomplete="off" autocapitalize="off" name="${esc(name)}" value="${esc(id)}"${chosen.includes(id) ? " checked" : ""}>
+    <span class="alert-option-mark" aria-hidden="true">${ICON_CHECK}</span><span>${esc(label)}</span>
+  </label>`;
+
+// `markdownHtml` escapes everything before adding its own fixed tags.
+const wordsHtml = (alert, deviceId) => (alert.detached?.body
+  ? `<div class="markdown">${markdownHtml(alert.detached.body, { place: { deviceId, projectId: alert.place?.project_id } })}</div>`
+  : esc(alert.text));
+
+const saidHtml = (label, words) => (words ? `<p><span class="sub">${label}</span> ${esc(words)}</p>` : "");
+
+function endingHtml(alert, draft, nameOf) {
+  const mine = resolutionWords({ ...alert, resolution: { option_ids: draft.optionIds, text: draft.text } });
+  return `<p class="alert-card-ended">${esc(endingText(alert, nameOf))}</p>${saidHtml("Answer:", resolutionWords(alert))}
+    ${draftHasAnswer(draft) ? saidHtml("Yours was not sent:", mine) : ""}`;
+}
+
+/** Grow the box with its words, up to the stylesheet's limit. */
+function fit(field) {
+  field.style.height = "auto";
+  if (field.scrollHeight) field.style.height = `${field.scrollHeight + 2}px`;
+}
+
+const placeholderFor = (alert) => (alert.options?.length ? "Or write your own answer…" : "Write an answer…");
+
+/** `nameOf(agentId)` names an agent as this surface does, or answers nothing. */
+export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
+  const id = `alert-card-${++cardsMounted}`;
+  host.classList.add("alert-card");
+  host.innerHTML = frameHtml(id);
+  const part = (name) => host.querySelector(`[data-alert-${name}]`);
+  const parts = Object.fromEntries(["body", "text", "options", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
+  let alert = null;
+  let shownId = null;
+  let fitted = null; // the words and width the box was last sized for
+
+  const draft = () => alertDraft(deviceId, alert.id);
+
+  function paintOptions(open, chosen) {
+    const shown = open && Boolean(alert.options?.length);
+    setProps(parts.options, { hidden: !shown });
+    setAttribute(parts.options, "role", alert.selection === "multi" ? "group" : "radiogroup");
+    const name = `${id}-${alert.id}`;
+    if (parts.options.dataset.alertId !== alert.id) {
+      parts.options.innerHTML = "";
+      parts.options.dataset.alertId = alert.id;
+    }
+    patchInnerHtml(parts.options, shown ? alert.options.map(optionHtml(alert, name, chosen)).join("") : "");
+    for (const input of parts.options.querySelectorAll("input")) input.checked = chosen.includes(input.value);
+  }
+
+  function paintWords(open, words, setAside) {
+    const field = parts.words;
+    setProps(field, { hidden: !(open && isAsk(alert)), placeholder: placeholderFor(alert), value: words });
+    setAttribute(field, "aria-label", alert.options?.length ? "Your own answer" : "Answer");
+    field.classList.toggle("is-set-aside", setAside);
+    const fits = `${field.clientWidth} ${words}`;
+    if (fits !== fitted) fit(field);
+    fitted = fits;
+  }
+
+  function paintError(open, { error }, problem) {
+    const said = open ? PROBLEMS[problem] || error || "" : "";
+    setProps(parts.error, { hidden: !said, textContent: said });
+  }
+
+  function paintActions(open, problem) {
+    setProps(parts.clear, { hidden: !open });
+    setProps(parts.send, { hidden: !(open && isAsk(alert)), disabled: Boolean(problem) });
+    setProps(parts.done, { hidden: open });
+  }
+
+  function paint() {
+    if (!alert) return;
+    const open = isOpen(alert);
+    const written = draft();
+    const { problem, answer } = answerOf(alert, written);
+    patchInnerHtml(parts.text, wordsHtml(alert, deviceId));
+    paintOptions(open, written.optionIds || []);
+    paintWords(open, written.text || "", Boolean(written.text?.trim() && answer && !answer.text));
+    setProps(parts.ending, { hidden: open });
+    patchInnerHtml(parts.ending, open ? "" : endingHtml(alert, written, nameOf));
+    paintError(open, written, problem);
+    paintActions(open, problem);
+    if (shownId !== alert.id) parts.body.scrollTop = 0;
+    shownId = alert.id;
+  }
+
+  const edit = (next) => {
+    void editAlertDraft(deviceId, alert.id, next);
+    paint();
+  };
+
+  function onChange(event) {
+    if (event.target.matches(".alert-option input")) edit(toggleOption(alert, draft(), event.target.value));
+  }
+
+  /** Words and a single choice answer in place of each other. */
+  function onInput(event) {
+    if (event.target !== parts.words) return;
+    const optionIds = alert.selection === "multi" ? draft().optionIds : [];
+    edit({ optionIds, text: parts.words.value });
+  }
+
+  function send() {
+    const { answer } = answerOf(alert, draft());
+    if (answer) void answerAlert(deviceId, alert.id, answer);
+  }
+
+  function onKeydown(event) {
+    if (event.isComposing || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    send();
+  }
+
+  parts.words.addEventListener("input", onInput);
+  parts.words.addEventListener("keydown", onKeydown);
+  parts.options.addEventListener("change", onChange);
+  parts.send.addEventListener("click", send);
+  parts.clear.addEventListener("click", () => void clearAlert(deviceId, alert.id));
+  parts.done.addEventListener("click", () => void dropAlertDraft(deviceId, alert.id));
+  // A press here leaves the caret, and a phone's keyboard, where they were.
+  host.addEventListener("mousedown", (event) => {
+    if (event.target.closest("button, .alert-option")) event.preventDefault();
+  });
+
+  return {
+    show(next) {
+      alert = next;
+      paint();
+    },
+  };
+}

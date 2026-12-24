@@ -29,8 +29,8 @@ const NOTHING_LOCKED = Object.freeze({ readOnly: () => false, dispose() {} });
 /** The lock without the notice, for a surface that stands apart from the
  *  project's page (#1661's conversation host): its mutation controls refuse
  *  while its own project is archived, whatever page is open beside it. */
-export const mountArchivedProjectLock = (host, { deviceId, projectId }) => (host
-  ? mountArchivedProjectView(host, { deviceId, projectId, callRpc: null, notice: false })
+export const mountArchivedProjectLock = (host, { deviceId, projectId, onArchiveChanged }) => (host
+  ? mountArchivedProjectView(host, { deviceId, projectId, onArchiveChanged, callRpc: null, notice: false })
   : NOTHING_LOCKED);
 
 export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, archiveMutationHosts = [], onArchiveChanged = () => {}, notice = true }) {

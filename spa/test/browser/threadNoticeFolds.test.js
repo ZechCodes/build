@@ -64,7 +64,7 @@ async function seedThread(history = 0) {
     if (kind === "tall post") return append(tall(next));
     if (kind === "post and action") return append(post(next), moved(next + 1));
     if (kind === "start fold" && hasFold) {
-      return append(notice(next, "commented", { comment_id: `comment-${next}`, mentions_user: true }), moved(next + 1));
+      return append(post(next), moved(next + 1));
     }
     if (kind === "grow fold" && !hasFold) return append(moved(next), moved(next + 1));
     return append(moved(next));
@@ -149,10 +149,10 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     await head.click();
     await full.first().waitFor();
     await page.evaluate(() => window.__noticeFold.ask());
-    await timeline.locator(':scope > [data-sequence="25"]').waitFor();
+    await timeline.locator('.thread-activity-run-preview > [data-sequence="25"]').waitFor();
     await page.evaluate(() => window.__noticeFold.restart());
     await preview.first().waitFor();
-    expect(await sequences(preview)).toEqual([26]);
+    expect(await sequences(preview)).toEqual([25, 26]);
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
     expect(await head.count()).toBe(1);
   }, { width: 390, height: 844, hasTouch: true });
@@ -168,7 +168,7 @@ it("keeps one comment link and reads the later sequence when a mention arrives a
     await comment.waitFor();
     expect(await comment.innerText()).toBe("Commented on #1414");
     await page.evaluate(() => window.__lateTaskNotice.mention());
-    const inline = page.locator('.thread-items > [data-sequence="23"]');
+    const inline = page.locator('.thread-activity-run-preview > [data-sequence="23"]');
     await inline.waitFor();
     expect(await comment.count()).toBe(1);
     expect(await inline.locator('a[href$="#comment-tc-late"]').innerText()).toContain("comment from Review sign-in card Opus");

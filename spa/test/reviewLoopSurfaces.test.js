@@ -8,6 +8,7 @@ import { inboxRowHtml } from "../src/core/inbox.js";
 import { watchedTaskEntries } from "../src/core/watchedTaskRows.js";
 import { taskAttention, watchedTaskReasons } from "../src/core/trackerAttentionModel.js";
 import { reviewServiceAttentionCases } from "./reviewServiceAttentionFixture.js";
+import { cacheAlertSupport } from "./alertsFixture.js";
 import { columns, task } from "./trackerWireFixture.js";
 
 const support = { reject: true, verdictDelivery: true };
@@ -56,6 +57,13 @@ describe("bridge review-service attention mirror", () => {
     const finished = { ...value, status: "done" };
     expect(attention(finished, detail).reasons).toEqual([]);
     expect(entry(finished, { details: new Map([[value.id, detail]]) })).toBeUndefined();
+  });
+  it("leaves the older mention to the row's bubble where the device keeps alerts", async () => {
+    await cacheAlertSupport("dev-alerts");
+    const value = one("changes_requested", { read_through: "te-01" });
+    const extra = { project: { ...project, deviceId: "dev-alerts" }, details: new Map([[value.id, detailed(value, [notice("revision_ready")])]]) };
+    expect(entry(value, extra).facts).not.toContain("Mentioned you");
+    expect(entry(one("open", { status: "in_review" }), extra).facts).toBe("Assigned to you");
   });
   it("uses compact service counts without requiring task history", () => {
     const value = one("changes_requested", { unread_service_mentions: 1 });

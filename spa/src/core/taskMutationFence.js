@@ -5,11 +5,13 @@
 // environment.delete removes only an empty environment and is also non-task.
 const taskWrites = new Set([
   "tasks.assign", "tasks.attach", "tasks.close", "tasks.comment", "tasks.create", "tasks.dismiss_ask",
-  "tasks.file", "tasks.read_through", "tasks.reopen", "tasks.snooze", "tasks.unsnooze", "tasks.unwatch", "tasks.update",
+  "tasks.file", "tasks.read_through", "tasks.reopen", "tasks.set_level", "tasks.snooze", "tasks.unsnooze", "tasks.unwatch", "tasks.update",
   "tasks.waiting_on.add", "tasks.waiting_on.remove", "tasks.watch",
   "tasks.review.act", "tasks.review.close", "tasks.review.complete", "tasks.review.merge",
   "tasks.review.open", "tasks.review.push", "tasks.review.refresh", "tasks.review.reopen",
   "tasks.review.retryDelivery", "tasks.review.snapshot", "tasks.review.update",
+  // A task's comments carry their alerts, so settling one changes a task read.
+  "alerts.answer", "alerts.clear",
   // Task Inbox actions use generic entity verbs. Their IDs have no guaranteed
   // prefix, so conservatively fence these device-wide. Project deletion owns
   // task deletion.

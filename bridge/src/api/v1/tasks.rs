@@ -649,6 +649,10 @@ pub struct TasksCreateParams {
     /// Since 3.43.0: non-essential, kept for later. Absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<bool>,
+    /// Since 3.69.0 (`alerts.v1`): the level it starts at,
+    /// messages when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<crate::alert::AttentionLevel>,
     #[serde(flatten)]
     secret_write: TaskSecretWriteFields,
 }
@@ -993,6 +997,10 @@ pub struct TaskView {
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// Since 3.69.0 (`alerts.v1`): how much of this task reaches
+    /// the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<crate::alert::AttentionLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<TaskDependenciesView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1324,6 +1332,10 @@ pub struct TaskSummaryView {
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// Since 3.69.0 (`alerts.v1`): how much of this task reaches
+    /// the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<crate::alert::AttentionLevel>,
     #[serde(
         default,
         deserialize_with = "nullable_provided",
@@ -1447,7 +1459,8 @@ pub struct TaskCommentView {
     pub mentions_user: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub ask_pending: bool,
-    /// An agent's comment written with `notify_user` (#144). Absent otherwise.
+    /// Never set since 3.64.0, when a comment's `alert` took its place. Kept
+    /// declared for clients of an older bridge.
     #[serde(default, skip_serializing_if = "is_false")]
     pub notifies_user: bool,
     pub refs: Vec<crate::thread::ThreadLink>,
@@ -1458,6 +1471,10 @@ pub struct TaskCommentView {
     /// on the user's comments and wherever the agent had no reading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_context: Option<crate::thread::ContextReading>,
+    /// Since 3.69.0 (`alerts.v1`): the alert this comment carries, as it
+    /// stands. Read beside the comment; the stored comment does not hold it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<Box<crate::alert::Alert>>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -1902,6 +1919,7 @@ fn tasks_create(
     context: Option<&CallContext>,
     params: TasksCreateParams,
 ) -> Result<Answer<TaskAssigned>, ApiError> {
+    super::alerts::check_level(params.level)?;
     let wire = params.wire();
     if params.secret_write.is_present() {
         return answer(Ok(app.defer_task_secret_create(context, wire)?));

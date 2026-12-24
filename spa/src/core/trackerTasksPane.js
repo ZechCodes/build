@@ -78,6 +78,10 @@ import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { writeSummaryTask } from "./taskSummaryCache.js";
 import { createSubtaskPaneFeed } from "./trackerSubtaskPaneFeed.js";
 import { createLaterView } from "./trackerLaterView.js";
+import { loadAlertDrafts, onAlertDraftsChanged } from "./alertDrafts.js";
+import { keepsAlerts, loadAlerts, onAlertsChanged } from "./alertStore.js";
+import { alertsAt } from "./attentionBubble.js";
+import { createNeedsYouRows, needsYouAlerts } from "./needsYouAlerts.js";
 
 export const TASK_PAGE_SIZE = 25;
 const VIEW_IDS = new Set([DASHBOARD_VIEW, LIST_VIEW, BOARD_VIEW, LATER_VIEW]);
@@ -347,12 +351,22 @@ export function mountTasksPane(host, options) {
     state.composer?.syncSecrets?.();
   }
 
+  // ---- alerts (#425) -------------------------------------------------------
+
+  const alertsOf = (task) => alertsAt(state.deviceId, "task", task.id);
+  /** Null on a bridge without alerts, where the older reasons still place tasks. */
+  const alertPlacement = () => (keepsAlerts(state.deviceId) ? alertsOf : null);
+  const needsYouRows = createNeedsYouRows({ deviceId: state.deviceId, nameOf: (agentId) => labelsOfAgents()[agentId] });
+  const paintForDevice = (deviceId) => { if (deviceId === state.deviceId) paint(); };
+  const alertWatchers = [onAlertsChanged(paintForDevice), onAlertDraftsChanged(paintForDevice)];
+  const unwatchAlerts = () => alertWatchers.forEach((unwatch) => unwatch());
+
   function activeChildAsks() {
     const counts = new Map();
     if (subtasks.support().listSubtasks !== true || state.view === DASHBOARD_VIEW) return counts;
     const tasks = [...new Map([...state.unscoped, ...state.shown].map((task) => [task.id, task])).values()];
     const detailById = details.read();
-    const options = { askedOnly: state.askedOnly, reviewSupport: state.reviewSupport };
+    const options = { askedOnly: state.askedOnly, reviewSupport: state.reviewSupport, alertsOf: alertPlacement() };
     for (const task of tasks) {
       const parentId = task.links?.parent_task_id;
       if (parentId && taskAttention(task, { ...options, detail: detailById.get(task.id) }).needsYou) {
@@ -367,6 +381,8 @@ export function mountTasksPane(host, options) {
     reviewSupport: state.reviewSupport,
     reviewFacts: state.reviewFacts,
     unreadOf: unreadCounter(),
+    alertsOf,
+    needsYouRows: keepsAlerts(state.deviceId) ? needsYouRows : null,
     deviceId: state.deviceId,
     projectId: state.projectId,
     agentGroups: groups(),
@@ -470,6 +486,7 @@ export function mountTasksPane(host, options) {
   const groupedRows = () => {
     const attention = attentionGroups(listed(), {
       feed: state.feed(), projectKey: state.projectKey, detailById: details?.read(), askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
+      alertsOf: alertPlacement(),
     });
     let remaining = state.visibleCount;
     return groupLabels.map(([id, title]) => {
@@ -488,6 +505,9 @@ export function mountTasksPane(host, options) {
       doneCutoffMs: carriesDoneSinceLeft() ? doneSinceCutoff(state.userSession) : null,
       sessionStartedMs: carriesDoneSinceLeft() ? doneSessionStart(state.userSession) : null,
       askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
+      alertsOf: alertPlacement(),
+      alerts: keepsAlerts(state.deviceId)
+        ? needsYouAlerts(state.deviceId, { projectId: state.projectId, workspaceId: options.workspaceId }) : null,
       columns: state.columns, subtaskSupport: subtasks.support(), projectTasks: state.unscoped,
       unreadOf: (task) => unreadDisplay.preview(task, detailById.get(task.id) || null),
     });
@@ -1135,7 +1155,8 @@ export function mountTasksPane(host, options) {
 
   // ---- lifecycle -----------------------------------------------------------
 
-  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready, later.ready]).then(() => {
+  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready, later.ready,
+    loadAlerts([state.deviceId]), loadAlertDrafts([state.deviceId])]).then(() => {
     if (state.disposed) return;
     paint();
     watchQuery();
@@ -1191,6 +1212,7 @@ export function mountTasksPane(host, options) {
       familyDetails.dispose();
       unreadDisplay.dispose();
       snoozes.dispose();
+      unwatchAlerts();
       activity.dispose();
       referencesWatcher();
       queryUnsubscribe?.();

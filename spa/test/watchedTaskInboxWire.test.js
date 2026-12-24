@@ -6,8 +6,8 @@
 // The wire is a Rust AppState run (bridge/src/app/tests/tracker_inbox_wire.rs,
 // `watched_task_inbox_wire_probe`): the MCP stdio server takes the tool call,
 // the real change window is flushed at an `s-inbox` subscription, and the
-// decrypted pushes are printed beside what `tasks.list` and `tasks.secretDetail`
-// answered after each step. Here nothing is stood in for between that wire and
+// decrypted pushes, with the alert service's own, are printed beside what
+// `tasks.list`, `tasks.secretDetail` and `alerts.list` answered after each step. Here nothing is stood in for between that wire and
 // the screen: the greeting arms the real change router, the real sync layer
 // holds the real subscription, its `tasks` applier re-reads the list into
 // the real cache, and the mounted rail paints from that cache. The session's
@@ -37,7 +37,7 @@ const WAIT = { timeout: 10_000, interval: 20 };
 let wire;
 // What the bridge answers right now: the step the case has reached, and every
 // task's newest record as of that step.
-const bridgeNow = { list: null, records: new Map() };
+const bridgeNow = { list: null, alerts: null, records: new Map() };
 const asked = [];
 let modules;
 
@@ -68,6 +68,7 @@ async function call(method, params = {}) {
   if (method === "session.hello") return structuredClone(wire.greeting);
   if (method === "tasks.list") return structuredClone(bridgeNow.list);
   if (method === "tasks.secretDetail") return structuredClone(bridgeNow.records.get(params.task_id));
+  if (method === "alerts.list") return structuredClone(bridgeNow.alerts);
   if (method === "tasks.columns") return { columns: [] };
   if (method === "board.list") return { items: [], runs: [], pending: [] };
   if (method === "project.list") return { projects: [{ project_id: wire.project_id, name: "repo", is_git: true }] };
@@ -82,6 +83,7 @@ async function call(method, params = {}) {
 async function reach(step) {
   const before = listReads();
   bridgeNow.list = step.list;
+  bridgeNow.alerts = step.alerts;
   bridgeNow.records.set(step.detail.task.id, step.detail);
   for (const event of step.events) modules.changeEvents.dispatchChangeEvent(event, DEVICE);
   if (step.events.length) await vi.waitFor(() => expect(listReads()).toBeGreaterThan(before), WAIT);
@@ -102,7 +104,8 @@ beforeAll(async () => {
   const cacheSync = await import("../src/core/cacheSync.js");
   const taskFeed = await import("../src/core/taskFeed.js");
   const inboxView = await import("../src/core/inboxView.js");
-  modules = { changeEvents, cacheSync, taskFeed, inboxView, deviceContexts };
+  const { startAlertSync } = await import("../src/core/alertSync.js");
+  modules = { changeEvents, cacheSync, taskFeed, inboxView, deviceContexts, stopAlertSync: startAlertSync() };
   const context = deviceContexts.adoptDeviceSession({
     deviceId: DEVICE, call, close: () => {}, peer: () => {}, onCarrier: () => {},
     installAdapter: (selection) => selection.create(call),
@@ -123,6 +126,7 @@ beforeAll(async () => {
 afterAll(() => {
   modules?.inboxView.unmountInboxList();
   modules?.cacheSync.stopCacheSync();
+  modules?.stopAlertSync();
   modules?.taskFeed.stopFeed();
   modules?.changeEvents.resetChangeEvents();
   modules?.deviceContexts.resetDeviceContexts();
@@ -131,17 +135,17 @@ afterAll(() => {
 const listedTask = (step, taskId) => step.list.tasks.find(task => task.id === taskId);
 const latestComment = (step) => step.detail.timeline.findLast(entry => entry.type === "comment");
 
-/** Both faces show one row, with the numeric badge and attention text checked
- * independently. A collapsed Status group is opened before reading its rows. */
-async function expectTaskInBothGroupings(task, { group, unread, facts = [] }) {
+/** Both faces show one row, with its one bubble (an open alert's mark, else the
+ * unread number) and its context checked independently. A collapsed Status group is opened before reading its rows. */
+async function expectTaskInBothGroupings(task, { group, unread, mark = unread > 0 ? String(unread) : null, facts = [] }) {
   function verify(expectedGroup, projectName) {
     return expect.poll(() => rowsNamed(task.id).map(row => ({
       group: row.closest("[data-inbox-group]").dataset.inboxGroup,
-      counts: [...row.querySelectorAll(".conversation-count")].map(badge => Number(badge.textContent)),
+      bubbles: [...row.querySelectorAll(".conversation-count")].map(badge => badge.textContent),
       context: row.querySelector(".conversation-context").textContent,
     })), WAIT).toEqual([{
       group: expectedGroup,
-      counts: unread > 0 ? [unread] : [],
+      bubbles: mark ? [mark] : [],
       // The board column follows the number (#201); a fact that repeats it is said once.
       context: [...new Set([projectName, `#${task.number}`, columnName(null, task.status), ...facts].filter(Boolean))].join(" · "),
     }]);
@@ -173,9 +177,9 @@ describe("a watched task in the inbox, over the real wire", () => {
     const assignedTask = listedTask(assigned, taskId);
     expect(assigned.detail.task.dependencies).toMatchObject({ blocked: false });
     expect(assignedTask.assignee.kind).toBe("user");
-    const unread = assignedTask.unread_count;
+    // A review waiting for the user is Build's own ask, so the row wears its mark.
     await expectTaskInBothGroupings(assignedTask, {
-      group: unread > 0 ? "unread" : "idle", unread, facts: ["Assigned", "Assigned to you"],
+      group: "unread", unread: assignedTask.unread_count, mark: "?", facts: ["Assigned", "Assigned to you"],
     });
     expect(rowFor(taskId).querySelector(".conversation-name").textContent).toBe(assigned.detail.task.title);
 
@@ -191,7 +195,7 @@ describe("a watched task in the inbox, over the real wire", () => {
     });
   });
 
-  it("counts ordinary unread comments, labels a user notification and clears both on read", async () => {
+  it("counts ordinary unread comments, marks an update and keeps its mark once read", async () => {
     const { task_id: taskId, steps: [filed, chatter, commented, read] } = wire.comment;
     await expectTaskInBothGroupings(listedTask(filed, taskId), { group: "idle", unread: 0 });
 
@@ -200,36 +204,36 @@ describe("a watched task in the inbox, over the real wire", () => {
     expect(ordinary).toMatchObject({
       unread_count: 1, has_pending_asks: false, has_unread_transient_mentions: false,
     });
-    expect(latestComment(chatter).notifies_user).not.toBe(true);
+    expect(latestComment(chatter).alert).toBeUndefined();
     expect(latestComment(chatter).mentions_user).not.toBe(true);
     await expectTaskInBothGroupings(ordinary, { group: "unread", unread: 1 });
 
     await reach(commented);
     const notified = listedTask(commented, taskId);
     expect(notified).toMatchObject({
-      unread_count: 2, has_pending_asks: false, has_unread_transient_mentions: true,
+      unread_count: 2, has_pending_asks: false, has_unread_transient_mentions: false,
     });
-    expect(latestComment(commented).notifies_user).toBe(true);
+    expect(latestComment(commented).alert.kind).toBe("update");
     expect(latestComment(commented).mentions_user).not.toBe(true);
-    await expectTaskInBothGroupings(notified, { group: "unread", unread: 2, facts: ["Mentioned you"] });
+    await expectTaskInBothGroupings(notified, { group: "unread", unread: 2, mark: "!" });
 
     await reach(read);
     const readTask = listedTask(read, taskId);
     expect(readTask).toMatchObject({ unread_count: 0, has_unread_transient_mentions: false });
-    await expectTaskInBothGroupings(readTask, { group: "idle", unread: 0 });
+    await expectTaskInBothGroupings(readTask, { group: "unread", unread: 0, mark: "!" });
   });
 
-  it("shows an explicit mention on creation and clears its unread indicator on read", async () => {
+  it("keeps an open ask on an agent's new task marked and under Unread after it is read", async () => {
     const { task_id: taskId, steps: [created, read] } = wire.created_ask;
     expect(rowFor(taskId)).toBe(null);
     await reach(created);
-    const mentioned = listedTask(created, taskId);
-    expect(mentioned).toMatchObject({ unread_count: 1, has_unread_transient_mentions: true });
-    await expectTaskInBothGroupings(mentioned, { group: "unread", unread: 1, facts: ["Mentioned you"] });
+    const asking = listedTask(created, taskId);
+    expect(asking).toMatchObject({ unread_count: 1, has_pending_asks: true });
+    await expectTaskInBothGroupings(asking, { group: "unread", unread: 1, mark: "?" });
 
     await reach(read);
     const readTask = listedTask(read, taskId);
-    expect(readTask).toMatchObject({ unread_count: 0, has_unread_transient_mentions: false });
-    await expectTaskInBothGroupings(readTask, { group: "idle", unread: 0 });
+    expect(readTask).toMatchObject({ unread_count: 0, has_pending_asks: true });
+    await expectTaskInBothGroupings(readTask, { group: "unread", unread: 0, mark: "?" });
   });
 });

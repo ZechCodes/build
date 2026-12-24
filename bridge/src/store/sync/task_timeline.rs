@@ -14,11 +14,14 @@ pub const TASK_TIMELINE_MAX_LIMIT: usize = 100;
 const ROW_BYTES: usize = 65_536;
 const PAGE_BYTES: usize = 256 * 1024;
 const CURSOR_BYTES: usize = 2048;
+const ALERT_FIELD_BYTES: usize = r#","alert":"#.len();
 const SECRETS_FIELD_BYTES: usize = r#","secrets":"#.len();
 
 #[derive(Debug)]
 pub struct TaskTimelinePage {
     pub timeline: Vec<TimelineEntry>,
+    /// The alerts its comments carry, inside the page's byte bound.
+    pub(crate) alerts: crate::store::CarriedAlerts,
     pub(crate) secrets: Option<TaskSecretDescriptors>,
     pub has_more: bool,
     pub next_cursor: Option<String>,
@@ -219,15 +222,19 @@ impl ReadTransaction<'_> {
                 self.task_secret_descriptors(project, task, true, &comments)
             })
             .transpose()?;
+        let mut alerts = self.alerts_of_rows(task, &rows)?;
         let mut timeline = Vec::new();
         let mut bytes = 2 + secrets.as_ref().map_or(0, |found| {
             SECRETS_FIELD_BYTES + serialized_bytes(&found.body)
         });
         let mut last = None;
         for (at, id, kind, row_bytes, raw) in rows {
-            let descriptor_bytes = comment_descriptor_bytes(secrets.as_ref(), &id, kind);
+            let beside_bytes = comment_descriptor_bytes(secrets.as_ref(), &id, kind)
+                + alerts
+                    .get(&id)
+                    .map_or(0, |alert| ALERT_FIELD_BYTES + serialized_bytes(alert));
             if !timeline.is_empty()
-                && (row_bytes > ROW_BYTES || bytes + row_bytes + descriptor_bytes + 32 > PAGE_BYTES)
+                && (row_bytes > ROW_BYTES || bytes + row_bytes + beside_bytes + 32 > PAGE_BYTES)
             {
                 break;
             }
@@ -235,15 +242,14 @@ impl ReadTransaction<'_> {
             let entry = decode_entry(&raw, kind)?;
             let entry_bytes = serialized_bytes(&entry);
             if !timeline.is_empty()
-                && (entry_bytes > ROW_BYTES
-                    || bytes + entry_bytes + descriptor_bytes + 1 > PAGE_BYTES)
+                && (entry_bytes > ROW_BYTES || bytes + entry_bytes + beside_bytes + 1 > PAGE_BYTES)
             {
                 break;
             }
             if entry_bytes > ROW_BYTES {
                 return Err(oversized_row());
             }
-            bytes += entry_bytes + descriptor_bytes + 1;
+            bytes += entry_bytes + beside_bytes + 1;
             timeline.push(entry);
             last = Some(Position {
                 purpose: "task-timeline-v1".into(),
@@ -259,10 +265,12 @@ impl ReadTransaction<'_> {
         let next_cursor =
             has_more.then(|| encode(&last.expect("a nonempty bounded row fits the page"), &key));
         timeline.reverse();
+        alerts.retain(|id, _| timeline.iter().any(|entry| entry.ordering_key().1 == id));
         let timeline_read_through = self.timeline_read_watermark(task)?;
         let last_reviewed_snapshot_id = self.last_reviewed_snapshot(task)?;
         Ok(TaskTimelinePage {
             timeline,
+            alerts,
             secrets,
             has_more,
             next_cursor,
@@ -270,6 +278,19 @@ impl ReadTransaction<'_> {
             timeline_incarnation: incarnation,
             last_reviewed_snapshot_id,
         })
+    }
+
+    fn alerts_of_rows(
+        &self,
+        task: &str,
+        rows: &[Row],
+    ) -> Result<crate::store::CarriedAlerts, StoreError> {
+        let comments: Vec<_> = rows
+            .iter()
+            .filter(|row| row.2 == "comment")
+            .map(|row| row.1.as_str())
+            .collect();
+        self.alerts_carried(task, &comments)
     }
 
     fn timeline_candidates(

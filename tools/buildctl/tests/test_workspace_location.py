@@ -1,10 +1,12 @@
 """Workspace locations use temporary homes; no bridge, unit or mount is touched."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+from buildctl.bridge import management_lock
 from buildctl.cli import main
 from buildctl.registry import load_registry
 
@@ -123,6 +125,51 @@ def test_unsafe_paths_are_refused(env):
         assert run(env, "proj-1", path) == 1, path
     assert settings(env).read_text() == before
     assert not (env.home / "missing").exists()
+
+
+def test_every_bridge_state_directory_is_refused_as_an_overlap(env, capsys):
+    roots = (env.state_root, env.home / ".build", *env.other_roots)
+    for root in roots:
+        root.mkdir(parents=True, exist_ok=True)
+        for path in (root, root / "workspaces"):
+            assert run(env, "proj-1", path) == 1, path
+            assert "overlaps a bridge state directory" in capsys.readouterr().err
+        assert not (root / "workspaces").exists()
+    assert not settings(env).exists()
+
+
+def test_a_directory_owned_by_someone_else_is_refused(env, monkeypatch, capsys):
+    path = env.home / "drive/workspaces"
+    path.mkdir(mode=0o700)
+    monkeypatch.setattr(
+        "buildctl.workspace_location.os.getuid", lambda uid=os.getuid(): uid + 1
+    )
+    assert run(env, "proj-1", path) == 1
+    assert "must be yours" in capsys.readouterr().err
+    assert not list(path.iterdir())
+    assert not settings(env).exists()
+
+
+def test_a_new_location_is_private_whatever_the_umask(env):
+    path = env.home / "drive/workspaces"
+    before = os.umask(0)
+    try:
+        assert run(env, "proj-1", path) == 0
+    finally:
+        os.umask(before)
+    assert path.stat().st_mode & 0o777 == 0o700
+
+
+def test_nothing_changes_while_another_operation_holds_the_lock(env, capsys):
+    first, second = env.home / "drive/first", env.home / "drive/second"
+    assert run(env, "proj-1", first) == 0
+    before = settings(env).read_text()
+    with management_lock(env):
+        assert run(env, "proj-1", second) == 1
+        assert run(env, "proj-1", "--default") == 1
+    assert capsys.readouterr().err.count("buildctl: another ") == 2
+    assert not second.exists()
+    assert settings(env).read_text() == before
 
 
 def test_unknown_projects_and_damaged_settings_are_refused(env):

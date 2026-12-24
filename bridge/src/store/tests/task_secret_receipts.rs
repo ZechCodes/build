@@ -159,7 +159,7 @@ fn comment_for(task: &Task) -> TaskComment {
         opinion: None,
         mentions_user: false,
         ask_pending: false,
-        notifies_user: false,
+        raises: None,
         refs: vec![],
         attachments: vec![],
         created_at: NOW.into(),

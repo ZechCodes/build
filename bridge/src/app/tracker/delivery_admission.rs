@@ -275,13 +275,13 @@ impl AppState {
     }
 }
 
-pub(super) fn discovery_set() -> ScopeSet {
+pub(in crate::app) fn discovery_set() -> ScopeSet {
     ScopeSet::builder()
         .shared(&OwnerChain::default(), ScopeLevel::Device)
         .build()
 }
 
-pub(super) fn covers(grant: &Reservation, claims: &ScopeSet) -> bool {
+pub(in crate::app) fn covers(grant: &Reservation, claims: &ScopeSet) -> bool {
     grant.set().includes(claims)
 }
 

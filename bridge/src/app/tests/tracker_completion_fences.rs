@@ -496,7 +496,7 @@ fn a_consumed_promotion_owns_its_task_without_waiting_on_unrelated_work() {
         .unwrap();
     let (send, receive) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let params = json!({"action":"post_thread_message","body":"Working","still_working":true,"options":[]});
+        let params = json!({"action":"post_thread_message","body":"Working","still_working":true});
         let action = serde_json::from_value(params.clone()).unwrap();
         let timer = clock.frame("post_thread_message");
         let (guard, _) = crate::app::runtime::agents::scoped::mcp::lock_action(

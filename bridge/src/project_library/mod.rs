@@ -15,6 +15,7 @@
 //! mutex, and open files with it released.
 
 mod catalog;
+mod files;
 pub mod page_source;
 #[cfg(test)]
 mod tests;
@@ -27,7 +28,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 
-use catalog::{write_file, Catalog};
+use catalog::Catalog;
+use files::Files;
 use page_source::PageBundle;
 use wire::{
     Asset, AssetParams, AssetPiece, AssetVersion, Library, Page, PageDocument, PageSource,
@@ -85,7 +87,7 @@ pub struct LibraryChange {
 }
 
 pub struct ProjectLibrary {
-    root: PathBuf,
+    files: Files,
     /// One writer at a time. Readers take the catalog as it was committed.
     writing: Mutex<()>,
     changes: broadcast::Sender<LibraryChange>,
@@ -99,7 +101,7 @@ pub fn library_root(state_root: &Path) -> PathBuf {
 impl ProjectLibrary {
     pub fn new(root: PathBuf) -> Self {
         Self {
-            root,
+            files: Files::new(root),
             writing: Mutex::default(),
             changes: broadcast::channel(BACKLOG).0,
         }
@@ -111,11 +113,11 @@ impl ProjectLibrary {
 
     /// The folder deleting the project removes.
     pub fn project_home(&self, project_id: &str) -> PathBuf {
-        self.root.join(project_id)
+        self.files.root().join(project_id)
     }
 
     pub fn read(&self, project_id: &str) -> Result<Library, LibraryError> {
-        let catalog = Catalog::load(&self.project_home(project_id))?;
+        let catalog = Catalog::load(&self.files, &self.project_home(project_id))?;
         let mut assets = catalog.assets;
         assets.sort_by(|a, b| changed_at(b).cmp(changed_at(a)));
         Ok(Library {
@@ -135,9 +137,12 @@ impl ProjectLibrary {
     }
 
     fn page_once(&self, home: &Path, page_id: &str) -> Result<PageDocument, LibraryError> {
-        let catalog = Catalog::load(home)?;
+        let catalog = Catalog::load(&self.files, home)?;
         let page = catalog.page(page_id).ok_or_else(|| no_page(page_id))?;
-        let html = std::fs::read_to_string(page_path(home, page_id, page.version))
+        let html = self
+            .files
+            .open(&page_path(home, page_id, page.version))
+            .and_then(std::io::read_to_string)
             .map_err(|error| LibraryError::io("read the page", &error))?;
         Ok(PageDocument {
             page_id: page.id.clone(),
@@ -148,7 +153,7 @@ impl ProjectLibrary {
 
     pub fn asset_piece(&self, params: &AssetParams) -> Result<AssetPiece, LibraryError> {
         let home = self.project_home(&params.project_id);
-        let catalog = Catalog::load(&home)?;
+        let catalog = Catalog::load(&self.files, &home)?;
         let asset = catalog
             .asset(&params.asset_id)
             .ok_or_else(|| no_asset(&params.asset_id))?;
@@ -167,7 +172,10 @@ impl ProjectLibrary {
             .unwrap_or(ASSET_READ_CHUNK_BYTES)
             .min(ASSET_READ_CHUNK_BYTES);
         let path = asset_path(&home, &asset.id, version.version);
-        let piece = read_range(&path, params.offset.min(version.size), length)
+        let piece = self
+            .files
+            .open(&path)
+            .and_then(|file| read_range(file, params.offset.min(version.size), length))
             .map_err(|error| LibraryError::io("read the asset", &error))?;
         Ok(AssetPiece {
             asset_id: asset.id.clone(),
@@ -185,7 +193,7 @@ impl ProjectLibrary {
     pub fn publish_asset(&self, project_id: &str, new: NewVersion) -> Result<Asset, LibraryError> {
         let _writing = self.write();
         let home = self.project_home(project_id);
-        let mut catalog = Catalog::load(&home)?;
+        let mut catalog = Catalog::load(&self.files, &home)?;
         let index = place_for(&mut catalog, &new)?;
         let sha256 = sha256(&new.content);
         let asset = &mut catalog.assets[index];
@@ -208,7 +216,7 @@ impl ProjectLibrary {
             .map(|note| checked_line("note", &note, NOTE_MAX_CHARS))
             .transpose()?;
         let version = asset.versions.last().map_or(1, |it| it.version + 1);
-        write_file(&asset_path(&home, &asset.id, version), &new.content)?;
+        self.save(&asset_path(&home, &asset.id, version), &new.content)?;
         asset.versions.push(AssetVersion {
             version,
             file_name: new.file_name,
@@ -235,7 +243,7 @@ impl ProjectLibrary {
     ) -> Result<Page, LibraryError> {
         let _writing = self.write();
         let home = self.project_home(project_id);
-        let mut catalog = Catalog::load(&home)?;
+        let mut catalog = Catalog::load(&self.files, &home)?;
         self.put_page(project_id, &mut catalog, bundle, source, updated_at)
     }
 
@@ -248,7 +256,7 @@ impl ProjectLibrary {
         updated_at: String,
     ) -> Result<(), LibraryError> {
         let _writing = self.write();
-        let mut catalog = Catalog::load(&self.project_home(project_id))?;
+        let mut catalog = Catalog::load(&self.files, &self.project_home(project_id))?;
         let source = PageSource::Build {
             sha256: sha256(bundle.html.as_bytes()),
         };
@@ -287,7 +295,7 @@ impl ProjectLibrary {
             updated_at,
             source,
         };
-        write_file(
+        self.save(
             &page_path(&home, &page.id, page.version),
             bundle.html.as_bytes(),
         )?;
@@ -298,7 +306,7 @@ impl ProjectLibrary {
         catalog.removed_pages.retain(|id| *id != page.id);
         self.commit(project_id, &home, catalog)?;
         if let Some(version) = replaced {
-            let _ = std::fs::remove_file(page_path(&home, &page.id, version));
+            let _ = self.files.remove(&page_path(&home, &page.id, version));
         }
         Ok(page)
     }
@@ -307,7 +315,7 @@ impl ProjectLibrary {
     pub fn remove_page(&self, project_id: &str, page_id: &str) -> Result<(), LibraryError> {
         let _writing = self.write();
         let home = self.project_home(project_id);
-        let mut catalog = Catalog::load(&home)?;
+        let mut catalog = Catalog::load(&self.files, &home)?;
         let index = catalog
             .pages
             .iter()
@@ -316,7 +324,7 @@ impl ProjectLibrary {
         let page = catalog.pages.remove(index);
         catalog.removed_pages.push(page.id.clone());
         self.commit(project_id, &home, &mut catalog)?;
-        let _ = std::fs::remove_file(page_path(&home, &page.id, page.version));
+        let _ = self.files.remove(&page_path(&home, &page.id, page.version));
         Ok(())
     }
 
@@ -326,13 +334,19 @@ impl ProjectLibrary {
         home: &Path,
         catalog: &mut Catalog,
     ) -> Result<(), LibraryError> {
-        catalog.commit(home)?;
+        catalog.commit(&self.files, home)?;
         // Nobody listening is not a failure.
         let _ = self.changes.send(LibraryChange {
             project_id: Some(project_id.to_owned()),
             revision: catalog.revision,
         });
         Ok(())
+    }
+
+    fn save(&self, path: &Path, bytes: &[u8]) -> Result<(), LibraryError> {
+        self.files
+            .save(path, bytes)
+            .map_err(|error| LibraryError::io("write the library", &error))
     }
 
     fn write(&self) -> MutexGuard<'_, ()> {
@@ -427,8 +441,7 @@ fn page_path(home: &Path, page_id: &str, version: u64) -> PathBuf {
         .join(format!("v{version}.html"))
 }
 
-fn read_range(path: &Path, offset: u64, length: u64) -> std::io::Result<Vec<u8>> {
-    let mut file = std::fs::File::open(path)?;
+fn read_range(mut file: std::fs::File, offset: u64, length: u64) -> std::io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(offset))?;
     let mut piece = Vec::new();
     file.take(length).read_to_end(&mut piece)?;

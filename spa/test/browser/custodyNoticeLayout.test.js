@@ -65,7 +65,7 @@ it("keeps custody notices clear of the activity pill and the composer at rest, a
     expect(last.y + last.height).toBeLessThan(composer.y);
     await captureLayout(page, "custody-notices-at-bottom.png");
 
-    // The pill is glass over the conversation. A notice passing behind it is
+    // The pill floats over the conversation. A notice passing behind it is
     // never drawn over it and never takes its press.
     const { overlap, pressable } = await page.locator("#rail-body").evaluate((scroller) => {
       const pill = document.querySelector(".floating-pill").getBoundingClientRect();

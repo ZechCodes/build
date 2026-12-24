@@ -41,6 +41,27 @@ fn secrets_startup_degrades_for_registered_source_and_directory_root_overlaps() 
 }
 
 #[test]
+fn secrets_startup_degrades_for_a_workspace_location_in_the_vault() {
+    for (place, refused) in [("secrets/not-created", true), ("drive", false)] {
+        let root = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(root.path()).unwrap();
+        let registry = base.join("worktrees/workspaces");
+        std::fs::create_dir_all(&registry).unwrap();
+        let location = base.join(place);
+        std::fs::write(
+            registry.join(".workspace-locations.json"),
+            json!({"version":1,"projects":{"proj-1":{
+                "active":location,"locations":[{"path":location,"id":"drive-id"}]}}})
+            .to_string(),
+        )
+        .unwrap();
+        let app = protected_app(&base);
+        assert_eq!(app.secret_service().is_none(), refused, "{place}");
+        assert_eq!(!base.join("secrets").exists(), refused, "{place}");
+    }
+}
+
+#[test]
 fn degraded_secret_storage_still_publishes_metadata_retirement() {
     use crate::secrets::{GrantScope, SecretContext, SecretRecord, StageContext};
     let root = tempfile::tempdir().unwrap();

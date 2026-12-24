@@ -228,7 +228,6 @@ fn an_agent_assignment_with_tracking_returns_its_delivery() {
                 assignee: json!({ "kind": "new_agent", "workspace_id": ws }),
                 note: None,
                 track: Some(true),
-                notify_user: None,
             },
             None,
             &TaskAdmission::Unscoped,

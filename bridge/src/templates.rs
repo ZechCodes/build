@@ -96,7 +96,7 @@ pub(crate) const MESSAGE_DELIVERY_PRIOR_CONTEXT: &str =
 pub(crate) const MESSAGE_DELIVERY_WORKSPACE: &str = template!("messages/delivery_workspace.md");
 
 /// What to do with a task handed over: `{task_id}` and the tools `{get_task}`,
-/// `{comment_task}`, `{mention_user}`, `{move_task}`.
+/// `{comment_task}`, `{move_task}`.
 pub(crate) const MESSAGE_DELIVERY_HANDED_TASK: &str = template!("messages/delivery_handed_task.md");
 
 /// The task the user was looking at: `{number}`, `{title}`, `{task_id}`, and
@@ -237,6 +237,48 @@ pub(crate) const MESSAGE_REMINDER_HELD_MANY: &str = template!("messages/reminder
 
 /// One held task in the reminder's list.
 pub(crate) const MESSAGE_REMINDER_TASK: &str = template!("messages/reminder_task.md");
+
+/// An agent's ask was answered, told to the agent or whoever stands in for it.
+pub(crate) const MESSAGE_ALERT_ANSWERED: &str = template!("messages/alerts/answered.md");
+/// An agent's own ask was dismissed.
+pub(crate) const MESSAGE_ALERT_DISMISSED: &str = template!("messages/alerts/dismissed.md");
+/// The ask of an agent that is gone was dismissed.
+pub(crate) const MESSAGE_ALERT_DISMISSED_FOR_OWNER: &str =
+    template!("messages/alerts/dismissed_for_owner.md");
+/// The `{note}`s an ending can carry, each a paragraph.
+pub(crate) const NOTE_ALERT_RAISER_GONE: &str = template!("messages/alerts/raiser_gone.md");
+pub(crate) const NOTE_ALERT_BUILDS_OWN: &str = template!("messages/alerts/builds_own.md");
+pub(crate) const NOTE_ALERT_TASK_FINISHED: &str = template!("messages/alerts/task_finished.md");
+pub(crate) const NOTE_ALERT_COMMENTED_SINCE: &str = template!("messages/alerts/commented_since.md");
+/// A dismissal's `{unanswered}`, unless the user has said something since.
+pub(crate) const ALERT_UNANSWERED: &str = " without an answer";
+/// A dismissal's `{reason}`, when one was given.
+pub(crate) const ALERT_REASON_SUFFIX: &str = " Reason: {reason}";
+
+/// An agent was given an alert that a muted agent or task raised.
+pub(crate) const MESSAGE_ALERT_REROUTED_ASK: &str = template!("messages/alerts/rerouted_ask.md");
+pub(crate) const MESSAGE_ALERT_REROUTED_UPDATE: &str =
+    template!("messages/alerts/rerouted_update.md");
+/// A post by an agent whose messages the user turned off, and one that says it
+/// is blocked, as its owner is told them.
+pub(crate) const MESSAGE_REROUTED_MESSAGE: &str = template!("messages/alerts/rerouted_message.md");
+pub(crate) const MESSAGE_REROUTED_BLOCKED: &str = template!("messages/alerts/rerouted_blocked.md");
+/// Alerts an agent held that somebody else ended or took, and one of them.
+pub(crate) const MESSAGE_ALERTS_NO_LONGER_HELD: &str =
+    template!("messages/alerts/no_longer_held.md");
+pub(crate) const ALERT_NO_LONGER_HELD: &str =
+    "{alert_id} from {raiser} on {source} ({what_happened})";
+/// What happened to an alert that is no longer held.
+pub(crate) const ALERT_TAKEN_ANSWERED: &str = "the user answered: {answer}";
+pub(crate) const ALERT_TAKEN_CLEARED: &str = "the user dismissed it without an answer";
+pub(crate) const ALERT_TAKEN_BY_RAISER: &str = "{raiser} took it back.{reason}";
+pub(crate) const ALERT_TAKEN_AGENT_REMOVED: &str = "the user removed {raiser}";
+pub(crate) const ALERT_TAKEN_CONDITION_ENDED: &str = "it is over";
+pub(crate) const ALERT_TAKEN_RETURNED: &str =
+    "the user now gets alerts from {source} directly and has it";
+/// Follows the answer to an agent's own ask while it holds others' alerts.
+pub(crate) const NOTE_ALERTS_STILL_HELD: &str = template!("messages/alerts/still_held.md");
+pub(crate) const ALERT_STILL_HELD: &str = "{alert_id} from {raiser} on {source}";
 
 pub(crate) const MESSAGE_CUSTODY: &str = template!("messages/task_custody.md");
 pub(crate) const MESSAGE_CUSTODY_IDLE: &str = template!("messages/custody/idle.md");
@@ -799,7 +841,7 @@ mod tests {
                 "Move your own task to Ready with `move_task`, call `link_task` with `waiting_on`",
                 "read whether the task it returns is blocked. If it is, stop",
                 "If it is not, that work finished meanwhile: check with `get_task` how it ended, move your task back to In progress, and continue.",
-                "Blocked on the user's decision: ask on your task with `comment_task` and `mention_user: true`",
+                "Blocked on the user's decision: ask on your task with `comment_task` and an ask alert",
                 "Blocked on something only your coordinator can fix",
                 "say on your task with `comment_task` what is wrong",
                 "If you are the project's coordinator and cannot fix it yourself, ask the user on the task instead",
@@ -1369,8 +1411,7 @@ mod tests {
                 "When you are not sure whether something is an ask, it is a sub-task or later.",
                 "when the user asks you directly in your thread and no task holds it yet, file it with `later: false`",
                 "**Who answers.** When the user comments on a task an agent holds, that agent answers.",
-                "**Reaching the user.** The user follows top-level asks.",
-                "`notify_user` on a sub-task watches its top-level task instead, unless that task is finished.",
+                "**What starts muted.** A task you file, and an agent you create, starts muted",
                 // Rule 3: ask where both readers are.
                 "When a task came from outside this conversation, ask ON the task.",
                 "not this thread and not a message to whoever assigned it",
@@ -1437,7 +1478,6 @@ mod tests {
         let t = Templates::default();
         for (name, template) in templates_with_the_task_tools(&t) {
             for rule in [
-                FLAG_SPLIT,
                 REPORTED,
                 ON_A_TASK,
                 TASK_COMMENT_EVENTS,
@@ -1446,10 +1486,12 @@ mod tests {
                 RESULT_ON_TASK,
                 ALREADY_NOTIFIED,
                 BUILD_ON,
-                COMMENT_NOTIFY,
-                REQUEST_MENTION,
-                "Put every task request for the user in a comment_task comment addressed to them with mention_user: true.",
-                "Use a mention for a question, decision or approval.",
+                POST_ONLY,
+                PLAIN_UPDATE_OR_ASK,
+                ASK_STAYS_OPEN,
+                WAITING_AND_BLOCKED,
+                REQUEST_ASK,
+                "Use an ask for a question, decision or approval.",
                 "If the user must do the work themselves, also assign the task to kind: user.",
                 "When only part is theirs, create and assign a sub-task",
                 "Write one self-contained ask per comment.",

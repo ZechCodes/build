@@ -1,13 +1,16 @@
-// What an Inbox row's menu offers (#343): Done, Close, Watch, the lock of the
-// agent's own workspace, and Snooze with its presets.
+// What an Inbox row's menu offers (#343): Done, Close, the row's level (Watch
+// on a bridge without levels), the lock of the agent's own workspace, and
+// Snooze with its presets.
 //
 // `support` says what the row's device serves, from the cache:
-// `{ snooze, completeChat, lock }`, where `lock` is the row's workspace lock
-// state (core/workspaceLock.js) or null. An action an older bridge does not
-// serve is not offered.
+// `{ snooze, completeChat, lock, level }`, where `lock` is the row's workspace
+// lock state (core/workspaceLock.js) or null, and `level` is the level the row
+// shows (core/levelChanges.js), or null where the device keeps none. An action
+// an older bridge does not serve is not offered.
 //
 // Pure: no DOM, no app imports.
 
+import { levelMenuGroup } from "./attentionLevel.js";
 import { SNOOZE_PRESETS, snoozeActive, snoozeLabel } from "./snooze.js";
 
 const SNOOZE_PREFIX = "snooze:";
@@ -24,6 +27,11 @@ function watchOption(row, now) {
   const description = snoozeActive(row, now) ? WATCH_ON_SNOOZED : WATCH_ON;
   return { id: "unwatch", label: "Watch", toggled: true, description };
 }
+
+/** The level replaces Watch, and stands on finished work too: an alert can
+ *  still arrive there. */
+const levelOptions = ({ level }) => (level ? [levelMenuGroup(level)] : []);
+const offersWatch = (row, kind, { level }) => !level && kind.watches(row);
 
 const PRESET_GROUP = Object.freeze({
   id: "snooze", label: "Snooze",
@@ -66,8 +74,9 @@ export function inboxRowOptions(row, support, now = Date.now()) {
   const kind = KINDS[row.kind] || KINDS.chat;
   return [
     ...kind.endings(row, support),
-    ...(kind.watches(row) ? [watchOption(row, now)] : []),
+    ...(offersWatch(row, kind, support) ? [watchOption(row, now)] : []),
     ...kind.extras(row, support),
+    ...levelOptions(support),
     ...snoozeOptions(row, support, now),
   ];
 }

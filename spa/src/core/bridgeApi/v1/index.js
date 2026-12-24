@@ -79,6 +79,7 @@ export const EVENT_TYPES = Object.freeze([
   "bridge.restarting",
   "webhooks.changed",
   "project.library_changed",
+  "alerts.changed",
 ]);
 
 /** A refusal, whichever shape it arrived in. */
@@ -304,6 +305,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     },
     workspaces: { measureSizes: names.has("workspace.measure_sizes"), setLocked: names.has("workspace.set_locked") },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },
+    alerts: { v1: names.has("alerts.v1") && eventsOf(greeting).includes("alerts.changed") },
   };
 }
 

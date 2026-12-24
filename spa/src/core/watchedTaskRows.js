@@ -10,6 +10,7 @@ import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 // No DOM, no app imports — the wiring (core/watchedTaskFollower.js) reads the
 // cache and core/inboxView.js paints these beside the workspace rows.
 
+import { keepsAlerts } from "./alertStore.js";
 import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute, taskRowName } from "./inbox.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { taskUnreadCount } from "./taskUnread.js";
@@ -27,6 +28,11 @@ const REASON_WORDS = Object.freeze({
 
 const reasonWord = (reason, askedOnly) => reason === ATTENTION_REASONS.inbox
   ? (askedOnly ? "Mentioned you" : "New comment") : REASON_WORDS[reason];
+
+/** Where the bridge keeps alerts, a row's bubble says what is asked or
+ *  unread; the older mention facts behind this reason say nothing there. */
+const reasonsShown = (project, reasons) => (keepsAlerts(project.deviceId)
+  ? reasons.filter((reason) => reason !== ATTENTION_REASONS.inbox) : reasons);
 
 const ms = (iso) => {
   const parsed = Date.parse(iso || "");
@@ -129,6 +135,7 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     // The board column, named as the project's cached columns name it (#201).
     statusLabel: columnName(columns, status),
     watched: task.watched === true,
+    level: task.level,
     snooze: task.snooze,
     pullRequest: isPullRequestTask(task),
     reviewSummary: summaryFor(task, reviewFacts),
@@ -166,7 +173,7 @@ function entriesFromSource(source, includeFinished) {
   for (const task of tasks) {
     if (task.watched !== true && !snoozeActive(task)) continue;
     const detail = details.get(task.id) || null;
-    const reasons = watchedTaskReasons(task, detail, askedOnly, reviewSupport);
+    const reasons = reasonsShown(project, watchedTaskReasons(task, detail, askedOnly, reviewSupport));
     if (!includeFinished && isFinished(task) && reasons.length === 0) continue;
     entries.push(toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf,
       reviewSupport, reviewFacts, askParentOf(task, detail, tasks), columns));

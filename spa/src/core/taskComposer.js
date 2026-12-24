@@ -52,6 +52,8 @@ import {
   refusesWorkerName,
   wireAssigneeControl,
 } from "./trackerAssigneeControl.js";
+import { STARTING_LEVEL } from "./attentionLevel.js";
+import { levelFieldHtml, levelParam, mountLevelField, startingLevelOr } from "./levelField.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
 import { contextFor } from "./deviceContexts.js";
@@ -62,7 +64,7 @@ const PREFIX = "task-new";
 const INPUT_ID = `${PREFIX}-body`;
 const filingDraftAddress = ({ deviceId, projectId, starting }) =>
   uiAddress({ deviceId, entityId: projectId, view: "task-composer", kind: "draft", sub: starting?.sub || "" });
-const emptyFilingDraft = () => ({ title: "", body: "", status: [], priority: [], labels: [], assignee: emptyAssigneeDraft("none") });
+const emptyFilingDraft = () => ({ title: "", body: "", status: [], priority: [], labels: [], level: STARTING_LEVEL, assignee: emptyAssigneeDraft("none") });
 
 export function clearAcceptedFilingDraft(scope, attempt, current) {
   return updateUiState(filingDraftAddress(scope), held =>
@@ -112,7 +114,7 @@ const only = (chosen) => (chosen?.length ? chosen[0] : "");
 /** The form as `tasks.create` params. A field nobody filled in is left off:
  *  the verb's own defaults are the record's defaults, and sending an empty
  *  string instead would store one. */
-export function composedTaskParams(draft, { projectId, assignee, attachments }) {
+export function composedTaskParams(draft, { projectId, deviceId, assignee, attachments }) {
   return {
     project_id: projectId,
     title: String(draft.title || "").trim(),
@@ -122,6 +124,7 @@ export function composedTaskParams(draft, { projectId, assignee, attachments }) 
     ...said("status", only(draft.status)),
     ...said("assignee", assignee),
     ...said("attachments", attachments?.length && attachments),
+    ...levelParam(deviceId, draft.level),
   };
 }
 
@@ -158,6 +161,7 @@ const savedDraftFields = (saved) => ({
   status: saved.status || [],
   priority: saved.priority || [],
   labels: saved.labels || [],
+  level: startingLevelOr(saved.level),
 });
 
 /// The body box, in the shape `mountComposerAttachments` reads: it asks for
@@ -180,12 +184,13 @@ const bodyBoxHtml = () => `${composerPreviewsHtml(INPUT_ID)}
     <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>
   </div>`;
 
-const frameHtml = (projectName) => `<section class="task-compose" aria-label="File a task in ${esc(projectName)}">
+const frameHtml = (projectName, deviceId) => `<section class="task-compose" aria-label="File a task in ${esc(projectName)}">
     <input class="task-compose-title" id="${PREFIX}-summary" type="text" ${fieldTraits("line", "next")}
       placeholder="What should be done" aria-label="Title">
     ${bodyBoxHtml()}
     <div class="task-compose-facets"></div>
     <div class="task-compose-assignee"></div>
+    ${levelFieldHtml(deviceId)}
     <p class="warn task-compose-error" hidden></p>
     ${taskSecretFormStatusHtml}
     <p class="sub task-compose-waiting" role="status" hidden>Filing the task, cutting the checkout and starting the agent. This can take a minute on a large repository.</p>
@@ -244,7 +249,7 @@ export function openTaskComposer(host, {
   secretForm = null,
   starting,
 }) {
-  host.innerHTML = frameHtml(composerProjectName(projectName, projectId));
+  host.innerHTML = frameHtml(composerProjectName(projectName, projectId), deviceId);
   const root = host.querySelector(".task-compose");
   const title = root.querySelector(`#${PREFIX}-summary`);
   const body = root.querySelector(`#${INPUT_ID}`);
@@ -255,7 +260,7 @@ export function openTaskComposer(host, {
   const filePress = root.querySelector("[data-compose-file]");
   const cancelPress = root.querySelector("[data-compose-cancel]");
 
-  const draft = { title: "", body: "", status: [], priority: [], labels: [] };
+  const draft = { title: "", body: "", status: [], priority: [], labels: [], level: STARTING_LEVEL };
   const state = { draft: emptyAssigneeDraft("none"), catalog, busy: false, closed: false };
   const draftAddress = filingDraftAddress({ deviceId, projectId, starting });
   const snapshot = () => ({ ...draft, assignee: state.draft });
@@ -265,6 +270,7 @@ export function openTaskComposer(host, {
     state.draft = saved.assignee || state.draft;
     paintWords();
     paintMenus();
+    levelChoice.show(draft.level);
     paintAssignee();
     paintPress();
   }, { debounceMs: 180 });
@@ -277,6 +283,11 @@ export function openTaskComposer(host, {
     if (debounced) draftRecord.schedule(snapshot());
     else void draftRecord.write(snapshot());
   };
+
+  const levelChoice = mountLevelField(root, (level) => {
+    draft.level = level;
+    saveDraft();
+  });
 
   // ---- the parts that are made once ----------------------------------------
 
@@ -395,8 +406,10 @@ export function openTaskComposer(host, {
     const pending = secrets.pending();
     filePress.disabled = state.busy || Boolean(attachments?.busy()) || secrets.busy() || Boolean(pending);
     cancelPress.disabled = state.busy || secrets.busy();
-    title.disabled = state.busy || Boolean(pending);
-    body.disabled = state.busy || Boolean(pending);
+    const held = state.busy || Boolean(pending);
+    title.disabled = held;
+    body.disabled = held;
+    levelChoice.disable(held);
     waitingLine.hidden = !(state.busy && waitingOnAWorkspace());
   }
 
@@ -446,7 +459,7 @@ export function openTaskComposer(host, {
   });
 
   async function sendFiling(assignee, sent) {
-    const params = composedTaskParams(draft, { projectId, assignee, attachments: sent });
+    const params = composedTaskParams(draft, { projectId, deviceId, assignee, attachments: sent });
     const formDraft = snapshot();
     if (secrets.hasContent()) await draftRecord.write(formDraft);
     const secretAnswer = await secrets.submit(params, { formDraft });

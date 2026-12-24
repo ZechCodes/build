@@ -372,8 +372,7 @@ async fn control_agent(
                 priority: None,
                 attachments: vec![],
                 track: Some(false),
-                notify_user: Some(false),
-                mention_user: Some(false),
+                level: None,
                 placement: Default::default(),
             },
             BridgeAction::TrackerMoveTask {
@@ -402,13 +401,14 @@ async fn control_agent(
                 attachments: vec![],
                 refs: vec![],
                 track: Some(false),
-                notify_user: Some(false),
-                mention_user: Some(false),
+                alert: None,
             },
             BridgeAction::PostThreadMessage {
                 body: format!("busy progress {round}"),
                 still_working: true,
-                options: vec![],
+                waiting: false,
+                blocked: false,
+                alert: None,
                 attachments: vec![],
             },
         ];

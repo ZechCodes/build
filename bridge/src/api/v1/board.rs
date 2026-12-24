@@ -824,6 +824,10 @@ pub struct TrackerTaskRow {
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// Since 3.69.0 (`alerts.v1`): how much of this task reaches
+    /// the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<crate::alert::AttentionLevel>,
     /// Always `tracker_task`. Not `task`, which the feed already spends on
     /// the multi-stage kind and routes to another page.
     pub kind: String,

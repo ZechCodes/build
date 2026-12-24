@@ -268,7 +268,9 @@ async fn a_report_mid_turn_still_holds_the_turn_queued_behind_compact_self() {
             BridgeAction::PostThreadMessage {
                 still_working: false,
                 body: "done".to_string(),
-                options: Vec::new(),
+                waiting: false,
+                blocked: false,
+                alert: None,
                 attachments: Vec::new(),
             },
         )

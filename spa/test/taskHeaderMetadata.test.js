@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { task } from "./trackerWireFixture.js";
 
@@ -260,4 +260,30 @@ it("removes a refused label edit without reviving it in the following label writ
   writes[1].accept();
   await vi.waitFor(() => expect(pending()).toBe(0));
   expect((await cache.readTaskRecord(deviceId, projectId, taskId)).task.labels).toEqual(["ui", "saved"]);
+});
+
+describe("the task's level", () => {
+  const levelButton = () => query("[data-task-level]");
+  const setSupport = async (supported) => (await import("./alertsFixture.js")).cacheAlertSupport(deviceId, supported);
+  const sentLevels = () => call.mock.calls.filter(([method]) => method === "tasks.set_level").map(([, params]) => params);
+
+  it("replaces Watch, and shows the pick before the device answers", async () => {
+    const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
+    adoptDeviceSession({ deviceId, call });
+    await setSupport(true);
+    await publish({ level: "messages", watched: true });
+    await vi.waitFor(() => expect(levelButton()?.getAttribute("aria-label")).toBe("Notify me about: Messages"));
+    expect(query("[data-task-watch], .rail-watch")?.hidden ?? true).toBe(true);
+    levelButton().click();
+    query('[data-action="level:muted"]').click();
+    await vi.waitFor(() => expect(levelButton().getAttribute("aria-label")).toBe("Notify me about: Muted"));
+    await vi.waitFor(() => expect(sentLevels()).toEqual([{ task_id: taskId, level: "muted" }]));
+  });
+
+  it("keeps Watch on an older device", async () => {
+    await setSupport(false);
+    await publish({ watched: true });
+    expect(query(".rail-watch").hidden).toBe(false);
+    expect(levelButton() === null || Boolean(levelButton().closest("[hidden]"))).toBe(true);
+  });
 });

@@ -1,3 +1,4 @@
+import { loadAlerts, onAlertsChanged } from "./alertStore.js";
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
 import { $ } from "../dom.js";
@@ -95,7 +96,9 @@ function resetGrouping(list) {
 
 function draw() {
   followInboxTasks();
-  rowActions?.follow(App.devices.map(device => device.id));
+  const deviceIds = App.devices.map(device => device.id);
+  rowActions?.follow(deviceIds);
+  void loadAlerts(deviceIds);
   const list = $("#inbox-list");
   if (!list || !conversations) return;
   const switched = list.dataset.view !== view;
@@ -395,6 +398,7 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
   // The account listing is a separate cache record from the feed.
   stopSubscriptions = [
     onDevicesChanged(draw),
+    onAlertsChanged(draw),
     subscribeConversation(draw),
     subscribeLayout(() => { if (!paneShown("list")) conversations?.closeMenus(); }),
     subscribeFeed((next) => {

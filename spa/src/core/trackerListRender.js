@@ -84,7 +84,7 @@ const factsHtml = (task, columns, nowMs, reading) =>
  * wears its bubble at the line's end, where the inbox's rows wear theirs
  * (#104). `unreadOf` is the pane's count, which reads the cached timeline.
  */
-export const taskRowHtml = (task, { columns, href, nowMs = Date.now(), unreadOf, ...context }) => {
+export const taskRowHtml = (task, { columns, href, nowMs = Date.now(), unreadOf, alertsOf, ...context }) => {
   const reading = { ...context, identities: task.identities || {} };
   const assigneeHref = task.assignee && actorHref(task.assignee, reading);
   const assignButton = `<button class="task-assign" type="button" data-task-assign="${esc(task.id)}" aria-label="${esc(assignPressLabel(task, reading))}" title="Assign this task">${assigneeHref ? "Change" : rowAssigneeHtml(task.assignee, reading)}</button>`;
@@ -93,7 +93,7 @@ export const taskRowHtml = (task, { columns, href, nowMs = Date.now(), unreadOf,
     : assignButton;
   return (
   `<li class="task-row" data-task="${esc(task.id)}">
-    <a class="task-row-open" href="${esc(href(task))}">${numberHtml(task)}${priorityMarkHtml(task.priority)}<span class="task-title">${esc(task.title)}</span>${taskBubbleHtml(task, unreadOf)}</a>
+    <a class="task-row-open" href="${esc(href(task))}">${numberHtml(task)}${priorityMarkHtml(task.priority)}<span class="task-title">${esc(task.title)}</span>${taskBubbleHtml(task, unreadOf, alertsOf)}</a>
     <span class="task-row-facts">${factsHtml(task, columns, nowMs, reading)}${assignee}</span>
   </li>`);
 };

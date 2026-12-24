@@ -98,12 +98,7 @@ impl DeferredCommentWrite {
         )?;
         let mut comment = self.comment.clone();
         comment.created_at = now.into();
-        Ok(comment_write(
-            task,
-            comment,
-            self.expected_review_version,
-            now,
-        ))
+        Ok(comment_write(task, comment, self.expected_review_version))
     }
 
     fn revalidate_metadata(&self, app: &AppState) -> Result<(), String> {

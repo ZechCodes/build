@@ -1,4 +1,5 @@
 // Cache supplies names; URL supplies ancestry. Every segment has its own target.
+import { alertsAt, bubbleHtml } from "./attentionBubble.js";
 import { workspaceLockHtml } from "./workspaceLock.js";
 import { esc } from "./text.js";
 import { toolbarBreadcrumbs } from "./toolbarBreadcrumbs.js";
@@ -92,8 +93,9 @@ export function toolbarHtml(shown) {
   return `<div class="toolbar">${identity}${agents}${workspaceLockHtml(shown.workspaceLock)}${actions}<div data-voice-toolbar hidden></div></div>`;
 }
 
-/** Shared badge vocabulary, quiet when there is nothing unread. */
-export function unreadBadgeHtml(count, what) {
-  if (!count) return "";
-  return `<span class="badge" title="${count} unread in ${esc(what)}">${count}</span>`;
+/** Shared badge vocabulary, quiet when there is nothing unread or open.
+ *  `place` is where the row stands, for the alerts it counts (#422). */
+export function unreadBadgeHtml(count, what, { deviceId, kind, id } = {}) {
+  return bubbleHtml({ ...alertsAt(deviceId, kind, id), unread: count },
+    { className: "badge", describe: (label) => `${label} in ${what}` });
 }

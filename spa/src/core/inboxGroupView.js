@@ -2,6 +2,7 @@
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
 import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
+import { bubbleHtml, bubbleOf } from "./attentionBubble.js";
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
@@ -87,7 +88,7 @@ const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(i
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
     <span class="conversation-heading-label">
       ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span><span class="conversation-project-tile" aria-hidden="true"></span>' : ""}
-      <b></b>${ICON_CHEVRON_RIGHT}
+      <b></b>${ICON_CHEVRON_RIGHT}<span class="conversation-heading-bubble" aria-hidden="true" hidden></span>
     </span>
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project) : ""}
   <span class="conversation-group-count" aria-hidden="true"></span>
@@ -184,16 +185,28 @@ function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
   button.title = `Mark ${count} ${count === 1 ? "conversation" : "conversations"} read`;
 }
 
-function paintGroupHeading(section, heading, label, rows) {
+/** The heading's own name says the bubble in words. */
+function paintHeadingBubble(heading, alerts) {
+  const slot = heading.querySelector(".conversation-heading-bubble");
+  const bubble = alerts && bubbleOf(alerts);
+  slot.hidden = !bubble;
+  if (slot.textContent !== (bubble?.mark || "")) slot.innerHTML = bubble ? bubbleHtml(alerts, { className: "conversation-count" }) : "";
+  return bubble ? `, ${bubble.label}` : "";
+}
+
+const headingNoun = (rows) => {
+  if (rows.some((row) => row.auxiliary)) return rows.length === 1 ? "entry" : "entries";
+  return rows.length === 1 ? "conversation" : "conversations";
+};
+
+function paintGroupHeading(section, heading, label, rows, alerts) {
   say(heading.querySelector("b"), label);
   const dot = heading.querySelector(".conversation-project-unread");
   const unread = dot && heading.getAttribute("aria-expanded") === "false" && rows.some(countsAsUnread);
   if (dot) dot.hidden = !unread;
   const count = rows.length;
-  const noun = rows.some(row => row.auxiliary)
-    ? (count === 1 ? "entry" : "entries")
-    : (count === 1 ? "conversation" : "conversations");
-  heading.setAttribute("aria-label", `${label}, ${count} ${noun}${unread ? ", unread activity" : ""}`);
+  const alertWords = paintHeadingBubble(heading, alerts);
+  heading.setAttribute("aria-label", `${label}, ${count} ${headingNoun(rows)}${alertWords}${unread ? ", unread activity" : ""}`);
   section.querySelector("[data-project-tools]")?.setAttribute("aria-label", `Actions for ${label}`);
   say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
 }
@@ -221,7 +234,7 @@ function paintSection(section, model) {
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
-  paintGroupHeading(section, heading, project?.label || GROUP_LABELS[id], rows);
+  paintGroupHeading(section, heading, project?.label || GROUP_LABELS[id], rows, model.headingAlerts?.get(id));
   paintProjectTile(section, project?.tile);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;

@@ -48,7 +48,7 @@ const cardStatusHtml = (task, columns, reading) => {
  * draggable anchor fights the browser's own drag of its href. A watched task
  * with unread wears its bubble at the head's far end (#104).
  */
-export const taskCardHtml = (task, { columns, href, unreadOf, ...context }) => {
+export const taskCardHtml = (task, { columns, href, unreadOf, alertsOf, ...context }) => {
   const reading = { ...context, identities: task.identities || {} };
   const assigneeHref = task.assignee && actorHref(task.assignee, reading);
   const assignButton = `<button class="task-assign" type="button" data-task-assign="${esc(task.id)}" aria-label="Assign #${esc(String(task.number ?? ""))}" title="Assign this task">${assigneeHref ? "Change" : assigneeHtml(task.assignee, reading, { nameTitle: true })}</button>`;
@@ -56,7 +56,7 @@ export const taskCardHtml = (task, { columns, href, unreadOf, ...context }) => {
   `<li class="task-card" draggable="true" tabindex="0"
       data-task="${esc(task.id)}" data-status="${esc(taskStatus(task))}"
       aria-label="#${esc(String(task.number ?? ""))} ${esc(task.title)}">
-    <div class="task-card-head">${stateMarkHtml(task)}${numberHtml(task)}${priorityChipHtml(task.priority)}${taskBubbleHtml(task, unreadOf)}</div>
+    <div class="task-card-head">${stateMarkHtml(task)}${numberHtml(task)}${priorityChipHtml(task.priority)}${taskBubbleHtml(task, unreadOf, alertsOf)}</div>
     <a class="task-card-title" href="${esc(href(task))}">${esc(task.title)}</a>
     ${cardStatusHtml(task, columns, reading)}
     ${subtaskCardHtml(task, { columns, href, ...context })}

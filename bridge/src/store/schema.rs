@@ -601,6 +601,8 @@ CREATE INDEX IF NOT EXISTS review_revision_dispatches_notices
     ON review_revision_dispatches(state, failure_notice_posted, updated_at, snapshot_id);
 CREATE INDEX IF NOT EXISTS review_revision_dispatches_delivered
     ON review_revision_dispatches(task_id, recipient_agent_id, number DESC) WHERE state='delivered';
+CREATE INDEX IF NOT EXISTS review_revision_dispatches_by_task
+    ON review_revision_dispatches(task_id, number DESC);
 
 -- One outstanding sync capture; retained after task closure for bounded recovery.
 CREATE TABLE IF NOT EXISTS review_sync_candidates (

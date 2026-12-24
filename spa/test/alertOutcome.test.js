@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+// How an alert ended, under the message or comment that raised it (#425).
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
+import { startResolving, stopResolving, writeAlerts, writeOpenAlerts } from "../src/core/alertCache.js";
+import { alertOutcomeHtml } from "../src/core/alertOutcome.js";
+import { ENDED_ALERTS_KEPT, replaceOpenAlerts } from "../src/core/alertModel.js";
+import { heldAlert } from "../src/core/alertStore.js";
+import { taskChatItemHtml } from "../src/core/taskChatRender.js";
+import { threadHtml } from "../src/core/thread.js";
+import { timelineRows } from "../src/core/trackerTimeline.js";
+import { comment } from "./trackerWireFixture.js";
+
+const DEVICE = "outcome";
+const names = { "agent-2": "Atlas" };
+const options = [{ id: "one", label: "Blue" }, { id: "two", label: "Green & <gold>" }];
+const words = (alert) => {
+  const host = document.createElement("div");
+  host.innerHTML = alertOutcomeHtml(DEVICE, alert, (id) => names[id]);
+  return host.textContent;
+};
+const ended = (alert, state, resolution) => ({ ...alert, state, revision: alert.revision + 5000, resolution });
+
+beforeAll(() => cacheAlertSupport(DEVICE));
+
+describe("the line", () => {
+  it("is empty for a message without an alert, and while the alert is open", () => {
+    expect(words(null)).toBe("");
+    expect(words(alertOf())).toBe("");
+  });
+
+  it("says who answered, with the chosen labels and the words", () => {
+    const ask = alertOf({ options, selection: "multi" });
+    expect(words(ended(ask, "answered", { by: { kind: "user" }, option_ids: ["one", "two"], text: "Both" })))
+      .toBe("Answered by you: Blue, Green & <gold>. Both");
+    expect(words(ended(ask, "cleared", { by: { kind: "agent", agent_id: "agent-2" }, text: "Found it" }))).toBe("Dismissed by Atlas: Found it");
+    expect(words(ended(ask, "withdrawn", { by: { kind: "build" }, reason: "condition_ended" }))).toBe("No longer needed");
+  });
+
+  it("shows the reader's own answer at once, and takes it back when sending fails", async () => {
+    const ask = alertOf({ id: "own", options });
+    await writeAlerts(DEVICE, [ask]);
+    await startResolving(DEVICE, "own", { verb: "answer", answer: { option_ids: ["one"] }, operationId: "op-1" });
+    await vi.waitFor(() => expect(words(ask)).toBe("Answered by you: Blue"));
+    await stopResolving(DEVICE, "own", "op-1");
+    await vi.waitFor(() => expect(words(ask)).toBe(""));
+  });
+
+  it("stays under a message cached while its alert was open, past the next complete list", async () => {
+    const ask = alertOf({ id: "past", options });
+    const answered = ended(ask, "answered", { by: { kind: "user" }, option_ids: ["one"] });
+    await writeAlerts(DEVICE, [answered]);
+    await writeOpenAlerts(DEVICE, { alerts: [], revision: answered.revision + 10 });
+    await vi.waitFor(() => expect(heldAlert(DEVICE, "own")).toBeNull());
+    expect(words(ask)).toBe("Answered by you: Blue");
+  });
+
+  it("keeps only the newest that ended", () => {
+    const held = Object.fromEntries(Array.from({ length: ENDED_ALERTS_KEPT + 3 }, (_, index) =>
+      [`e${index}`, alertOf({ id: `e${index}`, revision: index + 1, state: "answered" })]));
+    const kept = Object.keys(replaceOpenAlerts(held, [], 10_000));
+    expect(kept).toHaveLength(ENDED_ALERTS_KEPT);
+    expect(kept).not.toContain("e2");
+    expect(kept).toContain("e3");
+  });
+});
+
+describe("where it shows", () => {
+  const ask = alertOf({ id: "shown", options });
+  const answered = ended(ask, "answered", { by: { kind: "user" }, option_ids: ["one"] });
+
+  const thread = (alert, deviceId = DEVICE) => {
+    document.body.innerHTML = threadHtml({ id: "thread:run-1", items: [{ type: "message", data: {
+      id: "message-1", sequence: 1, role: "agent", body: "Which one?", created_at: "2026-12-23T09:00:00Z", options, ...(alert ? { alert } : {}),
+    } }] }, { place: { deviceId } });
+    return document.body;
+  };
+
+  it("takes the place of a message's own choices, which the panel now offers", () => {
+    expect(thread(null).querySelectorAll(".thread-option")).toHaveLength(2);
+    expect(thread(ask).querySelector(".thread-option, .alert-outcome")).toBeNull();
+    expect(thread(answered).querySelector(".alert-outcome").textContent).toBe("Answered by you: Blue");
+  });
+
+  const chat = (deviceId, fields) => {
+    const [row] = timelineRows([comment({ id: "tc-1", body: "Which one?", ...fields })]);
+    const host = document.createElement("ol");
+    host.innerHTML = taskChatItemHtml({ type: "message", key: row.key, row, actor: row.actor, head: true, question: row.askPending },
+      { deviceId, projectId: "p1", domId: "c", identities: {}, agentLabels: {}, agentProviders: {}, dismissingAsks: new Set() });
+    return host;
+  };
+
+  it("stands under a task comment, without the older question and Dismiss", () => {
+    const asked = { mentions_user: true, ask_pending: true };
+    const held = chat(DEVICE, { ...asked, alert: answered });
+    expect(held.querySelector(".alert-outcome").textContent).toBe("Answered by you: Blue");
+    expect(held.querySelector(".is-question, [data-task-chat-dismiss]")).toBeNull();
+    expect(chat("older-bridge", asked).querySelector(".is-question [data-task-chat-dismiss]")).not.toBeNull();
+  });
+});

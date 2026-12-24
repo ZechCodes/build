@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::alert::{AttentionLevel, LevelSetBy, RecordedLevel};
 use crate::models::ModelChoice;
 use crate::thread::Thread;
 
@@ -109,6 +110,12 @@ const CROCKFORD: [u8; 32] = *b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// The character length of a ULID body (128 bits in base32).
 const ULID_LEN: usize = 26;
+
+/// What a start says on its agent when the entity's session is over and no
+/// harness is opened for it: the third answer to a start, beside "live" and a
+/// spawn that failed.
+pub(crate) const START_DECLINED_SESSION_OVER: &str =
+    "no session to open: this entity's session is over";
 
 /// Where an agent is in its life. Lifecycle, never process state: `Live` means
 /// a harness is running for it right now, `Idle` that it exists and is not
@@ -254,6 +261,10 @@ pub struct Agent {
     /// setting it false for an agent an agent made.
     #[serde(default = "watched_by_default")]
     pub watched: bool,
+    /// How much of this conversation reaches the user, read with
+    /// [`Agent::level`].
+    #[serde(flatten)]
+    pub recorded_level: RecordedLevel,
     /// The user's request for no alerts from this conversation. The watch, the
     /// unread records and the agent's work stand as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,6 +392,7 @@ impl Agent {
             created_by,
             name_asked,
             watched,
+            recorded_level,
             snooze,
             watch_started_after,
             last_context_tokens,
@@ -414,6 +426,7 @@ impl Agent {
             created_by: created_by.clone(),
             name_asked: *name_asked,
             watched: *watched,
+            recorded_level: *recorded_level,
             snooze: snooze.clone(),
             watch_started_after: *watch_started_after,
             last_context_tokens: *last_context_tokens,
@@ -458,6 +471,7 @@ impl Agent {
             name_asked: false,
             created_by: None,
             watched: true,
+            recorded_level: RecordedLevel::default(),
             snooze: None,
             watch_started_after: 0,
             project_role: None,
@@ -467,6 +481,36 @@ impl Agent {
             max_context_tokens: None,
             harness_default_compaction: false,
         }
+    }
+
+    /// How much of this conversation reaches the user.
+    pub fn level(&self) -> AttentionLevel {
+        self.level_and_chooser().0
+    }
+
+    pub fn level_and_chooser(&self) -> (AttentionLevel, LevelSetBy) {
+        self.recorded_level
+            .read(self.watched, AttentionLevel::watches_agent)
+    }
+
+    /// Choose the level. Unread messages count again only from `present_end`,
+    /// the conversation's last sequence.
+    pub fn set_level(
+        &mut self,
+        level: AttentionLevel,
+        set_by: LevelSetBy,
+        present_end: u64,
+    ) -> bool {
+        if self.level_and_chooser() == (level, set_by) {
+            return false;
+        }
+        let shown_messages = self.level() == AttentionLevel::Messages;
+        self.recorded_level = RecordedLevel::new(level, set_by);
+        self.watched = level.watches_agent();
+        if level == AttentionLevel::Messages && !shown_messages {
+            self.watch_started_after = present_end;
+        }
+        true
     }
 
     /// This conversation's own compaction choice; `None` inherits.
@@ -552,26 +596,46 @@ pub struct RosterMember {
 #[serde(transparent)]
 pub struct AgentRoster {
     agents: Vec<Agent>,
+    /// The level the user picked for a conversation nobody is on yet. The first
+    /// agent takes it. Kept on the run's record, not in the serialized roster.
+    #[serde(skip)]
+    first_level: Option<AttentionLevel>,
 }
 
 impl AgentRoster {
     /// A roster with nobody on it — what a branch is created with.
     pub fn empty() -> AgentRoster {
-        AgentRoster { agents: Vec::new() }
+        Self::holding(Vec::new())
+    }
+
+    fn holding(agents: Vec<Agent>) -> AgentRoster {
+        AgentRoster {
+            agents,
+            first_level: None,
+        }
+    }
+
+    /// The same roster, whose first agent will start at `level`.
+    pub fn starting_at(mut self, level: Option<AttentionLevel>) -> AgentRoster {
+        self.first_level = level.filter(|_| self.agents.is_empty());
+        self
+    }
+
+    /// The level waiting for the first agent, if one was picked.
+    pub fn first_level(&self) -> Option<AttentionLevel> {
+        self.first_level
     }
 
     /// A roster holding one freshly minted agent — what a task gets, and
     /// what a dispatch that is about to speak gets.
     pub fn with_first(owner_id: &str, choice: ModelChoice, now: &str) -> AgentRoster {
-        AgentRoster {
-            agents: vec![Agent::new(
-                derived_agent_id(owner_id),
-                owner_id,
-                choice,
-                1,
-                now,
-            )],
-        }
+        Self::holding(vec![Agent::new(
+            derived_agent_id(owner_id),
+            owner_id,
+            choice,
+            1,
+            now,
+        )])
     }
 
     /// Rebuild a roster from what was persisted.
@@ -599,9 +663,7 @@ impl AgentRoster {
             thread.rekey_to_agent(&id);
             let mut first = Agent::new(id, owner_id, choice, 1, created_at);
             first.thread = thread;
-            return AgentRoster {
-                agents: vec![first],
-            };
+            return Self::holding(vec![first]);
         }
         let mut agents = agents;
         for agent in &mut agents {
@@ -620,7 +682,7 @@ impl AgentRoster {
                 agent.settings_version = CURRENT_SETTINGS_VERSION;
             }
         }
-        AgentRoster { agents }
+        Self::holding(agents)
     }
 
     /// Who [`restore`](Self::restore) would say this record's agents are —
@@ -801,13 +863,11 @@ impl AgentRoster {
             .max()
             .unwrap_or(0)
             + 1;
-        self.agents.push(Agent::new(
-            owner.kind.new_id(),
-            owner.id,
-            choice,
-            ordinal,
-            now,
-        ));
+        let mut agent = Agent::new(owner.kind.new_id(), owner.id, choice, ordinal, now);
+        if let Some(level) = self.first_level.take() {
+            agent.set_level(level, LevelSetBy::User, 0);
+        }
+        self.agents.push(agent);
         self.agents.last().expect("just pushed")
     }
 

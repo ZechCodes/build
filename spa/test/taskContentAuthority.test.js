@@ -1167,3 +1167,9 @@ it.each(["foreign task", "retired scope"])(
     expect(await watch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0, uncertain: false, eligible: true });
     expect((await cache.readCached(address)).value.task).toMatchObject({ watched: true, watch_started_after: "te-cold" });
   });
+
+it("takes a newer header's level with it, and keeps the older one out", async () => {
+  const older = await observed(task({ level: "messages" })), newer = await observed(task({ level: "alerts" }));
+  expect((await publish(newer)).task.level).toBe("alerts");
+  expect((await publish(older)).task.level).toBe("alerts");
+});

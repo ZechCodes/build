@@ -506,7 +506,6 @@ fn deferred_delivery_retired_sender_preserves_authority_failure() {
                 assignee: json!({"kind":"agent","agent_id":fixture.pin}),
                 note: Some("sender instruction".into()),
                 track: None,
-                notify_user: Some(false),
             },
         )
         .unwrap();

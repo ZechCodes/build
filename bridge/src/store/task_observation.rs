@@ -19,6 +19,8 @@ pub(crate) struct TrackerTaskPublication {
 pub(crate) struct TrackerTaskObservation {
     pub task: Task,
     pub timeline: Vec<TimelineEntry>,
+    /// Open alerts the user holds that were raised on it.
+    pub open_alerts: u64,
     pub ask_resolution: Option<String>,
     pub review: Option<ReviewSummary>,
     pub dependencies: DependencySummary,
@@ -48,6 +50,17 @@ impl TaskEditFootprint {
             && current.workspaces.is_subset(&self.workspaces)
             && current.review == self.review
     }
+}
+
+/// Why an agent is told of a change to a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToldAs {
+    Tracker,
+    /// The change that finished the task took it off the list.
+    FormerTracker,
+    /// The task's level keeps the comment from the user. Tracking has nothing
+    /// to do with it.
+    Owner,
 }
 
 #[derive(Clone)]
@@ -140,7 +153,7 @@ impl ReadTransaction<'_> {
                     "dependency crosses task project".into(),
                 ));
             }
-            if neighbor.watched {
+            if self.may_have_an_inbox_row(&neighbor)? {
                 related.push(self.tracker_task_observation(neighbor)?);
             }
         }
@@ -149,6 +162,11 @@ impl ReadTransaction<'_> {
             related,
             stall_cleared_ancestors,
         })
+    }
+
+    /// A task the user does not follow still has a row while an ask on it waits.
+    fn may_have_an_inbox_row(&self, task: &Task) -> Result<bool, StoreError> {
+        Ok(task.watched || self.users_alerts_on_task(&task.id)? > 0)
     }
 
     fn parent_digest(&self, task: &Task) -> Result<Option<ParentDigest>, StoreError> {
@@ -180,6 +198,7 @@ impl ReadTransaction<'_> {
     ) -> Result<TrackerTaskObservation, StoreError> {
         Ok(TrackerTaskObservation {
             timeline: self.load_tracker_timeline(&task.id)?,
+            open_alerts: self.users_alerts_on_task(&task.id)?,
             ask_resolution: self.task_ask_resolution(&task.id)?,
             review: self.load_review_summary(&task.id)?,
             dependencies: self.waiting_on_summary(&task.project_path, &task.id)?,
@@ -196,11 +215,13 @@ impl ReadTransaction<'_> {
         &self,
         project: &str,
     ) -> Result<Vec<TrackerTaskObservation>, StoreError> {
-        self.list_tracker_tasks(project, TaskFilter::default())?
-            .into_iter()
-            .filter(|task| task.watched)
-            .map(|task| self.tracker_task_observation(task))
-            .collect()
+        let mut observations = Vec::new();
+        for task in self.list_tracker_tasks(project, TaskFilter::default())? {
+            if self.may_have_an_inbox_row(&task)? {
+                observations.push(self.tracker_task_observation(task)?);
+            }
+        }
+        Ok(observations)
     }
 }
 
@@ -258,7 +279,7 @@ impl Store {
         task: &Task,
         anchor: &TrackerNoticeAnchor,
         agent: &str,
-        finishing: bool,
+        told_as: ToldAs,
     ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
@@ -269,7 +290,9 @@ impl Store {
         if current.project_path != task.project_path {
             return Ok(None);
         }
-        let still_tracking = finishing || current.trackers.iter().any(|tracker| tracker == agent);
+        let owner = told_as == ToldAs::Owner;
+        let still_tracking =
+            told_as != ToldAs::Tracker || current.trackers.iter().any(|tracker| tracker == agent);
         let (id, comment) = match anchor {
             TrackerNoticeAnchor::Event(id) => (id, false),
             TrackerNoticeAnchor::Comment(id) => (id, true),
@@ -283,17 +306,17 @@ impl Store {
                      SELECT preceding_event_sequence FROM tracker_notice_comments
                      WHERE task_id = ?1 AND comment_id = ?2 AND ?5
                  )
-                 SELECT NOT EXISTS (
+                 SELECT (?6 OR NOT EXISTS (
                      SELECT 1 FROM tracker_notice_events AS newer
                      WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
                        AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 0
-                 ) AND (?4 OR EXISTS (
+                 )) AND (?4 OR EXISTS (
                      SELECT 1 FROM tracker_notice_events AS newer
                      WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
                        AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 1
                  ))
                  FROM planned",
-                params![task.id, id, agent, still_tracking, comment],
+                params![task.id, id, agent, still_tracking, comment, owner],
                 |row| row.get(0),
             )
             .optional()?
@@ -436,7 +459,7 @@ mod tests {
         let moved = move_task(&store, task.clone(), "ready", LATER);
         let anchor = TrackerNoticeAnchor::Event(moved.id);
         assert!(store
-            .tracker_notice_candidate(&task, &anchor, AGENT, false)
+            .tracker_notice_candidate(&task, &anchor, AGENT, ToldAs::Tracker)
             .unwrap()
             .is_some());
 
@@ -444,7 +467,7 @@ mod tests {
             .append_tracker_task_event(&untrack("2026-12-16T21:31:12.125Z"))
             .unwrap();
         assert!(store
-            .tracker_notice_candidate(&task, &anchor, AGENT, false)
+            .tracker_notice_candidate(&task, &anchor, AGENT, ToldAs::Tracker)
             .unwrap()
             .is_none());
     }

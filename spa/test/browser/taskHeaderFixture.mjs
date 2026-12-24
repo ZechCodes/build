@@ -4,6 +4,11 @@ import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 const answer = JSON.parse(await readFile(new URL("../../../fixtures/api/v1/tasks.get.json", import.meta.url), "utf8"));
 const { result: { columns } } = JSON.parse(await readFile(new URL("../../../fixtures/api/v1/tasks.columns.json", import.meta.url), "utf8"));
 
+export const headerModules = {
+  cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", waitingOn: "src/core/taskWaitingOnSupport.js",
+  reviewSupport: "src/core/taskReviewSupport.js", subtasks: "src/core/taskSubtaskSupport.js",
+  alertCache: "src/core/alertCache.js",
+};
 export const headerWidths = [390, 1280];
 export const headerViewport = (width) => ({ width, height: width === 1280 ? 800 : 844 });
 
@@ -40,12 +45,9 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
       @import url("${basePath}src/styles/surfaces.css");
       html,body{height:100%;margin:0} body{display:block} #tabbody{height:100%}`,
   });
-  await loadBrowserModules(page, {
-    cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", waitingOn: "src/core/taskWaitingOnSupport.js",
-    reviewSupport: "src/core/taskReviewSupport.js", subtasks: "src/core/taskSubtaskSupport.js",
-  }, basePath);
-  await page.evaluate(async ({ record, commentId, statusColumns }) => {
-    const { cache, taskPage, waitingOn, reviewSupport, subtasks } = window.__layoutModules;
+  await loadBrowserModules(page, headerModules, basePath);
+  await page.evaluate(async ({ record, commentId, statusColumns, alerts }) => {
+    const { cache, taskPage, waitingOn, reviewSupport, subtasks, alertCache } = window.__layoutModules;
     const { task } = record;
     const deviceId = "header-device";
     const projectId = task.project_id;
@@ -74,6 +76,14 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
     await waitingOn.rememberTaskWaitingOnSupport(deviceId, { tasks: { waitingOn: true } });
     await reviewSupport.rememberReviewSupport(deviceId, { reviews: { forTask: true } });
     if (task.parent) await subtasks.rememberSubtaskSupport(deviceId, { tasks: { subtasks: true } });
+    if (alerts) {
+      // One open alert on the task, and one that ended under its comment.
+      const onTask = (alert) => ({ ...alert, source: { ...alert.source, task_id: task.id }, place: { project_id: projectId, task_ids: [task.id] } });
+      task.level = "messages";
+      record.timeline.at(-1).alert = onTask(alerts.ended);
+      await alertCache.rememberAlertSupport(deviceId, { alerts: { v1: true } });
+      await alertCache.writeOpenAlerts(deviceId, { alerts: [onTask(alerts.open)], revision: 1 });
+    }
     await writeTask(record);
     window.__taskHeader = {
       writes,
@@ -84,7 +94,7 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
         navigate: (route) => { window.__taskHeader.destination = route; },
       }),
     };
-  }, { record: headerRecord(options), commentId: options.commentId, statusColumns: options.reopen ? columns : [] });
+  }, { record: headerRecord(options), commentId: options.commentId, statusColumns: options.reopen ? columns : [], alerts: options.alerts || null });
   await page.locator(".task-page-title").waitFor({ timeout: 5000 });
   await page.evaluate(async () => { await document.fonts.ready; });
 }

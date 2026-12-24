@@ -267,6 +267,10 @@ pub struct WorkspaceEnsureConversationParams {
     /// a workspace that already owns a conversation answers with it.
     #[serde(flatten)]
     pub choice: RunAgentChoiceParams,
+    /// Since 3.69.0 (`alerts.v1`): the level its first agent
+    /// starts at, messages when absent. Read only the first time, like `choice`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<crate::alert::AttentionLevel>,
 }
 
 /// One directory of one workspace: `workspace.git_init_options`.
@@ -622,6 +626,7 @@ fn workspace_ensure_conversation(
     app: &mut AppState,
     params: WorkspaceEnsureConversationParams,
 ) -> Result<Answer<WorkspaceConversation>, ApiError> {
+    super::alerts::check_level(params.level)?;
     answer(app.workspace_ensure_conversation(&params.wire())).map_err(refine)
 }
 
@@ -699,7 +704,7 @@ fn workspace_delete(
     app: &mut AppState,
     params: WorkspaceIdParams,
 ) -> Result<Answer<WorkspaceDeleteResult>, ApiError> {
-    answer(app.workspace_delete(&params.wire())).map_err(refine)
+    answer(app.workspace_delete(&params.wire(), &crate::tracker::Actor::User)).map_err(refine)
 }
 
 /// Delete's shape, by the same path, refused while anything holds the

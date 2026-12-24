@@ -8,6 +8,7 @@ import { $ } from "../dom.js";
 import { App, go } from "../app.js";
 import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from "./inboxView.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
+import { bubbleOf, hasAlerts } from "./attentionBubble.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
 import { ICON_SETTINGS } from "./icons.js";
 import { anyBridgeUpdateNotifies, onBridgeUpdatesChanged } from "./bridgeUpdates.js";
@@ -36,28 +37,33 @@ export function goFromInbox(route) {
   return navigation instanceof Promise ? navigation.then(closeAfterNavigation) : closeAfterNavigation(navigation);
 }
 
-function attentionWords(count) {
-  if (!count) return "";
-  return `, ${count} unread notification${count === "1" ? "" : "s"}`;
-}
+let attention = null; // what the opener's bubble says, or null
+
+const unreadWords = (count) => `${count} unread notification${count === 1 ? "" : "s"}`;
 
 /** The opener says what a press does now, and how much is waiting behind it. */
 function syncOpener() {
   const open = $("#inbox-open");
   if (!open) return;
-  const label = `${layoutState().open ? "Close" : "Open"} the inbox${attentionWords(open.dataset.attentionCount)}`;
+  const label = `${layoutState().open ? "Close" : "Open"} the inbox${attention ? `, ${attention.label}` : ""}`;
   open.hidden = !layoutFloats();
   open.setAttribute("aria-label", label);
   open.title = label;
 }
 
-function paintAttentionCount(count) {
+/** "?" or "!" while anything is open for the user on any device, else the number. */
+const attentionOf = (count, alerts) => (hasAlerts(alerts) || !count ? bubbleOf(alerts)
+  : { kind: "unread", mark: count > 99 ? "99+" : String(count), label: unreadWords(count) });
+
+function paintAttentionCount(count, alerts) {
   const open = $("#inbox-open");
   if (!open) return;
-  const hasAttention = count > 0;
-  open.dataset.attentionCount = hasAttention ? String(count) : "";
-  open.classList.toggle("has-attention", hasAttention);
-  open.querySelector(".inbox-open-count").textContent = count > 99 ? "99+" : String(count || "");
+  attention = attentionOf(count, alerts);
+  open.classList.toggle("has-attention", Boolean(attention));
+  const bubble = open.querySelector(".inbox-open-count");
+  bubble.textContent = attention?.mark || "";
+  bubble.classList.toggle("alert-ask", attention?.kind === "ask");
+  bubble.classList.toggle("alert-update", attention?.kind === "update");
   syncOpener();
 }
 

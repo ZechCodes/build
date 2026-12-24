@@ -235,8 +235,7 @@ fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
             refs: Vec::new(),
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: Some(true),
+            alert: Some(crate::alert::AlertDraft::ask()),
         },
     )
     .unwrap();
@@ -252,6 +251,50 @@ fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
         store.load_tracker_timeline(&unassigned.id).unwrap(),
         history
     );
+}
+
+/// An open ask holds custody back only while it waits for the user. On a muted
+/// task it is the owner's, so the owner is also told its holder went quiet.
+#[test]
+fn only_an_ask_that_waits_for_the_user_holds_custody_back() {
+    use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
+    use crate::mcp::BridgeAction;
+    use crate::tracker::Assignee;
+
+    for (level, chased) in [(AttentionLevel::Alerts, 0), (AttentionLevel::Muted, 1)] {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(temp.path());
+        let (owner, coordinator) = project_agent(&mut app, &project);
+        let holder = super::tracker_tools::coding_agent(&mut app, &project, "holder");
+        let mut held = task(&app, &project, "Pick a region");
+        held.set_level(level, LevelSetBy::User);
+        held.assignee = Some(Assignee::Agent {
+            agent_id: holder.1.clone(),
+        });
+        let store = app.store.clone().unwrap();
+        store.save_tracker_task_activity(&held, &[], &[]).unwrap();
+        app.on_agent_mcp_action(
+            &holder.0,
+            &holder.1,
+            BridgeAction::TrackerCommentTask {
+                task_id: held.id.clone(),
+                body: "Which region?".into(),
+                refs: Vec::new(),
+                track: Some(false),
+                attachments: Vec::new(),
+                alert: Some(AlertDraft::ask()),
+            },
+        )
+        .unwrap();
+
+        let asked = crate::store::now_rfc3339();
+        let asked = crate::session_summary::message_millis(&asked).unwrap();
+        app.scan_task_custody_at(asked + 6 * MINUTE);
+
+        let told = notices(&app, &owner, &coordinator);
+        assert_eq!(told.len(), chased, "{level:?}: {told:?}");
+        assert!(told.iter().all(|told| told.contains("#1 Pick a region")));
+    }
 }
 
 #[test]
@@ -276,7 +319,6 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
                 assignee: json!({"kind":"agent","agent_id":author}),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .unwrap();
@@ -429,8 +471,7 @@ fn decide_custody_review(
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
                 anchor: None,
                 reply_to: None,
                 opinion: Some(crate::tracker::ReviewOpinion {
@@ -778,7 +819,7 @@ fn comment(
         opinion: None,
         mentions_user: false,
         ask_pending: false,
-        notifies_user: false,
+        raises: None,
         refs: Vec::new(),
         attachments: Vec::new(),
         created_at: created_at.into(),
@@ -995,7 +1036,6 @@ fn review1573_approved_linked_child() {
                 assignee: json!({"kind":"agent","agent_id":author}),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .unwrap();
@@ -1629,7 +1669,6 @@ fn review4_review_approval_gap() {
                 assignee: json!({"kind":"agent","agent_id":author}),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .unwrap();
@@ -1744,8 +1783,12 @@ fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
     let (_repo, mut app, project) = tracked(temp.path());
     let (owner, coordinator) = project_agent(&mut app, &project);
     let work = task(&app, &project, "Task without a holder");
-    let other = task(&app, &project, "Independent question");
+    let mut other = task(&app, &project, "Independent question");
     let store = app.tracker_store().unwrap().clone();
+    // Followed, so its ask waits for the user and not for the project agent.
+    other.set_watched(true);
+    store.save_tracker_task_activity(&other, &[], &[]).unwrap();
+    let other = store.load_tracker_task(&other.id).unwrap().unwrap();
     let ask = add_pending_ask(&store, &other);
     app.note_tasks_changed(&project, &work.id);
     app.note_tasks_changed(&project, &other.id);

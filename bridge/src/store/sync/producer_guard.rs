@@ -349,9 +349,8 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "tracker.rs::write_tracker_task -> tracker_tasks",
         "tracker/terminal_migration.rs::repair -> tracker_tasks",
         "tracker_asks.rs::clear_finished_asks -> tracker_comments",
-        "tracker_asks.rs::dismiss_task_ask -> tracker_comments",
         "tracker_asks.rs::migrate_task -> tracker_comments",
-        "tracker_asks.rs::on_comment_inserted -> tracker_comments",
+        "alerts/projection.rs::sync_comment -> tracker_comments",
         "waiting_on/graph.rs::add_edges -> tracker_task_dependencies",
         "waiting_on/graph.rs::edit -> tracker_task_dependencies",
         "waiting_on/graph.rs::edit -> tracker_tasks",
@@ -452,7 +451,7 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         ),
         (
             "tracker.rs::append_activity_with_dependency_causes",
-            &["on_comment_inserted", "history_append", "append_event"][..],
+            &["comment_inserted", "history_append", "append_event"][..],
         ),
         ("tracker.rs::append_event", &["history_append"][..]),
         (
@@ -465,7 +464,11 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         ),
         (
             "tracker_asks.rs::dismiss_task_ask",
-            &["in_transaction", "touch_task", "ask_resolution_changed"][..],
+            &["in_transaction", "clear_comment_alert"][..],
+        ),
+        (
+            "alerts/projection.rs::sync_comment",
+            &["touch_task", "ask_resolution_changed"][..],
         ),
         (
             "tracker_asks.rs::migrate",

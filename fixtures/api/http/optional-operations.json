@@ -25,6 +25,11 @@
     "project_page"
   ],
   "bridge_withheld": [
+    "alerts_answer",
+    "alerts_clear",
+    "alerts_list",
+    "conversation_set_level",
+    "tasks_set_level",
     "webhooks_calls",
     "webhooks_delete",
     "webhooks_list",

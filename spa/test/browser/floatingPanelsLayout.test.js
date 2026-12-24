@@ -94,10 +94,10 @@ function seen() {
   const list = document.querySelector("[data-floating-panels-body]");
   const field = document.querySelector("[data-task-composer] textarea");
   return {
-    chat: box("#task-chat"), header: box(".task-chat-header"), identity: box("[data-task-chat-identity]"),
+    chat: box("#task-chat"), header: box(".task-chat-header"), controls: box("[data-task-chat-meta]"),
     bar: box("[data-floating-panels-bar]"), clip: box("[data-floating-panels-clip]"), panel: box(".floating-panels-panel"),
     veil: box(".floating-panels-veil"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
-    first: box(".task-chat-transcript > li"), scrollTop: scroller.scrollTop,
+    first: box("[data-task-chat-message]:not([hidden]), .task-chat-transcript > li"), scrollTop: scroller.scrollTop,
     listScrolls: list.scrollHeight > list.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth
       || list.scrollWidth > list.clientWidth,
     cutStatuses: [...document.querySelectorAll(".task-relation .task-status")]
@@ -128,7 +128,7 @@ describe.each([
       expect(before.bar.top).toBeGreaterThanOrEqual(before.header.bottom);
       expect((before.bar.left + before.bar.right) / 2).toBeCloseTo((before.chat.left + before.chat.right) / 2, 0);
       expect(before.clip.height).toBe(0);
-      expect(before.identity.right).toBeLessThanOrEqual(before.chat.right);
+      expect(before.controls.right).toBeLessThanOrEqual(before.chat.right);
       expect(before.scroll.top).toBeCloseTo(before.header.bottom, 0);
 
       await pill(page, "subtasks").click();
@@ -177,15 +177,56 @@ it.each([
 ])("says %s under the title, and the device once beside the project", async (name, over, words) => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { over });
-    const line = page.locator("[data-task-chat-identity]");
-    expect(await line.locator("> .task-status").innerText()).toBe(words[0]);
-    expect(await line.locator("> .task-status + *").innerText()).toContain(words[1]);
+    const controls = page.locator("[data-task-chat-meta]");
+    expect(await controls.locator("[data-task-status-menu]").innerText()).toBe(words[0]);
+    expect(await controls.locator("[data-task-assign]").innerText()).toContain(words[1]);
     expect(await page.locator(".task-chat-header").getByText("Studio", { exact: true }).count()).toBe(1);
     expect(await page.locator("[data-task-chat-crumb]").getByText("Studio", { exact: true }).count()).toBe(1);
-    const { identity, chat } = await page.evaluate(seen);
-    expect(identity.right).toBeLessThanOrEqual(chat.right);
+    const { controls: row, chat } = await page.evaluate(seen);
+    expect(row.right).toBeLessThanOrEqual(chat.right);
     await captureLayout(page, `task-header-${words[0].split(" ")[0].toLowerCase()}-320.png`);
   }, { width: 320, height: 640 });
+}, 60_000);
+
+it.each(["light", "dark"])("stands the pill out from the conversation behind it, %s", async (theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath);
+    // Colours still in transition report the theme being left.
+    await page.evaluate(async (theme) => {
+      document.documentElement.dataset.theme = theme;
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      await Promise.allSettled(document.getAnimations().filter((each) => each instanceof CSSTransition).map((each) => each.finished));
+    }, theme);
+    const read = await page.evaluate(() => {
+      const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+      const pixel = (colour) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = colour;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data];
+      };
+      const luminance = (colour) => {
+        const [r, g, b] = pixel(colour).map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const ratio = (one, other) => {
+        const [low, high] = [luminance(one), luminance(other)].sort((a, b) => a - b);
+        return (high + 0.05) / (low + 0.05);
+      };
+      const bar = getComputedStyle(document.querySelector("[data-floating-panels-bar]"));
+      const chat = getComputedStyle(document.documentElement).getPropertyValue("--chat");
+      return {
+        alpha: pixel(bar.backgroundColor)[3], shadow: bar.boxShadow, edge: ratio(bar.borderTopColor, chat), border: bar.borderTopWidth,
+        ink: [...document.querySelectorAll(".floating-pill")].map((pill) => ratio(getComputedStyle(pill).color, bar.backgroundColor)),
+      };
+    });
+    expect(read.alpha).toBe(255);
+    expect(read.shadow).not.toBe("none");
+    expect(read.border).toBe("1px");
+    expect(read.edge).toBeGreaterThan(1.5);
+    expect(read.ink.length).toBeGreaterThan(1);
+    for (const ratio of read.ink) expect(ratio).toBeGreaterThan(10);
+  }, { width: 390, height: 844 });
 }, 60_000);
 
 it("keeps the first message clear of the pill", async () => {

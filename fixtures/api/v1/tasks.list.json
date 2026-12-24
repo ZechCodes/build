@@ -588,17 +588,46 @@
               "subtasks": {
                 "done": 1,
                 "total": 3,
-                "states": [{ "status": "done" }, { "status": "in_progress" }, { "status": "open" }]
+                "states": [
+                  {
+                    "status": "done"
+                  },
+                  {
+                    "status": "in_progress"
+                  },
+                  {
+                    "status": "open"
+                  }
+                ]
               },
               "dependents": {
                 "done": 1,
                 "total": 3,
-                "states": [{ "status": "done" }, { "status": "open", "blocked": "this" }, { "status": "open", "blocked": "other" }]
+                "states": [
+                  {
+                    "status": "done"
+                  },
+                  {
+                    "status": "open",
+                    "blocked": "this"
+                  },
+                  {
+                    "status": "open",
+                    "blocked": "other"
+                  }
+                ]
               },
               "blockers": {
                 "done": 1,
                 "total": 2,
-                "states": [{ "status": "done" }, { "status": "in_progress" }]
+                "states": [
+                  {
+                    "status": "done"
+                  },
+                  {
+                    "status": "in_progress"
+                  }
+                ]
               }
             },
             "read_through": "tc-01K5ZQ9A1B2C3D4E5F6G7H8J9K",
@@ -667,7 +696,7 @@
             "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
             "project_id": "proj-1",
             "number": 12,
-            "title": "Oversized imported task\u2026",
+            "title": "Oversized imported task…",
             "state": "open",
             "status": "in_progress",
             "labels": [
@@ -1068,13 +1097,92 @@
         "basis": "opaque-task-query-basis"
       },
       "note": "Exact membership provenance survives truncated display relations. order_anchor_ms is authoritative query comparator data: integer including created-at fallback, explicit null when unknown (sorts last); present only for order:anchor."
+    },
+    {
+      "params": {
+        "project_id": "proj-1",
+        "summary": true,
+        "limit": 500
+      },
+      "result": {
+        "project_id": "proj-1",
+        "summary": true,
+        "tasks": [
+          {
+            "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+            "project_id": "proj-1",
+            "number": 12,
+            "title": "Oversized imported task…",
+            "state": "open",
+            "status": "in_progress",
+            "labels": [
+              "bug",
+              "ui"
+            ],
+            "priority": "high",
+            "assignee": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+            },
+            "created_by": {
+              "kind": "user"
+            },
+            "created_at": "2026-09-19T09:00:00Z",
+            "updated_at": "2026-09-19T10:12:00Z",
+            "closed_at": null,
+            "watched": false,
+            "unread_count": 2,
+            "session_started_ms": 1789808400000,
+            "last_activity_ms": 1789812720000,
+            "trackers": [],
+            "done_at": null,
+            "summary_truncated": true,
+            "links": {
+              "workspace_ids": [
+                "ws-3f2a91c4"
+              ],
+              "parent_task_id": null
+            },
+            "review_summary": {
+              "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+              "workspace_id": "ws-3f2a91c4",
+              "version": 3,
+              "status": "open",
+              "latest_published_snapshot_id": "snapshot-1",
+              "mode": "pull_request"
+            },
+            "dependencies": {
+              "blocked": false,
+              "waiting_on_count": 0,
+              "blocks_count": 0
+            },
+            "read_through": "tc-01K5ZQ9A1B2C3D4E5F6G7H8J9K",
+            "unread_agent_comments": 1,
+            "unread_mentions": 1,
+            "attachment_count": 0,
+            "level": "alerts"
+          }
+        ],
+        "identities": {
+          "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E": {
+            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E",
+            "name": "Fix drag",
+            "ordinal": 1,
+            "workspace_id": "ws-3f2a91c4",
+            "workspace_name": "spa-flaky-tests",
+            "provider": "codex_app_server",
+            "available": true
+          }
+        },
+        "user_session": {
+          "session_started_ms": 1758272400000,
+          "last_activity_ms": 1758276720000,
+          "previous_session_ended_ms": 1758218400000,
+          "gap_ms": 21600000,
+          "now_ms": 1758277020000
+        }
+      }
     }
-  ],
-  "errors": [
-    "not_found",
-    "invalid_params",
-    "unavailable",
-    "internal"
   ],
   "pull_requests": {
     "since": "3.15.0",
@@ -1450,7 +1558,7 @@
     "ordered_timestamp_domain": {
       "name": "ecmascript-iso-v1",
       "capability": "tasks.listOrder",
-      "accepted": "Complete Gregorian YYYY-MM-DD or signed six-digit expanded year except -000000; date-only UTC. Full uppercase T HH:mm:ss with optional 1..9 fractional digits and mandatory Z or \u00b1HH:mm. Hours 00\u201323, seconds 00\u201359, offset hours 00\u201323/minutes 00\u201359. Fraction truncated to first three digits, padded right; UTC TimeClip inclusive \u00b18.64e15 applied after offset.",
+      "accepted": "Complete Gregorian YYYY-MM-DD or signed six-digit expanded year except -000000; date-only UTC. Full uppercase T HH:mm:ss with optional 1..9 fractional digits and mandatory Z or ±HH:mm. Hours 00–23, seconds 00–59, offset hours 00–23/minutes 00–59. Fraction truncated to first three digits, padded right; UTC TimeClip inclusive ±8.64e15 applied after offset.",
       "rejected": "Negative-zero year, invalid Gregorian date, lowercase, leap seconds, 24 hour, zone-less datetime, informal dates, fractions outside 1..9 digits, TimeClip overflow. Nonstring values refuse.",
       "validity_scope": "Conservative project/order validity evaluated before candidate reads in the same transaction/basis. A malformed timestamp in an excluded task or outside the window refuses the affected order/cutoff. Number/priority without done_since and counts/lookup remain available.",
       "fields": {
@@ -1527,13 +1635,13 @@
         },
         {
           "name": "Unicode 128-byte boundary",
-          "marker": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+          "marker": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
           "utf8_bytes": 128,
           "supported": true
         },
         {
           "name": "Unicode 129-byte boundary",
-          "marker": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9a",
+          "marker": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa",
           "utf8_bytes": 129,
           "supported": false
         },
@@ -1717,5 +1825,18 @@
     "optional_fields": [
       "tasks[].last_comment_at"
     ]
-  }
+  },
+  "alerts": {
+    "since": "3.69.0",
+    "capability": "alerts.v1",
+    "fields": [
+      "tasks[].level"
+    ]
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
 }

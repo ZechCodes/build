@@ -280,11 +280,11 @@ function rollupRow(task, children, context) {
   return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task, directAsks) };
 }
 
-function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf, reading }) {
+function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf, alertsOf, reading }) {
   const selected = tasks || [];
   const rollups = subtaskSupport?.listSubtasks === true ? dashboardRollups(selected, projectTasks) : null;
   const attentionTasks = rollups ? [...rollups].flatMap(([task, children]) => [task, ...children]) : selected;
-  const { attentionById } = attentionGroups(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport });
+  const { attentionById } = attentionGroups(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport, alertsOf });
   const rollupUnreadOf = (task) => taskUnreadCount(task, detailById.get(task.id));
   const selectedIds = new Set(selected.map((task) => task.id));
   const rollupContext = {
@@ -368,7 +368,9 @@ function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
  * `askedOnly` is the machine's cached Needs you rule (core/needsYouRule.js).
  * `columns` are the cached `tasks.columns`, which name rows' board columns.
  * `projectTasks` supplies cached ancestry and open descendants when filtered.
- * `unreadOf` can supply each task's retained unread display count. */
+ * `unreadOf` can supply each task's retained unread display count.
+ * `alerts` is given on a bridge that keeps them, and is then all of Needs you;
+ * `alertsOf` counts a task's (core/needsYouAlerts.js). */
 export function dashboardSections(tasks, options = {}) {
   const {
     feed = null, projectKey = "", detailById = new Map(), nowMs = Date.now(),
@@ -380,17 +382,19 @@ export function dashboardSections(tasks, options = {}) {
   };
   const { rows, attentionById } = dashboardRows(tasks, { ...options, feed, projectKey, detailById, reading });
   const placement = activeAndBacklog(rows, attentionById, reading, activityReader(activityByAgent, projectKey), columns);
-  const needsYou = rows.flatMap((row) => {
-    const { reasons } = attentionById.get(row.task.id);
-    if (isFinished(row.task)) return (row.childAttention || []).map(needsYouChild);
-    return reasons.length || row.childAttention?.length ? [needsYouRow(row, reasons)] : [];
-  });
+  const needsYou = options.alerts || needsYouTasks(rows, attentionById);
   const done = doneEntries(rows, { detailById, nowMs, doneCutoffMs });
   return {
     ...placement, needsYou,
     done, doneGroups: doneGroups(done, { nowMs, sessionStartedMs }),
   };
 }
+
+const needsYouTasks = (rows, attentionById) => rows.flatMap((row) => {
+  const { reasons } = attentionById.get(row.task.id);
+  if (isFinished(row.task)) return (row.childAttention || []).map(needsYouChild);
+  return reasons.length || row.childAttention?.length ? [needsYouRow(row, reasons)] : [];
+});
 
 function needsYouChild({ task, labels, unread }) {
   return { task, reasonLabels: labels, unread, unreadSources: [{ task, total: unread }] };

@@ -936,7 +936,10 @@ fn compaction_policy_late_cleanup_failure_keeps_successful_delete_and_can_be_ret
             .unwrap();
         let root = state.workspaces.get(&workspace).unwrap().root.clone();
         let reply = state
-            .workspace_delete(&json!({"workspace_id": workspace}))
+            .workspace_delete(
+                &json!({"workspace_id": workspace}),
+                &crate::tracker::Actor::User,
+            )
             .unwrap();
         let Ok(DeferredWork::Git(git)) = reply.into_work() else {
             panic!("workspace deletion must prepare a filesystem job");

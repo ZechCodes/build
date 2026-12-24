@@ -6,6 +6,7 @@ import {
   detailLevelKey,
   detailLevelMenuOptions,
   detailLevelOfOptionId,
+  digestsAtDetailLevel,
   itemIsShownAt,
   itemsAtDetailLevel,
   readDetailLevel,
@@ -96,6 +97,13 @@ describe("the levels a conversation can be read at", () => {
     const items = [toolCall(1), agentSaid(2)];
     expect(itemsAtDetailLevel(items, "nonsense")).toEqual(items);
     expect(itemsAtDetailLevel(null, "agent")).toEqual([]);
+  });
+
+  it("totals activity only where activity is drawn", () => {
+    const digests = [{ from_sequence: 2, through_sequence: 9, rows: 8 }];
+    expect(digestsAtDetailLevel(digests, "all")).toBe(digests);
+    expect(digestsAtDetailLevel(digests, "messages")).toEqual([]);
+    expect(digestsAtDetailLevel(digests, "agent")).toEqual([]);
   });
 
   it("hands 'all' the very items it was given, uncopied", () => {

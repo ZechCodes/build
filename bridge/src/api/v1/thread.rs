@@ -384,6 +384,10 @@ pub struct AgentAddParams {
     /// other owner is refused. Omitted, a project owner gains a worker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_role: Option<String>,
+    /// Since 3.69.0 (`alerts.v1`): the level it starts at,
+    /// messages when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<crate::alert::AttentionLevel>,
     #[serde(flatten)]
     pub choice: ModelChoiceParams,
 }
@@ -761,6 +765,10 @@ pub struct AgentDigest {
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// Since 3.69.0 (`alerts.v1`): how much of this conversation
+    /// reaches the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<crate::alert::AttentionLevel>,
 }
 
 /// One conversation's bounded message sessions on a workspace or project
@@ -775,6 +783,13 @@ pub struct ConversationActivity {
 pub struct ConversationWatch {
     pub agent_id: String,
     pub watched: bool,
+}
+
+/// The level one conversation now has.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ConversationLevel {
+    pub agent_id: String,
+    pub level: crate::alert::AttentionLevel,
 }
 
 /// The snooze one conversation now has; absent when it has none.
@@ -990,6 +1005,7 @@ fn thread_attachment(
 }
 
 fn agent_add(app: &mut AppState, params: AgentAddParams) -> Result<Answer<AgentAdded>, ApiError> {
+    super::alerts::check_level(params.level)?;
     answer(app.agent_add(&params.wire())).map_err(refine)
 }
 
@@ -1004,7 +1020,7 @@ fn agent_choose(
     answer(app.agent_choose(&params.wire())).map_err(refine)
 }
 
-fn guard_conversation_mutation<P: WireParams>(
+pub(super) fn guard_conversation_mutation<P: WireParams>(
     app: &AppState,
     owner: &str,
     params: &P,
@@ -1081,7 +1097,7 @@ fn agent_remove(
     app: &mut AppState,
     params: AgentRemoveParams,
 ) -> Result<Answer<AgentRoster>, ApiError> {
-    answer(app.agent_remove(&params.wire())).map_err(refine)
+    answer(app.agent_remove(&params.wire(), &crate::tracker::Actor::User)).map_err(refine)
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@
     },
     "label": "quiet",
     "mcp_watched": false,
-    "notify_user": null,
+    "level": null,
     "projects": [
       {
         "name": "repo",
@@ -78,7 +78,7 @@
     },
     "label": "followed",
     "mcp_watched": true,
-    "notify_user": true,
+    "level": "messages",
     "projects": [
       {
         "name": "repo",

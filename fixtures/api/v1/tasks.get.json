@@ -10,17 +10,46 @@
         "subtasks": {
           "done": 1,
           "total": 3,
-          "states": [{ "status": "done" }, { "status": "in_progress" }, { "status": "open" }]
+          "states": [
+            {
+              "status": "done"
+            },
+            {
+              "status": "in_progress"
+            },
+            {
+              "status": "open"
+            }
+          ]
         },
         "dependents": {
           "done": 1,
           "total": 3,
-          "states": [{ "status": "done" }, { "status": "open", "blocked": "this" }, { "status": "open", "blocked": "other" }]
+          "states": [
+            {
+              "status": "done"
+            },
+            {
+              "status": "open",
+              "blocked": "this"
+            },
+            {
+              "status": "open",
+              "blocked": "other"
+            }
+          ]
         },
         "blockers": {
           "done": 1,
           "total": 2,
-          "states": [{ "status": "done" }, { "status": "in_progress" }]
+          "states": [
+            {
+              "status": "done"
+            },
+            {
+              "status": "in_progress"
+            }
+          ]
         }
       },
       "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
@@ -186,12 +215,6 @@
       }
     }
   },
-  "errors": [
-    "not_found",
-    "invalid_params",
-    "unavailable",
-    "internal"
-  ],
   "examples": [
     {
       "params": {
@@ -1569,6 +1592,136 @@
         "timeline_incarnation": "synthetic-task-history-incarnation",
         "timeline_read_through": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
       }
+    },
+    {
+      "params": {
+        "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D"
+      },
+      "result": {
+        "task": {
+          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+          "project_id": "proj-1",
+          "number": 12,
+          "title": "An unnamed removed project worker retains its identity",
+          "body": "The coordinator is @agent:project-pin.",
+          "state": "open",
+          "status": "in_progress",
+          "labels": [
+            "bug",
+            "ui"
+          ],
+          "priority": "high",
+          "assignee": {
+            "kind": "agent",
+            "agent_id": "project-removed-worker"
+          },
+          "links": {
+            "workspace_ids": [],
+            "branches": [],
+            "commits": [],
+            "conversation_ids": [],
+            "parent_task_id": null
+          },
+          "trackers": [],
+          "identities": {
+            "project-pin": {
+              "agent_id": "project-pin",
+              "name": null,
+              "project_role": "coordinator",
+              "ordinal": 1,
+              "workspace_id": null,
+              "workspace_name": null,
+              "provider": "codex",
+              "available": true
+            },
+            "project-removed-worker": {
+              "agent_id": "project-removed-worker",
+              "name": null,
+              "project_role": "worker",
+              "ordinal": 2,
+              "workspace_id": null,
+              "workspace_name": null,
+              "provider": "codex",
+              "available": false
+            }
+          },
+          "attachments": [],
+          "created_by": {
+            "kind": "user"
+          },
+          "created_at": "2026-09-19T09:00:00Z",
+          "updated_at": "2026-09-19T10:12:00Z",
+          "closed_at": null,
+          "level": "messages"
+        },
+        "timeline": [
+          {
+            "type": "comment",
+            "id": "tc-41",
+            "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+            "author": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+            },
+            "body": "Which boards should keep the new order?",
+            "refs": [
+              {
+                "kind": "file",
+                "path": "spa/src/views/board.js",
+                "line_start": 88,
+                "line_end": 94
+              }
+            ],
+            "attachments": [],
+            "created_at": "2026-12-23T09:40:00Z",
+            "alert": {
+              "id": "al-41",
+              "revision": 418,
+              "kind": "ask",
+              "state": "open",
+              "source": {
+                "kind": "task",
+                "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                "number": 12,
+                "comment_id": "tc-41"
+              },
+              "place": {
+                "project_id": "proj-1",
+                "workspace_id": "ws-3f2a91c4",
+                "task_ids": [
+                  "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                  "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+                ]
+              },
+              "title": "Kanban drag does not persist",
+              "raised_by": {
+                "kind": "agent",
+                "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+              },
+              "text": "Which boards should keep the new order?",
+              "options": [
+                {
+                  "id": "option-1",
+                  "label": "Project board"
+                },
+                {
+                  "id": "option-2",
+                  "label": "Workspace board"
+                },
+                {
+                  "id": "option-3",
+                  "label": "Archive"
+                }
+              ],
+              "selection": "multi",
+              "holder": {
+                "kind": "user"
+              },
+              "created_at": "2026-12-23T09:40:00Z"
+            }
+          }
+        ]
+      }
     }
   ],
   "pull_requests": {
@@ -1626,5 +1779,19 @@
       },
       "recovery": "Read the first page without before and publish its cache result; the cursor fence has no user-facing error. Other read/data failures remain visible."
     }
-  }
+  },
+  "alerts": {
+    "since": "3.69.0",
+    "capability": "alerts.v1",
+    "fields": [
+      "task.level",
+      "timeline[].alert"
+    ]
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
 }

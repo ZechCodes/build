@@ -20,8 +20,10 @@ const detailOperations = ["device_metrics_history", "project_activity", "project
 const inboxActions = ["conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze"];
 // Since 3.68.0: published pages and assets.
 const libraryOperations = ["project_asset_read", "project_library", "project_page"];
+// Since 3.69.0; a bridge with alerts turned off withholds them (#424).
+const alertOperations = ["alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level"];
 const expectedHash =
-  "a10261353dcb3f2d47b42645ed3260b979c082fac1fce050ae1368bc0c3f76e7";
+  "07d9234ca481f587f2bf6c82a0702bcb4afb786e5e1a8e160825d7419a865120";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -37,20 +39,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 1892,
-    sourceCommit: "c8fb892578c3dd01ebc7b6c0f292579314cf41ab",
-    sha256: "6917b8b252b6dbcc397bbe86cc42d761b2f955af28f595e6e35bcbf4e4ae55b7",
+    sourceTask: 410,
+    sourceCommit: "ee82d81c6328bb1863a8b3ea7a31b86f739f360b",
+    sha256: "a10261353dcb3f2d47b42645ed3260b979c082fac1fce050ae1368bc0c3f76e7",
   });
-  assert.equal(provenance.sourceTask, 410);
-  assert.equal(provenance.sourceCommit, "ee82d81c6328bb1863a8b3ea7a31b86f739f360b");
+  assert.equal(provenance.sourceTask, 423);
+  assert.equal(provenance.sourceCommit, "538f2f51692faf5ec186e6854e76ed67a77ce0d4");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 199 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 204 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 199);
+  assert.equal(m.operations.length, 204);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -106,7 +108,7 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
   const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
@@ -134,7 +136,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 27);
+  assert.equal(accepted.length, 32);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -163,10 +165,13 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 199);
+  assert.equal(current.transport.operation_ids.length, 204);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const withoutLibrary = current.transport.operation_ids.filter((id) => !libraryOperations.includes(id));
+  const withoutAlerts = current.transport.operation_ids.filter((id) => !alertOperations.includes(id));
+  assert.equal(withoutAlerts.length, 199);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutAlerts }));
+  const withoutLibrary = withoutAlerts.filter((id) => !libraryOperations.includes(id));
   assert.equal(withoutLibrary.length, 196);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutLibrary }));
   const withoutFiling = withoutLibrary.filter((id) => id !== "tasks_file");

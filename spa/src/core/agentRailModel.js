@@ -1,3 +1,4 @@
+import { quietWord } from "./attentionLevel.js";
 import { agentModelBadge } from "./agentModelBadge.js";
 // The agent rail's pure model: who the agents are, what the bubble strip says
 // about each of them, which conversation is open, and how a completion report
@@ -212,7 +213,7 @@ const agentBubbleTooltip = (agent, purpose = "") => {
     status: agentTooltipStatus(details),
     workMode: agentWorkMode(details),
     workingTime: agentWorkTime(details),
-    watch: agentIsWatched(agent) ? "" : "Not watching",
+    watch: agentIsWatched(agent) ? "" : quietWord(agent),
     descendants: descendantTooltipStatus(details),
     news: bubbleNews(agent, agentHeading(agent)),
   };
@@ -252,7 +253,7 @@ const projectBubbleTooltip = (pin, unwatched) => {
     name: "Project agent", work: "", purpose: "Project agent", provider: "", model: "", status: "idle",
     workingTime: null, news: "",
   };
-  return { ...facts, watch: unwatched ? "Not watching" : "" };
+  return { ...facts, watch: unwatched ? quietWord(pin) : "" };
 };
 
 /**
@@ -384,8 +385,6 @@ export const agentIsWatched = conversationIsWatched;
 const onTheStrip = (agent, selectedId, selectedKind) =>
   agentIsWatched(agent) || (selectedKind === "agent" && agent.id === selectedId);
 
-const UNWATCHED_TIP = "Not watching";
-
 /** The bubbles of the work item the rail is standing on, and nothing else. */
 function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAdd, projectName, alwaysVisible = false, pinnedAgentId }) {
   const onProjectPage = kind === "project";
@@ -415,7 +414,7 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
     // A named agent wears its initials; an unnamed one keeps the painted
     // pattern, which says as much as a letter cut from an ordinal would.
     initials: agentInitials(agent),
-    title: onProjectPage ? "Project agent" : agentIsWatched(agent) ? bubbleTip(agent) : `${bubbleTip(agent)} · ${UNWATCHED_TIP}`,
+    title: onProjectPage ? "Project agent" : agentIsWatched(agent) ? bubbleTip(agent) : `${bubbleTip(agent)} · ${quietWord(agent)}`,
     tooltip: agentBubbleTooltip(agent, onProjectPage && agent.id === projectPinId ? "Project agent" : ""),
     unwatched: !agentIsWatched(agent),
     active: selectedKind === "agent" && agent.id === selectedId,

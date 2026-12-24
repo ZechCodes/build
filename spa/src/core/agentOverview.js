@@ -5,6 +5,7 @@
 // workspace once, its agents nested under it, ordered so that what needs the
 // reader comes first, then what is working, then the quiet, then the empty.
 // Watching is a mark on the agent, not a section of its own.
+import { quietWord } from "./attentionLevel.js";
 import { projectAgentsAddress, projectAgentsSupportAddress, readProjectAgents } from "./projectAgentsCache.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { threadCacheAddress } from "./conversationCache.js";
@@ -23,6 +24,7 @@ import { shortModelLabel } from "./agentChoice.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { ICON_CHEVRON_RIGHT, ICON_EYE_OFF } from "./icons.js";
 import { conversationUnreadCount } from "./conversationUnread.js";
+import { addAlertCounts, bubbleHtml, hasAlerts, NO_ALERTS } from "./attentionBubble.js";
 
 export { overviewState };
 
@@ -69,7 +71,7 @@ export function overviewRows(entries, threads) {
   return entries.map(({ agent, state: executionState = agent, source }, index) => {
     // The roster owns the displayed watch, snooze and scoped unread news;
     // an execution alias supplies the current working and model metadata.
-    const state = { ...executionState, watched: agent.watched, snooze: agent.snooze,
+    const state = { ...executionState, watched: agent.watched, level: agent.level, snooze: agent.snooze,
       unread_count: agent.unread_count, unread_reason: agent.unread_reason };
     const standing = overviewState(state);
     return {
@@ -104,7 +106,7 @@ export const WORKSPACE_PREVIEW_AGENTS = 3;
  *  message even while the agent works on — then what is working, then the rest;
  *  among equals, the one heard from last. */
 const ROW_RANK = { error: 3, waiting: 3, working: 2, starting: 2, idle: 1 };
-const needsReader = (row) => row.unread || ROW_RANK[row.state] === ROW_RANK.waiting;
+const needsReader = (row) => row.unread || hasAlerts(row.alerts) || ROW_RANK[row.state] === ROW_RANK.waiting;
 const rowRank = (row) => (needsReader(row) ? ROW_RANK.waiting : ROW_RANK[row.state] || 1);
 const byAttention = (one, other) => rowRank(other) - rowRank(one) || other.lastAgentMessageAt - one.lastAgentMessageAt;
 
@@ -112,10 +114,8 @@ const byAttention = (one, other) => rowRank(other) - rowRank(one) || other.lastA
  *  says nothing about watching counts as watched. */
 const isUnwatched = (row) => row.watching === false;
 
-const UNWATCHED_MARK = "Not watching";
-
 const watchHtml = (row) => (isUnwatched(row)
-  ? `<span class="rail-overview-watch" role="img" aria-label="${UNWATCHED_MARK}" title="${UNWATCHED_MARK}">${ICON_EYE_OFF}</span>`
+  ? `<span class="rail-overview-watch" role="img" aria-label="${quietWord(row)}" title="${quietWord(row)}">${ICON_EYE_OFF}</span>`
   : "");
 
 const rowHtml = (row) => {
@@ -123,7 +123,7 @@ const rowHtml = (row) => {
   return `<button type="button" class="${classes}" data-state="${esc(row.state)}" data-work-mode="${esc(row.workMode || "")}" data-overview-agent="${esc(row.id)}" data-overview-source="${esc(row.source)}" data-overview-workspace="${esc(row.workspaceId)}">
     <span class="rail-overview-dot" aria-hidden="true"></span>
     <span class="rail-overview-who"><span class="rail-overview-name">${esc(row.name)}</span>${agentModelBadgeHtml({ model: row.modelId || row.model, effort: row.effort }, { className: "rail-overview-model" })}</span>
-    <span class="rail-overview-state" title="${esc(row.stateDetail)}">${esc(row.stateWord)}</span>${watchHtml(row)}
+    <span class="rail-overview-state" title="${esc(row.stateDetail)}">${esc(row.stateWord)}</span>${bubbleHtml(row.alerts || NO_ALERTS, { className: "rail-overview-need" })}${watchHtml(row)}
     <span class="rail-overview-snippet">${esc(row.snippet)}</span>
   </button>`;
 };
@@ -140,7 +140,7 @@ const latestAgentMessage = (section) => Math.max(0, ...section.rows.map((row) =>
  *  reader first, then one with work in flight, then the quiet ones with
  *  agents, then the empty; among equals, the one heard from last. */
 export function sectionRank(section) {
-  if (section.rows.some(needsReader)) return 3;
+  if (hasAlerts(section.alerts) || section.rows.some(needsReader)) return 3;
   if (section.rows.some((row) => row.state === OVERVIEW_STATES.working || row.state === OVERVIEW_STATES.starting)) return 2;
   return section.rows.length ? 1 : 0;
 }
@@ -159,10 +159,26 @@ export function workspaceTasks(tasks, workspaceId, agentIds = []) {
     .sort((one, other) => Date.parse(other.updated_at || "") - Date.parse(one.updated_at || "") || (other.number || 0) - (one.number || 0));
 }
 
+/** A workspace's heading counts every alert in the workspace; the project
+ *  agents' heading only theirs, since the project's own total is not theirs. */
+const sectionAlerts = (section, alertsOf) => (section.section === "workspace"
+  ? alertsOf("workspace", section.workspaceId) : addAlertCounts(section.rows.map((row) => row.alerts || NO_ALERTS)));
+
+/** What a section says beside its rows. */
+const withSectionFacts = (section, { tasks, takesNewAgent = () => true, alertsOf = () => NO_ALERTS }) => {
+  const isWorkspace = section.section === "workspace";
+  return {
+    ...section,
+    alerts: sectionAlerts(section, alertsOf),
+    takesNewAgent: isWorkspace && takesNewAgent(section.workspaceId),
+    tasks: isWorkspace ? workspaceTasks(tasks, section.workspaceId, section.rows.map((row) => row.id)) : [],
+  };
+};
+
 /** Sections in reading order: the project's agents first, then by rank. Every
  *  workspace named gets its section, agents or none, so an empty one still has
  *  its way in and its +; the quiet ones go last. */
-function overviewSections(rows, { showProjectAgents, workspaces, tasks, takesNewAgent = () => true }) {
+function overviewSections(rows, { showProjectAgents, workspaces, ...facts }) {
   const sections = new Map();
   if (showProjectAgents) sections.set("project", { section: "project", name: "Project agents", workspaceId: "", rows: [] });
   for (const { workspaceId, name } of workspaces) {
@@ -173,12 +189,7 @@ function overviewSections(rows, { showProjectAgents, workspaces, tasks, takesNew
     if (!sections.has(key)) sections.set(key, { section: row.section, name: row.sectionName, workspaceId: row.workspaceId, rows: [] });
     sections.get(key).rows.push(row);
   }
-  for (const section of sections.values()) {
-    section.takesNewAgent = section.section === "workspace" && takesNewAgent(section.workspaceId);
-    section.tasks = section.section === "workspace"
-      ? workspaceTasks(tasks, section.workspaceId, section.rows.map((row) => row.id)) : [];
-  }
-  return [...sections.values()].sort((one, other) => {
+  return [...sections.values()].map((section) => withSectionFacts(section, facts)).sort((one, other) => {
     if (one.section === "project") return -1;
     if (other.section === "project") return 1;
     return sectionRank(other) - sectionRank(one) || latestAgentMessage(other) - latestAgentMessage(one);
@@ -224,7 +235,7 @@ const summaryHtml = (section) => {
   const failed = section.rows.filter((row) => row.state === OVERVIEW_STATES.error).length;
   const parts = [];
   if (failed) parts.push(`<span class="rail-overview-need is-error" title="${failed} failed">!</span>`);
-  if (unread) parts.push(`<span class="rail-overview-need" title="${unread} unread">${unread}</span>`);
+  parts.push(bubbleHtml({ ...(section.alerts || NO_ALERTS), unread }, { className: "rail-overview-need" }));
   if (section.section === "workspace" && !section.rows.length) parts.push('<span class="rail-overview-none">No agents</span>');
   parts.push(workingDotHtml(working, working > 0 && section.rows.every((row) => !row.working || row.workMode === "background")));
   return parts.join("");
@@ -263,12 +274,12 @@ export function overviewAddFor(target) {
  *  other scope draws the rows as they are. `tasks` is the project's cached
  *  task list, which names the task each workspace is for. `takesNewAgent`
  *  answers, by workspace id, whether its heading offers the +. */
-export function overviewHtml(rows, { showProjectAgents = false, scope = null, workspaces = [], tasks = [], takesNewAgent } = {}) {
-  const shown = rowsInScope(rows, scope);
+export function overviewHtml(rows, { showProjectAgents = false, scope = null, workspaces = [], tasks = [], takesNewAgent, alertsOf } = {}) {
+  const shown = rowsInScope(rows, scope).map((row) => (alertsOf ? { ...row, alerts: alertsOf("agent", row.id) } : row));
   const named = workspaces.filter((workspace) => inScope(scope, workspace.workspaceId));
   if (!shown.length && !showProjectAgents && !named.length) return '<p class="rail-overview-empty">No agents here yet.</p>';
   const projectScope = scope?.kind === "project";
-  return overviewSections(shown, { showProjectAgents, workspaces: named, tasks, takesNewAgent })
+  return overviewSections(shown, { showProjectAgents, workspaces: named, tasks, takesNewAgent, alertsOf })
     .map((section) => sectionHtml(section, projectScope)).join("");
 }
 

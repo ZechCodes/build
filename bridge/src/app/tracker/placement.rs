@@ -8,9 +8,7 @@
 
 use super::{StoredAnswer, TaskWrite};
 use crate::app::AppState;
-use crate::tracker::{
-    ParentChange, Placement, Task, TaskEvent, TaskEventKind, TimelineEntry, MAX_LINKS_PER_KIND,
-};
+use crate::tracker::{ParentChange, Placement, Task, TaskEvent, TaskEventKind, TimelineEntry};
 use serde_json::{Map, Value};
 
 impl AppState {
@@ -108,32 +106,5 @@ impl AppState {
         let draft = Task::drafted(project_path, "", actor.clone(), &now);
         let mut write = TaskWrite::by(actor.clone(), draft);
         self.apply_placement(&mut write, &Placement::under(parent_id), &now)
-    }
-
-    /// The top-level task `task` is part of: itself when it has no parent.
-    ///
-    /// Bounded like the cycle check, and stopping at a parent that is missing
-    /// or of another project rather than following it there: the parent
-    /// checks keep both out, and a walk that trusted them blindly would be
-    /// the one place a stray record could lead.
-    pub(in crate::app) fn top_level_ancestor(&self, task: Task) -> Result<Task, String> {
-        let mut at = task;
-        for _ in 0..=MAX_LINKS_PER_KIND {
-            let Some(parent_id) = at.links.parent_task_id.clone() else {
-                break;
-            };
-            let Some(parent) = self
-                .tracker_store()?
-                .load_tracker_task(&parent_id)
-                .stored()?
-            else {
-                break;
-            };
-            if parent.project_path != at.project_path {
-                break;
-            }
-            at = parent;
-        }
-        Ok(at)
     }
 }

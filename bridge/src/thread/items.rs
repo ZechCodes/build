@@ -373,7 +373,7 @@ pub struct MessageOption {
 
 impl MessageOption {
     /// What choosing this option says to the agent.
-    pub(super) fn reply_text(&self) -> &str {
+    pub(crate) fn reply_text(&self) -> &str {
         self.message.as_deref().unwrap_or(&self.label)
     }
 }
@@ -765,6 +765,31 @@ pub struct ThreadMessage {
     /// said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_options_of: Option<String>,
+    /// Since 3.69.0 (`alerts.v1`): the alert this message carries, as it
+    /// stands. Filled in when the message is read; never stored with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<Box<crate::alert::Alert>>,
+    /// The queued alert notices this message delivers. Storing the message
+    /// settles them in the same transaction; neither the record nor the
+    /// wire carries this.
+    #[serde(skip)]
+    pub settles_alert_notices: Vec<crate::alert::AlertNoticeReceipt>,
+    /// The alert storing this message raises. Like the notice above, neither
+    /// the record nor the wire carries it.
+    #[serde(skip)]
+    pub raises: Option<Box<crate::alert::AlertDraft>>,
+    /// Set while the agent's own post is on its way to the store, which hands
+    /// it to the agent's owner when it is due there. Never stored, so a thread
+    /// written again hands nothing on twice.
+    #[serde(skip)]
+    pub new_post: Option<NewPost>,
+}
+
+/// What an agent's post reports, as far as its owner is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewPost {
+    Said,
+    Blocked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1393,6 +1418,55 @@ pub struct ThreadEvent {
     pub metadata: ItemMetadata,
 }
 
+/// Why a turn still in flight lost its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLoss {
+    /// The process went away on its own.
+    Died,
+    /// Build ended it, because its checkout or its place was going.
+    Closed,
+    /// Build itself was stopping, and took the process with it.
+    BuildStopped,
+}
+
+impl SessionLoss {
+    /// What the conversation reads, on its `Interrupted` event.
+    pub fn summary(self) -> &'static str {
+        match self {
+            SessionLoss::Died => "The agent's session ended without reporting back",
+            SessionLoss::Closed => "The agent's session was closed before it reported back",
+            SessionLoss::BuildStopped => "Build stopped while the agent was working",
+        }
+    }
+}
+
+/// How a Git action the user ran on a run begins its `RunFailed` event.
+const GIT_ACTION: &str = "Git action ";
+
+/// What the conversation reads when a Git action on its run failed.
+pub fn git_action_failure(action: &str, error: &str) -> String {
+    format!("{GIT_ACTION}{action} failed: {error}")
+}
+
+impl ThreadEvent {
+    /// Whether the agent stopped when nobody asked it to. Work interrupted by
+    /// a Build restart, or by Build closing the session, is not a crash, and
+    /// neither is a Git action that failed after the work was done.
+    pub fn is_a_crash(&self) -> bool {
+        match self.event {
+            ThreadEventKind::RunFailed => !self
+                .summary
+                .as_deref()
+                .is_some_and(|summary| summary.starts_with(GIT_ACTION)),
+            ThreadEventKind::RecoveryFailed => true,
+            ThreadEventKind::Interrupted => {
+                self.summary.as_deref() == Some(SessionLoss::Died.summary())
+            }
+            _ => false,
+        }
+    }
+}
+
 /// One compaction as Build asked for it and saw it land.
 ///
 /// Every part is optional because each arrives on its own clock: the focus and
@@ -1493,6 +1567,13 @@ pub(super) fn count_serialized_items(count: usize) {
 pub(super) fn count_serialized_items(_count: usize) {}
 
 impl ThreadMessage {
+    /// Whether an agent suggested answers here that nobody has picked from.
+    pub(crate) fn offers_a_choice(&self) -> bool {
+        self.role == MessageRole::Agent
+            && !self.options.is_empty()
+            && self.selected_options.is_empty()
+    }
+
     pub(crate) fn is_reviewer_message(&self) -> bool {
         self.role == MessageRole::User
             && self.from_agent.is_none()
@@ -1578,6 +1659,15 @@ impl ThreadItem {
         match self.attention_reason() {
             Some(_) => EventClass::Attention,
             None => EventClass::Status,
+        }
+    }
+
+    /// Whether storing this item raises an alert, which is announced on its
+    /// own.
+    pub fn raises_an_alert(&self) -> bool {
+        match self {
+            ThreadItem::Message(message) => message.raises.is_some() || message.offers_a_choice(),
+            ThreadItem::Event(event) => event.is_a_crash(),
         }
     }
 

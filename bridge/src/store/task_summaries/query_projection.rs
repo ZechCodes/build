@@ -199,7 +199,7 @@ const QUERY_FACT_REFRESH: &str = r#"INSERT INTO tracker_task_query_facts
  blocked,(?12 IS NOT NULL OR ?15),
  undelivered,?2,
  ?13,
- CASE WHEN unfinished THEN COALESCE(json_extract(record,'$.unread_count'),0) ELSE 0 END,
+ CASE WHEN unfinished AND watched THEN COALESCE(json_extract(record,'$.unread_count'),0) ELSE 0 END,
  CASE WHEN ?12='agent' AND length(CAST(?13 AS BLOB))>0 THEN ?13 END,?6,?7,?8,?12,?16
  FROM (SELECT *,?10 unfinished,
  COALESCE(json_extract(record,'$.watched'),0) watched,COALESCE(json_extract(record,'$.dependencies.blocked'),0) blocked,

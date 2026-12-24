@@ -143,6 +143,19 @@ export function patchElement(live, next) {
   for (const extra of liveChildren.slice(nextChildren.length)) live.removeChild(extra);
 }
 
+/** Set the properties that differ. Writing the value an element already has
+ *  still counts as a change to whatever observes it. */
+export function setProps(element, props) {
+  for (const [name, value] of Object.entries(props)) {
+    if (element[name] !== value) element[name] = value;
+  }
+}
+
+/** Set the attribute if it differs. */
+export function setAttribute(element, name, value) {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+}
+
 export function patchInnerHtml(host, html) {
   const next = host.cloneNode(false);
   next.innerHTML = html;

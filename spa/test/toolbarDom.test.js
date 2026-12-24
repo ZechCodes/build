@@ -100,6 +100,9 @@ const { writeUiRecord, wipeUiRecords } = await import("../src/core/localUiStore.
 const { uiAddress } = await import("../src/core/localUiState.js");
 const { rememberProjectRailRoute } = await import("../src/core/projectRailState.js");
 const { tasksAddress, tasksRecord } = await import("../src/core/trackerCache.js");
+const { writeAlerts, writeOpenAlerts } = await import("../src/core/alertCache.js");
+const { alertsAt } = await import("../src/core/attentionBubble.js");
+const { alertOf, cacheAlertSupport } = await import("./alertsFixture.js");
 const { taskHeadingMarksHtml } = await import("../src/core/trackerTaskRender.js");
 
 /** What each machine answers. A workspace read the bar makes is made on the
@@ -463,6 +466,7 @@ describe("the workspace toolbar", () => {
     const manage = workspaces.querySelector("[data-manage-workspaces]");
     expect(manage.hidden).toBe(false);
     expect([manage.getAttribute("aria-label"), manage.title, manage.textContent.trim()]).toEqual(["Manage workspaces", "Manage workspaces", ""]);
+    expect(manage.querySelector("svg").classList).toContain("lucide-monitor-cog");
     expect(manage.parentElement).toBe(workspaces.querySelector("[data-background-agents]").closest(".tbmenu-foot"));
   });
 
@@ -1362,9 +1366,30 @@ describe("the agents in the menu", () => {
     expect(groupedRows("[data-workspace]").map((link) => [link.textContent.trim(), link.getAttribute("aria-label")]))
       .toEqual([["", "Open workspace payment-work"], ["", "Open workspace busy"], ["", "Open workspace hidden"]]);
     expect(groupedRows(".tb-workspace-group").map((row) => row.textContent.replace(/\s+/g, " ").trim()))
-      .toEqual(["payment-work1 Current", "busy11", "hidden01"]);
+      .toEqual(["payment-work Current 1", "busy 11", "hidden 01"]);
     expect(agentRow("Builder").textContent.replace(/\s+/g, " ").trim()).toBe("Builder 2");
     expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
+  });
+
+  it("marks an agent and its workspace with the alerts raised there, over the unread number", async () => {
+    const raised = (fields, place) => alertOf({ ...fields, place: { project_id: "p1", ...place } });
+    await cacheAlertSupport("dev-1");
+    await writeAlerts("dev-1", [
+      raised({ kind: "ask" }, { workspace_id: "ws-1", agent_id: "builder" }),
+      raised({ kind: "update" }, { workspace_id: "hidden", agent_id: "ghost" }),
+    ]);
+    try {
+      await vi.waitFor(() => expect(alertsAt("dev-1", "device")).toEqual({ asks: 1, updates: 1 }));
+      openPicker();
+      expect(agentRow("Builder").querySelector(".badge").textContent).toBe("?");
+      expect(agentRow("Builder").getAttribute("aria-label")).toBe("Builder, working, 1 question");
+      expect(agentRow("Tester").querySelector(".badge")).toBeNull();
+      expect(groupedRows(".tb-workspace-group").map((row) => [row.querySelector(".mt").textContent, row.querySelector(".badge")?.textContent]))
+        .toEqual([["payment-work", "?"], ["busy", undefined], ["hidden", "!"]]);
+    } finally {
+      await writeOpenAlerts("dev-1", { alerts: [], revision: 1_000_000 });
+      await vi.waitFor(() => expect(alertsAt("dev-1", "device")).toEqual({ asks: 0, updates: 0 }));
+    }
   });
 
   it("shows background agents only when asked, keeps every group in place, and forgets on closing", () => {

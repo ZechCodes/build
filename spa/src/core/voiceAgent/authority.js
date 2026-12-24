@@ -1,17 +1,19 @@
 import { App } from "../../appState.js";
 import { captureDeviceGreeting, contextFor, whenGreeted } from "../deviceContexts.js";
 import { deviceTransportFor } from "../httpConnections.js";
+import { webrtcSelection } from "../deviceTransportSelection.js";
 import { httpFailure } from "../httpEndpoint.js";
 
 /** The cache enables presentation only. The actual Start gesture must already
- * have the current account's supported and greeted HTTPS Opening in hand. */
+ * have the current account's supported and greeted connection in hand. */
 export function captureVoiceAuthority(deviceId, destination) {
   const context = contextFor(deviceId);
   if (!context?.accountActive()) return null;
   const { adapter, session } = context;
-  if (session?.transport !== "http") return null;
+  if (!session) return null;
+  if (session.voiceNeedsReconnect?.()) throw new Error("voice_reconnect");
   const greeting = captureDeviceGreeting(context);
-  const support = session.voiceSupport();
+  const support = session.voiceSupport?.();
   if (!greeting || !support || !matchesDestination(session, support, destination)) return null;
   const current = () => greeting.current() && context.accountActive() && context.adapter === adapter
     && session.voiceSupport() === support && providerStillPaired(deviceId, destination.transportKey);
@@ -19,7 +21,8 @@ export function captureVoiceAuthority(deviceId, destination) {
 }
 
 function matchesDestination(session, support, destination) {
-  return destination && session.transportSelectionKey === destination.transportKey
+  // Only an HTTPS session names the selection it was opened for.
+  return destination && (session.transportSelectionKey ?? webrtcSelection.key) === destination.transportKey
     && session.transportHostname === destination.hostname && support.model === destination.model;
 }
 

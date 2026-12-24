@@ -6,7 +6,7 @@ import { createDirectPairMonitor } from "./directPairMonitor.js";
 import { browserCandidateDiagnostic, browserRtcErrorName, candidateDiagnostic, directPairNoTryReason, remoteCandidateOutcome, safeCandidateReason } from "./rtcDiagnostics.js";
 import { acceptPeerAnswer, createPeerOffer, DTLS_JSON_PROTOCOL } from "./peerBinding.js";
 import { createPeerIceQueue, isIceEndMarker } from "./peerIceQueue.js";
-import { CHANNELS, createRoleBindings, terminalCredentials } from "./peerChannelBindings.js";
+import { CHANNELS, VOICE_CHANNEL, createRoleBindings, terminalCredentials } from "./peerChannelBindings.js";
 
 const OPEN_TIMEOUT_MS = 15000;
 const HELD_ICE_PUSH = Symbol("held ICE completion lease");
@@ -58,7 +58,9 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
   const iceServers = await withinDeadline(openTimeoutMs, () => fetchIceServers());
   const selection = createPeerSelection(binding);
   const peer = new RTCPeerConnectionImpl({ iceServers });
-  const channels = CHANNELS.map(([label, id]) => peer.createDataChannel(label, { negotiated: true, id, ordered: true }));
+  let voice = null;
+  const createChannel = ([label, id]) => peer.createDataChannel(label, { negotiated: true, id, ordered: true });
+  const channels = CHANNELS.map(createChannel);
   // One clock for both channels: they are one path, and a frame on either is
   // proof it is up. What reads it is the terminal session's liveness probe,
   // which must not judge a quiet channel beside a busy one as a dead peer.
@@ -369,6 +371,7 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     peer.removeEventListener("icecandidate", outgoingCandidate);
     frames.connected = false;
     for (const carrier of carriers) carrier.close();
+    voice?.close();
     peer.close();
     diagnostic("closed", { reason: tornBecause });
     signal("rtc.close", selection.controls()).catch(() => {});
@@ -661,6 +664,12 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
       if (!selection.isClear()) return rawTerm;
       const credentials = terminalCredentials(minted, binding);
       return termBinder.begin(credentials, { type: "channel_bind_begin_v1", session_id: credentials.sessionId, peer_token: selection.controls().peer_token });
+    },
+    /** The voice channel, made the first time it is asked for. It is nothing
+     *  this link judges itself by: not awaited, not watched, not reported. */
+    voiceChannel() {
+      ensureActive();
+      return voice ??= createChannel(VOICE_CHANNEL);
     },
     whenInitialSignalingComplete: () => initialSignalingComplete,
     recovery,

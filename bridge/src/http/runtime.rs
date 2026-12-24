@@ -1159,17 +1159,10 @@ fn advertise_voice(
     if authority.ensure_interactive_scope().is_err() {
         return;
     }
-    let Some(capabilities) = greeting["capabilities"].as_array_mut() else {
-        return;
-    };
-    capabilities.push(json!("voice.duplex.v1"));
-    capabilities.push(json!("voice.tools.v1"));
-    capabilities.push(json!("voice.announcements.v1"));
-    greeting["voice"] =
-        json!({"adapter": "edgeinstant", "model": voice.service.model(), "controls": 2});
+    voice.service.advertise(greeting);
     transport["voice_websocket"] = json!({
         "version": 1,
-        "protocol": super::listener::terminal_upgrade::VOICE_PROTOCOL,
+        "protocol": crate::voice::PROTOCOL,
     });
 }
 

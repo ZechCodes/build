@@ -14,6 +14,17 @@ function reassemble(parts) {
   return completed;
 }
 
+describe("a channel with a lower limit of its own", () => {
+  it.each([["whole", (text) => [text]], ["in parts", splitEnvelope]])("refuses one byte past it, %s", (_name, sent) => {
+    const accept = (bytes) => {
+      const reassembler = createReassembler(CHUNK_BYTES * 2);
+      return sent(envelopeOf(bytes)).map((part) => reassembler.accept(part)).at(-1);
+    };
+    expect(accept(CHUNK_BYTES * 2)).toBe(envelopeOf(CHUNK_BYTES * 2));
+    expect(() => accept(CHUNK_BYTES * 2 + 1)).toThrow(ChunkError);
+  });
+});
+
 describe("splitEnvelope", () => {
   it("sends an envelope that fits as itself", () => {
     const envelope = envelopeOf(CHUNK_BYTES);

@@ -6,6 +6,7 @@ import { httpRequest } from "./httpFetch.js";
 import { createLargeCallLane } from "./httpLargeCalls.js";
 import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 import { voiceOpeningSupport } from "./voiceAgent/descriptor.js";
+import { createSoleVoice } from "./voiceAgent/soleVoice.js";
 
 const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
@@ -82,32 +83,20 @@ function terminalAccess({ endpoint, opening, bridgeEpoch, current, closeListener
 
 function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }) {
   let accepted;
-  let previous;
+  const sole = createSoleVoice();
+  closeListeners.add(sole.retire);
   const voiceSupport = () => accepted && current() && endpoint.voiceCurrent?.(opening) ? accepted : null;
   return {
     voiceSupport,
     async openVoice(options) {
       const support = voiceSupport();
       if (!support) throw httpFailure("voice_unavailable");
-      options.signal?.throwIfAborted();
-      if (previous && !previous.signal.aborted) throw httpFailure("busy");
-      const attempt = new AbortController();
-      const signal = options.signal ? AbortSignal.any([attempt.signal, options.signal]) : attempt.signal;
-      const retire = () => attempt.abort(httpFailure("scope_ended"));
-      const dispose = () => closeListeners.delete(retire);
-      closeListeners.add(retire);
-      signal.addEventListener("abort", dispose, { once: true });
-      previous = { signal, retire };
-      const finish = (code) => { retire(); options.onEnd?.(code); };
-      try {
-        return await endpoint.openVoice(opening, { ...options, tools: support.tools ? options.tools : undefined, signal, onEnd: finish });
-      } catch (error) {
-        retire(); throw error;
-      }
+      return sole.open({ ...options, tools: support.tools ? options.tools : undefined },
+        (session) => endpoint.openVoice(opening, session));
     },
     acceptGreeting(greeting, options) {
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
-      previous?.retire();
+      sole.retire();
       accepted = voiceOpeningSupport(opening, greeting);
       return true;
     },

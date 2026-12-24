@@ -386,6 +386,7 @@ async function connectOverChannels(deviceId, attempt) {
     // right itself (#30): a restart keeps the channels open and owns its own
     // verdict, and two things judging one path reach it twice.
     session.watchRecovery(() => link.recovery.snapshot().recovering);
+    session.carryVoice?.(link);
     // The ring says which way each machine is carrying, read live off the link
     // (connectionStatus.js). It repaints on availability and on recovery, and a
     // re-nomination is neither — so a path that changed under a steady session
@@ -887,7 +888,7 @@ export function greetLiveBridge(context, {
     install: (selection) => {
       const adapter = session.installAdapter(selection, { writeOperations: context.writeOperations });
       adoptBridgeSelection(context, selection, adapter, greetingAuthority);
-      if (voiceProofBrowser() && session.transport === "http") {
+      if (voiceProofBrowser()) {
         void rememberVoiceProvider(session.deviceId, session.voiceSupport?.(), () => isCurrent() && context.adapter === adapter);
       }
       return adapter;

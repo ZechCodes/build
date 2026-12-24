@@ -12,7 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelState};
 use webrtc::peer_connection::{
     PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
     RTCIceCandidateInit, RTCIceTransportPolicy, RTCPeerConnectionIceEvent, RTCSessionDescription,
@@ -185,6 +185,30 @@ pub struct BrowserPeer {
 }
 
 impl BrowserPeer {
+    /// The voice channel, created on this connection's own association once it
+    /// carries, as the browser creates it on the first voice session.
+    pub async fn open_voice(&self) -> BrowserChannel {
+        let (label, id) = super::voice::VOICE_CHANNEL;
+        let channel = self
+            .connection
+            .create_data_channel(label, Some(negotiated_channel(id)))
+            .await
+            .expect("a negotiated channel needs no handshake");
+        let (session_id, session_key) = (&self.app.session_id, &self.app.session_key);
+        // The crate opens a channel created on a live association at once and
+        // raises no event for it, where a browser raises `onopen`.
+        assert_eq!(
+            channel.ready_state().await.expect("the channel is held"),
+            RTCDataChannelState::Open
+        );
+        BrowserChannel::watching(channel, session_id, session_key)
+    }
+
+    /// Take the whole connection down, as a reload or a replacement does.
+    pub async fn close(&self) {
+        self.connection.close().await.expect("the browser closes");
+    }
+
     /// Which kind of local candidate this browser's nominated pair won on —
     /// `host`, `srflx`, `prflx` or `relay` — read the same way the device reads
     /// its own, so a test asserts the path with the code that reports it.
@@ -222,32 +246,58 @@ impl BrowserChannel {
     /// One request over this channel, answered over this channel.
     pub async fn call(&mut self, method: &str, params: Value) -> Value {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.send_payload(json!({ "id": id, "method": method, "params": params }))
+            .await;
+        loop {
+            let payload = within_patience(self.next_payload()).await;
+            // The receipt says the device holds the request, not what it
+            // answers — the browser reads it the same way, as proof of
+            // delivery that leaves the call waiting.
+            if payload["id"] == json!(id) && payload.get("accepted").is_none() {
+                return payload;
+            }
+        }
+    }
+
+    /// One payload sealed for this session, in as many parts as it takes.
+    pub async fn send_payload(&self, payload: Value) {
         let envelope = client_request(
             &self.session_key,
             &self.session_id,
             DATA_FRAME_TYPE,
-            json!({ "id": id, "method": method, "params": params }),
+            payload,
         );
         let json = serde_json::to_string(&envelope).expect("an envelope serializes");
         for message in chunk::split(&json) {
             self.send_text(&message).await;
         }
+    }
+
+    /// The next payload the device sealed for this session, or nothing once it
+    /// took the channel down.
+    pub async fn next_payload(&mut self) -> Option<Value> {
         loop {
-            if let ChannelEvent::Envelope(json) = within_patience(self.events.recv()).await {
-                let envelope: Envelope =
-                    serde_json::from_str(&json).expect("the device sends envelopes");
-                let payload = transport::decrypt_envelope(&self.session_key, &envelope)
-                    .expect("the session key opens what the channel carried")
-                    .payload;
-                // The receipt says the device holds the request, not what it
-                // answers — the browser reads it the same way, as proof of
-                // delivery that leaves the call waiting.
-                if payload["id"] != json!(id) || payload.get("accepted").is_some() {
-                    continue;
-                }
-                return payload;
+            match self.events.recv().await? {
+                ChannelEvent::Opened => {}
+                ChannelEvent::Envelope(json) => return Some(self.unsealed(&json)),
             }
         }
+    }
+
+    /// Whether the device took this channel down, whatever it said first.
+    pub async fn closed_after_draining(&mut self) -> bool {
+        closed_within_patience(async {
+            while self.events.recv().await.is_some() {}
+            None::<()>
+        })
+        .await
+    }
+
+    fn unsealed(&self, json: &str) -> Value {
+        let envelope: Envelope = serde_json::from_str(json).expect("the device sends envelopes");
+        transport::decrypt_envelope(&self.session_key, &envelope)
+            .expect("the session key opens what the channel carried")
+            .payload
     }
 
     /// Put one message on the wire as it stands — what a test that is about the

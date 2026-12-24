@@ -719,7 +719,7 @@ async fn voice_upgrade_has_its_own_protocol_and_aggregate_limit() {
         header::SEC_WEBSOCKET_PROTOCOL,
         format!(
             "{}, ticket.{}",
-            super::VOICE_PROTOCOL,
+            crate::voice::PROTOCOL,
             URL_SAFE_NO_PAD.encode([0; 32])
         )
         .parse()

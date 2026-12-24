@@ -107,8 +107,13 @@ class World:
         agent = (state["chat"] or "::").split(":")[1]
         return {"page": page, "chat": next((names[agent] for names in self.names.values() if agent in names), None)}
 
-    def opened(self, before, after):
-        was, now = self.page(before), self.page(after)
+    def shown(self, target, state):
+        """What the page of a target shows. Right after it opened, the app may still be showing the last page or chat."""
+        page = {key: target[key] for key in ("project", "task") if key in target}
+        chat = {key: target[key] for key in ("project", "agent")} if "agent" in target else self.page(state)["chat"]
+        return {"page": page, "chat": chat}
+
+    def opened(self, was, now):
         page = now["page"] if now["page"] != was["page"] else {}
         chat = now["chat"] if now["chat"] != was["chat"] else None
         if page and chat and page["project"] == chat["project"]:

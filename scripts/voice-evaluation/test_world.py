@@ -14,10 +14,14 @@ def seeder(device, project):
         tasks={(project, "Fix it"): f"task-{device}"}, chats={(project, PROJECT_AGENT): {"agent": f"agent-{device}"}})
 
 
+def two_devices():
+    seeders = [seeder("goblin", "Kettle Recipes"), seeder("beast", "Harbor Site")]
+    return World(SimpleNamespace(bridges=[each.bridge for each in seeders]), seeders, account=None)
+
+
 class PageTest(unittest.TestCase):
     def setUp(self):
-        seeders = [seeder("goblin", "Kettle Recipes"), seeder("beast", "Harbor Site")]
-        self.world = World(SimpleNamespace(bridges=[each.bridge for each in seeders]), seeders, account=None)
+        self.world = two_devices()
 
     def test_tells_projects_with_the_same_id_apart_by_their_device(self):
         for device, project in (("goblin", "Kettle Recipes"), ("beast", "Harbor Site")):

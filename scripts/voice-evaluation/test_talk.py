@@ -1,10 +1,13 @@
 """python -m unittest test_talk"""
 
 import time
+from types import SimpleNamespace
 import unittest
 
+from cases import PROJECT_AGENT
 import talk
-from talk import Typed
+from talk import Talk, Typed
+from test_world import two_devices
 
 
 class Line:
@@ -32,6 +35,75 @@ class TypedTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(asking.can({"turns": [{"say": "Hello.", "nothing": True}]}))
         self.assertFalse(asking.can({"turns": [{"say": "What's waiting?"}, {"say": "Say yes.", "answer": {}}]}))
         self.assertFalse(asking.can({"turns": [{"say": "List them.", "interrupt": "Stop."}]}))
+
+
+class Asking:
+    def moved(self):
+        """Nothing here waits for a page that opened."""
+
+    async def ask(self, _app, _text):
+        return talk.now()
+
+
+class LateApp:
+    """Still shows the last page and chat the first time it is looked at after another page opened."""
+
+    def __init__(self, first):
+        self.shown = self.late = first
+
+    async def do(self, command, **address):
+        if command == "open":
+            self.late, self.shown = self.shown, showing(address["hash"].split("/")[2])
+        if command != "state":
+            return None
+        now, self.late = self.late, self.shown
+        return {**now, "live": True, "speakers": None, "asking": None}
+
+
+def showing(device):
+    return {"hash": f"#/device/{device}/project/proj-1", "chat": f"{device}:agent-{device}:1"}
+
+
+class Exchange:
+    reply, calls, busy, last_at = "Which one?", [], False, 0
+
+    def reacted_after(self, _moment):
+        return True
+
+    def sound_after(self, _moment):
+        return None
+
+
+class OpenedTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.addCleanup(setattr, talk, "SETTLED_SECONDS", talk.SETTLED_SECONDS)
+        talk.SETTLED_SECONDS = 0
+        self.world = two_devices()
+        self.world.read = self.nothing_happened
+        self.app = LateApp(showing("goblin"))
+        line = SimpleNamespace(events=[], given=[], since=lambda _mark: Exchange())
+        self.talk = Talk(self.app, line, self.world, Asking(), lambda: False, lambda _turn: None)
+
+    async def nothing_happened(self):
+        return {"tasks": {}, "messages": {}}
+
+    async def effects(self, **turn):
+        await self.talk.run({"turns": []})
+        return (await self.talk.turn({"say": "Send this agent hello.", **turn}))["effects"]
+
+    async def test_a_page_the_suite_turned_to_is_not_put_down_to_voice(self):
+        for when in ("show", "show_after_speech"):
+            with self.subTest(when):
+                self.app.shown = self.app.late = showing("goblin")
+                self.assertEqual(await self.effects(**{when: {"project": "Harbor Site", "agent": PROJECT_AGENT}}), [])
+
+    async def test_a_page_that_opened_by_itself_is(self):
+        self.talk.asking.ask = self.voice_opens_a_page
+        self.assertEqual(await self.effects(), [{"kind": "open", "project": "Harbor Site", "agent": PROJECT_AGENT}])
+
+    async def voice_opens_a_page(self, _app, _text):
+        await self.app.do("open", hash=showing("beast")["hash"])
+        return talk.now()
 
 
 if __name__ == "__main__":

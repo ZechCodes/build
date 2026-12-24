@@ -79,28 +79,26 @@ class Talk:
 
     async def run(self, case):
         """Returns what was seen in each turn."""
+        self.showing = self.world.page(await self.app.do("state"))
         await self.show(case)
         await self.app.do("start")
         self.account = await self.world.read()
-        self.state = await self.app.do("state")
         return [await self.turn(turn) for turn in case["turns"]]
 
     async def show(self, step, key="show"):
         if key in step:
             await self.app.do("open", **self.world.address(step[key]))
             self.asking.moved()
+            self.showing = self.world.shown(step[key], await self.app.do("state"))
 
     async def turn(self, turn):
         self.prepare_turn(turn)
-        if "show" in turn:
-            await self.show(turn)
-            self.state = await self.app.do("state")
+        await self.show(turn)
         mark = len(self.line.events)
         ended = await self.asking.ask(self.app, turn["say"])
         if "show_after_speech" in turn:
             await self.wait_until(ended)
             await self.show(turn, "show_after_speech")
-            self.state = await self.app.do("state")
         talked_on = None
         if "interrupt" in turn:
             ended, talked_on = await self.interrupt(turn["interrupt"])
@@ -112,11 +110,12 @@ class Talk:
         state, account = await self.app.do("state"), await self.world.read()
         changes = await self.world.effects(self.account, account)
         self.effects += changes
-        opened = self.world.opened(self.state, state)
+        showing = self.world.page(state)
+        opened = self.world.opened(self.showing, showing)
         if opened:
             self.asking.moved()
         effects = changes + opened
-        self.account, self.state = account, state
+        self.account, self.showing = account, showing
         heard = exchange.sound_after(ended)
         return {"reply": exchange.reply, "effects": effects, "received": self.line.given, "calls": exchange.calls,
                 "seconds": None if heard is None else round((heard - ended) / 1000, 2), "live": state["live"]}

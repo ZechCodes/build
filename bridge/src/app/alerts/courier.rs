@@ -34,6 +34,9 @@ pub(super) trait Due {
     fn post(&self, write: &mut AgentWrite<'_>, entity: &str) -> Result<(), String>;
 }
 
+/// Everything one source has due, oldest first.
+type AllDue = Result<Vec<Box<dyn Due>>, StoreError>;
+
 pub(super) struct Courier<'a> {
     pub state: &'a AppMutex,
     pub timer: &'a FrameTimer,
@@ -47,7 +50,7 @@ impl Courier<'_> {
     /// What an agent was given goes first: the answer to its own ask names what
     /// it still holds.
     pub(super) fn run(&self) -> bool {
-        let sources: [fn(&Self) -> Result<Vec<Box<dyn Due>>, StoreError>; 4] =
+        let sources: [fn(&Self) -> AllDue; 4] =
             [Self::handed, Self::posts, Self::taken, Self::endings];
         let mut waiting = false;
         for due in sources {
@@ -59,22 +62,22 @@ impl Courier<'_> {
         waiting
     }
 
-    fn handed(&self) -> Result<Vec<Box<dyn Due>>, StoreError> {
+    fn handed(&self) -> AllDue {
         Ok(HolderNews::grouped(self.notices(AlertNoticeKind::Handed)?))
     }
 
-    fn posts(&self) -> Result<Vec<Box<dyn Due>>, StoreError> {
+    fn posts(&self) -> AllDue {
         let posts = self.store.handed_posts()?.into_iter();
         Ok(posts
             .map(|post| Box::new(OwnerNews(post)) as Box<dyn Due>)
             .collect())
     }
 
-    fn taken(&self) -> Result<Vec<Box<dyn Due>>, StoreError> {
+    fn taken(&self) -> AllDue {
         Ok(HolderNews::grouped(self.notices(AlertNoticeKind::Taken)?))
     }
 
-    fn endings(&self) -> Result<Vec<Box<dyn Due>>, StoreError> {
+    fn endings(&self) -> AllDue {
         let endings = self.notices(AlertNoticeKind::Resolved)?.into_iter();
         Ok(endings
             .map(|notice| Box::new(Ending(notice)) as Box<dyn Due>)

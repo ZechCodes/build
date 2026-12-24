@@ -416,6 +416,18 @@ describe("a request that reaches a limit", () => {
     expect(await calls(2)).toEqual([refused, refused]);
   });
 
+  it.each([200, 360, 520])("takes a reply of %i ms after a stop, with limits of its own", async (ms) => {
+    const { handler, onStopped, calls, speak } = await live();
+    speak();
+    await calls(4);
+    const [first] = handler.mock.calls.at(-1);
+    speak(ms);
+    expect(await calls(3)).toEqual([refused, refused, undefined]);
+    expect(onStopped).toHaveBeenCalledTimes(3);
+    // The user may have opened another page since they last said what they want.
+    if (ms < 500) expect(handler.mock.calls.at(-1)[0].spokenSince).toBe(first.spokenSince);
+  });
+
   it("takes the next request the user presses to make", async () => {
     const { voice, calls } = await live({ mode: "ptt" });
     voice.press("button");
@@ -454,6 +466,19 @@ describe("a request that reaches a limit", () => {
     voice.stop();
     late.resolve(refused);
     await last;
+    expect(endTurn).not.toHaveBeenCalled();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when voice is stopped while a stop waits for another call", async () => {
+    const { voice, endTurn, onStopped, handler, calls } = await live();
+    handler.mockReturnValueOnce(new Promise(() => {}));
+    const slow = calls(1);
+    const last = calls(3);
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(4));
+    voice.stop();
+    expect(await slow).toEqual([{ error: "cancelled" }]);
+    expect((await last).at(-1)).toBeUndefined();
     expect(endTurn).not.toHaveBeenCalled();
     expect(onStopped).not.toHaveBeenCalled();
   });

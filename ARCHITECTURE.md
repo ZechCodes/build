@@ -1991,7 +1991,11 @@ project were open when.
 A model can repeat a call without end, so `requestLimits.js` bounds what one
 request may do (`REQUEST_LIMITS`). A request lasts from the user speaking (500 ms
 of new speech, as `speechClock.js` counts it) or pressing to talk until they next
-do. A spoken update, Mute, Hold or an approval on screen does not start one. It
+do. Once a request was stopped, about 200 ms of sound starts the next one, because
+the user was just told to ask again and may only say "yes". A click is too short.
+A cough may start one, which then has the same limits. Such a short sound does
+not move the start of speech above, so a page opened since is still noticed. A
+spoken update, Mute, Hold or an approval on screen does not start a request. It
 allows:
 
 - Three refused tries in a row: the first and two corrections. Calls the model

@@ -67,9 +67,10 @@ only takes an answer from somebody it has heard.
 For each failure it says whether the facts had reached the model. If they had,
 the mistake is the model's; if it looked and was not given them, it is Build's.
 The run confirms whatever voice proposes, and says when the confirmation already
-showed the mistake. "Voice ended by itself" lists conversations that stopped before
-the suite stopped them, whether or not the case was correct. "Dictated work" lists every message beside what was sent, so
-that a person can check the wording.
+showed the mistake. "Voice ended by itself" lists conversations that stopped
+before the suite stopped them, whether or not the case was correct. "Dictated
+work" lists every message beside what was sent, so that a person can check the
+wording.
 
 ## Adding cases
 

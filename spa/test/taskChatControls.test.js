@@ -88,6 +88,14 @@ it("keeps the card of a picture that failed when the message's files are drawn a
   expect(asked(), "a refusal is not asked again by itself").toBe(1);
 });
 
+it("draws the message's files in the state each is known to be in", async () => {
+  const { taskMessageParts } = await import("../src/core/trackerTaskRender.js");
+  const shot = { path: "tasks/task-1/first.png", name: "first.png", mime: "image/png", size: 12 };
+  const parts = taskMessageParts({ ...base, attachments: [shot] }, { stateOf: () => ({ phase: "failed" }) });
+  host.innerHTML = parts.find(({ name }) => name === "attachments").html;
+  expect(query(".media-card").dataset.mediaPhase).toBe("failed");
+});
+
 it("shows nothing extra for a task without a body", async () => {
   await mount({ body: "" });
   expect(message().hidden).toBe(true);

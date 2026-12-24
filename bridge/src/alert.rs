@@ -234,7 +234,7 @@ impl CommentDelivery {
     }
 
     /// The agent that gets it because the level keeps it from the user.
-    fn handed_to(&self) -> Option<&str> {
+    pub fn handed_to(&self) -> Option<&str> {
         match &self.alert_holder {
             Some(AlertHolder::Agent { agent_id }) => Some(agent_id),
             Some(AlertHolder::User) => None,

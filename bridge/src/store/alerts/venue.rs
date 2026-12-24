@@ -221,17 +221,44 @@ pub(super) fn workspace_id(
 
 /// Who gets what is raised on this agent or task when the user does not.
 pub(super) fn owner_of(conn: &Connection, source_id: &str) -> Result<Option<String>, StoreError> {
+    Ok(found(conn, source_id)?.and_then(|found| found.owners.into_iter().next()))
+}
+
+/// This agent's thread or this task, as routing sees it now. Its owner is the
+/// one agent that can be told, and nobody when that agent's run is over.
+pub(super) fn venue_of(
+    conn: &Connection,
+    source_id: &str,
+) -> Result<Option<AlertVenue>, StoreError> {
+    let Some(found) = found(conn, source_id)? else {
+        return Ok(None);
+    };
+    let mut venue = AlertVenue {
+        level: found.level,
+        level_set_by: found.level_set_by,
+        owner: found.owners.into_iter().next(),
+    };
+    if let Some(owner) = &venue.owner {
+        if !available(conn, owner)? {
+            venue.owner = None;
+        }
+    }
+    Ok(Some(venue))
+}
+
+fn found(conn: &Connection, source_id: &str) -> Result<Option<Found>, StoreError> {
     if let Some(facts) = agent(conn, source_id)? {
         let project = Project::read(conn, &project_path(conn, &facts.entity_id)?)?;
-        return Ok(project.owners(source_id)?.into_iter().next());
+        return project.thread(source_id);
     }
     let path: Option<String> = conn
         .prepare_cached("SELECT project_key FROM tracker_tasks WHERE id=?1")?
         .query_row([source_id], |row| row.get(0))
         .optional()?;
-    let Some(path) = path else { return Ok(None) };
-    let task = Project::read(conn, &path)?.task(source_id)?;
-    Ok(task.and_then(|found| found.owners.into_iter().next()))
+    match path {
+        Some(path) => Project::read(conn, &path)?.task(source_id),
+        None => Ok(None),
+    }
 }
 
 /// One project's agents and tasks, as routing asks about them.

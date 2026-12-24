@@ -52,6 +52,17 @@ impl TaskEditFootprint {
     }
 }
 
+/// Why an agent is told of a change to a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToldAs {
+    Tracker,
+    /// The change that finished the task took it off the list.
+    FormerTracker,
+    /// The task's level keeps the comment from the user. Tracking has nothing
+    /// to do with it.
+    Owner,
+}
+
 #[derive(Clone)]
 pub(crate) enum TrackerNoticeAnchor {
     Event(String),
@@ -268,7 +279,7 @@ impl Store {
         task: &Task,
         anchor: &TrackerNoticeAnchor,
         agent: &str,
-        finishing: bool,
+        told_as: ToldAs,
     ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
@@ -279,7 +290,9 @@ impl Store {
         if current.project_path != task.project_path {
             return Ok(None);
         }
-        let still_tracking = finishing || current.trackers.iter().any(|tracker| tracker == agent);
+        let owner = told_as == ToldAs::Owner;
+        let still_tracking =
+            told_as != ToldAs::Tracker || current.trackers.iter().any(|tracker| tracker == agent);
         let (id, comment) = match anchor {
             TrackerNoticeAnchor::Event(id) => (id, false),
             TrackerNoticeAnchor::Comment(id) => (id, true),
@@ -293,17 +306,17 @@ impl Store {
                      SELECT preceding_event_sequence FROM tracker_notice_comments
                      WHERE task_id = ?1 AND comment_id = ?2 AND ?5
                  )
-                 SELECT NOT EXISTS (
+                 SELECT (?6 OR NOT EXISTS (
                      SELECT 1 FROM tracker_notice_events AS newer
                      WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
                        AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 0
-                 ) AND (?4 OR EXISTS (
+                 )) AND (?4 OR EXISTS (
                      SELECT 1 FROM tracker_notice_events AS newer
                      WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
                        AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 1
                  ))
                  FROM planned",
-                params![task.id, id, agent, still_tracking, comment],
+                params![task.id, id, agent, still_tracking, comment, owner],
                 |row| row.get(0),
             )
             .optional()?
@@ -446,7 +459,7 @@ mod tests {
         let moved = move_task(&store, task.clone(), "ready", LATER);
         let anchor = TrackerNoticeAnchor::Event(moved.id);
         assert!(store
-            .tracker_notice_candidate(&task, &anchor, AGENT, false)
+            .tracker_notice_candidate(&task, &anchor, AGENT, ToldAs::Tracker)
             .unwrap()
             .is_some());
 
@@ -454,7 +467,7 @@ mod tests {
             .append_tracker_task_event(&untrack("2026-12-16T21:31:12.125Z"))
             .unwrap();
         assert!(store
-            .tracker_notice_candidate(&task, &anchor, AGENT, false)
+            .tracker_notice_candidate(&task, &anchor, AGENT, ToldAs::Tracker)
             .unwrap()
             .is_none());
     }

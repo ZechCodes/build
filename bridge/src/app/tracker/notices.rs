@@ -22,10 +22,12 @@
 //!    not turn a landed change into a refused one.
 
 use super::comment_addressee::CommentAddressee;
+use super::comment_audience::CommentReaders;
 use super::TaskWrite;
 use crate::app::runtime::agents::endpoints::AddressedAgent;
 use crate::app::transactions::AgentWrite;
 use crate::app::{AppState, PendingAgentTurn, TurnText};
+use crate::store::ToldAs;
 use crate::templates::{
     fill, MESSAGE_TASK_CHANGED, MESSAGE_TASK_COMMENT, MESSAGE_TASK_COMMENT_NOT_FOR_YOU,
     MESSAGE_TASK_COMMENT_ON_YOURS,
@@ -36,7 +38,15 @@ use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
 pub(super) struct TrackerNotices {
     pub(super) envelope: TaskEnvelope,
     pub(super) notice: TaskNotice,
-    pub(super) recipients: Vec<(String, NoticeWords)>,
+    pub(super) recipients: Vec<NoticeRecipient>,
+}
+
+/// One agent told of a write.
+#[derive(Clone)]
+pub(super) struct NoticeRecipient {
+    pub(super) agent_id: String,
+    pub(super) words: NoticeWords,
+    pub(super) told_as: ToldAs,
 }
 
 /// What one recipient is told: a line, and the recordings of a comment that is
@@ -115,7 +125,10 @@ impl AppState {
             return;
         };
         super::scoped::defer_inline_notices(self, project, write, &mut notices);
-        for (agent_id, words) in notices.recipients {
+        for NoticeRecipient {
+            agent_id, words, ..
+        } in notices.recipients
+        {
             let delivered = self
                 .entity_of_agent(&agent_id)
                 .ok_or_else(|| format!("unknown agent_id: {agent_id}"))
@@ -135,7 +148,11 @@ impl AppState {
     }
 
     pub(super) fn prepare_tracker_notices(&self, write: &TaskWrite) -> Option<TrackerNotices> {
-        let mut told = trackers_to_tell(write);
+        let CommentReaders {
+            mut told,
+            owner,
+            by_alert,
+        } = self.comment_readers(write, trackers_to_tell(write));
         self.suppress_author_verdict_notice(write, &mut told);
         if write.comments.is_empty() {
             match self.pending_task_delivery_holder(&write.task) {
@@ -179,6 +196,7 @@ impl AppState {
         let audience = self.comment_audience(write, &notice, &told);
         let recipients = told
             .into_iter()
+            .filter(|agent_id| by_alert.as_ref() != Some(agent_id))
             .map(|agent_id| {
                 let line = recipient_line(&notice, &write.task, &who, &agent_id, addressing);
                 let line = match &audience {
@@ -190,7 +208,15 @@ impl AppState {
                 } else {
                     Vec::new()
                 };
-                (agent_id, NoticeWords { line, recordings })
+                NoticeRecipient {
+                    told_as: if owner.as_ref() == Some(&agent_id) {
+                        ToldAs::Owner
+                    } else {
+                        ToldAs::Tracker
+                    },
+                    agent_id,
+                    words: NoticeWords { line, recordings },
+                }
             })
             .collect();
         Some(TrackerNotices {

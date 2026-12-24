@@ -5,14 +5,43 @@
 //! an alert at `alerts`, none at `muted`. Each notice names the rest of that
 //! audience, so no reader passes the comment on to somebody who has it.
 //!
-//! Only the WORDS change. The audience is read from the recipients already
-//! chosen for this write, and nobody is told because of it.
+//! What the level keeps from the user goes to the task's owner instead, which
+//! is then one of that audience. Otherwise only the WORDS change: the audience
+//! is read from the recipients already chosen for this write.
 
 use super::TaskWrite;
+use crate::alert::CommentDelivery;
 use crate::app::AppState;
 use crate::templates::{fill, MESSAGE_TASK_COMMENT_ALREADY_NOTIFIED};
 use crate::thread::TaskNotice;
 use crate::tracker::Actor;
+
+/// The agents one write's notices are for.
+#[derive(Default)]
+pub(super) struct CommentReaders {
+    pub told: Vec<String>,
+    /// Told because the task's level keeps the comment from the user.
+    pub owner: Option<String>,
+    /// The agent its alert went to, which hears of the alert and needs no
+    /// notice of the comment as well.
+    pub by_alert: Option<String>,
+}
+
+impl CommentReaders {
+    fn of(delivery: &CommentDelivery) -> Self {
+        let told = delivery.agents().into_iter().map(str::to_owned).collect();
+        let handed_to = delivery.handed_to().map(str::to_owned);
+        let (owner, by_alert) = match delivery.alert_holder {
+            Some(_) => (None, handed_to),
+            None => (handed_to, None),
+        };
+        Self {
+            told,
+            owner,
+            by_alert,
+        }
+    }
+}
 
 /// Everyone one agent comment was sent to.
 pub(super) struct CommentAudience {
@@ -49,6 +78,36 @@ impl CommentAudience {
 }
 
 impl AppState {
+    /// `trackers`, and whoever is handed the agent's comment in the user's
+    /// place.
+    pub(super) fn comment_readers(
+        &self,
+        write: &TaskWrite,
+        trackers: Vec<String>,
+    ) -> CommentReaders {
+        let delivery = write
+            .comments
+            .first()
+            .filter(|comment| comment.author.agent_id().is_some())
+            .and_then(|comment| {
+                let store = self.tracker_store().ok()?;
+                match store.comment_delivery(comment, trackers.clone()) {
+                    Ok(delivery) => delivery,
+                    Err(error) => {
+                        eprintln!("read who hears of {}: {error}", comment.id);
+                        None
+                    }
+                }
+            });
+        match delivery {
+            Some(delivery) => CommentReaders::of(&delivery),
+            None => CommentReaders {
+                told: trackers,
+                ..CommentReaders::default()
+            },
+        }
+    }
+
     /// The audience of the agent's comment this notice names, when it names
     /// one. `told` is who the write's notices go to.
     pub(super) fn comment_audience(

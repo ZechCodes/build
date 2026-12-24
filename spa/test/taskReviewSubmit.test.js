@@ -1,5 +1,6 @@
 // Reviews against the greeting a real bridge sends: it lists no durable
 // acceptance for tasks.comment, so they go as ordinary comments.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createTaskReviewBatch, readTaskReviewDraft, submitVoiceReviewBatch } from "../src/core/taskReviewBatch.js";
@@ -52,8 +53,10 @@ beforeEach(() => {
 });
 afterEach(() => { for (const model of mounted.splice(0)) model.dispose(); vi.unstubAllGlobals(); });
 
-it("uses a greeting without durable task comments", () => {
-  expect(realGreeting().ack_confirm_methods.length).toBeGreaterThan(0);
+it("uses the bridge's own list of durable methods, without task comments", () => {
+  const source = readFileSync("../bridge/src/api/writes.rs", "utf8");
+  const [, list] = source.match(/ACK_CONFIRM_METHODS: &\[&str\] = &\[([^\]]*)\]/);
+  expect(realGreeting().ack_confirm_methods).toEqual([...list.matchAll(/"([^"]+)"/g)].map(([, method]) => method));
   expect(realGreeting().ack_confirm_methods).not.toContain("tasks.comment");
 });
 

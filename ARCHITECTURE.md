@@ -5220,8 +5220,26 @@ the tray until terminal success, preserving recovery after an accepted write
 later fails. A failed predecessor holds unsent descendants; Edit pending
 comments cancels only never-attempted descendants and restores failed/unsent
 notes for correction, retaining successful-prefix and uncertain-outcome evidence.
-An outbox enqueue refusal keeps the prepared batch and offers Retry saved review
+An outbox storage failure keeps the prepared batch and offers Retry saved review
 with the same operation IDs; it never discards an ambiguously persisted intent.
+
+The outbox takes a method only when the bridge lists it in
+`ack_confirm_methods`, and no bridge lists `tasks.comment`, so reviews go as
+ordinary comments (#1949). `taskReviewDelivery.js` picks the route: the outbox
+when it accepts the method or its rows were already attempted, otherwise
+`taskReviewSend.js`. A review the outbox refused or declined moves to the
+ordinary route on retry, after its unsent rows are cancelled. A review submitted
+before the device connected moves without being asked again. The bridge keeps no
+operation ID for these comments, so the sender reads the task first, records
+each attempt on the saved submission before sending it, and sends one comment at
+a time under a Web Lock shared by every tab. A refusal other than `internal`
+means the comment was not stored. After any other failure it reads the task and
+looks for the comment among entries that were not there before. If it finds
+none, the outcome is shown as unknown; Retry looks again and sends only once
+`ANSWER_TIMEOUT_MS` has passed since the attempt. A retry continues after the
+last accepted comment, and drafts stay until every comment is accepted. Voice
+verdicts (`submitVoiceReviewBatch`) use the same delivery. Tests build the
+greeting from `fixtures/api/v1/session.hello.json`, never by hand.
 
 PR-style opening is a service in `bridge/src/reviews/opening.rs`, exposed by
 wire 3.15.0's typed RPC and MCP adapters (#405). `api/v1/reviews.rs` owns the

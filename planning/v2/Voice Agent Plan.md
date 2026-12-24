@@ -514,7 +514,7 @@ turn. Never depend on a mid-session `session.update`.
 | `send_instruction` | Show target machine, project, agent, conversation, chosen model and exact plain text. Warn that a coding agent may act on it. After policy approval use the existing target chat delivery path below. |
 | `list_requests`, `open_request` | `trackerAttentionModel.js::unreadAsks/taskAttention`, `watchedTaskRows.js` and `taskTimelineWindow.js` identify pending asks. Opening the matching task's normal decision UI is navigation only. |
 | `answer_request` | Revalidate the specific open ask and allowed answer. Reuse the text-only `taskChatComposer.js` delivery path with `tasks.comment` and exact `reply_to` for requests answered by task reply. Keep privileged decisions in their dedicated surfaces. No generic approval verb. |
-| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
+| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion, sent as ordinary comments unless the bridge lists durable acceptance for them). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
 
 Enforce [permissions](#permissions) before disclosure or dispatch. Validate typed arguments and
 bounds. Show the destination, saved task or delivery state from Build. An unknown outcome stays

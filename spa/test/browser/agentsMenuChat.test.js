@@ -337,16 +337,20 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     await agentsButton(page).click();
     await page.keyboard.type("check");
     await agentRow(page, "Checker").waitFor();
-    await page.evaluate(() => { window.__bar = document.querySelector("#toolbar .toolbar"); });
+    await page.evaluate(() => {
+      window.__drawn = document.querySelector("#toolbar .toolbar > :not([data-voice-toolbar])");
+      window.__slot = document.querySelector("#toolbar [data-voice-toolbar]");
+    });
     await page.evaluate(renameStandingWorkspace, "Billing work");
-    await page.waitForFunction(() => !window.__bar.isConnected);
+    await page.waitForFunction(() => !window.__drawn.isConnected);
 
     const filter = menu(page).locator(".tb-filter");
     expect(await filter.inputValue()).toBe("check");
     expect(await filter.evaluate((node) => node === document.activeElement)).toBe(true);
     expect(await agentRow(page, "Checker").isVisible()).toBe(true);
     expect(await agentsButton(page).getAttribute("aria-expanded")).toBe("true");
-    // The redrawn bar has a new voice slot, which still waits for the menu.
+    // The bar redraws around its voice slot, which still waits for the menu.
+    expect(await page.evaluate(() => window.__slot.isConnected)).toBe(true);
     expect(await isInert(voice)).toBe(true);
     await control.waitFor({ state: "hidden" });
     await captureLayout(page, `agents-voice-${at.form}-redrawn.png`);

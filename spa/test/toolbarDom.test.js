@@ -476,7 +476,7 @@ describe("the workspace toolbar", () => {
     const heading = menu().querySelector(".tb-workspaces-heading");
     expect(heading.textContent.trim()).toBe("Workspaces");
     expect(heading.nextElementSibling).toBe(menu().querySelector(".tb-workspace-group"));
-    expect([newWorkspaceLabel(), newWorkspace().title]).toEqual(["New workspace in relaydb", "New workspace in relaydb"]);
+    expect([newWorkspaceLabel(), newWorkspace().title]).toEqual(["New workspace in relaydb · workshop", "New workspace in relaydb · workshop"]);
     expect(menu().querySelectorAll("[data-create]")).toHaveLength(1);
   });
 
@@ -523,7 +523,7 @@ describe("the workspace toolbar", () => {
     await refreshFeed();
     feed = { ...feed, projects };
     expect(bar().querySelector("[data-project-return]").textContent).toContain("Renamed relaydb");
-    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb");
+    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb · workshop");
     menu().querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       deviceId: "dev-1", projectId: "p1", projectName: "Renamed relaydb", fixedProject: true,
@@ -544,8 +544,8 @@ describe("the workspace toolbar", () => {
     expect(document.activeElement).toBe(filter);
     expect(filter.value).toBe("payment");
     expect([filter.selectionStart, filter.selectionEnd]).toEqual([1, 4]);
-    expect(filter.getAttribute("aria-label")).toBe("Search agents and workspaces in Renamed relaydb");
-    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb");
+    expect(filter.getAttribute("aria-label")).toBe("Search agents and workspaces in Renamed relaydb · workshop");
+    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb · workshop");
   });
 
   // The switcher and the rail row are two lists of the same workspaces, so a
@@ -597,7 +597,7 @@ describe("the workspace toolbar", () => {
     const local = openPicker();
     await new Promise((done) => setTimeout(done, 50));
     expect(menu()).toBe(local);
-    expect(local.querySelector(".tb-filter").placeholder).toBe("Search agents and workspaces in relaydb");
+    expect(local.querySelector(".tb-filter").getAttribute("aria-label")).toBe("Search agents and workspaces in relaydb · workshop");
     expect(listedWorkspaces()).toEqual(["payment-work"]);
     expect(document.activeElement).toBe(local.querySelector(".tb-filter"));
   });
@@ -1156,7 +1156,7 @@ describe("cached environment navigation", () => {
     popup.querySelector(".tb-filter").value = "Finished";
     popup.querySelector(".tb-filter").dispatchEvent(new Event("input"));
     expect(listedWorkspaces()).toEqual(["Finished work"]);
-    expect(newWorkspaceLabel()).toBe("New workspace in relaydb");
+    expect(newWorkspaceLabel()).toBe("New workspace in relaydb · workshop");
     popup.querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", deviceId: "dev-1", fixedProject: true }));
   });

@@ -819,8 +819,7 @@ const menuAgents = () => everyAgentRow(feed).filter((agent) => agent.projectKey 
 function updateScopedSearchLabel(group) {
   const filter = open.element.querySelector(".tb-filter");
   const label = agentSearchLabel(group);
-  if (filter.placeholder === label) return;
-  filter.placeholder = label;
+  if (filter.getAttribute("aria-label") === label) return;
   filter.setAttribute("aria-label", label);
 }
 

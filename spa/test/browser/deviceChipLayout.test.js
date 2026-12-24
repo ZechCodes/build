@@ -96,10 +96,21 @@ it.each(cases)("follows each project with its device on a %s in %s", async (labe
     await expect.poll(() => searchTab(page, "Projects").getAttribute("aria-selected")).toBe("true");
     await shot("search-projects");
     await expectChips(page, ".global-search-results", names);
+    const outline = (selected) => page.locator(`.global-search-results [aria-selected="${selected}"] ${CHIP}`).first()
+      .evaluate((chip) => getComputedStyle(chip).borderTopColor);
+    expect(await outline(true)).not.toBe(await outline(false));
     await page.keyboard.press("Escape");
 
     await page.locator('[data-select="agents"]').click();
     await page.locator(".tb-picker").waitFor();
     await shot("agents-menu");
+    const hint = page.locator(".tb-picker .tb-filter");
+    expect(await hint.getAttribute("aria-label")).toBe("Search agents and workspaces in Build · Workshop");
+    expect(await hint.evaluate((field) => {
+      const words = document.createElement("canvas").getContext("2d");
+      words.font = getComputedStyle(field).font;
+      const { paddingLeft, paddingRight } = getComputedStyle(field);
+      return words.measureText(field.placeholder).width <= field.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+    })).toBe(true);
   }, size);
 }, 60_000);

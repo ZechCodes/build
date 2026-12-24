@@ -21,7 +21,7 @@ const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_
 export function agentMenuShellHtml(group, query) {
   const label = agentSearchLabel(group);
   return `<div class="tb-menu-head"><label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
-      <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(query)}"
+      <input class="tb-filter mini" type="text" placeholder="Search agents and workspaces" value="${esc(query)}"
         aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>
       <button class="tb-row-icon" data-start-agent type="button" aria-label="New agent" title="New agent">${newAgentIcon}</button></div>
     <div class="tbmenu-list"></div>

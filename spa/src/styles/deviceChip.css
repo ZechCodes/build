@@ -5,6 +5,8 @@
   color:var(--secondary, var(--ink2)); font-size:12px; font-weight:500; line-height:16px;
 }
 .chat-head-device[hidden] { display:none; }
+/* The highlight of a chosen row is as light as the usual outline. */
+[aria-selected="true"] .chat-head-device { border-color:color-mix(in srgb, currentColor 45%, transparent); }
 /* A project's name and its chip as one unit: the name gives way first. The
    chip's cap is a length, because a percentage of a box that is itself sized
    to its contents would cut the chip beside a short name. */

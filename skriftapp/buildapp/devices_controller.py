@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from buildapp import ephemeral_tokens, pairing_crypto, presence
 from buildapp.accounts import account_policy
+from buildapp.alpha_membership import is_a_members_device, is_alpha_member
 from buildapp.bridge_http_models import BridgeHttpEndpoint
 from buildapp.clock import utc_now
 from buildapp.desktop_auth import build_auth_guard
@@ -49,6 +50,10 @@ GATEWAY_TOKEN_PREFIX = "gw_"
 #: Where a bridge posts its signed liveness beat (``planning/v2/Strict P2P
 #: Transport Spec.md`` rule 6). Public: the signature is the authentication.
 HEARTBEAT_ROUTE_PATH = "/api/devices/heartbeat"
+#: The one refusal that says this device has lost its authority: a bridge that reads it
+#: ends its WebRTC connections. ``bridge/tests/fixtures/heartbeat_refusal.txt`` pins the
+#: text for both sides; no other refusal may use it.
+HEARTBEAT_REFUSAL = "heartbeat not authorized"
 
 _replay_guard = presence.replay_guard()
 
@@ -211,8 +216,8 @@ class DevicesController(Controller):
         is ``last_seen_at``; ``GET /api/devices`` derives ``status`` from that."""
         reported = read_heartbeat(await read_json_object(request))
         device = await db_session.get(Device, reported.device_id)
-        if device is None or not device.approved or device.owner_user_id is None:
-            raise NotAuthorizedException("heartbeat not authorized")
+        if not await is_a_members_device(db_session, device):
+            raise NotAuthorizedException(HEARTBEAT_REFUSAL)
         challenge = presence.heartbeat_challenge(
             str(reported.device_id), reported.timestamp
         )
@@ -385,7 +390,8 @@ class DevicesController(Controller):
     async def internal_device(
         self, device_id: UUID, db_session: AsyncSession
     ) -> Response:
-        """The relay reads a device's pinned key + approval to authenticate /ws/device."""
+        """The relay reads a device's pinned key + approval to authenticate /ws/device.
+        Approval stands only while the owner is a member."""
         device = await db_session.get(Device, device_id)
         if device is None:
             raise NotFoundException()
@@ -395,7 +401,7 @@ class DevicesController(Controller):
                 "name": device.name,
                 "identity_public_key_b64": device.identity_public_key_b64,
                 "transport_public_key_b64": device.transport_public_key_b64,
-                "approved": device.approved,
+                "approved": await is_a_members_device(db_session, device),
                 "owner_user_id": str(device.owner_user_id) if device.owner_user_id else None,
                 "rtc_allowed": await rtc_allowed(db_session, device),
             }
@@ -409,7 +415,7 @@ class DevicesController(Controller):
         user_id = await ephemeral_tokens.holder_of(
             db_session, purpose=GATEWAY_TOKEN_PURPOSE, raw=token, now=utc_now()
         )
-        if user_id is None:
+        if user_id is None or not await is_alpha_member(db_session, user_id):
             raise NotFoundException()
         return Response({"user_id": str(user_id)})
 

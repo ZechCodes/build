@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
 
-function fixture({ schema = async () => [], current = () => true, openStream, onHeard } = {}) {
+function fixture({ schema = async () => [], startingMap = async () => undefined, current = () => true, openStream, onHeard } = {}) {
   const calls = [];
   const audioReady = Promise.withResolvers();
   const audio = {
@@ -19,19 +19,20 @@ function fixture({ schema = async () => [], current = () => true, openStream, on
   const session = connectVoiceSession({
     authority: { current, open },
     startAudio: audioStart, canSend: () => send, signal: abort.signal,
-    schema, onHeard, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
+    schema, startingMap, onHeard, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
   });
   return { audio, audioStart, audioReady, open, stream, session, calls, abort, sending: (value) => { send = value; } };
 }
 
 it("requests audio in the gesture and loads tool definitions before the provider opens", async () => {
   const schema = vi.fn(async () => [{ name: "read" }]);
-  const { audioStart, audioReady, open, session } = fixture({ schema });
+  const startingMap = async () => ({ devices: [], complete: true });
+  const { audioStart, audioReady, open, session } = fixture({ schema, startingMap });
   expect(audioStart).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
   audioReady.resolve();
   await session.ready;
-  expect(open.mock.calls[0][0]).toMatchObject({ tools: [{ name: "read" }],
+  expect(open.mock.calls[0][0]).toMatchObject({ tools: [{ name: "read" }], startingMap: { devices: [], complete: true },
     onToolCall: expect.any(Function), onToolRetired: expect.any(Function) });
 });
 

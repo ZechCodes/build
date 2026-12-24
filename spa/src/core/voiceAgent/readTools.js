@@ -1,48 +1,64 @@
-import { readCached } from "../localCache.js";
-import { environmentsAddress, readCachedEnvironments } from "../environmentCache.js";
-import { searchResults } from "../globalSearchModel.js";
+import { rankedRows } from "../globalSearchModel.js";
 import { createTaskLookupReader } from "../taskAggregateReads.js";
 import { knownDeviceContext } from "../deviceContexts.js";
 import { taskConversationKey } from "../inboxConversations.js";
+import { columnName } from "../trackerModel.js";
 import { inboxTaskRoute } from "../watchedTaskRows.js";
-import { currentBuildContext, displayText, fromDevices, PAGE_SIZE, voiceDeviceName } from "./context.js";
-import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+import { currentBuildContext } from "./context.js";
+import { askedExactly, pendingTaskAsks, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+import { displayText } from "./displayText.js";
+import { packedList } from "./listAnswers.js";
+import { namedPlaces, namedStatus } from "./placeFilters.js";
+import { isRequest } from "./pendingRequests.js";
+import { refused } from "./refusals.js";
+import { taskReading } from "./taskReading.js";
+import { taskTitle } from "./voiceRows.js";
 
-const page = (rows, at, describe = (value) => value) => {
-  const start = Math.min(at ?? 0, 100);
-  const end = start + PAGE_SIZE;
-  return { rows: rows.slice(start, end).map(describe), ...(rows.length > end ? { next_offset: end } : {}) };
-};
-
-const searchRows = (directory, tab, args, sources = directory.sources) => {
-  const result = searchResults(sources, { tab, query: args.query });
-  const rows = result.sections.flatMap((section) => section.rows);
-  return page(rows, args.offset, directory.describe);
-};
-
-const coverage = (directory) => ({
-  incomplete: !directory.projectsKnown || !directory.tasksKnown,
-  missing_projects: directory.missingProjects,
+const NOUNS = Object.freeze({ devices: "devices", environments: "environments", projects: "projects",
+  workspaces: "workspaces", agents: "agents", tasks: "tasks" });
+const FINISHED = Object.freeze({
+  projects: (count) => `${count} archived projects are not listed.`,
+  agents: (count) => `${count} ended agents are not listed. Ask with status ended to see them.`,
+  tasks: (count) => `${count} finished tasks are not listed. Ask with status Done or Closed to see them.`,
 });
 
-const cachedResult = (value) => ({ status: "looked_up", cached: true, ...value });
+/** What a list cannot show because Build has not saved it yet. */
+function gaps(directory, kind) {
+  const missing = directory.unloaded[kind];
+  const projects = kind === "tasks" ? directory.projectsWithoutTasks : 0;
+  return [
+    kind === "devices" && directory.hidden,
+    missing.length && `Build has not loaded ${missing.join(", ")} yet, so some ${NOUNS[kind]} may be missing.`,
+    projects && `Tasks in ${projects} projects are not loaded, so some may be missing.`,
+  ];
+}
+
+/** One kind of thing, narrowed by place, status and words. */
+function listPlan(title, kind, args, directory) {
+  const { within, refusal: noPlace } = namedPlaces(args, directory);
+  const { status, refusal: noStatus } = namedStatus(args.status, kind, directory);
+  if (noPlace || noStatus) return noPlace ?? noStatus;
+  const inPlace = directory.sources[kind].filter(within);
+  return lookedUp(title, directory.scopeLabel, () => {
+    const wanted = status ? inPlace.filter((row) => row.status === status) : inPlace;
+    const rows = rankedRows(wanted, { query: args.query, finished: Boolean(status) });
+    const finished = args.query || status ? 0 : inPlace.filter((row) => row.finished).length;
+    return packedList(rows.map(directory.describe), { at: args.offset,
+      notes: [finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean) });
+  });
+}
+
+/** `onShared` in a result runs once voice is really given the rest of it. */
 const lookedUp = (title, target, load) => ({
   title, target, execute: async (commit) => {
-    const result = await load(commit);
-    return commit(() => result?.error ? result : { status: "looked_up", ...result });
+    const { onShared, ...result } = await load(commit) ?? {};
+    return commit(() => {
+      if (result.error) return result;
+      onShared?.();
+      return { status: "looked_up", ...result };
+    });
   },
 });
-
-async function environments(directory, offset) {
-  const lists = await fromDevices(directory.devices.map(({ id }) => id), async (id) => {
-    const known = await readCached(environmentsAddress(id));
-    return { rows: await readCachedEnvironments(id), known: Array.isArray(known?.value), device: voiceDeviceName(id) };
-  });
-  const rows = lists.flatMap(({ rows, device }) => (rows ?? []).map((row) => ({
-    name: displayText(row.name), device: displayText(device, 64),
-  })));
-  return cachedResult({ ...page(rows, offset), incomplete: lists.some(({ known }) => !known) });
-}
 
 const exactNumber = (text) => /^#?[1-9]\d{0,8}$/u.test(text ?? "") ? Number(text.replace("#", "")) : null;
 
@@ -56,12 +72,14 @@ async function pointTask(project, number, directory, lifetime, commit) {
     capabilities: () => context?.adapter?.capabilities?.tasks, sessionOf: () => context?.session, active: lifetime.current });
   await reader.refresh(number);
   const result = await reader.read(number);
-  if (result.status !== "found") return { status: "looked_up", rows: [], incomplete: result.status === "unknown" };
+  if (result.status !== "found") {
+    return packedList([], { notes: result.status === "unknown" ? ["Build could not check that number just now."] : [] });
+  }
   const { task } = result;
   const listed = directory.sources.tasks.filter(inProject(project)).find(({ target }) => target.taskId === task.id);
   const row = listed ?? pointedRow(project, task);
   if (!listed) directory.remember(row);
-  return { status: "looked_up", rows: [directory.describe(row)], incomplete: false };
+  return packedList([directory.describe(row)]);
 }
 
 /** A task the saved list does not hold yet. It has the key its listed row will
@@ -70,8 +88,9 @@ function pointedRow(project, task) {
   const { deviceId, projectId, projectKey } = project.target;
   const key = taskConversationKey({ projectKey, taskId: task.id });
   const route = inboxTaskRoute(project.target.project, task, null, []);
-  return { kind: "task", key, device: project.device, name: task.title,
-    number: task.number, status: task.status, qualified: `#${task.number} ${task.title} · ${project.qualified}`,
+  const { device, environment, place } = project;
+  return { kind: "task", key, device, environment, place, project: project.name, name: task.title,
+    number: task.number, status: columnName(null, task.status), qualified: `${taskTitle(task)} · ${project.qualified}`,
     target: { kind: "task", key, deviceId, projectId, projectKey, taskId: task.id, route } };
 }
 
@@ -88,74 +107,84 @@ const reviewerKind = (task) => task?.assignee?.kind ?? "user";
 async function reviewSummary(row, lifetime, commit) {
   const target = row.target;
   const found = await reviewMetadata(target, lifetime, commit);
-  const snapshot = found?.value.snapshots?.at(-1);
-  if (!snapshot) return { error: "review_unavailable" };
+  if (!found) return refused("review_not_read");
+  const snapshot = found.value?.snapshots?.at(-1);
+  if (!snapshot) return refused("no_review");
   const directories = await Promise.all(snapshot.directories.slice(0, 3)
     .map((directory) => reviewDirectorySummary(target, snapshot, directory, lifetime, commit)));
   const verdict = found.value.pull_request?.status ?? found.value.state;
   const task = (await taskDetail(target, lifetime, commit))?.value.task;
-  return { cached: found.cached, revision: snapshot.number, directories, verdict,
+  return { revision: snapshot.number, directories, verdict,
     reviewer: reviewerKind(task),
     incomplete: snapshot.directories.length > 3 || directories.some((directory) => directory.incomplete) };
 }
 
-function findProjectTasks(args, directory, lifetime) {
-  const found = directory.resolve(args.project, ["projects"], { orOpen: true });
-  if (!found.row) return directory.refuse(found);
-  const project = found.row;
+/** A number names one task, so Build asks for it when the saved list lacks it. */
+function findTasks(args, directory, lifetime) {
   const number = exactNumber(args.query);
-  const plan = number
-    ? lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit))
-    : lookedUp("Find tasks", project.qualified, () => cachedResult({
-      ...searchRows(directory, "tasks", args, { ...directory.sources, tasks: directory.sources.tasks.filter(inProject(project)) }),
-      ...coverage(directory),
-    }));
-  return { ...plan, revalidate: () => directory.currentRow(project) };
+  const found = number && args.project ? directory.resolve(args.project, ["projects"], { orOpen: true }) : {};
+  if (!found.row) return listPlan("Find tasks", "tasks", args, directory);
+  const project = found.row;
+  return { ...lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit)),
+    revalidate: () => directory.currentRow(project) };
 }
 
-function searchPlan(tab, name, args, directory, incomplete) {
-  return lookedUp(name, directory.scopeLabel, () => cachedResult({
-    ...searchRows(directory, tab, args), incomplete,
+const UNREAD_REQUESTS = "Rows without a request are waiting on the user too, but Build could not read what they ask.";
+const CUT_REQUESTS = "A request marked request_cut is not all there. Before the user answers it, use read_task with its ID to read it whole.";
+
+/** Pending requests, and the tasks known to wait on the user whose request
+ * Build could not read. */
+function listRequests(args, directory) {
+  const { within, refusal } = namedPlaces(args, directory);
+  if (refusal) return refusal;
+  return lookedUp("List pending requests", directory.scopeLabel, async () => {
+    const at = args.offset ?? 0;
+    const listing = await directory.requestListing(at, gaps(directory, "tasks"));
+    const entries = listing.entries.filter(within);
+    const described = entries.map(directory.describe);
+    const answer = packedList(described, { at, notes: [described.some(({ request_cut }) => request_cut) && CUT_REQUESTS,
+      !entries.every(isRequest) && UNREAD_REQUESTS, ...listing.gaps].filter(Boolean) });
+    return { ...answer, onShared() {
+      directory.keepRequestListing(listing);
+      directory.giveRequests(entries.slice(at), answer.rows);
+    } };
+  });
+}
+
+async function readTask(args, directory, lifetime) {
+  const found = await directory.taskOrRequest(args.task);
+  return planFor(found, directory, (row) => lookedUp("Read task", row.qualified, async (commit) => {
+    const read = await taskDetail(row.target, lifetime, commit);
+    if (!read) return refused("task_not_read");
+    const asked = await directory.requestsOf(row);
+    const answer = taskReading(read.value, asked, directory.ids);
+    return { ...answer, onShared: () => directory.giveRequests(asked.rows, answer.requests ?? []) };
   }));
 }
 
+const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args, directory);
+
 export const READ_TOOL_PLANS = {
-  get_context: (_, directory, lifetime) => lookedUp("Read Build context", directory.scopeLabel,
-    () => currentBuildContext(directory, directory.describe, lifetime.revision, directory.sharedSelection)),
-  list_devices: (args, directory) => lookedUp("List Build devices", directory.scopeLabel, () =>
-    cachedResult(page(directory.devices.map(({ id }) => ({ name: displayText(voiceDeviceName(id)), kind: "device" })), args.offset))),
-  list_environments: (args, directory) => lookedUp("List environments", directory.scopeLabel, () => environments(directory, args.offset)),
-  list_workspaces: (args, directory) => searchPlan("workspaces", "List workspaces", args, directory, !directory.workspacesKnown),
-  list_agents: (args, directory) => searchPlan("agents", "List agents", args, directory, !directory.agentsKnown),
-  find_tasks: (args, directory, lifetime) => {
-    if (args.project) return findProjectTasks(args, directory, lifetime);
-    return lookedUp("Find tasks", directory.scopeLabel, () => cachedResult({
-      ...searchRows(directory, "tasks", args), ...coverage(directory),
-    }));
-  },
-  find_conversations: (args, directory) => lookedUp("Find conversations", directory.scopeLabel, () => {
-    const { agents, tasks } = directory.sources;
-    const rows = searchResults({ agents, tasks, projects: [], workspaces: [], uncachedProjects: 0 },
-      { query: args.query, expanded: new Set(["agents", "tasks"]) }).sections.flatMap((section) => section.rows);
-    return cachedResult({ ...page(rows, args.offset, directory.describe), ...coverage(directory) });
-  }),
+  get_context: (_, directory) => lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory)),
+  list_devices: listOf("List Build devices", "devices"),
+  list_environments: listOf("List environments", "environments"),
+  list_projects: listOf("List projects", "projects"),
+  list_workspaces: listOf("List workspaces", "workspaces"),
+  list_agents: listOf("List agents", "agents"),
+  find_tasks: findTasks,
   status: (args, directory) => withTarget(args.name, directory, ["agents", "tasks", "workspaces", "projects"],
-    (row) => lookedUp("Read status", row.qualified, () => cachedResult(directory.describe(row)))),
-  read_task: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
-    (row) => lookedUp("Read task", row.qualified, (commit) => readTask(row.target, lifetime, commit))),
+    (row) => lookedUp("Read status", row.qualified, () => packedList([directory.describe(row)]))),
+  read_task: readTask,
   recent_messages: (args, directory, lifetime) => withTarget(args.agent, directory, ["agents"],
     (row) => lookedUp("Read recent messages", row.qualified, (commit) => recentMessages(row.target, lifetime, commit))),
   read_review: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
     (row) => lookedUp("Read review", row.qualified, (commit) => reviewSummary(row, lifetime, commit))),
-  list_requests: (args, directory) => lookedUp("List pending requests", directory.scopeLabel, async () => {
-    const rows = await directory.requests();
-    return cachedResult({ ...page(rows, args.offset, directory.describe),
-      ...coverage(directory), incomplete: true });
-  }),
+  list_requests: listRequests,
 };
 
-function withTarget(value, directory, kinds, plan) {
-  const found = directory.resolve(value, kinds, { orOpen: true });
+const withTarget = (value, directory, kinds, plan) => planFor(directory.resolve(value, kinds, { orOpen: true }), directory, plan);
+
+function planFor(found, directory, plan) {
   return found.row ? { ...plan(found.row), revalidate: () => directory.currentRow(found.row) } : directory.refuse(found);
 }
 
@@ -163,5 +192,5 @@ export function sameOpenAsk(detail, request) {
   if (!detail?.task) return false;
   const asks = pendingTaskAsks(detail);
   return asks.some((entry) => entry.id === request.requestId && entry.body === request.text)
-    && JSON.stringify(asks.map(({ id }) => id)) === JSON.stringify(request.pendingSet);
+    && JSON.stringify(askedExactly(asks)) === JSON.stringify(request.pendingSet);
 }

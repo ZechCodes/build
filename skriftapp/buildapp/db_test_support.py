@@ -146,7 +146,11 @@ async def add_member(
     session: AsyncSession, user_id: UUID, email: str = MEMBER_ADDRESS
 ) -> Invite:
     """Make this account an alpha member the only way there is: issue an invite to its
-    address and redeem it. Membership is the redeemed row, so no test hand-builds one."""
+    address and redeem it. Membership is the redeemed row, so no test hand-builds one.
+    A test that made up the id gets the active account behind it too: only an active
+    account is a member."""
+    if await session.get(User, user_id) is None:
+        session.add(User(id=user_id, email=email, name="Someone"))
     invite, _ = await invites.issue_invite(session, email, None, utc_now())
     assert invites.redeem(invite, user_id, email, utc_now()).ok
     await session.commit()

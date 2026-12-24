@@ -257,7 +257,7 @@ Modules are declared in `bridge/src/lib.rs`. The main groups (paths relative to 
 | --- | --- |
 | RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `checkout_counts`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
 | Wire contract | `api/` (`API_VERSION`, capabilities, `ApiError`), `api/v1/` (typed verbs, one file per family) |
-| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs` |
+| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs`, `device_authority.rs` |
 | Push | `changes.rs` (`ChangeBus`) |
 | Persistence | `store.rs` + `store/` (SQLite), `identity.rs`, `workspace.rs` (manifests) |
 | Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs` + `diff/`, `gitgui/`, `git_process.rs` |
@@ -1647,10 +1647,24 @@ runtime that starts them.
 
 - **Presence** (`bridge/src/presence.rs`): a device-signed heartbeat to
   skriftapp's `/api/devices/heartbeat` every 30 s (`HEARTBEAT_INTERVAL`), sent
-  only while the relay socket is authenticated (`bridge/src/reachability.rs`).
+  while the relay socket is authenticated (`bridge/src/reachability.rs`) or a
+  WebRTC peer is held. Holding a peer never marks the device as reachable in
+  `Reachability`, but the api counts every accepted beat, so while only the
+  relay is down the account's device list still shows the device as Online.
   `Reachability` is a watch channel, and the beat also goes out the moment the
   socket becomes authenticated, so a just-started or reconnected bridge is
   online within a second rather than an interval (#321).
+- **Device authority** (`bridge/src/device_authority.rs`): one state shared by
+  the heartbeat, which reports each answer to it, and `SessionPeers`, which acts
+  on it (#1929). The api's exact refusal, a 401 whose detail is
+  `heartbeat not authorized` (`bridge/tests/fixtures/heartbeat_refusal.txt`,
+  read by both test suites), ends every peer at once: the device was revoked, or
+  its account disabled or removed. Every other failure, another 401 included,
+  ends nothing until an hour (`LONGEST_UNCONFIRMED`) has passed since the first
+  beat not accepted, on a timer that neither `Retry-After` nor a replaced beat
+  moves. Until a beat is accepted again, `rtc.offer` is refused. Closing a peer
+  is final, whoever closes it: an offer still waiting on it is refused too, and
+  never rebuilds the connection.
 - **Signaling**: the `rtc_offer`, `rtc_ice` and `rtc_close` handlers in
   `bridge/src/app/rtc.rs`. The ICE policy is `bridge/src/rtc/policy.rs`, set by
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
@@ -1887,8 +1901,11 @@ Recovery after restart requires fresh verification and a new Opening.
 ### Experimental Voice WebSocket
 
 The dev bridge mounts voice only when its state root contains an enabled,
-owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
-the desktop header and in the phone tray. The account opts in and selects its
+owner-only `voice.json` for EdgeInstant. The file names either a loopback
+`port` or a `socket`. Before every connection to a socket the bridge checks that
+it and its folder belong to the bridge's account and are closed to all others.
+Programs under the same account can still open it. Dev Chromium has voice
+controls at the desktop header and in the phone tray. The account opts in and selects its
 inference device and model in App settings → Voice agent. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
 its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate
@@ -1898,6 +1915,8 @@ A dedicated one-use ticket binds the credential, Opening, and initiating
 Origin. The bridge reserves the voice socket and model slot before spending
 the ticket. The stream follows a freshly verified rotation of the same identity
 with both scopes. Revocation, Stop, and Opening retirement end the stream.
+When the owner moves voice to another device, the bridge closes the old socket
+with code 4001, `taken_over`, so that device can say why voice ended.
 Voice tool negotiation uses `voice.tools.v1`. The client can include a
 bounded tool schema in the ticket request. The provider confirms that exact
 schema before the bridge accepts audio. Tool calls carry complete arguments,
@@ -1906,6 +1925,61 @@ user reads or types in a confirmation. EdgeIn tool sessions request and verify
 a 300-second provider timeout. The bridge retires its call ID after 295 seconds
 or on cancellation, and forwards at most one final result for each live call.
 The SPA checks saved permissions before dispatch.
+
+The bridge tells the model what Build is before anyone speaks:
+`voice/edgeinstant/instructions.rs` says what a device, environment, project,
+workspace, task and agent are and how they nest, to act on IDs from results and
+to ask when it cannot tell what is meant. These replace the model's own
+instructions, so they also say how to speak.
+
+`voice.context.v1` lets the browser add the names that belong to this user. It
+sends one `build.context` frame straight after `session.created`:
+`{devices: [{name, environments: [{name, projects}], projects?}], complete}`, at
+most 2,048 bytes as the model gets it, with each `<` counted as the six bytes it
+is escaped to, and each name at most 64 bytes with no control characters. The
+bridge refuses anything else in it, a second one, and one sent after audio or a
+spoken update. It adds the map to the instructions as JSON, headed as names only.
+`voiceAgent/startingMap.js` builds it from the cache, from devices voice may
+use, and only when Look things up is Always. `complete` is false when a device's
+projects were not loaded or some did not fit; projects are dropped first. The map
+stays as it was at Start, and the tools give current details. A bridge without
+the capability gets no map, and an app that sends none still gets the explanation.
+
+The model's vocabulary has markers such as `<|im_end|>`, and its server reads them
+wherever they appear in text. Every one starts with `<`, so the bridge escapes `<`
+in the map and in tool results, which are both JSON.
+
+A tool result is at most 4,096 bytes. The bridge asks the provider for 4,096
+result tokens in a turn (its default is 1,024) and checks that it agreed. A list
+holds as many rows as fit, always with `total`, and says when some are left out
+(`listAnswers.js`). `list_environments`, `list_projects`, `list_workspaces`,
+`list_agents`, `find_tasks` and `list_requests` can be narrowed by the device,
+environment or project they are in (`placeFilters.js`), and every row names the
+ones it lives in (`voiceRows.js`).
+
+Rows and choices carry an `id` such as `agent-k7p2`, and every tool that takes a
+target accepts it. `targetIds.js` draws them at random, never reuses one and
+keeps them for the whole voice session, so names and messages cannot contain a
+working one except by copying it from a result. Using one still checks that
+the target exists, is in scope and is permitted, and an ID whose target is gone
+says so. A full name works when exactly one thing has it. `send_instruction`
+needs `agent`; the value `this agent` means the chat that was open while the user
+was speaking. If the open chat changed between then and the call, nothing is sent
+and the model is told to ask which of the two is meant (`open_chat_changed`). The
+preview names the agent, project and device, and a sent message reports where it
+went. The open project follows the same rule: a call that names no project, or
+says `this project`, does nothing once the project on screen has changed since the
+user began speaking (`open_project_changed`). `create_task` reports the project
+and device a task was filed in as `filed_in`. A saved draft or an unknown result
+names them as `project` and `device`, because nothing is known to be filed.
+
+`speechClock.js` says when the user began speaking. After an answer or a lookup,
+the start moves only once 500 ms of new speech has been heard, counting pauses
+shorter than 500 ms as part of it. Until then the older start stands, so a single
+noise after a page change cannot make the new page look like the one that was
+meant. A push-to-talk press moves nothing by itself either: once real speech
+follows it, the start is the press. `openHistory.js` remembers which chat and
+project were open when.
 
 `voice.announcements.v1` lets the browser send one line of typed text, at most
 512 bytes, for the model to say aloud. The bridge drops the line while Hold is
@@ -1924,6 +1998,20 @@ is set is confirmed on screen, even when its permission is Always. Approving
 such a question also clears the flag until the next line is sent; declining,
 dismissing or ignoring it does not. Calls marked `unprompted` are still
 refused. Loud speech in the background still counts as the user.
+
+Voice may answer a task's request only if the user can have heard it, on Always
+and Ask alike. `requestMemory.js` records each request a tool result gave the
+model in this session, and `controller.js` records when the user last spoke or
+pressed push to talk. A reply clears every request waiting on its task, so all
+of them must have been given before that moment. Otherwise `requestDirectory.js`
+sends nothing and returns `request_changed` with the ones the user missed. Only
+a whole request counts (`requestText.js`). A list gives the first 160 bytes and
+marks a longer one `request_cut`; `read_task`, by task or by the request's ID,
+and `request_changed` give it in full. One over 3,000 bytes is never given in
+full, so voice refuses to answer it (`request_too_long`) and the user answers it
+in Build. Opening a request on screen, a spoken update or approving a
+question does not count as hearing it. The model being given a request does not
+prove it was read aloud correctly.
 
 `voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
 connected and reads the same cached tasks and agents as the Inbox
@@ -1956,6 +2044,10 @@ positions without adding a provider queue. The forwarding rate accommodates a
 capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
 of control headroom.
 
+Stop releases the microphone and disconnects both worklets at once, tells them
+to end, and closes the audio context 100 ms later. Chromium never frees a
+context that closes while a worklet is still running.
+
 The bridge paces provider output, and the browser can retain eleven 40 ms
 playback blocks (440 ms) to play a delayed delivery burst in order. Excess
 output is dropped and interruption clears pending playback. The rendered prefix
@@ -1983,7 +2075,7 @@ app loads production.
 
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
-`voice.tools.v1`, `voice.announcements.v1`, the `voice` description and
+`voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
@@ -2052,7 +2144,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.68.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.69.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.69.0 adds `voice.context.v1` to authorized Voice Openings and a verified
+  peer's greeting, so voice can start with the names of the user's devices,
+  environments and projects (#1941).
   3.68.0 adds `project.library`, `project.page` and `project.asset_read`, and
   the event `project.library_changed` (#410). Each method name is its
   capability and each operation is optional, because older bridges have none;
@@ -5271,8 +5366,29 @@ the tray until terminal success, preserving recovery after an accepted write
 later fails. A failed predecessor holds unsent descendants; Edit pending
 comments cancels only never-attempted descendants and restores failed/unsent
 notes for correction, retaining successful-prefix and uncertain-outcome evidence.
-An outbox enqueue refusal keeps the prepared batch and offers Retry saved review
+An outbox storage failure keeps the prepared batch and offers Retry saved review
 with the same operation IDs; it never discards an ambiguously persisted intent.
+
+The outbox takes a method only when the bridge lists it in
+`ack_confirm_methods`, and no bridge lists `tasks.comment`, so reviews go as
+ordinary comments (#1949). `taskReviewDelivery.js` picks the route: the outbox
+when it accepts the method or its rows were already attempted, otherwise
+`taskReviewSend.js`. A review the outbox refused or declined moves to the
+ordinary route on retry, after its unsent rows are cancelled. A review submitted
+before the device connected moves without being asked again. The bridge keeps no
+operation ID for these comments, so the sender reads the task first, records
+each attempt on the saved submission before sending it, and sends one comment at
+a time under a Web Lock shared by every tab. A refusal other than `internal`
+means the comment was not stored. After any other failure it reads the task and
+looks for the comment among entries that were not there before. If it finds
+none, the outcome is shown as unknown; Retry looks again and sends only once
+`ANSWER_TIMEOUT_MS` has passed since the attempt. A retry continues after the
+last accepted comment, and drafts stay until every comment is accepted. Voice
+verdicts (`submitVoiceReviewBatch`) use the same delivery. Voice says a verdict
+was sent only when its own send finished: it reports unknown when the browser
+could not record an accepted comment or another tab took the review over, and
+`review_part_sent` when only some comments went out. Tests build the
+greeting from `fixtures/api/v1/session.hello.json`, never by hand.
 
 PR-style opening is a service in `bridge/src/reviews/opening.rs`, exposed by
 wire 3.15.0's typed RPC and MCP adapters (#405). `api/v1/reviews.rs` owns the
@@ -7313,6 +7429,8 @@ relay contract.
 7. Relay→app calls to `/internal/*` carry `X-Internal-Secret:
    $INTERNAL_API_SECRET`.
 8. The bridge posts a device-signed `POST /api/devices/heartbeat` every 30 s.
+   Its refusal ends the bridge's WebRTC connections (Device authority, under
+   [Relay and direct connection](#relay-and-direct-connection)).
 
 ### Update and install
 
@@ -9232,11 +9350,13 @@ errors; late replies cannot release replacement credits. Cache rendering and
 read coordination remain independent of these admission waits.
 
 `bridgeEpoch.js` accepts epoch/incarnation authority only from a current
-greeting. Before the first greeting, authenticated `rtc.ice` pushes and
-correlated bootstrap replies can reach the peer negotiation: its channels must
-open before `session.hello` can run. Other pushes, including `rtc.diagnostics`,
-retain the epoch guard. Once a greeting establishes authority, signaling also
-uses that guard. Application calls await the greeting, and every later
+greeting. Before the first greeting, authenticated `rtc.ice` and
+`rtc.diagnostics` pushes and correlated bootstrap replies can reach the peer
+negotiation: its channels must open before `session.hello` can run, and the
+bridge reports resolving the browser's name only once per ICE generation,
+usually before that greeting. The later retry for a direct path depends on that
+report. Other pushes retain the epoch guard. Once a greeting establishes
+authority, signaling also uses that guard. Application calls await the greeting, and every later
 app/terminal frame is fenced before correlation or push delivery. An unexpected UUID asks
 for a fresh greeting; it does not establish a newer epoch. Replacing an epoch
 settles unsent calls as `scope_ended` and handed-off calls as

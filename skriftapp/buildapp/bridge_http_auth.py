@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from skrift.db.models.user import User
 from skrift.db.services import oauth2_service
 
-from buildapp.alpha_membership import is_alpha_member
+from buildapp.alpha_membership import is_a_members_device, is_alpha_member
 from buildapp import hosted_tunnel_source
 from buildapp.bridge_http_models import (
     BridgeHttpClient,
@@ -48,9 +48,7 @@ async def current_device(db, device_id):
         select(Device).where(Device.id == device_id).with_for_update()
         .execution_options(populate_existing=True)
     )
-    if device is None or not device.approved or device.owner_user_id is None:
-        refuse()
-    if not await _active_member(db, device.owner_user_id):
+    if not await is_a_members_device(db, device):
         refuse()
     return device
 
@@ -268,7 +266,7 @@ async def create_discovery(
 ):
     # Serializes bounded per-account challenge allocation across hosted workers.
     await db.scalar(select(User).where(User.id == user_id).with_for_update())
-    if not await _active_member(db, user_id):
+    if not await is_alpha_member(db, user_id):
         refuse()
     await _client_active(db, user_id, client_binding, now)
     origin = canonical_origin(origin)
@@ -731,8 +729,3 @@ async def _parent_active(db, family, now):
     return family.parent_expires_at > now and not await oauth2_service.is_token_revoked(
         db, family.parent_jti
     )
-
-
-async def _active_member(db, user_id):
-    active = await db.scalar(select(User.is_active).where(User.id == user_id))
-    return bool(active) and await is_alpha_member(db, user_id)

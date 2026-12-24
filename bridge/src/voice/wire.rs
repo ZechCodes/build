@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{announcement::Announcement, tools::ToolResult};
+use super::{announcement::Announcement, starting_map::StartingMap, tools::ToolResult};
 
 pub(super) const FRAME_BYTES: usize = 16 * 1024;
 pub(super) const BLOCK_SAMPLES: usize = 960;
@@ -36,6 +36,8 @@ enum ClientBody {
     Heartbeat {},
     #[serde(rename = "conversation.item.create")]
     Item { item: ClientItem },
+    #[serde(rename = "build.context")]
+    StartingMap(StartingMap),
 }
 
 #[derive(Deserialize)]
@@ -79,6 +81,7 @@ pub(super) enum ClientFrame {
     Heartbeat,
     ToolResult(ToolResult),
     Announcement(Announcement),
+    StartingMap(StartingMap),
 }
 
 #[derive(Serialize)]
@@ -170,6 +173,7 @@ impl Wire {
             ClientBody::Interrupt { turn, samples } => ClientFrame::Interrupt { turn, samples },
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::Item { item } => item.validate()?,
+            ClientBody::StartingMap(map) => ClientFrame::StartingMap(map.validate()?),
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

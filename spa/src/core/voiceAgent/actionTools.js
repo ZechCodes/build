@@ -6,6 +6,7 @@ import { isFinished } from "../trackerModel.js";
 import { postSubmission } from "../threadSend.js";
 import { sameOpenAsk } from "./readTools.js";
 import { reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+import { refused } from "./refusals.js";
 import { watchVoiceSettings } from "./settings.js";
 
 const blocked = (error) => ({ error });
@@ -25,13 +26,30 @@ function chatTarget(row) {
   return { controller, greeting, choice: controller.choice() };
 }
 
+/** The bridge must keep each message by its operation, so a lost reply can be
+ * looked up instead of the message being sent again. */
 const canPostInstruction = (context, greeting) => context?.accountActive()
-  && greeting?.capabilities?.threads?.postOperations && context.chatRepository?.usesWriteOperations("thread.post");
+  && greeting?.capabilities?.threads?.postOperations && context.chatRepository;
+
+const OUTCOMES = Object.freeze({
+  failed: blocked("message_not_sent"), uncertain: { status: "unknown" }, unknown: { status: "unknown" }, delivered: { status: "delivered" },
+});
+
+/** Where a receipt says its message stands: in the app's own words
+ * (`localStatus`), the post's reply (`operation_status`) or a later lookup. */
+const standing = (receipt) => receipt.localStatus || receipt.operation_status || receipt.status;
 
 function postState(receipt) {
-  if (!receipt || receipt.operation_error || ["uncertain", "unknown"].includes(receipt.operation_status)) return { status: "unknown" };
-  const delivered = receipt.delivery_status === "sent" || receipt.operation_status === "delivered";
-  return { status: delivered ? "delivered" : "queued" };
+  if (!receipt || receipt.operation_error) return OUTCOMES.unknown;
+  const accepted = { status: receipt.delivery_status === "sent" ? "delivered" : "queued" };
+  return OUTCOMES[standing(receipt)] || accepted;
+}
+
+/** A send that threw was refused only if the chat recorded a refusal. Anything
+ * else, such as an error after the bridge replied, leaves the outcome open. */
+function thrownState(controller, { operationId }) {
+  const kept = controller.recoveries().find((recovery) => recovery.operationId === operationId);
+  return kept?.status === "rejected" ? OUTCOMES.failed : OUTCOMES.unknown;
 }
 
 function instructionPlan(row, args, directory) {
@@ -58,12 +76,19 @@ function instructionPlan(row, args, directory) {
             return decision?.operationId === submission.operationId ? decision : null;
           },
         });
-        return outcome;
       } catch {
-        return { status: "unknown" };
+        outcome = thrownState(controller, submission);
       }
+      return sentTo(outcome, row, directory);
     },
   };
+}
+
+/** Where a message went, so the model can say it even when nothing was shown. */
+function sentTo(outcome, row, directory) {
+  if (!outcome?.status) return outcome;
+  const { name: agent, project, device } = directory.describe(row);
+  return { ...outcome, sent_to: { agent, project, device } };
 }
 
 const chatStillCurrent = (row, { controller, choice, greeting }) => greeting.current()
@@ -72,7 +97,8 @@ const chatStillCurrent = (row, { controller, choice, greeting }) => greeting.cur
 async function replyToRequest(row, args, lifetime, commit) {
   const target = row.target;
   const latest = await taskDetail(target, lifetime, commit, { live: true });
-  if (!latest || isFinished(latest.value.task) || !sameOpenAsk(latest.value, row)) return blocked("request_changed");
+  if (!latest) return refused("request_not_read");
+  if (isFinished(latest.value.task) || !sameOpenAsk(latest.value, row)) return refused("request_changed");
   const callRpc = voiceRpc(target, lifetime, commit, (support) => support?.reviews?.comments);
   const authority = captureTaskAction({ ...target, task: latest.value.task, callRpc });
   try {
@@ -109,21 +135,28 @@ function publishedSnapshot(review) {
   return id && review.snapshots?.find((snapshot) => snapshot.id === id);
 }
 
-function allowedReview(meta, task, args) {
-  const review = meta?.value;
-  const snapshot = publishedSnapshot(review);
-  if (!snapshot || snapshot.number !== args.revision || !task || isFinished(task)) return null;
-  // The authenticated device user is a deciding reviewer. The bridge
-  // applies that same rule again when it records an opinion.
-  return review.mode === "pull_request" && ACTIVE_REVIEWS.has(review.pull_request.status) ? snapshot : null;
+/** The authenticated device user is a deciding reviewer. The bridge applies
+ * that same rule again when it records an opinion. */
+const openForVerdict = (review, task) => !isFinished(task)
+  && review?.mode === "pull_request" && ACTIVE_REVIEWS.has(review.pull_request.status);
+
+/** The published revision a verdict would be on, or why there can be none. */
+function reviewForVerdict(metadata, detail, revision) {
+  if (!metadata || !detail) return refused("review_not_read");
+  const snapshot = publishedSnapshot(metadata.value);
+  if (!snapshot || !openForVerdict(metadata.value, detail.value.task)) return refused("review_not_open");
+  return snapshot.number === revision ? { snapshot } : refused("not_the_latest_revision", snapshot.number);
 }
+
+/** What only a change can cause, once the user has seen the review. */
+const CHANGED_REVIEW = new Set(["review_not_open", "not_the_latest_revision"]);
 
 async function prepareVerdict(row, args, lifetime, commit) {
   const target = row.target;
   const detail = await taskDetail(target, lifetime, commit, { live: true });
   const metadata = await reviewMetadata(target, lifetime, commit, { live: true });
-  const snapshot = allowedReview(metadata, detail?.value.task, args);
-  if (!snapshot) return blocked("review_changed_or_not_assigned_to_you");
+  const { snapshot, ...refusal } = reviewForVerdict(metadata, detail, args.revision);
+  if (!snapshot) return refusal;
   const binding = { ...target, snapshot, taskNumber: detail.value.task.number };
   const draft = await readTaskReviewDraft(binding);
   if (draft.submission) return blocked("review_submission_pending");
@@ -140,15 +173,16 @@ async function queueVerdict(binding, draft, verdict, summary, lifetime, account)
   });
   try {
     return await submitVoiceReviewBatch(binding, draft, { summary, verdict, writeOperations: context.writeOperations,
-      isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
+      callRpc: context.rpc, isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
   } finally {
     stop();
   }
 }
 
 async function prepareVerdictDialog(row, args, lifetime, read) {
-  const { binding, draft, error } = await prepareVerdict(row, args, lifetime, read);
-  if (error) return blocked(error);
+  const prepared = await prepareVerdict(row, args, lifetime, read);
+  if (prepared.error) return prepared;
+  const { binding, draft } = prepared;
   return async (signal) => ({ binding, draft, confirmed: await confirmReviewVerdict({
     verdict: args.verdict, revision: binding.snapshot.number, count: draft.drafts.length,
     summary: args.summary ?? draft.summary, handoff: true, target: row.qualified,
@@ -159,25 +193,25 @@ async function prepareVerdictDialog(row, args, lifetime, read) {
 async function confirmVerdict(row, args, lifetime, read, account, confirm) {
   const decision = await confirm(lifetime, () => prepareVerdictDialog(row, args, lifetime, read));
   if (!decision) return blocked("stale");
-  const { binding, draft, confirmed, error } = decision;
-  if (error) return blocked(error);
+  if (decision.error) return decision;
+  const { binding, draft, confirmed } = decision;
   if (!confirmed?.confirmed) return blocked("declined");
   const summary = confirmed.reason ?? args.summary ?? draft.summary;
   return async (commit) => {
     const fresh = await prepareVerdict(row, args, lifetime, commit);
-    if (fresh.error) return blocked(fresh.error);
-    if (fresh.binding.snapshot.id !== binding.snapshot.id) return blocked("review_changed_or_not_assigned_to_you");
+    if (fresh.error) return CHANGED_REVIEW.has(fresh.error) ? refused("review_changed") : fresh;
+    if (fresh.binding.snapshot.id !== binding.snapshot.id) return refused("review_changed");
     return commit(() => queueVerdict(binding, draft, args.verdict, summary, lifetime, account));
   };
 }
 
 export const ACTION_TOOL_PLANS = {
   send_instruction(args, directory) {
-    const found = directory.resolve(args.agent, ["agents"]);
+    const found = directory.addressee(args.agent);
     return found.row ? instructionPlan(found.row, args, directory) : directory.refuse(found);
   },
   async answer_request(args, directory, lifetime) {
-    const found = await directory.request(args.request);
+    const found = await directory.heardRequest(args.request);
     return found.row ? requestPlan(found.row, args, lifetime, directory) : directory.refuse(found);
   },
   submit_verdict(args, directory, lifetime, account) {

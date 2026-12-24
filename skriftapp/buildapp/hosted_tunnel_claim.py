@@ -11,6 +11,7 @@ from sqlalchemy import select
 from buildapp import bridge_http_auth as auth
 from buildapp import hosted_tunnel_source as source
 from buildapp.accounts import account_policy
+from buildapp.alpha_membership import is_alpha_member
 from buildapp.bridge_http_models import BridgeHttpChallenge
 from buildapp.device_transport import rtc_allowed
 from buildapp.hosted_tunnel_assignments import notify_hosted_tunnels_changed
@@ -156,7 +157,7 @@ async def _release_current(db, device, generation):
         return _setup("assignment_changed")
     version = _assignment_version(row)
     credentials = _checked_credentials(source.materialize_credentials(row), row.tunnel_id)
-    if not await auth._active_member(db, device.owner_user_id):
+    if not await is_alpha_member(db, device.owner_user_id):
         auth.refuse()
     latest = await source.current_assignment(db, device)
     if not source.ready_assignment(latest) or version != _assignment_version(latest):

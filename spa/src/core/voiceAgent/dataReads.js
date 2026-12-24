@@ -11,7 +11,9 @@ import { unreadAsks } from "../trackerAttentionModel.js";
 import { captureTaskDetailRead, readTaskRecord, taskAddress, writeTaskRecord } from "../trackerCache.js";
 import { isDismissedPost, isProvisionalItem } from "../thread.js";
 import { syncThreadWindow } from "../threadSync.js";
-import { displayText, PAGE_SIZE } from "./context.js";
+import { displayText } from "./displayText.js";
+
+const LATEST = 5;
 
 const unavailable = () => Object.assign(new Error("The selected device is unavailable."), { code: "voice_target_unavailable" });
 
@@ -65,19 +67,6 @@ async function pullTask({ deviceId, projectId, taskId }, lifetime, commit) {
 
 const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && answer.task.project_id === projectId;
 
-function comments(timeline) {
-  return timeline.filter((entry) => entry.type === "comment" && entry.body && !entry.dismissed)
-    .slice(-PAGE_SIZE).map((entry) => ({ role: entry.author?.kind === "user" ? "user" : "other", text: displayText(entry.body, 180) }));
-}
-
-export async function readTask(target, lifetime, commit) {
-  const result = await taskDetail(target, lifetime, commit);
-  if (!result) return { error: "task_unavailable" };
-  const { task, timeline = [] } = result.value;
-  return { status: "looked_up", cached: result.cached, number: task.number,
-    title: displayText(task.title), task_status: task.status, body: displayText(task.body, 640), comments: comments(timeline) };
-}
-
 export async function recentMessages(target, lifetime, commit) {
   if (!target.conversationId || !target.threadId) return { error: "conversation_unavailable" };
   const address = threadCacheAddress(target);
@@ -89,11 +78,12 @@ export async function recentMessages(target, lifetime, commit) {
   const window = previous ?? await cached();
   if (!window || window.thread_id !== target.threadId) return { error: "conversation_unavailable" };
   const messages = window.items.filter((item) => item.type === "message" && !isDismissedPost(item) && !isProvisionalItem(item))
-    .slice(-PAGE_SIZE).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
+    .slice(-LATEST).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
     .filter(({ text }) => text);
-  return { status: "looked_up", cached: Boolean(previous), messages };
+  return { status: "looked_up", messages };
 }
 
+/** Null when the review could not be read; `value` is null when the task has none. */
 export async function reviewMetadata(target, lifetime, commit, { live = false } = {}) {
   const { deviceId, projectId, taskId } = target;
   const held = () => readCached(reviewAddress(target)).then((record) => record?.value?.review);
@@ -105,7 +95,7 @@ export async function reviewMetadata(target, lifetime, commit, { live = false } 
     if (!await repository.refresh()) return null;
     value = await held();
   }
-  return value?.task_id === taskId ? { value, cached: !refresh } : null;
+  return { value: value?.task_id === taskId ? value : null, cached: !refresh };
 }
 
 export const reviewDirectoryName = (directory) => directory.name || directory.label || directory.id.split(":").at(-1);
@@ -134,20 +124,5 @@ export function pendingTaskAsks(detail) {
   return unreadAsks(detail.task, detail, true).filter((entry) => entry.ask_pending === true);
 }
 
-export async function cachedRequestRows(taskRows, taskLists) {
-  const key = (deviceId, projectId, taskId) => JSON.stringify([deviceId, projectId, taskId]);
-  const tracked = new Set(taskLists.flatMap(({ project, tasks }) =>
-    tasks.filter((task) => task.has_pending_asks).map(({ id }) => key(project.deviceId, project.id, id))));
-  const candidates = taskRows.filter(({ target }) => tracked.has(key(target.deviceId, target.projectId, target.taskId))).slice(0, 40);
-  const result = [];
-  for (const row of candidates) {
-    const { deviceId, projectId, taskId } = row.target;
-    const detail = await readTaskRecord(deviceId, projectId, taskId);
-    if (!detail?.task) continue;
-    for (const entry of pendingTaskAsks(detail)) result.push({
-      ...row, key: `request:${row.key}:${entry.id}`, kind: "request", requestId: entry.id,
-      text: entry.body, author: entry.author?.kind, pendingSet: pendingTaskAsks(detail).map(({ id }) => id),
-    });
-  }
-  return result;
-}
+/** Exactly what a task asks, so that any change to one of its requests shows. */
+export const askedExactly = (asks) => asks.map(({ id, body }) => [id, body]);

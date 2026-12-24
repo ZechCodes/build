@@ -1,4 +1,6 @@
 // Seed saved source bytes; comment writes publish through the real task cache.
+// The page gets the app's durable write service, bound to a real greeting.
+import hello from "../../../fixtures/api/v1/session.hello.json";
 import fixture from "../../../fixtures/api/v1/tasks.review.get.json";
 import { task, comment, event } from "../trackerWireFixture.js";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
@@ -31,7 +33,7 @@ const detail = {
 
 const directoryRailHtml = '<nav id="dir-rail" aria-label="Directory views"><div class="dirtabs"><button class="dirtab active" type="button" aria-label="Tasks"></button></div></nav>';
 
-export async function mountVerdictReviewTask(page, basePath, { directoryRail = false, reviewSupport = {}, bindings } = {}) {
+export async function mountVerdictReviewTask(page, basePath, { directoryRail = false, reviewSupport = {}, bindings, savedDraft = null } = {}) {
   await mountLayout(page, `<div id="shell"><div id="view"><div id="view-head"><header id="toolbar">Build · Review</header>${directoryRail ? directoryRailHtml : ""}</div><div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>`, {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); #shell{height:100vh;box-sizing:border-box} #view-body,#root,#tabbody,#task-pane{min-width:0} #task-pane{height:100%;overflow:auto}`,
@@ -45,9 +47,11 @@ export async function mountVerdictReviewTask(page, basePath, { directoryRail = f
     reads: "src/core/taskReviewReads.js", files: "src/core/taskReviewFiles.js",
     support: "src/core/taskReviewSupport.js", local: "src/core/localCache.js",
     references: "src/core/referenceIndex.js", router: "src/core/router.js",
+    writes: "src/core/writeOperations.js", writeCache: "src/core/writeOperationCache.js",
+    ui: "src/core/localUiState.js", uiStore: "src/core/localUiStore.js",
   }, basePath);
-  await page.evaluate(async ({ saved, detail, commit, path, reviewSupport }) => {
-    const { page: taskPage, tasks, reviews, reads, files, support, local, references, router } = window.__layoutModules;
+  await page.evaluate(async ({ saved, detail, commit, path, reviewSupport, greeting, savedDraft }) => {
+    const { page: taskPage, tasks, reviews, reads, files, support, local, references, router, writes, writeCache, ui, uiStore } = window.__layoutModules;
     const scope = { deviceId: "review-layout", projectId: "p1", taskId: "task-1" };
     const snapshot = saved.snapshots[1];
     const directory = snapshot.directories[0];
@@ -82,8 +86,16 @@ export async function mountVerdictReviewTask(page, basePath, { directoryRail = f
     window.__reviewNavigation = [];
     window.__reviewCommentCalls = [];
     const unanswered = new Promise(() => {});
+    if (savedDraft) {
+      await uiStore.writeUiRecord(ui.uiAddress({ deviceId: scope.deviceId, entityId: scope.projectId, kind: "draft",
+        view: "task-review-batch", sub: JSON.stringify([scope.taskId, "revision-2"]) }), savedDraft);
+    }
+    const writer = { accountId: "account-1", deviceId: scope.deviceId, principalId: "user:account-1" };
+    const writeOperations = writes.createWriteOperationService({ ...writer, cache: writeCache.createWriteOperationCache(writer) });
+    await writeOperations.bind({ greeting, session: { onWriteFrame: () => () => {},
+      callRaw: async () => ({ journal_incarnation: greeting.journal_incarnation, operations: [] }) } });
     window.__reviewTaskPage = taskPage.mountTaskPage(document.querySelector("#task-pane"), {
-      ...scope, projectKey: `${scope.deviceId}|${scope.projectId}`,
+      ...scope, projectKey: `${scope.deviceId}|${scope.projectId}`, writeOperations,
       callRpc: async (method, params) => {
         const intercepted = window.__reviewFixtureRpc?.(method, params);
         if (intercepted !== undefined) return intercepted;
@@ -106,7 +118,7 @@ export async function mountVerdictReviewTask(page, basePath, { directoryRail = f
       navigate: (route) => { window.__reviewNavigation.push(route); },
       markReviewRoute: (route) => { window.__reviewNavigation.push(route); history.replaceState(null, "", router.hashFromRoute(route)); },
     });
-  }, { saved: { ...saved, ...(bindings && { bindings }) }, detail, commit, path, reviewSupport });
+  }, { saved: { ...saved, ...(bindings && { bindings }) }, detail, commit, path, reviewSupport, greeting: hello.result, savedDraft });
   await page.waitForSelector(".review-task-template");
   await page.waitForSelector(`[data-review-commit="${commit}"]`, { state: "attached" });
   await page.waitForSelector(`[data-review-path="${path}"]`);

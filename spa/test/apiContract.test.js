@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.68.0");
+    expect(versions.current).toBe("3.69.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -524,11 +524,15 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(announcements.api_version).toBe("3.66.0");
     expect(announcements.verbs).toEqual(tools.verbs);
     expect(announcements.capabilities).toEqual(tools.capabilities);
-    expect(manifest.api_version).toBe("3.67.0");
-    expect(manifest.verbs).toEqual(announcements.verbs);
-    expect(manifest.capabilities).toEqual(announcements.capabilities);
+    const peers = readJson(`${apiDirectory}history/verbs-3.67.json`);
+    expect(peers.api_version).toBe("3.67.0");
+    expect(peers.verbs).toEqual(announcements.verbs);
+    expect(peers.capabilities).toEqual(announcements.capabilities);
     const library = ["project.asset_read", "project.library", "project.page"];
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...library].sort());
+    expect(manifest.api_version).toBe("3.68.0");
+    expect(manifest.verbs).toEqual([...peers.verbs, ...library].sort());
+    expect(manifest.capabilities).toEqual([...peers.capabilities, ...library].sort());
+    expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

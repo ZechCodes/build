@@ -11,7 +11,7 @@ const modules = {
   voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
   controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js",
   http: "src/core/httpConnections.js", tasks: "src/core/trackerCache.js",
-  notify: "src/core/notify.js",
+  notify: "src/core/notify.js", toolFrames: "src/core/voiceAgent/toolFrames.js",
 };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 
@@ -221,6 +221,26 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
 
+it("keeps every notice off the phone voice strip", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const strip = page.locator(".voice-strip");
+    await strip.waitFor();
+    for (const kind of ["success", "error"]) {
+      await page.evaluate((kind) => {
+        window.__layoutModules.notify[kind === "error" ? "notifyError" : "notifySuccess"]("Task 7 was filed");
+      }, kind);
+      const notice = page.locator(`#notices .notice.${kind}`);
+      await notice.waitFor();
+      const box = await notice.boundingBox();
+      expect(box.y + box.height, kind).toBeLessThan((await strip.boundingBox()).y);
+    }
+    await captureLayout(page, "voice-phone-notices.png");
+    await strip.tap();
+    expect(await page.getByRole("dialog", { name: "Voice controls" }).isVisible()).toBe(true);
+  }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
 /** Redraw the toolbar, and prove everything but the voice controls is new. */
 const redrawToolbar = async (page) => {
   await page.evaluate(() => { document.querySelector("#toolbar .toolbar > :not([data-voice-toolbar])").dataset.drawnBefore = ""; });
@@ -386,8 +406,8 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture({ kind = "http", hello } = {}) {
-  const { app, cache, controller, contexts, events, http, preference, runtime, toolbar, voice } = window.__layoutModules;
+async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting } = {}) {
+  const { app, cache, controller, contexts, events, http, preference, runtime, toolbar, toolFrames, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = kind === "http"
     ? { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false }
@@ -404,7 +424,9 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
   let track;
   let gateOpen = false;
   let providerTools;
+  let frames;
   const announced = [];
+  const called = [];
   navigator.mediaDevices.getUserMedia = async () => {
     stats.grants++;
     syntheticAudio = new AudioContext();
@@ -415,15 +437,20 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
     [track] = destination.stream.getAudioTracks();
     return destination.stream;
   };
-  const epoch = { bridge_epoch: "voice-fixture-epoch" };
+  const epoch = { bridge_epoch: greeting?.bridge_epoch ?? "voice-fixture-epoch" };
   const reached = () => kind === "http"
     ? { transport: kind, transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test" }
     : {};
   const makeSession = () => ({
-    deviceId, ...reached(), call: async () => ({}), close() {},
+    deviceId, ...reached(), close() {},
+    async call(method, params) {
+      called.push({ method, params });
+      return method === "tasks.file" ? { receipt_incarnation: "voice-fixture-store", task: null } : {};
+    },
     voiceSupport: () => offered, bridgeEpoch: { current: () => epoch },
     async openVoice(options) {
       providerTools = options;
+      frames = toolFrames.createToolFrames({ ...options, live: () => true });
       stats.openings++;
       return {
         setInputGate(open) { gateOpen = open; return true; },
@@ -438,17 +465,19 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
       };
     },
   });
-  const context = contexts.adoptDeviceSession(makeSession());
+  const session = makeSession();
+  const context = contexts.adoptDeviceSession(session);
   const authority = contexts.greetingInFlight(context);
-  contexts.adoptBridgeSelection(context, { version: "3.67.0" }, { capabilities: {
-    writes: { epoch: true },
+  if (greeting) await context.writeOperations.bind({ session, greeting, active: () => true });
+  contexts.adoptBridgeSelection(context, { version: "3.69.0" }, { capabilities: {
+    writes: { epoch: true }, ...capabilities,
   } }, authority);
   toolbar.initToolbar();
   voice.mountVoiceControls(controller.voiceController);
   runtime.mountVoiceRuntime();
   const account = preference.captureVoiceSettingsAccount();
   await preference.saveVoiceSettings(account, {
-    enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never" },
+    enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never", ...permissions },
   });
   window.__voiceRuntimeEvidence = {
     async reconnect({ voice: hasVoice }) {
@@ -465,11 +494,12 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
       } });
       return Boolean(contexts.captureDeviceGreeting(context));
     },
-    stats, announced, trackState: () => track?.readyState, state: controller.voiceController.state,
+    stats, announced, called, trackState: () => track?.readyState, state: controller.voiceController.state,
     disable: () => preference.saveVoiceSettings(account, { enabled: false }),
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
     offered: () => providerTools.tools.map(({ name }) => name),
     call: (id, name) => providerTools.onToolCall({ id, name, arguments: {}, remainingMs: 12000 }),
+    receive: (frame) => frames.receive(frame, () => {}, () => {}),
     hide() {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -641,3 +671,69 @@ it.each([1280, 375])("speaks one summary after Hold and once the user stops talk
     await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);
+
+const WRITES = ["tasks.file", "thread.post"];
+/** What a bridge offers for these writes. Its two-step confirmation covers
+ * creation only, never `thread.post` (`ACK_CONFIRM_METHODS` in the bridge). */
+const writable = {
+  capabilities: { tasks: { file: true }, threads: { postOperations: true } },
+  greeting: { ...epochGreeting.result, ack_confirm_methods: ["environment.create", "environment.create_project", "workspace.create"],
+    capabilities: [...epochGreeting.result.capabilities, "threads.postOperations"] },
+};
+const askedFor = {
+  create_task: { title: "Water the plants" },
+  send_instruction: { agent: "Build coordinator", text: "Tidy the guide" },
+};
+const cancellations = [
+  ["create_task", "the user speaks", "Build heard you speak", "spoke", (page) => page.evaluate(() =>
+    window.__voiceRuntimeEvidence.receive({ kind: "build.call_retired", call_id: "first", reason: "cancelled" }))],
+  ["send_instruction", "another page opens", "the page changed", "moved", (page) => page.evaluate(async () => {
+    await window.__flowNavigate({ name: "project", projectId: "p", deviceId: "other-device", tab: "changes", sourceId: "code" });
+    window.__layoutModules.toolbar.toolbarRouteChanged();
+  })],
+];
+
+it.each([1280, 375].flatMap((width) => cancellations.map((row) => [...row.slice(0, 2), width, ...row.slice(2)])))(
+  "says a waiting %s was cancelled when %s at %i px", async (tool, _, width, why, picture, cancel) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT,
+        agentIdentities: { "project-pin": { thread_id: "thread-project-pin" } } });
+      await clearFlowPage(page);
+      await page.evaluate(mountRuntimeFixture, { permissions: { create: "ask", message: "ask" }, ...writable });
+      const phone = width === 375;
+      if (phone) await page.locator(".voice-strip").click();
+      const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+      await controls.getByRole("button", { name: "Start voice" }).click();
+      await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+      await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
+      const ask = (id) => page.evaluate(([id, name, args]) => window.__voiceRuntimeEvidence.receive({
+        kind: "response.function_call_arguments.done", response_id: "response", call_id: id, name, arguments: args, remaining_ms: 12_000,
+      }), [id, tool, askedFor[tool]]);
+      const dialog = page.locator("#voice-action-scrim");
+      const written = () => page.evaluate((writes) =>
+        window.__voiceRuntimeEvidence.called.filter(({ method }) => writes.includes(method)).length, WRITES);
+
+      await ask("first");
+      await dialog.waitFor();
+      const late = await dialog.getByRole("button", { name: "Continue" }).elementHandle();
+      await cancel(page);
+      const notice = page.locator(".notice.update");
+      await notice.waitFor();
+      await dialog.waitFor({ state: "detached" });
+      await late.evaluate((button) => button.click());
+      await page.waitForTimeout(500);
+      expect(await written()).toBe(0);
+      const summary = notice.locator(".notice-summary");
+      expect(await summary.allTextContents())
+        .toEqual([`Cancelled because ${why}. Nothing was done, so ask again if you still want it.`]);
+      expect(await summary.evaluate((text) => text.scrollWidth > text.clientWidth)).toBe(false);
+      await captureLayout(page, `voice-confirmation-${picture}-${width}.png`);
+
+      // Asking again works, which also proves this test would see a write.
+      await ask("second");
+      await dialog.getByRole("button", { name: "Continue" }).click();
+      await expect.poll(written, { timeout: 7000 }).toBeGreaterThan(0);
+      await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+    }, { width, height: 812, hasTouch: width === 375 });
+  }, 40_000);

@@ -18124,7 +18124,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.68.0",
+                        "api_version": "3.69.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",

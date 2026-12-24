@@ -22,14 +22,15 @@ const baseCapabilitiesFingerprint = ["510bafc6", "daa01ce9", "74a67edf", "bc5d6d
 // #410: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["fa446acc", "da71518e", "c7846c69", "c6d3a10a", "edc611fa", "3d836d5c", "60a2f623", "53cd6d01"].join("");
 const metadataUses = {
-  // #1888, #1890 and #1893: Voice greeting capabilities and WebSocket subprotocol.
+  // #1888, #1890, #1893 and #1941: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
     ["voice.tools.v1","const VOICE_TOOLS_CAPABILITY = [\"voice.tools.v1\"] ; export const","c8d680f2ee4dc55baa9c054d7f0b26dd52cea564d2777f7a28d250fe77dba697"],
     ["voice.announcements.v1","const VOICE_ANNOUNCEMENTS_CAPABILITY = [\"voice.announcements.v1\"] ; export const","b8e5409a609503fa33b98443cbed3595dc0b935636373bc6cad53ab5a2a64b25"],
-    ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const displayModel","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
+    ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
+    ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891 and #1893: Media, control and announcement frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893 and #1941: Media, control, announcement and starting map frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
@@ -41,6 +42,7 @@ const metadataUses = {
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
+    ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
   ],
   // #1890: The call and result events use only the authorized Voice socket.
   "core/voiceAgent/toolFrames.js": [
@@ -280,6 +282,8 @@ const metadataUses = {
     ["build.inbox.folded","const FOLDED_PROJECTS_KEY = [\"build.inbox.folded\"] ; export const","c1ab98d6500b1cd02b0622be2d3293ffb0daba16f73b43cf6e9d0ad6da47d86d"],
   ],
   "core/sessionRpc.js": [
+    // #1943: a push type let through before the greeting; no method.
+    ["rtc.diagnostics","[ \"rtc.ice\" , [\"rtc.diagnostics\"] ] ) ;","c60e0616156addcfd2fc341fbcc11947739252ed32114dbda69c77b3c6422f6f"],
     ["writes.confirmed","\"ack\" || [ [\"writes.confirmed\"] , \"writes.progress\" ]","80db7e5b7207daa0c7240a67f0e355ef95e66f90df7804a8cd292ee6dcc73163"],
     ["writes.progress","[ \"writes.confirmed\" , [\"writes.progress\"] ] . includes","80db7e5b7207daa0c7240a67f0e355ef95e66f90df7804a8cd292ee6dcc73163"],
   ],
@@ -413,7 +417,8 @@ const sourceFingerprintParts = {
   // #275: Device settings and the dashboard are pages with their own history entries; no RPC edge changed.
   // #1851: Tests dispose their router listeners between cases. No RPC edge changed.
   // #324: the Device dialog overlays the page and guarded Voice navigation still checks authority.
-  "app.js": ["1c50f323", "09b0c7f7", "81c9328b", "e2cf4303", "e692b7e9", "d8c470e9", "05b2c2a7", "e35d3a76"],
+  // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
+  "app.js": ["8f12a21c", "d48bb55d", "0a0575ab", "f9a9d806", "a5e7c069", "7529f6da", "d54ff01c", "d1e29cda"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -656,7 +661,8 @@ const sourceFingerprintParts = {
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
   "core/session.js": ["f960f60e", "885eedda", "abd35cf3", "04c4bf09", "2a0cfb1c", "c7b4f674", "3b53f7bc", "2b5302ba"],
-  "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
+  // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
+  "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
@@ -706,14 +712,17 @@ const sourceFingerprintParts = {
   "core/taskMutationFence.js": ["04cabc94", "dc497d05", "7d7c010f", "82a00176", "5b5380ab", "f06fedd9", "77c480de", "be1c5dbe"],
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
-  "core/taskReviewBatch.js": ["33611ed5", "0f33c15c", "32c11f73", "02ed97b1", "d80c3484", "6c99f0e2", "a60dcbea", "ef5ca057"],
+  // #1949: Reviews go out as tasks.comment after a tasks.get read, or through the outbox; both are mapped.
+  "core/taskReviewBatch.js": ["33d6a4bd", "211e96e8", "d2244b4b", "d2ba713c", "f9a772db", "f00212c3", "b56356c8", "40befcac"],
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
+  "core/taskReviewDelivery.js": ["09ee9aff", "b389e1c5", "78bc1b0b", "44cda5ed", "e7157cc0", "1a76d810", "7213dbc7", "6cff05b2"],
   "core/taskReviewFiles.js": ["7884c9df", "8c767910", "6f8a37a7", "f0964c8d", "2f74fab7", "3d35ce90", "05351bba", "9ef38f26"],
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["801567c3", "5e64964f", "a3f3db7d", "789a94a3", "054bc97a", "05e54aa7", "94d342d2", "703027e1"],
+  "core/taskReviewSend.js": ["abdaceb0", "55374890", "05e52406", "73e7d1fe", "2114f345", "d1fcccad", "a714097e", "59e251bd"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
@@ -742,17 +751,32 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["a07850bb", "2e6568a7", "1a72b7e0", "ee29397e", "e71e9b9d", "dbf18656", "1131ceac", "79c40b53"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
-  "core/voiceAgent/browserAccess.js": ["5f4ec6a0", "86f9fcbf", "ea54ee2c", "2cdcd8f0", "2d88571c", "0aad9c6a", "e8cd677b", "8b32665e"],
+  // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
+  "core/voiceAgent/browserAccess.js": ["dc90fb7f", "2be5a147", "db765262", "d4540542", "81158940", "4849dfde", "c7f3ebe6", "5a40537b"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
-  "core/voiceAgent/descriptor.js": ["ab7d778d", "1195708e", "484bf888", "e6857987", "bd1713e7", "67ae68aa", "31d9538f", "7899bf74"],
+  // #1941: reads whether the bridge takes a starting map; no method.
+  "core/voiceAgent/descriptor.js": ["bb48960e", "61c92aee", "f7606c68", "6d4b3943", "9cce7b38", "1dcac9f1", "c629a70a", "1092154e"],
   // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["4de2cfe7", "ad4c92c4", "f29cf192", "059bcd3b", "d1e4dd41", "7fe24b3d", "7978bd1b", "09392d2f"],
-  "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
-  "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
-  "core/voiceAgent/readTools.js": ["4f281e61", "63acb0da", "13eeb9a1", "8c89c5c4", "d1f7558d", "d35898a2", "7be998d1", "0c761b8e"],
-  "core/voiceAgent/toolFrames.js": ["478c8c62", "ae6ffa6c", "9f6e6782", "11836f6d", "a7b10f14", "0219003e", "665ad3d5", "59433a6e"],
+  // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
+  // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
+  // #1950: a failed request or review read gets its own reason, never "changed"; RPC call sites are unchanged.
+  // #1950: answers only a request voice has been given; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["40242a1b", "00bd83db", "eab4ea18", "71ff7ed6", "1cb856dd", "e6404479", "8c883b01", "c22d1da3"],
+  // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
+  // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
+  // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
+  "core/voiceAgent/dataReads.js": ["02986390", "56dc514d", "38b6bd8b", "608a1596", "3724c075", "6a3ceca9", "cc9cf229", "75edebe3"],
+  "core/voiceAgent/filing.js": ["b3e444c6", "660c40cd", "9d0e968e", "f8661425", "6fce7454", "b3854437", "1755312e", "f4ecd7fa"],
+  // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
+  // #1950: request pages come from one held list; RPC call sites are unchanged.
+  // #1950: gives a request whole when it is read; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["ff705bca", "af35e922", "91f845fb", "9ae2b060", "95f5cea7", "81c18cf3", "d78eb701", "ccc2060f"],
+  // #1934: names a call the bridge cancelled because the user spoke; no method.
+  "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["07302426", "35b0bd80", "cd174cce", "28763d87", "d27249da", "9d9a5652", "073cc491", "f9bd6844"],
+  // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
+  // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["cf9c6a79", "9cebe6d7", "6cb28d39", "31b485e6", "855f9bbd", "165fd58e", "cb27dbcd", "1b08ba9b"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
@@ -775,7 +799,7 @@ const sourceFingerprintParts = {
   "core/writeOperationIntent.js": ["f91893fa", "a8a72805", "d4edc518", "cf01ddd6", "d1b2fb80", "2db8d877", "af171ff4", "cd082a67"],
   "core/writeOperationRefresh.js": ["cc32ed96", "760bc66e", "7cd0dfca", "6bf091fb", "05de7390", "1290568d", "a497f8b4", "6330376b"],
   // #1201 exposes the existing initialization promise to cache boot.
-  "core/writeOperations.js": ["e3e3f2bc", "4e540a17", "ee398e17", "f718c9be", "a22c04d3", "5bf19cdb", "f1f336bd", "02a63748"],
+  "core/writeOperations.js": ["c3bf2f38", "34c06b10", "94fa4ade", "941ec00f", "9d1a00e5", "4b8f2277", "82c77a9f", "535890f6"],
   "push.js": ["db12600b", "f62bc315", "b24af0c7", "8d28b42d", "e7624b01", "0ac3ec3a", "d5efdc06", "9818f06a"],
   // #1065: browser teardown follows its containing overlay or page host; filesystem RPC edges are unchanged.
   // #1488: Opt-in Cancel markup for the wizard leaves filesystem methods and arguments unchanged.
@@ -849,7 +873,8 @@ const sourceFingerprintParts = {
   "core/directoryPages.js": ["a87298bf", "b36f86bb", "b403663e", "60443133", "f44faa0c", "08785226", "0bf03555", "f97b82e2"],
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
-  "core/taskTimelinePages.js": ["ee1e6ee5", "100abc04", "feb11946", "cac0acbc", "84d2a5c6", "e00fa7bb", "06502fe3", "27d34342"],
+  // #1950: Voice reads the whole timeline with a plain tasks.get, the only form HTTPS carries; call sites are unchanged.
+  "core/taskTimelinePages.js": ["c150fecd", "4e29697a", "50598925", "dddc95ba", "1b47860c", "d37d1f4e", "0d0c5b8e", "e257814a"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
   "core/createWorkspaceProgress.js": ["774ea6cd", "e84b3539", "c76a7764", "831e2b3c", "98f58220", "bf239489", "5ad0cc33", "4ed21c74"],
@@ -1157,8 +1182,6 @@ const dynamicSites = {
   "core/taskReferenceLookups.js": [
     "context . rpc ( ... args )"
   ],
-  // taskReviewBatch.js:155 sends operation.method, assigned tasks.comment at :42.
-  "core/taskReviewBatch.js": ["callRpc ( operation . method )"],
   "core/taskReviewCache.js": [
     "mutate ( verb )",
     "mutateRpc ( `tasks.review.${verb}` )",

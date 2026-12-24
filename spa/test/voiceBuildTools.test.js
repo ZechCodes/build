@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { resolveVoiceTarget, voiceHandles } from "../src/core/voiceAgent/resolve.js";
+import { resolveVoiceTarget } from "../src/core/voiceAgent/resolve.js";
+import { voiceTargetIds } from "../src/core/voiceAgent/targetIds.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { settleVoiceTaskFiling } from "../src/core/voiceAgent/filing.js";
 import { parseVoiceArguments, VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
@@ -11,28 +12,28 @@ const goblin = target("w1", "Build", "goblin");
 const beast = target("w2", "Build", "beast");
 
 it("never opens an ambiguous or fuzzy name and requires complete coverage for an exact match", () => {
-  const handles = voiceHandles();
-  const resolve = (name, rows, complete = true) => resolveVoiceTarget(name, { rows, complete, handles, revision: 1 });
+  const ids = voiceTargetIds();
+  const resolve = (name, rows, complete = true) => resolveVoiceTarget(name, { rows, kinds: ["workspaces"], complete, ids });
   expect(resolve("Build", [goblin, beast]).choices).toEqual([goblin, beast]);
   expect(resolve("Buil", [goblin]).choices).toEqual([goblin]);
   expect(resolve("Build", [goblin], false)).toMatchObject({ code: "incomplete" });
   expect(resolve("Build", [goblin]).row).toBe(goblin);
 });
 
-it("refuses a handle after its thread or view changes", () => {
-  const handles = voiceHandles();
+it("refuses an ID once its thread is another one, or where another kind of thing is wanted", () => {
+  const ids = voiceTargetIds();
   const chat = target("a1", "Agent", "goblin", "thread-1");
-  const handle = handles.hold(chat, 1);
-  expect(resolveVoiceTarget(handle, { handles, rows: [chat], revision: 1 }).row).toBe(chat);
-  expect(resolveVoiceTarget(handle, { handles, rows: [chat], revision: 2 }).code).toBe("stale");
-  const replacement = target("a1", "Agent", "goblin", "thread-2");
-  expect(resolveVoiceTarget(handle, { handles, rows: [replacement], revision: 1 }).code).toBe("stale");
+  const id = ids.of(chat);
+  const resolve = (rows, kinds = ["workspaces"]) => resolveVoiceTarget(id, { ids, rows, kinds });
+  expect(resolve([chat]).row).toBe(chat);
+  expect(resolve([target("a1", "Agent", "goblin", "thread-2")]).code).toBe("stale");
+  expect(resolve([chat], ["tasks"]).code).toBe("wrong_kind");
 });
 
 it("accepts exactly the declared data and never takes an RPC name, URL or operation ID", () => {
   expect(VOICE_TOOLS.map(({ name }) => name)).toContain("submit_verdict");
   expect(parseVoiceArguments("navigate", { name: "Build", url: "https://example.com" })).toBeNull();
-  expect(parseVoiceArguments("send_instruction", { agent: "v1", text: "Review #1", operation_id: "forged" })).toBeNull();
+  expect(parseVoiceArguments("send_instruction", { agent: "agent-k7p2", text: "Review #1", operation_id: "forged" })).toBeNull();
   expect(parseVoiceArguments("navigate", { name: "Build" })).toEqual({ name: "Build" });
   expect(parseVoiceArguments("set_settings", {})).toBeNull();
 });

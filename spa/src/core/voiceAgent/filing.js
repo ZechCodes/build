@@ -93,7 +93,15 @@ async function fileVoiceTask(args, row, directory, lifetime, account, recovery, 
     ? await settleVoiceTaskFiling({ rpc, ledger, entry, checkReceipt: (held) => receiptLookup(account, held) })
     : { status: "draft_saved" };
   if (result.status !== "filed") recovery?.show(entry);
-  return result;
+  return placedResult(result, row, directory);
+}
+
+/** Which project and device a result is about, so the model can say it even when
+ * nothing was shown. Only a filed task was `filed_in` it. */
+function placedResult(result, row, directory) {
+  const { name: project, device } = directory.describe(row);
+  const place = { project, device };
+  return result.status === "filed" ? { ...result, filed_in: place } : { ...result, ...place };
 }
 
 export function taskFilingPlan(args, row, directory, lifetime, account, recovery) {

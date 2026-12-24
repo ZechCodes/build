@@ -35,6 +35,7 @@ const heading = () => find("#app-settings-heading")?.textContent;
 const deviceHeading = () => find("#device-settings-heading")?.textContent;
 
 let stopListening;
+let stopRouter;
 
 beforeEach(async () => {
   stopListening = trackAppListeners();
@@ -54,10 +55,11 @@ beforeEach(async () => {
   writeDevices = (devices) => writeCached(DEVICES_ADDRESS, devices);
   Object.assign(App, { devices: [], gated: true, route: { name: "inbox" }, _connecting: false, _watch: null });
   ({ boot } = await import("../src/views/gate.js"));
-  app.initRouter();
+  stopRouter = app.initRouter();
 });
 
 afterEach(async () => {
+  stopRouter();
   stopListening();
   clearInterval(App._watch);
   App._watch = null;

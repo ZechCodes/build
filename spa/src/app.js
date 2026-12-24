@@ -458,13 +458,19 @@ const arrive = (from) => arriveAtEntry(isDeviceDashboard(routeFromHash(location.
 
 const hashIn = (url) => (url?.includes("#") ? url.slice(url.indexOf("#")) : "");
 
+// Whether the router is following the address bar. A page can still be drawing
+// when it stops, and by then the document may be gone.
+let routerRuns = false;
+
 export function initRouter() {
+  routerRuns = true;
   arrive();
   App.route = readRoute();
   const stopDeviceWatch = onDeviceStateChanged(restandOverLandedMachine);
   document.addEventListener("click", followRouteLink);
   window.addEventListener("hashchange", acceptHashChange);
   return () => {
+    routerRuns = false;
     routeAttempt += 1;
     stopDeviceWatch();
     document.removeEventListener("click", followRouteLink);
@@ -527,6 +533,7 @@ async function renderHashChange(previous) {
   if (!returnTheFocus) return render();
   const hash = location.hash;
   await render();
+  if (!routerRuns) return;
   if (location.hash === hash && !isOnDeviceDialog()) returnTheFocus(previous, route);
 }
 

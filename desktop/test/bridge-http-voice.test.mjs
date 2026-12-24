@@ -33,7 +33,7 @@ function voiceOpening(change = () => {}) {
     grant_expires_at: new Date(Date.now() + 30_000).toISOString(),
     greeting: {
       api_version: "3.41.0", bridge_epoch: "epoch-one", journal_incarnation: "journal",
-      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1"],
+      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1"],
       voice: { adapter: "edgeinstant", model: "Test voice", controls: 2 },
     },
     transport: {
@@ -481,6 +481,30 @@ test("the bridge closing voice reports a lost connection once", async (t) => {
   assert.deepEqual(h.voiceEvents(), [{ channel: VOICE_EVENT, voice: attempt, type: "close", code: "connection_lost" }]);
 });
 
+test("the bridge moving voice to another device says so", async (t) => {
+  const h = await connect(t);
+  h.socket.close(4001, "taken_over");
+  await h.waitForVoice(1);
+  assert.deepEqual(h.voiceEvents(), [{ channel: VOICE_EVENT, voice: attempt, type: "close", code: "taken_over" }]);
+});
+
+test("audio still being sent as voice moves does not hide the reason", async (t) => {
+  const h = await connect(t);
+  // The bridge keeps the connection until the app answers its close frame.
+  h.socket._socket.pause();
+  h.socket.close(4001, "taken_over");
+  const refused = [];
+  for (let turn = 0; turn < 20; turn += 1) {
+    refused.push(h.invoke("voiceSend", [attempt, new Uint8Array(frame({ kind: "heartbeat" }))])
+      .then(({ ok }) => ok || h.voiceEvents().map(({ code }) => code)));
+    await delay(2);
+  }
+  h.socket._socket.resume();
+  await h.waitForVoice(1);
+  assert.equal(closeCode(h), "taken_over");
+  assert.ok((await Promise.all(refused)).every((answer) => answer === true || answer[0] === "taken_over"));
+});
+
 async function renewable(t) {
   const nextRefresh = controlRefreshTimer(t);
   const patch = Promise.withResolvers();
@@ -547,6 +571,7 @@ for (const [name, change] of [
   ["voice controls", (value) => { delete value.greeting.voice.controls; }],
   ["voice tools", (value) => dropCapability(value, "voice.tools.v1")],
   ["spoken updates", (value) => dropCapability(value, "voice.announcements.v1")],
+  ["the starting map", (value) => dropCapability(value, "voice.context.v1")],
   ["voice protocol", (value) => { delete value.transport.voice_websocket; }],
 ]) test("a renewal that changes the " + name + " ends voice for this Opening", { timeout: 5000 }, async (t) => {
   const h = await renewable(t);

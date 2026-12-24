@@ -62,6 +62,7 @@ use std::time::Duration;
 use build_bridge::app::{AppMutex, AppState};
 use build_bridge::carrier::FrameIntake;
 use build_bridge::config::{self, BridgeConfig};
+use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::execution::ExecutionService;
 use build_bridge::harness::HarnessContext;
 use build_bridge::http::hosted::{self, LocalTransport};
@@ -874,6 +875,9 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         Err(error) => exit_startup(error),
     };
     let local_transport = LocalTransport::new();
+    // Created before both the heartbeat that learns of it and the peers it
+    // ends, so neither can miss what the other says.
+    let authority = DeviceAuthority::default();
     let _presence_beats = {
         let _on_liveness = liveness.handle().enter();
         PresenceReporter::start_with_transport(
@@ -882,6 +886,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
             &reachable,
             build_bridge::presence::HEARTBEAT_INTERVAL,
             Some(local_transport.clone()),
+            &authority,
         )
     };
     // One intake for the life of the daemon: a session is minted once and
@@ -910,9 +915,10 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     });
     // The peer transport a browser upgrades to. It is built last because it is
     // built from the intake, which runs the app's own handler.
-    app.lock().unwrap().set_peer_factory_on(
+    app.lock().unwrap().set_authorized_peer_factory(
         WebrtcPeerFactory::with_voice(intake.clone(), runtime.ice_policy.clone(), voice),
-        Some(liveness.handle()),
+        liveness.handle(),
+        authority,
     );
 
     // While a candidate binary is on probation, its task-store copy may be

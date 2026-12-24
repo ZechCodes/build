@@ -2,7 +2,7 @@ const row = (key, label, initial, ...tools) => Object.freeze({ key, label, initi
 
 export const VOICE_PERMISSION_ROWS = Object.freeze([
   row("lookup", "Look things up", "always", "get_context", "list_devices", "list_environments",
-    "list_workspaces", "list_agents", "find_tasks", "find_conversations", "status", "read_task",
+    "list_projects", "list_workspaces", "list_agents", "find_tasks", "status", "read_task",
     "recent_messages", "read_review", "list_requests"),
   row("navigate", "Open pages", "always", "navigate", "open_request"),
   row("create", "Create a task", "always", "create_task"),

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 import tools from "../../fixtures/api/voice/tools.json";
+import map from "../../fixtures/api/voice/starting-map.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
@@ -66,6 +67,34 @@ describe("Voice WSS", () => {
     await expect(f.ready).rejects.toThrow("scope_ended");
     expect(f.socket.sent).toHaveLength(0);
     expect(f.socket.readyState).toBe(3);
+  });
+
+  it.each([[4001, "taken_over"], [1000, "connection_lost"], [1006, "connection_lost"]])(
+    "reports a socket closed with %i as %s", async (code, reason) => {
+      const f = fixture();
+      await handshake(f);
+      f.socket.dispatchEvent(Object.assign(new Event("close"), { code }));
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith(reason);
+    },
+  );
+
+  it("sends the starting map before anything else", async () => {
+    const f = fixture({ controls: true, startingMap: map });
+    const stream = await handshake(f);
+    stream.setInputGate(true);
+    expect(f.socket.sent.map(({ seq, kind }) => [seq, kind])).toEqual([[0, "build.context"], [1, "build.input_gate"]]);
+    expect(f.socket.sent[0]).toEqual(frame(0, { kind: "build.context", ...map }));
+  });
+
+  it("waits for the reason while the socket is closing", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    f.socket.readyState = 2;
+    expect(stream.sendAudio(new Uint8Array(1920))).toBe(true);
+    expect(f.onEnd).not.toHaveBeenCalled();
+    expect(f.socket.sent).toHaveLength(0);
+    f.socket.dispatchEvent(Object.assign(new Event("close"), { code: 4001 }));
+    expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("taken_over");
   });
 
   it("fails when the bridge sends media before readiness", async () => {
@@ -351,19 +380,30 @@ describe("Voice tool frames", () => {
     stream.close();
   });
 
-  it("invalidates a pending call before its result returns", async () => {
+  it.each([
+    ["cancelled", "interrupted"], ["expired", "expired"],
+  ])("invalidates a pending call the bridge reports as %s before its result returns", async (reason, told) => {
     const answer = Promise.withResolvers();
     const onToolRetired = vi.fn();
     const f = fixture({ tools: tools.definitions, onToolCall: () => answer.promise, onToolRetired });
     const stream = await handshake(f);
     f.socket.receive(frame(1, tools.call));
-    f.socket.receive(frame(2, tools.retired));
+    f.socket.receive(frame(2, { ...tools.retired, reason }));
     answer.resolve({ tasks: [] });
     await Promise.resolve();
     await Promise.resolve();
-    expect(onToolRetired).toHaveBeenCalledWith("call_1", "cancelled");
+    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", told);
     expect(f.socket.sent).toEqual([]);
     stream.close();
+  });
+
+  it("never reports the end of the session as an interruption", async () => {
+    const onToolRetired = vi.fn();
+    const f = fixture({ tools: tools.definitions, onToolCall: () => new Promise(() => {}), onToolRetired });
+    const stream = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    stream.close();
+    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", "cancelled");
   });
 
   it.each(["approve", "decline", "stop"])("preserves the final provider result when the user chooses %s after 30 seconds", async (answer) => {

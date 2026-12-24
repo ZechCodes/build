@@ -1,3 +1,4 @@
+import map from "../../fixtures/api/voice/starting-map.json";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDesktopHttpEndpoint } from "../src/core/httpDesktopEndpoint.js";
 import voiceTools from "../../fixtures/api/voice/tools.json";
@@ -94,6 +95,17 @@ describe("voice in the desktop app", () => {
     expect(f.api.voiceOpen.mock.lastCall[2]).toEqual({ opening_generation: "generation", tools: voiceTools.definitions });
   });
 
+  it.each([
+    ["one that takes it", ["voice.tools.v1", "voice.context.v1"], ["build.context"]],
+    ["an older one", ["voice.tools.v1"], []],
+    ["one without tools", ["voice.context.v1"], []],
+  ])("sends the starting map only to a bridge that takes it: %s", async (_name, capabilities, kinds) => {
+    const f = await setup(opening({ capabilities, controls: 2 }));
+    await f.talk({ tools: voiceTools.definitions, startingMap: map });
+    const sent = f.api.voiceSend.mock.calls.map(([, bytes]) => JSON.parse(new TextDecoder().decode(bytes)).kind);
+    expect(sent).toEqual(kinds);
+  });
+
   it("speaks an update through the app, and passes on the mark on the calls that follow", async () => {
     const f = await setup(opening({ capabilities: ["voice.tools.v1", "voice.announcements.v1"], controls: 2 }));
     const onToolCall = vi.fn(async () => ({ error: "user_must_ask" }));
@@ -162,7 +174,7 @@ describe("voice in the desktop app", () => {
     expect(f.endpoint.voiceCurrent(f.held)).toBe(false);
   });
 
-  it.each(["slow_peer", "scope_ended", "connection_lost"])("reports why the app ended voice: %s", async (code) => {
+  it.each(["slow_peer", "scope_ended", "connection_lost", "taken_over"])("reports why the app ended voice: %s", async (code) => {
     const f = await setup();
     await f.talk();
     f.emit({ type: "close", code });

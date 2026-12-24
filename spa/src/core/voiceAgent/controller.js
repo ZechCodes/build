@@ -1,3 +1,4 @@
+import { createSpeechClock } from "./speechClock.js";
 import { createToolDispatch } from "./toolDispatch.js";
 
 const OFF = Object.freeze({
@@ -9,6 +10,9 @@ const DEFAULT_INTENT = Object.freeze({
 });
 const PRESS_TIMEOUT = 60_000;
 const micErrors = { mic_denied: "denied", mic_lost: "lost" };
+/** The user made a sound voice listens to. An answer from them can only be to
+ * something voice was given before then. */
+const heardUser = (opening) => Object.assign(opening, { unheard: false, heardAt: performance.now() });
 const safeLevel = (value) => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
 
 export function createVoiceController({ connect } = {}) {
@@ -98,7 +102,8 @@ export function createVoiceController({ connect } = {}) {
     if (!owner || press || snapshot.connection !== "live" || snapshot.mode !== "ptt" || snapshot.muted) return false;
     press = owner;
     pressTimer = setTimeout(() => release(owner), PRESS_TIMEOUT);
-    attempt.unheard = false;
+    heardUser(attempt);
+    attempt.speech.pressed();
     attempt.session.setTalking(true);
     updateInput();
     return press === owner;
@@ -137,7 +142,7 @@ export function createVoiceController({ connect } = {}) {
     const current = () => attempt?.lifetime === lifetime;
     const isLive = () => current() && snapshot.connection === "live";
     const registration = toolRegistration;
-    const opening = { lifetime, current };
+    const opening = { lifetime, current, speech: createSpeechClock(), heardAt: -Infinity };
     opening.tools = createToolDispatch({ ...registration, signal: lifetime.signal, onApproved: () => { opening.unheard = false; },
       isLive, isHeld: () => snapshot.hold, isRegistered: () => registration === toolRegistration });
     return opening;
@@ -171,7 +176,7 @@ export function createVoiceController({ connect } = {}) {
   }
 
   function callbacks(opening) {
-    const { current, tools } = opening;
+    const { current, tools, speech } = opening;
     return {
       canSend: () => current() && canSend(),
       canPlay: () => current() && snapshot.connection === "live" && !snapshot.hold,
@@ -179,18 +184,27 @@ export function createVoiceController({ connect } = {}) {
       onPlaybackLevel: (level) => {
         if (!current() || snapshot.hold) return;
         const outputLevel = safeLevel(level);
+        if (outputLevel) speech.replied();
         publish({ outputLevel, playback: outputLevel ? "playing" : "idle" });
       },
       onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
-      schema: tools.schema, onToolRetired: tools.retire,
+      schema: tools.schema, startingMap: tools.startingMap, onToolRetired: tools.retire,
       // Until the user is heard or approves a question after an update, nobody may have asked for the call.
-      onHeard: () => { if (current() && canSend()) opening.unheard = false; },
-      onToolCall: (call) => tools.dispatch(opening.unheard ? { ...call, unheard: true } : call),
+      onHeard: () => {
+        if (!current() || !canSend()) return;
+        heardUser(opening);
+        speech.heard();
+      },
+      onToolCall: (call) => {
+        const spokenSince = speech.began();
+        speech.replied();
+        return tools.dispatch({ ...call, spokenSince, heardAt: opening.heardAt, ...(opening.unheard && { unheard: true }) });
+      },
     };
   }
 
-  function setToolCallHandler(handler, { tools } = {}) {
-    const registration = { handler, tools };
+  function setToolCallHandler(handler, { tools, startingMap } = {}) {
+    const registration = { handler, tools, startingMap };
     attempt?.tools.cancelAll("cancelled");
     toolRegistration = registration;
     return () => {

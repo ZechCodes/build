@@ -227,3 +227,42 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     });
   }, { width: 390, height: 844 });
 }, 25_000);
+
+/** A review the durable outbox refused, as earlier app versions saved it. */
+function refusedReview() {
+  const anchor = { snapshot_id: "revision-2", directory_id: "dir-api", path, side: "new", line: 1 };
+  const drafts = [{ id: "draft-1", body: "Explain how this state survives a reload.", anchor }];
+  const operation = (operationId, params, after) => ({ operationId, method: "tasks.comment", params: { task_id: "task-1", ...params }, after,
+    owner: { kind: "review-batch", taskId: "task-1", projectId: "p1", snapshotId: "revision-2" }, draft: { body: params.body } });
+  return { drafts, summary: "Please fix this first.", submission: { id: "refused", drafts, priorAnchors: [], summary: "Please fix this first.",
+    verdict: "request_changes", acknowledged: [], enqueueError: "This bridge does not support durable acceptance for this action",
+    operations: [operation("old-1", { body: drafts[0].body, anchor }, []),
+      operation("old-2", { body: "Please fix this first.", opinion: { snapshot_id: "revision-2", verdict: "request_changes" } }, ["old-1"])] } };
+}
+
+for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "phone", width: 390 }]) {
+  it(`sends a review the outbox had refused, once, from Retry on ${label}`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(10_000);
+      await mountVerdictReviewTask(page, basePath, { savedDraft: refusedReview() });
+      if (width <= 640) await page.locator('button[data-review-view="comments"]').click();
+      const retry = page.locator("[data-review-retry]");
+      await retry.waitFor({ state: "visible" });
+      await retry.scrollIntoViewIfNeeded();
+      expect(await page.locator("#task-pane").textContent()).not.toContain("durable acceptance");
+      expect(await page.evaluate(() => window.__reviewCommentCalls)).toEqual([]);
+      await assertNoOverflow(page);
+      await captureLayout(page, `review-refused-${label}.png`);
+      await retry.click();
+      await page.locator('#comment-posted-2 [data-verdict="request_changes"]').waitFor({ state: "attached" });
+      await retry.waitFor({ state: "hidden" });
+      expect(await page.evaluate(() => window.__reviewCommentCalls)).toMatchObject([
+        { body: "Explain how this state survives a reload.", anchor: { line: 1 } },
+        { body: "Please fix this first.", opinion: { snapshot_id: "revision-2", verdict: "request_changes" } },
+      ]);
+      expect(await page.locator("[data-review-draft]").count()).toBe(0);
+      await captureLayout(page, `review-refused-sent-${label}.png`);
+      await page.evaluate(() => window.__reviewTaskPage.dispose());
+    }, { width, height: 900 });
+  }, 60_000);
+}

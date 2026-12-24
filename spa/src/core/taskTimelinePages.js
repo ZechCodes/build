@@ -44,12 +44,19 @@ function sendSecretDetail(options, stands) {
   return { legacy: false, secretDetail: true, answer, current };
 }
 
+/** Voice asks for the whole timeline. HTTPS has no way to carry the paging
+ * options, and a request may be older than the first page. */
+function detailParams({ deviceId, taskId, before, anchor, excludeSecrets }) {
+  if (excludeSecrets) return null;
+  return anchor ? taskTimelineAnchorReadParams(deviceId, taskId, anchor) : taskDetailReadParams(deviceId, taskId, before);
+}
+
 function sendTaskDetail(options, stands) {
   if (!stands() || !options.active()) return null;
-  const { deviceId, taskId, before, anchor } = options;
+  const { deviceId, taskId } = options;
   if (!options.excludeSecrets && taskSecretsAvailable(bridgeCapabilities(deviceId))) return sendSecretDetail(options, stands);
   if (options.secretOnly) return null;
-  const params = anchor ? taskTimelineAnchorReadParams(deviceId, taskId, anchor) : taskDetailReadParams(deviceId, taskId, before);
+  const params = detailParams(options);
   const legacy = !params?.timeline_paged;
   const args = options.signal ? [{ signal: options.signal }] : [];
   return { legacy, answer: options.callRpc("tasks.get", params || { task_id: taskId }, ...args), current: stands };

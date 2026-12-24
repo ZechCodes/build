@@ -149,9 +149,11 @@ it("requires deliberate takeover, forwards its opaque choice, and recovers with 
 it("fails closed on schema read errors and fences retired calls", async () => {
   const { voice, ready, attempt } = fixture();
   const run = vi.fn(() => new Promise(() => {}));
-  voice.setToolCallHandler(run, { tools: () => Promise.reject(new Error("Cache unavailable")) });
+  const unavailable = () => Promise.reject(new Error("Cache unavailable"));
+  voice.setToolCallHandler(run, { tools: unavailable, startingMap: unavailable });
   const started = voice.start();
   await expect(attempt().schema()).resolves.toEqual([]);
+  await expect(attempt().startingMap()).resolves.toBeUndefined();
   ready.resolve();
   await started;
   const call = attempt().onToolCall({ id: "retired", name: "read", arguments: {} });
@@ -273,6 +275,35 @@ it("counts a confirmed review verdict as an approval, and a declined one not", a
   voice.stop();
 });
 
+it("tells each call when the user last spoke or pressed, which approving a question is not", async () => {
+  const { voice, ready, attempt } = fixture();
+  const run = vi.fn(async (_call, controls) => { controls.approved(); return { ok: true }; });
+  voice.setToolCallHandler(run);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  let id = 0;
+  const heardAt = async () => {
+    await attempt().onToolCall({ id: String(id += 1), name: "test", arguments: {} });
+    return run.mock.lastCall[0].heardAt;
+  };
+  expect(await heardAt()).toBe(-Infinity);
+  expect(await heardAt()).toBe(-Infinity);
+
+  const beforeSpeech = performance.now();
+  attempt().onHeard();
+  const spoke = await heardAt();
+  expect(spoke).toBeGreaterThanOrEqual(beforeSpeech);
+  expect(await heardAt()).toBe(spoke);
+
+  voice.setMode("ptt");
+  attempt().onHeard();
+  expect(await heardAt()).toBe(spoke);
+  voice.press("button");
+  expect(await heardAt()).toBeGreaterThan(spoke);
+  voice.stop();
+});
+
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {
   const { voice, ready, announce, attempt } = fixture();
   const run = vi.fn(async () => ({ ok: true }));
@@ -303,5 +334,23 @@ it("marks calls that arrive after an update until this app hears the user or a p
   expect(await unheard()).toBe(true);
   voice.press("button");
   expect(await unheard()).toBeUndefined();
+  voice.stop();
+});
+
+it("tells a call when the user began speaking, not when it arrived", async () => {
+  const clock = vi.spyOn(performance, "now");
+  const { voice, ready, attempt } = fixture();
+  const handler = vi.fn(async () => ({ status: "ran" }));
+  voice.setToolCallHandler(handler, { tools: [] });
+  clock.mockReturnValue(50_000);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  for (let now = 60_000; now <= 62_000; now += 40) { clock.mockReturnValue(now); attempt().onHeard(); }
+  clock.mockReturnValue(63_000);
+  await attempt().onToolCall({ id: "one", name: "get_context", arguments: {} });
+  await attempt().onToolCall({ id: "two", name: "send_instruction", arguments: {} });
+  expect(handler.mock.calls.map(([call]) => call.spokenSince)).toEqual([60_000, 60_000]);
+  clock.mockRestore();
   voice.stop();
 });

@@ -132,7 +132,7 @@ describe("epoch fences and durable acknowledgements", () => {
     rpc.close();
   });
 
-  it("admits only ICE pushes until greeting, retaining established and closed-opening fences", async () => {
+  it("admits only ICE and candidate diagnostic pushes until greeting, retaining established and closed-opening fences", async () => {
     const wire = fakeCarrier();
     const epoch = createBridgeEpoch();
     const rpc = rpcOn(wire, { bridgeEpoch: epoch, timeoutMs: 0 });
@@ -141,25 +141,26 @@ describe("epoch fences and durable acknowledgements", () => {
     const ice = { type: "rtc.ice", bridge_epoch: "boot-A", candidate: { candidate: "relay candidate" } };
     const diagnostic = { type: "rtc.diagnostics", bridge_epoch: "boot-A", event: "generation", generation: 1 };
     wire.deliver(ice, "another-session-key");
+    wire.deliver(diagnostic, "another-session-key");
     wire.deliver(ice);
     wire.deliver(diagnostic);
     wire.deliver({ type: "rtc.unknown", bridge_epoch: "boot-A" });
     wire.deliver({ type: "tasks.changed", bridge_epoch: "boot-A" });
     wire.deliver(ack("unsolicited"));
     await tick();
-    expect(pushes.mock.calls.map(([push]) => push)).toEqual([ice]);
+    expect(pushes.mock.calls.map(([push]) => push)).toEqual([ice, diagnostic]);
     expect(epoch.current()).toBeNull();
     epoch.acceptGreeting(greeting("boot-B"));
     wire.deliver(ice);
     wire.deliver(diagnostic);
-    const current = { ...ice, bridge_epoch: "boot-B" };
-    wire.deliver(current);
+    const current = [ice, diagnostic].map((push) => ({ ...push, bridge_epoch: "boot-B" }));
+    current.forEach((push) => wire.deliver(push));
     await tick();
-    expect(pushes.mock.calls.map(([push]) => push)).toEqual([ice, current]);
+    expect(pushes.mock.calls.map(([push]) => push)).toEqual([ice, diagnostic, ...current]);
     rpc.close();
-    wire.deliver(current);
+    current.forEach((push) => wire.deliver(push));
     await tick();
-    expect(pushes).toHaveBeenCalledTimes(2);
+    expect(pushes).toHaveBeenCalledTimes(4);
   });
 
   it("transports the published write fixtures without changing the acceptance result shape", async () => {

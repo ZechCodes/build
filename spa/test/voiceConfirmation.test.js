@@ -30,17 +30,18 @@ function toolRun(handler) {
 function askFixture(revalidate = () => true) {
   const { preview } = confirmation.createVoiceConfirmations({});
   const write = vi.fn((handle) => ({ status: "queued", handle }));
+  const page = { revision: 1 };
   const run = createBuildVoiceDispatch({
     policy: () => ({ check: async () => ({ choice: "ask", revision: 1 }), dispatch: async (_, perform) =>
       ({ status: "ran", value: await perform({ revision: 1 }) }) }),
     prepare: async (_, args) => ({ title: "Message an agent", target: args.agent, revalidate: () => revalidate(args.agent),
       execute: (commit) => commit(() => write(args.agent)) }),
-    preview, report: vi.fn(), revision: () => 1,
+    preview, report: vi.fn(), revision: () => page.revision,
   });
   const onApproved = vi.fn();
   const tool = createToolDispatch({ handler: run, signal: new AbortController().signal, onApproved,
     isLive: () => true, isHeld: () => false, isRegistered: () => true });
-  return { tool, write, onApproved, send: (agent) => tool.dispatch({ id: agent, name: "send_instruction",
+  return { tool, write, onApproved, page, send: (agent) => tool.dispatch({ id: agent, name: "send_instruction",
     arguments: { agent, text: "Run the tests" }, remainingMs: 12_000 }) };
 }
 
@@ -79,6 +80,71 @@ it.each(["cancelled", "held"])("closes the visible Ask and clears its waiting ca
   await expect(Promise.all([first, second])).resolves.toEqual([{ error: reason }, { error: reason }]);
   expect(onApproved).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();
+  expect(document.querySelector("#notices")).toBeNull();
+});
+
+const SPOKE = "Cancelled because Build heard you speak. Nothing was done, so ask again if you still want it.";
+const MOVED = "Cancelled because the page changed. Nothing was done, so ask again if you still want it.";
+const cancellations = [
+  ["the user speaks", SPOKE, ({ tool }) => tool.retire("First agent", "interrupted")],
+  ["the page changes", MOVED, ({ page }) => { page.revision += 1; }],
+];
+const noticeTexts = () => [...document.querySelectorAll(".notice-summary")].map((summary) => summary.textContent);
+
+it.each(cancellations)("says a visible Ask was cancelled when %s, and never runs it", async (_, text, cancel) => {
+  vi.useFakeTimers();
+  const fixture = askFixture();
+  const cancelled = fixture.send("First agent");
+  await vi.advanceTimersByTimeAsync(1);
+  const lateChoice = document.querySelector("[data-voice-choice]");
+  cancel(fixture);
+  await vi.advanceTimersByTimeAsync(130);
+  lateChoice.click();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(document.querySelector("#voice-action-scrim")).toBeNull();
+  expect(noticeTexts()).toEqual([text]);
+  await expect(cancelled).resolves.toHaveProperty("error");
+  expect(fixture.write).not.toHaveBeenCalled();
+  expect(fixture.onApproved).not.toHaveBeenCalled();
+
+  const again = fixture.send("Second agent");
+  await vi.advanceTimersByTimeAsync(1);
+  document.querySelector("[data-voice-choice]").click();
+  await vi.advanceTimersByTimeAsync(250);
+  await expect(again).resolves.toEqual({ status: "queued", handle: "Second agent" });
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith("Second agent");
+});
+
+it("says so when Continue is pressed just after the page changed", async () => {
+  vi.useFakeTimers();
+  const { send, write, page } = askFixture();
+  const cancelled = send("First agent");
+  await vi.advanceTimersByTimeAsync(1);
+  page.revision += 1;
+  document.querySelector("[data-voice-choice]").click();
+  await vi.advanceTimersByTimeAsync(250);
+  await expect(cancelled).resolves.toHaveProperty("error");
+  expect(write).not.toHaveBeenCalled();
+  expect(noticeTexts()).toEqual([MOVED]);
+});
+
+it("keeps one cancellation notice, and none for a call that never reached the screen", async () => {
+  vi.useFakeTimers();
+  const { tool, send } = askFixture();
+  const first = send("First agent");
+  const waiting = send("Second agent");
+  await vi.advanceTimersByTimeAsync(1);
+  tool.retire("Second agent", "interrupted");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(noticeTexts()).toEqual([]);
+  tool.retire("First agent", "interrupted");
+  await Promise.all([first, waiting]);
+  const third = send("Third agent");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(document.querySelector("#voice-action-scrim").textContent).toContain("Third agent");
+  tool.retire("Third agent", "interrupted");
+  await third;
+  expect(noticeTexts()).toEqual([SPOKE]);
 });
 
 it("skips expired and stale calls before showing the next Ask", async () => {

@@ -22,11 +22,11 @@ function paintThread(theme) {
   const items = [
     message(1, { role: "agent", body: "I’m waiting on the rollout prerequisites." }),
     message(2, {
-      body: `Task #1693 Ship the redesign to dev — Ship the redesign to dev (${task.task_id}), which you hold and stopped on its prerequisites, has none unresolved now. Pick it up again: read it with get_task, move it to In progress with move_task, and continue the work.`,
-      from_task: task, operation_id: "task-dependency-notice-te-1-agent-1", delivery_status: "seen",
+      body: "Can you confirm that #1693 includes the inbox changes?",
     }),
     message(3, {
-      body: "Can you confirm that #1693 includes the inbox changes?",
+      body: `Task #1693 Ship the redesign to dev — Ship the redesign to dev (${task.task_id}), which you hold and stopped on its prerequisites, has none unresolved now. Pick it up again: read it with get_task, move it to In progress with move_task, and continue the work.`,
+      from_task: task, operation_id: "task-dependency-notice-te-1-agent-1", delivery_status: "seen",
     }),
   ];
   document.querySelector(".rail-body").innerHTML = threadHtml({ id: "conversation-1", items }, {
@@ -47,7 +47,7 @@ it.each(cases)("renders and opens the cached resume notice at $width px in $them
 
     const link = page.getByRole("link", { name: "#1693 unblocked" });
     expect(await link.count()).toBe(1);
-    expect(await page.locator('[data-sequence="2"]').innerText()).not.toMatch(/You|Seen|get_task|task-01MA/);
+    expect(await page.locator('[data-sequence="3"]').innerText()).not.toMatch(/You|Seen|get_task|task-01MA/);
     expect(await page.getByText("includes the inbox changes?", { exact: false }).count()).toBe(1);
     expect(await link.evaluate((el) => {
       const box = el.getBoundingClientRect();

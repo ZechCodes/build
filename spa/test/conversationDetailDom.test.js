@@ -82,13 +82,14 @@ const RELAY_CONVERSATION = [
 ];
 
 /// A conversation holding Build's own words: the notice the bridge posts when
-/// it comes back from a restart, beside one of everything a level filters.
+/// it comes back from a restart, after one of everything a level filters. It is
+/// the newest thing there, where a group shows its rows.
 const NOTICE_CONVERSATION = [
   { type: "message", data: { id: "n1", sequence: 1, role: "user", body: "look at the retry path" } },
   { type: "tool_use", data: { sequence: 2, event: "tool_use", summary: "read src/retry.rs" } },
   { type: "message", data: { id: "n3", sequence: 3, role: "user", body: REPORT, from_agent: SENDER } },
-  { type: "message", data: { id: "n4", sequence: 4, role: "user", body: "The Build bridge restarted. Carry on.", from_build: true } },
-  { type: "message", data: { id: "n5", sequence: 5, role: "agent", body: "picking it back up" } },
+  { type: "message", data: { id: "n4", sequence: 4, role: "agent", body: "picking it back up" } },
+  { type: "message", data: { id: "n5", sequence: 5, role: "user", body: "The Build bridge restarted. Carry on.", from_build: true } },
 ];
 
 /// Which conversation the machine answers with, so a case can hand over one of
@@ -158,7 +159,8 @@ const rowKinds = () => ({
   agent: timeline().querySelectorAll(".thread-message.agent").length,
   arrived: timeline().querySelectorAll(".thread-message.from-agent").length,
   sent: timeline().querySelectorAll(".thread-sent").length,
-  activity: timeline().querySelectorAll(".thread-activity-group, .thread-activity").length,
+  activity: [...timeline().querySelectorAll(".thread-activity-group, .thread-activity")]
+    .filter((row) => !row.querySelector(".thread-notice")).length,
 });
 
 let rail;

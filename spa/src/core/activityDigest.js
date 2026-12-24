@@ -52,6 +52,14 @@ export function digestCovering(digests, sequence) {
   );
 }
 
+const isActivityItem = (item) => item.type === "event" && Boolean(EVENT_META[item.data?.event]?.activity);
+
+/// Where the newest bridge run still being written can start: after the last
+/// stored message or lifecycle event, either of which ends one. A digest from
+/// before it is a finished record, whichever fold it is drawn in.
+export const lastRunBoundary = (items) =>
+  items.findLast((item) => !isActivityItem(item))?.data?.sequence || 0;
+
 /// The digest a pressed run must be fetched over, or nothing.
 ///
 /// Two kinds of run are drawn from the window instead. One the page shipped
@@ -91,7 +99,7 @@ export function runDigestToFetch(digests, runKey, heldItems = [], runThrough = 0
 export function heldRunComplete(digest, items) {
   if (!Number.isFinite(digest.rows) || digest.rows <= 0) return false;
   const sequences = new Set(items
-    .filter((item) => item.type === "event" && EVENT_META[item.data?.event]?.activity)
+    .filter(isActivityItem)
     .map((item) => Number(item.data.sequence))
     .filter((sequence) => sequence >= digest.from_sequence && sequence <= digest.through_sequence));
   return sequences.has(digest.from_sequence) && sequences.has(digest.through_sequence)
@@ -110,11 +118,11 @@ function heldSpan(activities) {
 }
 
 /// Every digest whose run overlaps the one in hand. More than one is ordinary:
-/// startup rows and hidden messages are filtered out before folding, so a run
-/// on this side can be the two the bridge cut either side of what was dropped.
-function digestsOver(digests, span) {
+/// the bridge cuts its runs at every stored message and lifecycle event, and a
+/// fold on this side holds all of them between two things that were said.
+export function digestsOver(digests, span) {
   if (!span) return [];
-  return digests.filter(
+  return (digests || []).filter(
     (digest) => digest.from_sequence <= span.newest && digest.through_sequence >= span.oldest,
   );
 }
@@ -159,9 +167,12 @@ const lineOf = (source) => ({
 /// A call's line wears a call's glyph wherever the line came from — the run's
 /// own rows or a digest — because a run that trails off into thinking still
 /// says what the agent last DID, and the thought's glyph beside a Bash line
-/// reads as the wrong row. A run with no call to name falls back to its latest
-/// row whole: that row's words, and that row's glyph.
-function headOf(call, latest) {
+/// reads as the wrong row. A status line newer than that call is the news and
+/// takes the head from it. A run with neither falls back to its latest row
+/// whole: that row's words, and that row's glyph.
+function headOf(call, statusLine, latest) {
+  const statusIsNews = statusLine && !(call?.sequence > statusLine.sequence);
+  if (statusIsNews) return { icon: statusLine.icon || "", ...lineOf(statusLine) };
   if (call) return { icon: EVENT_META.tool_use.icon, ...lineOf(call) };
   return { icon: (latest && latest.icon) || "", ...lineOf(latest) };
 }
@@ -176,7 +187,7 @@ function headOf(call, latest) {
 ///
 /// A run no digest reaches — one written entirely after the page, or a
 /// conversation shipped whole — counts the rows in hand. The line is the newest
-/// call held, then the newest the digests recorded, then the latest row.
+/// status line or call, held or recorded by a digest, then the latest row.
 export function activityRunSummary(digests, runEntries) {
   const activities = runEntries.map((entry) => entry.activity).filter(Boolean);
   const toolCalls = activities.flatMap((activity) => activity.toolCalls || []);
@@ -185,5 +196,6 @@ export function activityRunSummary(digests, runEntries) {
   const counted = covering.reduce((total, digest) => total + rowsCountedBy(digest), 0);
   const count = counted + rows.filter((row) => !digestCovering(covering, sequenceOf(row))).length;
   const call = newestCall(newestHeldCall(toolCalls), digestLastCall(covering));
-  return { count: Math.max(count, rows.length), ...headOf(call, activities.at(-1)) };
+  const statusLine = activities.findLast((activity) => activity.statusLine);
+  return { count: Math.max(count, rows.length), ...headOf(call, statusLine, activities.at(-1)) };
 }

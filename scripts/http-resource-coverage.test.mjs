@@ -472,7 +472,7 @@ const sourceFingerprintParts = {
   // thread.activity call with the same arguments; no RPC, alias or producer edge changes.
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
-  "core/agentRail.js": ["4d5b364f", "f8c04368", "04cf731b", "b435d61c", "9e89a7c9", "f82d6a89", "f00cbfd9", "d9ce0f72"],
+  "core/agentRail.js": ["b3d6cefd", "b4eecb06", "e788dd70", "6d636b72", "e813f55d", "b718fce5", "47d8172f", "e8960cef"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],

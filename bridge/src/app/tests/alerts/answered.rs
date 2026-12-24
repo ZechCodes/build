@@ -165,10 +165,10 @@ fn a_working_agent_hears_an_answer_once_after_what_came_before_it() {
     scene.asks_and_is_answered(ASK, "Tomorrow");
     scene.step();
     scene.windows_end();
-    let said = log.turns().join("\n");
     for text in ["How is it going?", "Tomorrow"] {
-        assert_eq!(said.matches(text).count(), 1, "{said}");
+        assert_eq!(heard(&log, text), 1, "{:?}", log.turns());
     }
+    let said = log.turns().join("\n");
     assert!(said.find("How is it going?") < said.find("Tomorrow"));
 }
 

@@ -147,6 +147,15 @@ impl Scene {
         self.with(|app| app.workspaces.forget_project(&self.project));
     }
 
+    /// A session still up would hold it open too.
+    fn close_session(&self) {
+        self.with(|app| {
+            let root = app.entity_agent_root(&self.who.0).unwrap();
+            let key = TabKey::agent(&root, &self.who.1);
+            app.session_registry.test_remove_tab(&key).unwrap();
+        });
+    }
+
     fn offer(&self, body: &str) {
         let options = ["Ship it", "Wait"]
             .iter()

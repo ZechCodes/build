@@ -92,13 +92,13 @@ impl Bridge {
     }
 
     /// Start with a session that takes whatever is sent, straight away.
-    fn resume_delivering(&self) {
+    fn resume_delivering(&self) -> Vec<String> {
         self.with(|app| {
             app.delivery_queue
                 .set_notice_settle_window_for_test(Duration::ZERO);
             install_harness(app, &self.owner, &self.agent);
         });
-        self.resume();
+        self.resume()
     }
 
     fn delivery_of(&self, body: &str) -> Option<MessageDeliveryStatus> {
@@ -133,11 +133,16 @@ fn a_stop_inside_the_window_wakes_an_agent_that_was_not_running() {
 fn a_stop_inside_the_window_wakes_an_agent_whose_session_was_idle_once() {
     let mut bridge = Bridge::started();
     bridge.with(|app| mark_session_live(app, &bridge.owner, &bridge.agent));
-    bridge.notice("Task #1 moved to Done.");
+    let body = "Task #1 moved to Done.";
+    bridge.notice(body);
     bridge.stop();
-    assert_eq!(bridge.resume(), [bridge.agent.clone()]);
-    let wakes = bridge.wakes();
-    assert_eq!(wakes.len(), 1, "the resume carries the notice: {wakes:?}");
+    assert_eq!(bridge.resume_delivering(), [bridge.agent.clone()]);
+    assert_eq!(
+        bridge.delivery_of(body),
+        Some(MessageDeliveryStatus::Sent),
+        "the resume carries the notice"
+    );
+    bridge.assert_wakes_nobody();
 }
 
 #[test]
@@ -177,8 +182,8 @@ fn a_second_restart_before_delivery_still_wakes_the_agent() {
     bridge.assert_wakes_once();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_second_restart_never_delivers_a_notice_twice() {
+#[test]
+fn a_second_restart_never_delivers_a_notice_twice() {
     let mut bridge = Bridge::started();
     let body = "Task #1 moved to Done.";
     bridge.notice(body);

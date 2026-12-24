@@ -59,6 +59,21 @@ fn notice_count(state: &mut AppState, agent: &(String, String)) -> usize {
         .count()
 }
 
+/// Everything Build told an agent, oldest first. An alert it was handed is not
+/// a task notice, so [`notice_count`] does not see one.
+fn told_by_build(state: &mut AppState, agent: &(String, String)) -> Vec<String> {
+    let page = state.handle(req(
+        "thread.page",
+        json!({ "entity_id": agent.0, "agent_id": agent.1, "limit": 50 }),
+    ));
+    let items = page["result"]["items"].as_array().unwrap();
+    items
+        .iter()
+        .filter(|item| item["type"] == "message" && item["data"]["from_build"] == true)
+        .map(|item| item["data"]["body"].as_str().unwrap().to_string())
+        .collect()
+}
+
 fn track(state: &mut AppState, task_id: &str, agent: &(String, String)) {
     let tracking = set_task_tracking(state, task_id, &agent.1, true);
     assert_eq!(tracking["ok"], true, "{tracking:?}");
@@ -429,7 +444,7 @@ fn an_agents_comment_says_once_who_else_was_notified() {
         let agents = [&held.holder, &held.coordinator, &held.watcher].map(Clone::clone);
         let before = agents
             .each_ref()
-            .map(|agent| notice_count(&mut held.state, agent));
+            .map(|agent| told_by_build(&mut held.state, agent).len());
 
         let comment = agent_comment_asking(&mut held.state, &held.watcher, &held.id, asks);
 
@@ -452,25 +467,25 @@ fn an_agents_comment_says_once_who_else_was_notified() {
         let mut state = state.lock().unwrap();
         let after = agents
             .each_ref()
-            .map(|agent| notice_count(&mut state, agent));
+            .map(|agent| told_by_build(&mut state, agent).len());
         assert_eq!(
             after,
             [before[0] + 1, before[1] + 1, before[2]],
             "{case}: one notice each, none to the author"
         );
-        let owner_told = last_notice(&mut state, &held.coordinator).unwrap();
+        let owner_told = told_by_build(&mut state, &held.coordinator).pop().unwrap();
         assert_eq!(owner_told.contains("You hold this"), rerouted, "{case}");
     }
 }
 
 /// With one agent told there is no list of others, and with the user not told
-/// either the line is the plain one. A muted task's owner hears the comment
-/// though it does not track the task, so it is listed.
+/// either the line is the plain one. Below `messages` the task's owner hears a
+/// plain comment though it does not track the task, so it is listed.
 #[test]
 fn a_comment_only_one_agent_hears_lists_no_other_agents() {
     for (level, user, owner) in [
         ("muted", false, true),
-        ("alerts", false, false),
+        ("alerts", false, true),
         ("messages", true, false),
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -478,7 +493,7 @@ fn a_comment_only_one_agent_hears_lists_no_other_agents() {
         let mut held = held(&state_root);
         set_level(&mut held.state, &held.id, level);
         untrack(&mut held.state, &held.id, &held.coordinator);
-        let before = notice_count(&mut held.state, &held.coordinator);
+        let before = told_by_build(&mut held.state, &held.coordinator).len();
 
         agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
 
@@ -489,7 +504,7 @@ fn a_comment_only_one_agent_hears_lists_no_other_agents() {
         assert!(body.ends_with(&end), "{level}: {body}");
         let state = held.state.shared();
         AlertSender::new(&state).unwrap().step(&state);
-        let told = notice_count(&mut state.lock().unwrap(), &held.coordinator);
+        let told = told_by_build(&mut state.lock().unwrap(), &held.coordinator).len();
         assert_eq!(told, before + usize::from(owner), "{level}");
     }
 }

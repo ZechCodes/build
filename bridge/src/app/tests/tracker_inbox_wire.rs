@@ -338,6 +338,9 @@ fn watched_task_inbox_wire_probe() {
     assert_eq!(task_status(&in_review, &review), "in_review");
     assert_eq!(latest_comment(&commented)["alert"]["kind"], "update");
     assert_eq!(task_status(&done, &review), "done");
+    // Work assigned to the user is Build's own ask, until it is finished.
+    assert_alerts(&assigned, &["ask"], 1);
+    assert_alerts(&done, &["ask"], 0);
     // Each alert is pushed as it is raised, and reading its task ends neither.
     assert_alerts(&chatter, &[], 0);
     assert_alerts(&commented, &["update"], 1);

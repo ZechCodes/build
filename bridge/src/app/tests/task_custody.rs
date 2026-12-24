@@ -1788,6 +1788,7 @@ fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
     // Followed, so its ask waits for the user and not for the project agent.
     other.set_watched(true);
     store.save_tracker_task_activity(&other, &[], &[]).unwrap();
+    let other = store.load_tracker_task(&other.id).unwrap().unwrap();
     let ask = add_pending_ask(&store, &other);
     app.note_tasks_changed(&project, &work.id);
     app.note_tasks_changed(&project, &other.id);

@@ -155,7 +155,7 @@ describe("Needs you", () => {
 
   it("returns a display reason for each supported source", () => {
     expect(Object.values(ATTENTION_REASONS).map(attentionReasonLabel)).toEqual([
-      "In review", "Mentioned you", "Assigned to you",
+      "In review", "Mentioned you", "Assigned to you", "Question", "Update",
     ]);
   });
 

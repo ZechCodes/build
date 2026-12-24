@@ -81,13 +81,9 @@ impl AppState {
                 )?;
                 // EOF can no longer find the removed registration. Close its
                 // exact lineage and in-flight turn before publishing cleanup.
-                let published_owner = retired.instance.is_some_and(|instance| {
-                    self.record_agent_session_end(
-                        &instance.entity_id,
-                        &instance.agent_id,
-                        &instance,
-                    )
-                });
+                let published_owner = retired
+                    .instance
+                    .is_some_and(|instance| self.record_agent_session_closed(&instance));
                 match role {
                     TabRole::Shell => self.note_terminals_at(&key.root),
                     TabRole::Agent { owner, .. } => {

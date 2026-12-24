@@ -1,5 +1,7 @@
 const errors = new Map(Object.entries({
   voice_unavailable: "Voice needs an updated Build bridge and a direct, TURN or authorized HTTPS connection.",
+  voice_unanswered: "The selected device hasn’t answered yet. Try again in a moment.",
+  app_behind: "This page is older than the selected device’s bridge. Reload it to use voice.",
   voice_reconnect: "Voice is unavailable until this device reconnects. Reload the page to reconnect now.",
   audio_unavailable: "Voice audio is unavailable in this browser.",
   audio_interrupted: "Voice stopped when this page lost audio access. Start again to open a fresh session.",

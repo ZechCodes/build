@@ -1,3 +1,4 @@
+import { deviceChipHtml } from "../src/core/deviceChip.js";
 import { globalDestinations } from "../src/core/navigationPickerModel.js";
 import { navigationCatalog } from "../src/core/navigationModel.js";
 // The view-area toolbar's pure model: the identity it prints, the two menus its
@@ -162,16 +163,14 @@ describe("the project selector's menu", () => {
     ]);
   });
 
-  // A name the account uses once says which project it is; one two machines
-  // both use does not, and the device is said after it — the rail's own rule.
-  it("a name clash shows the device name in .dim, a unique name shows none", () => {
+  it("shows every project's device once the account has two, whether or not names clash", () => {
     const merged = [...projects, on("dev-2", { id: "p1", name: "relaydb" }), on("dev-2", { id: "p9", name: "notes" })];
     const menu = projectMenuModel({ projects: merged, devices, projectKey: "dev-1/p1" });
     const tagOf = (key) => deviceTagHtml(menu.find((project) => project.key === key));
-    expect(tagOf("dev-1/p1")).toBe(' <span class="dim inbox-device">workshop</span>');
-    expect(tagOf("dev-2/p1")).toBe(' <span class="dim inbox-device">laptop</span>');
-    expect(tagOf("dev-2/p9")).toBe("");
-    expect(tagOf("dev-1/p2")).toBe("");
+    expect(tagOf("dev-1/p1")).toBe(deviceChipHtml("workshop"));
+    expect(tagOf("dev-2/p1")).toBe(deviceChipHtml("laptop"));
+    expect(tagOf("dev-2/p9")).toBe(deviceChipHtml("laptop"));
+    expect(tagOf("dev-1/p2")).toBe(deviceChipHtml("workshop"));
   });
 
   it("counts a project's unread by the projectKey, not the bare id both machines mint", () => {
@@ -205,7 +204,7 @@ describe("the project selector's menu", () => {
     expect(projectMenuModel({ projects: [on("dev-1", { id: "p9" })], projectKey: "dev-1/p9" })).toEqual([
       // `offline: false` always: the toolbar lists projects to go to, not
       // machines to worry about, so it never asks which of them are away.
-      { key: "dev-1/p9", id: "p9", deviceId: "dev-1", name: "p9", deviceName: null, clash: false, offline: false, current: true, unreadCount: 0 },
+      { key: "dev-1/p9", id: "p9", deviceId: "dev-1", name: "p9", deviceName: null, shownDevice: "", offline: false, current: true, unreadCount: 0 },
     ]);
   });
 });

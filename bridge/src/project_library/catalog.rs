@@ -2,11 +2,12 @@
 //! Files are written before the catalog that names them, so a crash leaves at
 //! most a file nothing refers to.
 
-use std::io::Write;
+use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::files::Files;
 use super::wire::{Asset, Page};
 use super::LibraryError;
 
@@ -38,8 +39,8 @@ impl Default for Catalog {
 
 impl Catalog {
     /// A project that has published nothing has an empty one.
-    pub fn load(home: &Path) -> Result<Self, LibraryError> {
-        let bytes = match std::fs::read(home.join(FILE)) {
+    pub fn load(files: &Files, home: &Path) -> Result<Self, LibraryError> {
+        let bytes = match read_whole(files, &home.join(FILE)) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self::default())
@@ -63,11 +64,13 @@ impl Catalog {
     }
 
     /// Commit the next revision.
-    pub fn commit(&mut self, home: &Path) -> Result<(), LibraryError> {
+    pub fn commit(&mut self, files: &Files, home: &Path) -> Result<(), LibraryError> {
         self.revision = self.next_revision();
         let bytes = serde_json::to_vec_pretty(self)
             .map_err(|error| LibraryError::Io(format!("cannot write the library: {error}")))?;
-        write_file(&home.join(FILE), &bytes)
+        files
+            .save(&home.join(FILE), &bytes)
+            .map_err(|error| LibraryError::io("write the library", &error))
     }
 
     pub fn page(&self, id: &str) -> Option<&Page> {
@@ -83,23 +86,8 @@ impl Catalog {
     }
 }
 
-/// Put a whole file in place, or nothing. It is on the disk when this returns.
-pub(super) fn write_file(target: &Path, bytes: &[u8]) -> Result<(), LibraryError> {
-    let failed = |error: std::io::Error| LibraryError::io("write the library", &error);
-    let home = target.parent().unwrap_or(Path::new("."));
-    crate::private_dir::create_all(home).map_err(failed)?;
-    let temporary = home.join(format!(".tmp-{}", uuid::Uuid::new_v4()));
-    let written = (|| {
-        let mut file = std::fs::File::create_new(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&temporary, target)?;
-        #[cfg(unix)]
-        std::fs::File::open(home)?.sync_all()?;
-        Ok(())
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    written.map_err(failed)
+fn read_whole(files: &Files, path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    files.open(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }

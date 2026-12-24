@@ -61,7 +61,7 @@ async fn workspace_reclaim_never_reclaims_project_agents() {
             &workspace_owner,
             &coder,
             BridgeAction::AddProjectAgent {
-                notify_user: None,
+                level: None,
                 harness: None,
                 model: None,
                 effort: None,

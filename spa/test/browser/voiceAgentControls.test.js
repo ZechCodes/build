@@ -544,7 +544,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   const context = contexts.adoptDeviceSession(session);
   const authority = contexts.greetingInFlight(context);
   if (greeting) await context.writeOperations.bind({ session, greeting, active: () => true });
-  contexts.adoptBridgeSelection(context, { version: "3.69.0" }, { capabilities: {
+  contexts.adoptBridgeSelection(context, { version: "3.70.0" }, { capabilities: {
     writes: { epoch: true }, ...capabilities,
   } }, authority);
   toolbar.initToolbar();

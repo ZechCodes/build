@@ -61,8 +61,7 @@ impl Scene {
                 attachments,
                 refs: Vec::new(),
                 track: None,
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
     }
@@ -107,8 +106,7 @@ fn file_task(scene: &mut Scene, attachments: Vec<Value>) -> Value {
             priority: None,
             attachments,
             track: None,
-            notify_user: None,
-            mention_user: None,
+            level: None,
             placement: Default::default(),
         },
     )

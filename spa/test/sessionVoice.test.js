@@ -467,6 +467,7 @@ describe("what Start says when voice was offered and cannot be had", () => {
 
   it("still names what is missing when the bridge never offered it", async () => {
     const { session } = await greeted({ ...greeting, voice_datachannel: undefined });
-    expect(startOn(session)).toBeNull();
+    vi.spyOn(deviceContexts, "captureDeviceGreeting").mockReturnValue({ current: () => true });
+    expect(() => startOn(session)).toThrow(/^voice_unavailable$/u);
   });
 });

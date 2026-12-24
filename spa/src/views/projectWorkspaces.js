@@ -7,6 +7,7 @@
 // Moving between workspaces is the Agents menu's; this is where they are kept.
 
 import { go } from "../app.js";
+import { alertsAt, bubbleHtml } from "../core/attentionBubble.js";
 import { mountArchivedProjectView } from "../core/archivedProjectView.js";
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountDeviceStrip } from "../core/deviceNotice.js";
@@ -68,7 +69,7 @@ const sizeHtml = (row) =>
  *  two views of the same list, so they read as the same list. */
 const rowHtml = (row, ui) => `<div class="srow inbox-entry project-row${row.muted ? " inbox-muted" : ""}" data-workspace="${esc(row.workspaceKey)}">
     <a class="inbox-body project-workspace-link" href="${esc(hashFromRoute(row.route))}">
-      <div class="inbox-line inbox-name">${statusDotHtml({ running: row.working || row.state === "working", unread: row.unreadCount > 0 })}<span class="stitle">${esc(row.name)}</span></div>
+      <div class="inbox-line inbox-name">${statusDotHtml({ running: row.working || row.state === "working", unread: row.unreadCount > 0 })}<span class="stitle">${esc(row.name)}</span>${bubbleHtml(row.alerts)}</div>
       <div class="inbox-facts">${esc(factsLine(row))}</div>
       ${lifecycleHtml(row)}
       ${workspaceActionError(row, ui)}
@@ -166,7 +167,8 @@ function updateWorkspaceSizeAsk(state) {
 /** The page as the feed and the cached size support have it. */
 function rebuildPage(state) {
   const page = projectPageModel(state.feed, state.route, { measuresSizes: state.measuresSizes });
-  const rows = page.rows.filter(row => !state.finishedWorkspaces.has(row.workspaceKey));
+  const rows = page.rows.filter(row => !state.finishedWorkspaces.has(row.workspaceKey))
+    .map(row => ({ ...row, alerts: alertsAt(state.context.deviceId, "workspace", row.workspaceId) }));
   state.page = { ...page, rows, empty: !rows.length };
 }
 

@@ -1,0 +1,94 @@
+{
+  "method": "alerts.clear",
+  "since": "3.69.0",
+  "params": {
+    "alert_id": "al-40",
+    "operation_id": "33333333-3333-4333-8333-333333333333"
+  },
+  "result": {
+    "alert": {
+      "id": "al-40",
+      "revision": 423,
+      "kind": "update",
+      "state": "cleared",
+      "source": {
+        "kind": "agent",
+        "entity_id": "run-7",
+        "agent_id": "agent-1",
+        "message_id": "message-40"
+      },
+      "place": {
+        "project_id": "proj-1",
+        "workspace_id": "ws-3f2a91c4",
+        "agent_id": "agent-1"
+      },
+      "title": "Rail scroll",
+      "raised_by": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "text": "The preview deploy succeeded.",
+      "holder": {
+        "kind": "user"
+      },
+      "created_at": "2026-12-23T09:20:00Z",
+      "resolution": {
+        "by": {
+          "kind": "user"
+        },
+        "at": "2026-12-23T09:46:00Z"
+      }
+    },
+    "applied": true
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal",
+    "unsupported_feature"
+  ],
+  "examples": [
+    {
+      "params": {
+        "alert_id": "al-38",
+        "operation_id": "33333333-3333-4333-8333-333333333333"
+      },
+      "result": {
+        "alert": {
+          "id": "al-38",
+          "revision": 424,
+          "kind": "update",
+          "state": "withdrawn",
+          "source": {
+            "kind": "agent",
+            "entity_id": "run-9",
+            "agent_id": "agent-4"
+          },
+          "place": {
+            "project_id": "proj-1",
+            "agent_id": "agent-4"
+          },
+          "title": "Docs writer",
+          "raised_by": {
+            "kind": "build"
+          },
+          "text": "Docs writer stopped unexpectedly.",
+          "holder": {
+            "kind": "user"
+          },
+          "created_at": "2026-12-23T09:05:00Z",
+          "resolution": {
+            "by": {
+              "kind": "build"
+            },
+            "at": "2026-12-23T09:47:00Z",
+            "reason": "condition_ended"
+          }
+        },
+        "applied": false
+      }
+    }
+  ],
+  "notes": "Offered with alerts.v1; a bridge that leaves it out of the greeting refuses the verb with unsupported_feature. Clearing an ask tells its agent it was dismissed without an answer. applied reads as on alerts.answer."
+}

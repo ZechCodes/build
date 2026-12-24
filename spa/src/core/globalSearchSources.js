@@ -4,6 +4,9 @@
 // Inbox filters have no say here, and neither has watching: an agent nobody
 // watches is found like any other. A row carries the device-qualified thing it
 // opens in `target`, so two devices' projects of the same name stay apart.
+// `project` is the project a row is in, which `device` follows when the account
+// has several; a project's own row has no `project`, so its device follows its
+// name. `context` is whatever else there is to say.
 //
 // No DOM, no app imports.
 
@@ -17,23 +20,29 @@ import { inboxTaskRoute } from "./watchedTaskRows.js";
 
 const inOrder = (...parts) => parts.filter(Boolean).join(" · ");
 
-/** Name, context and badge of each project, by its device-qualified key. */
+/** Name, context, device and badge of each project, by its device-qualified key. */
 function projectFacts(projects) {
   return new Map(projects.map((project) => [project.key, {
     badge: { key: project.badgeKey, name: project.name },
-    place: inOrder(project.name, project.projectContext),
+    project: inOrder(project.name, project.projectContext),
+    device: project.shownDevice,
     archived: project.archived,
   }]));
 }
+
+/** Where a row is. A project the list does not hold yet is only its name. */
+const placeOf = (facts, { key, name }) => ({
+  project: facts?.project ?? name, device: facts?.device ?? "", badge: facts?.badge ?? { key, name },
+});
 
 function agentRow(agent, facts) {
   return {
     key: agent.key,
     kind: "agent",
     name: agent.name,
-    context: inOrder(facts?.place ?? agent.project, agent.detail),
+    ...placeOf(facts, { key: agent.projectKey, name: agent.project }),
+    context: agent.detail || "",
     status: agent.done ? "Ended" : agent.working ? "Working" : "",
-    badge: facts?.badge ?? { key: agent.projectKey, name: agent.project },
     finished: agent.done,
     at: agent.lastMessageMs ?? agent.doneAtMs ?? 0,
     hash: hashFromRoute(agent.route),
@@ -57,9 +66,9 @@ function taskRow(task, { project, columns, facts, workspaces }) {
     kind: "task",
     number: task.number ?? null,
     name: task.title || "(untitled)",
-    context: facts?.place ?? project.name ?? projectId,
+    ...placeOf(facts, { key: projectKey, name: project.name || projectId }),
+    context: "",
     status: columnName(columns, taskStatus(task)),
-    badge: facts?.badge ?? { key: projectKey, name: project.name || projectId },
     finished: isFinished(task),
     at: lastTaskActivity(task),
     hash: hashFromRoute(route),
@@ -79,6 +88,7 @@ const destinationRow = (destination, words) => ({
   finished: destination.archived,
   at: destination.at,
   hash: destination.hash,
+  device: destination.shownDevice,
   target: destination,
   ...words,
 });
@@ -89,7 +99,8 @@ const projectRow = (project) => destinationRow(project, {
 });
 
 const workspaceRow = (workspace) => destinationRow(workspace, {
-  context: inOrder(workspace.projectName, workspace.projectContext),
+  project: inOrder(workspace.projectName, workspace.projectContext),
+  context: "",
   status: workspace.current ? "Current" : workspace.status === "ready" ? "" : workspace.statusText,
 });
 

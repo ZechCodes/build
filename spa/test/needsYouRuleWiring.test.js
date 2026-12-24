@@ -5,12 +5,14 @@
 // writes the rule to the real cache; the mounted Tasks tab reads it there.
 // Needs you then holds what is assigned to the user, not what is In review
 // between agents — also on a cold mount before any greeting, and a bridge
-// without the name keeps the earlier rule.
+// without the name keeps the earlier rule. On a bridge with alerts Needs you
+// holds open alerts instead (needsYouAlerts.test.js), so this greeting has none.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { withoutAlerts } from "./greetingWithoutAlerts.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -20,7 +22,7 @@ const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
 const { readNeedsYouRule } = await import("../src/core/needsYouRule.js");
 const { columns, comment, task, taskSecretDetail } = await import("./trackerWireFixture.js");
 
-const greeting = JSON.parse(readFileSync(resolve(process.cwd(), "../fixtures/api/v1/session.hello.json"), "utf8")).result;
+const greeting = withoutAlerts(JSON.parse(readFileSync(resolve(process.cwd(), "../fixtures/api/v1/session.hello.json"), "utf8")).result);
 const PROJECT = "p1";
 const betweenAgents = task({
   id: "task-review", number: 1, status: "in_review", watched: true,

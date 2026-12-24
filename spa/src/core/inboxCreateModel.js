@@ -7,7 +7,8 @@
 // No DOM, no app imports beyond pure helpers.
 
 import { projectIsArchived } from "./archivedProjectModel.js";
-import { deviceTags } from "./inboxProjects.js";
+import { STARTING_LEVEL } from "./attentionLevel.js";
+import { projectDeviceName, projectNameText } from "./projectDevice.js";
 import { workspaceDisplayName, workspaceTakesAgents } from "./workspaceModel.js";
 
 /** Where a new agent stands: the project itself (a worker beside its
@@ -23,6 +24,7 @@ export const emptyAgentDraft = () => ({
   workspaceId: "",
   workspaceName: "",
   name: "",
+  level: STARTING_LEVEL,
 });
 
 /** Whether nothing has been chosen or typed in `draft`. */
@@ -41,16 +43,13 @@ export function projectChoices(projects, devices = []) {
     if (!project?.projectKey || projectIsArchived(project)) continue;
     seen.set(project.projectKey, project);
   }
-  const visible = [...seen.values()];
-  const tags = deviceTags(visible, devices);
-  return visible.map(project => {
-    const { clash, deviceName } = tags.get(project.projectKey);
+  return [...seen.values()].map(project => {
     const projectId = projectIdOf(project);
     return {
       key: project.projectKey,
       deviceId: project.deviceId,
       projectId,
-      label: (project.name || projectId) + (clash ? ` · ${deviceName || project.deviceId}` : ""),
+      label: projectNameText(project.name || projectId, projectDeviceName(project, devices)),
     };
   }).sort(byLabel);
 }

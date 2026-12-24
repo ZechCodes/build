@@ -182,8 +182,9 @@ describe("project grouping controls", () => {
     await writeCached(DEVICES_ADDRESS, App.devices.map(device => ({ ...device, status: "offline" })));
     await readCachedDevices();
     feed([], [project("project-1", "Build"), project("project-1", "Build", "dev-2")]);
-    const headings = blocks().map(block => block.querySelector(".conversation-heading b").textContent);
-    expect(headings.sort()).toEqual(["Build · laptop", "Build · workshop"]);
+    const headings = blocks().map(block => ["b", ".chat-head-device"]
+      .map(part => block.querySelector(`.conversation-heading ${part}`).textContent).join(" + "));
+    expect(headings.sort()).toEqual(["Build + laptop", "Build + workshop"]);
   });
 
   it("restores a project fold from cache and follows changes to it", async () => {

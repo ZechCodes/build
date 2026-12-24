@@ -5,6 +5,7 @@ import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { notifyNavigationCommitted } from "../src/core/navigationLifetime.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
+import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
 import { ownRequests } from "./voiceRequest.js";
@@ -150,6 +151,118 @@ it("lists what is in an environment, and offers the names there are for one ther
   expect(unknown.error).toBe("no_exact_match");
   expect(unknown.choices.map(({ name }) => name)).toEqual(expect.arrayContaining(["Harbor", "Studio"]));
   expect(unknown.choices).toHaveLength(11);
+});
+
+const KETTLES = [{ name: "Kettle Recipes", environment: "Kitchen", device: "Goblin" }, { name: "Kettle Recipes", environment: "Kettle", device: "The Beast" }];
+
+function addNearlyNamed() {
+  world.account.feed.projects.find(({ id }) => id === "kettle2").projectRoster.agents
+    .push({ id: "tester", name: "Recipe tester", provider: "claude", state: "idle", watched: true, thread_id: "thread-tester" });
+  world.account.tasks.relay.push(task("r3", 6, "Faster task list", "in_review"));
+}
+
+it.each([
+  ["read_review", { task: "Faster task list review" }, { name: "Faster task list", number: 6, project: "Relay Tools", device: "Goblin" }],
+  ["read_task", { task: "Faster task list review" }, { name: "Faster task list", number: 6, project: "Relay Tools", device: "Goblin" }],
+  ["submit_verdict", { task: "Faster task list review", verdict: "approve", revision: 1 }, { name: "Faster task list", number: 6, project: "Relay Tools", device: "Goblin" }],
+  ["recent_messages", { agent: "Recipe agent" }, { name: "Recipe tester", project: "Kettle Recipes", device: "Goblin" }],
+  ["send_instruction", { agent: "Recipe agent", text: "Stop" }, { name: "Recipe tester", project: "Kettle Recipes", device: "Goblin" }],
+  ["create_task", { project: "Cattle Recipes", title: "Weigh the flour" }, ...KETTLES],
+  ["find_tasks", { project: "Cattle Recipes" }, ...KETTLES],
+])("%s offers the closest real names and where they are, and does nothing with them: %j", async (name, args, ...closest) => {
+  addNearlyNamed();
+  const call = await voice();
+  const { error, choices } = await call(name, args);
+  expect(error).toBe("no_exact_match");
+  expect(choices.slice(0, closest.length)).toMatchObject(closest);
+  expect(choices.length).toBeLessThanOrEqual(5);
+  expect([...world.sent, ...world.filed]).toEqual([]);
+  expect(document.querySelector("#voice-action-scrim")).toBeNull();
+});
+
+it("opens a close match only when the user picks it", async () => {
+  addNearlyNamed();
+  const call = await voice();
+  const page = location.hash;
+  const asked = call("navigate", { kind: "review", name: "Faster task list review" });
+  const question = await vi.waitFor(() => document.querySelector("#voice-action-scrim") ?? Promise.reject(new Error("not asked yet")));
+  expect(question.textContent).toContain("#6 Faster task list · Relay Tools · Goblin");
+  expect(location.hash).toBe(page);
+  question.querySelector("[data-voice-cancel]").click();
+  expect(await asked).toMatchObject({ error: "no_exact_match", choices: [{ name: "Faster task list" }] });
+  expect(location.hash).toBe(page);
+});
+
+it.each([
+  ["list_projects", { query: "Cattle Recipes" }, KETTLES],
+  ["list_projects", { query: "Cattle Recipes", device: "Goblin" }, KETTLES.slice(0, 1)],
+  ["find_tasks", { query: "Faster task list review" }, [{ name: "Faster task list", number: 6, project: "Relay Tools", device: "Goblin" }]],
+  ["list_agents", { query: "Recipient tester" }, [{ name: "Recipe tester", project: "Kettle Recipes", device: "Goblin" }]],
+])("%s finds nothing for a wrong name, and says apart from that what is closest: %j", async (name, args, closest) => {
+  addNearlyNamed();
+  const call = await voice();
+  const answer = await call(name, args);
+  expect(answer).toMatchObject({ status: "looked_up", total: 0, rows: [] });
+  expect(answer.closest.slice(0, closest.length)).toMatchObject(closest);
+  expect(answer.closest.length).toBeLessThanOrEqual(5);
+  const { rows } = await call("status", { name: answer.closest[0].id });
+  expect(rows).toMatchObject([closest[0]]);
+});
+
+it("adds no closest names to a list that found something, or has nothing close", async () => {
+  const call = await voice();
+  expect(await call("list_projects", { query: "Kettle Recipes" })).not.toHaveProperty("closest");
+  expect(await call("list_projects", { query: "Boat Shed" })).not.toHaveProperty("closest");
+  expect(await call("find_tasks", { project: "Lantern Notes" })).not.toHaveProperty("closest");
+});
+
+it("fits the closest names in one answer, however long they are", async () => {
+  const long = "<".repeat(400);
+  world.account.tasks.harbor = Array.from({ length: 5 }, (_, at) => task(`h${at}`, at + 1, `Paint the pier ${long}`));
+  Object.assign(world.account.feed.projects[0], { name: `Harbor ${long}` });
+  const call = await voice();
+  const answer = await call("find_tasks", { query: "Paint thy pier" });
+  expect(answer.closest.length).toBeGreaterThan(0);
+  expect(answer.closest.length).toBeLessThan(5);
+  expect(bytesAsRead(answer)).toBeLessThanOrEqual(ANSWER_BYTES);
+});
+
+it.each(["ask", "never"])("keeps close names from the model when looking things up is set to %s", async (lookup) => {
+  world.settings = { ...world.settings, permissions: { ...world.settings.permissions, lookup } };
+  const call = await voice();
+  const refused = await call("create_task", { project: "Cattle Recipes", title: "Weigh the flour" });
+  expect(refused.error).toBe("no_exact_match");
+  expect(JSON.stringify(refused)).not.toMatch(/Kettle|Goblin|Beast/u);
+  expect(world.filed).toEqual([]);
+});
+
+it("offers no close name from a device voice may not see", async () => {
+  world.settings = { ...world.settings, shareAcrossDevices: false };
+  const call = await voice();
+  expect((await call("list_projects", { query: "Cattle Recipes" })).closest).toMatchObject(KETTLES.slice(1));
+});
+
+it("names each task that is waiting on the user, and where it is", async () => {
+  const call = await voice();
+  expect(await call("get_context")).toMatchObject({ tasks_waiting_on_user: 1,
+    waiting_tasks: [{ name: "Retry dropped links", number: 4, project: "Relay Tools", device: "Goblin" }] });
+  world.account.tasks.relay = [];
+  expect(await call("get_context")).toMatchObject({ tasks_waiting_on_user: 0, waiting_tasks: [] });
+  world.account.tasks.relay = [task("r1", 4, "Retry dropped links", "in_review", { has_pending_asks: true })];
+  world.settings = { ...world.settings, revision: 2, shareAcrossDevices: false };
+  expect(await call("get_context")).toMatchObject({ tasks_waiting_on_user: 0, waiting_tasks: [] });
+});
+
+it("counts every waiting task and names as many as fit in one answer", async () => {
+  openProject("harbor");
+  world.account.tasks.relay = Array.from({ length: 60 }, (_, at) =>
+    task(`r${at}`, at + 1, `Retry dropped link <${at}> after the laptop wakes`, "in_review", { has_pending_asks: true }));
+  const call = await voice();
+  const context = await call("get_context");
+  expect(context).toMatchObject({ project: { name: "Harbor Site" }, tasks_waiting_on_user: 60 });
+  expect(context.waiting_tasks.length).toBeGreaterThan(5);
+  expect(context.waiting_tasks.length).toBeLessThan(60);
+  expect(bytesAsRead(context)).toBeLessThanOrEqual(ANSWER_BYTES);
 });
 
 it("says who is working, on what and where", async () => {

@@ -1,11 +1,14 @@
 // One Inbox row (#1666): two compact lines. The first names the conversation,
-// beside its unread count or a working mark; the second says where it lives,
+// beside its bubble (core/attentionBubble.js) or a working mark; the second says where it lives,
 // with the row's menu at its end. Rows are ordered by their last message, but
 // say no time: the name takes the space a clock would (#201).
 
+import { bubbleHtml, hasAlerts } from "./attentionBubble.js";
 import { ICON_ELLIPSIS, ICON_SQUARE_CHECK } from "./icons.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { snoozeLabel } from "./snooze.js";
+import { deviceLineHtml } from "./deviceChip.js";
+import { projectNameText } from "./projectDevice.js";
 import { esc } from "./text.js";
 
 export const GROUP_LABELS = Object.freeze({ unread: "Unread", working: "Working", idle: "Idle", snoozed: "Snoozed", done: "Done", closed: "Closed" });
@@ -33,19 +36,29 @@ function statusOf(row) {
   return row.working ? "Working" : "Idle";
 }
 
+const inOrder = (...parts) => parts.filter(Boolean).join(" · ");
+const placeText = ({ lead, deviceName, rest }) => inOrder(projectNameText(lead, deviceName), rest);
+
+/** Whether the row stands in a group its status no longer names. */
+const isHeld = (row, group, status) => group !== "snoozed" && row.unreadCount === 0
+  && !hasAlerts(row.alerts) && status !== GROUP_LABELS[group];
+
 /** Where the row lives. A snooze says its end first. A row held in a group its
  *  status no longer names says so first, and a task's column does not repeat
- *  that status. */
-function contextOf(row, { group, showProject, now }, status) {
+ *  that status. `lead` ends with the project, which `deviceName` follows. */
+function placeOf(row, { group, showProject, now }, status) {
   const kind = kindOf(row.kind);
-  const held = showProject && group !== "snoozed" && row.unreadCount === 0 && status !== GROUP_LABELS[group];
-  return [snoozeLabel(row, now), held && status, showProject && row.project, showProject && row.deviceName, ...kind.place(row, held && status)].filter(Boolean).join(" · ");
+  const held = showProject && isHeld(row, group, status);
+  return {
+    lead: inOrder(snoozeLabel(row, now), held && status, showProject && row.project),
+    deviceName: (showProject && row.project && row.deviceName) || "",
+    rest: inOrder(...kind.place(row, held && status)),
+  };
 }
 
-function markHtml(unread, working) {
-  if (unread) {
-    return `<span class="conversation-count" role="img" aria-label="${unread} unread">${unread}</span>`;
-  }
+function markHtml({ alerts, unread, working }) {
+  const bubble = bubbleHtml({ ...alerts, unread }, { className: "conversation-count" });
+  if (bubble) return bubble;
   return working ? '<span class="conversation-working" aria-hidden="true"></span>' : "";
 }
 
@@ -61,8 +74,9 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
     provider: row.kind === "task" ? null : row.provider,
     name: kindOf(row.kind).name(row),
     status,
-    context: contextOf(row, { group, showProject, now }, status),
+    place: placeOf(row, { group, showProject, now }, status),
     current: row.key === activeKey,
+    alerts: row.alerts,
     unread: row.unreadCount > 0 ? row.unreadCount : 0,
     working: Boolean(row.working),
     menu: optionsFor(row.key, now).length > 0,
@@ -71,7 +85,7 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
 
 /** The badge or working mark, and no cell at all without one. */
 function metaHtml(row) {
-  const mark = markHtml(row.unread, row.working);
+  const mark = markHtml(row);
   return mark ? `<span class="conversation-meta">${mark}</span>` : "";
 }
 
@@ -79,11 +93,11 @@ export function inboxRowHtml(row) {
   const kind = kindOf(row.kind);
   const current = row.current ? ' aria-current="page"' : "";
   return `<div class="conversation-row" data-kind="${esc(row.kind)}">
-    <button type="button" data-conversation-key="${esc(row.key)}"${current} title="${esc(row.name)} · ${esc(row.context)}">
+    <button type="button" data-conversation-key="${esc(row.key)}"${current} title="${esc(inOrder(row.name, placeText(row.place)))}">
       <span class="conversation-icon" role="img" aria-label="${kind.noun}, ${row.status}">${kind.icon(row.provider)}</span>
       <span class="conversation-name">${esc(row.name)}</span>
       ${metaHtml(row)}
-      <span class="conversation-context">${esc(row.context)}</span>
+      <span class="conversation-context">${deviceLineHtml(row.place)}</span>
     </button>${row.menu ? menuButtonHtml(row) : ""}</div>`;
 }
 

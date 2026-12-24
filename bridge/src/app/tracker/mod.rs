@@ -66,6 +66,7 @@ mod push;
 mod read;
 mod read_identities;
 mod read_source;
+pub(in crate::app) use notices::notice_envelope;
 #[cfg(test)]
 pub(in crate::app) use push::news_phrase;
 pub(in crate::app) use read::{TaskReadContext, TaskReadFence, TaskSyncAdmission};
@@ -315,7 +316,7 @@ impl AppState {
             opinion: metadata.opinion.map(Box::new),
             mentions_user: false,
             ask_pending: false,
-            notifies_user: false,
+            raises: None,
             refs,
             attachments: Vec::new(),
             created_at: now.clone(),
@@ -334,7 +335,7 @@ impl AppState {
                 agent_files: Vec::new(),
             });
         }
-        let write = comments::comment_write(task, comment, metadata.expected_review_version, &now);
+        let write = comments::comment_write(task, comment, metadata.expected_review_version);
         self.commit_comment_write(
             &project_id,
             write,
@@ -473,7 +474,12 @@ impl AppState {
     ) -> Value {
         let task =
             self.task_with_observed_identities(observation.task.clone(), &observation.timeline);
-        let mut row = views::read_task_json(project, &task, &observation.timeline);
+        let mut row = views::read_task_json(
+            project,
+            &task,
+            &observation.timeline,
+            observation.open_alerts,
+        );
         if let Some(resolution) = &observation.ask_resolution {
             row["ask_resolution"] = json!(resolution);
         }

@@ -13,7 +13,7 @@ function fixture() {
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, answer: () => true };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
@@ -416,6 +416,18 @@ describe("a request that reaches a limit", () => {
     expect(await calls(2)).toEqual([refused, refused]);
   });
 
+  it.each([300, 360, 520])("takes a reply of %i ms after a stop, with limits of its own", async (ms) => {
+    const { handler, onStopped, calls, speak } = await live();
+    speak();
+    await calls(4);
+    const [first] = handler.mock.calls.at(-1);
+    speak(ms);
+    expect(await calls(3)).toEqual([refused, refused, undefined]);
+    expect(onStopped).toHaveBeenCalledTimes(3);
+    // The user may have opened another page since they last said what they want.
+    if (ms < 500) expect(handler.mock.calls.at(-1)[0].spokenSince).toBe(first.spokenSince);
+  });
+
   it("takes the next request the user presses to make", async () => {
     const { voice, calls } = await live({ mode: "ptt" });
     voice.press("button");
@@ -423,6 +435,16 @@ describe("a request that reaches a limit", () => {
     expect(await calls(4)).toEqual([refused, refused, undefined, undefined]);
     voice.press("button");
     expect(await calls(1)).toEqual([refused]);
+  });
+
+  it("takes the request the user presses Answer for, however short it was", async () => {
+    const { voice, attempt, calls, speak } = await live();
+    speak();
+    await calls(2);
+    speak(400);
+    attempt().onIgnored({ id: 1, spoken: true });
+    voice.answerIgnored();
+    expect(await calls(2)).toEqual([refused, refused]);
   });
 
   it("is still the same request after a spoken update, a noise, Mute or Hold", async () => {
@@ -454,6 +476,19 @@ describe("a request that reaches a limit", () => {
     voice.stop();
     late.resolve(refused);
     await last;
+    expect(endTurn).not.toHaveBeenCalled();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when voice is stopped while a stop waits for another call", async () => {
+    const { voice, endTurn, onStopped, handler, calls } = await live();
+    handler.mockReturnValueOnce(new Promise(() => {}));
+    const slow = calls(1);
+    const last = calls(3);
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(4));
+    voice.stop();
+    expect(await slow).toEqual([{ error: "cancelled" }]);
+    expect((await last).at(-1)).toBeUndefined();
     expect(endTurn).not.toHaveBeenCalled();
     expect(onStopped).not.toHaveBeenCalled();
   });

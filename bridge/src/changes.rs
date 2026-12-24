@@ -116,7 +116,7 @@ pub const CHANGES_EVENT: &str = "changes";
 /// The change events a browser session can be told about, announced in the
 /// `session.hello` greeting after capability filtering so a client knows what
 /// it may hear. `changes` is what a subscription delivers.
-pub const ANNOUNCED_EVENTS: [&str; 12] = [
+pub const ANNOUNCED_EVENTS: [&str; 13] = [
     CHANGES_EVENT,
     "bridge.restarting",
     "writes.confirmed",
@@ -129,6 +129,7 @@ pub const ANNOUNCED_EVENTS: [&str; 12] = [
     SECRETS_CHANGED_EVENT,
     WEBHOOKS_CHANGED_EVENT,
     LIBRARY_CHANGED_EVENT,
+    ALERTS_CHANGED_EVENT,
 ];
 
 /// Feature events and their subscription kinds share the capability gate.
@@ -137,6 +138,7 @@ pub(crate) fn event_is_advertised(name: &str, capabilities: &[&str]) -> bool {
     let required = match name {
         SECRETS_CHANGED_EVENT => "secrets.metadataEvents",
         WEBHOOKS_CHANGED_EVENT => crate::api::v1::webhooks::WEBHOOKS_CAPABILITY,
+        ALERTS_CHANGED_EVENT => crate::api::v1::alerts::ALERTS_CAPABILITY,
         _ => return true,
     };
     capabilities.contains(&required)
@@ -186,6 +188,10 @@ pub fn library_changed_payload(change: &crate::project_library::LibraryChange) -
         "revision": change.revision,
     })
 }
+
+/// Alerts in one project were raised, moved, changed hands or ended (#423).
+/// Carries them in full: [`crate::api::v1::alerts::AlertsChanged`].
+pub const ALERTS_CHANGED_EVENT: &str = "alerts.changed";
 
 mod secrets;
 pub(crate) use secrets::{SecretPublication, SecretPublicationSource};

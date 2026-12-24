@@ -1,13 +1,13 @@
 //! Deliver a committed task notice under one recipient's grant at a time.
 use super::super::notices::finished_untrack;
-use super::super::notices::{NoticeWords, TrackerNotices};
+use super::super::notices::{NoticeRecipient, NoticeWords, TrackerNotices};
 use super::super::subtask_notices::{parent_notice_agent, parent_with_finished_children};
 use super::super::{StoredAnswer, TaskWrite};
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState};
-use crate::store::{DeliveryIntent, Store, TrackerNoticeAnchor};
+use crate::store::{DeliveryIntent, Store, ToldAs, TrackerNoticeAnchor};
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::timing::{FrameTimer, LockedFor};
 use crate::tracker::{Task, TaskEventKind};
@@ -28,7 +28,7 @@ struct NoticeContent {
 struct Recipient {
     address: RecipientAddress,
     anchor: TrackerNoticeAnchor,
-    finishing: bool,
+    told_as: ToldAs,
     words: NoticeWords,
 }
 
@@ -52,9 +52,7 @@ pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Optio
     let anchor = queued_anchor(write, &notice)?;
     let recipients = recipients
         .into_iter()
-        .filter_map(|(agent, words)| {
-            Recipient::capture(app, project, write, &anchor, &agent, words)
-        })
+        .filter_map(|recipient| Recipient::capture(app, project, write, &anchor, recipient))
         .collect();
     Some(PlannedNotices {
         content: NoticeContent {
@@ -123,9 +121,8 @@ pub(in crate::app::tracker) fn defer_inline_notices(
             suppress_pending_holder: write.comments.is_empty(),
         },
     });
-    notices.recipients.retain(|(agent, words)| {
-        let Some(recipient) =
-            Recipient::capture(app, project, write, &anchor, agent, words.clone())
+    notices.recipients.retain(|recipient| {
+        let Some(recipient) = Recipient::capture(app, project, write, &anchor, recipient.clone())
         else {
             return true;
         };
@@ -350,9 +347,9 @@ impl Recipient {
         project: &str,
         write: &TaskWrite,
         anchor: &TrackerNoticeAnchor,
-        agent: &str,
-        words: NoticeWords,
+        recipient: NoticeRecipient,
     ) -> Option<Self> {
+        let agent = recipient.agent_id.as_str();
         let finished = write
             .events
             .iter()
@@ -362,8 +359,11 @@ impl Recipient {
             anchor: finished
                 .map(|event| TrackerNoticeAnchor::Event(event.id.clone()))
                 .unwrap_or_else(|| anchor.clone()),
-            finishing: finished.is_some(),
-            words,
+            told_as: match finished {
+                Some(_) => ToldAs::FormerTracker,
+                None => recipient.told_as,
+            },
+            words: recipient.words,
         })
     }
 
@@ -392,7 +392,7 @@ impl Recipient {
                     task,
                     &self.anchor,
                     &generation.agent_id,
-                    self.finishing,
+                    self.told_as,
                 )
             })?
         else {

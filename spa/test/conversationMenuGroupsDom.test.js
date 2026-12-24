@@ -7,6 +7,7 @@
 // through the real greeting path (which is what makes the compaction rows
 // appear), the real menu markup is mounted and wired, and a pick is read off
 // what it changed — the timeline, the overlay, the verb sent.
+import { cacheAlertSupport } from "./alertsFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
@@ -98,12 +99,14 @@ const workspacePayload = () => ({
 
 let settingsAsked;
 
+let answerLevel; // lets the device answer a pick
 const machineCall = async (method, params) => {
   if (method === "conversation.settings") {
     settingsAsked.push(params);
     return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000 };
   }
   if (method === "models.list") return CATALOG;
+  if (method === "conversation.set_level") return new Promise((resolve) => { answerLevel = () => resolve({ agent_id: params.agent_id, level: params.level }); });
   if (method === "workspace.get") return workspacePayload();
   return {};
 };
@@ -211,6 +214,24 @@ describe("the sections of the conversation's menu", () => {
     expect(groupNamed("Show")).toBe(null);
     expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Detail", "Compact at", "Conversation"]);
     expect(rowsOf(groupNamed("Conversation")).map((each) => each.dataset.action)).toEqual(["conversation:watch"]);
+  });
+});
+
+describe("the level of the open conversation", () => {
+  const levels = () => groupNamed("Notify me about");
+
+  it("replaces Watch on a device that keeps levels, and moves on a pick", async () => {
+    await mountWorkspaceRail();
+    await cacheAlertSupport(DEVICE_ID);
+    await vi.waitFor(() => expect(levels()).not.toBeNull());
+    expect(checkedIn(levels())).toEqual(["level:messages"]);
+    expect(row("conversation:watch")).toBeNull();
+
+    menuCaret().click();
+    row("level:muted").click();
+    await vi.waitFor(() => expect(checkedIn(levels())).toEqual(["level:muted"]));
+    answerLevel();
+    await flush();
   });
 });
 

@@ -16,7 +16,7 @@ fn opinion(task_id: &str, author: Actor, verdict: ReviewVerdict) -> TaskComment 
         })),
         mentions_user: false,
         ask_pending: false,
-        notifies_user: false,
+        raises: None,
         refs: vec![],
         attachments: vec![],
         created_at: NOW.into(),
@@ -721,14 +721,12 @@ fn record_rejection_with_ask(store: &Store, task: &Task) {
         ReviewVerdict::Reject,
     );
     rejection.mentions_user = true;
-    rejection.notifies_user = true;
     store
         .save_tracker_task_activity(task, std::slice::from_ref(&rejection), &[])
         .unwrap();
     let saved = store.load_tracker_comment(&rejection.id).unwrap().unwrap();
     assert!(saved.mentions_user);
-    assert!(!saved.ask_pending);
-    assert!(store.task_ask_resolution(&task.id).unwrap().is_some());
+    assert!(saved.ask_pending, "the verdict does not answer it");
 }
 
 #[test]

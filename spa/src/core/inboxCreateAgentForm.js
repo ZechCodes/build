@@ -11,6 +11,7 @@ import { fieldTraits } from "./fieldTraits.js";
 import { AGENT_PLACEMENTS, agentDraftRefusal, workspaceChoices } from "./inboxCreateModel.js";
 import { agentNameRefusal } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
+import { chosenLevel, levelFieldHtml } from "./levelField.js";
 import { createInboxAgent } from "./inboxCreateAgent.js";
 
 const NAME_ID = "inbox-create-agent-name";
@@ -33,7 +34,7 @@ const workspaceOptionsHtml = (choices, chosen) =>
   `<option value="">Choose a workspace</option>${choices.map((choice) =>
     `<option value="${esc(choice.id)}"${choice.id === chosen ? " selected" : ""}>${esc(choice.label)}</option>`).join("")}`;
 
-const formHtml = (draft, choices) => `<form class="inbox-create-agent" novalidate>
+const formHtml = (draft, choices, deviceId) => `<form class="inbox-create-agent" novalidate>
     <fieldset class="inbox-create-placements"><legend>Where it works</legend>${placementHtml(draft, choices.length > 0)}</fieldset>
     <label class="inbox-create-field" data-for="${AGENT_PLACEMENTS.workspace}">
       <span>Workspace</span>
@@ -48,6 +49,7 @@ const formHtml = (draft, choices) => `<form class="inbox-create-agent" novalidat
       <input name="agent-label" type="text" ${fieldTraits("line")} placeholder="Named on its first message if left blank" ${agentNameInputAttributes(NAME_ID, draft.name)}>
       ${agentNameNoteHtml(NAME_ID, draft.name)}
     </div>
+    ${levelFieldHtml(deviceId, draft.level)}
     <div class="inbox-create-recovery" data-create-recovery hidden>
       <p class="sub" role="status"></p>
       <button class="btn" type="button" data-create-start-over>Start over</button>
@@ -64,6 +66,7 @@ const fieldValues = (form) => ({
   workspaceId: form.querySelector("[name=workspace]").value,
   workspaceName: form.querySelector("[name=workspace-label]").value,
   name: form.querySelector("[name=agent-label]").value,
+  level: chosenLevel(form),
 });
 
 /**
@@ -89,7 +92,7 @@ export function mountAgentForm(host, {
   if (draft.placement === AGENT_PLACEMENTS.workspace && !choices.some(option => option.id === draft.workspaceId)) {
     Object.assign(draft, { placement: AGENT_PLACEMENTS.project, workspaceId: "" });
   }
-  host.innerHTML = formHtml(draft, choices);
+  host.innerHTML = formHtml(draft, choices, project?.deviceId);
   const form = host.querySelector("form");
   const errorLine = form.querySelector(".inbox-create-error");
   const press = form.querySelector("[data-create-agent]");

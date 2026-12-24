@@ -234,13 +234,13 @@ describe("task event identity in cached chat", () => {
     expect(items).toEqual(original);
   });
 
-  it("keeps a mention inline and combines the verdict and actor into one comment link", () => {
+  it("folds a mention and combines the verdict and actor into one comment link", () => {
     const items = [commentAction(1), verdict(2), commentNotice(3, { mentions_user: true }), verdict(4, 2)];
     render(items);
     expect(taskLinks()).toHaveLength(1);
     expect(taskLinks()[0].hash).toMatch(new RegExp(`#comment-${commentId}$`));
     expect(taskLinks()[0].textContent.trim()).toBe("#1693 changes requested by Rollout reviewer");
-    expect(taskLinks()[0].closest(".thread-activity-run")).toBeNull();
+    expect(taskLinks()[0].closest(".thread-activity-run")).not.toBeNull();
     expect(timelineEntries(items, "Agent", "conversation-1", [], { place }).entryKeyOf(4)).toBe("1");
   });
 
@@ -291,11 +291,11 @@ describe("task event identity in cached chat", () => {
     const scroller = document.body;
     scroller.getBoundingClientRect = () => ({ top: 0, bottom: 100 });
     document.querySelector(".thread-message[data-sequence='2']").getBoundingClientRect = () => ({ top: 101, bottom: 130 });
-    document.querySelector(".thread-message[data-sequence='1']").getBoundingClientRect = () => ({ top: 1, bottom: 18 });
+    document.querySelector("[data-activity-run='1']").getBoundingClientRect = () => ({ top: 1, bottom: 18 });
     expect(firstSequenceInView(scroller)).toBe(1);
     expect(readThroughHiddenItems(readThroughSequence(scroller), items, "all")).toBe(1);
     expect(readThroughHiddenItems(2, items, "all")).toBe(3);
-    expect(document.querySelector(".thread-unread-line + [data-sequence='1']")).not.toBeNull();
+    expect(document.querySelector(".thread-unread-line + [data-activity-run='1']")).not.toBeNull();
     render(items, { unreadFrom: 2 });
     expect(document.querySelector(".thread-unread-line + [data-sequence='2']")).not.toBeNull();
   });

@@ -183,6 +183,17 @@ describe("opening an agent's conversation", () => {
     expect(document.activeElement).toBe(document.querySelector("#agent-rail textarea"));
   });
 
+  it("goes to the composer, not to an alert's answer above it", async () => {
+    widthIs(MEDIUM);
+    mountAgentRail.mockImplementationOnce((element) => {
+      element.innerHTML = `<header class="rail-head"></header><div data-alert-panel><textarea></textarea></div><textarea id="reply"></textarea>`;
+      return { dispose: vi.fn(), setAgentView: vi.fn(() => true), hostChanged: vi.fn() };
+    });
+    host.openConversation(chatRow("w-2", "agent-2"));
+    await frames();
+    expect(document.activeElement.id).toBe("reply");
+  });
+
   describe("whose rail stands up late (a project's, found in the cache)", () => {
     const projectRow = {
       key: chatRowKey("dev-1/p-1", "agent-9"), kind: "chat", agentId: "agent-9", deviceId: "dev-1", projectId: "p-1",

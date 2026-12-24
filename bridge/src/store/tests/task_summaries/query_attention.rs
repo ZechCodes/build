@@ -70,7 +70,6 @@ fn counts_after_read(task: &Task, timeline: &[TimelineEntry]) -> (usize, usize) 
         match entry {
             TimelineEntry::Comment(comment) if matches!(comment.author, Actor::Agent { .. }) => {
                 comments += 1;
-                asks += usize::from(new_mention && !comment.mentions_user && comment.notifies_user);
             }
             TimelineEntry::Comment(comment)
                 if matches!(comment.author, Actor::Build) && comment.review_notice.is_some() =>
@@ -101,10 +100,9 @@ fn event(task: &Task, n: usize, kind: TaskEventKind, payload: serde_json::Value)
     event.id = format!("te-{n:026}");
     event
 }
-fn comment(task: &Task, n: usize, mentions: bool, notifies: bool) -> crate::tracker::TaskComment {
+fn comment(task: &Task, n: usize, mentions: bool) -> crate::tracker::TaskComment {
     let mut note = said(task, &format!("tc-{n:026}"), support::NOW);
     note.mentions_user = mentions;
-    note.notifies_user = notifies;
     note
 }
 
@@ -121,7 +119,7 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         (false, false),
         "empty history has no inbox",
     );
-    let mut own_note = comment(&task, 5, true, true);
+    let mut own_note = comment(&task, 5, true);
     own_note.author = Actor::User;
     store
         .save_tracker_task_activity(&task, &[own_note], &[])
@@ -133,7 +131,7 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         "user mentions are not requests from an agent",
     );
     store
-        .save_tracker_task_activity(&task, &[comment(&task, 10, false, false)], &[])
+        .save_tracker_task_activity(&task, &[comment(&task, 10, false)], &[])
         .unwrap();
     assert_attention(
         &store,
@@ -142,7 +140,7 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         "ordinary agent comment only legacy",
     );
     store
-        .save_tracker_task_activity(&task, &[comment(&task, 20, true, false)], &[])
+        .save_tracker_task_activity(&task, &[comment(&task, 20, true)], &[])
         .unwrap();
     assert_attention(&store, &task.id, (true, true), "explicit mention asks");
     task.watch_started_after = Some(format!("te-{:026}", 30));
@@ -163,20 +161,25 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         "read floor leaves explicit asks pending",
     );
     task = store.load_tracker_task(&task.id).unwrap().unwrap();
-    let mut reply = comment(&task, 35, false, false);
+    let mut reply = comment(&task, 35, false);
     reply.author = Actor::User;
     store
-        .save_tracker_task_activity(&task, &[reply, comment(&task, 40, false, true)], &[])
+        .save_tracker_task_activity(&task, &[reply, comment(&task, 40, false)], &[])
         .unwrap();
-    assert_attention(&store, &task.id, (true, true), "notification also asks");
+    assert_attention(
+        &store,
+        &task.id,
+        (true, true),
+        "a later comment leaves the ask pending",
+    );
     task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.watched = false;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_attention(
         &store,
         &task.id,
-        (false, false),
-        "unwatch removes both history reasons",
+        (true, false),
+        "unwatching keeps an open ask",
     );
     task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.watched = true;
@@ -212,7 +215,7 @@ fn dismissal_ignores_bookkeeping_until_meaningful_workspace_activity() {
     draft.watched = true;
     let mut task = store.create_tracker_task(draft, &[]).unwrap();
     store
-        .save_tracker_task_activity(&task, &[comment(&task, 10, true, false)], &[])
+        .save_tracker_task_activity(&task, &[comment(&task, 10, true)], &[])
         .unwrap();
     task.dismissed_through = Some(format!("tc-{:026}", 10));
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
@@ -489,7 +492,7 @@ fn service_mentions_count_for_user_attention_without_claiming_agent_traffic() {
     let mut task = Task::drafted("/attention", "service reminder", Actor::User, support::NOW);
     task.watched = true;
     let task = store.create_tracker_task(task, &[]).unwrap();
-    let mut note = comment(&task, 42, true, false);
+    let mut note = comment(&task, 42, true);
     note.author = Actor::Build;
     note.review_notice = Some(crate::tracker::ReviewNoticeKind::VerdictUndelivered);
     store
@@ -524,7 +527,7 @@ fn ordinary_build_mentions_do_not_acquire_review_service_attention() {
     );
     task.watched = true;
     let task = store.create_tracker_task(task, &[]).unwrap();
-    let mut note = comment(&task, 42, true, false);
+    let mut note = comment(&task, 42, true);
     note.author = Actor::Build;
     store
         .save_tracker_task_activity(&task, &[note], &[])
@@ -546,7 +549,7 @@ fn marked_review_service_mention_stays_in_history_without_reopening_attention() 
     task.status = "done".into();
     task.watched = true;
     let mut task = store.create_tracker_task(task, &[]).unwrap();
-    let mut note = comment(&task, 42, true, false);
+    let mut note = comment(&task, 42, true);
     note.author = Actor::Build;
     note.review_notice = Some(crate::tracker::ReviewNoticeKind::VerdictUndelivered);
     store
@@ -582,7 +585,7 @@ fn previous_projection_shape_rebuilds_marked_service_mentions_before_reads() {
     task.status = "done".into();
     task.watched = true;
     let task = store.create_tracker_task(task, &[]).unwrap();
-    let mut note = comment(&task, 42, true, false);
+    let mut note = comment(&task, 42, true);
     note.author = Actor::Build;
     note.review_notice = Some(crate::tracker::ReviewNoticeKind::VerdictUndelivered);
     store
@@ -612,7 +615,7 @@ fn undelivered_revision_notice_counts_as_explicit_service_attention() {
     );
     task.watched = true;
     let task = store.create_tracker_task(task, &[]).unwrap();
-    let mut note = comment(&task, 42, true, false);
+    let mut note = comment(&task, 42, true);
     note.author = Actor::Build;
     note.review_notice = Some(crate::tracker::ReviewNoticeKind::RevisionUndelivered);
     store
@@ -628,13 +631,13 @@ fn undelivered_revision_notice_counts_as_explicit_service_attention() {
 }
 
 #[test]
-fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
+fn an_agents_ask_survives_reading_and_a_later_user_comment_until_it_is_dismissed() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let mut draft = Task::drafted("/attention", "question", Actor::User, support::NOW);
     draft.watched = true;
     let mut task = store.create_tracker_task(draft, &[]).unwrap();
-    let ask = comment(&task, 10, true, false);
+    let ask = comment(&task, 10, true);
     store
         .save_tracker_task_activity(&task, std::slice::from_ref(&ask), &[])
         .unwrap();
@@ -651,7 +654,7 @@ fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
     assert_eq!(json!(saved)["ask_pending"], true);
 
     task = store.load_tracker_task(&task.id).unwrap().unwrap();
-    let mut reply = comment(&task, 20, false, false);
+    let mut reply = comment(&task, 20, false);
     reply.author = Actor::User;
     store
         .save_tracker_task_activity(&task, &[reply], &[])
@@ -659,9 +662,14 @@ fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
     assert_attention(
         &store,
         &task.id,
-        (false, false),
-        "a later user comment answers it",
+        (true, false),
+        "a later user comment leaves it open: only an answer or a dismissal ends it",
     );
+    store
+        .dismiss_task_ask("/attention", &task.id, &ask.id, support::NOW)
+        .unwrap()
+        .expect("it was open");
+    assert_attention(&store, &task.id, (false, false), "dismissed");
     let saved = store.load_tracker_comment(&ask.id).unwrap().unwrap();
     assert!(json!(saved).get("ask_pending").is_none());
 }
@@ -683,15 +691,15 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
     let done = make("done", true, "done", TaskState::Open);
     let unwatched = make("unwatched", false, "in_progress", TaskState::Open);
     let closed = make("closed", true, "in_progress", TaskState::Closed);
-    let mut reply = comment(&answered, 40, false, false);
+    let mut reply = comment(&answered, 40, false);
     reply.author = Actor::User;
     let asks = [
-        (&read, comment(&read, 10, true, false)),
-        (&pending, comment(&pending, 20, true, false)),
-        (&answered, comment(&answered, 30, true, false)),
-        (&done, comment(&done, 50, true, false)),
-        (&unwatched, comment(&unwatched, 60, true, false)),
-        (&closed, comment(&closed, 70, true, false)),
+        (&read, comment(&read, 10, true)),
+        (&pending, comment(&pending, 20, true)),
+        (&answered, comment(&answered, 30, true)),
+        (&done, comment(&done, 50, true)),
+        (&unwatched, comment(&unwatched, 60, true)),
+        (&closed, comment(&closed, 70, true)),
     ];
     for (task, ask) in &asks {
         if task.is_finished() {
@@ -717,7 +725,8 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
         .execute_batch(
             "UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending');
          DELETE FROM tracker_ask_resolutions;
-         DELETE FROM meta WHERE key='task_asks_backfill';
+         DELETE FROM meta WHERE key IN ('task_asks_backfill','alerts_backfill');
+         DELETE FROM alerts; DELETE FROM alert_watches; DELETE FROM alert_notices;
          UPDATE meta SET value='pre-sticky-asks' WHERE key IN ('task_summary_v1_ready','task_summary_v1_definition');",
         )
         .unwrap();
@@ -750,7 +759,7 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
         );
     }
     for (task, number) in [(&done, 80), (&unwatched, 90), (&closed, 100)] {
-        let ask = comment(task, number, true, false);
+        let ask = comment(task, number, true);
         let saved = store.save_tracker_task_activity(task, std::slice::from_ref(&ask), &[]);
         if task.is_finished() {
             assert!(matches!(
@@ -770,7 +779,12 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
         }
     }
     store
-        .dismiss_task_ask(&pending.project_path, &pending.id, &ask_ids[1])
+        .dismiss_task_ask(
+            &pending.project_path,
+            &pending.id,
+            &ask_ids[1],
+            support::NOW,
+        )
         .unwrap();
     drop(store);
     let reopened = Store::new(dir.path()).unwrap();

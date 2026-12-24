@@ -11,6 +11,8 @@
 // The project page stands it up and so does a task's page, which is a page OF
 // the Tasks face: the rail is how the reader gets back to the list.
 
+import { onAlertsChanged } from "./alertStore.js";
+import { alertsAt } from "./attentionBubble.js";
 import { PROJECT_TABS, paintDirectoryRail, paintFaceCount, releaseDirectoryRail } from "./directoryRail.js";
 import { pageTabs } from "./projectPages/faces.js";
 import { followLibrary, watchLibrary } from "./projectPages/records.js";
@@ -39,9 +41,10 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
 
   function sayCount() {
     const cell = host.querySelector("[data-tab=tasks]");
-    if (cell) paintFaceCount(cell, tasks.count());
+    if (cell) paintFaceCount(cell, tasks.count(), alertsAt(route.deviceId, "project", route.projectId));
   }
 
+  const stopAlerts = onAlertsChanged(sayCount);
   tasks.follow(route.deviceId, route.projectId);
   const counts = followProjectTaskCounts({ deviceId: route.deviceId, projectId: route.projectId, context });
 
@@ -71,6 +74,7 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
     // it: leaving hands it back empty, or to the next surface where the keyboard
     // is on it.
     dispose() {
+      stopAlerts();
       stopPages();
       stopLibrary();
       counts.dispose();

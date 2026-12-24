@@ -48,7 +48,8 @@ it("keeps the tile decorative inside the one heading control", () => {
   update();
   expect(tile(build).closest("[aria-hidden=true]")).not.toBeNull();
   expect(heading(build).getAttribute("aria-label")).toBe("Build · Goblin, 0 conversations");
-  expect(heading(build).textContent.trim()).toBe("Build · Goblin");
+  expect(heading(build).querySelector("b").textContent).toBe("Build");
+  expect(heading(build).querySelector(".chat-head-device").textContent).toBe("Goblin");
   expect(heading(build).querySelectorAll("button, a, [tabindex]")).toHaveLength(0);
 });
 

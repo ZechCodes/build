@@ -48,8 +48,10 @@ function progressHtml(task, progress) {
  *  a watched task's unread bubble at the right (#104). */
 const dashboardRowHtml = (entry, context, section) => {
   const task = entry.task;
-  const unread = entry.unread === undefined ? taskBubbleHtml(task, context.unreadOf)
-    : unreadBubbleHtml(entry.unread, { showUnit: section === "needsYou" && entry.childAttention?.length > 0 });
+  const unread = entry.unread === undefined ? taskBubbleHtml(task, context.unreadOf, context.alertsOf)
+    : unreadBubbleHtml(entry.unread, {
+      showUnit: section === "needsYou" && entry.childAttention?.length > 0, alerts: context.alertsOf?.(task),
+    });
   const detail = secondaryText[section](entry);
   return `<li class="task-dashboard-row" data-task="${esc(task.id)}">
     <a href="${esc(context.href(task))}" class="task-dashboard-link">
@@ -77,34 +79,16 @@ function paintGroups(container, groups, context, section) {
   const blocks = [...container.children];
   for (const group of groups) {
     const block = blocks.find((element) => element.getAttribute(attribute) === group.id);
-    patchList(block.querySelector(".task-dashboard-list"), group.entries, {
-      keyOf: (entry) => entry.task.id,
-      render: (entry) => dashboardRowHtml(entry, context, section),
-    });
+    paintTaskRows(block.querySelector(".task-dashboard-list"), group.entries, { context, section });
   }
 }
 
-/** One selected section, from cached records only. The Dashboard's links are
- *  the same task routes as List and Board, including inside a workspace. */
-export function paintTaskDashboard(body, sections, context) {
-  const shown = sectionsFor(context);
-  const selected = shown.find((section) => section.id === context.dashboardTab) || shown[0];
-  const entries = sections[selected.id] || [];
-  const groups = GROUP_ATTRIBUTES[selected.id] ? sections[`${selected.id}Groups`] : null;
-  const grouped = Array.isArray(groups) && groups.length > 0 && entries.length > 0;
-  const tabs = shown.map((section) => `<button type="button" class="task-dashboard-tab" role="tab"
-    id="task-dashboard-tab-${section.id}" data-dashboard-tab="${section.id}"
-    aria-controls="task-dashboard-panel" aria-selected="${section.id === selected.id}"
-    tabindex="${section.id === selected.id ? 0 : -1}"><span>${section.title}</span><span class="task-dashboard-count">${(sections[section.id] || []).length}</span></button>`).join("");
-  const frame = `<div class="task-dashboard">
-    <div class="task-dashboard-tabs" role="tablist" aria-label="Task dashboard sections">${tabs}</div>
-    <section class="task-dashboard-section${grouped ? " is-grouped" : ""}" id="task-dashboard-panel" role="tabpanel"
-      data-dashboard-section="${selected.id}" aria-labelledby="task-dashboard-tab-${selected.id}">
-      ${grouped ? `<div class="task-dashboard-groups" ${KEYED_LIST_ATTRIBUTE}></div>` : `<ul class="task-dashboard-list" ${KEYED_LIST_ATTRIBUTE}></ul>`}
-      ${entries.length ? "" : `<p class="task-dashboard-empty">${selected.empty}</p>`}
-    </section>
-  </div>`;
-  patchInnerHtml(body, frame);
+const paintTaskRows = (list, entries, { context, section }) => patchList(list, entries, {
+  keyOf: (entry) => entry.task.id,
+  render: (entry) => dashboardRowHtml(entry, context, section),
+});
+
+function wireDashboardTabs(body, context) {
   body.querySelectorAll("[data-dashboard-tab]").forEach((tab) => {
     tab.onclick = () => context.onDashboardTab(tab.dataset.dashboardTab);
     tab.onkeydown = (event) => {
@@ -117,12 +101,38 @@ export function paintTaskDashboard(body, sections, context) {
       body.querySelector(`[data-dashboard-tab="${next}"]`)?.focus();
     };
   });
+}
+
+function frameHtml({ shown, selected, sections, grouped }) {
+  const tabs = shown.map((section) => `<button type="button" class="task-dashboard-tab" role="tab"
+    id="task-dashboard-tab-${section.id}" data-dashboard-tab="${section.id}"
+    aria-controls="task-dashboard-panel" aria-selected="${section.id === selected.id}"
+    tabindex="${section.id === selected.id ? 0 : -1}"><span>${section.title}</span><span class="task-dashboard-count">${(sections[section.id] || []).length}</span></button>`).join("");
+  return `<div class="task-dashboard">
+    <div class="task-dashboard-tabs" role="tablist" aria-label="Task dashboard sections">${tabs}</div>
+    <section class="task-dashboard-section${grouped ? " is-grouped" : ""}" id="task-dashboard-panel" role="tabpanel"
+      data-dashboard-section="${selected.id}" aria-labelledby="task-dashboard-tab-${selected.id}">
+      ${grouped ? `<div class="task-dashboard-groups" ${KEYED_LIST_ATTRIBUTE}></div>` : `<ul class="task-dashboard-list" ${KEYED_LIST_ATTRIBUTE}></ul>`}
+      ${sections[selected.id]?.length ? "" : `<p class="task-dashboard-empty">${selected.empty}</p>`}
+    </section>
+  </div>`;
+}
+
+/** One selected section, from cached records only. The Dashboard's links are
+ *  the same task routes as List and Board, including inside a workspace. */
+export function paintTaskDashboard(body, sections, context) {
+  const shown = sectionsFor(context);
+  const selected = shown.find((section) => section.id === context.dashboardTab) || shown[0];
+  const entries = sections[selected.id] || [];
+  const groups = GROUP_ATTRIBUTES[selected.id] ? sections[`${selected.id}Groups`] : null;
+  const grouped = Array.isArray(groups) && groups.length > 0 && entries.length > 0;
+  patchInnerHtml(body, frameHtml({ shown, selected, sections, grouped }));
+  wireDashboardTabs(body, context);
   if (grouped) {
     paintGroups(body.querySelector(".task-dashboard-groups"), groups, context, selected.id);
     return;
   }
-  patchList(body.querySelector(".task-dashboard-list"), entries, {
-    keyOf: (entry) => entry.task.id,
-    render: (entry) => dashboardRowHtml(entry, context, selected.id),
-  });
+  const list = body.querySelector(".task-dashboard-list");
+  const paintRows = (selected.id === DEFAULT_DASHBOARD_TAB && context.needsYouRows?.paint) || paintTaskRows;
+  paintRows(list, entries, { context, section: selected.id });
 }

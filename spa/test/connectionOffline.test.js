@@ -1803,12 +1803,12 @@ describe("per-device connections", () => {
     await connectEveryDevice();
     initCompose();
     await paintFeed();
-    await projectsOffered(["dev-a repo"]);
+    await projectsOffered(["dev-a repo · Laptop"]);
 
     rememberSelectedDevice("dev-b");
     syncHome();
 
-    await projectsOffered(["dev-b repo"]);
+    await projectsOffered(["dev-b repo · Desktop"]);
   });
 
   // The picked device coming back opens a session, and the landing already

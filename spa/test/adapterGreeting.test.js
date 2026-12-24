@@ -35,6 +35,7 @@ const NONE = {
   environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
   workspaces: { measureSizes: false, setLocked: false },
   webhooks: { v1: false },
+  alerts: { v1: false },
   rift: { install: false },
 };
 
@@ -112,6 +113,7 @@ describe("the adapter a greeting selects", () => {
       environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
       workspaces: { measureSizes: false, setLocked: false },
       webhooks: { v1: false },
+      alerts: { v1: false },
       rift: { install: false },
     });
   });

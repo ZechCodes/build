@@ -1,0 +1,143 @@
+{
+  "method": "alerts.answer",
+  "since": "3.69.0",
+  "params": {
+    "alert_id": "al-41",
+    "option_ids": [
+      "option-1",
+      "option-2"
+    ],
+    "text": "Leave the archive for now.",
+    "operation_id": "33333333-3333-4333-8333-333333333333"
+  },
+  "result": {
+    "alert": {
+      "id": "al-41",
+      "revision": 421,
+      "kind": "ask",
+      "state": "answered",
+      "source": {
+        "kind": "task",
+        "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+        "number": 12,
+        "comment_id": "tc-41"
+      },
+      "place": {
+        "project_id": "proj-1",
+        "workspace_id": "ws-3f2a91c4",
+        "task_ids": [
+          "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+          "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+        ]
+      },
+      "title": "Kanban drag does not persist",
+      "raised_by": {
+        "kind": "agent",
+        "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+      },
+      "text": "Which boards should keep the new order?",
+      "options": [
+        {
+          "id": "option-1",
+          "label": "Project board"
+        },
+        {
+          "id": "option-2",
+          "label": "Workspace board"
+        },
+        {
+          "id": "option-3",
+          "label": "Archive"
+        }
+      ],
+      "selection": "multi",
+      "holder": {
+        "kind": "user"
+      },
+      "created_at": "2026-12-23T09:40:00Z",
+      "resolution": {
+        "by": {
+          "kind": "user"
+        },
+        "at": "2026-12-23T09:44:00Z",
+        "option_ids": [
+          "option-1",
+          "option-2"
+        ],
+        "text": "Leave the archive for now."
+      }
+    },
+    "applied": true
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal",
+    "unsupported_feature"
+  ],
+  "examples": [
+    {
+      "params": {
+        "alert_id": "al-39",
+        "option_ids": [
+          "option-2"
+        ],
+        "operation_id": "33333333-3333-4333-8333-333333333333"
+      },
+      "result": {
+        "alert": {
+          "id": "al-39",
+          "revision": 422,
+          "kind": "ask",
+          "state": "answered",
+          "source": {
+            "kind": "agent",
+            "entity_id": "run-7",
+            "agent_id": "agent-2",
+            "message_id": "message-39"
+          },
+          "place": {
+            "project_id": "proj-1",
+            "workspace_id": "ws-3f2a91c4",
+            "agent_id": "agent-2"
+          },
+          "title": "Flaky test fixer",
+          "raised_by": {
+            "kind": "agent",
+            "agent_id": "agent-2"
+          },
+          "text": "Delete the quarantined test?",
+          "options": [
+            {
+              "id": "option-1",
+              "label": "Delete it"
+            },
+            {
+              "id": "option-2",
+              "label": "Keep it"
+            }
+          ],
+          "selection": "single",
+          "holder": {
+            "kind": "agent",
+            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+          },
+          "created_at": "2026-12-23T09:10:00Z",
+          "resolution": {
+            "by": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+            },
+            "at": "2026-12-23T09:45:00Z",
+            "option_ids": [
+              "option-1"
+            ]
+          }
+        },
+        "applied": false
+      }
+    }
+  ],
+  "notes": "Offered with alerts.v1; a bridge that leaves it out of the greeting refuses the verb with unsupported_feature. The first resolution stands. applied is true when this operation_id made it, on this call or an earlier try; false returns the alert as someone else resolved it, and nothing is sent to the agent. An ask on a finished task is answered the same way: the task stays finished, no comment is added, and the answer is sent to the agent that raised it."
+}

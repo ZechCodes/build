@@ -14,6 +14,7 @@ const FILE_MODULES = {
 const { withPage } = await useLayoutSession([], [ATTACHMENT_DOWNLOAD_MODULES, Object.values(FILE_MODULES)]);
 
 const PICTURE = await readFile(new URL("../../../design/tasks-dashboard/tasks111-desktop-dark.png", import.meta.url));
+const TALL_PICTURE = await readFile(new URL("../../../design/chat-menu/after-dark-mobile.png", import.meta.url));
 const JUNK = Buffer.from("this is not a picture");
 const LONG_NAME = "a very long screenshot name that no phone could ever show in full, taken on Thursday.png";
 const post = (path, name, bytes, mime = "image/png") => ({ path, name, mime, size: bytes.length, content: bytes.toString("base64") });
@@ -23,6 +24,9 @@ const REFUSED = post("/store/refused.png", "refused.png", PICTURE);
 const GONE = post("/store/gone.png", "gone.png", PICTURE);
 const BROKEN = post("/store/broken.png", "broken.png", JUNK);
 const CLIP = post("/store/clip.webm", "clip.webm", JUNK, "video/webm");
+
+const WIDE = post("/store/wide.png", "wide.png", PICTURE);
+const TALL = post("/store/tall.png", "tall.png", TALL_PICTURE);
 
 const SCREENS = [
   { screen: "phone", width: 320, height: 720, hasTouch: true },
@@ -127,6 +131,29 @@ for (const surface of ["chat", "task comment"]) {
         await page.locator(".media-card").waitFor({ state: "detached" });
         await page.waitForTimeout(100);
         expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+      }, view);
+    }, 60_000);
+
+    it(`${surface} on a ${screen} gives a picture the size the browser would, and holds that place without it`, async () => {
+      await withPage(async ({ page, basePath }) => {
+        await mountPostedAttachments(page, basePath, surface, [WIDE, TALL]);
+        await wirePosted(page);
+        await page.waitForFunction(() => document.querySelectorAll("img.thread-attachment-image[style]").length === 2);
+        const sizes = await page.evaluate(() => [...document.querySelectorAll("img.thread-attachment-image")].map((image) => {
+          const size = () => [image.getBoundingClientRect().width, image.getBoundingClientRect().height];
+          const drawn = size();
+          const place = image.getAttribute("style");
+          image.removeAttribute("style");
+          const natural = size();
+          image.setAttribute("style", place);
+          image.removeAttribute("src");
+          return { drawn, natural, held: size() };
+        }));
+        for (const { drawn, natural, held } of sizes) {
+          drawn.forEach((side, index) => expect(Math.abs(side - natural[index])).toBeLessThanOrEqual(1));
+          expect(held).toEqual(drawn);
+        }
+        expect(sizes[1].drawn[1], "a tall picture stops at the cap, border included").toBeLessThanOrEqual(320);
       }, view);
     }, 60_000);
   }

@@ -46,8 +46,11 @@ span.media-card { display:inline-flex; vertical-align:bottom; }
 .thread-attachment-figure:is(.loading, .waiting, .unavailable) { position:relative; width:min(280px, 82vw); }
 .thread-attachment-figure:is(.loading, .waiting, .unavailable) > .thread-attachment-preview { position:absolute; inset:0; z-index:1; }
 :is(.loading, .waiting, .unavailable) > .thread-attachment-preview > * { visibility:hidden; }
-/* The place a picture of a known size takes, before it is decoded again. */
-.thread-attachment-image[style] { box-sizing:content-box; max-width:calc(min(360px, 82vw) - 2px); height:auto; }
+/* The place a picture of a known size takes, before it is decoded again. The
+   ratio is the picture's own, so the box is measured inside the border, and
+   the usual limits give up the border's 2px. */
+.thread-attachment-image[style] { box-sizing:content-box; max-width:calc(min(360px, 82vw) - 2px); height:auto;
+  max-height:calc(320px - 2px); }
 
 /* In the full-screen viewer the steps ride the dialog's edges, so the words
    keep clear of them. At phone width they are above the picture instead, and

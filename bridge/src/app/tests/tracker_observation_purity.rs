@@ -29,8 +29,7 @@ impl Fixture {
                 refs: Vec::new(),
                 track: Some(false),
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .unwrap();

@@ -13,6 +13,7 @@
 // the bridge answers: the control shows what the machine actually holds, never
 // what was merely attempted.
 
+import { keepsAlerts, loadAlerts } from "./alertStore.js";
 import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 /**
@@ -40,6 +41,16 @@ export function watchSettingPanelHtml() {
     </div>`;
 }
 
+/** What stands here for a device that keeps levels, where this switch does nothing. */
+const LEVELS_NOTE = `<h3>What reaches you</h3>
+  <div class="dim" style="font-size:13px">Tasks and agents you create start on Messages. Ones an agent creates start muted, and Build still tells you about work assigned to you. Change either from its own menu.</div>`;
+
+async function keepsLevels(deviceId) {
+  if (!deviceId) return false;
+  await loadAlerts([deviceId]);
+  return keepsAlerts(deviceId);
+}
+
 /**
  * Wire the panel to one machine's caller.
  *
@@ -49,6 +60,10 @@ export function watchSettingPanelHtml() {
 export async function mountWatchSetting(host, { callRpc, deviceId = "", onSaved } = {}) {
   const panel = host.querySelector("[data-watch-setting]");
   if (!panel) return;
+  if (await keepsLevels(deviceId)) {
+    panel.innerHTML = LEVELS_NOTE;
+    return;
+  }
   const box = panel.querySelector("#watchagenttasks");
   const saved = panel.querySelector("#watchagenttaskssaved");
   const failed = panel.querySelector("#watchagenttaskserr");

@@ -35,7 +35,7 @@ pub(in crate::app) use attachments::{
 };
 pub(in crate::app) use inputs::{
     append_user_thread_messages, apply_thread_action, optional_operation_id, parse_thread_inputs,
-    parse_viewing_context, validate_agent_message_body, with_post_receipt,
+    parse_viewing_context, validate_agent_message_body, with_post_receipt, MAX_OPERATION_ID_BYTES,
 };
 pub(in crate::app) use legacy_delivery::FrozenLegacyDelivery;
 pub use read::LATEST_THREAD_ITEMS;

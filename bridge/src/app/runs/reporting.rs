@@ -1,9 +1,10 @@
-use crate::app::{announce_isolation_downgrade, err, record_session_death_in_thread, AppState};
+use crate::app::{announce_isolation_downgrade, err, record_session_loss_in_thread, AppState};
 use crate::mcp::{DoneReport, DoneStatus};
 use crate::orchestrator::{ActivePlan, ActiveRun, ReportOutcome};
 use crate::plan::StageDoc;
 use crate::run::StageProgressState;
 use crate::store::now_rfc3339;
+use crate::thread::SessionLoss;
 
 /// How a harness's session ended, as the idle sweep saw it: the exit code, and
 /// the last thing it painted. A crash's only explanation is usually on its own
@@ -133,7 +134,7 @@ pub(in crate::app) fn close_abandoned_run_conversations(active: &mut ActiveRun) 
     // from the board entirely, so there is no row left to read as working.
     for agent in active.agents.iter_mut() {
         if agent.thread.working_since().is_some() {
-            record_session_death_in_thread(&mut agent.thread, &now);
+            record_session_loss_in_thread(&mut agent.thread, SessionLoss::Closed, &now);
         }
     }
 }

@@ -141,7 +141,7 @@ export function createVoiceController({ connect } = {}) {
   function answerIgnored() {
     if (!snapshot.ignored) return;
     heardUser(attempt);
-    attempt.ignored.accept();
+    if (attempt.ignored.accept()) attempt.limits.begin();
   }
 
   function configure({ enabled = snapshot.enabled, providerDeviceId: device = providerDeviceId,
@@ -169,6 +169,7 @@ export function createVoiceController({ connect } = {}) {
     // Ending the turn leaves the session, the microphone and Mute as they are.
     opening.limits = createRequestLimits({ onStop: (call, stopped) => {
       if (!isLive()) return;
+      opening.speech.stopped();
       opening.session.endTurn(call.id);
       if (!call.unprompted) registration.onStopped?.(stopped);
     } });

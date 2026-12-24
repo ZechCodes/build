@@ -204,7 +204,9 @@ impl<'a> Mutation<'a> {
             }
             let (project, project_key) = task_project_identity(&app, &self.task_id).ok()?;
             let active = ActiveReservation::enter(Reservation::from(app));
-            let prepared = self.load(&store, &project_key);
+            let prepared = self
+                .load(&store, &project_key)
+                .and_then(|prepared| self.with_owner(&store, prepared));
             app = timer.lock_reserved(state, active.leave());
             let prepared = prepared?;
             let mut claims = self.claims(&app, &project, &prepared)?;
@@ -301,6 +303,16 @@ impl<'a> Mutation<'a> {
             })
             .ok()
             .flatten()
+    }
+
+    /// An agent's comment may be handed to the task's owner, which need not
+    /// track it.
+    fn with_owner(&self, store: &Store, mut prepared: Prepared) -> Option<Prepared> {
+        if self.caller.is_some() && !self.quiet {
+            let owner = store.comment_owner(&self.task_id).ok()?;
+            prepared.recipients.extend(owner);
+        }
+        Some(prepared)
     }
 
     fn proposed_task(&self, task: &Task) -> Task {

@@ -171,7 +171,9 @@ describe("a hosted rail's head", () => {
   it("adds the project link and device chip when the workspace's project is cached after opening", async () => {
     resetDeviceContexts();
     knownDeviceContext(DEVICE_ID);
-    await writeCached(DEVICES_ADDRESS, [{ id: DEVICE_ID, name: "Workshop", status: "offline" }]);
+    await writeCached(DEVICES_ADDRESS, [
+      { id: DEVICE_ID, name: "Workshop", status: "offline" }, { id: "dev-2", name: "Studio", status: "online" },
+    ]);
     await readCachedDevices();
     const reads = vi.spyOn(cache, "readCached");
     try {

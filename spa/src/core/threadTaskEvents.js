@@ -15,7 +15,6 @@ function mergeNotices(first, next) {
     ...preferred,
     actor: first.actor?.identity ? first.actor : next.actor || first.actor,
     mentions_user: first.mentions_user || next.mentions_user,
-    standalone: first.standalone || next.standalone,
   };
 }
 

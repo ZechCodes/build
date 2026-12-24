@@ -19,8 +19,12 @@ const legacyOptionalOperations = [
   "conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze",
   "project_asset_read", "project_library", "project_page",
 ];
-// The current bridge withholds these from its opening until webhooks ship.
-const bridgeWithheldOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
+// A 3.54.0 bridge withholds the webhook operations; a 3.69.0 one withholds the
+// alert and level operations until it keeps alerts.
+const bridgeWithheldOperations = [
+  "webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate",
+  "alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level",
+];
 // An opening may omit these; a call to one then refuses locally as unsupported.
 // fixtures/api/http/optional-operations.json pins both groups for the SPA,
 // desktop and bridge tests.

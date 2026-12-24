@@ -379,7 +379,7 @@ fn activity(cast: &Cast, task_id: &str, index: usize) -> (Vec<TaskComment>, Vec<
             opinion: None,
             mentions_user: false,
             ask_pending: false,
-            notifies_user: false,
+            raises: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             created_at: at(n * 2),

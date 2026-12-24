@@ -282,7 +282,7 @@ fn cold_project_assignment_provisions_without_blocking_an_unrelated_ask() {
 }
 
 #[test]
-fn authenticated_assignment_to_a_new_worker_honors_tracking_and_watching() {
+fn authenticated_assignment_to_a_new_worker_honors_tracking_and_leaves_the_level() {
     let mut fixture = Fixture::new();
     let unwatched = fixture
         .app
@@ -290,7 +290,7 @@ fn authenticated_assignment_to_a_new_worker_honors_tracking_and_watching() {
     assert_eq!(unwatched["ok"], true, "{unwatched}");
     let fixture = fixture.finish();
     let reply = fixture.mcp(json!({
-        "action":"tracker_assign_task", "task_id":fixture.task, "track":true, "notify_user":true,
+        "action":"tracker_assign_task", "task_id":fixture.task, "track":true,
         "assignee":{"kind":"new_project_agent","agent_name":"Scoped assignment worker"},
     }));
     assert_eq!(reply["ok"], true, "{reply}");
@@ -300,11 +300,11 @@ fn authenticated_assignment_to_a_new_worker_honors_tracking_and_watching() {
         .load_tracker_task(&fixture.task)
         .unwrap()
         .unwrap();
-    assert!(row.watched);
+    assert_eq!(row.level(), crate::alert::AttentionLevel::Muted);
     assert!(row.trackers.iter().any(|tracker| tracker == worker));
     assert!(row.trackers.contains(&fixture.agent));
     assert_eq!(reply["result"]["task"]["trackers"], json!(row.trackers));
-    assert_eq!(reply["result"]["task"]["watched"], true);
+    assert_ne!(reply["result"]["task"]["watched"], true);
 }
 
 #[test]

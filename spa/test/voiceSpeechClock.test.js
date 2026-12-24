@@ -140,13 +140,16 @@ it("counts from the latest press once real speech follows it", () => {
   expect(speech.began()).toBe(began);
 });
 
+/** How often the clock tells that the user began something new, in this much speech. */
+const beginnings = ({ speech, wait }) => (ms) => {
+  let times = 0;
+  for (let spent = 0; spent < ms; spent += 40) { times += speech.heard() ? 1 : 0; wait(40); }
+  return times;
+};
+
 it("tells once when the user begins to say something new, and not for a noise or while they go on", () => {
   const { speech, wait } = clock();
-  const began = (ms) => {
-    let times = 0;
-    for (let spent = 0; spent < ms; spent += 40) { times += speech.heard() ? 1 : 0; wait(40); }
-    return times;
-  };
+  const began = beginnings({ speech, wait });
   expect(began(2_000)).toBe(1);
   wait(1_000);
   expect(began(2_000)).toBe(0);
@@ -156,4 +159,64 @@ it("tells once when the user begins to say something new, and not for a noise or
   expect(began(120)).toBe(0);
   wait(3_000);
   expect(began(2_000)).toBe(1);
+});
+
+/** A request that was spoken, answered and stopped. */
+function stoppedRequest() {
+  const made = clock();
+  const began = beginnings(made);
+  const start = made.now();
+  began(2_000);
+  made.wait(1_000);
+  made.speech.replied();
+  made.speech.stopped();
+  return { ...made, start, began };
+}
+
+it.each([240, 300, 360, 520, 2_000])("takes %i ms of speech after a stop for one new request", (ms) => {
+  const { wait, began } = stoppedRequest();
+  wait(3_000);
+  expect(began(ms)).toBe(1);
+});
+
+it.each([40, 120, 200])("doesn't take a noise of %i ms after a stop for a request, even right after the user spoke", (ms) => {
+  const { wait, began } = stoppedRequest();
+  expect(began(ms)).toBe(0);
+  wait(3_000);
+  expect(began(ms)).toBe(0);
+});
+
+it("needs real speech again once a short reply was taken", () => {
+  const { speech, wait, began } = stoppedRequest();
+  wait(3_000);
+  expect(began(240)).toBe(1);
+  wait(1_000);
+  speech.replied();
+  wait(3_000);
+  expect(began(360)).toBe(0);
+  wait(3_000);
+  expect(began(1_000)).toBe(1);
+});
+
+it("takes a reply that the stop fell into the middle of", () => {
+  const { speech, wait, began } = stoppedRequest();
+  wait(3_000);
+  began(200);
+  wait(1_000);
+  speech.replied();
+  wait(3_000);
+  expect(began(200)).toBe(0);
+  speech.stopped();
+  expect(began(40)).toBe(1);
+});
+
+it("keeps the older start through a short sound after a stop, so a page opened since is still noticed", () => {
+  const { speech, wait, now, start, began } = stoppedRequest();
+  wait(3_000);
+  began(360);
+  expect(speech.began()).toBe(start);
+  wait(3_000);
+  const next = now();
+  began(1_000);
+  expect(speech.began()).toBe(next);
 });

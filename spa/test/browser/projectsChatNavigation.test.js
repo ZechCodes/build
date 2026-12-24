@@ -272,11 +272,14 @@ it("keeps project and task identity while hiding redundant controls as the layou
       const back = head.getByRole("button", { name: "Back to Inbox" });
       const layout = head.getByRole("button", { name: "Inbox layout" });
       // #203: an agent's head names its project as a link in place of Open in
-      // project; the scope link under the topic is the head's last stop.
+      // project; the scope link under the topic is the head's last stop. A task's
+      // is its More menu (#467).
       const open = kind === "agent" ? head.locator("a.chat-head-project")
         : head.getByRole("button", { name: "Open in project" });
-      const last = kind === "agent" ? head.locator("a.chat-head-scope") : open;
+      const last = kind === "agent" ? head.locator("a.chat-head-scope")
+        : head.locator("[data-task-more-menu] button").first();
       await open.waitFor();
+      await last.waitFor();
       const split = async () => {
         expect.soft(await back.isVisible()).toBe(false);
         expect.soft(await layout.isVisible()).toBe(false);
@@ -448,10 +451,10 @@ it.each([
         if (previous) expect(control.top).toBeGreaterThanOrEqual(previous.top - 4);
       }
       if (kind === "task" && width === 320) {
-        const dot = await head.locator(".task-chat-identity-dot").boundingBox();
+        // The branch stands alone beside the controls, so no dot leads it.
+        expect(await head.locator(".task-chat-identity-dot").isVisible()).toBe(false);
         const branch = await head.locator(".task-chat-identity-branch").boundingBox();
-        expect(dot.y).toBeGreaterThanOrEqual(branch.y);
-        expect(dot.y + dot.height).toBeLessThanOrEqual(branch.y + branch.height);
+        expect(branch.x + branch.width).toBeLessThanOrEqual(measured.header.right);
       }
       if (preferred === "one") {
         const firstMessage = kind === "agent" ? host.getByText(`Message from ${fixture[0].name}`, { exact: true })
@@ -506,7 +509,7 @@ it.each(["inbox", "projects"])("opens a long task chat from %s at its latest mes
     const latest = await messages.last().boundingBox();
     expect(latest.y).toBeGreaterThanOrEqual(viewport.y);
     expect(latest.y + latest.height).toBeLessThanOrEqual(viewport.y + viewport.height);
-    expect(await host.locator(".task-chat-identity > .task-status").isVisible()).toBe(true);
+    expect(await host.locator("[data-task-chat-meta] [data-task-status-menu]").isVisible()).toBe(true);
     await captureLayout(page, `long-901-${view}-inset-84-opened.png`);
 
     await scroll.hover();

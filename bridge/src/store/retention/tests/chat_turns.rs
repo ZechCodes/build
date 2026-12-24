@@ -64,7 +64,7 @@ fn prune_all(store: &Store) -> usize {
 
 fn mcp_post(thread: &mut Thread, body: &str, at: &str) -> String {
     let id = thread.post_agent_offering(body, Vec::new(), at, false);
-    thread.wear_thread_post();
+    thread.wear_thread_post(crate::thread::NewPost::Said);
     id
 }
 

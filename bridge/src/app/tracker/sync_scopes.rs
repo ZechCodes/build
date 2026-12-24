@@ -229,7 +229,7 @@ impl TaskSyncScope {
             let page =
                 read.task_timeline_page(id, None, crate::store::sync::TASK_TIMELINE_DEFAULT_LIMIT)?;
             summary["last_reviewed_snapshot_id"] = json!(page.last_reviewed_snapshot_id);
-            json!({"task":summary,"timeline":page.timeline,"has_more":page.has_more,
+            json!({"task":summary,"timeline":super::views::timeline_json(&page.timeline, &page.alerts),"has_more":page.has_more,
                 "next_cursor":page.next_cursor,"timeline_incarnation":page.timeline_incarnation,
                 "timeline_read_through":page.timeline_read_through})
         } else {

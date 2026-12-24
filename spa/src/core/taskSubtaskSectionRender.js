@@ -1,5 +1,6 @@
 import { esc } from "./text.js";
 import { subtaskAskReasonHtml } from "./taskSubtaskAskRender.js";
+import { alertsAt, hasAlerts, NO_ALERTS } from "./attentionBubble.js";
 import { unreadBubbleHtml } from "./taskUnread.js";
 import { isReviewChild } from "./taskSubtaskUnread.js";
 import { modalDialogHtml } from "./modal.js";
@@ -41,13 +42,16 @@ const actionHtml = (child, [action, label], pending) =>
   `<button class="btn mini" type="button" data-subtask-place="${action}" data-subtask-id="${esc(child.id)}"
       aria-label="${esc(label)} #${esc(child.number)}"${pending ? " disabled" : ""}>${esc(label)}</button>`;
 
-function subtaskUnreadBadge(count, { personal = false, showUnit = false, description = "" } = {}) {
-  if (!count) return "";
+function subtaskUnreadBadge(count, { personal = false, showUnit = false, description = "", alerts = NO_ALERTS } = {}) {
+  if (!count && !hasAlerts(alerts)) return "";
   const attribute = personal ? "data-subtask-own-unread" : "data-subtask-rollup-unread";
-  return `<span ${attribute}>${unreadBubbleHtml(count, { showUnit, description })}</span>`;
+  return `<span ${attribute}>${unreadBubbleHtml(count, { showUnit, description, alerts })}</span>`;
 }
 
-function subtaskUnreadHtml(unread, ask) {
+/** A child's own bubble, and the one of what is beneath it. An open alert
+ *  stands on the child's link, whichever number it wears. */
+function subtaskUnreadHtml(unread, ask, alerts) {
+  if (hasAlerts(alerts)) return { link: subtaskUnreadBadge(0, { alerts }), ask: "" };
   if (!unread) return { link: "", ask: "" };
   const { total, own, finished } = unread;
   const ownHtml = subtaskUnreadBadge(own, {
@@ -62,7 +66,7 @@ function subtaskUnreadHtml(unread, ask) {
 
 /** One child: its number and title open its page; its column; its actions. */
 export function subtaskRowHtml(child, { place, columns, list, pending = false, ask = null, unread }) {
-  const badges = subtaskUnreadHtml(unread, ask);
+  const badges = subtaskUnreadHtml(unread, ask, alertsAt(place.deviceId, "task", child.id));
   return `<li class="task-subtask-row" data-subtask-row="${esc(child.id)}">
     <a class="task-subtask-link" href="${esc(subtaskHref(place, child.id))}">${numberHtml(child)}<span class="task-subtask-title" title="${esc(child.title)}">${esc(child.title)}</span>${badges.link}</a>
     ${statusChipHtml(columns, taskStatus(child))}

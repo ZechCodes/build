@@ -57,6 +57,7 @@ impl DigestCaptures {
 struct AgentDigest {
     id: String,
     watched: bool,
+    level: crate::alert::AttentionLevel,
     snooze: Option<crate::snooze::Snooze>,
     conversation_id: String,
     thread_id: String,
@@ -259,6 +260,7 @@ impl AppState {
         AgentDigest {
             id: agent.id.clone(),
             watched: agent.watched,
+            level: agent.level(),
             snooze: agent.snooze.clone(),
             conversation_id: agent.conversation_id().to_owned(),
             thread_id: thread.id.clone(),
@@ -321,6 +323,7 @@ impl AgentDigest {
         let mut digest = json!({
             "id": self.id,
             "watched": self.watched,
+            "level": self.level,
             "conversation_id": self.conversation_id,
             "thread_id": self.thread_id,
             "thread_generation_revision": self.thread_generation_revision,

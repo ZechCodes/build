@@ -74,14 +74,13 @@ fn refuse_authority(name: &str, params: Option<&Value>) -> Result<(), String> {
     let fields: &[&str] = match name {
         "create_task" => &[
             "track",
-            "notify_user",
+            "level",
             "title",
             "body",
             "status",
             "labels",
             "priority",
             "attachments",
-            "mention_user",
             "waiting_on",
             "parent_task_id",
             "later",
@@ -98,16 +97,9 @@ fn refuse_authority(name: &str, params: Option<&Value>) -> Result<(), String> {
             "waiting_on",
         ],
         "unlink_task" => &["task_id", "waiting_on", "track"],
-        "place_task" => &["task_id", "parent_task_id", "later", "track", "notify_user"],
+        "place_task" => &["task_id", "parent_task_id", "later", "track"],
         "list_task_dependents" => &["task_id", "limit", "cursor"],
-        "assign_task" => &[
-            "task_id",
-            "assignee",
-            "note",
-            "retry_deferred_id",
-            "track",
-            "notify_user",
-        ],
+        "assign_task" => &["task_id", "assignee", "note", "retry_deferred_id", "track"],
         _ => &[],
     };
     let arguments = params
@@ -208,7 +200,6 @@ fn action(name: &str, params: Option<&Value>) -> Result<BridgeAction, String> {
                 task_id: current_id(&required_argument(params, "task_id")?),
                 retry_deferred_id: required_argument(params, "retry_deferred_id")?,
                 track: optional_flag(params, "track"),
-                notify_user: optional_flag(params, "notify_user"),
             })
         }
         _ => Err("unknown waiting-on tool".into()),

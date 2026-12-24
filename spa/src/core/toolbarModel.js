@@ -39,9 +39,8 @@ const unreadOf = (item) => conversationSummaryUnreadCount(item, true);
  *
  *  A project is named by the pair (device, project): both machines mint a
  *  `proj-1`, so the scope, the marking and the counting are all by projectKey.
- *  A name two machines share says the device after it — the rail's own rule, on
- *  the rail's own set (core/inboxProjects.js) — and a name the account uses
- *  once says nothing, so a one-device account reads as it always has.
+ *  With more than one device on the account each project says its device after
+ *  its name (core/projectDevice.js); a one-device account never does.
  *
  *  A project's counter is the unread of everything inside it — the work rows
  *  and the captures waiting to be routed there — including project-owned

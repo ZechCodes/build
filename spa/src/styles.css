@@ -191,6 +191,8 @@
      green here because #5affc2 is 1.2:1 on a light ground. --mint is mint as a
      FILL, the same in both themes, and only ever carries --on-mint. */
   --accent:#00684f; --mint:#5affc2; --on-mint:#131313;
+  /* An open question, the same in both themes. */
+  --ask:#ff9f1c; --on-ask:#131313;
   --selected:#e0f8ee; --selected-border:#94d7bc; --selected-text:#005940;
   /* The names the rest of the client was written against. Each one is the
      approved token it always meant, so those rules follow the palette without
@@ -541,6 +543,10 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .model-update-note { color:var(--dim); font-size:12px; margin-top:4px; }
 /* shared chrome bits (used by the inbox rail and gate/settings views) */
 .badge { background:var(--accent-fill); color:var(--accent-ink); border-radius:999px; font-size:10px; padding:0 5px; font-weight:700; }
+/* What the user is asked, and what they are told (core/attentionBubble.js).
+   Specific enough to stand over each row's own badge colours. */
+.alert-ask.alert-ask.alert-ask { background:var(--ask); color:var(--on-ask); }
+.alert-update.alert-update.alert-update { background:var(--mint); color:var(--on-mint); }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--green); display:inline-block; margin-right:5px; }
 .inbox-account.has-bridge-update { position:relative; }
 .bridge-update-dot { position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--amber); box-shadow:0 0 0 2px var(--panel); }
@@ -1982,13 +1988,11 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .create-name-heading .create-label { flex:none; }
 .create-workspace-sheet .create-name-heading .create-target-summary { flex:1; min-width:0; margin:0;
   display:block; font-size:12px; line-height:1.25; }
-.create-workspace-wizard .create-summary-name, .create-workspace-wizard .create-summary-device-name { display:block; min-width:0; max-width:100%;
+.create-workspace-wizard .create-summary-line { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; }
+.create-workspace-wizard .create-summary-name { display:block; min-width:0; max-width:100%; line-height:20px;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.create-summary-name { line-height:20px; }
-.create-summary-name .create-kind { margin-right:5px; line-height:1; vertical-align:middle; }
-.create-workspace-wizard .create-summary-device { display:flex; gap:6px; min-width:0; max-width:100%; font-size:11px; white-space:nowrap; }
-.create-summary-device-name { flex:1 1 auto; min-width:0; }
-.create-summary-offline { flex:none; }
+.create-summary-line .create-kind { flex:none; line-height:1; }
+.create-summary-offline { flex:none; font-size:11px; }
 .create-workspace-wizard .create-outcome { min-width:0; white-space:nowrap; }
 .create-workspace-wizard .create-error, .create-workspace-wizard .create-resume { max-height:3lh;
   overflow-y:auto; overflow-wrap:anywhere; min-width:0; line-height:1.4; }
@@ -2033,7 +2037,7 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .create-workspace-sheet .create-kind { flex:none; color:var(--dim); font-size:18px; }
 .create-workspace-sheet .create-target-summary { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:14px 0 8px; }
 .create-workspace-sheet .create-target-summary > span { overflow-wrap:anywhere; min-width:0; }
-.create-workspace-sheet .inbox-device, .create-workspace-sheet .inbox-away { font-size:11px; }
+.create-workspace-sheet .inbox-away { font-size:11px; }
 .create-workspace-sheet .create-sources { padding-left:20px; color:var(--ink2); font-size:13px; overflow-wrap:anywhere; }
 .create-workspace-sheet .create-row { flex-wrap:wrap; }
 .create-workspace-sheet .create-row .btn { min-height:44px; }
@@ -2732,6 +2736,9 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
    test/quietRows.test.js refuses a rule that sets a quiet row's box by kind. */
 .thread-quiet-row { min-height:0; margin:0; padding:1px 0; }
 .thread-quiet-row .thread-event-icon { position:static; flex:none; }
+/* A lifecycle line folded into a run is not a quiet row itself: its icon keeps
+   the gutter beside its words, where it stands outside a run. */
+.thread-quiet-row .thread-event:not(.thread-quiet-row) > .thread-event-icon { position:absolute; }
 /* Consecutive rows read as a list rather than as separate messages, so they
    pull back against the timeline's own gap — and only against each other, and
    only where that gap is: a real message either side keeps the full gap

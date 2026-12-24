@@ -1,0 +1,22 @@
+{
+  "method": "conversation.set_level",
+  "since": "3.69.0",
+  "params": {
+    "entity_id": "run-7",
+    "agent_id": "agent-2",
+    "level": "alerts"
+  },
+  "result": {
+    "agent_id": "agent-2",
+    "level": "alerts"
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "conflict",
+    "unavailable",
+    "internal",
+    "unsupported_feature"
+  ],
+  "notes": "Offered with alerts.v1; a bridge that leaves it out of the greeting refuses the verb with unsupported_feature. Moves the agent's open alerts between the user and the agent's owner."
+}

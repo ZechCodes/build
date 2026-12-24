@@ -1,0 +1,602 @@
+{
+  "since": "3.69.0",
+  "note": "The agent tool shapes for #426. These are MCP tools, not RPC verbs; crate::mcp serves them. alert_examples run through crate::alert::AlertDraft.",
+  "definitions": {
+    "alert": {
+      "type": "object",
+      "description": "Pin this message above the reader's composer. update: something important happened. ask: you need an answer.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "update",
+            "ask"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "One line for the panel. Omit to use the message's first line."
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "message": {
+                "type": "string",
+                "description": "What picking it says, when more than its label."
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Choices for an ask. The reader can always answer in their own words."
+        },
+        "multi_select": {
+          "type": "boolean",
+          "description": "Let the reader pick several options. Off by default."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "agent_level": {
+      "type": "string",
+      "enum": [
+        "messages",
+        "alerts",
+        "muted"
+      ],
+      "description": "How much of this agent reaches the user. Omit for muted: you get its messages and alerts, and decide what the user needs. Raise it only when the user asked to hear from it directly."
+    },
+    "task_level": {
+      "type": "string",
+      "enum": [
+        "messages",
+        "alerts",
+        "muted"
+      ],
+      "description": "How much of this task reaches the user. Omit for muted: you get the alerts others raise on it, and decide what the user needs. Raise it only when the user asked to hear from this task directly."
+    }
+  },
+  "added_params": {
+    "post_thread_message": {
+      "alert": "alert"
+    },
+    "comment_task": {
+      "alert": "alert"
+    },
+    "create_task": {
+      "level": "task_level"
+    },
+    "add_workspace_agent": {
+      "level": "agent_level"
+    },
+    "add_project_agent": {
+      "level": "agent_level"
+    }
+  },
+  "removed_params": {
+    "post_thread_message": [
+      "options"
+    ],
+    "create_task": [
+      "notify_user",
+      "mention_user"
+    ],
+    "comment_task": [
+      "notify_user",
+      "mention_user"
+    ],
+    "assign_task": [
+      "notify_user"
+    ],
+    "add_workspace_agent": [
+      "notify_user"
+    ],
+    "add_project_agent": [
+      "notify_user"
+    ]
+  },
+  "tools": [
+    {
+      "name": "list_alerts",
+      "description": "Alerts you raised and alerts you hold, newest first. You hold an alert when an agent or task you own is muted and it was handed to you; its holder is you. Name an agent or task you own to list the alerts raised there.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "held": {
+            "type": "boolean",
+            "description": "Only alerts you hold: the ones waiting for you to answer or clear."
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "all"
+            ],
+            "description": "open by default."
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "alerts": [
+          {
+            "id": "al-41",
+            "revision": 415,
+            "kind": "ask",
+            "state": "open",
+            "source": {
+              "kind": "agent",
+              "entity_id": "run-3",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F",
+              "message_id": "message-52"
+            },
+            "place": {
+              "project_id": "proj-1",
+              "workspace_id": "ws-3f2a91c4",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+            },
+            "title": "Test suite lead",
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+            },
+            "text": "Can the flaky test fixer delete the quarantined test?",
+            "holder": {
+              "kind": "user"
+            },
+            "created_at": "2026-12-23T09:12:00Z"
+          },
+          {
+            "id": "al-39",
+            "revision": 411,
+            "kind": "ask",
+            "state": "open",
+            "source": {
+              "kind": "agent",
+              "entity_id": "run-7",
+              "agent_id": "agent-2",
+              "message_id": "message-39"
+            },
+            "place": {
+              "project_id": "proj-1",
+              "workspace_id": "ws-3f2a91c4",
+              "agent_id": "agent-2"
+            },
+            "title": "Flaky test fixer",
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "text": "Delete the quarantined test?",
+            "options": [
+              {
+                "id": "option-1",
+                "label": "Delete it"
+              },
+              {
+                "id": "option-2",
+                "label": "Keep it"
+              }
+            ],
+            "selection": "single",
+            "holder": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+            },
+            "created_at": "2026-12-23T09:10:00Z"
+          }
+        ],
+        "next_cursor": null
+      },
+      "examples": [
+        {
+          "params": {
+            "held": true
+          },
+          "result": {
+            "alerts": [
+              {
+                "id": "al-39",
+                "revision": 411,
+                "kind": "ask",
+                "state": "open",
+                "source": {
+                  "kind": "agent",
+                  "entity_id": "run-7",
+                  "agent_id": "agent-2",
+                  "message_id": "message-39"
+                },
+                "place": {
+                  "project_id": "proj-1",
+                  "workspace_id": "ws-3f2a91c4",
+                  "agent_id": "agent-2"
+                },
+                "title": "Flaky test fixer",
+                "raised_by": {
+                  "kind": "agent",
+                  "agent_id": "agent-2"
+                },
+                "text": "Delete the quarantined test?",
+                "options": [
+                  {
+                    "id": "option-1",
+                    "label": "Delete it"
+                  },
+                  {
+                    "id": "option-2",
+                    "label": "Keep it"
+                  }
+                ],
+                "selection": "single",
+                "holder": {
+                  "kind": "agent",
+                  "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+                },
+                "created_at": "2026-12-23T09:10:00Z"
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "answer_alert",
+      "description": "Answer an ask you hold, from an agent or task you own that is muted. Answer when the user already gave you an answer that covers it. Otherwise raise your own ask in your thread and link the original (#12/c/<comment-id>, or @agent:<agent-id>). When yours is answered, answer the one you hold: the agent below you is waiting for it, and Build does not pass answers down.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string"
+          },
+          "option_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "alert": {
+          "id": "al-39",
+          "revision": 422,
+          "kind": "ask",
+          "state": "answered",
+          "source": {
+            "kind": "agent",
+            "entity_id": "run-7",
+            "agent_id": "agent-2",
+            "message_id": "message-39"
+          },
+          "place": {
+            "project_id": "proj-1",
+            "workspace_id": "ws-3f2a91c4",
+            "agent_id": "agent-2"
+          },
+          "title": "Flaky test fixer",
+          "raised_by": {
+            "kind": "agent",
+            "agent_id": "agent-2"
+          },
+          "text": "Delete the quarantined test?",
+          "options": [
+            {
+              "id": "option-1",
+              "label": "Delete it"
+            },
+            {
+              "id": "option-2",
+              "label": "Keep it"
+            }
+          ],
+          "selection": "single",
+          "holder": {
+            "kind": "agent",
+            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+          },
+          "created_at": "2026-12-23T09:10:00Z",
+          "resolution": {
+            "by": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+            },
+            "at": "2026-12-23T09:45:00Z",
+            "option_ids": [
+              "option-1"
+            ]
+          }
+        },
+        "applied": true
+      }
+    },
+    {
+      "name": "clear_alert",
+      "description": "Take back an alert you raised, or dismiss one from an agent or task you own that is muted. Dismissing an ask tells its agent there is no answer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in one or two sentences. Kept with the alert, and told to the agent whose ask you dismiss or to the agent holding the one you take back."
+          }
+        },
+        "required": [
+          "alert_id"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "alert": {
+          "id": "al-39",
+          "revision": 423,
+          "kind": "ask",
+          "state": "cleared",
+          "source": {
+            "kind": "agent",
+            "entity_id": "run-7",
+            "agent_id": "agent-2",
+            "message_id": "message-39"
+          },
+          "place": {
+            "project_id": "proj-1",
+            "workspace_id": "ws-3f2a91c4",
+            "agent_id": "agent-2"
+          },
+          "title": "Flaky test fixer",
+          "raised_by": {
+            "kind": "agent",
+            "agent_id": "agent-2"
+          },
+          "text": "Delete the quarantined test?",
+          "options": [
+            {
+              "id": "option-1",
+              "label": "Delete it"
+            },
+            {
+              "id": "option-2",
+              "label": "Keep it"
+            }
+          ],
+          "selection": "single",
+          "holder": {
+            "kind": "agent",
+            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+          },
+          "created_at": "2026-12-23T09:10:00Z",
+          "resolution": {
+            "by": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+            },
+            "at": "2026-12-23T09:46:00Z",
+            "text": "The test was already deleted in #41."
+          }
+        },
+        "applied": true
+      }
+    }
+  ],
+  "alert_examples": {
+    "accepted": [
+      {
+        "alert": {
+          "kind": "update"
+        },
+        "body": "\n Deployed to staging.\nAll checks passed.",
+        "text": "Deployed to staging.",
+        "options": [],
+        "selection": null
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "text": "Ship it?"
+        },
+        "body": "The build is green.",
+        "text": "Ship it?",
+        "options": [],
+        "selection": null
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "options": [
+            {
+              "label": "Delete it",
+              "message": "Delete the quarantined test."
+            },
+            {
+              "label": "Keep it"
+            }
+          ]
+        },
+        "body": "Delete the quarantined test?",
+        "text": "Delete the quarantined test?",
+        "options": [
+          {
+            "id": "option-1",
+            "label": "Delete it",
+            "message": "Delete the quarantined test."
+          },
+          {
+            "id": "option-2",
+            "label": "Keep it"
+          }
+        ],
+        "selection": "single"
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "options": [
+            {
+              "label": "Project board"
+            },
+            {
+              "label": "Archive"
+            }
+          ],
+          "multi_select": true
+        },
+        "body": "Which boards?",
+        "text": "Which boards?",
+        "options": [
+          {
+            "id": "option-1",
+            "label": "Project board"
+          },
+          {
+            "id": "option-2",
+            "label": "Archive"
+          }
+        ],
+        "selection": "multi"
+      }
+    ],
+    "refused": [
+      {
+        "alert": {
+          "kind": "update",
+          "options": [
+            {
+              "label": "OK"
+            }
+          ]
+        },
+        "body": "Deployed.",
+        "why": "an update has no options"
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "multi_select": true
+        },
+        "body": "Which?",
+        "why": "multi_select without options"
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "options": [
+            {
+              "label": " "
+            }
+          ]
+        },
+        "body": "Which?",
+        "why": "an option without a label"
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "options": [
+            {
+              "label": "0"
+            },
+            {
+              "label": "1"
+            },
+            {
+              "label": "2"
+            },
+            {
+              "label": "3"
+            },
+            {
+              "label": "4"
+            },
+            {
+              "label": "5"
+            },
+            {
+              "label": "6"
+            }
+          ]
+        },
+        "body": "Which?",
+        "why": "more than six options"
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "body": "Which?",
+        "why": "text too long"
+      },
+      {
+        "alert": {
+          "kind": "question"
+        },
+        "body": "Which?",
+        "why": "unknown kind"
+      },
+      {
+        "alert": {
+          "kind": "ask",
+          "urgent": true
+        },
+        "body": "Which?",
+        "why": "unknown field"
+      },
+      {
+        "alert": {
+          "kind": "update"
+        },
+        "body": "  ",
+        "why": "nothing to show"
+      }
+    ]
+  },
+  "notices": {
+    "rerouted_ask": "{raiser} asks on {source}, which is muted: {text}. You hold this ask ({alert_id}). If the user already gave you an answer that covers it, call answer_alert. If not, raise your own ask in your thread with a link to this one. Once you have the answer, answer this one with answer_alert.",
+    "rerouted_update": "{raiser} reports on {source}, which is muted: {text}. You hold this update ({alert_id}). Tell the user only if they need it, then clear_alert.",
+    "own_ask_answered_suffix": "You still hold: {held_alerts}. Answer the ones this settles.",
+    "own_ask_dismissed": "Your ask on {source} was dismissed by {resolver} without an answer: {text}{reason}",
+    "reason_suffix": " Reason: {reason}",
+    "no_longer_held": "No longer with you: {alerts}. Do not answer or clear these. If you raised an ask of your own about one of them and it is still open, take it back with clear_alert, so nobody answers a question that is settled.",
+    "no_longer_held_alert": "{alert_id} from {raiser} on {source} ({what_happened})",
+    "no_longer_held_because": {
+      "answered": "the user answered: {answer}",
+      "cleared": "the user dismissed it without an answer",
+      "by_raiser": "{raiser} took it back.{reason}",
+      "agent_removed": "the user removed {raiser}",
+      "condition_ended": "it is over",
+      "returned_to_user": "the user now gets alerts from {source} directly and has it"
+    }
+  }
+}

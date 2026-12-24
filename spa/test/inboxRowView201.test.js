@@ -42,7 +42,7 @@ describe("task rows say their board column (#201)", () => {
     expect(context(task({ project: "Ready", statusLabel: "Ready", facts: "Assigned" }), { group: "idle", showProject: true }))
       .toBe("Ready · #106 › #145 · Ready · Assigned");
     expect(context(task({ project: "Build", deviceName: "In review", statusLabel: "In review", facts: "" }), { group: "idle", showProject: true }))
-      .toBe("Build · In review · #106 › #145 · In review");
+      .toBe("Build In review · #106 › #145 · In review");
   });
 
   it("does not split a label that contains the separator (#202)", () => {

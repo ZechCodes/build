@@ -3,13 +3,17 @@
 //! An agent's real MCP `tools/call` changes a watched task; the SPA's inbox
 //! subscription (`s-inbox`: every entity, `state`/`thread`/`tasks`) is
 //! flushed; and the encrypted pushes it was sent are decrypted, beside what
-//! `tasks.list` and `tasks.secretDetail` answer after each step. The SPA wiring test
+//! `tasks.list`, `tasks.secretDetail` and `alerts.list` answer after each step.
+//! The alert service runs before each step, and what it publishes to sessions
+//! is recorded with the pushes. The SPA wiring test
 //! (spa/test/watchedTaskInboxWire.test.js) runs this and replays exactly that
 //! through its real subscriptions, cache and rail.
 
 use super::*;
+use crate::app::alerts::{AlertPushes, AlertSender};
 use crate::app::AppMutex;
 use crate::mcp::DoneServer;
+use futures_util::FutureExt;
 
 const INBOX_SUBSCRIPTION: &str = "s-inbox";
 
@@ -45,6 +49,9 @@ struct Reader {
     key: String,
     changes: Arc<crate::changes::ChangeBus>,
     project: String,
+    state: Arc<AppMutex>,
+    alerts: AlertSender,
+    alert_pushes: AlertPushes,
 }
 
 impl Reader {
@@ -56,10 +63,14 @@ impl Reader {
 
     /// Flush the real change window and take every push it sent this session.
     fn pushes(&mut self) -> Vec<Value> {
+        self.alerts.step(&self.state);
         self.changes.flush();
         let mut events = Vec::new();
         while let Ok(envelope) = self.rx.try_recv() {
             events.push(SessionSender::decrypt_push(&self.key, &envelope));
+        }
+        while let Some(Some(push)) = self.alert_pushes.next().now_or_never() {
+            events.push(push);
         }
         events
     }
@@ -80,6 +91,7 @@ impl Reader {
             "events": events,
             "list": self.call("tasks.list", json!({ "project_id": self.project })),
             "detail": self.detail(task_id),
+            "alerts": self.call("alerts.list", json!({})),
         })
     }
 }
@@ -94,6 +106,15 @@ fn task_status(step: &Value, task_id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+fn latest_comment(step: &Value) -> &Value {
+    step["detail"]["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|entry| entry["type"] == "comment")
+        .expect("the agent's comment is on the timeline")
+}
+
 fn pushed_task_ids(step: &Value) -> Vec<String> {
     step["events"]
         .as_array()
@@ -104,6 +125,35 @@ fn pushed_task_ids(step: &Value) -> Vec<String> {
         .flat_map(|item| item["tasks"]["task_ids"].as_array().into_iter().flatten())
         .map(|id| id.as_str().unwrap().to_string())
         .collect()
+}
+
+fn pushed_alert_kinds(step: &Value) -> Vec<&str> {
+    step["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["type"] == "alerts.changed")
+        .flat_map(|event| event["alerts"].as_array().unwrap())
+        .map(|alert| alert["kind"].as_str().unwrap())
+        .collect()
+}
+
+/// The alerts a step's push carried, and how many the bridge lists after it.
+fn assert_alerts(step: &Value, raised: &[&str], open: usize) {
+    assert_eq!(pushed_alert_kinds(step), raised, "{}", step["label"]);
+    assert_eq!(step["alerts"]["alerts"].as_array().unwrap().len(), open);
+}
+
+fn assert_asking_with_unread(step: &Value, task_id: &str, unread: u64) {
+    assert_eq!(step["detail"]["task"]["unread_count"], json!(unread));
+    let listed = step["list"]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"] == task_id)
+        .unwrap();
+    assert_eq!(listed["unread_count"], json!(unread));
+    assert_eq!(listed["has_pending_asks"], true, "reading answers nothing");
 }
 
 #[test]
@@ -140,6 +190,7 @@ fn watched_task_inbox_wire_probe() {
 
     let state = app.shared();
     let changes = state.lock().unwrap().changes();
+    let alert_pushes = state.lock().unwrap().alert_feed.subscribe();
     let handler = AppState::handler(Arc::clone(&state));
     let (session, rx, key) = SessionSender::observable("inbox-reader");
     let mut reader = Reader {
@@ -149,6 +200,9 @@ fn watched_task_inbox_wire_probe() {
         key,
         changes,
         project: project.clone(),
+        state: Arc::clone(&state),
+        alerts: AlertSender::new(&state).unwrap(),
+        alert_pushes,
     };
     let greeting = reader.call("session.hello", json!({ "changes": "subscriptions" }));
     reader.call(
@@ -162,7 +216,7 @@ fn watched_task_inbox_wire_probe() {
     // The comment case starts from the same filed state, with its own task.
     let asked_start = json!({
         "label": "filed", "events": [], "list": start["list"],
-        "detail": reader.detail(&asked),
+        "detail": reader.detail(&asked), "alerts": start["alerts"],
     });
     for id in [&review, &asked] {
         let listed = start["list"]["tasks"].as_array().unwrap();
@@ -211,30 +265,27 @@ fn watched_task_inbox_wire_probe() {
         &entity,
         &agent,
         "comment_task",
-        json!({ "task_id": asked, "body": "Which name should the row use?", "notify_user": true }),
+        json!({ "task_id": asked, "body": "Which name should the row use?", "alert": { "kind": "update" } }),
     );
     let commented = reader.step("commented", &asked);
-    let comment_id = commented["detail"]["timeline"]
-        .as_array()
+    let comment_id = latest_comment(&commented)["id"]
+        .as_str()
         .unwrap()
-        .iter()
-        .rev()
-        .find(|entry| entry["type"] == "comment")
-        .map(|entry| entry["id"].as_str().unwrap().to_string())
-        .expect("the agent's comment is on the timeline");
+        .to_string();
     reader.call(
         "tasks.read_through",
         json!({ "task_id": asked, "event_id": comment_id }),
     );
     let read = reader.step("read", &asked);
 
-    // A single MCP create with mention_user is already a watched question.
+    // A task an agent files at `messages` is watched, and its ask waits for
+    // the user however often the task is read.
     mcp_call(
         &state,
         &entity,
         &agent,
         "create_task",
-        json!({ "title": "Choose the route", "body": "Which route should we take?", "mention_user": true, "notify_user": false }),
+        json!({ "title": "Choose the route", "level": "messages" }),
     );
     let created_task = reader.call("tasks.list", json!({ "project_id": project }))["tasks"]
         .as_array()
@@ -245,27 +296,26 @@ fn watched_task_inbox_wire_probe() {
         .as_str()
         .unwrap()
         .to_string();
+    mcp_call(
+        &state,
+        &entity,
+        &agent,
+        "comment_task",
+        json!({ "task_id": created_task, "body": "Which route should we take?", "alert": { "kind": "ask" } }),
+    );
     let created_ask = reader.step("created_ask", &created_task);
-    let created_event = &created_ask["detail"]["timeline"][0];
     assert_eq!(created_ask["detail"]["task"]["watched"], true);
-    assert_eq!(created_event["kind"], "created");
-    assert_eq!(created_event["mentions_user"], true);
-    let created_event_id = created_event["id"].as_str().unwrap().to_string();
+    let ask_id = latest_comment(&created_ask)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     reader.call(
         "tasks.read_through",
-        json!({ "task_id": created_task, "event_id": created_event_id }),
+        json!({ "task_id": created_task, "event_id": ask_id }),
     );
     let created_read = reader.step("created_read", &created_task);
-    for (step, expected) in [(&created_ask, 1), (&created_read, 0)] {
-        assert_eq!(step["detail"]["task"]["unread_count"], json!(expected));
-        let listed = step["list"]["tasks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|task| task["id"] == created_task)
-            .unwrap();
-        assert_eq!(listed["unread_count"], json!(expected));
-    }
+    assert_asking_with_unread(&created_ask, &created_task, 1);
+    assert_asking_with_unread(&created_read, &created_task, 0);
 
     // What the replay depends on: each step's push names its task on the
     // inbox subscription, and the answers after it say what changed.
@@ -286,17 +336,17 @@ fn watched_task_inbox_wire_probe() {
         );
     }
     assert_eq!(task_status(&in_review, &review), "in_review");
-    assert_eq!(
-        commented["detail"]["timeline"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|entry| entry["type"] == "comment")
-            .unwrap()["notifies_user"],
-        true
-    );
+    assert_eq!(latest_comment(&commented)["alert"]["kind"], "update");
     assert_eq!(task_status(&done, &review), "done");
+    // Work assigned to the user is Build's own ask, until it is finished.
+    assert_alerts(&assigned, &["ask"], 1);
+    assert_alerts(&done, &["ask"], 0);
+    // Each alert is pushed as it is raised, and reading its task ends neither.
+    assert_alerts(&chatter, &[], 0);
+    assert_alerts(&commented, &["update"], 1);
+    assert_alerts(&read, &[], 1);
+    assert_alerts(&created_ask, &["ask"], 2);
+    assert_alerts(&created_read, &[], 2);
     assert_eq!(read["detail"]["task"]["read_through"], json!(comment_id));
 
     println!(

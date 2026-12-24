@@ -100,6 +100,9 @@ const { writeUiRecord, wipeUiRecords } = await import("../src/core/localUiStore.
 const { uiAddress } = await import("../src/core/localUiState.js");
 const { rememberProjectRailRoute } = await import("../src/core/projectRailState.js");
 const { tasksAddress, tasksRecord } = await import("../src/core/trackerCache.js");
+const { writeAlerts, writeOpenAlerts } = await import("../src/core/alertCache.js");
+const { alertsAt } = await import("../src/core/attentionBubble.js");
+const { alertOf, cacheAlertSupport } = await import("./alertsFixture.js");
 const { taskHeadingMarksHtml } = await import("../src/core/trackerTaskRender.js");
 
 /** What each machine answers. A workspace read the bar makes is made on the
@@ -463,6 +466,7 @@ describe("the workspace toolbar", () => {
     const manage = workspaces.querySelector("[data-manage-workspaces]");
     expect(manage.hidden).toBe(false);
     expect([manage.getAttribute("aria-label"), manage.title, manage.textContent.trim()]).toEqual(["Manage workspaces", "Manage workspaces", ""]);
+    expect(manage.querySelector("svg").classList).toContain("lucide-monitor-cog");
     expect(manage.parentElement).toBe(workspaces.querySelector("[data-background-agents]").closest(".tbmenu-foot"));
   });
 
@@ -472,7 +476,7 @@ describe("the workspace toolbar", () => {
     const heading = menu().querySelector(".tb-workspaces-heading");
     expect(heading.textContent.trim()).toBe("Workspaces");
     expect(heading.nextElementSibling).toBe(menu().querySelector(".tb-workspace-group"));
-    expect([newWorkspaceLabel(), newWorkspace().title]).toEqual(["New workspace in relaydb", "New workspace in relaydb"]);
+    expect([newWorkspaceLabel(), newWorkspace().title]).toEqual(["New workspace in relaydb · workshop", "New workspace in relaydb · workshop"]);
     expect(menu().querySelectorAll("[data-create]")).toHaveLength(1);
   });
 
@@ -519,7 +523,7 @@ describe("the workspace toolbar", () => {
     await refreshFeed();
     feed = { ...feed, projects };
     expect(bar().querySelector("[data-project-return]").textContent).toContain("Renamed relaydb");
-    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb");
+    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb · workshop");
     menu().querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       deviceId: "dev-1", projectId: "p1", projectName: "Renamed relaydb", fixedProject: true,
@@ -540,8 +544,8 @@ describe("the workspace toolbar", () => {
     expect(document.activeElement).toBe(filter);
     expect(filter.value).toBe("payment");
     expect([filter.selectionStart, filter.selectionEnd]).toEqual([1, 4]);
-    expect(filter.getAttribute("aria-label")).toBe("Search agents and workspaces in Renamed relaydb");
-    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb");
+    expect(filter.getAttribute("aria-label")).toBe("Search agents and workspaces in Renamed relaydb · workshop");
+    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb · workshop");
   });
 
   // The switcher and the rail row are two lists of the same workspaces, so a
@@ -593,7 +597,7 @@ describe("the workspace toolbar", () => {
     const local = openPicker();
     await new Promise((done) => setTimeout(done, 50));
     expect(menu()).toBe(local);
-    expect(local.querySelector(".tb-filter").placeholder).toBe("Search agents and workspaces in relaydb");
+    expect(local.querySelector(".tb-filter").getAttribute("aria-label")).toBe("Search agents and workspaces in relaydb · workshop");
     expect(listedWorkspaces()).toEqual(["payment-work"]);
     expect(document.activeElement).toBe(local.querySelector(".tb-filter"));
   });
@@ -1152,7 +1156,7 @@ describe("cached environment navigation", () => {
     popup.querySelector(".tb-filter").value = "Finished";
     popup.querySelector(".tb-filter").dispatchEvent(new Event("input"));
     expect(listedWorkspaces()).toEqual(["Finished work"]);
-    expect(newWorkspaceLabel()).toBe("New workspace in relaydb");
+    expect(newWorkspaceLabel()).toBe("New workspace in relaydb · workshop");
     popup.querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", deviceId: "dev-1", fixedProject: true }));
   });
@@ -1362,9 +1366,30 @@ describe("the agents in the menu", () => {
     expect(groupedRows("[data-workspace]").map((link) => [link.textContent.trim(), link.getAttribute("aria-label")]))
       .toEqual([["", "Open workspace payment-work"], ["", "Open workspace busy"], ["", "Open workspace hidden"]]);
     expect(groupedRows(".tb-workspace-group").map((row) => row.textContent.replace(/\s+/g, " ").trim()))
-      .toEqual(["payment-work1 Current", "busy11", "hidden01"]);
+      .toEqual(["payment-work Current 1", "busy 11", "hidden 01"]);
     expect(agentRow("Builder").textContent.replace(/\s+/g, " ").trim()).toBe("Builder 2");
     expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
+  });
+
+  it("marks an agent and its workspace with the alerts raised there, over the unread number", async () => {
+    const raised = (fields, place) => alertOf({ ...fields, place: { project_id: "p1", ...place } });
+    await cacheAlertSupport("dev-1");
+    await writeAlerts("dev-1", [
+      raised({ kind: "ask" }, { workspace_id: "ws-1", agent_id: "builder" }),
+      raised({ kind: "update" }, { workspace_id: "hidden", agent_id: "ghost" }),
+    ]);
+    try {
+      await vi.waitFor(() => expect(alertsAt("dev-1", "device")).toEqual({ asks: 1, updates: 1 }));
+      openPicker();
+      expect(agentRow("Builder").querySelector(".badge").textContent).toBe("?");
+      expect(agentRow("Builder").getAttribute("aria-label")).toBe("Builder, working, 1 question");
+      expect(agentRow("Tester").querySelector(".badge")).toBeNull();
+      expect(groupedRows(".tb-workspace-group").map((row) => [row.querySelector(".mt").textContent, row.querySelector(".badge")?.textContent]))
+        .toEqual([["payment-work", "?"], ["busy", undefined], ["hidden", "!"]]);
+    } finally {
+      await writeOpenAlerts("dev-1", { alerts: [], revision: 1_000_000 });
+      await vi.waitFor(() => expect(alertsAt("dev-1", "device")).toEqual({ asks: 0, updates: 0 }));
+    }
   });
 
   it("shows background agents only when asked, keeps every group in place, and forgets on closing", () => {

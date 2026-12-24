@@ -3,18 +3,20 @@
 // greeting (fixtures/api/v1/session.hello.json, which bridge/tests pins to the
 // real reply) goes down the real greeting path, the real shell stands the rail
 // up from a route whose link names an agent the reader does not watch, and the
-// strip, the overview and the watch switch all read the real cache.
+// strip, the overview and the watch switch all read the real cache. Levels
+// replace the watch switch on a bridge with alerts, so this greeting has none.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { withoutAlerts } from "./greetingWithoutAlerts.js";
 import { called, painted } from "./waits.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
-const greeting = JSON.parse(readFileSync(resolve(process.cwd(), "../fixtures/api/v1/session.hello.json"), "utf8")).result;
+const greeting = withoutAlerts(JSON.parse(readFileSync(resolve(process.cwd(), "../fixtures/api/v1/session.hello.json"), "utf8")).result);
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 const agent = (id, ordinal, watched, name) => ({ id, ordinal, name, topic: name, provider: "claude_adk",

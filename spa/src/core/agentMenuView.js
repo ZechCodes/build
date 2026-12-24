@@ -3,14 +3,17 @@
 // core/toolbar.js mounts the menu and answers it.
 
 import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
+import { alertsAt, bubbleOf } from "./attentionBubble.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS } from "./icons.js";
+import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH } from "./icons.js";
+import { projectNameText } from "./projectDevice.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
 
-export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name || "this project"}`;
-const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
+const projectLabel = (group) => projectNameText(group.name, group.shownDevice);
+export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name ? projectLabel(group) : "this project"}`;
+const createLabel = (group) => (group ? `New workspace in ${projectLabel(group)}` : "New workspace…");
 
 const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
 
@@ -18,13 +21,13 @@ const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_
 export function agentMenuShellHtml(group, query) {
   const label = agentSearchLabel(group);
   return `<div class="tb-menu-head"><label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
-      <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(query)}"
+      <input class="tb-filter mini" type="text" placeholder="Search agents and workspaces" value="${esc(query)}"
         aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>
       <button class="tb-row-icon" data-start-agent type="button" aria-label="New agent" title="New agent">${newAgentIcon}</button></div>
     <div class="tbmenu-list"></div>
     <div class="tbmenu-foot">
       <label class="tb-background"><input type="checkbox" data-background-agents /> Show background agents</label>
-      <button class="tb-row-icon" data-manage-workspaces type="button" aria-label="Manage workspaces" title="Manage workspaces">${ICON_SETTINGS}</button>
+      <button class="tb-row-icon" data-manage-workspaces type="button" aria-label="Manage workspaces" title="Manage workspaces">${ICON_MANAGE_WORKSPACES}</button>
     </div>`;
 }
 
@@ -44,7 +47,7 @@ function workspacesHeading(group) {
 const IDLE = { status: "idle", word: "idle" };
 const ENDED = { status: "ended", word: "ended" };
 /** What the menu shows of `overviewState`. An agent waiting for the reader is
- *  idle here: its unread badge is what says the rest. */
+ *  idle here: its bubble is what says the rest. */
 const STATUSES = {
   error: ({ word }) => ({ status: "failed", word: word.toLowerCase() }),
   working: () => ({ status: "working", word: "working" }),
@@ -61,11 +64,13 @@ function agentStatus({ standing, done }) {
  *  and tooltip. `branch` hangs it on the line down from the workspace above it. */
 function agentEntry(agent, { branch = false } = {}) {
   const { status, word } = agentStatus(agent);
-  const label = esc([agent.name, word, ...(agent.unreadCount ? [`${agent.unreadCount} unread`] : [])].join(", "));
+  const place = { deviceId: agent.deviceId, kind: "agent", id: agent.agentId };
+  const bubble = bubbleOf({ ...alertsAt(place.deviceId, place.kind, place.id), unread: agent.unreadCount });
+  const label = esc([agent.name, word, ...(bubble ? [bubble.label] : [])].join(", "));
   return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line${branch ? " tb-branch" : ""}"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
       href="${esc(hashFromRoute(agent.route))}" data-status="${status}" aria-label="${label}" title="${label}">
       <span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span><span class="mt">${esc(agent.name)}</span>
-      <span class="tb-agent-unread">${unreadBadgeHtml(agent.unreadCount, agent.name)}</span></a></div>` };
+      <span class="tb-agent-unread">${unreadBadgeHtml(agent.unreadCount, agent.name, place)}</span></a></div>` };
 }
 
 /** Ready is how a workspace is expected to be, so only another state is said. */
@@ -88,11 +93,13 @@ const currentMark = `<span class="tb-current" title="Current workspace"><span cl
 function workspaceEntry(group) {
   const open = esc(`Open workspace ${group.name}`);
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
-      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="tb-workspace-name"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${agentCountsHtml(group.agentCounts)}</span>${statusHtml(group)}</span></span>
+      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
+      ${unreadBadgeHtml(0, group.name, { deviceId: group.deviceId, kind: "workspace", id: group.workspaceId })}
       ${group.current ? currentMark : ""}
-      ${group.newAgentRoute ? newAgentLink(group) : ""}
-      <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
-        aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_CHEVRON_RIGHT}</a></div>` };
+      <span class="tb-workspace-tools">${agentCountsHtml(group.agentCounts)}
+        ${group.newAgentRoute ? newAgentLink(group) : ""}
+        <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
+          aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_CHEVRON_RIGHT}</a></span></div>` };
 }
 
 const groupEntries = (group) => [workspaceEntry(group), ...group.agents.map((agent) => agentEntry(agent, { branch: true }))];

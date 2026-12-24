@@ -299,7 +299,7 @@ fn rejected_review_reopens_with_original_workspace_and_new_revision() {
         opinion: None,
         mentions_user: false,
         ask_pending: false,
-        notifies_user: false,
+        raises: None,
         refs: vec![],
         attachments: vec![],
         created_at: crate::store::now_rfc3339(),

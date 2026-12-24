@@ -166,7 +166,10 @@ fn failed_agent_remove_keeps_committed_roster_and_cursors_but_retires_delivery()
     assert!(app.board.attention().has_agent_cursor(&owner, agent));
     app.store.as_ref().unwrap().fail_next_write();
     assert!(app
-        .agent_remove(&json!({"entity_id": owner, "agent_id": agent}))
+        .agent_remove(
+            &json!({"entity_id": owner, "agent_id": agent}),
+            &crate::tracker::Actor::User
+        )
         .is_err());
     assert!(app.runs[&owner].agents.by_id(agent).is_some());
     assert!(app.board.attention().has_agent_cursor(&owner, agent));

@@ -2,7 +2,9 @@
 // under one header. Both grouping modes use
 // the same watched message totals for unfinished conversations, including
 // the rows a filter hides.
+import { appIconCount, paintAppIcon } from "./appIconBadge.js";
 import { visibleProjectRows } from "./archivedProjectModel.js";
+import { alertsAt, alertsAtPlaces, alertsOnDevices } from "./attentionBubble.js";
 import { rowIdentityBadgeHtml } from "./environmentIdentity.js";
 import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
@@ -21,11 +23,24 @@ const earliest = (times) => {
   return due.length ? Math.min(...due) : null;
 };
 
-/** The rows of the feed, each saying its device where project names clash. */
+/** The place whose alerts a row shows. */
+const alertPlace = (row) => row.kind === "task"
+  ? { deviceId: row.deviceId, kind: "task", id: row.taskId }
+  : { deviceId: row.deviceId, kind: "agent", id: row.agentId };
+
+function rowAlerts(row) {
+  const { deviceId, kind, id } = alertPlace(row);
+  return alertsAt(deviceId, kind, id);
+}
+
+/** The rows of the feed with their open alerts, each saying the device its project is followed by. */
 function namedRows(feed, projects) {
   const rows = visibleProjectRows(inboxConversations(feed), feed.projects);
-  const names = new Map(projects.filter((item) => item.clash).map((item) => [item.key, item.deviceName || item.deviceId]));
-  for (const row of rows) row.deviceName = names.get(row.projectKey);
+  const names = new Map(projects.map((item) => [item.key, item.shownDevice]));
+  for (const row of rows) {
+    row.deviceName = names.get(row.projectKey);
+    row.alerts = rowAlerts(row);
+  }
   return rows;
 }
 
@@ -150,16 +165,19 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     const status = grouping.project(rows, options);
     const projection = face === "projects"
       ? projectProjection(status, feed.projects, projects, shell, options)
-      : { result: status, options };
-    const { result, metadata } = projection;
+      : { result: status, options, headingAlerts: foldedAlerts(status.groups, expanded) };
+    const { result, metadata, headingAlerts } = projection;
     if (result.revealUnread) expanded.add("unread");
-    publishInboxAttentionCount(result.totalUnread);
-    publishUnreadConversations(result.unreadConversations);
+    const deviceIds = devices.map((device) => device.id);
+    const everyAlert = alertsOnDevices(deviceIds);
+    paintAppIcon(appIconCount({ rows, deviceIds, totalUnread: result.totalUnread }));
+    publishInboxAttentionCount(result.totalUnread, everyAlert);
+    publishUnreadConversations(result.unreadConversations, everyAlert);
     header.paint({ list, visible, face, workspace, activeCount: activeFilterCount(filters),
       menu: { devices: deviceChoices(projects, devices, filters.deviceIds), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;
     const openRows = new Map(Object.values(result.groups).flat().map(row => [row.key, row]));
-    return drawGroups(list, projection.options, result, metadata, openRows);
+    return drawGroups(list, { ...projection.options, headingAlerts }, result, metadata, openRows);
   }
 
   function closeMenus() {
@@ -170,11 +188,15 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
   return { update, closeMenus, dispose: closeMenus };
 }
 
-function projectGroupLabel(project, rows) {
-  if (!project) return rows[0]?.project || "Unassigned";
-  const device = project.clash && (project.deviceName || project.deviceId);
-  return [project.name, device].filter(Boolean).join(" · ");
-}
+/** A folded status group shows what its rows would (#422). */
+const foldedAlerts = (groups, expanded) => new Map(Object.entries(groups)
+  .filter(([id]) => !expanded.has(id)).map(([id, rows]) => [id, alertsAtPlaces(rows.map(alertPlace))]));
+
+/** A project's heading counts everything in it, listed here or not. */
+const projectAlerts = (projects) => new Map(projects.map((project) =>
+  [`project:${project.projectKey}`, alertsAt(project.deviceId, "project", project.id)]));
+
+const projectGroupLabel = (project, rows) => project?.name || rows[0]?.project || "Unassigned";
 
 /** The project header's own tile, from the cached row that carries its environment. */
 const projectTile = (row, project) => (row && project ? rowIdentityBadgeHtml({ ...row, name: project.name }, "project") : "");
@@ -190,8 +212,8 @@ function projectProjection(status, catalog, projects, shell, options) {
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
     const label = projectGroupLabel(project, groupRows);
-    metadata.set(id, { projectKey, label, tile: projectTile(cached.get(projectKey), project), actions: Boolean(project) });
+    metadata.set(id, { projectKey, label, device: project?.shownDevice || "", tile: projectTile(cached.get(projectKey), project), actions: Boolean(project) });
     if (!shell.folds?.get(projectKey)) expanded.add(id);
   }
-  return { result, metadata, options: { ...options, expanded } };
+  return { result, metadata, headingAlerts: projectAlerts(listed), options: { ...options, expanded } };
 }

@@ -42,7 +42,7 @@ struct AgentLayout {
     conversation: Option<String>,
     thread: String,
     generation: u64,
-    watched: bool,
+    level: crate::alert::AttentionLevel,
     snooze: Option<crate::snooze::Snooze>,
     choice_revision: u64,
 }
@@ -63,7 +63,7 @@ fn agent_layouts(
                 conversation: agent.conversation_id.clone(),
                 thread: thread.id.clone(),
                 generation: thread.generation_revision,
-                watched: agent.watched,
+                level: agent.level(),
                 snooze: agent.snooze.clone(),
                 choice_revision: agent.choice_revision,
             }
@@ -296,7 +296,7 @@ impl AgentLayout {
             && self.conversation == agent.conversation_id
             && self.thread == thread.id
             && self.generation == thread.generation_revision
-            && self.watched == agent.watched
+            && self.level == agent.level()
             && self.snooze == agent.snooze
             && self.choice_revision == agent.choice_revision
     }

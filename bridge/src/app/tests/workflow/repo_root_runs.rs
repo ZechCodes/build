@@ -150,6 +150,7 @@ fn legacy_repo_root_run(root: &str) -> crate::store::PersistedRun {
         agents: Vec::new(),
         legacy_thread: Default::default(),
         pinned_agent_id: None,
+        first_agent_level: None,
         last_summary: None,
         last_error: None,
         created_at: crate::store::now_rfc3339(),

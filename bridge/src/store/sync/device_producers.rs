@@ -1,5 +1,6 @@
 //! Explicit touches for the SQL-owned device rows implemented in this slice.
 use super::{stage_device, Entity, PublicationBatch};
+use crate::alert::AttentionLevel;
 use crate::attention::Attention;
 use crate::store::StoreError;
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -17,12 +18,17 @@ pub(in crate::store) fn install(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Not yet while a store is still being brought up to date.
+fn touches_installed(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='sync_device_agent_touches')",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
 pub(in crate::store) fn touch_agent(conn: &Connection, id: &str) -> Result<(), StoreError> {
-    let installed: bool = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='sync_device_agent_touches')")?.query_row(
-        [],
-        |row| row.get(0),
-    )?;
-    if !installed {
+    if !touches_installed(conn)? {
         return Ok(());
     }
     conn.prepare_cached("INSERT OR IGNORE INTO temp.sync_device_agent_touches VALUES(?1)")?
@@ -31,6 +37,9 @@ pub(in crate::store) fn touch_agent(conn: &Connection, id: &str) -> Result<(), S
 }
 
 pub(in crate::store) fn touch_owner(conn: &Connection, owner: &str) -> Result<(), StoreError> {
+    if !touches_installed(conn)? {
+        return Ok(());
+    }
     conn.prepare_cached(
         "INSERT OR IGNORE INTO temp.sync_device_agent_touches
          SELECT id FROM agents WHERE owner_id=?1",
@@ -136,12 +145,16 @@ fn agent_projections(
     let last_summary = last_row.and_then(|row| row.1);
     let own:i64=conn.prepare_cached("SELECT sequence FROM device_summary_items WHERE conversation_id=?1 AND generation=?2 AND own=1 ORDER BY sequence DESC LIMIT 1")?.query_row(rusqlite::params![conversation,current],|row|row.get(0)).optional()?.unwrap_or(0);
     let floor = read.max(agent.watch_started_after);
-    let unread = if agent.watched && !attention.muted {
-        super::device_thread::unread(conn, &conversation, floor)?
-    } else {
-        0
+    let level = agent.level();
+    let unread = match level {
+        _ if attention.muted => 0,
+        AttentionLevel::Messages => super::device_thread::unread(conn, &conversation, floor)?,
+        AttentionLevel::Alerts => {
+            super::super::alerts::users_open_on_agent(conn, &agent.id)? as i64
+        }
+        AttentionLevel::Muted => 0,
     };
-    let reason: Option<String> = if unread > 0 {
+    let reason: Option<String> = if unread > 0 && level == AttentionLevel::Messages {
         conn.prepare_cached("SELECT reason FROM device_summary_items WHERE conversation_id=?1 AND generation=?2 AND attention=1 AND sequence>?3 ORDER BY sequence DESC LIMIT 1")?.query_row(rusqlite::params![conversation,current,i64::try_from(floor).unwrap_or(i64::MAX)],|row|row.get(0)).optional()?
     } else {
         None
@@ -174,6 +187,7 @@ fn agent_projections(
         "model":agent.choice.model,
         "effort":agent.choice.effort,
         "watched":agent.watched,
+        "level":level,
         "choice_revision":agent.choice_revision,
         "created_at":agent.created_at,
         "title":agent.topic.as_ref().or(agent.name.as_ref()),
@@ -196,6 +210,7 @@ fn agent_projections(
             "workspace_id":workspace_id,
             "title":agent.topic.or(agent.name),
             "watched":true,
+            "level":level,
             "muted":attention.muted,
             "dismissed":attention.is_dismissed_for(&agent.id, agent.ordinal == 1, own as u64),
             "unread_count":unread,
@@ -233,11 +248,7 @@ pub(super) fn owner_project_path(
 }
 
 pub(in crate::store) fn touch_conversation(conn: &Connection, id: &str) -> Result<(), StoreError> {
-    let installed: bool = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='sync_device_agent_touches')")?.query_row(
-        [],
-        |row| row.get(0),
-    )?;
-    if !installed {
+    if !touches_installed(conn)? {
         return Ok(());
     }
     touch_agent(conn, id)?;

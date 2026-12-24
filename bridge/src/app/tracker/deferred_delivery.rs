@@ -456,7 +456,7 @@ impl AppState {
         Ok(())
     }
 
-    pub(super) fn live_task_delivery_agent(
+    pub(in crate::app) fn live_task_delivery_agent(
         &self,
         project: &str,
         agent: &str,

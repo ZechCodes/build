@@ -6,8 +6,13 @@ import { snoozeActive } from "./snooze.js";
 
 export const conversationIsWatched = (conversation) => conversation?.watched !== false;
 
+/** Whether the user takes the conversation's messages. Below "messages" it adds
+ *  nothing to any number (#422). A bridge without levels sends none. */
+export const takesMessages = (conversation) => conversationIsWatched(conversation)
+  && (conversation?.level ?? "messages") === "messages";
+
 /** Whether news in the conversation may ask for the user's attention now. */
-export const conversationSpeaksUp = (conversation) => conversationIsWatched(conversation) && !snoozeActive(conversation);
+export const conversationSpeaksUp = (conversation) => takesMessages(conversation) && !snoozeActive(conversation);
 
 // A display-only overlay. Keep the bridge's raw unread_count for history
 // landing/read reports, and never serialize local reader presence to disk.

@@ -484,11 +484,19 @@ impl Thread {
     }
 
     /// Mark the message just posted as the agent's own `post_thread_message`.
-    pub fn wear_thread_post(&mut self) {
+    pub fn wear_thread_post(&mut self, post: super::NewPost) {
         let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
             return;
         };
         message.thread_post = true;
+        message.new_post = Some(post);
+    }
+
+    /// The message just posted raises this alert when it is stored.
+    pub(crate) fn wear_alert(&mut self, draft: crate::alert::AlertDraft) {
+        if let Some(ThreadItem::Message(message)) = self.items.last_mut() {
+            message.raises = Some(Box::new(draft));
+        }
     }
 
     pub fn wear_task(&mut self, from_task: super::TaskEnvelope) {
@@ -821,6 +829,37 @@ impl Thread {
         }
         Ok(id)
     }
+    /// Post the user's answer to the alert on `message_id`, already settled
+    /// elsewhere. Unlike [`Self::post_option_reply`] the message need not be
+    /// the newest, or still in memory, and the answer may be only words.
+    pub fn post_alert_answer(
+        &mut self,
+        message_id: &str,
+        option_ids: &[String],
+        body: String,
+        now: &str,
+    ) -> String {
+        let sequence = self.next();
+        let asked = self.items.iter_mut().find_map(|item| match item {
+            ThreadItem::Message(message) if message.id == message_id => Some(message),
+            _ => None,
+        });
+        if let Some(asked) = asked.filter(|_| !option_ids.is_empty()) {
+            asked.selected_options = option_ids.to_vec();
+            asked.updated_sequence = sequence;
+        }
+        let id = self.post_user(body, None, now);
+        if let Some(ThreadItem::Message(reply)) = self.items.last_mut() {
+            reply.answers_options_of = Some(message_id.to_owned());
+        }
+        id
+    }
+    /// The message just posted delivers these queued alert notices.
+    pub(crate) fn settle_alert_notices(&mut self, receipts: Vec<crate::alert::AlertNoticeReceipt>) {
+        if let Some(ThreadItem::Message(message)) = self.items.last_mut() {
+            message.settles_alert_notices = receipts;
+        }
+    }
     /// Record an outcome the agent reported: its summary as an ordinary agent
     /// message carrying the outcome as a status, and the structured report
     /// attached when the agent wrote one.
@@ -946,6 +985,10 @@ impl Thread {
             secrets: Vec::new(),
             options: Vec::new(),
             selected_options: Vec::new(),
+            alert: None,
+            settles_alert_notices: Vec::new(),
+            raises: None,
+            new_post: None,
             answers_options_of: None,
         }));
         self.last_message_sequence_summary = sequence;

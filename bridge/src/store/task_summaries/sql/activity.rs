@@ -82,9 +82,9 @@ pub(in crate::store::task_summaries) fn patch_card(id: &str) -> String {
         ELSE json_set(r,'$.last_comment_at',{last}) END FROM (SELECT CASE WHEN c.watched=1 THEN json_set(tracker_task_summaries.record,
         '$.unread_count',c.unread_count,'$.unread_agent_comments',c.unread_agent_comments,'$.unread_mentions',c.unread_mentions,'$.unread_service_mentions',c.unread_service_mentions,
         '$.session_started_ms',c.session_started_ms,'$.last_activity_ms',c.last_activity_ms,'$.done_at',c.done_at)
-        ELSE json_set(json_remove(tracker_task_summaries.record,'$.unread_count','$.unread_agent_comments','$.unread_mentions','$.unread_service_mentions','$.session_started_ms','$.last_activity_ms'),
-            '$.done_at',c.done_at) END r FROM tracker_task_summary_context c WHERE c.task_id={id})) WHERE task_id={id};",
-        last = last_comment_at(id))
+        ELSE json_patch(json_remove(tracker_task_summaries.record,'$.unread_count','$.unread_agent_comments','$.unread_mentions','$.unread_service_mentions','$.session_started_ms','$.last_activity_ms'),
+            json_object('done_at',c.done_at,'unread_count',CASE WHEN json_extract(tracker_task_summaries.record,'$.level')='alerts' THEN {alerts} END)) END r FROM tracker_task_summary_context c WHERE c.task_id={id})) WHERE task_id={id};",
+        last = last_comment_at(id), alerts = crate::store::alerts::users_open_on_source(id))
 }
 
 fn bounded_marker(value: &str) -> String {

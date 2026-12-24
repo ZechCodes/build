@@ -425,6 +425,9 @@ impl AppState {
         let message_id = format!("provider-failure-report-{key}");
         let exists = self.recovery_message(scope, &message_id)?.is_some();
         let newer = !episode.active || self.recovery_has_newer_work(scope, operation)?;
+        if !newer && !exists {
+            self.alert_failed_turn(&scope.entity_id, &scope.agent_id, &episode.summary)?;
+        }
         self.edit_agent_conversation(&scope.entity_id, &scope.agent_id, |thread, _| {
             if !exists && !thread_has_message(thread, &message_id) {
                 thread.post_outcome(

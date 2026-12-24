@@ -37,14 +37,20 @@ const stampOf = (entry) => entry.created_at || entry.at || "";
 
 const pendingCommentFields = entry => entry.pending ? { pending: true } : {};
 
+/** What the comment asks or tells the user: its alert, or an older bridge's mention. */
+const askFields = (entry) => ({
+  mentionsUser: entry.mentions_user === true,
+  askPending: entry.ask_pending === true,
+  alert: entry.alert || null,
+});
+
 const commentRow = (entry, base) => ({
   ...base,
   type: COMMENT,
   ...pendingCommentFields(entry),
   actor: entry.author || null,
   body: String(entry.body || ""),
-  mentionsUser: entry.mentions_user === true,
-  askPending: entry.ask_pending === true,
+  ...askFields(entry),
   refs: entry.refs || [],
   attachments: entry.attachments || [],
   ...(Array.isArray(entry.secrets) ? { secrets: entry.secrets } : {}),

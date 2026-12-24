@@ -74,7 +74,7 @@ fn api_version_is_what_versions_json_calls_current() {
 
 #[test]
 fn environments_read_wire_is_additive_and_advertised() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(capabilities(false).contains(&"environments"));
     assert!(capabilities(false).contains(&"environments.create"));
     assert!(capabilities(false).contains(&"projects.addedSources"));
@@ -181,7 +181,7 @@ fn assert_workspace_environment_fixture(method: &str, pointer: &str, environment
 
 #[test]
 fn scoped_sync_wire_advertises_complete_device_projection() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     let methods: BTreeSet<_> = v1::methods().iter().map(|(name, _)| *name).collect();
     for method in ["sync.head", "sync.snapshot", "sync.changes"] {
         assert!(methods.contains(method), "missing typed {method}");
@@ -555,7 +555,7 @@ fn scoped_uploads_and_entry_creation_have_separate_typed_contracts() {
 #[test]
 fn media_page_features_are_announced_together() {
     let advertised: BTreeSet<&str> = capabilities(false).into_iter().collect();
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(advertised.contains("thread.attachmentChunks"));
     assert!(advertised.contains("fs.mediaRawPages"));
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
@@ -711,7 +711,7 @@ fn the_harness_inventory_is_announced_with_its_push() {
 #[test]
 fn pull_requests_announce_their_mutations_and_keep_legacy_reads() {
     let advertised = capabilities(false);
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(advertised.contains(&"tasks.review.pullRequests"));
     assert!(!advertised.contains(&"tasks.pullRequests"));
     for verb in [
@@ -1551,6 +1551,18 @@ fn check_library_event(event: &Value) {
     assert_eq!(*event, changes::library_changed_payload(&change));
 }
 
+fn check_alerts_changed_event(event: &Value) {
+    let alerts: Vec<build_bridge::alert::Alert> = typed(&event["alerts"], "alerts");
+    assert_eq!(
+        *event,
+        serde_json::json!(build_bridge::api::v1::alerts::AlertsChanged::new(
+            event["project_id"].as_str().expect("a project"),
+            event["revision"].as_u64().expect("a revision"),
+            &alerts,
+        ))
+    );
+}
+
 #[test]
 fn every_event_example_is_what_the_bridge_serialises() {
     let examples = event_examples();
@@ -1607,6 +1619,7 @@ fn every_event_example_is_what_the_bridge_serialises() {
                     changes::compaction_changed_payload(scope, event["owner_id"].as_str())
                 );
             }
+            changes::ALERTS_CHANGED_EVENT => check_alerts_changed_event(event),
             changes::MODELS_CHANGED_EVENT => {
                 assert_eq!(*event, changes::models_changed_payload());
             }
@@ -1763,7 +1776,7 @@ fn thread_page_activity_mode_is_typed_and_optional() {
 
 #[test]
 fn lean_activity_is_announced_with_newest_item_and_exact_digest() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(capabilities(false).contains(&"threads.leanActivity"));
     let fixture = read_json(&fixtures_root().join("v1/thread.page.json"));
     assert_eq!(fixture["lean_activity"]["since"], "3.20.0");
@@ -1951,7 +1964,7 @@ fn project_source_changes_are_announced_with_a_scope_and_an_item() {
 /// accepts. The legacy shape is the pinned coordinator alone.
 #[test]
 fn project_workers_are_announced_with_their_roster_read_and_purposes() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     let advertised = capabilities(false);
     assert!(advertised.contains(&"agents.projectWorkers"));
     assert!(advertised.contains(&"agent.list"));
@@ -2039,7 +2052,7 @@ fn sync_base_path_precondition_is_announced_and_typed() {
 /// echoes the client's id.
 #[test]
 fn project_worker_assignment_is_announced_with_its_kind_and_operation_id() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(capabilities(false).contains(&"tasks.assignProjectAgent"));
     let assign = read_json(&fixtures_root().join("v1/tasks.assign.json"));
     let example = &assign["project_agent_assignment"];
@@ -2140,7 +2153,7 @@ fn waiting_on_contract_pins_closed_blocker_notices_and_unblock_payload() {
         "closed without Done",
         "assess",
         "comment_task",
-        "mention_user: true",
+        "an ask alert",
     ] {
         assert!(body.contains(instruction), "missing {instruction}");
     }
@@ -2540,7 +2553,7 @@ fn review_service_notice_markers_are_additive_read_only_wire_fields() {
 
 #[test]
 fn snapshot_retirement_announces_legacy_summary_marker() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(capabilities(false).contains(&"tasks.review.snapshotRetired"));
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
     assert_eq!(greeting["result"]["api_version"], API_VERSION);
@@ -2625,7 +2638,7 @@ fn secrets_contract_is_advertised_with_the_complete_feature() {
 
 #[test]
 fn creation_attempt_contracts_are_additive_and_strict() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(capabilities(false).contains(&"environments"));
     assert!(capabilities(false).contains(&"environments.create"));
     assert!(capabilities(false).contains(&"projects.addedSources"));
@@ -2670,7 +2683,7 @@ fn creation_progress_fixture_is_typed_and_nonterminal() {
 
 #[test]
 fn environment_edit_contracts_are_advertised_and_strict() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     for feature in ["projects.rename", "environments.rename"] {
         assert!(capabilities(false).contains(&feature));
         assert!(!UNADVERTISED_CAPABILITIES.contains(&feature));
@@ -2705,7 +2718,7 @@ fn environment_edit_contracts_are_advertised_and_strict() {
 
 #[test]
 fn project_archive_wire_is_strict_additive_and_advertised() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(capabilities(false).contains(&"projects.archive"));
     for method in ["project.archive", "project.restore"] {
         assert!(capabilities(false).contains(&method));
@@ -2733,7 +2746,7 @@ fn project_archive_wire_is_strict_additive_and_advertised() {
 
 #[test]
 fn environment_and_project_delete_contracts_are_additive_and_strict() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     for name in [
         "environments.delete",
         "projects.deleteTasks",
@@ -2765,7 +2778,7 @@ fn environment_and_project_delete_contracts_are_additive_and_strict() {
 fn secrets_contract_includes_environment_scope() {
     use build_bridge::api::v1::secrets::{ListParams, SecretScope};
     use serde_json::json;
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert!(capabilities(false).contains(&"secrets.environmentScope"));
     for method in ["secrets.list", "secrets.revoke", "secrets.audit"] {
         let fixture = read_json(&fixtures_root().join(format!("v1/{method}.json")));
@@ -2827,7 +2840,7 @@ fn secrets_contract_includes_environment_scope() {
 /// fixture's `subtasks` block as well as its capability list.
 #[test]
 fn subtask_capabilities_are_announced_in_the_greeting() {
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
     assert_eq!(greeting["subtasks"]["since"], "3.43.0");
     for name in ["tasks.subtasks", "tasks.listSubtasks"] {
@@ -2897,7 +2910,7 @@ fn task_secret_detail_retains_its_read_only_release() {
 #[test]
 fn task_secret_attachments_are_advertised_in_the_feature_minor() {
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert_eq!(greeting["task_secret_attachments"]["since"], "3.46.0");
     assert_eq!(
         greeting["task_secret_attachments"]["capabilities"],
@@ -2935,7 +2948,7 @@ fn agent_turn_open_is_optional_on_the_digest() {
 #[test]
 fn secret_management_is_advertised_in_its_feature_minor() {
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
-    assert_eq!(API_VERSION, "3.69.0");
+    assert_eq!(API_VERSION, "3.70.0");
     assert_eq!(greeting["secret_management"]["since"], "3.49.0");
     assert_eq!(
         greeting["secret_management"]["capabilities"],
@@ -3063,7 +3076,12 @@ fn webhooks_are_the_3_55_capability_addition() {
         .map(String::from)
         .collect();
     assert_eq!(added, expected);
-    assert!(UNADVERTISED_CAPABILITIES.is_empty());
+    for name in &expected {
+        assert!(
+            !UNADVERTISED_CAPABILITIES.contains(&name.as_str()),
+            "{name}"
+        );
+    }
     let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
     let advertised = greeting["result"]["capabilities"].as_array().unwrap();
     for name in &expected {
@@ -3284,7 +3302,7 @@ fn project_pages_and_assets_are_the_3_68_capability_additions() {
     const ADDED: [&str; 3] = ["project.asset_read", "project.library", "project.page"];
     let previous = read_json(&fixtures_root().join("history/verbs-3.67.json"));
     let previous_capabilities = string_set(&previous, "capabilities");
-    let released = previous_release_manifest();
+    let released = read_json(&fixtures_root().join("history/verbs-3.68.json"));
     assert_eq!(released["api_version"], "3.68.0");
     let added: Vec<_> = string_set(&released, "capabilities")
         .into_iter()
@@ -3301,6 +3319,44 @@ fn project_pages_and_assets_are_the_3_68_capability_additions() {
         unknown["path"] = Value::from("/");
         handler.parse_params(&unknown).unwrap_err();
     }
+}
+
+/// 3.69.0 adds alerts and levels, all of them named in the greeting along with
+/// the event that follows them (#423, #426).
+#[test]
+fn alerts_and_levels_are_the_3_69_capability_additions() {
+    use build_bridge::api::v1::alerts::{ALERTS_CAPABILITY, ALERT_METHODS};
+    let previous = read_json(&fixtures_root().join("history/verbs-3.68.json"));
+    let released = previous_release_manifest();
+    assert_eq!(released["api_version"], "3.69.0");
+    let expected: BTreeSet<_> = ALERT_METHODS
+        .into_iter()
+        .chain([ALERTS_CAPABILITY])
+        .map(String::from)
+        .chain(string_set(&previous, "capabilities"))
+        .collect();
+    assert_eq!(string_set(&released, "capabilities"), expected);
+    assert_eq!(*UNADVERTISED_CAPABILITIES, [""; 0]);
+    let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
+    assert!(string_set(&greeting["result"], "events").contains("alerts.changed"));
+    let methods = v1::methods();
+    for method in ALERT_METHODS {
+        let fixture = read_json(&fixtures_root().join(format!("v1/{method}.json")));
+        assert_eq!(fixture["since"], "3.69.0", "{method}");
+        assert!(methods.iter().any(|(name, _)| *name == method), "{method}");
+    }
+}
+
+/// 3.70.0 adds only Voice names, which a greeting carries when that bridge has
+/// Voice turned on. The static greeting stays as 3.69.0 left it (#1941).
+#[test]
+fn the_3_70_voice_additions_stay_out_of_the_static_greeting() {
+    assert_eq!(API_VERSION, "3.70.0");
+    let current: BTreeSet<_> = capabilities(false).into_iter().map(String::from).collect();
+    assert_eq!(
+        current,
+        string_set(&previous_release_manifest(), "capabilities")
+    );
 }
 
 /// An indefinite snooze is `until: null`, said out loud: leaving `until` out

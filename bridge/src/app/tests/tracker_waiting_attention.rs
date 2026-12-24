@@ -68,8 +68,7 @@ fn question(app: &mut AppState, owner: &str, agent: &str, task: &str) {
             refs: Vec::new(),
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: Some(true),
+            alert: Some(crate::alert::AlertDraft::ask()),
         },
     )
     .unwrap();
@@ -305,7 +304,7 @@ fn closed_blocker_notice_contract() {
         "earlier abandoned prerequisite",
         "assess",
         "comment_task",
-        "mention_user: true",
+        "ask alert",
     ] {
         assert!(body.contains(text), "{body}");
     }
@@ -798,7 +797,6 @@ fn waiting_review_finished_unresolved_task_refuses_user_assignment() {
                 assignee: json!({"kind":"user"}),
                 note: None,
                 track: Some(true),
-                notify_user: Some(true),
             },
         );
         assert!(tool.is_err());

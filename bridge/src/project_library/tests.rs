@@ -123,6 +123,21 @@ fn removing_a_page_leaves_every_asset_version() {
 }
 
 #[test]
+fn replacing_a_page_leaves_every_asset_version() {
+    let (_dir, library) = library();
+    let first = library.publish_asset(P, file(b"one")).unwrap();
+    let asset = library.publish_asset(P, next(&first, b"two")).unwrap();
+    publish(&library, "assets", "v1").unwrap();
+    publish(&library, "assets", "v2").unwrap();
+    assert_eq!(
+        library.read(P).unwrap().assets,
+        std::slice::from_ref(&asset)
+    );
+    assert_eq!(bytes(&library, &asset, 1), b"one");
+    assert_eq!(bytes(&library, &asset, 2), b"two");
+}
+
+#[test]
 fn a_repeated_publish_adds_nothing() {
     let (_dir, library) = library();
     let first = library.publish_asset(P, file(b"one")).unwrap();
@@ -167,6 +182,23 @@ fn an_asset_is_read_in_pieces() {
     assert_eq!((piece.size, piece.offset), (6, 2));
     let past = library.asset_piece(&at(&asset, 1, 99, None)).unwrap();
     assert_eq!(past.content_b64, "");
+}
+
+#[test]
+fn one_read_answers_at_most_a_chunk_and_the_rest_by_offset() {
+    let (_dir, library) = library();
+    let chunk = usize::try_from(ASSET_READ_CHUNK_BYTES).unwrap();
+    let mut content = vec![b'a'; chunk];
+    content.extend(b"rest");
+    let asset = library.publish_asset(P, file(&content)).unwrap();
+    let read = |offset, length| {
+        let piece = library.asset_piece(&at(&asset, 1, offset, length)).unwrap();
+        b64decode(&piece.content_b64).unwrap()
+    };
+    for length in [None, Some(u64::MAX)] {
+        assert!(read(0, length) == content[..chunk], "{length:?}");
+        assert_eq!(read(ASSET_READ_CHUNK_BYTES, length), b"rest");
+    }
 }
 
 /// Not found on both roads to a client: as the library's own refusal, and as
@@ -241,6 +273,38 @@ fn a_project_holds_a_limited_number_of_pages() {
 }
 
 #[test]
+fn a_project_holds_a_limited_number_of_asset_versions() {
+    let (_dir, library) = library();
+    let asset = library.publish_asset(P, file(b"one")).unwrap();
+    let home = library.project_home(P);
+    let mut catalog = Catalog::load(&library.files, &home).unwrap();
+    let first = catalog.assets[0].versions[0].clone();
+    catalog.assets[0].versions = (1..VERSIONS_MAX as u64)
+        .map(|version| AssetVersion {
+            version,
+            ..first.clone()
+        })
+        .collect();
+    catalog.commit(&library.files, &home).unwrap();
+
+    library.publish_asset(P, next(&asset, b"last")).unwrap();
+    let another = NewVersion {
+        name: Some("Another".into()),
+        ..file(b"another")
+    };
+    for more in [next(&asset, b"one more"), another] {
+        let Err(LibraryError::Refused(message)) = library.publish_asset(P, more) else {
+            panic!("the library took one version too many");
+        };
+        assert!(message.contains("2000 asset versions"), "{message}");
+    }
+    assert_eq!(
+        Catalog::load(&library.files, &home).unwrap().versions(),
+        VERSIONS_MAX
+    );
+}
+
+#[test]
 fn builds_own_page_is_kept_current_until_an_agent_or_a_removal_takes_over() {
     let (_dir, library) = library();
     let install = |text| library.install_page(P, page("assets", text), "now".into());
@@ -269,7 +333,17 @@ fn a_damaged_or_newer_catalog_is_never_overwritten() {
     for content in ["{", newer] {
         std::fs::write(home.join("library.json"), content).unwrap();
         assert!(library.read(P).is_err());
-        assert!(library.publish_asset(P, file(b"one")).is_err());
+        let refused = [
+            library.publish_asset(P, file(b"one")).err(),
+            publish(&library, "plan", "x").err(),
+            library
+                .install_page(P, page("assets", "x"), "now".into())
+                .err(),
+            library.remove_page(P, "assets").err(),
+        ];
+        for (index, error) in refused.into_iter().enumerate() {
+            assert!(matches!(error, Some(LibraryError::Io(_))), "{index}");
+        }
         assert_eq!(
             std::fs::read_to_string(home.join("library.json")).unwrap(),
             content
@@ -354,6 +428,22 @@ fn a_page_folder_becomes_one_document_with_the_runtime_first() {
 }
 
 #[test]
+fn a_page_lists_a_limited_number_of_files() {
+    let listing = |styles: usize, scripts: usize| {
+        let manifest = serde_json::json!({
+            "api": 1, "id": "plan", "title": "Plan",
+            "styles": vec!["style.css"; styles], "scripts": vec!["page.js"; scripts]
+        });
+        with(&manifest.to_string(), "", "", "")
+    };
+    listing(16, 16).unwrap();
+    let Err(LibraryError::Refused(message)) = listing(16, 17) else {
+        panic!("a page listed 33 files");
+    };
+    assert!(message.contains("at most 32 styles and scripts"));
+}
+
+#[test]
 fn a_page_that_is_not_well_formed_is_refused_with_the_reason() {
     let good = manifest("plan", "Plan");
     let refused = |answer: Result<PageBundle, LibraryError>, why: &str| {
@@ -379,5 +469,157 @@ fn a_page_that_is_not_well_formed_is_refused_with_the_reason() {
     for path in ["../x.css", "/etc/passwd", ""] {
         let outside = format!(r#"{{"api":1,"id":"plan","title":"Plan","styles":["{path}"]}}"#);
         refused(with(&outside, "", "", ""), "inside the page's folder");
+    }
+}
+
+/// Links inside the library itself, which only something other than Build
+/// could have put there.
+#[cfg(unix)]
+mod links {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// A library holding an asset and a page, with `part` of it moved outside
+    /// and a link left in its place.
+    struct Linked {
+        dir: tempfile::TempDir,
+        library: ProjectLibrary,
+        asset: Asset,
+        page: Page,
+    }
+
+    /// The first two are on the way to everything, the rest to the asset or
+    /// to the page.
+    const PARTS: [&str; 8] = [
+        "",
+        "library.json",
+        "assets",
+        "assets/ASSET",
+        "assets/ASSET/v1",
+        "pages",
+        "pages/plan",
+        "pages/plan/PAGE",
+    ];
+
+    impl Linked {
+        fn new(part: &str) -> Self {
+            let (dir, library) = library();
+            let asset = library.publish_asset(P, file(b"one")).unwrap();
+            let page = publish(&library, "plan", "one").unwrap();
+            let part = part
+                .replace("ASSET", &asset.id)
+                .replace("PAGE", &format!("v{}.html", page.version));
+            let mut inside = library.project_home(P);
+            if !part.is_empty() {
+                inside.push(part);
+            }
+            let outside = dir.path().join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            std::fs::rename(&inside, outside.join("moved")).unwrap();
+            std::os::unix::fs::symlink(outside.join("moved"), &inside).unwrap();
+            Self {
+                dir,
+                library,
+                asset,
+                page,
+            }
+        }
+
+        fn outside(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+            let mut found = BTreeMap::new();
+            let mut left = vec![self.dir.path().join("outside")];
+            while let Some(path) = left.pop() {
+                if path.is_dir() {
+                    left.extend(
+                        std::fs::read_dir(path)
+                            .unwrap()
+                            .map(|it| it.unwrap().path()),
+                    );
+                } else {
+                    let content = std::fs::read(&path).unwrap();
+                    found.insert(path, content);
+                }
+            }
+            found
+        }
+    }
+
+    /// Run `follows` on a library with each part linked, and name the parts
+    /// whose link it followed.
+    fn followed(follows: impl Fn(&str, &Linked) -> bool) -> Vec<&'static str> {
+        PARTS
+            .into_iter()
+            .filter(|part| follows(part, &Linked::new(part)))
+            .collect()
+    }
+
+    #[test]
+    fn reading_follows_no_link() {
+        let followed = followed(|part, linked| {
+            let Linked { library, asset, .. } = linked;
+            let to_both = !part.contains("assets") && !part.contains("pages");
+            let catalog = to_both && library.read(P).is_ok();
+            let asset =
+                !part.contains("pages") && library.asset_piece(&at(asset, 1, 0, None)).is_ok();
+            let page = !part.contains("assets") && library.page(P, "plan").is_ok();
+            catalog || asset || page
+        });
+        assert!(followed.is_empty(), "followed: {followed:?}");
+    }
+
+    #[test]
+    fn saving_changes_nothing_outside_the_library() {
+        let followed = followed(|_, linked| {
+            let before = linked.outside();
+            // Refusing and replacing the link are both fine.
+            let _ = linked.library.publish_asset(P, next(&linked.asset, b"two"));
+            let _ = publish(&linked.library, "plan", "two");
+            linked.outside() != before
+        });
+        assert!(followed.is_empty(), "followed: {followed:?}");
+    }
+
+    #[test]
+    fn removing_a_page_changes_nothing_outside_the_library() {
+        let followed = followed(|_, linked| {
+            let before = linked.outside();
+            let _ = linked.library.remove_page(P, &linked.page.id);
+            linked.outside() != before
+        });
+        assert!(followed.is_empty(), "followed: {followed:?}");
+    }
+
+    #[test]
+    fn a_linked_page_leaves_the_others_readable() {
+        let linked = Linked::new("pages/plan");
+        publish(&linked.library, "notes", "still here").unwrap();
+        let refused = linked.library.page(P, "plan").unwrap_err();
+        assert!(
+            matches!(&refused, LibraryError::Io(why) if why.starts_with("cannot read the page")),
+            "{refused:?}"
+        );
+        let notes = linked.library.page(P, "notes").unwrap();
+        assert_eq!(notes.html, "still here");
+    }
+
+    /// People move Build's state to another disk and leave a link behind.
+    #[test]
+    fn a_library_whose_own_folder_is_behind_a_link_works() {
+        for link in ["state", "state/project-library"] {
+            let dir = tempfile::tempdir().unwrap();
+            let disk = dir.path().join("disk");
+            std::fs::create_dir(&disk).unwrap();
+            let link = dir.path().join(link);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&disk, &link).unwrap();
+
+            let library = ProjectLibrary::new(library_root(&dir.path().join("state")));
+            let asset = library.publish_asset(P, file(b"one")).unwrap();
+            publish(&library, "plan", "one").unwrap();
+            assert_eq!(bytes(&library, &asset, 1), b"one");
+            assert_eq!(library.page(P, "plan").unwrap().html, "one");
+            library.remove_page(P, "plan").unwrap();
+            assert!(library.read(P).unwrap().pages.is_empty());
+        }
     }
 }

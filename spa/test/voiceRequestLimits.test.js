@@ -203,6 +203,35 @@ describe("changes and calls in one request", () => {
     expect(onStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), { limit: "calls", done: [] });
   });
 
+  it.each([
+    ["refusals", REQUEST_LIMITS.refusals, refused],
+    ["calls", REQUEST_LIMITS.calls, read],
+  ])("waits for a change under way before it ends a turn for %s, and counts it", async (limit, count, answer) => {
+    const { change, call, onStop } = limits();
+    const slow = Promise.withResolvers();
+    const filing = change(["create_task", "garden", "Slow"], () => slow.promise);
+    const calls = inTurn(count, () => call(answer));
+    await new Promise((done) => { setTimeout(done, 5); });
+    expect(onStop).not.toHaveBeenCalled();
+    slow.resolve({ status: "filed" });
+    expect(await filing).toEqual({ status: "filed" });
+    await calls;
+    // The change worked, so refusals made beside it no longer end the turn.
+    if (limit === "calls") expect(onStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), { limit, done: ["filed"] });
+    else expect(onStop).not.toHaveBeenCalled();
+  });
+
+  it("counts a change as unknown when its call was cut off before it finished", async () => {
+    const onStop = vi.fn();
+    const { run } = createRequestLimits({ onStop });
+    await run({ id: "cut", responseId: "cut" }, async (request) => {
+      void request.change(["create_task", "garden", "Slow"], () => new Promise(() => {}));
+      return { error: "interrupted" };
+    });
+    for (const id of ["a", "b", "c"]) await run({ id, responseId: id }, async () => refused);
+    expect(onStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), { limit: "refusals", done: ["unknown"] });
+  });
+
   it("does nothing more until the user asks for something, however often the model calls", async () => {
     const { begin, call, onStop } = limits();
     await inTurn(3, () => call(refused));

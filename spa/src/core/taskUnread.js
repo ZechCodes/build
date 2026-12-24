@@ -23,7 +23,7 @@
 
 import { isFinished } from "./trackerAgentTasks.js";
 import { snoozeActive } from "./snooze.js";
-import { esc } from "./text.js";
+import { bubbleHtml, NO_ALERTS } from "./attentionBubble.js";
 import { changedSince } from "./trackerModel.js";
 import { timelineRows } from "./trackerTimeline.js";
 import { taskUnreadReading, latestTaskMark, taskWatchBaseline } from "./trackerUnread.js";
@@ -70,15 +70,17 @@ export function taskUnreadDisplayCount(task, detail, { unknown = false, previous
 
 /** The bubble a task wears where tasks are listed, and nothing at all for
  *  none. The inbox's own badge, so an unread count reads the same anywhere. */
-export function unreadBubbleHtml(count, { showUnit = false, description = "" } = {}) {
-  if (!(count > 0)) return "";
-  const title = description ? `${count} unread ${description}` : `${count} unread`;
-  return `<span class="badge inbox-unread task-unread" title="${esc(title)}">${showUnit ? `${count} unread` : count}</span>`;
+export function unreadBubbleHtml(count, { showUnit = false, description = "", alerts = NO_ALERTS } = {}) {
+  return bubbleHtml({ ...alerts, unread: count }, {
+    className: "badge inbox-unread task-unread", showUnit,
+    describe: (label) => [label, description].filter(Boolean).join(" "),
+  });
 }
 
 /** One task's bubble: `unreadOf` is the count the listing surface keeps
  *  (the Tasks pane reads its cached timelines), the list's own otherwise. */
-export const taskBubbleHtml = (task, unreadOf = taskUnreadCount) => unreadBubbleHtml(unreadOf(task));
+export const taskBubbleHtml = (task, unreadOf = taskUnreadCount, alertsOf = () => NO_ALERTS) =>
+  unreadBubbleHtml(unreadOf(task), { alerts: alertsOf(task) });
 
 /** Whether a task's unread goes into a total (#183): a Done or closed one
  *  never does, whatever the list says — a 1.29.0 bridge puts `unread_count`

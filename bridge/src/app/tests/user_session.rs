@@ -80,8 +80,7 @@ fn agent_work_never_starts_a_session_and_a_user_comment_does() {
             priority: None,
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: None,
+            level: None,
             placement: Default::default(),
         },
     )

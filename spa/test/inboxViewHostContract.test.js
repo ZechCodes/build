@@ -28,7 +28,9 @@ vi.mock("../src/core/conversationInbox.js", () => ({
 }));
 const openConversation = vi.fn();
 const chosen = { key: null, listeners: new Set() };
-vi.mock("../src/core/conversationHost.js", () => ({
+// The rest of the host stays real: the shell's other modules read it as they load.
+vi.mock("../src/core/conversationHost.js", async (original) => ({
+  ...(await original()),
   openConversation: (...args) => openConversation(...args),
   selectedConversationKey: () => chosen.key,
   subscribeConversation: (listener) => {

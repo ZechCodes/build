@@ -80,7 +80,8 @@ import { srcJsFiles, srcSourceOf } from "./treeFiles.js";
 // 34 since paste uses the browser's file projection and reads text separately.
 // 33 since a conversation's send is three named steps: what is missing, the
 // typed message or the recording, and one attempt that restores the button.
-const RATCHETED_FUNCTIONS = 33;
+// 32 since a lifecycle row's name is its own helper, which the fold's line reads.
+const RATCHETED_FUNCTIONS = 32;
 
 const DISABLE = "eslint-disable-next-line complexity";
 // A block or file-level disable would switch the rule off for everything

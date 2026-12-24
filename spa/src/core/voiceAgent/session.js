@@ -2,7 +2,7 @@ import { startVoiceAudio } from "./audio.js";
 
 function requireCurrent(signal, authority) {
   signal.throwIfAborted();
-  if (!authority?.current()) throw new Error("voice_unavailable");
+  if (!authority?.current()) throw new Error("scope_ended");
 }
 
 /** The browser controls mic and playback before payloads reach the carrier. */

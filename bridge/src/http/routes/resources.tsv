@@ -1,4 +1,4 @@
-# Wire 3.69.0. 199 explicit operations, all advertised in the greeting.
+# Wire 3.70.0. 204 explicit operations.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -6,6 +6,9 @@ agent.list	POST	/v1/entities/{entity_id}/agent-queries
 agent.remove	DELETE	/v1/entities/{entity_id}/agents/{agent_id}
 agent.start	POST	/v1/agent-starts
 agent.interrupt	POST	/v1/agent-interruptions
+alerts.answer	PUT	/v1/alerts/{alert_id}/answer
+alerts.clear	PUT	/v1/alerts/{alert_id}/dismissal
+alerts.list	POST	/v1/alert-queries
 archived.list	GET	/v1/archives
 board.list	GET	/v1/board
 branch.dispatch	POST	/v1/projects/{project_id}/branch-dispatches
@@ -26,6 +29,7 @@ changes.unsubscribe	DELETE	/v1/change-subscriptions/{subscription_id}
 conversation.complete	POST	/v1/entities/{entity_id}/conversation-completions
 conversation.reset	POST	/v1/entities/{entity_id}/conversation-resets
 conversation.settings	PATCH	/v1/entities/{entity_id}/conversation-settings
+conversation.set_level	PUT	/v1/entities/{entity_id}/conversation-level
 conversation.snooze	PUT	/v1/entities/{entity_id}/conversation-snooze
 conversation.unsnooze	DELETE	/v1/entities/{entity_id}/conversation-snooze
 conversation.unwatch	DELETE	/v1/entities/{entity_id}/conversation-watch
@@ -148,6 +152,7 @@ tasks.review.reopen	POST	/v1/tasks/{task_id}/review-reopenings
 tasks.review.retryDelivery	POST	/v1/tasks/{task_id}/review-delivery-retries
 tasks.review.snapshot	POST	/v1/tasks/{task_id}/review-snapshots
 tasks.review.update	PATCH	/v1/tasks/{task_id}/review
+tasks.set_level	PUT	/v1/tasks/{task_id}/level
 tasks.snooze	PUT	/v1/tasks/{task_id}/snooze
 tasks.unsnooze	DELETE	/v1/tasks/{task_id}/snooze
 tasks.unwatch	DELETE	/v1/tasks/{task_id}/watch

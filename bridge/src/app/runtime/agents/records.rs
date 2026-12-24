@@ -1,14 +1,15 @@
 use super::scoped::spawn::assert_agent;
+use crate::alert::{AttentionLevel, LevelSetBy};
 use crate::app::transactions::AgentWrite;
 use crate::app::{
-    activity_event_kind, open_session_id, open_session_lineage, record_session_death_in_thread,
+    activity_event_kind, open_session_id, open_session_lineage, record_session_loss_in_thread,
     AppState, PendingAgentTurn, TabKey, AGENT_START_DECLINED_SESSION_OVER,
 };
 use crate::delivery::SessionProbes;
 use crate::harness::{AgentSession, AgentStatus};
 use crate::models::{AgentProvider, ModelChoice};
 use crate::store::now_rfc3339;
-use crate::thread::SessionInstance;
+use crate::thread::{SessionInstance, SessionLoss};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -41,10 +42,6 @@ impl SelfReport {
         }
     }
 }
-
-/// What the conversation reads when a harness died mid-turn.
-pub(in crate::app) const SESSION_DIED_SUMMARY: &str =
-    "The agent's session ended without reporting back";
 
 /// What a call's row says when its answer never came, named by the boundary
 /// that closed it. Pending is a claim too — "this is still running" — so a call
@@ -291,11 +288,40 @@ impl AppState {
     /// Returns whether a successful canonical save carries this owner's runtime
     /// projection, including publication deferred behind an outer mutation.
     /// Callers that removed runtime state can otherwise schedule its projection.
+    pub(in crate::app) fn record_agent_session_lost(
+        &mut self,
+        instance: &SessionInstance,
+        loss: SessionLoss,
+    ) -> bool {
+        self.settle_ended_session(&instance.entity_id, &instance.agent_id, instance, loss)
+    }
+
+    /// The process died on its own.
+    #[cfg(test)]
     pub(in crate::app) fn record_agent_session_end(
         &mut self,
         owner: &str,
         agent_id: &str,
         instance: &SessionInstance,
+    ) -> bool {
+        self.settle_ended_session(owner, agent_id, instance, SessionLoss::Died)
+    }
+
+    /// [`Self::record_agent_session_lost`] for a session Build itself is
+    /// closing, which is not the agent crashing.
+    pub(in crate::app) fn record_agent_session_closed(
+        &mut self,
+        instance: &SessionInstance,
+    ) -> bool {
+        self.record_agent_session_lost(instance, SessionLoss::Closed)
+    }
+
+    fn settle_ended_session(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        instance: &SessionInstance,
+        loss: SessionLoss,
     ) -> bool {
         let now = now_rfc3339();
         let owns_execution = self.session_registry.owns_execution(instance);
@@ -312,7 +338,7 @@ impl AppState {
             Ok(())
         });
         if let Err(error) = &saved {
-            eprintln!("record_agent_session_end {owner}: {error}");
+            eprintln!("settle_ended_session {owner}: {error}");
         }
         let published_owner = publishes_owner && saved.is_ok();
         self.session_registry.release_execution(instance);
@@ -320,7 +346,7 @@ impl AppState {
         if !ended_current {
             return published_owner;
         }
-        self.close_turn_of_dead_agent(owner, agent_id);
+        self.close_turn_of_dead_agent(owner, agent_id, loss);
         self.record_agent_working_since(owner, agent_id, None);
         self.session_registry.forget_stall_nudge(owner, agent_id);
         // A compaction asked for this session goes with it: one still
@@ -352,7 +378,12 @@ impl AppState {
     /// the agent replied, reported `done`, or was told the branch was abandoned
     /// — is left alone: this marker exists only for a turn nobody else will
     /// ever close.
-    pub(in crate::app) fn close_turn_of_dead_agent(&mut self, owner: &str, agent_id: &str) {
+    pub(in crate::app) fn close_turn_of_dead_agent(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        loss: SessionLoss,
+    ) {
         let died_mid_turn = self
             .entity_agents(owner)
             .ok()
@@ -363,7 +394,7 @@ impl AppState {
         }
         let now = now_rfc3339();
         if let Err(error) = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            record_session_death_in_thread(thread, &now);
+            record_session_loss_in_thread(thread, loss, &now);
             Ok(())
         }) {
             eprintln!("close_turn_of_dead_agent {owner}: {error}");
@@ -770,21 +801,29 @@ impl AppState {
         agent_id: &str,
         watching: bool,
     ) -> Result<serde_json::Value, String> {
+        self.set_conversation_level(owner, agent_id, AttentionLevel::from_watch(watching))?;
+        Ok(serde_json::json!({ "agent_id": agent_id, "watched": watching }))
+    }
+
+    /// The user's choice of how much of this conversation reaches them.
+    pub(crate) fn set_conversation_level(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        level: AttentionLevel,
+    ) -> Result<(), String> {
         let address = self.resolve_conversation_address(owner, Some(agent_id))?;
         self.guard_conversation_reservation(&address)?;
         let baseline = self.conversation_at(&address)?.last_sequence();
         let mut found = false;
         self.edit_agent_record_checked(owner, agent_id, |agent| {
             found = true;
-            if watching && !agent.watched {
-                agent.watch_started_after = baseline;
-            }
-            agent.watched = watching;
+            agent.set_level(level, LevelSetBy::User, baseline);
         })?;
         if !found {
             return Err(format!("agent {agent_id} is not on {owner}"));
         }
-        Ok(serde_json::json!({ "agent_id": agent_id, "watched": watching }))
+        Ok(())
     }
 
     /// `conversation.snooze` / `conversation.unsnooze`. It sits on the record

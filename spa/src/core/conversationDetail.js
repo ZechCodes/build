@@ -125,6 +125,11 @@ export function itemsAtDetailLevel(items, level) {
   return held.filter((item) => itemIsShownAt(item, level));
 }
 
+/** The bridge's totals for the activity this level draws. A digest counts only
+ *  activity, so a level that draws none has none to total: its folds hold the
+ *  status lines in hand, and never count or fetch what the level hides. */
+export const digestsAtDetailLevel = (digests, level) => (level === DEFAULT_LEVEL ? digests : []);
+
 /** The menu's rows: one per level, the standing one marked. The prefix is what
  *  keeps these ids clear of the surface kinds in the same menu
  *  (core/agentSurfacesModel.js `surfaceMenuOptions`). */

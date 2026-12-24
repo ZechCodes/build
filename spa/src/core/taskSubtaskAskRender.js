@@ -1,17 +1,20 @@
 import { esc } from "./text.js";
 import { unreadBubbleHtml } from "./taskUnread.js";
 
+/** A task can hold several open alerts, each its own row. */
+export const askKey = (ask) => ask.key ?? ask.task.id;
+
 export function subtaskAskReasonHtml({ labels, preview, hasRequest }) {
   const reason = [...labels, preview].filter(Boolean).join(" · ");
   return `<span class="subtask-ask-reason${hasRequest ? " has-request" : ""}" title="${esc(reason)}">${esc(reason)}</span>`;
 }
 
 export function subtaskAskRowHtml(ask, href) {
-  const { task, unread } = ask;
-  return `<li class="subtask-ask"><a href="${esc(href(task))}" data-subtask-ask="${esc(task.id)}">
+  const { task, unread, alerts, link } = ask;
+  return `<li class="subtask-ask"><a href="${esc(link?.href ?? href(task))}" data-subtask-ask="${esc(task.id)}"${link?.attributes || ""}>
     <span class="subtask-ask-number">#${esc(task.number)}</span>
     <span class="subtask-ask-title" title="${esc(task.title)}">${esc(task.title || "(untitled)")}</span>
-    ${unreadBubbleHtml(unread, { showUnit: true })}
+    ${unreadBubbleHtml(unread, { showUnit: true, alerts })}
     ${subtaskAskReasonHtml(ask)}
   </a></li>`;
 }

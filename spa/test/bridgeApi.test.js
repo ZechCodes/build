@@ -144,6 +144,7 @@ describe("adapter selection", () => {
       branches: { finishDelete: false },
       push: { registerKey: false, revokeKey: false },
       agents: { createdBy: false, projectWorkers: false },
+      alerts: { v1: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
       workspaces: { measureSizes: false, setLocked: false },

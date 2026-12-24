@@ -107,9 +107,10 @@ use std::collections::BTreeSet;
 /// 3.66.0 adds typed announcements to the authorized Voice WSS Opening (#1893).
 /// 3.67.0 adds Voice over WebRTC to a verified peer's greeting (#1909).
 /// 3.68.0 adds a project's published pages and versioned assets (#410).
-/// 3.69.0 lets Voice start with a map of what Build holds, `voice.context.v1` (#1941),
+/// 3.69.0 adds alerts and attention levels (#423, #424, #426).
+/// 3.70.0 lets Voice start with a map of what Build holds, `voice.context.v1` (#1941),
 /// and answers speech the model ignored when the user asks for it (#1969).
-pub const API_VERSION: &str = "3.69.0";
+pub const API_VERSION: &str = "3.70.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -138,6 +139,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    // Since 3.69.0: alerts and levels (#423).
+    v1::alerts::ALERTS_CAPABILITY,
     // Since 3.62.0: snooze verbs and row facts, and conversation.complete (#344).
     INBOX_SNOOZE_CAPABILITY,
     INBOX_COMPLETE_CHAT_CAPABILITY,
@@ -279,18 +282,19 @@ pub const INBOX_COMPLETE_CHAT_CAPABILITY: &str = "inbox.completeChat";
 /// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";
-/// Registered methods and features withheld from the greeting. The webhook
-/// settings verbs and `webhooks.v1` waited here through 3.54.0; since 3.55.0
-/// [`v1::webhooks::WEBHOOKS_ENABLED`] is on and nothing is withheld.
-pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::webhooks::WEBHOOKS_ENABLED {
+/// Registered methods and features withheld from the greeting: none, or the
+/// alert and level verbs and `alerts.v1` (#423) while
+/// [`v1::alerts::ALERTS_ENABLED`] is off.
+pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::alerts::ALERTS_ENABLED {
     &[]
 } else {
     &[
-        v1::webhooks::WEBHOOKS_CAPABILITY,
-        v1::webhooks::WEBHOOKS_LIST,
-        v1::webhooks::WEBHOOKS_CALLS,
-        v1::webhooks::WEBHOOKS_DELETE,
-        v1::webhooks::WEBHOOKS_ROTATE,
+        v1::alerts::ALERTS_CAPABILITY,
+        v1::alerts::ALERT_METHODS[0],
+        v1::alerts::ALERT_METHODS[1],
+        v1::alerts::ALERT_METHODS[2],
+        v1::alerts::ALERT_METHODS[3],
+        v1::alerts::ALERT_METHODS[4],
     ]
 };
 

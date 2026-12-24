@@ -304,7 +304,7 @@
                 "harness": "claude_adk",
                 "since": "2026-09-20T21:30:47Z",
                 "resets_at": "2026-09-20T22:20:00Z",
-                "said": "You've hit your session limit \u00b7 resets 6:20pm (America/New_York)"
+                "said": "You've hit your session limit · resets 6:20pm (America/New_York)"
               }
             ]
           }
@@ -526,7 +526,9 @@
     {
       "type": "webhooks.changed",
       "project_id": "project-synthetic",
-      "hook_ids": ["hook-synthetic-1"],
+      "hook_ids": [
+        "hook-synthetic-1"
+      ],
       "revision": 8,
       "truncated": false,
       "bridge_epoch": "88e0bcde-2db2-4f8c-96dd-d8aca78065b6"
@@ -541,6 +543,98 @@
       "type": "project.library_changed",
       "project_id": null,
       "revision": 9,
+      "bridge_epoch": "88e0bcde-2db2-4f8c-96dd-d8aca78065b6"
+    },
+    {
+      "type": "alerts.changed",
+      "project_id": "proj-1",
+      "revision": 421,
+      "alerts": [
+        {
+          "id": "al-41",
+          "revision": 421,
+          "kind": "ask",
+          "state": "answered",
+          "source": {
+            "kind": "task",
+            "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+            "number": 12,
+            "comment_id": "tc-41"
+          },
+          "place": {
+            "project_id": "proj-1",
+            "workspace_id": "ws-3f2a91c4",
+            "task_ids": [
+              "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+              "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+            ]
+          },
+          "title": "Kanban drag does not persist",
+          "raised_by": {
+            "kind": "agent",
+            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+          },
+          "text": "Which boards should keep the new order?",
+          "options": [
+            {
+              "id": "option-1",
+              "label": "Project board"
+            },
+            {
+              "id": "option-2",
+              "label": "Workspace board"
+            },
+            {
+              "id": "option-3",
+              "label": "Archive"
+            }
+          ],
+          "selection": "multi",
+          "holder": {
+            "kind": "user"
+          },
+          "created_at": "2026-12-23T09:40:00Z",
+          "resolution": {
+            "by": {
+              "kind": "user"
+            },
+            "at": "2026-12-23T09:44:00Z",
+            "option_ids": [
+              "option-1",
+              "option-2"
+            ],
+            "text": "Leave the archive for now."
+          }
+        },
+        {
+          "id": "al-40",
+          "revision": 415,
+          "kind": "update",
+          "state": "open",
+          "source": {
+            "kind": "agent",
+            "entity_id": "run-7",
+            "agent_id": "agent-1",
+            "message_id": "message-40"
+          },
+          "place": {
+            "project_id": "proj-1",
+            "workspace_id": "ws-3f2a91c4",
+            "agent_id": "agent-1"
+          },
+          "title": "Rail scroll",
+          "raised_by": {
+            "kind": "agent",
+            "agent_id": "agent-1"
+          },
+          "text": "The preview deploy succeeded.",
+          "holder": {
+            "kind": "user"
+          },
+          "created_at": "2026-12-23T09:20:00Z"
+        }
+      ],
+      "truncated": false,
       "bridge_epoch": "88e0bcde-2db2-4f8c-96dd-d8aca78065b6"
     },
     {
@@ -875,5 +969,11 @@
     "capability": "changes.filesHints",
     "event": "changes",
     "payload": "files:{paths,truncated}, without root, on subscriptions requesting files.hints."
+  },
+  "alerts": {
+    "since": "3.69.0",
+    "capability": "alerts.v1",
+    "event": "alerts.changed",
+    "payload": "Every alert that was raised, moved, changed hands or ended, in full. When truncated, alerts is empty: list the project's open alerts again."
   }
 }

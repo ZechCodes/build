@@ -221,7 +221,11 @@ impl AppState {
             .stored()?;
         let task =
             self.task_with_read_identities(task.clone(), &timeline, &StoredRosters::default());
-        let mut answer = super::views::read_task_json(project_id, &task, &timeline);
+        let open_alerts = self
+            .tracker_store()?
+            .users_alerts_on_task(&task.id)
+            .stored()?;
+        let mut answer = super::views::read_task_json(project_id, &task, &timeline, open_alerts);
         if let Some(resolution) = self
             .tracker_store()?
             .task_ask_resolution(&task.id)

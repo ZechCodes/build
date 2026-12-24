@@ -9,6 +9,8 @@
 //   - it paints from the task's cache record and repaints when that record is
 //     written (core/trackerCache.js); the read path only writes there
 //     (core/taskChatReads.js);
+//   - the task's own message and its controls are the full page's
+//     (core/taskChatMessage.js, core/taskChatControls.js);
 //   - a reply is a task comment and the draft is the task's draft
 //     (core/taskChatComposer.js);
 //   - reading is reported with the task's own verb (core/taskChatReadMarks.js);
@@ -26,6 +28,8 @@
 //     onOpenInProject(route),     // { name: "trackerTask", deviceId, projectId, taskId }
 //     shown: () => boolean,       // false while the shell keeps the chat mounted but hidden
 //     readOnly: () => boolean,    // true while the task's project is archived
+//     navigate(route),            // a control leads to another page
+//     catalog(), refreshCatalog(), // the models the assignee picker offers
 //   });
 //   chat.setHeader(mode); chat.feedMoved(); chat.focusComposer();
 //   chat.visibilityChanged(); chat.dispose();
@@ -36,7 +40,7 @@ import "../styles/tasks.css";
 import "../styles/taskChat.css";
 import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
-import { shownDeviceName } from "./devicePolicy.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { onBridgeGreeted } from "./changeEvents.js";
@@ -54,12 +58,17 @@ import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK } from "./taskActionDispatch.js";
 import { matchesTaskRecord } from "./trackerTimeline.js";
 import { taskChatTimeline } from "./taskChatModel.js";
-import { taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
+import { taskChatBranchHtml, taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
 import { mountTaskChatRelations } from "./taskChatRelations.js";
 import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
 import { watchTaskCommentOutbox } from "./taskCommentOutbox.js";
+import { createTaskChatMessage } from "./taskChatMessage.js";
+import { createTaskChatControls } from "./taskChatControls.js";
+import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
+import { createAlertPanelSlot } from "./alertPanel.js";
+import { onAlertsChanged } from "./alertStore.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
 import { taskChatSession } from "./taskChatSession.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
@@ -79,10 +88,9 @@ function createHeader(host, view) {
   const parts = { back: part("back-label"), title: part("title"), crumb: part("crumb"), identity: part("identity") };
   const singleOnly = [...host.querySelectorAll("[data-task-chat-single]")];
 
-  function paintTask(task, context) {
+  function paintTask(task, context, identity) {
     setText(parts.title, String(task.title || ""));
     patchInnerHtml(parts.crumb, taskChatCrumbHtml(task, context));
-    const identity = taskChatIdentityHtml(task, context);
     patchInnerHtml(parts.identity, identity);
     parts.identity.hidden = !identity;
   }
@@ -91,7 +99,9 @@ function createHeader(host, view) {
     host.dataset.header = view.header;
     singleOnly.forEach((element) => { element.hidden = view.header === "compact"; });
     if (parts.back) setText(parts.back, view.backLabel);
-    if (task || preview) paintTask(task || preview, context);
+    // The record brings the controls, which say the status and the assignee.
+    if (task) paintTask(task, context, taskChatBranchHtml(task));
+    else if (preview) paintTask(preview, context, taskChatIdentityHtml(preview, context));
     else {
       setText(parts.title, "");
       patchInnerHtml(parts.crumb, "");
@@ -135,7 +145,7 @@ export function mountTaskChat(host, options) {
     return {
       deviceId: state.deviceId, projectId: state.projectId, domId,
       projectName: projectName(feed, state.projectKey),
-      deviceName: shownDeviceName(App.devices, state.deviceId),
+      deviceName: projectDeviceName(state, App.devices),
       agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
       taskSecrets: taskSecrets.model(), pendingRows: composer.pendingRows(), outgoing: outgoing.read(),
@@ -152,12 +162,19 @@ export function mountTaskChat(host, options) {
 
   function paintIdentity(drawn) {
     paintHeader(state.task, drawn, preview);
+    controls.paint(state.task, drawn);
     loading.hidden = Boolean(state.task) || !preview;
   }
+  const readOnly = options.readOnly || (() => false);
+  const message = createTaskChatMessage(host, state, { readOnly, refresh: () => reads.refresh(), onChange: () => paint() });
   const transcript = createTaskChatTranscript(host, state, {
-    visit, context, shown, session, onSettled: () => readMarks.schedule(),
+    visit, context, shown, session, message, onSettled: () => readMarks.schedule(),
   });
   const reads = createTaskChatReads(state, { host: transcript.scroller });
+  const controls = createTaskChatControls(host, state, {
+    reads, body: message, readOnly, catalog: options.catalog, refreshCatalog: options.refreshCatalog,
+    navigate: (to) => options.navigate?.(to), onChange: () => paintIdentity(context()),
+  });
   const openingHistory = createTaskOpeningHistory(state, {
     selection: () => openingSelection,
     eligible: () => shown() && !visit.first() && visit.pending(),
@@ -169,11 +186,14 @@ export function mountTaskChat(host, options) {
   });
   const composer = mountTaskChatComposer(host, state, {
     inputId, session, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
-    readOnly: options.readOnly || (() => false), onSecrets: () => paint({ ifChanged: true }),
+    readOnly, onSecrets: () => paint({ ifChanged: true }),
   });
   // Replies on their way. It listens after the composer, so a box has let go
   // of its words when their row is drawn.
   const outgoing = watchTaskCommentOutbox(state, () => paint());
+  const alertPanel = createAlertPanelSlot({
+    deviceId: state.deviceId, nameOf: (agentId) => context().agentLabels[agentId],
+  });
   // A sent comment's secrets: what each may still do, and the ones a page of
   // comments arrived without.
   const taskSecrets = mountTaskSecrets(host, { ...state, onChange: () => paint({ ifChanged: true }) });
@@ -206,6 +226,7 @@ export function mountTaskChat(host, options) {
     relations.update(state.task, drawn);
     transcript.paint(how, drawn);
     composer.sync();
+    alertPanel.show(host.querySelector("[data-alert-panel]"), { kind: "task", taskId: state.taskId });
     commentSecrets.refresh();
     openingHistory.advance();
     readMarks.schedule();
@@ -231,11 +252,11 @@ export function mountTaskChat(host, options) {
   }
 
   /** A cache write is an announcement. Read what it named, then paint. */
-  async function repaintTask() {
+  async function repaintTask({ detailChanged }) {
     const cached = await readTaskRecord(state.deviceId, state.projectId, state.taskId);
     const previousFirst = state.rows[0]?.key;
     if (state.disposed || !take(cached)) return;
-    reads.succeeded();
+    if (detailChanged) reads.succeeded();
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
     transcript.reachable();
   }
@@ -285,12 +306,16 @@ export function mountTaskChat(host, options) {
       commentSecrets.reconnect();
       openingHistory.advance();
     }),
-    subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask()),
+    subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask({ detailChanged: true })),
+    // A status, priority or label edit shows before the bridge has taken it.
+    subscribeCache(taskMetadataEditsAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask({ detailChanged: false })),
     subscribeCache(projectColumnsAddress(state.deviceId, state.projectId), () => void paintColumnsFromCache()),
     // The bar's device chip: the list can arrive, or rename, after the chat opens.
     onDevicesChanged(() => paintIdentity(context())),
     // A reference in a comment becomes a link once the index knows its target.
     subscribeReferenceIndex(() => paint()),
+    // A comment says how the alert it raised ended.
+    onAlertsChanged((deviceId) => { if (deviceId === state.deviceId) paint(); }),
   ];
 
   const stopPreview = watchTaskOpeningPreview(state, {
@@ -327,9 +352,12 @@ export function mountTaskChat(host, options) {
       stops.forEach((stop) => stop());
       stopPreview();
       relations.dispose();
+      controls.dispose();
+      message.dispose();
       openingHistory.dispose();
       composer.dispose();
       outgoing.dispose();
+      alertPanel.dispose();
       taskSecrets.dispose();
       readMarks.dispose();
       reads.dispose();

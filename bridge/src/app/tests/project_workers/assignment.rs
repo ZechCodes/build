@@ -198,7 +198,6 @@ fn a_worker_assigns_a_task_to_a_new_project_worker() {
                 assignee: json!({ "kind": "new_project_agent", "agent_name": "Parser", "harness": "codex" }),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .unwrap();
@@ -241,7 +240,6 @@ async fn a_stale_worker_session_cannot_assign() {
             assignee: json!({ "kind": "agent", "agent_id": target }),
             note: None,
             track: None,
-            notify_user: None,
         },
     });
     let authenticated = authenticated_mcp_owner(&frame, &state.session_registry).unwrap();

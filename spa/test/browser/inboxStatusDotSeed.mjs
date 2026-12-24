@@ -68,7 +68,7 @@ export async function mountStatusDotInbox(page, basePath, {
     else {
       const project = { id: "layout-project", projectKey, deviceId: "layout-device", name: "Build",
         session_started_ms: now - 100_000, last_activity_ms: now - 10_000 };
-      const { blocks } = projects.workspaceProjectBlocks(entries, [project]);
+      const { blocks } = projects.workspaceProjectBlocks(entries, [project], [{ id: "layout-device", name: "Laptop" }, { id: "other", name: "Desktop" }]);
       const fold = { folded: new Set(folded ? [projectKey] : []) };
       host.innerHTML = `<div class="inbox-projects">${projects.projectBlockHtml(blocks[0], fold)}</div>`;
       host.querySelector(".inbox-project-rows").innerHTML = entries.map(paint).join("");

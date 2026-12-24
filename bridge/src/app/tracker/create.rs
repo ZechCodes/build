@@ -1,5 +1,6 @@
 //! Prepare and publish a filing through the same tracker path on both writes.
 use super::{edits, handoff::Handoff, waiting_on_api, AssignTarget, StoredAnswer};
+use crate::alert::{AttentionLevel, LevelSetBy};
 use crate::app::conversations::AttachmentAuthor;
 use crate::app::{require_str, AppState, VerbReply};
 use crate::store::{task_secret_receipts::ObservedTaskCreate, TrackerTaskPublication};
@@ -38,7 +39,10 @@ impl AppState {
         let mut draft = edits::drafted_task(params, &project_key, Actor::User, &now)?;
         // Validate files and the delivery target before filing any row.
         draft.attachments = self.parse_task_attachments(params, AttachmentAuthor::User)?;
-        draft.watched = true;
+        let level = params
+            .get("level")
+            .and_then(|level| serde_json::from_value(level.clone()).ok());
+        draft.set_level(level.unwrap_or(AttentionLevel::Messages), LevelSetBy::User);
         let target = match params.get("assignee") {
             None | Some(Value::Null) => None,
             Some(assignee) => Some(AssignTarget::parse(Some(assignee))?),

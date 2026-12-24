@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { resolveVoiceTarget } from "../src/core/voiceAgent/resolve.js";
 import { voiceTargetIds } from "../src/core/voiceAgent/targetIds.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
+import { createRequestLimits, REQUEST_LIMITS } from "../src/core/voiceAgent/requestLimits.js";
 import { settleVoiceTaskFiling } from "../src/core/voiceAgent/filing.js";
 import { parseVoiceArguments, voiceToolUsage, VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
 
@@ -118,6 +119,28 @@ it("changes nothing for a call made while speaking an update, whatever the permi
   effect.mockClear();
   expect(await handle({ ...createTask, unprompted: false }, life())).toEqual({ status: "filed" });
   expect(effect).toHaveBeenCalledOnce();
+});
+
+it("makes each change of a request once, and no more of them than the limit", async () => {
+  const effect = vi.fn(() => ({ status: "filed" }));
+  const handle = createBuildVoiceDispatch({ preview: vi.fn(), report: vi.fn(), revision: () => 1,
+    prepare: async (_, { title }) => ({ title: "Create a task", change: ["garden", title], execute: (commit) => commit(effect) }),
+    policy: () => ({ check: async () => ({ choice: "always", revision: 1, settings: { enabled: true } }),
+      dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
+  });
+  const onStop = vi.fn();
+  const limits = createRequestLimits({ onStop });
+  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {} };
+  const file = (title, id = title) => limits.run({ id }, (request) =>
+    handle({ name: "create_task", arguments: { title }, request }, life));
+
+  expect(await file("Task 1")).toEqual({ status: "filed" });
+  expect(await file("task  1", "again")).toMatchObject({ status: "already_done" });
+  for (let at = 2; at <= REQUEST_LIMITS.changes; at += 1) expect(await file(`Task ${at}`)).toEqual({ status: "filed" });
+  expect(effect).toHaveBeenCalledTimes(REQUEST_LIMITS.changes);
+  expect(await file("One more")).toBeUndefined();
+  expect(effect).toHaveBeenCalledTimes(REQUEST_LIMITS.changes);
+  expect(onStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), { limit: "changes", done: Array(REQUEST_LIMITS.changes).fill("filed") });
 });
 
 it("asks on screen for a change that arrives before this app has heard the user since an update", async () => {

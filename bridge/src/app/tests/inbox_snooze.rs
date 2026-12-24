@@ -11,6 +11,7 @@ use super::web_push::{
 };
 use super::*;
 use crate::mcp::BridgeAction;
+use crate::thread::SessionLoss;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 
@@ -147,7 +148,7 @@ fn an_agent_dying_mid_turn_is_silent_while_snoozed() {
     ok(&mut state, "conversation.snooze", target);
     sent(&mut state);
 
-    state.close_turn_of_dead_agent(&owner, &agent);
+    state.close_turn_of_dead_agent(&owner, &agent, SessionLoss::Died);
 
     assert_eq!(sent(&mut state), vec![]);
     assert_eq!(listed(&mut state, &owner, &agent)["unread_count"], 1);
@@ -169,7 +170,11 @@ fn every_way_a_snoozed_task_makes_news_is_silent() {
     sent(&mut state);
 
     agent_comments(&mut state, &who, &id);
-    act(&mut state, &who, agent_comment_action(&id, Some(true)));
+    act(
+        &mut state,
+        &who,
+        agent_comment_action(&id, Some(crate::alert::AlertDraft::ask())),
+    );
     agent_moves(&mut state, &who, &id, "in_progress");
     act(
         &mut state,
@@ -179,7 +184,6 @@ fn every_way_a_snoozed_task_makes_news_is_silent() {
             task_id: id.clone(),
             note: None,
             track: Some(false),
-            notify_user: None,
         },
     );
     assert!(!pushed_about(&mut state, &id));

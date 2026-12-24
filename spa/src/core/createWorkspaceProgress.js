@@ -1,6 +1,7 @@
 import { creationMethodForRecovery, creationSupportForMethod } from "./writeOperationProgress.js";
 import { environmentSupportAddress, readEnvironmentSupport } from "./environmentSupport.js";
 import { subscribeCache } from "./localCache.js";
+import { projectWithDeviceHtml } from "./deviceChip.js";
 import { rowIdentityBadgeHtml } from "./environmentIdentity.js";
 import { modalDialogHtml, openModal } from "./modal.js";
 import { esc, messageOf } from "./text.js";
@@ -133,8 +134,7 @@ function targetBadgeHtml(target, environment) {
 
 function targetSummaryHtml(target, fallback, environment) {
   if (!target) return esc(fallback);
-  return `<span class="create-kind" aria-hidden="true">${targetBadgeHtml(target, environment)}</span><span>${esc(target.summaryLabel || target.label || target.name || target.id)}</span>
-    ${target.deviceLabel ? `<span class="dim inbox-device">${esc(target.deviceLabel)}</span>` : ""}
+  return `<span class="create-kind" aria-hidden="true">${targetBadgeHtml(target, environment)}</span><span>${projectWithDeviceHtml(esc(target.summaryLabel || target.label || target.name || target.id), target.deviceLabel)}</span>
     ${target.offline ? '<span class="dim inbox-away">Offline</span>' : ""}`;
 }
 

@@ -177,15 +177,15 @@ describe("painting", () => {
     App.devices = [];
     await mounted({ feed: () => ({ ...feed, projects: [{ projectKey: PROJECT_KEY, name: "Build" }] }) });
     expect(chip()).toBeNull();
-    await list({ id: "dev-1", name: "Goblin", status: "online" });
+    await list({ id: "dev-1", name: "Goblin", status: "online" }, { id: "dev-2", name: "Studio", status: "online" });
     await vi.waitFor(() => expect(chip()?.textContent).toBe("Goblin"));
     await list({ id: "dev-1", name: "Workshop", status: "offline" }, { id: "dev-2", name: "Studio", status: "online" });
     await vi.waitFor(() => expect(chip().textContent).toBe("Workshop"));
-    await list({ id: "dev-2", name: "Studio", status: "online" });
+    await list({ id: "dev-1", name: "Workshop", status: "offline" });
     await vi.waitFor(() => expect(chip()).toBeNull());
 
     chat.dispose();
-    await list({ id: "dev-1", name: "Goblin", status: "online" });
+    await list({ id: "dev-1", name: "Goblin", status: "online" }, { id: "dev-2", name: "Studio", status: "online" });
     await devices.readCachedDevices();
     expect(chip()).toBeNull();
   });
@@ -195,7 +195,7 @@ describe("painting", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(at.getTime());
     await writeRecord({}, [comment(2, { created_at: at.toISOString(), body: "Late note." })]);
     await mounted();
-    const clock = host.querySelector("time[data-chat-clock]");
+    const clock = host.querySelector(".task-chat-transcript time[data-chat-clock]");
     const day = host.querySelector("[data-chat-day]");
     expect(clock.textContent).toBe("Now");
     expect(day.textContent).toBe("Today");
@@ -296,8 +296,8 @@ describe("painting", () => {
     expect(listed("tasks.get")).toHaveLength(2);
   });
 
-  it("says so when the task has no conversation yet", async () => {
-    await writeRecord({}, []);
+  it("says so when the task has neither a message nor a conversation yet", async () => {
+    await writeRecord({ body: "" }, []);
     mount();
     await vi.waitFor(() => expect(host.querySelector("[data-task-chat-empty]").hidden).toBe(false));
     expect(host.querySelectorAll(".task-chat-item")).toHaveLength(0);
@@ -606,6 +606,24 @@ describe("questions", () => {
     question.querySelector("[data-task-chat-dismiss]").click();
     await vi.waitFor(() => expect(listed("tasks.dismiss_ask")).toHaveLength(1));
     expect(listed("tasks.dismiss_ask")[0][1]).toEqual({ task_id: "task-1", comment_id: ask.id });
+  });
+
+  it("says under the comment how its alert ended, as soon as it does", async () => {
+    const { alertOf, cacheAlertSupport } = await import("./alertsFixture.js");
+    const { writeAlerts } = await import("../src/core/alertCache.js");
+    await cacheAlertSupport("dev-1");
+    try {
+      const alert = alertOf({ id: "al-chat", source: { kind: "task", task_id: "task-1" }, options: [{ id: "one", label: "Ship" }] });
+      await writeRecord({}, [...TIMELINE, comment(6, { author: AGENT, body: "Ship today?", ask_pending: true, mentions_user: true, alert })]);
+      await mounted();
+      await vi.waitFor(() => expect(host.textContent).toContain("Ship today?"));
+      expect(host.querySelector(".task-chat-question, .alert-outcome")).toBeNull();
+      await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
+        resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
+      await vi.waitFor(() => expect(host.querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Ship"));
+    } finally {
+      await cacheAlertSupport("dev-1", false);
+    }
   });
 });
 

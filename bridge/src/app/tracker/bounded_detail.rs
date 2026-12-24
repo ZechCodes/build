@@ -53,7 +53,7 @@ impl TaskReadContext {
             .identities
             .read_task_bounded(source, task, &page.timeline)?;
         let mut row = self.bounded_task_row(source, &project, &task, &page)?;
-        let mut timeline = json!(page.timeline);
+        let mut timeline = views::timeline_json(&page.timeline, &page.alerts);
         if let Some(descriptors) = page.secrets {
             row["secrets"] = json!(descriptors.body);
             super::secret_detail::project_comment_descriptors(

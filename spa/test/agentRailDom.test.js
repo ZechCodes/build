@@ -3,6 +3,8 @@
 // expands beside it, the two faces of an agent, and the first message — which
 // on a checkout Build owns nothing in is what brings the agent into being.
 
+import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
+import { writeAlerts } from "../src/core/alertCache.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -793,7 +795,7 @@ describe("the conversation panel's pin", () => {
     expect(sharedCss).toMatch(/\.composer-glass > \.composer-dropmask \{ position:absolute; inset:0; z-index:2; \}/);
   });
 
-  it("shares the clearer glass values across the header, composer, and activity pill", () => {
+  it("shares the clearer glass values across the header and composer, and keeps the activity pill solid", () => {
     expect(shellCss).toMatch(/--chat-glass-opacity:72%;/);
     expect(shellCss).toMatch(/--chat-glass-blur:6px;/);
     const glassTint = /color-mix\(in srgb, var\(--panel\) var\(--chat-glass-opacity\), transparent\)/g;
@@ -801,8 +803,8 @@ describe("the conversation panel's pin", () => {
     expect(shellCss.match(glassTint)).toHaveLength(1);
     expect(shellCss.match(glassBlur)).toHaveLength(2);
     const pill = panelsCss.match(/\.floating-panels-bar \{[^}]*\}/)?.[0];
-    expect(pill).toMatch(/var\(--chat-glass-opacity, 72%\), transparent\)/);
-    expect(pill?.match(/backdrop-filter:blur\(var\(--chat-glass-blur, 6px\)\)/g)).toHaveLength(2);
+    expect(pill).toMatch(/background:var\(--raised, var\(--panel2\)\);/);
+    expect(pill).not.toMatch(/backdrop-filter|transparent/);
     const composerSurface = sharedCss.match(/\.composer-glass::before \{[^}]*\}/)?.[0];
     expect(composerSurface?.match(glassTint)).toHaveLength(1);
     expect(composerSurface?.match(glassBlur)).toHaveLength(2);
@@ -4796,6 +4798,24 @@ describe("reading back past the top of a paged conversation", () => {
 // paint — a poll's delta, a repaint of the payload in hand, the window read
 // back after an agent switch — draws the same number rather than counting the
 // rows that happen to be on screen.
+describe("a message that raised an alert", () => {
+  afterEach(() => cacheAlertSupport("dev-1", false));
+
+  it("says how the alert ended as soon as it does, with nothing new in the thread", async () => {
+    await cacheAlertSupport("dev-1");
+    const alert = alertOf({ id: "al-rail", options: [{ id: "one", label: "Blue" }] });
+    payload = branchRow({ run: { run_id: "run-3", thread: { sessions: [], thread_total: 1, thread_last_sequence: 1, items: [
+      { type: "message", data: { id: "message-1", sequence: 1, role: "agent", body: "Which one?", options: alert.options, alert } },
+    ] } } });
+    const body = () => railHost().querySelector("#rail-body");
+    await mount({}, () => waitForRailPaint(() => expect(body().textContent).toContain("Which one?")));
+    expect(body().querySelector(".thread-option, .alert-outcome")).toBeNull();
+    await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
+      resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
+    await vi.waitFor(() => expect(body().querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Blue"));
+  });
+});
+
 describe("the count on a folded run of activity", () => {
   const toolCall = (sequence, summary) => ({
     type: "event",
@@ -5164,6 +5184,30 @@ describe("the chat tab of a branch with no agent", () => {
     // No conversation to show: there is no agent whose conversation it would be.
     expect(railHost().querySelector(".thread-items")).toBe(null);
     expect(panel().querySelector("#railinput").placeholder).toContain("start an agent");
+  });
+
+  describe("what the new agent brings the reader", () => {
+    const levelChoice = () => panel().querySelector("[data-level-choice]");
+    afterEach(() => cacheAlertSupport("dev-1", false));
+
+    it("creates it at the level chosen", async () => {
+      await cacheAlertSupport("dev-1");
+      payload = agentless();
+      await mount();
+      expect(levelChoice().value).toBe("messages");
+      levelChoice().value = "alerts";
+      levelChoice().dispatchEvent(new Event("change", { bubbles: true }));
+      await send("start here");
+      expect(callsTo("agent.add")[0].params.level).toBe("alerts");
+    });
+
+    it("offers no level on an older device", async () => {
+      payload = agentless();
+      await mount();
+      expect(levelChoice()).toBeNull();
+      await send("start here");
+      expect(callsTo("agent.add")[0].params).not.toHaveProperty("level");
+    });
   });
 
   describe("the new agent's name", () => {
@@ -5891,6 +5935,7 @@ describe("the agent's surfaces, carried by the status row", () => {
       // now (#34), drawn behind the pill under the header like every other
       // kind rather than as a block of its own down here.
       "rail-status",
+      "rail-alerts",
       "rail-start-error",
       "rail-chat-recovery",
       "rail-composer",
@@ -8426,6 +8471,20 @@ describe("a deep link to a call another run reaches across", () => {
 
     expect(notifyError).not.toHaveBeenCalled();
     expect(railHost().querySelector('.thread-items > [data-key="1"] > .thread-activity-group-list [data-sequence="100"]')).not.toBeNull();
+  });
+
+  it("opens the group around a status line to reach it, and one line stands for all of it", async () => {
+    const done = { type: "event", data: { sequence: 3, event: "done", summary: "Reported done" } };
+    const notice = { type: "message", data: { sequence: 4, id: "m-4", role: "user", from_build: true, body: "Approved review #459 is waiting to be merged." } };
+    pointingAt(3, [said(1), call(2), done, notice, call(5), said(6)]);
+    await mount();
+    expect([...railHost().querySelectorAll(".thread-items > [data-key]:not([data-key^='date'])")].map((row) => row.dataset.key))
+      .toEqual(["1", "2", "6"]);
+
+    await pressSurface();
+
+    expect(notifyError).not.toHaveBeenCalled();
+    expect(railHost().querySelector('.thread-items > [data-key="2"] > .thread-activity-group-list [data-sequence="3"]')).not.toBeNull();
   });
 
   it("opens the run that owns a call, not an older drawn run whose span covers it", async () => {

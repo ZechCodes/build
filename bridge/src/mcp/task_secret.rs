@@ -184,19 +184,10 @@ fn parse_call(name: &str, mut params: Value) -> Result<BridgeAction, String> {
 
 fn secret_comment(params: &Value) -> Result<BridgeAction, String> {
     let args = params["arguments"].as_object().ok_or(INVALID)?;
-    const ALLOWED: &[&str] = &[
-        "task_id",
-        "body",
-        "attachments",
-        "refs",
-        "track",
-        "notify_user",
-        "mention_user",
-        "anchor",
-        "reply_to",
-        "opinion",
-    ];
-    if args.keys().any(|key| !ALLOWED.contains(&key.as_str())) {
+    if args
+        .keys()
+        .any(|key| !COMMENT_ARGUMENTS.contains(&key.as_str()))
+    {
         return Err(INVALID.into());
     }
     let body = match args.get("body") {

@@ -1,9 +1,10 @@
-//! Pending state is stored with each ask comment. The task-level token lets
-//! readers recognize when retained timeline pages may contain resolved asks.
+//! Pending state is stored with each ask comment, written from its alert
+//! (`alerts/projection.rs`). The task-level token
+//! lets readers recognize when retained timeline pages may contain resolved asks.
 use super::{
     task_summaries, ReadTransaction, Store, StoreError, StoreWriter, TrackerTaskPublication,
 };
-use crate::tracker::{Actor, TaskComment};
+use crate::tracker::Actor;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 const TABLES: &str = "
@@ -16,50 +17,8 @@ CREATE TABLE IF NOT EXISTS tracker_ask_resolutions (
  revision TEXT NOT NULL
 ) WITHOUT ROWID;";
 
-const HAS_LATER_REPLY: &str = "
-SELECT EXISTS(SELECT 1 FROM tracker_comments
- WHERE task_id=?1 AND (created_at,id)>(?2,?3)
- AND CASE WHEN json_valid(record) THEN json_extract(record,'$.author.kind')='user' END)";
-
 pub(super) fn install(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(TABLES)?;
-    Ok(())
-}
-
-pub(super) fn on_comment_inserted(
-    tx: &Transaction<'_>,
-    comment: &TaskComment,
-) -> Result<(), StoreError> {
-    let position = params![comment.task_id, comment.created_at, comment.id];
-    match &comment.author {
-        Actor::User => {
-            let resolved = tx
-                .prepare_cached(
-                    "UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending')
-                 WHERE task_id=?1 AND (created_at,id)<(?2,?3)
-                 AND CASE WHEN json_valid(record) THEN json_extract(record,'$.ask_pending')=1 END",
-                )?
-                .execute(position)?;
-            if resolved != 0 {
-                advance_resolution(tx, &comment.task_id)?;
-            }
-        }
-        Actor::Agent { .. } if comment.mentions_user => {
-            let active: bool = tx.prepare_cached(
-                "SELECT state='open' AND status NOT IN ('done','closed') FROM tracker_tasks WHERE id=?1",
-            )?.query_row([&comment.task_id], |row| row.get(0))?;
-            if !active {
-                return Ok(());
-            }
-            let answered: bool = tx
-                .prepare_cached(HAS_LATER_REPLY)?
-                .query_row(position, |r| r.get(0))?;
-            if !answered {
-                tx.prepare_cached("UPDATE tracker_comments SET record=json_set(record,'$.ask_pending',json('true')) WHERE id=?1")?.execute([&comment.id])?;
-            }
-        }
-        _ => {}
-    }
     Ok(())
 }
 
@@ -84,7 +43,7 @@ pub(super) fn clear_finished_asks(tx: &Transaction<'_>, task: &str) -> Result<()
     Ok(())
 }
 
-fn advance_resolution(tx: &Transaction<'_>, task_id: &str) -> Result<(), StoreError> {
+pub(super) fn advance_resolution(tx: &Transaction<'_>, task_id: &str) -> Result<(), StoreError> {
     tx.prepare_cached(
         "INSERT INTO tracker_ask_resolutions(task_id,revision) VALUES (?1,?2)
          ON CONFLICT(task_id) DO UPDATE SET revision=excluded.revision",
@@ -112,6 +71,7 @@ impl Store {
         project_key: &str,
         task_id: &str,
         comment_id: &str,
+        now: &str,
     ) -> Result<Option<TrackerTaskPublication>, StoreError> {
         #[cfg(test)]
         if let Some(gate) = BEFORE_DISMISS_ASK.with(|next| next.take()) {
@@ -122,17 +82,20 @@ impl Store {
             let task = read
                 .load_tracker_task(task_id)?
                 .filter(|task| task.project_path == project_key)
-                .ok_or_else(|| StoreError::TaskEditRejected(format!("unknown task_id: {task_id}")))?;
-            let ask = read.load_tracker_comment(comment_id)?.filter(|comment| {
-                comment.task_id == task_id && comment.mentions_user && matches!(comment.author, Actor::Agent { .. })
-            }).ok_or_else(unknown_ask)?;
-            if !ask.ask_pending {
+                .ok_or_else(|| {
+                    StoreError::TaskEditRejected(format!("unknown task_id: {task_id}"))
+                })?;
+            let ask = read
+                .load_tracker_comment(comment_id)?
+                .filter(|comment| {
+                    comment.task_id == task_id
+                        && comment.mentions_user
+                        && matches!(comment.author, Actor::Agent { .. })
+                })
+                .ok_or_else(unknown_ask)?;
+            if !super::alerts::clear_comment_alert(tx, &ask.id, now)? {
                 return Ok(None);
             }
-            super::sync::touch_task(tx, task_id, true)?;
-            tx.execute("UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending') WHERE id=?1", [comment_id])?;
-            advance_resolution(tx, task_id)?;
-            task_summaries::ask_resolution_changed(tx, task_id)?;
             Ok(Some(TrackerTaskPublication {
                 current: read.tracker_task_observation(task)?,
                 related: Vec::new(),
@@ -160,6 +123,9 @@ fn unknown_ask() -> StoreError {
     StoreError::TaskSummaryInvalid("unknown task ask comment".into())
 }
 
+/// Asks became durable before alerts did. This marks the ones still open, and
+/// `alerts/migrate.rs` then turns each into an alert.
+///
 /// Checkpoint the old task scan in the same writer transactions that publish
 /// the new state. An interrupted upgrade can resume without reopening any
 /// asks that the user has already read or answered.

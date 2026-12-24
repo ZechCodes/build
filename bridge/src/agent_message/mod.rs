@@ -56,6 +56,10 @@ pub enum MessageKind {
     StalledTasks,
     /// A stalled task or approved review needs its custodian to act.
     TaskCustody,
+    /// An ask the agent raised was answered or dismissed.
+    AlertEnded,
+    /// The agent was given alerts to deal with, or no longer has them.
+    AlertsHeld,
     /// The bridge restarted under the agent.
     Restarted,
     /// The provider's usage limit lifted.
@@ -89,7 +93,6 @@ pub enum BuildTool {
     MessageAgent,
     GetTask,
     MoveTask,
-    MentionUser,
     SetName,
     SetWorkspaceName,
     ListProjects,
@@ -109,7 +112,6 @@ impl BuildTool {
             BuildTool::MessageAgent => "message_agent",
             BuildTool::GetTask => "get_task",
             BuildTool::MoveTask => "move_task",
-            BuildTool::MentionUser => "mention_user",
             BuildTool::SetName => "set_name",
             BuildTool::SetWorkspaceName => "set_workspace_name",
             BuildTool::ListProjects => "list_projects",

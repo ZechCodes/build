@@ -36,6 +36,11 @@ export function packedList(rows, { at = 0, notes = [] } = {}) {
   });
 }
 
+/** A list that found nothing, with as many of the `closest` names as fit. They
+ * stay out of `rows` and `total`, because none is what was asked for. */
+export const withClosest = (list, closest) =>
+  mostThatFit(closest, (shown) => ({ ...list, ...(shown.length && { closest: shown }) }));
+
 /** A refusal with the names to offer, as many as fit. */
 export function packedChoices({ error, hint }, choices) {
   return mostThatFit(choices, (shown) => {

@@ -206,6 +206,12 @@ fn project_prefix(device_id: &str, project_id: &str) -> String {
     )
 }
 
+/// The deep link to what needs the user in one project: its opening page, whose
+/// dashboard begins with Needs you.
+pub fn needs_you_url(device_id: &str, project_id: &str) -> String {
+    project_prefix(device_id, project_id)
+}
+
 /// The deep link to one tracker task.
 pub fn task_url(task_id: &str) -> String {
     format!("{APP_URL_PREFIX}tasks/{}", encode_uri_component(task_id))
@@ -214,6 +220,14 @@ pub fn task_url(task_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn needs_you_opens_the_projects_own_page() {
+        assert_eq!(
+            needs_you_url("dev/1", "proj-1"),
+            format!("{APP_URL_PREFIX}device/dev%2F1/project/proj-1")
+        );
+    }
 
     #[test]
     fn a_line_is_the_first_non_empty_one_with_whitespace_collapsed() {

@@ -105,15 +105,18 @@ fn thread_post_refuses_invalid_viewing_context_before_appending() {
 
 // ---- thread.post: the non-dispatching conversation write ---------------
 
-fn suggested(labels: &[(&str, Option<&str>)]) -> Vec<crate::thread::MessageOption> {
-    let drafts: Vec<crate::thread::MessageOptionDraft> = labels
-        .iter()
-        .map(|(label, message)| crate::thread::MessageOptionDraft {
-            label: (*label).to_string(),
-            message: message.map(str::to_string),
-        })
-        .collect();
-    crate::thread::numbered_message_options(&drafts).unwrap()
+/// An ask that offers these answers.
+fn suggested(labels: &[(&str, Option<&str>)]) -> Option<crate::alert::AlertDraft> {
+    Some(crate::alert::AlertDraft {
+        options: labels
+            .iter()
+            .map(|(label, message)| crate::thread::MessageOptionDraft {
+                label: (*label).to_string(),
+                message: message.map(str::to_string),
+            })
+            .collect(),
+        ..crate::alert::AlertDraft::ask()
+    })
 }
 
 /// The whole of a suggested action: the agent offers it, the reviewer
@@ -131,7 +134,9 @@ fn pressing_a_suggested_action_answers_the_agent_and_marks_the_offer() {
                 attachments: Vec::new(),
                 body: "Two ways out. Which?".into(),
                 still_working: false,
-                options: suggested(&[
+                waiting: false,
+                blocked: false,
+                alert: suggested(&[
                     (
                         "Revert it",
                         Some("Revert the commit that turned the tests red."),
@@ -191,7 +196,9 @@ fn a_choice_made_after_the_conversation_moved_on_is_refused() {
                 attachments: Vec::new(),
                 body: "Two ways out. Which?".into(),
                 still_working: false,
-                options: suggested(&[("Revert it", None), ("Fix forward", None)]),
+                waiting: false,
+                blocked: false,
+                alert: suggested(&[("Revert it", None), ("Fix forward", None)]),
             },
         )
         .unwrap();
@@ -231,7 +238,9 @@ fn an_option_the_agent_never_offered_cannot_be_answered_with() {
                 attachments: Vec::new(),
                 body: "Which?".into(),
                 still_working: false,
-                options: suggested(&[("Revert it", None)]),
+                waiting: false,
+                blocked: false,
+                alert: suggested(&[("Revert it", None)]),
             },
         )
         .unwrap();
@@ -746,7 +755,9 @@ fn operation_payload_preserves_batches_attachments_and_normalized_options() {
                 attachments: Vec::new(),
                 body: "Choose a repair".into(),
                 still_working: false,
-                options: suggested(&[(
+                waiting: false,
+                blocked: false,
+                alert: suggested(&[(
                     "Fix forward",
                     Some("Apply the forward repair and retain the migration."),
                 )]),
@@ -1547,7 +1558,10 @@ fn codex_slash_refuses_attached_commands_but_preserves_batches_and_agent_posts()
     let offer = primary_thread_mut(&mut state.runs.get_mut(&run_id).unwrap().agents)
         .post_agent_offering(
             "Choose",
-            suggested(&[("Run", Some("/future"))]),
+            crate::thread::numbered_message_options(
+                &suggested(&[("Run", Some("/future"))]).unwrap().options,
+            )
+            .unwrap(),
             now_rfc3339(),
             false,
         );

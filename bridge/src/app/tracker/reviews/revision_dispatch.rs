@@ -100,7 +100,6 @@ impl AppState {
             return Ok(());
         };
         if !task.is_finished() {
-            task.set_watched(true);
             task.dismissed_through = None;
         }
         let now = crate::store::now_rfc3339();
@@ -123,7 +122,7 @@ impl AppState {
             opinion: None,
             mentions_user: true,
             ask_pending: false,
-            notifies_user: false,
+            raises: None,
             refs: vec![],
             attachments: vec![],
             created_at: now.clone(),

@@ -489,7 +489,7 @@ fn tracker_asks_append(store: &Store, task: &Task, number: u32) -> TaskComment {
 }
 
 #[test]
-fn tracker_asks_comment_insert_and_reply_publish_with_their_activity() {
+fn tracker_asks_comment_publishes_with_its_activity_and_a_reply_leaves_it_open() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let task = create(&store);
@@ -502,7 +502,7 @@ fn tracker_asks_comment_insert_and_reply_publish_with_their_activity() {
         .save_tracker_task_activity(&task, std::slice::from_ref(&reply), &[])
         .unwrap();
     assert!(
-        !store
+        store
             .load_tracker_comment(&ask.id)
             .unwrap()
             .unwrap()
@@ -524,7 +524,12 @@ fn tracker_asks_dismissal_publishes_once_without_an_activity_append() {
     let before = tracker_asks_routes(&store, &task);
 
     assert!(store
-        .dismiss_task_ask("different-project", &task.id, &ask.id)
+        .dismiss_task_ask(
+            "different-project",
+            &task.id,
+            &ask.id,
+            &crate::store::now_rfc3339()
+        )
         .is_err());
     assert_eq!(tracker_asks_routes(&store, &task), before);
     assert!(
@@ -535,7 +540,12 @@ fn tracker_asks_dismissal_publishes_once_without_an_activity_append() {
             .ask_pending
     );
     assert!(store
-        .dismiss_task_ask(&task.project_path, &task.id, &ask.id)
+        .dismiss_task_ask(
+            &task.project_path,
+            &task.id,
+            &ask.id,
+            &crate::store::now_rfc3339()
+        )
         .unwrap()
         .is_some());
     assert!(
@@ -547,7 +557,12 @@ fn tracker_asks_dismissal_publishes_once_without_an_activity_append() {
     );
     assert_eq!(tracker_asks_routes(&store, &task), before + 1);
     assert!(store
-        .dismiss_task_ask(&task.project_path, &task.id, &ask.id)
+        .dismiss_task_ask(
+            &task.project_path,
+            &task.id,
+            &ask.id,
+            &crate::store::now_rfc3339()
+        )
         .unwrap()
         .is_none());
     assert_eq!(tracker_asks_routes(&store, &task), before + 1);
@@ -594,8 +609,9 @@ fn tracker_asks_migration_publishes_the_pending_comment_once() {
         store.load_tracker_comment(&legacy.id).unwrap(),
         Some(legacy)
     );
-    assert_eq!(tracker_asks_routes(&store, &task), before + 1);
+    // Marking the ask and raising its alert each publish the task.
+    assert_eq!(tracker_asks_routes(&store, &task), before + 2);
     drop(store);
     let reopened = Store::new(dir.path()).unwrap();
-    assert_eq!(tracker_asks_routes(&reopened, &task), before + 1);
+    assert_eq!(tracker_asks_routes(&reopened, &task), before + 2);
 }

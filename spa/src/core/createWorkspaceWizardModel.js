@@ -4,6 +4,7 @@
 import { creationSupportForMethod, environmentWizardSupported } from "./writeOperationProgress.js";
 import { deviceKey } from "./deviceKey.js";
 import { fuzzyRank } from "./fuzzy.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { RECENT_AFTER_MS } from "./inboxOrdering.js";
 import { taskCountText } from "./createWorkspaceTargets.js";
 
@@ -37,7 +38,7 @@ function deviceFacts(row, devices) {
   const device = devices.find((item) => item.id === deviceId);
   return {
     deviceId,
-    deviceLabel: devices.length > 1 ? device?.name || deviceId : "",
+    deviceLabel: projectDeviceName({ deviceId }, devices),
     offline: device?.status === "offline",
   };
 }

@@ -736,7 +736,7 @@ fn a_coding_agent_works_the_workspaces_of_its_own_project_and_no_others() {
         },
         BridgeAction::AddWorkspaceAgent {
             workspace_id: elsewhere.clone(),
-            notify_user: None,
+            level: None,
             harness: None,
             model: None,
             effort: None,
@@ -1029,7 +1029,9 @@ fn a_project_agents_message_lands_on_its_own_conversation() {
                 attachments: Vec::new(),
                 still_working: false,
                 body: "one workspace, nobody in it".to_string(),
-                options: Vec::new(),
+                waiting: false,
+                blocked: false,
+                alert: None,
             },
         )
         .expect("a project agent speaks to the user");
@@ -1143,7 +1145,7 @@ fn a_project_agent_puts_an_agent_on_a_workspace_and_takes_it_off() {
             &agent_id,
             BridgeAction::AddWorkspaceAgent {
                 workspace_id: workspace_id.clone(),
-                notify_user: None,
+                level: None,
                 harness: None,
                 model: None,
                 effort: None,
@@ -1205,13 +1207,13 @@ fn a_project_agent_can_explicitly_watch_a_new_workspace_agent() {
     );
 
     let mut cases = Vec::new();
-    for (label, workspace_id, notify_user, watched) in [
+    for (label, workspace_id, level, watched) in [
         ("quiet", &quiet_workspace, None, false),
-        ("followed", &followed_workspace, Some(true), true),
+        ("followed", &followed_workspace, Some("messages"), true),
     ] {
         let mut arguments = json!({ "workspace_id": workspace_id, "name": "Workspace helper" });
-        if let Some(notify_user) = notify_user {
-            arguments["notify_user"] = json!(notify_user);
+        if let Some(level) = level {
+            arguments["level"] = json!(level);
         }
         let frame = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -1290,7 +1292,7 @@ fn a_project_agent_can_explicitly_watch_a_new_workspace_agent() {
             .collect::<Vec<_>>();
         cases.push(json!({
             "label": label,
-            "notify_user": notify_user,
+            "level": level,
             "mcp_watched": added["agent"]["watched"],
             "projects": [{ "project_id": "project-1", "name": project["name"] }],
             "workspaces": [{
@@ -1336,7 +1338,7 @@ fn a_project_agent_writes_no_workspace_outside_its_project() {
             &their_agent,
             BridgeAction::AddWorkspaceAgent {
                 workspace_id: elsewhere.clone(),
-                notify_user: None,
+                level: None,
                 harness: None,
                 model: None,
                 effort: None,
@@ -1352,7 +1354,7 @@ fn a_project_agent_writes_no_workspace_outside_its_project() {
     for action in [
         BridgeAction::AddWorkspaceAgent {
             workspace_id: elsewhere.clone(),
-            notify_user: None,
+            level: None,
             harness: None,
             model: None,
             effort: None,
@@ -1408,7 +1410,7 @@ fn a_project_agent_messages_a_workspace_agent_as_itself() {
             &agent_id,
             BridgeAction::AddWorkspaceAgent {
                 workspace_id: workspace_id.clone(),
-                notify_user: None,
+                level: None,
                 harness: None,
                 model: None,
                 effort: None,
@@ -1513,7 +1515,7 @@ fn a_project_agent_messages_no_agent_outside_its_project() {
             &their_agent,
             BridgeAction::AddWorkspaceAgent {
                 workspace_id: elsewhere.clone(),
-                notify_user: None,
+                level: None,
                 harness: None,
                 model: None,
                 effort: None,
@@ -1563,7 +1565,7 @@ pub(super) fn handed_over(state: &mut AppState, project_id: &str, body: &str) ->
             &agent_id,
             BridgeAction::AddWorkspaceAgent {
                 workspace_id: workspace_id.clone(),
-                notify_user: None,
+                level: None,
                 harness: None,
                 model: None,
                 effort: None,
@@ -1797,7 +1799,9 @@ fn a_mid_turn_message_reaches_no_agent_either() {
                     attachments: Vec::new(),
                     still_working: body == "still reading",
                     body: body.to_string(),
-                    options: Vec::new(),
+                    waiting: false,
+                    blocked: false,
+                    alert: None,
                 },
             )
             .expect("a workspace agent speaks mid-turn");

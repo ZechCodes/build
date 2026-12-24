@@ -21,6 +21,9 @@ import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 
 import { messageOf } from "./text.js";
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
+import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
+import { levelOfOptionId } from "./attentionLevel.js";
+import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
 import { tasksPushKinds } from "./trackerPush.js";
 import { notifyError } from "./notify.js";
 import {
@@ -61,6 +64,7 @@ import { anchorTop, followConversation, paintKeepingPlace, wireReaderMotion } fr
 import { createOpeningPosition } from "./openingPosition.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
+import { createAlertPanelSlot } from "./alertPanel.js";
 import { keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
 import { taskAttachmentRefusal } from "./taskAttachments.js";
@@ -78,7 +82,8 @@ import { notifyCommandFailure } from "./commandRefusal.js";
 import { createTaskHeader } from "./trackerTaskHeader.js";
 import { createTaskHeaderScroll } from "./taskHeaderScroll.js";
 import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
-import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadataEdits.js";
+import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
+import { createTaskMetadataActions } from "./taskMetadataActions.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
 import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
@@ -295,16 +300,14 @@ export function mountTaskPage(host, options) {
     busy: bodyWrites.busy,
     save: bodyWrites.save,
   });
-  const update = (field, whatFailed) => (value) => write({ field, value, ...(field === "status" ? { columns: state.columns } : {}) }, whatFailed);
   const header = createTaskHeader({
     scope: { ...secretFormScope, onEdgesChanged: () => void refresh() },
     catalog: state.catalog, refreshCatalog: state.refreshCatalog,
     navigate: state.navigate,
     actions: {
-      status: update("status", "Could not move this task"),
-      priority: update("priority", "Could not set the priority"),
-      labels: (label, present) => write({ field: "labels", label, present }, "Could not set the labels"),
+      ...createTaskMetadataActions({ state, readOnly: () => archiveView.readOnly(), dispatch: dispatchMetadata }),
       subtasks: subtasks.open,
+      level: (optionId) => void pickLevel(levelPlace(), levelOfOptionId(optionId)),
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
   });
@@ -321,6 +324,18 @@ export function mountTaskPage(host, options) {
   // Comments on their way. It listens after the draft, so the box has let go
   // of its words when their row is drawn.
   const outgoing = watchTaskCommentOutbox(state, () => paint());
+
+  const levelPlace = () => ({
+    deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId, number: state.task?.number,
+  });
+  const repaintLevel = ({ deviceId, taskId }) => {
+    if (!state.disposed && deviceId === state.deviceId && taskId === state.taskId) paint();
+  };
+  const stopFollowingLevels = onLevelPicked(repaintLevel);
+  // The stored record says whether this device keeps levels at all.
+  const stopFollowingLevelSupport = onAlertsChanged((deviceId) => {
+    if (!state.disposed && deviceId === state.deviceId) paint();
+  });
 
   const groups = () => assignableAgents(state.feed(), state.projectKey);
   const projectWorkspaces = () => (state.feed()?.workspaces || [])
@@ -481,10 +496,15 @@ export function mountTaskPage(host, options) {
     forTask: state.reviewForTaskSupported,
     unreadFrom: visit.boundary(),
     links: taskLinkRows(state.task, place(), state.feed()),
+    level: keepsAlerts(state.deviceId) ? shownLevel(levelPlace(), state.task) : null,
     watch: {}, // The held head button paints its current cached attributes in place.
     readOnly: archiveView.readOnly(),
     dismissingAsks,
     canEditBody: bodyEditor.canEdit() && !archiveView.readOnly(),
+  });
+
+  const alertPanel = createAlertPanelSlot({
+    deviceId: state.deviceId, nameOf: (agentId) => agentLabels(groups())[agentId],
   });
 
   /** Anything but a task: the missing notice, or nothing while the first
@@ -500,6 +520,7 @@ export function mountTaskPage(host, options) {
     commentReviewActions?.dispose();
     commentReviewActions = null;
     leaveVoice();
+    alertPanel.dispose();
     commentBar?.dispose();
     commentBar = null;
     host.innerHTML = html;
@@ -671,6 +692,7 @@ export function mountTaskPage(host, options) {
     if (patchTimeline(parts.timeline, painted.has("timeline"))) painted.add("timeline");
     wire(painted);
     syncCommentBox();
+    alertPanel.show(host.querySelector("[data-alert-panel]"), { kind: "task", taskId: state.taskId });
     commentRecovery?.sync();
     syncCommentBar();
     syncSubtasks(context);
@@ -1224,16 +1246,6 @@ export function mountTaskPage(host, options) {
     }
   }
 
-  function write(edit, whatFailed) {
-    if (archiveView.readOnly()) return Promise.resolve(false);
-    const owner = captureTaskAction(state);
-    return enqueueTaskMetadataEdit({
-      owner, base: taskAddress(owner.deviceId, owner.projectId, owner.taskId), edit,
-      dispatch: dispatchMetadata,
-      onFailure: (error) => { if (!state.disposed) notifyError(whatFailed, messageOf(error)); },
-    });
-  }
-
   /// What a comment would carry, or null when there is nothing to send yet.
   /// A comment that is only a screenshot is a comment, so the tray can carry
   /// one on its own — but a file still going up is not one yet.
@@ -1738,6 +1750,8 @@ export function mountTaskPage(host, options) {
       editsWatcher();
       columnsWatcher();
       contentHeaderWatcher();
+      stopFollowingLevels();
+      stopFollowingLevelSupport();
       stopWatchControl();
       stopWatchControlLifetime();
       stopOrdinaryMutations();
@@ -1754,6 +1768,7 @@ export function mountTaskPage(host, options) {
       timelineNavigation.dispose();
       commentReviewActions?.dispose();
       leaveVoice();
+      alertPanel.dispose();
       commentBar?.dispose();
       attachments.dispose();
     },

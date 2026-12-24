@@ -8,11 +8,13 @@
 // same verb the rail ensures it with (core/agentRailContext.js), so an owner
 // nobody has opened yet is minted rather than refused.
 //
-// `agent.add` carries no `made_by_agent`, so the bridge watches the new
-// conversation for the user: it lands in the watched inbox from creation.
+// The agent starts at the level the reader picked. A device without levels is
+// sent none: `agent.add` carries no `made_by_agent`, so its bridge watches the
+// new conversation for the user from creation.
 
 import { normalizedAgentName } from "./agentName.js";
 import { rememberCreatedAgent } from "./createdAgents.js";
+import { levelParam } from "./levelField.js";
 import { conversationRoute } from "./router.js";
 import { AGENT_PLACEMENTS } from "./inboxCreateModel.js";
 import { newWorkspaceRequest, requestedWorkspace } from "./inboxCreateWorkspace.js";
@@ -65,6 +67,7 @@ export async function createInboxAgent({ call, project, draft, capabilities, cre
     creation_id: creationId,
     ...owner.roleParams,
     ...(name ? { name } : null),
+    ...levelParam(project.deviceId, draft.level),
   });
   const agent = added?.agent;
   if (!agent?.id) throw Object.assign(new Error("agent.add did not return the created agent"), { uncertain: true });

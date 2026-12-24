@@ -71,6 +71,8 @@ import { secretsChangedOn } from "./secretMetadataEvents.js";
 import { webhooksChangedOn } from "./webhookEvents.js";
 import { projectLibraryChangedOn } from "./projectPages/events.js";
 import { rememberWebhookSupport } from "./webhookCache.js";
+import { rememberAlertSupport } from "./alertCache.js";
+import { alertsChangedOn } from "./alertEvents.js";
 import { secretManagementSupport, supportsManagementCoverage } from "./secretManagementSupport.js";
 import { rememberNeedsYouRule } from "./needsYouRule.js";
 import { rememberBranchDelete } from "./branchDeleteSupport.js";
@@ -132,6 +134,7 @@ const NO_CAPABILITIES = Object.freeze({
   environments: Object.freeze({ list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false }),
   workspaces: Object.freeze({ measureSizes: false, setLocked: false }),
   webhooks: Object.freeze({ v1: false }),
+  alerts: Object.freeze({ v1: false }),
   rift: Object.freeze({ install: false }),
 });
 
@@ -1091,6 +1094,10 @@ const DEVICE_EVENTS = new Map([
     const state = bridgeFor(deviceId);
     if (state?.current() && state.adapter?.capabilities.webhooks?.v1) webhooksChangedOn(deviceId, payload);
   }],
+  ["alerts.changed", (payload, deviceId) => {
+    const state = bridgeFor(deviceId);
+    if (state?.current() && state.adapter?.capabilities.alerts?.v1) alertsChangedOn(deviceId, payload);
+  }],
   ["project.library_changed", (payload, deviceId) => projectLibraryChangedOn(deviceId, payload)],
 ]);
 
@@ -1249,6 +1256,7 @@ function rememberGreetingEvidence(deviceId, greeting, adapter, isCurrent, isHist
   void rememberCompactionSupport(deviceId, adapter.capabilities, current);
   void rememberSubtaskSupport(deviceId, adapter.capabilities, current);
   void rememberWebhookSupport(deviceId, adapter.capabilities, current);
+  void rememberAlertSupport(deviceId, adapter.capabilities, current);
 }
 
 function acceptCurrentGreeting(current, isCurrent, acceptGreeting, greeting) {

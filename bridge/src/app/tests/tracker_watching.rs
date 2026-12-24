@@ -316,7 +316,7 @@ fn agent_files(
     state: &mut AppState,
     who: &(String, String),
     title: &str,
-    notify_user: Option<bool>,
+    level: Option<crate::alert::AttentionLevel>,
 ) -> String {
     let filed = state
         .on_agent_mcp_action(
@@ -330,8 +330,7 @@ fn agent_files(
                 priority: None,
                 track: None,
                 attachments: Vec::new(),
-                notify_user,
-                mention_user: None,
+                level,
                 placement: Default::default(),
             },
         )
@@ -388,32 +387,44 @@ fn watching_twice_writes_nothing_the_second_time() {
     assert_eq!(event_kinds(&mut state, &id), vec!["created"]);
 }
 
-/// Saying something on a task is caring about it, and so is being handed it.
+/// Only the user's own choice of level changes it: neither saying something
+/// on a muted task nor being handed it does.
 #[test]
-fn commenting_or_being_handed_a_task_starts_the_user_watching() {
+fn commenting_or_being_handed_a_task_leaves_its_level() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
 
-    let spoken = agent_files(&mut state, &who, "spoken on", Some(false));
+    let spoken = agent_files(
+        &mut state,
+        &who,
+        "spoken on",
+        Some(crate::alert::AttentionLevel::Muted),
+    );
     state.handle(req("tasks.unwatch", json!({ "task_id": spoken })));
     let said = state.handle(req(
         "tasks.comment",
         json!({ "task_id": spoken, "body": "which name did you want?" }),
     ));
     assert_eq!(said["ok"], true, "{said:?}");
-    assert_eq!(said["result"]["task"]["watched"], true, "{said:?}");
+    assert_ne!(said["result"]["task"]["watched"], true, "{said:?}");
+    assert_eq!(said["result"]["task"]["level"], "muted", "{said:?}");
 
-    let handed = agent_files(&mut state, &who, "handed over", Some(false));
+    let handed = agent_files(
+        &mut state,
+        &who,
+        "handed over",
+        Some(crate::alert::AttentionLevel::Muted),
+    );
     state.handle(req("tasks.unwatch", json!({ "task_id": handed })));
     let assigned = state.handle(req(
         "tasks.assign",
         json!({ "task_id": handed, "assignee": { "kind": "user" } }),
     ));
     assert_eq!(assigned["ok"], true, "{assigned:?}");
-    assert_eq!(assigned["result"]["task"]["watched"], true, "{assigned:?}");
-    assert_eq!(row_for(&mut state, &handed)["assigned_to_user"], true);
+    assert_ne!(assigned["result"]["task"]["watched"], true, "{assigned:?}");
+    assert_eq!(assigned["result"]["task"]["level"], "muted", "{assigned:?}");
 }
 
 /// An agent's task reaches the user because the device says so, or because
@@ -450,24 +461,28 @@ fn an_agents_task_reaches_the_user_by_the_setting_or_by_asking() {
         "not the user's business until somebody says it is"
     );
 
-    let asked = agent_files(&mut state, &who, "the user asked for this", Some(true));
+    let asked = agent_files(
+        &mut state,
+        &who,
+        "the user asked for this",
+        Some(crate::alert::AttentionLevel::Messages),
+    );
     assert_eq!(
         task(&mut state, &asked)["watched"],
         true,
-        "`notify_user` says so outright"
+        "the agent named the level outright"
     );
 }
 
-/// `notify_user` on a write that touches a task that already exists puts
-/// that task in front of the user; without it, nothing moves.
+/// An alert on a task that already exists changes nothing the user follows.
 #[test]
-fn notify_user_on_a_comment_or_an_assignment_puts_the_task_in_the_inbox() {
+fn an_update_on_a_comment_leaves_the_task_as_the_user_has_it() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
     // With the device setting on, everything an agent files is watched
-    // already; turn it off so what `notify_user` does is the only thing
+    // already; turn it off so what the alert does is the only thing
     // moving.
     state.handle(req(
         "settings.set",
@@ -486,8 +501,7 @@ fn notify_user_on_a_comment_or_an_assignment_puts_the_task_in_the_inbox() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .expect("an agent comments");
@@ -506,13 +520,12 @@ fn notify_user_on_a_comment_or_an_assignment_puts_the_task_in_the_inbox() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: Some(true),
-                mention_user: None,
+                alert: Some(crate::alert::AlertDraft::update()),
             },
         )
         .expect("an agent asks the user");
-    assert_eq!(told["task"]["watched"], true, "{told:?}");
-    assert_eq!(row_for(&mut state, &loud)["number"], json!(2));
+    assert_ne!(told["task"]["watched"], true, "{told:?}");
+    assert!(task_rows(&mut state).is_empty());
 }
 
 /// The read mark is how far the user has read, and it never moves backwards —
@@ -523,7 +536,12 @@ fn the_read_mark_never_moves_backwards_and_clears_the_count() {
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
-    let id = agent_files(&mut state, &who, "unread", Some(true));
+    let id = agent_files(
+        &mut state,
+        &who,
+        "unread",
+        Some(crate::alert::AttentionLevel::Messages),
+    );
     for body in ["one", "two"] {
         state
             .on_agent_mcp_action(
@@ -535,8 +553,7 @@ fn the_read_mark_never_moves_backwards_and_clears_the_count() {
                     refs: Vec::new(),
                     track: None,
                     attachments: Vec::new(),
-                    notify_user: None,
-                    mention_user: None,
+                    alert: None,
                 },
             )
             .expect("an agent says something");
@@ -587,8 +604,7 @@ fn dismiss_ask_acknowledges_one_comment_and_is_idempotent() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: Some(true),
+                alert: Some(crate::alert::AlertDraft::ask()),
             },
         )
         .unwrap();
@@ -630,7 +646,12 @@ fn the_unread_count_leaves_out_the_users_own_words() {
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
-    let id = agent_files(&mut state, &who, "mine", None);
+    let id = agent_files(
+        &mut state,
+        &who,
+        "mine",
+        Some(crate::alert::AttentionLevel::Messages),
+    );
     let entries = timeline(&mut state, &id);
     let newest = entries.last().unwrap()["id"].as_str().unwrap().to_string();
     state.handle(req(
@@ -658,8 +679,7 @@ fn the_unread_count_leaves_out_the_users_own_words() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .expect("an agent answers");
@@ -675,7 +695,12 @@ fn an_inbox_row_says_what_last_happened_in_the_readers_voice() {
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
-    let id = agent_files(&mut state, &who, "Kanban drag does not persist", Some(true));
+    let id = agent_files(
+        &mut state,
+        &who,
+        "Kanban drag does not persist",
+        Some(crate::alert::AttentionLevel::Messages),
+    );
     state
         .on_agent_mcp_action(
             &who.0,
@@ -838,7 +863,12 @@ fn the_list_carries_each_watched_tasks_unread_count() {
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
-    let id = agent_files(&mut state, &who, "watched", Some(true));
+    let id = agent_files(
+        &mut state,
+        &who,
+        "watched",
+        Some(crate::alert::AttentionLevel::Messages),
+    );
     let quiet = task_id(&filed(&mut state, &project_id, "put down"));
     state.handle(req("tasks.unwatch", json!({ "task_id": quiet })));
     let listed = |state: &mut AppState, task_id: &str| -> Value {
@@ -890,8 +920,7 @@ fn the_list_carries_each_watched_tasks_unread_count() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .expect("an agent answers");

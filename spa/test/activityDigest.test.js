@@ -11,6 +11,7 @@ import {
   activityRunSummary,
   digestCovering,
   firstLine,
+  lastRunBoundary,
   mergeActivityDigests,
   runDigestToFetch,
 } from "../src/core/activityDigest.js";
@@ -396,5 +397,28 @@ describe("the run a press has to fetch", () => {
 
   it("asks for nothing for a sequence no digest covers", () => {
     expect(runDigestToFetch(digests, 55, closed(created(55)))).toBe(null);
+  });
+});
+
+describe("a status line in a run", () => {
+  const status = (sequence, meat) => entry(sequence, "status", meat, { statusLine: true, icon: "✓" });
+
+  it("takes the head when it is newer than every call", () => {
+    const run = [entry(5, "tool_use", "Read a.js"), status(6, "#459 approved"), entry(7, "reasoning", "Next.")];
+    expect(activityRunSummary([digest(1, 5, 5, lastCall(5, "Read a.js"))], run)).toMatchObject({ meat: "#459 approved", icon: "✓" });
+  });
+
+  it("gives the head to a newer call, held or digested", () => {
+    expect(activityRunSummary([], [status(5, "#459 approved"), entry(6, "tool_use", "Read a.js")]).meat).toBe("Read a.js");
+    expect(activityRunSummary([digest(6, 9, 4, lastCall(8, "Read b.js"))], [status(5, "#459 approved"), entry(9, "reasoning", "Next.")]).meat)
+      .toBe("Read b.js");
+  });
+
+  it("marks where the bridge's newest run can start", () => {
+    const event = (sequence, kind) => ({ type: "event", data: { sequence, event: kind } });
+    const post = { type: "message", data: { sequence: 1 } };
+    expect(lastRunBoundary([event(1, "tool_use")])).toBe(0);
+    expect(lastRunBoundary([post, event(2, "tool_use")])).toBe(1);
+    expect(lastRunBoundary([post, event(2, "tool_use"), event(3, "done"), event(4, "narration")])).toBe(3);
   });
 });

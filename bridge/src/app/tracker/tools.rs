@@ -16,8 +16,9 @@ use super::scoped::mutation::{Mutation, TaskAdmission};
 use super::{
     edits,
     secret_receipts::{claim_descriptors, task_secret_store_message},
-    AssignTarget, StoredAnswer, TaskWrite,
+    AssignTarget, TaskWrite,
 };
+use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
 use crate::app::conversations::AttachmentAuthor;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::VerbReply;
@@ -82,10 +83,6 @@ impl AppState {
             Ok(Some(reply)) => return Some(Ok(reply.into())),
             Err(error) => return Some(Err(error)),
         }
-        let watch_baseline = match self.watch_baseline_for_action(&scope, action) {
-            Ok(baseline) => baseline,
-            Err(refusal) => return Some(Err(refusal)),
-        };
         let answered = match action {
             BridgeAction::TrackerListTasks {
                 state,
@@ -117,8 +114,7 @@ impl AppState {
                 labels,
                 priority,
                 attachments,
-                notify_user,
-                mention_user,
+                level,
                 placement,
                 ..
             } => self.create_task_as_agent(
@@ -129,8 +125,7 @@ impl AppState {
                 labels,
                 priority,
                 attachments,
-                notify_user,
-                mention_user,
+                *level,
                 placement,
                 waiting_on,
                 secret.as_ref(),
@@ -141,8 +136,7 @@ impl AppState {
                 body,
                 refs,
                 attachments,
-                mention_user,
-                notify_user,
+                alert,
                 ..
             } => match split_deferred(self.comment_task_as_agent(
                 &scope,
@@ -151,8 +145,7 @@ impl AppState {
                 refs,
                 attachments,
                 CommentAsks {
-                    mentions_user: mention_user.unwrap_or(false),
-                    notifies_user: notify_user.unwrap_or(false),
+                    alert: alert.clone(),
                     metadata: Value::Null,
                     post: None,
                     secret,
@@ -169,8 +162,7 @@ impl AppState {
                 anchor,
                 reply_to,
                 opinion,
-                mention_user,
-                notify_user,
+                alert,
                 ..
             } => match split_deferred(self.comment_task_as_agent(
                 &scope,
@@ -179,8 +171,7 @@ impl AppState {
                 refs,
                 attachments,
                 CommentAsks {
-                    mentions_user: mention_user.unwrap_or(false),
-                    notifies_user: notify_user.unwrap_or(false),
+                    alert: alert.clone(),
                     metadata: json!({"anchor": anchor, "reply_to": reply_to, "opinion": opinion}),
                     post: anchor
                         .as_ref()
@@ -188,7 +179,6 @@ impl AppState {
                         .map(|_| DeferredCommentPost {
                             scope: scope.clone(),
                             action: action.clone(),
-                            watch_baseline: watch_baseline.clone(),
                         }),
                     secret,
                 },
@@ -207,7 +197,6 @@ impl AppState {
                         return Some(Ok(self.defer_assignment_tracking(
                             &scope,
                             action,
-                            watch_baseline.as_deref(),
                             work,
                             accepted.operation,
                         )))
@@ -302,20 +291,18 @@ impl AppState {
             } => self.place_task_as_agent(&scope, task_id, placement, task_admission.footprint()),
             _ => return None,
         };
-        let answered = self.also_track(&scope, action, answered);
         Some(
-            self.also_watch(&scope, action, answered, watch_baseline.as_deref())
+            self.also_track(&scope, action, answered)
                 .map(VerbReply::from),
         )
     }
 
-    /// The assignment's returned delivery, wrapped so that tracking and the
-    /// watch apply once it lands. Work it cannot follow up goes back as is.
+    /// The assignment's returned delivery, wrapped so that tracking
+    /// applies once it lands. Work it cannot follow up goes back as is.
     fn defer_assignment_tracking(
         &mut self,
         scope: &TaskScope,
         action: &BridgeAction,
-        baseline: Option<&str>,
         work: DeferredWork,
         operation: Option<String>,
     ) -> VerbReply {
@@ -323,7 +310,7 @@ impl AppState {
             return VerbReply::deferred(work);
         };
         let followup = (|| {
-            if !(wants_tracking(action) || wants_the_user_told(action)) {
+            if !wants_tracking(action) {
                 return None;
             }
             let operation = operation?;
@@ -341,7 +328,6 @@ impl AppState {
                     scope: scope.clone(),
                     sender,
                     action: action.clone(),
-                    baseline: baseline.map(str::to_owned),
                     operation,
                 },
             ))
@@ -385,150 +371,6 @@ impl AppState {
             Err(why) => eprintln!("track {task_id} alongside the write: {why}"),
         }
         Ok(answered)
-    }
-
-    /// Honour `notify_user` on a write that carried it (spec: Tasks →
-    /// Watching).
-    ///
-    /// Beside `also_track` and for the same reason: the task a create
-    /// concerns does not exist until its answer names it. Where tracking puts
-    /// the AGENT on the task, this puts the task in the USER's inbox — the
-    /// agent saying "you asked for this, so you should see it".
-    ///
-    /// Quiet about its own failure. The write landed and is durable; reporting
-    /// the call as failed would invite the agent to make it twice.
-    fn also_watch(
-        &mut self,
-        scope: &TaskScope,
-        action: &BridgeAction,
-        answered: Result<Value, String>,
-        baseline: Option<&str>,
-    ) -> Result<Value, String> {
-        let mut answered = answered?;
-        let to_the_top = watches_the_top(action);
-        if finished_by(action, &answered["task"]) || (!to_the_top && !wants_the_user_told(action)) {
-            return Ok(answered);
-        }
-        let Some(task_id) = answered["task"]["id"].as_str().map(str::to_string) else {
-            return Ok(answered);
-        };
-        let Ok((project_id, task)) = self.tracker_task(&task_id) else {
-            return Ok(answered);
-        };
-        let mut watch_the_piece = wants_the_user_told(action);
-        if to_the_top && task.links.parent_task_id.is_some() {
-            let watched_the_top =
-                self.watch_the_top_instead(scope, &project_id, task.clone(), &mut answered);
-            watch_the_piece = !watched_the_top || asks_on_the_piece(action);
-        }
-        if !watch_the_piece {
-            return Ok(answered);
-        }
-        match self.set_watching_after(&project_id, task, true, scope.actor.clone(), baseline) {
-            Ok(watched) => replace_task_reply(&mut answered, watched),
-            Err(why) => eprintln!("show {task_id} to the user alongside the write: {why}"),
-        }
-        Ok(answered)
-    }
-
-    /// Watch the top-level task a sub-task is part of, rather than the piece
-    /// (#1217): the user follows their ask, and the piece's news reaches them
-    /// from there. The answer names the task watched, because it is not the
-    /// one the call was about.
-    ///
-    /// The watch starts after the ancestor's latest entry: the write that
-    /// asked landed on the piece, so nothing on the ancestor is news yet.
-    ///
-    /// A finished ask (Done or closed) the user is not already watching is
-    /// not reopened in their inbox for a piece's news: the answer is `false`
-    /// and the caller watches the piece itself.
-    fn watch_the_top_instead(
-        &mut self,
-        scope: &TaskScope,
-        project_id: &str,
-        task: Task,
-        answered: &mut Value,
-    ) -> bool {
-        let watched = self.ancestor_to_watch(task).and_then(|top| {
-            let Some(top) = top else {
-                return Ok(None);
-            };
-            let baseline = self.latest_timeline_entry(&top)?;
-            let top_id = top.id.clone();
-            self.watch_ancestor_after(project_id, top, scope.actor.clone(), baseline.as_deref())
-                .map(|_| Some(top_id))
-        });
-        match watched {
-            Ok(Some(top_id)) => {
-                answered["watched_task_id"] = json!(top_id);
-                true
-            }
-            Ok(None) => false,
-            Err(why) => {
-                eprintln!("show the top-level task to the user alongside the write: {why}");
-                true
-            }
-        }
-    }
-
-    /// The top-level task a sub-task's `notify_user` watches, or `None` when
-    /// that ask is finished and unwatched, so the piece is watched itself.
-    fn ancestor_to_watch(&self, task: Task) -> Result<Option<Task>, String> {
-        let top = self.top_level_ancestor(task)?;
-        Ok((top.watched || !is_finished(&top)).then_some(top))
-    }
-
-    /// Whether `notify_user` alone, on a comment on `task`, starts the user
-    /// watching `task` itself. On a sub-task it watches the ask from after
-    /// the comment, which does not show them the comment.
-    pub(super) fn notifying_watches_the_task(&self, task: &Task) -> bool {
-        task.links.parent_task_id.is_none()
-            || matches!(self.ancestor_to_watch(task.clone()), Ok(None))
-    }
-
-    /// The newest entry on an unwatched task's timeline: where a watch that
-    /// starts now begins counting news. `None` for a task already watched.
-    fn latest_timeline_entry(&mut self, task: &Task) -> Result<Option<String>, String> {
-        if task.watched {
-            return Ok(None);
-        }
-        let timeline = self
-            .tracker_store()?
-            .load_tracker_timeline(&task.id)
-            .stored()?;
-        Ok(timeline
-            .iter()
-            .map(super::inbox::entry_id)
-            .max_by_key(|id| super::inbox::when(id))
-            .map(str::to_string))
-    }
-
-    /// Capture the actual timeline cursor before a notifying write lands.
-    /// This is under the same app lock as the write and its resulting watch.
-    fn watch_baseline_for_action(
-        &mut self,
-        scope: &TaskScope,
-        action: &BridgeAction,
-    ) -> Result<Option<String>, String> {
-        if !wants_the_user_told(action) {
-            return Ok(None);
-        }
-        let task_id = match action {
-            BridgeAction::TrackerCommentTask { task_id, .. }
-            | BridgeAction::TrackerReviewCommentTask { task_id, .. }
-            | BridgeAction::TrackerAssignTask { task_id, .. }
-            | BridgeAction::TrackerRetryTaskDelivery { task_id, .. }
-            | BridgeAction::TrackerPlaceTask { task_id, .. } => task_id,
-            _ => return Ok(None),
-        };
-        let task = self.task_of_this_agents_project(scope, task_id)?;
-        if matches!(
-            action,
-            BridgeAction::TrackerCommentTask { .. } | BridgeAction::TrackerReviewCommentTask { .. }
-        ) {
-            task.require_commentable()?;
-        }
-        self.latest_timeline_entry(&task)
     }
 
     /// Which project's tasks this agent reaches, and whose name goes on what
@@ -635,9 +477,6 @@ impl AppState {
         if let Some(notice) = comment.review_notice {
             read["review_notice"] = json!(notice);
         }
-        if comment.notifies_user {
-            read["notifies_user"] = json!(true);
-        }
         if let Some(reading) = &comment.author_context {
             read["author_context"] = json!(reading);
         }
@@ -684,8 +523,7 @@ impl AppState {
         labels: &[String],
         priority: &Option<String>,
         attachments: &[Value],
-        notify_user: &Option<bool>,
-        mention_user: &Option<bool>,
+        level: Option<AttentionLevel>,
         placement: &Placement,
         waiting_on: &[crate::store::WaitingOnEdge],
         secret: Option<&TaskSecretRequest>,
@@ -701,9 +539,6 @@ impl AppState {
         let mut params = asked(&[("body", body), ("status", status), ("priority", priority)]);
         params["title"] = json!(title);
         params["labels"] = json!(labels);
-        if let Some(asked) = notify_user {
-            params["notify_user"] = json!(asked);
-        }
         let mut draft = edits::drafted_task(&params, &project_path, scope.actor.clone(), &now)?;
         if let Some(id) = new_task_id {
             draft.id = id.to_owned();
@@ -712,27 +547,20 @@ impl AppState {
         // title should not leave a copied recording behind it.
         params["attachments"] = json!(self.take_in_agent_files(attachments)?);
         draft.attachments = self.parse_task_attachments(&params, AttachmentAuthor::Agent)?;
-        // Whether the user hears about a task an AGENT filed. Two ways to
-        // say yes: the agent asked for it with `notify_user`, because the user
-        // asked for the task; or the device says every agent-filed task is
-        // worth seeing, which is the default. An agent filing for another
-        // agent, on a device that has turned that off, is not the user's
-        // business until somebody says it is.
-        //
-        // A sub-task is part of an ask the user is already on: `notify_user`
-        // there watches the top-level task instead (#1217, `also_watch`), so
-        // the piece itself is watched only when it asks the user something.
-        let notify_here = notify_user_asked(&params) && !placement.names_a_parent();
-        draft.watched =
-            mention_user.unwrap_or(false) || notify_here || self.watch_agent_filed_tasks;
-        let mut created = crate::tracker::TaskEvent::new(
+        // A task an agent files starts muted. The filing agent can name another
+        // level, and the device's own setting can start them all on messages.
+        if let Some(level) = level {
+            draft.set_level(level, LevelSetBy::Agent);
+        } else if self.watch_agent_filed_tasks {
+            draft.set_level(AttentionLevel::Messages, LevelSetBy::Build);
+        }
+        let created = crate::tracker::TaskEvent::new(
             &draft.id,
             scope.actor.clone(),
             crate::tracker::TaskEventKind::Created,
             json!({ "title": draft.title }),
             &now,
         );
-        created.mentions_user = mention_user.unwrap_or(false);
         let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
         let mut records = Vec::new();
         let result = self
@@ -889,9 +717,9 @@ impl AppState {
             anchor: metadata.anchor.map(Box::new),
             reply_to: metadata.reply_to,
             opinion: metadata.opinion.map(Box::new),
-            mentions_user: asks.mentions_user,
+            mentions_user: asks.alert.as_ref().is_some_and(AlertDraft::is_ask),
             ask_pending: false,
-            notifies_user: asks.notifies_user,
+            raises: asks.alert.map(Box::new),
             refs,
             attachments: Vec::new(),
             created_at: now.clone(),
@@ -917,8 +745,7 @@ impl AppState {
                 agent_files: attachments.to_vec(),
             });
         }
-        let write =
-            super::comments::comment_write(task, comment, metadata.expected_review_version, &now);
+        let write = super::comments::comment_write(task, comment, metadata.expected_review_version);
         self.commit_comment_write(
             &scope.project_id,
             write,
@@ -1087,20 +914,10 @@ impl AppState {
     }
 }
 
-/// The params a tool asked for: the keys it named, and no key at all for the
-/// ones it did not.
-///
-/// An absent argument is absent, never `null`. The verbs underneath read the
-/// PRESENCE of a key to tell "narrow by this" from "do not narrow", and a
-/// `null` is a value that says neither — `json!` would write one for every
-/// `None`, which is how a tool that filtered nothing would be refused for
-/// sending a status that is not a string.
-/// What an agent's comment asked of the user, kept on the comment: a mention
-/// (`mention_user`) and a notice (`notify_user`). Either one also watches the
-/// task ([`wants_the_user_told`]).
+/// What an agent's comment carries besides its words: the alert it raises, its
+/// review anchor and opinion, and any secret request.
 struct CommentAsks {
-    mentions_user: bool,
-    notifies_user: bool,
+    alert: Option<AlertDraft>,
     metadata: Value,
     post: Option<DeferredCommentPost>,
     secret: Option<TaskSecretRequest>,
@@ -1110,7 +927,6 @@ struct CommentAsks {
 pub(super) struct DeferredCommentPost {
     scope: TaskScope,
     action: BridgeAction,
-    watch_baseline: Option<String>,
 }
 
 impl AppState {
@@ -1132,22 +948,8 @@ impl AppState {
         post: &DeferredCommentPost,
         result: Value,
     ) -> Result<Value, String> {
-        let tracked = self.also_track(&post.scope, &post.action, Ok(result));
-        self.also_watch(
-            &post.scope,
-            &post.action,
-            tracked,
-            post.watch_baseline.as_deref(),
-        )
+        self.also_track(&post.scope, &post.action, Ok(result))
     }
-}
-
-/// Whether a tool call asked for the user to be told. Absent is no.
-pub(in crate::app) fn notify_user_asked(params: &Value) -> bool {
-    params
-        .get("notify_user")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
 }
 
 /// Where a task now sits, in the one word an agent's answer carries.
@@ -1161,6 +963,14 @@ fn placed_word(task: &Task) -> &'static str {
     }
 }
 
+/// The params a tool asked for: the keys it named, and no key at all for the
+/// ones it did not.
+///
+/// An absent argument is absent, never `null`. The verbs underneath read the
+/// PRESENCE of a key to tell "narrow by this" from "do not narrow", and a
+/// `null` is a value that says neither — `json!` would write one for every
+/// `None`, which is how a tool that filtered nothing would be refused for
+/// sending a status that is not a string.
 fn asked(fields: &[(&str, &Option<String>)]) -> Value {
     let mut params = json!({});
     for (key, value) in fields {
@@ -1171,7 +981,7 @@ fn asked(fields: &[(&str, &Option<String>)]) -> Value {
     params
 }
 
-// Tracking and watching can refresh the ordinary row after the accepted write.
+// Tracking can refresh the ordinary row after the accepted write.
 fn replace_task_reply(answer: &mut Value, mut updated: Value) {
     let secrets = answer["task"]
         .as_object_mut()
@@ -1179,67 +989,6 @@ fn replace_task_reply(answer: &mut Value, mut updated: Value) {
     answer["task"] = updated["task"].take();
     if let Some(secrets) = secrets {
         answer["task"]["secrets"] = secrets;
-    }
-}
-
-/// Whether this write asked for the user to be told about the task.
-///
-/// A create answers for itself — the draft is already marked watched or not,
-/// by the flag or the device setting — so only the writes that touch a task
-/// that already exists are here.
-fn wants_the_user_told(action: &BridgeAction) -> bool {
-    match action {
-        BridgeAction::TrackerCommentTask {
-            notify_user,
-            mention_user,
-            ..
-        }
-        | BridgeAction::TrackerReviewCommentTask {
-            notify_user,
-            mention_user,
-            ..
-        } => notify_user.unwrap_or(false) || mention_user.unwrap_or(false),
-        BridgeAction::TrackerAssignTask { notify_user, .. }
-        | BridgeAction::TrackerRetryTaskDelivery { notify_user, .. }
-        | BridgeAction::TrackerPlaceTask { notify_user, .. } => notify_user.unwrap_or(false),
-        _ => false,
-    }
-}
-
-/// A Done or closed task: an ask the user has seen finish.
-fn is_finished(task: &Task) -> bool {
-    task.is_finished()
-}
-
-/// Whether this write also asks the user something on the piece itself: a
-/// comment's `mention_user`. That watch stays on the piece beside the ask's.
-fn asks_on_the_piece(action: &BridgeAction) -> bool {
-    match action {
-        BridgeAction::TrackerCommentTask { mention_user, .. }
-        | BridgeAction::TrackerReviewCommentTask { mention_user, .. } => {
-            mention_user.unwrap_or(false)
-        }
-        _ => false,
-    }
-}
-
-/// Whether this write's `notify_user` is about the ask rather than the piece
-/// (#1217): on a sub-task it watches the top-level task instead. A question
-/// (`mention_user` on a comment) stays on the task it asks about, and a
-/// comment that both tells and asks watches both (`asks_on_the_piece`); a
-/// filing that asks either way watches its top-level task too.
-fn watches_the_top(action: &BridgeAction) -> bool {
-    match action {
-        BridgeAction::TrackerCreateTask {
-            notify_user,
-            mention_user,
-            ..
-        } => notify_user.unwrap_or(false) || mention_user.unwrap_or(false),
-        BridgeAction::TrackerCommentTask { notify_user, .. }
-        | BridgeAction::TrackerReviewCommentTask { notify_user, .. } => {
-            notify_user.unwrap_or(false)
-        }
-        action => wants_the_user_told(action),
     }
 }
 
@@ -1342,13 +1091,12 @@ impl TaskScope {
     }
 }
 
-/// A failed assignment never changes the requester's tracking or watch state.
-/// A successful delivery can apply those effects while its owner is current.
+/// A failed assignment never changes the requester's tracking.
+/// A successful delivery can apply it while its owner is current.
 struct AssignmentFollowup {
     scope: TaskScope,
     sender: McpConversationGeneration,
     action: BridgeAction,
-    baseline: Option<String>,
     operation: String,
 }
 
@@ -1369,8 +1117,7 @@ impl AssignmentFollowup {
         if !self.is_current(&mut app, task_id) {
             return Ok(answer);
         }
-        let tracked = app.also_track(&self.scope, &self.action, Ok(answer));
-        app.also_watch(&self.scope, &self.action, tracked, self.baseline.as_deref())
+        app.also_track(&self.scope, &self.action, Ok(answer))
     }
 
     fn is_current(&self, app: &mut AppState, task_id: &str) -> bool {

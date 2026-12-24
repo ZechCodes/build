@@ -195,7 +195,7 @@ describe("an attachment fetch that failed while the path was dead", () => {
     decode(640, 320);
     const host = paint(threadState);
     expect(card()).toBeNull();
-    expect(image().getAttribute("style")).toBe("width:640px;aspect-ratio:640 / 320");
+    expect(image().getAttribute("style")).toBe("width:636px;aspect-ratio:640 / 320");
     wireThreadAttachments(host, async () => { throw new Error("not asked"); }, threadState);
     expect(image().getAttribute("src")).toMatch(/^blob:/);
     expect(card()).toBeNull();

@@ -109,7 +109,7 @@ describe("an outcome carried by the agent's message", () => {
 
   // Before step 7 the record was the event and the message beside it carried
   // only `done`. Those threads are persisted and unmigrated, so the event keeps
-  // its row and the message beside it stays unmarked. The card it once drew is
+  // its line and the message beside it stays unmarked. The card it once drew is
   // gone with everyone else's.
   it("renders a pre-step-7 thread as a row without the card", () => {
     document.body.innerHTML = threadHtml({
@@ -119,9 +119,7 @@ describe("an outcome carried by the agent's message", () => {
       ],
     });
 
-    const event = document.querySelector(".thread-event");
-    expect(event.classList.contains("success")).toBe(true);
-    expect(event.textContent).toContain("Agent reported done");
+    expect(document.querySelector(".thread-activity-run").textContent).toContain("Agent reported done");
     expect(document.querySelector(".completion-report")).toBeNull();
     expect(document.querySelector(".thread-message .thread-outcome")).toBeNull();
   });

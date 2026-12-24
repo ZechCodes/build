@@ -10,6 +10,7 @@ import { onNavigationCommitted } from "../navigationLifetime.js";
 import { navigationCatalog } from "../navigationModel.js";
 import { subscribeFeed } from "../taskFeed.js";
 import { readTasksRecord } from "../trackerCache.js";
+import { mostThatFit } from "./listAnswers.js";
 import { createOpenHistory } from "./openHistory.js";
 import { livesIn, placedRows } from "./voiceRows.js";
 
@@ -181,12 +182,14 @@ export function currentBuildContext({ sources, onScreen, unsure, describe, share
   const { projects: project, workspaces: workspace, tasks, agents: agent } = onScreen;
   const task = tasks ?? sources.tasks.find((row) => row.key === selectedConversationKey());
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
+  const waiting = sources.tasks.filter((row) => row.waiting);
   const describeCurrent = (row) => row ? describe(row) : null;
-  return {
+  const context = {
     project: describeCurrent(project), workspace: describeCurrent(workspace),
     task: describeCurrent(task), agent: describeCurrent(agent),
     ...unsureContext(unsure, describe),
     selection: selection ? { start: selection.line_start, end: selection.line_end, ...(sharedSelection && { text: sharedSelection }) } : null,
-    tasks_waiting_on_user: sources.tasks.filter(({ waiting }) => waiting).length,
+    tasks_waiting_on_user: waiting.length,
   };
+  return mostThatFit(waiting.map(describe), (shown) => ({ status: "looked_up", ...context, waiting_tasks: shown }));
 }

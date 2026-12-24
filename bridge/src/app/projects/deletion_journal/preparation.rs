@@ -138,6 +138,8 @@ impl DeferredGitWork for PrepareDeletion {
     }
 }
 fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDeletionPlan, String> {
+    // Resolving the roots below would name whatever a link stands for.
+    refuse_linked_library(&captured.library)?;
     let mut plan = captured.plan.clone();
     plan.roots = plan
         .roots
@@ -176,6 +178,24 @@ fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDeletionPlan, 
         .collect::<Result<Vec<_>, String>>()?;
     plan.inventory = capture_plan_inventory(&plan)?;
     Ok(plan)
+}
+/// Build never links a project's library folder, so what a link there leads to
+/// is not Build's to delete. Only that folder is asked: the state folder above
+/// it may be a link.
+fn refuse_linked_library(library: &std::path::Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(library) {
+        Ok(found) if found.is_symlink() => Err(format!(
+            "Project deletion refused: its library folder {} is a link. Nothing was deleted. \
+             Remove the link, then retry project.delete",
+            library.display()
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "Project deletion refused: inspect library folder {}: {error}. Retry project.delete",
+            library.display()
+        )),
+    }
 }
 fn validate_paths(
     roots: &[PathBuf],

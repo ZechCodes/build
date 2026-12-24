@@ -138,6 +138,24 @@ fn pushed_alert_kinds(step: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// The alerts a step's push carried, and how many the bridge lists after it.
+fn assert_alerts(step: &Value, raised: &[&str], open: usize) {
+    assert_eq!(pushed_alert_kinds(step), raised, "{}", step["label"]);
+    assert_eq!(step["alerts"]["alerts"].as_array().unwrap().len(), open);
+}
+
+fn assert_asking_with_unread(step: &Value, task_id: &str, unread: u64) {
+    assert_eq!(step["detail"]["task"]["unread_count"], json!(unread));
+    let listed = step["list"]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"] == task_id)
+        .unwrap();
+    assert_eq!(listed["unread_count"], json!(unread));
+    assert_eq!(listed["has_pending_asks"], true, "reading answers nothing");
+}
+
 #[test]
 fn watched_task_inbox_wire_probe() {
     let (dir, repo) = init_repo();
@@ -296,17 +314,8 @@ fn watched_task_inbox_wire_probe() {
         json!({ "task_id": created_task, "event_id": ask_id }),
     );
     let created_read = reader.step("created_read", &created_task);
-    for (step, expected) in [(&created_ask, 1), (&created_read, 0)] {
-        assert_eq!(step["detail"]["task"]["unread_count"], json!(expected));
-        let listed = step["list"]["tasks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|task| task["id"] == created_task)
-            .unwrap();
-        assert_eq!(listed["unread_count"], json!(expected));
-        assert_eq!(listed["has_pending_asks"], true, "reading answers nothing");
-    }
+    assert_asking_with_unread(&created_ask, &created_task, 1);
+    assert_asking_with_unread(&created_read, &created_task, 0);
 
     // What the replay depends on: each step's push names its task on the
     // inbox subscription, and the answers after it say what changed.
@@ -330,16 +339,11 @@ fn watched_task_inbox_wire_probe() {
     assert_eq!(latest_comment(&commented)["alert"]["kind"], "update");
     assert_eq!(task_status(&done, &review), "done");
     // Each alert is pushed as it is raised, and reading its task ends neither.
-    for (step, raised, open) in [
-        (&chatter, vec![], 0),
-        (&commented, vec!["update"], 1),
-        (&read, vec![], 1),
-        (&created_ask, vec!["ask"], 2),
-        (&created_read, vec![], 2),
-    ] {
-        assert_eq!(pushed_alert_kinds(step), raised, "{}", step["label"]);
-        assert_eq!(step["alerts"]["alerts"].as_array().unwrap().len(), open);
-    }
+    assert_alerts(&chatter, &[], 0);
+    assert_alerts(&commented, &["update"], 1);
+    assert_alerts(&read, &[], 1);
+    assert_alerts(&created_ask, &["ask"], 2);
+    assert_alerts(&created_read, &[], 2);
     assert_eq!(read["detail"]["task"]["read_through"], json!(comment_id));
 
     println!(

@@ -35,6 +35,13 @@ export const SQL_ADMISSION_TIMEOUT_MS = 12000;
  *  after a receipt is long enough to be a real fault rather than a queue. */
 export const ANSWER_TIMEOUT_MS = 120000;
 
+/** What the bridge pushes while the peer is still being negotiated: its own
+ *  candidates, and what it learnt about ours. The channels must open before
+ *  they can carry the first greeting, and a report is sent only once, so both
+ *  are read ahead of it. They are sealed under this session's key and
+ *  establish no epoch. */
+const NEGOTIATION_PUSHES = new Set(["rtc.ice", "rtc.diagnostics"]);
+
 /**
  * One call's deadlines: local SQL admission, the path, then the answer.
  *
@@ -204,9 +211,7 @@ export function createSessionRpc({
   const acceptEpoch = (payload) => {
     const method = pending.get(payload?.id)?.method;
     if (method === "session.hello") return true;
-    // The peer needs bridge candidates before its channels can open and carry
-    // the first greeting. Session-authenticated ICE pushes establish no epoch.
-    if (!bridgeEpoch.current() && (bootstrapMethod(method) || payload?.type === "rtc.ice")) return true;
+    if (!bridgeEpoch.current() && (bootstrapMethod(method) || NEGOTIATION_PUSHES.has(payload?.type))) return true;
     return bridgeEpoch.accepts(payload);
   };
 

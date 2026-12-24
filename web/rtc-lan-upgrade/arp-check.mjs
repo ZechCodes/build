@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { createServer } from "../../spa/node_modules/vite/dist/node/index.js";
+import { createFixtureServer } from "./server.mjs";
 import { chromium } from "../../spa/node_modules/playwright-core/index.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
 const artifacts = process.argv[2];
 const mode = process.env.BUILD_RTC_LAN_MODE;
 const save = async (name, value) => {
@@ -13,20 +11,7 @@ const save = async (name, value) => {
   await writeFile(`${target}.tmp`, typeof value === "string" ? value : JSON.stringify(value, null, 2));
   await rename(`${target}.tmp`, target);
 };
-const server = await createServer({
-  root: path.resolve(here, "../../spa"), configFile: false,
-  server: { host: "127.0.0.1", port: 9001, strictPort: true, hmr: false, watch: null,
-    fs: { allow: [path.resolve(here, "../../..")] } },
-  plugins: [{ name: "arp-observation", resolveId(id) {
-    if (id === "/__lan_fixture__.mjs") return path.join(here, "browser.mjs");
-    if (id === "/__arp_observation__.mjs") return path.join(here, "arp-browser.mjs");
-  }, configureServer(vite) {
-    vite.middlewares.use("/fixture", (_request, response) => {
-      response.setHeader("Content-Type", "text/html");
-      response.end('<script type="module" src="/__lan_fixture__.mjs"></script>');
-    });
-  } }],
-});
+const server = await createFixtureServer(artifacts);
 let browser;
 let page;
 try {
@@ -36,6 +21,7 @@ try {
   page = await browser.newPage();
   page.on("console", (event) => console.log(event.type(), event.text()));
   page.on("pageerror", (error) => console.error("page error", error));
+  page.on("requestfailed", (request) => console.error("request failed", request.url(), request.failure()?.errorText));
   const answers = [];
   const hosts = [];
   const srflx = [];

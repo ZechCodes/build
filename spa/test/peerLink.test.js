@@ -223,24 +223,32 @@ const bridgeGenerationDiagnostic = (generation) => ({ type: "rtc.diagnostics", e
 const diagnosticsOf = (event) =>
   connectionDiagnosticHistory().filter((entry) => entry.event === event).map((entry) => entry.state);
 
+/** The real session filter between the bridge's pushes and a peer link: one
+ *  encrypted session that has not greeted its bridge yet. Its bridge answers
+ *  every offer; `receive` delivers whatever else that bridge sends. */
+function ungreetedSession() {
+  let deliver;
+  const wire = {
+    onEnvelope: (listener) => { deliver = listener; },
+    onClose: () => {},
+    send: async ({ payload }) => {
+      if (payload.method === "rtc.offer") {
+        deliver({ payload: { id: payload.id, ok: true, bridge_epoch: "boot-A", result: { sdp: "v=0 answer" } } });
+      }
+    },
+  };
+  const rpc = createSessionRpc({
+    sessionId: "ungreeted", sessionKeyB64: "test-key", deviceId: "test-device",
+    transport: { encryptFrame: async ({ frameFields }) => frameFields, decryptEnvelope: async ({ envelope }) => envelope },
+  });
+  rpc.rideOn(wire);
+  return { rpc, receive: (payload) => deliver({ payload: { bridge_epoch: "boot-A", ...payload } }) };
+}
+
 describe("openPeerLink", () => {
   it("adds relay-only bridge trickle through the encrypted session before any greeting", async () => {
     clearConnectionDiagnosticHistory();
-    let receive;
-    const wire = {
-      onEnvelope: (listener) => { receive = listener; },
-      onClose: () => {},
-      send: async ({ payload }) => {
-        if (payload.method === "rtc.offer") {
-          receive({ payload: { id: payload.id, ok: true, bridge_epoch: "boot-A", result: { sdp: "v=0 answer" } } });
-        }
-      },
-    };
-    const rpc = createSessionRpc({
-      sessionId: "relay-only", sessionKeyB64: "test-key", deviceId: "test-device",
-      transport: { encryptFrame: async ({ frameFields }) => frameFields, decryptEnvelope: async ({ envelope }) => envelope },
-    });
-    rpc.rideOn(wire);
+    const { rpc, receive } = ungreetedSession();
     const stood = stand({ signalImpl: (method, params) => rpc.call(method, params), onPush: rpc.onPush });
     let resolved;
     try {
@@ -249,7 +257,7 @@ describe("openPeerLink", () => {
       peer.localCandidateType = "relay";
       peer.remoteCandidateType = "relay";
       const candidate = { candidate: "candidate:1 1 udp 1 203.0.113.1 5000 typ relay", sdpMid: "0", sdpMLineIndex: 0 };
-      await receive({ payload: { type: "rtc.ice", bridge_epoch: "boot-A", candidate } });
+      await receive({ type: "rtc.ice", candidate });
       await tick();
       expect(rpc.bridgeEpoch.current()).toBeNull();
       expect(peer.remoteDescriptions).toEqual([{ type: "answer", sdp: "v=0 answer" }]);
@@ -1290,6 +1298,34 @@ describe("a session that landed on a relayed pair", () => {
     await vi.advanceTimersByTimeAsync(60000);
     expect(offers(signalled)).toBe(2);
     expect(resolved.transportPath()).toBe("turn");
+  });
+
+  it("tries once more for direct on an address the bridge resolved before the page greeted it", async () => {
+    const { rpc, receive } = ungreetedSession();
+    const reports = [
+      bridgeGenerationDiagnostic(1),
+      { type: "rtc.diagnostics", event: "mdns-resolved", reason: "direct-checks-no-success", candidates: { mdns_resolved: 1 } },
+    ];
+    const { resolved, signalled } = await landedOnRelay({
+      alsoDirect: "failed",
+      onPush: rpc.onPush,
+      signalImpl: async (method, params) => {
+        const answer = await rpc.call(method, params);
+        // Sent once, as soon as the bridge has the offer and our candidate.
+        reports.splice(0).forEach(receive);
+        return answer;
+      },
+    });
+    expect(rpc.bridgeEpoch.current()).toBeNull();
+    rpc.bridgeEpoch.acceptGreeting({ bridge_epoch: "boot-A", journal_incarnation: "journal-A", capabilities: ["bridge.epoch"] });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(offers(signalled)).toBe(2);
+    expect(connectionDiagnosticHistory().find((entry) => entry.event === "direct-pair"))
+      .toMatchObject({ state: "trying", reason: "mdns-resolved" });
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(offers(signalled)).toBe(2);
+    resolved.close();
+    rpc.close();
   });
 
   it.each(["failed", "in-progress", null])("uses one fresh restart for eligible unresolved sweep evidence with old browser host pairs %s", async (alsoDirect) => {

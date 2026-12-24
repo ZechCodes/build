@@ -9195,11 +9195,13 @@ errors; late replies cannot release replacement credits. Cache rendering and
 read coordination remain independent of these admission waits.
 
 `bridgeEpoch.js` accepts epoch/incarnation authority only from a current
-greeting. Before the first greeting, authenticated `rtc.ice` pushes and
-correlated bootstrap replies can reach the peer negotiation: its channels must
-open before `session.hello` can run. Other pushes, including `rtc.diagnostics`,
-retain the epoch guard. Once a greeting establishes authority, signaling also
-uses that guard. Application calls await the greeting, and every later
+greeting. Before the first greeting, authenticated `rtc.ice` and
+`rtc.diagnostics` pushes and correlated bootstrap replies can reach the peer
+negotiation: its channels must open before `session.hello` can run, and the
+bridge reports resolving the browser's name only once per ICE generation,
+usually before that greeting. The later retry for a direct path depends on that
+report. Other pushes retain the epoch guard. Once a greeting establishes
+authority, signaling also uses that guard. Application calls await the greeting, and every later
 app/terminal frame is fenced before correlation or push delivery. An unexpected UUID asks
 for a fresh greeting; it does not establish a newer epoch. Replacing an epoch
 settles unsent calls as `scope_ended` and handed-off calls as

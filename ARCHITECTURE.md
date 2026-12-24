@@ -2001,9 +2001,14 @@ refused. Loud speech in the background still counts as the user.
 Voice may answer a task's request only if the user can have heard it, on Always
 and Ask alike. `requestMemory.js` records each request a tool result gave the
 model in this session, and `controller.js` records when the user last spoke or
-pressed push to talk. If the request open now was not given before that moment,
-`requestDirectory.js` sends nothing and returns `request_changed` with the
-request itself. Opening a request on screen, a spoken update or approving a
+pressed push to talk. A reply clears every request waiting on its task, so all
+of them must have been given before that moment. Otherwise `requestDirectory.js`
+sends nothing and returns `request_changed` with the ones the user missed. Only
+a whole request counts (`requestText.js`). A list gives the first 160 bytes and
+marks a longer one `request_cut`; `read_task`, by task or by the request's ID,
+and `request_changed` give it in full. One over 3,000 bytes is never given in
+full, so voice refuses to answer it (`request_too_long`) and the user answers it
+in Build. Opening a request on screen, a spoken update or approving a
 question does not count as hearing it. The model being given a request does not
 prove it was read aloud correctly.
 

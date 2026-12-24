@@ -8,11 +8,12 @@ export function createRequestMemory() {
   const given = new Map();
   let listing;
   return {
-    /** Voice was given these. Rows that are not requests are passed over. */
-    give(rows) {
+    /** Voice was given the first of `rows`, as `shown`. A request cut short was
+     * not given, and rows that are not requests are passed over. */
+    give(rows, shown) {
       const now = performance.now();
-      for (const row of rows.filter(({ requestId }) => requestId)) {
-        const key = requestKey(row);
+      const whole = rows.slice(0, shown.length).filter(({ requestId }, index) => requestId && !shown[index].request_cut);
+      for (const key of whole.map(requestKey)) {
         if (!given.has(key)) given.set(key, now);
       }
     },

@@ -12,7 +12,6 @@ import { captureTaskDetailRead, readTaskRecord, taskAddress, writeTaskRecord } f
 import { isDismissedPost, isProvisionalItem } from "../thread.js";
 import { syncThreadWindow } from "../threadSync.js";
 import { displayText } from "./displayText.js";
-import { refused } from "./refusals.js";
 
 const LATEST = 5;
 
@@ -67,22 +66,6 @@ async function pullTask({ deviceId, projectId, taskId }, lifetime, commit) {
 }
 
 const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && answer.task.project_id === projectId;
-
-const latestComments = (timeline) =>
-  timeline.filter((entry) => entry.type === "comment" && entry.body && !entry.dismissed).slice(-LATEST);
-const spokenComment = ({ author, body }) => ({ role: author?.kind === "user" ? "user" : "other", text: displayText(body, 180) });
-
-/** `requests` are the comments shown, as a request row names one. Any of them
- * may be what the user is asked. */
-export async function readTask(target, lifetime, commit) {
-  const result = await taskDetail(target, lifetime, commit);
-  if (!result) return refused("task_not_read");
-  const { task, timeline = [] } = result.value;
-  const shown = latestComments(timeline);
-  return { status: "looked_up", number: task.number,
-    title: displayText(task.title), task_status: task.status, body: displayText(task.body, 640), comments: shown.map(spokenComment),
-    requests: shown.map(({ id, body }) => ({ target, requestId: id, text: body })) };
-}
 
 export async function recentMessages(target, lifetime, commit) {
   if (!target.conversationId || !target.threadId) return { error: "conversation_unavailable" };
@@ -140,3 +123,6 @@ export async function reviewChanges(target, snapshot, directory, comparison, lif
 export function pendingTaskAsks(detail) {
   return unreadAsks(detail.task, detail, true).filter((entry) => entry.ask_pending === true);
 }
+
+/** Exactly what a task asks, so that any change to one of its requests shows. */
+export const askedExactly = (asks) => asks.map(({ id, body }) => [id, body]);

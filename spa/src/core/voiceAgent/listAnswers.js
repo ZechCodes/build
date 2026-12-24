@@ -4,17 +4,18 @@ export const ANSWER_BYTES = 4096;
 const encoder = new TextEncoder();
 /** The bridge writes each `<` as \u003c, so that no name forges a model marker. */
 const asTheModelReads = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
-const size = (value) => encoder.encode(asTheModelReads(value)).length;
+/** How long a value is for the model. */
+export const bytesAsRead = (value) => encoder.encode(asTheModelReads(value)).length;
 
 /** The answer `wrap` makes of the most rows, in order, that fit in it. */
 export function mostThatFit(rows, wrap, limit = ANSWER_BYTES) {
   const whole = wrap(rows);
-  if (size(whole) <= limit) return whole;
+  if (bytesAsRead(whole) <= limit) return whole;
   let fits = 0;
   let tooMany = rows.length;
   while (tooMany - fits > 1) {
     const middle = Math.floor((fits + tooMany) / 2);
-    if (size(wrap(rows.slice(0, middle))) <= limit) fits = middle;
+    if (bytesAsRead(wrap(rows.slice(0, middle))) <= limit) fits = middle;
     else tooMany = middle;
   }
   return wrap(rows.slice(0, fits));

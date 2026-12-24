@@ -4,7 +4,7 @@
 import { readTaskRecord } from "../trackerCache.js";
 import { changedSince } from "../trackerModel.js";
 import { fromDevices } from "./context.js";
-import { pendingTaskAsks, taskDetail } from "./dataReads.js";
+import { askedExactly, pendingTaskAsks, taskDetail } from "./dataReads.js";
 
 const MOST_READS = 40;
 /** Voice gives up on a whole request after 12 seconds. */
@@ -15,7 +15,7 @@ const keyOf = ({ target }) => taskKey(target.deviceId, target.projectId, target.
 
 const requestRows = (row, asks) => asks.map((entry) => ({
   ...row, key: `request:${row.key}:${entry.id}`, kind: "request", requestId: entry.id,
-  text: entry.body, author: entry.author?.kind, pendingSet: asks.map(({ id }) => id),
+  text: entry.body, author: entry.author?.kind, pendingSet: askedExactly(asks),
 }));
 
 export const isRequest = ({ kind }) => kind === "request";

@@ -3,6 +3,7 @@ import { deviceKey } from "../deviceKey.js";
 import { isFinished } from "../trackerModel.js";
 import { taskConversationKey } from "../inboxConversations.js";
 import { displayText } from "./displayText.js";
+import { listedRequest } from "./requestText.js";
 
 const PROJECT_AGENT = "Project agent";
 const STARTED = new Set(["in_progress", "in_review"]);
@@ -108,12 +109,13 @@ const PLACE_BYTES = 64;
 const text = (key, value, limit = PLACE_BYTES) => value ? { [key]: displayText(value, limit) } : null;
 const PLACES = ["project", "environment", "device"];
 
-/** What the model is given of a row: an ID to act on, what it is, where it lives. */
-export function publicRow(row, ids) {
+/** What the model is given of a row: an ID to act on, what it is, where it lives.
+ * `requestOf` says how much of a request to give. */
+export function publicRow(row, ids, requestOf = listedRequest) {
   const where = PLACES.filter((place) => place !== row.kind).map((place) => text(place, row[place]));
   return Object.assign({ id: ids.of(row) },
     text("name", row.spokenName ?? row.name, NAME_BYTES), text("role", row.role), row.number && { number: row.number },
-    text("status", row.status), row.waiting && { waiting_on_user: true }, text("request", row.requestId && row.text, 160),
+    text("status", row.status), row.waiting && { waiting_on_user: true }, row.requestId && row.text && requestOf(row.text),
     text("assignee", row.assignee), text("workspace", row.workspace), text("task", row.task, NAME_BYTES),
     ...where, text("last_active", row.lastActive));
 }

@@ -14,6 +14,7 @@ import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
 import { pendingRequests } from "./pendingRequests.js";
 import { requestDirectory } from "./requestDirectory.js";
 import { createRequestMemory } from "./requestMemory.js";
+import { wholeRequest } from "./requestText.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
@@ -60,6 +61,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
   const info = await context.directory(settings, { tasks });
   const requestsIn = (found) => pendingRequests({ taskRows: selectRows(found, ["tasks"], remembered), taskLists: found.taskLists, lifetime });
   const describe = (row) => publicRow(row, ids);
+  const describeWhole = (row) => publicRow(row, ids, wholeRequest);
   const { open: onScreen, unsure } = openWhileSpeaking(info.sources, context.openSince(lifetime.spokenSince));
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
@@ -83,11 +85,12 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
    * message is for. */
   const addressee = (value) => resolve(value, ["agents"], { orOpen: pointedKinds(value, ["agents"]).length > 0 });
 
-  function refuse({ kinds, rows, ...found }) {
+  /** `whole` choices are requests the user has to hear in full. */
+  function refuse({ kinds, rows, whole, ...found }) {
     const everyName = !found.choices.length && found.code !== "stale" && found.code !== "wrong_kind" && PLACE_KINDS.includes(kinds[0]);
     const offered = everyName ? rows : found.choices;
-    const refusal = voiceTargetRefusal({ ...found, choices: offered.map(describe) }, kinds);
-    return { ...refusal, onShared: () => memory.give(offered.slice(0, refusal.choices.length)) };
+    const refusal = voiceTargetRefusal({ ...found, choices: offered.map(whole ? describeWhole : describe) }, kinds);
+    return { ...refusal, onShared: () => memory.give(offered, refusal.choices) };
   }
 
   const requests = requestDirectory({ pending: requestsIn(info), resolve, ids, memory, lifetime,
@@ -104,7 +107,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
     return selectRows(next, TARGET_KINDS, remembered).find((row) => sameVoiceTarget(expected, row));
   }
 
-  return { ...info, ...requests, onScreen, unsure, scopeLabel, describe, resolve, addressee, refuse, currentRow, confirm,
+  return { ...info, ...requests, onScreen, unsure, scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,

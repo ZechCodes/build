@@ -18,7 +18,7 @@ it.each(everyTransport(["never opened", "opened"]))("reads a task over %s that w
   if (before === "opened") await openPage(detail);
 
   await expect(call("read_task", { task: "retry uploads" })).resolves.toMatchObject({
-    status: "looked_up", number: 7, title: "Retry uploads", comments: [{ role: "other", text: "Three tries or five?" }],
+    status: "looked_up", number: 7, title: "Retry uploads", requests: [{ request: "Three tries or five?" }], comments: [],
   });
   expect(server.reads).toEqual(before === "opened" ? [] : [{ task_id: "task-7" }]);
 });

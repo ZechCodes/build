@@ -5,12 +5,13 @@ import { taskConversationKey } from "../inboxConversations.js";
 import { columnName } from "../trackerModel.js";
 import { inboxTaskRoute } from "../watchedTaskRows.js";
 import { currentBuildContext } from "./context.js";
-import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+import { askedExactly, pendingTaskAsks, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
 import { displayText } from "./displayText.js";
 import { packedList } from "./listAnswers.js";
 import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
+import { taskReading } from "./taskReading.js";
 import { taskTitle } from "./voiceRows.js";
 
 const NOUNS = Object.freeze({ devices: "devices", environments: "environments", projects: "projects",
@@ -129,6 +130,7 @@ function findTasks(args, directory, lifetime) {
 }
 
 const UNREAD_REQUESTS = "Rows without a request are waiting on the user too, but Build could not read what they ask.";
+const CUT_REQUESTS = "A request marked request_cut is not all there. Before the user answers it, use read_task with its ID to read it whole.";
 
 /** Pending requests, and the tasks known to wait on the user whose request
  * Build could not read. */
@@ -139,13 +141,25 @@ function listRequests(args, directory) {
     const at = args.offset ?? 0;
     const listing = await directory.requestListing(at, gaps(directory, "tasks"));
     const entries = listing.entries.filter(within);
-    const answer = packedList(entries.map(directory.describe), { at,
-      notes: [!entries.every(isRequest) && UNREAD_REQUESTS, ...listing.gaps].filter(Boolean) });
+    const described = entries.map(directory.describe);
+    const answer = packedList(described, { at, notes: [described.some(({ request_cut }) => request_cut) && CUT_REQUESTS,
+      !entries.every(isRequest) && UNREAD_REQUESTS, ...listing.gaps].filter(Boolean) });
     return { ...answer, onShared() {
       directory.keepRequestListing(listing);
-      directory.giveRequests(entries.slice(at, at + answer.rows.length));
+      directory.giveRequests(entries.slice(at), answer.rows);
     } };
   });
+}
+
+async function readTask(args, directory, lifetime) {
+  const found = await directory.taskOrRequest(args.task);
+  return planFor(found, directory, (row) => lookedUp("Read task", row.qualified, async (commit) => {
+    const read = await taskDetail(row.target, lifetime, commit);
+    if (!read) return refused("task_not_read");
+    const asked = await directory.requestsOf(row);
+    const answer = taskReading(read.value, asked, directory.ids);
+    return { ...answer, onShared: () => directory.giveRequests(asked.rows, answer.requests ?? []) };
+  }));
 }
 
 const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args, directory);
@@ -160,11 +174,7 @@ export const READ_TOOL_PLANS = {
   find_tasks: findTasks,
   status: (args, directory) => withTarget(args.name, directory, ["agents", "tasks", "workspaces", "projects"],
     (row) => lookedUp("Read status", row.qualified, () => packedList([directory.describe(row)]))),
-  read_task: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
-    (row) => lookedUp("Read task", row.qualified, async (commit) => {
-      const { requests = [], ...result } = await readTask(row.target, lifetime, commit);
-      return { ...result, onShared: () => directory.giveRequests(requests) };
-    })),
+  read_task: readTask,
   recent_messages: (args, directory, lifetime) => withTarget(args.agent, directory, ["agents"],
     (row) => lookedUp("Read recent messages", row.qualified, (commit) => recentMessages(row.target, lifetime, commit))),
   read_review: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
@@ -172,8 +182,9 @@ export const READ_TOOL_PLANS = {
   list_requests: listRequests,
 };
 
-function withTarget(value, directory, kinds, plan) {
-  const found = directory.resolve(value, kinds, { orOpen: true });
+const withTarget = (value, directory, kinds, plan) => planFor(directory.resolve(value, kinds, { orOpen: true }), directory, plan);
+
+function planFor(found, directory, plan) {
   return found.row ? { ...plan(found.row), revalidate: () => directory.currentRow(found.row) } : directory.refuse(found);
 }
 
@@ -181,5 +192,5 @@ export function sameOpenAsk(detail, request) {
   if (!detail?.task) return false;
   const asks = pendingTaskAsks(detail);
   return asks.some((entry) => entry.id === request.requestId && entry.body === request.text)
-    && JSON.stringify(asks.map(({ id }) => id)) === JSON.stringify(request.pendingSet);
+    && JSON.stringify(askedExactly(asks)) === JSON.stringify(request.pendingSet);
 }

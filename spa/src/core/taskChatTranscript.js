@@ -81,7 +81,9 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
   wireReaderMotion(scroller);
   const opening = createOpeningPosition(() => onSettled(), () => paint());
   const reading = createTaskChatPlace(scroller, { session, state, visit, landed: () => !opening.waiting() });
-  const stopKeepingEnd = keepEndInView(scroller, () => !opening.waiting());
+  // An opening keeps its own landing as the pane settles. Everything fitting for
+  // a moment, before the header has its controls, is not a reader at the end.
+  const stopKeepingEnd = keepEndInView(scroller, () => !opening.waiting() && !opening.holding());
 
   /** A reader's first visit, or a task nobody has answered, opens on what the
    *  task says; any other at the Unread line, or at the end. */

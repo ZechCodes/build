@@ -124,7 +124,9 @@ it("opens a read task at the end and an unread one at the Unread line, with a lo
 it("folds a long message behind Show more", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { record: { task: task({ body: LONG, read_through: null }), timeline: said(4) } });
+    await page.waitForTimeout(300); // what the bridge can do has been read, and painted
     await captureLayout(page, "task-chat-message-folded-390.png");
+    expect((await scroller(page)).top).toBe(0);
     const toggle = page.locator("[data-task-chat-message] [data-task-body-toggle]");
     expect(await toggle.textContent()).toBe("Show more");
     const folded = (await box(page, "[data-task-chat-message]")).height;
@@ -133,5 +135,17 @@ it("folds a long message behind Show more", async () => {
     expect((await box(page, "[data-task-chat-message]")).height).toBeGreaterThan(folded * 2);
     await toggle.click();
     expect((await box(page, "[data-task-chat-message]")).height).toBeCloseTo(folded, 0);
+  }, PHONE);
+}, 60_000);
+
+it("keeps a reader on the message when it grows under them", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const opened = { read_through: null, body: "A short brief." };
+    await openChat(page, basePath, { record: { task: task(opened), timeline: said(20) } });
+    await page.evaluate(({ ids, record }) => window.__layoutModules.tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, record), {
+      ids: { DEVICE, PROJECT, TASK }, record: { task: task({ ...opened, body: LONG, version: 9 }), timeline: said(20) },
+    });
+    await page.locator("[data-task-chat-message] [data-task-body-toggle]").waitFor();
+    expect((await scroller(page)).top).toBe(0);
   }, PHONE);
 }, 60_000);

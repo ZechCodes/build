@@ -13,6 +13,7 @@
 // Nothing here emits a character of the input without escaping it, and nothing
 // emits author-controlled markup: the only tags are the renderer's own.
 
+import { quoteCopyButtonHtml } from "./copyButton.js";
 import { headingAttributes } from "./markdownAnchors.js";
 import { fenceOpening, readFence } from "./markdownFences.js";
 import { detailsPairs, detailsStarts, readDetails } from "./markdownDetails.js";
@@ -126,6 +127,10 @@ const MAX_DEPTH = 8;
 const QUOTE = /^ {0,3}>/;
 const QUOTE_MARK = /^ {0,3}> ?/;
 
+/// The button stands first in its quote, where the stylesheet floats it: the
+/// words run round it and it covers none of them.
+const quoteCopyHtml = (lines) => quoteCopyButtonHtml(lines.join("\n").trimEnd());
+
 /** A quote: every line in a row that carries the mark — `>` alone is a blank
  *  line inside it — read again as a document of its own, so a quote holds
  *  paragraphs, lists, tables and other quotes. */
@@ -143,9 +148,9 @@ function readQuote(lines, at, context) {
     const kind = alert[1].toLowerCase();
     const title = kind[0].toUpperCase() + kind.slice(1);
     const body = blocksOf(inner.slice(1), { ...deeper(context), offsets: offsets.slice(1) });
-    return { html: `<blockquote class="md-alert md-alert-${kind}"><p class="md-alert-title">${title}</p>${body}</blockquote>`, next };
+    return { html: `<blockquote class="md-alert md-alert-${kind}">${quoteCopyHtml(inner.slice(1))}<p class="md-alert-title">${title}</p>${body}</blockquote>`, next };
   }
-  return { html: `<blockquote class="${QUOTE_CLASS}">${blocksOf(inner, { ...deeper(context), offsets })}</blockquote>`, next };
+  return { html: `<blockquote class="${QUOTE_CLASS}">${quoteCopyHtml(inner)}${blocksOf(inner, { ...deeper(context), offsets })}</blockquote>`, next };
 }
 
 /// The class a quote wears, stamped by the renderer for the reason

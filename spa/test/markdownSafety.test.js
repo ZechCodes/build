@@ -18,6 +18,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ICON_CHECK, ICON_COPY, ICON_WRAP_TEXT } from "../src/core/icons.js";
 import { markdownHtml } from "../src/core/markdown.js";
 import { holdReferenceSources } from "../src/core/referenceIndex.js";
 
@@ -53,7 +54,7 @@ const PRISM_CLASSES = new Set((
 const FIXED_CLASSES = {
   INPUT: ["md-task-checkbox"], P: ["md-alert-title"], HR: ["md-rule"], PRE: ["md-code"], LI: ["task-item"],
   BLOCKQUOTE: ["md-quote", ...["note", "tip", "important", "warning", "caution"].map((kind) => `md-alert md-alert-${kind}`)],
-  DIV: ["md-document", "mdtable", "md-code-block", "md-code-label", "md-code-block md-mermaid"], TD: ["md-cell-short"], A: ["md-ref", "md-link", "md-anchor", "md-footnote-backref"],
+  DIV: ["md-document", "mdtable", "md-code-block", "md-code-bar", "md-code-label", "md-code-block md-mermaid"], TD: ["md-cell-short"], A: ["md-ref", "md-link", "md-anchor", "md-footnote-backref"],
   DETAILS: ["md-details"], SUP: ["md-footnote-ref"], SECTION: ["md-footnotes"],
   BUTTON: ["md-image-load"],
 };
@@ -90,6 +91,36 @@ function imagePlaceholderAllowed(element) {
     || !element.hasAttribute("data-md-image-alt") || element.children.length) return false;
   const alt = element.dataset.mdImageAlt;
   return element.textContent === `Load image from ${new URL(source).hostname}${alt ? ` — ${alt}` : ""}`;
+}
+
+// The buttons on a code block and a quote (#481). Each is one fixed shape: its
+// attributes are these and no others, its name and place are its own, and what
+// it holds is the shared icon and nothing else. Only the text a quote copies
+// comes from the message, and an attribute is all it may be.
+const drawing = (icon) => {
+  const host = document.createElement("div");
+  host.innerHTML = icon.replace(/<!--[\s\S]*?-->/g, "");
+  for (const node of [...host.firstElementChild.childNodes]) if (node.nodeType === Node.TEXT_NODE) node.remove();
+  return host.firstElementChild.outerHTML;
+};
+const COPY_DRAWING = drawing(ICON_COPY) + drawing(ICON_CHECK);
+const CONTENT_BUTTONS = {
+  "copy-button md-code-wrap": { name: "Wrap long lines", own: "aria-pressed", drawing: drawing(ICON_WRAP_TEXT), place: "md-code-bar" },
+  "copy-button md-code-copy": { name: "Copy code", drawing: COPY_DRAWING, place: "md-code-bar" },
+  "copy-button md-quote-copy": { name: "Copy quote", own: "data-copy-text", drawing: COPY_DRAWING, place: "md-quote" },
+};
+const quoteClass = (name) => /^md-(?:quote|alert md-alert-[a-z]+)$/.test(name);
+
+function contentButtonAllowed(element) {
+  const button = CONTENT_BUTTONS[element.className];
+  if (!button) return false;
+  const names = ["type", "class", "aria-label", "title", button.own].filter(Boolean).sort();
+  const parent = element.parentElement.className;
+  return JSON.stringify([...element.attributes].map(({ name }) => name).sort()) === JSON.stringify(names)
+    && element.type === "button" && element.title === button.name && element.getAttribute("aria-label") === button.name
+    && [null, "true", "false"].includes(element.getAttribute("aria-pressed"))
+    && element.innerHTML === button.drawing
+    && (button.place === "md-quote" ? quoteClass(parent) : parent === button.place);
 }
 
 function footnoteHrefAllowed(element, value, ids) {
@@ -210,6 +241,9 @@ function violations(html) {
   const ids = new Map();
   for (const element of host.querySelectorAll("[id]")) ids.set(element.id, [...(ids.get(element.id) || []), element]);
   const found = [];
+  // An allowed button is allowed whole; anything else in its place is read like
+  // every other element, and fails.
+  for (const button of host.querySelectorAll("button")) if (contentButtonAllowed(button)) button.remove();
   for (const element of host.querySelectorAll("*")) {
     const allowed = ALLOWED[element.tagName];
     if (!allowed) found.push(`<${element.tagName.toLowerCase()}>`);
@@ -456,6 +490,11 @@ describe("hostile input through the one renderer", () => {
       '<div class="mdtable" role="region" aria-label="Table" tabindex="1"><table></table></div>',
       '<a class="md-link" href="https://a.test" target="_blank" rel="noopener noreferrer nofollow" aria-label="fake">x</a>',
       '<ol start="1e9"><li>x</li></ol>', '<div style="text-align:left;background:url(x)">x</div>',
+      '<button type="button" class="copy-button md-code-copy" aria-label="Copy code" title="Copy code"></button>',
+      ...["> x", "```\nx\n```"].map(markdownHtml).flatMap((html) => [
+        html.replace("<button ", '<button onclick="evil()" '), html.replace("</button>", "<b>x</b></button>"),
+        html.replace(/aria-label="[^"]*"/, 'aria-label="fake"'), html.replace("<path ", '<path onload="evil()" '),
+      ]),
       '<div class="md-code-label" role="region" tabindex="0" aria-label="Table">x</div>',
     ]) expect(violations(html), html).not.toEqual([]);
   });
@@ -688,6 +727,6 @@ describe("nesting that tries to exhaust the reader", () => {
   it("leaves an unclosed fence inside a quote closed at the quote's end", () => {
     const html = markdownHtml("> ```\n> <b>code\nafter");
     expect(violations(html)).toEqual([]);
-    expect(html).toContain("</code></pre></blockquote><p>after</p>");
+    expect(html).toContain("</code></pre></div></blockquote><p>after</p>");
   });
 });

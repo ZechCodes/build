@@ -22,6 +22,8 @@ export { default as ICON_SEARCH } from "lucide-static/icons/search.svg?raw";
 export { default as ICON_CIRCLE_DOT } from "lucide-static/icons/circle-dot.svg?raw";
 export { default as ICON_ELLIPSIS } from "lucide-static/icons/ellipsis.svg?raw";
 export { default as ICON_PAPERCLIP } from "lucide-static/icons/paperclip.svg?raw";
+export { default as ICON_COPY } from "lucide-static/icons/copy.svg?raw";
+export { default as ICON_WRAP_TEXT } from "lucide-static/icons/wrap-text.svg?raw";
 export { default as ICON_REPLY } from "lucide-static/icons/reply.svg?raw";
 export { default as ICON_PLAY } from "lucide-static/icons/play.svg?raw";
 export { default as ICON_X } from "lucide-static/icons/x.svg?raw";

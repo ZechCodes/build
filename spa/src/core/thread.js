@@ -1,4 +1,5 @@
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
+import { messageCopyButtonHtml } from "./copyButton.js";
 import { agentName } from "./agentName.js";
 import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
@@ -1000,9 +1001,7 @@ function handedTaskHtml(message, context) {
 /// task, so drawing the body whole would say the task twice; only the part
 /// after the prose is the sender's own words. A body that does not start
 /// with the prose (an older bridge, a different shape) is drawn whole.
-function bodyBeyondTask(message) {
-  const envelope = message.from_task;
-  const body = String(message.body || "");
+function bodyBeyondTask(body, envelope) {
   if (!envelope) return body;
   const taskBody = String(envelope.body || "").trim();
   const prose = `#${envelope.number ?? ""} ${envelope.title || ""}${taskBody ? `\n\n${taskBody}` : ""}`;
@@ -1011,7 +1010,8 @@ function bodyBeyondTask(message) {
 
 function messageCardHtml(message, agentLabel, context) {
   const { live, offer, threadState } = context;
-  const body = bodyBeyondTask(message);
+  const written = String(message.body || "");
+  const body = bodyBeyondTask(written, message.from_task);
   // `done` is message metadata, not a presentation type: on a thread written
   // before outcomes were message statuses it flags the send that followed the
   // timeline's done event, and such a message renders like every other one.
@@ -1019,7 +1019,7 @@ function messageCardHtml(message, agentLabel, context) {
   // The body IS the report: the agent's `done` summary, in markdown, which is
   // why no card of lists sits under it any more.
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  return `
+  return `${isReaderMessage(message) ? "" : messageCopyButtonHtml(written)}
       ${outcomeMarkerHtml(message.outcome, agentLabel)}
       ${resolvedRevisionHtml(message)}
       ${anchorLabel(message.anchor)}
@@ -1125,7 +1125,7 @@ function sentMessageHtml(message, { place, threadState, agentModels }) {
       ${timeHtml(message.created_at)}
     </div>
     ${sentPressHtml(key, bodyId, open, firstLine(body).trim())}
-    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
+    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageCopyButtonHtml(body)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
       ${attachmentsHtml(message.attachments, threadState)}
     </div>
   </article>`;

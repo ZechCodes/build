@@ -3,6 +3,30 @@
 **Status:** 100/100. #1492 targeted tests and changed-file scanners passed on 2026-12-12.
 **Verified:** 2026-12-12 (#1492, evidence on the task). 2026-10-26 (#889; evidence below); 2026-10-22 (post-merge scanner refresh); 2026-10-20 (#695 rich markdown rendering; #701 boundary revisions; #700 production-CSP redirect consent policy); earlier desktop link, credential, persistence and API authentication evidence remains recorded below (#262, #615, #616).
 
+## Copy buttons and code wrapping — #481 (2026-12-24)
+
+Rendered Markdown now holds buttons of its own: copy and wrap on a code block,
+copy on a quote. Conversations and task comments add a copy button for an
+agent's whole message.
+
+- The buttons are fixed markup. The one value taken from a message is the text
+  to copy, escaped into `data-copy-text`. It is only read back as a string and
+  given to the clipboard, never parsed as HTML. Code is read from its block's
+  `textContent`.
+- One click listener on the document handles the presses. A message cannot
+  write a button: raw HTML is still escaped text.
+- The clipboard is written only on a press, and is never read. The last newline
+  of a code block is left off, so pasting one line into a terminal does not run
+  it. A refused write is reported.
+- Only the wrap choice is stored, as `on` or `off` under `build.codeWrap`.
+  Copied text is not kept anywhere new.
+
+`markdownSafety.test.js` accepts only the exact button shapes, in their own
+places, and rejects altered ones. `markdownCopy.test.js` covers what each button
+copies, refusal and the stored choice. `messageCopy.test.js` covers which
+messages have a button. `copyButtonsLayout.test.js` covers layout, keyboard
+focus and manual selection in Chromium. Gate evidence is recorded on #481.
+
 ## In-page heading links — #1492 (2026-12-12)
 
 An explicit Markdown link can activate a local heading. The destination must

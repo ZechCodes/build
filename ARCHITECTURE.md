@@ -10112,6 +10112,17 @@ a `standalone` submission in `chatRepository.js`. That takes the files and the
 viewing context, and leaves the words and their secrets as the draft. Refused,
 it is kept as a failed message beside the draft, never put over it.
 
+### Copy buttons and code wrapping (#481)
+
+`copyButton.js` draws the copy buttons on code blocks, quotes and agents'
+messages and comments, and the wrap toggle on code. They are part of the render,
+so a repaint finds the same button and keeps its focus. A quote's or message's
+button carries the source it copies in one escaped attribute; code is read from
+its block at the press. `copyControls.js`, installed once at boot, answers every
+press from one document listener. `codeWrap.js` holds the wrap choice: one per
+device, in `localStorage`, mirrored on the root element for the stylesheet. A
+drawn Mermaid diagram hides its source and the source's buttons with it.
+
 ### Mermaid fences (#889)
 
 The shared markdown fence reader emits escaped source for complete `mermaid`

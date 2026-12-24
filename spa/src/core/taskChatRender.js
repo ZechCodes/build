@@ -9,6 +9,7 @@
 //
 // Pure: HTML in, no DOM.
 
+import { commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { esc } from "./text.js";
@@ -118,7 +119,7 @@ function commentHeadHtml(item, context) {
     : taskAvatarHtml(item.actor, context);
   return `<div class="task-entry-head">
     <div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>
-    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}
+    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}
   </div>`;
 }
 

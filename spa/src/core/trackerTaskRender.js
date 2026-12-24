@@ -1,5 +1,6 @@
 // The task page, its timeline and the composer, rendered from cached data.
 
+import { commentCopyButtonHtml } from "./copyButton.js";
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { esc } from "./text.js";
@@ -152,7 +153,7 @@ const commentDismissButtonHtml = (row, context) => row.askPending && !context.ta
 const commentHeaderHtml = (row, context) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
     <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
-    ${whenHtml(row)}${commentReplyButtonHtml(row, context)}${commentDismissButtonHtml(row, context)}
+    ${whenHtml(row)}${commentCopyButtonHtml(row)}${commentReplyButtonHtml(row, context)}${commentDismissButtonHtml(row, context)}
   </div>`;
 
 /// The id an action line in a conversation lands on: a comment is linked as

@@ -1,0 +1,43 @@
+// The markup of the small buttons on what a message holds: copy, and wrap for
+// code. Drawn with the content rather than added after it, so a repaint finds
+// the same button in the same place and leaves its focus alone. The presses are
+// core/copyControls.js.
+//
+// Text to copy rides the button, escaped into one attribute, so a repaint that
+// changes the words changes what is copied with them. Code needs none: its block
+// already holds it whole.
+
+import { ICON_CHECK, ICON_COPY, ICON_WRAP_TEXT } from "./icons.js";
+import { codeWraps } from "./codeWrap.js";
+import { esc } from "./text.js";
+
+export const COPY_TEXT_ATTRIBUTE = "data-copy-text";
+
+/// An icon with no whitespace around its shapes: a selection dragged over the
+/// button has nothing in it to pick up.
+const bare = (icon) => icon.replace(/<!--[\s\S]*?-->/g, "").replace(/>\s+</g, "><").trim();
+const COPY_ICONS = bare(ICON_COPY) + bare(ICON_CHECK);
+const WRAP_ICON = bare(ICON_WRAP_TEXT);
+
+const buttonHtml = (className, name, attributes, icons) =>
+  `<button type="button" class="copy-button ${className}" aria-label="${name}" title="${name}"${attributes}>${icons}</button>`;
+
+const copyTextAttribute = (text) => ` ${COPY_TEXT_ATTRIBUTE}="${esc(text)}"`;
+
+/** Wrap, then copy: what stands over a block of code. */
+export const codeButtonsHtml = () =>
+  buttonHtml("md-code-wrap", "Wrap long lines", ` aria-pressed="${codeWraps()}"`, WRAP_ICON)
+  + buttonHtml("md-code-copy", "Copy code", "", COPY_ICONS);
+
+export const quoteCopyButtonHtml = (text) =>
+  buttonHtml("md-quote-copy", "Copy quote", copyTextAttribute(text), COPY_ICONS);
+
+/** Copy for a whole message, as the Markdown it was written in; nothing for a
+ *  message with no words. */
+export const messageCopyButtonHtml = (markdown) =>
+  markdown ? buttonHtml("message-copy", "Copy message", copyTextAttribute(markdown), COPY_ICONS) : "";
+
+/** The same for a comment on a task, when an agent wrote it: one working on it
+ *  or the project's own. */
+export const commentCopyButtonHtml = (row) =>
+  row.actor && row.actor.kind !== "user" ? messageCopyButtonHtml(row.body) : "";

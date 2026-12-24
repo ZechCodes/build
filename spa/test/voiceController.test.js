@@ -305,3 +305,21 @@ it("marks calls that arrive after an update until this app hears the user or a p
   expect(await unheard()).toBeUndefined();
   voice.stop();
 });
+
+it("tells a call when the user began speaking, not when it arrived", async () => {
+  const clock = vi.spyOn(performance, "now");
+  const { voice, ready, attempt } = fixture();
+  const handler = vi.fn(async () => ({ status: "ran" }));
+  voice.setToolCallHandler(handler, { tools: [] });
+  clock.mockReturnValue(50_000);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  for (let now = 60_000; now <= 62_000; now += 40) { clock.mockReturnValue(now); attempt().onHeard(); }
+  clock.mockReturnValue(63_000);
+  await attempt().onToolCall({ id: "one", name: "get_context", arguments: {} });
+  await attempt().onToolCall({ id: "two", name: "send_instruction", arguments: {} });
+  expect(handler.mock.calls.map(([call]) => call.spokenSince)).toEqual([60_000, 60_000]);
+  clock.mockRestore();
+  voice.stop();
+});

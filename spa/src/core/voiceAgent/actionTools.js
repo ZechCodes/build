@@ -58,12 +58,19 @@ function instructionPlan(row, args, directory) {
             return decision?.operationId === submission.operationId ? decision : null;
           },
         });
-        return outcome;
       } catch {
-        return { status: "unknown" };
+        outcome = { status: "unknown" };
       }
+      return sentTo(outcome, row, directory);
     },
   };
+}
+
+/** Where a message went, so the model can say it even when nothing was shown. */
+function sentTo(outcome, row, directory) {
+  if (!outcome?.status) return outcome;
+  const { name: agent, project, device } = directory.describe(row);
+  return { ...outcome, sent_to: { agent, project, device } };
 }
 
 const chatStillCurrent = (row, { controller, choice, greeting }) => greeting.current()
@@ -173,7 +180,7 @@ async function confirmVerdict(row, args, lifetime, read, account, confirm) {
 
 export const ACTION_TOOL_PLANS = {
   send_instruction(args, directory) {
-    const found = directory.resolve(args.agent, ["agents"]);
+    const found = directory.addressee(args.agent);
     return found.row ? instructionPlan(found.row, args, directory) : directory.refuse(found);
   },
   async answer_request(args, directory, lifetime) {

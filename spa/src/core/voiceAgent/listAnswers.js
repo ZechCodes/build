@@ -1,0 +1,42 @@
+/** The bridge refuses a longer result, bridge/src/voice/tools.rs. */
+export const ANSWER_BYTES = 4096;
+
+const encoder = new TextEncoder();
+const size = (value) => encoder.encode(JSON.stringify(value)).length;
+
+/** The most rows that fit, in order, in the answer `wrap` makes of them. */
+function packed(rows, wrap) {
+  const whole = wrap(rows);
+  if (size(whole) <= ANSWER_BYTES) return whole;
+  let fits = 0;
+  let tooMany = rows.length;
+  while (tooMany - fits > 1) {
+    const middle = Math.floor((fits + tooMany) / 2);
+    if (size(wrap(rows.slice(0, middle))) <= ANSWER_BYTES) fits = middle;
+    else tooMany = middle;
+  }
+  return wrap(rows.slice(0, fits));
+}
+
+const moreAfter = (left, next) => `${left} more not shown. Ask again with offset ${next}.`;
+
+/** As much of a list as one answer holds, always with how many there are and a
+ * plain word about anything left out. */
+export function packedList(rows, { at = 0, notes = [] } = {}) {
+  const total = rows.length;
+  return packed(rows.slice(at), (shown) => {
+    const next = at + shown.length;
+    const left = Math.max(0, total - next);
+    const pastEnd = at > 0 && at >= total;
+    const note = [left && moreAfter(left, next), pastEnd && `There are only ${total}.`, ...notes].filter(Boolean).join(" ");
+    return { status: "looked_up", total, rows: shown, ...(left && { next_offset: next }), ...(note && { note }) };
+  });
+}
+
+/** A refusal with the names to offer, as many as fit. */
+export function packedChoices({ error, hint }, choices) {
+  return packed(choices, (shown) => {
+    const left = choices.length - shown.length;
+    return { error, hint: left ? `${hint} ${left} more match and are not shown.` : hint, choices: shown };
+  });
+}

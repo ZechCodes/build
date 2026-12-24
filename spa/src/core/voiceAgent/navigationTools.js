@@ -8,6 +8,7 @@ import { resolveReviewFileReference } from "../reviewFileReference.js";
 import { reviewCommitsAddress } from "../taskReviewReads.js";
 import { reviewAnchorSelection, routeReviewSelection } from "../taskReviewSelection.js";
 import { reviewChanges, reviewDirectoryName, reviewMetadata, voiceDeviceCurrent } from "./dataReads.js";
+import { namedPlaces } from "./placeFilters.js";
 
 const KINDS = Object.freeze({ project: "projects", workspace: "workspaces", task: "tasks", agent: "agents", review: "tasks" });
 const noTarget = (error) => ({ error });
@@ -101,7 +102,9 @@ export const NAVIGATION_TOOL_PLANS = {
   async navigate(args, directory, lifetime) {
     if (args.kind && !Object.hasOwn(KINDS, args.kind)) return noTarget("unknown_page_kind");
     const kinds = args.kind ? [KINDS[args.kind]] : Object.values(KINDS);
-    const found = directory.resolve(args.name, [...new Set(kinds)], { device: args.device, orOpen: Boolean(args.kind) });
+    const { within, refusal } = namedPlaces(args, directory);
+    if (refusal) return refusal;
+    const found = directory.resolve(args.name, [...new Set(kinds)], { within, orOpen: Boolean(args.kind) });
     const row = found.row ?? await directory.choose(found);
     return row ? navigationPlan(row, args, directory, lifetime) : directory.refuse(found);
   },

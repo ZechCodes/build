@@ -1,55 +1,25 @@
 import { fuzzyScore } from "../fuzzy.js";
+import { packedChoices } from "./listAnswers.js";
+import { targetIdentity } from "./targetIds.js";
 
 const folded = (value) => String(value ?? "").normalize("NFC").trim().toLowerCase();
 
-function identity(row) {
-  const { deviceId, projectId, workspaceId, taskId, entityId, conversationId, threadId, threadGeneration } = row.target;
-  return JSON.stringify([row.kind, row.key, deviceId, projectId, workspaceId, taskId,
-    entityId, conversationId, threadId, threadGeneration, row.requestId, row.snapshotId]);
-}
-
-export const sameVoiceTarget = (first, next) => identity(first) === identity(next);
-
-export function voiceHandles() {
-  const byHandle = new Map();
-  const byTarget = new Map();
-  let next = 0;
-  let scope;
-  function advance(revision) {
-    if (scope === revision) return;
-    scope = revision;
-    byHandle.clear();
-    byTarget.clear();
-  }
-  return {
-    hold(row, revision) {
-      advance(revision);
-      const key = identity(row);
-      const known = byTarget.get(key);
-      if (known) return known;
-      if (byHandle.size >= 512) return null;
-      const handle = `v${++next}`;
-      byHandle.set(handle, row);
-      byTarget.set(key, handle);
-      return handle;
-    },
-    read(handle, revision) {
-      advance(revision);
-      return byHandle.get(handle);
-    },
-    issued: (value) => /^v[1-9]\d{0,8}$/u.test(value) && Number(value.slice(1)) <= next,
-  };
-}
+export const sameVoiceTarget = (first, next) => targetIdentity(first) === targetIdentity(next);
 
 const NUMBER_SIGN = /(?<![\p{L}\p{M}\p{N}+#])#(?=\p{N})/gu;
 /** Punctuation never tells two names apart, except the "+" and "#" of C++ and C#. */
 const wordsOf = (value) => folded(value).replace(NUMBER_SIGN, "").match(/[\p{L}\p{M}\p{N}]+[+#]*|[+#]+/gu) ?? [];
 const joined = (words, value) => words.join("") || folded(value);
 
+/** Whether two texts are the same words, whatever the punctuation. */
+export const sameWords = (first, next) => joined(wordsOf(first), first) === joined(wordsOf(next), next);
+
+const withoutArticle = (words) => (words[0] === "the" ? words.slice(1) : words);
+
 /** A name as it can be said, so "the smarter dev project" finds smarter-dev. */
 function spokenForms(value, kind) {
   const words = wordsOf(value);
-  const bare = words[0] === "the" ? words.slice(1) : words;
+  const bare = withoutArticle(words);
   const forms = [words, bare];
   if (bare.length > 1 && bare.at(-1) === kind) forms.push(bare.slice(0, -1));
   if (bare.length > 1 && bare[0] === kind) forms.push(bare.slice(1));
@@ -58,10 +28,11 @@ function spokenForms(value, kind) {
 
 function sameName(row, value) {
   const spoken = spokenForms(value, row.kind);
-  return [row.name, row.qualified, row.number].some((part) => part && spoken.has(joined(wordsOf(part), part)));
+  return [row.name, row.qualified, row.number, ...(row.aliases ?? [])].filter(Boolean)
+    .some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
 }
 
-const NOUNS = Object.freeze({ projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
+const NOUNS = Object.freeze({ devices: "device", environments: "environment", projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
 const POINTING = /^(?:the )?(?:this|current|open|currently open)(?: (\p{L}+))?$/u;
 
 /** The kinds that "this project" or "the current one" can mean, and none for a name. */
@@ -72,50 +43,54 @@ export function pointedKinds(value, kinds) {
   return !noun || noun === "one" ? kinds : kinds.filter((kind) => NOUNS[kind] === noun);
 }
 
-/** `value` is whatever the model called the target: a name, a #number, or a
- * handle from an earlier answer. Only a single certain match becomes a row.
+/** `value` is whatever the model called the target: an ID from an earlier
+ * answer, a name or a #number. Only a single certain match becomes a row.
  * `open` is the row on screen, when the value may point at it. */
-export function resolveVoiceTarget(value, { rows, complete = true, handles, revision, open, pointing }) {
+export function resolveVoiceTarget(value, { rows, kinds, complete = true, ids, open, pointing }) {
   const name = folded(value);
   const named = name ? rows.filter((row) => sameName(row, name)) : [];
   const pointed = pointing && (open || !named.length);
   if (!name || name === "it" || pointed) return resolveOpen(open, named);
-  if (handles.issued(name)) return resolveHeld(name, { rows, named, handles, revision });
+  if (ids.issued(name)) return resolveId(name, { rows, kinds, named, ids });
   return resolveNamed(name, { rows, named, complete });
 }
 
 function resolveNamed(name, { rows, named, complete }) {
   if (named.length === 1 && complete) return { row: named[0] };
-  if (named.length) return { code: complete ? "ambiguous" : "incomplete", choices: named.slice(0, 5) };
+  if (named.length) return { code: complete ? "ambiguous" : "incomplete", named: true, choices: named };
   return { code: complete ? "no_exact_match" : "incomplete",
-    choices: rows.filter((row) => fuzzyScore(row.name, name) !== null).slice(0, 5) };
+    choices: rows.filter((row) => fuzzyScore(row.name, name) !== null) };
 }
 
 function resolveOpen(open, named) {
   const others = named.filter((row) => !open || !sameVoiceTarget(row, open));
-  if (others.length) return { code: "ambiguous", choices: [open, ...others].filter(Boolean).slice(0, 5) };
+  if (others.length) return { code: "ambiguous", named: true, choices: [open, ...others].filter(Boolean) };
   return open ? { row: open } : { code: "missing_target", choices: [] };
 }
 
-function resolveHeld(handle, { rows, named, handles, revision }) {
-  const held = handles.read(handle, revision);
-  const row = held && rows.find((candidate) => sameVoiceTarget(candidate, held));
-  if (!row) return { code: "stale", choices: named.slice(0, 5) };
+/** An ID means one exact thing. When that is gone nothing similar takes its place. */
+function resolveId(id, { rows, kinds, named, ids }) {
+  const kind = ids.kindOf(id);
+  if (!kinds.some((wanted) => NOUNS[wanted] === kind)) return { code: "wrong_kind", choices: [] };
+  const row = ids.find(id, rows);
+  if (!row) return { code: "stale", choices: [] };
   const others = named.filter((candidate) => candidate !== row);
-  return others.length ? { code: "ambiguous", choices: [row, ...others].slice(0, 5) } : { row };
+  return others.length ? { code: "ambiguous", named: true, choices: [row, ...others] } : { row };
 }
 
 const nextStep = Object.freeze({
-  missing_target: (noun) => `Ask which ${noun} they mean, by name.`,
+  missing_target: (noun) => `Nothing says which ${noun}. Ask which ${noun} they mean, by name.`,
   no_exact_match: (noun) => `No ${noun} has that name. Ask which ${noun} they mean, by name.`,
-  ambiguous: (noun) => `More than one matches. Ask which ${noun} they mean, by name, then use that choice.`,
+  ambiguous: (noun) => `More than one matches. Ask which ${noun} they mean, by name and place, then use the ID of that choice.`,
   incomplete: (noun) => `Build has not loaded every ${noun} yet. Ask which ${noun} they mean, by name.`,
   request_unavailable: () => "That task has no open request Build can use.",
-  stale: () => "The page changed since that answer. Try again with the name.",
+  stale: (noun) => `That ID's ${noun} is not available here any more. Look it up again to get a current ID.`,
+  wrong_kind: (noun) => `That ID is for something else. Look up the ${noun} and use its ID.`,
+  open_chat_changed: () => "The open chat changed after the user began speaking, so nothing was done. Ask which agent they mean, naming each choice, then use the ID of that choice.",
 });
 
 /** What the model hears instead of a row: why, what to do next, and names to offer. */
 export function voiceTargetRefusal({ code, choices = [] }, kinds) {
   const noun = kinds.length === 1 ? NOUNS[kinds[0]] : "one";
-  return { error: code, hint: nextStep[code](noun), choices };
+  return packedChoices({ error: code, hint: nextStep[code](noun) }, choices);
 }

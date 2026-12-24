@@ -1,5 +1,5 @@
 import { voiceToolOnlyReads } from "./permissionRows.js";
-import { parseVoiceArguments } from "./toolDefinitions.js";
+import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
 /** Names go to the model only where it may look things up without asking. */
@@ -51,10 +51,10 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
   return async (call, lifetime) => {
     if (nobodyAsked(call)) return refusal("user_must_ask");
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
-    if (!args) return refusal("invalid_arguments");
+    if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, definitions) };
     const held = revision();
     const current = () => lifetime.isCurrent() && revision() === held;
-    const owned = { ...lifetime, current, revision: held };
+    const owned = { ...lifetime, current, revision: held, spokenSince: call.spokenSince };
     const gate = policy(current);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");

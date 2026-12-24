@@ -2,13 +2,17 @@ import { App } from "../../appState.js";
 import { selectedConversationKey, subscribeConversation } from "../conversationHost.js";
 import { shownDeviceName } from "../devicePolicy.js";
 import { projectIsArchived } from "../archivedProjectModel.js";
+import { environmentsAddress } from "../environmentCache.js";
 import { globalSearchSources } from "../globalSearchSources.js";
+import { readCached } from "../localCache.js";
 import { navigationCatalog } from "../navigationModel.js";
 import { subscribeFeed } from "../taskFeed.js";
 import { readTasksRecord } from "../trackerCache.js";
+import { createOpenChats } from "./openChats.js";
+import { livesIn, placedRows } from "./voiceRows.js";
 
-export const PAGE_SIZE = 5;
 const PROJECT_LIMIT = 120;
+const CHAT_CHANGED = "The open chat changed after the user began speaking. If they said \"this agent\", ask which one they mean.";
 
 const deviceOf = (row) => row.deviceId ?? row.target?.deviceId;
 
@@ -20,19 +24,6 @@ export function voiceDeviceName(id) {
   return shownDeviceName(App.devices, id) || "Unknown device";
 }
 
-export function displayText(text, limit = 120) {
-  if (typeof text !== "string") return "";
-  let remaining = limit;
-  let result = "";
-  for (const char of text) {
-    const point = char.codePointAt(0);
-    remaining -= point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
-    if (remaining < 0) break;
-    result += char;
-  }
-  return result;
-}
-
 async function listTasks(project) {
   const held = await readTasksRecord(project.deviceId, project.id);
   return { project, tasks: held?.tasks ?? [], columns: held?.columns, cached: Boolean(held) };
@@ -40,12 +31,18 @@ async function listTasks(project) {
 
 /** At most two devices have in-flight reads. Projects on one device share
  * that lane and never cause a cross-device fallback. */
-export async function fromDevices(ids, read) {
+async function fromDevices(ids, read) {
   const rows = [];
   for (let offset = 0; offset < ids.length; offset += 2) {
     rows.push(...await Promise.all(ids.slice(offset, offset + 2).map(read)));
   }
   return rows;
+}
+
+async function listEnvironments(deviceId) {
+  const held = (await readCached(environmentsAddress(deviceId)))?.value;
+  const known = Array.isArray(held);
+  return { deviceId, known, rows: known ? held.map((row) => ({ ...row, deviceId })) : [] };
 }
 
 function scopeFeed(feed, deviceIds) {
@@ -58,18 +55,6 @@ function observed(feed, id, kinds) {
   return kinds.every((kind) => feed.devices?.[id]?.listKnowledge?.[kind]?.present === true);
 }
 
-export function qualifyVoiceRow(row) {
-  const device = voiceDeviceName(row.target.deviceId);
-  if (row.kind === "task") {
-    const title = row.number ? `#${row.number} ${row.name}` : row.name;
-    const project = row.badge?.name || row.target.projectId;
-    return { ...row, device, qualified: [title, project, device].filter(Boolean).join(" · ") };
-  }
-  const project = row.target.kind === "project" ? "" : row.target.projectName ?? row.target.project;
-  const qualified = [row.name, project, device].filter(Boolean).join(" · ");
-  return { ...row, device, qualified };
-}
-
 async function projectTaskLists(projects, ids) {
   return (await fromDevices(ids, async (id) => {
     const rows = [];
@@ -78,13 +63,27 @@ async function projectTaskLists(projects, ids) {
   })).flat();
 }
 
+/** The names of devices whose list of a kind Build has not saved yet. */
+function unloadedDevices(feed, devices, environmentLists) {
+  const lacking = (loaded) => devices.filter((device) => !loaded(device.id)).map(({ name }) => name);
+  const noEnvironments = new Set(environmentLists.filter(({ known }) => !known).map(({ deviceId }) => deviceId));
+  const projects = lacking((id) => observed(feed, id, ["projects"]));
+  return {
+    devices: [], projects, tasks: projects,
+    environments: lacking((id) => !noEnvironments.has(id)),
+    workspaces: lacking((id) => observed(feed, id, ["projects", "workspaces"])),
+    agents: lacking((id) => observed(feed, id, ["projects", "workspaces"]) && feed.devices[id].resolutionReady),
+  };
+}
+
 /** Retain only in memory. Route, selection and conversation changes retire
- * handles and pending previews independently of catalog refreshes. */
+ * pending previews independently of catalog refreshes. */
 export function createVoiceContext() {
   let feed = {};
   let revision = 1;
   let route = App.route;
-  const moved = () => { revision += 1; route = App.route; };
+  const openChats = createOpenChats(() => selectedConversationKey() ?? null);
+  const moved = () => { revision += 1; route = App.route; openChats.note(); };
   const stopFeed = subscribeFeed((value) => { feed = value; });
   const stopView = App.viewingContext.subscribe(moved);
   const stopChat = subscribeConversation(moved);
@@ -96,21 +95,21 @@ export function createVoiceContext() {
   };
 
   async function directory(settings, { tasks = false } = {}) {
-    const devices = voiceDevices(settings);
+    const devices = voiceDevices(settings).map(({ id }) => ({ id, name: voiceDeviceName(id) }));
     const ids = devices.map(({ id }) => id);
     const scoped = scopeFeed(feed, ids);
     const projects = scoped.projects.filter((project) => !projectIsArchived(project));
-    const catalog = navigationCatalog(scoped, { devices, route: App.route });
-    const taskLists = tasks ? await projectTaskLists(projects.slice(0, PROJECT_LIMIT), ids) : [];
-    const sources = globalSearchSources({ feed: scoped, catalog, taskLists });
-    for (const key of ["agents", "tasks", "projects", "workspaces"]) sources[key] = sources[key].map(qualifyVoiceRow);
+    const catalog = navigationCatalog(scoped, { devices: voiceDevices(settings), route: App.route });
+    const [taskLists, environmentLists] = await Promise.all([
+      tasks ? projectTaskLists(projects.slice(0, PROJECT_LIMIT), ids) : [], fromDevices(ids, listEnvironments)]);
+    const { uncachedProjects, ...rows } = globalSearchSources({ feed: scoped, catalog, taskLists });
+    const environments = environmentLists.flatMap((list) => list.rows);
     return {
-      devices, sources, taskLists,
-      projectsKnown: ids.every((id) => observed(scoped, id, ["projects"])),
-      workspacesKnown: ids.every((id) => observed(scoped, id, ["workspaces"])),
-      agentsKnown: ids.every((id) => observed(scoped, id, ["projects", "workspaces"]) && scoped.devices[id].resolutionReady),
-      tasksKnown: tasks && projects.length <= PROJECT_LIMIT && sources.uncachedProjects === 0,
-      missingProjects: sources.uncachedProjects + Math.max(0, projects.length - PROJECT_LIMIT),
+      devices, taskLists,
+      hidden: devices.length < App.devices.length && `The user's settings let voice see only ${devices.map(({ name }) => name).join(", ") || "no device"}.`,
+      sources: placedRows(rows, { devices, projects: scoped.projects, environments, taskLists }),
+      unloaded: unloadedDevices(scoped, devices, environmentLists),
+      projectsWithoutTasks: tasks ? uncachedProjects + Math.max(0, projects.length - PROJECT_LIMIT) : projects.length,
     };
   }
 
@@ -119,44 +118,43 @@ export function createVoiceContext() {
     window.removeEventListener("hashchange", moved);
   }
 
-  return { revision: currentRevision, directory, dispose };
-}
-
-export function publicRow(row, handles, revision) {
-  const safe = { name: displayText(row.name), kind: row.kind,
-    device: displayText(row.device, 64), handle: handles.hold(row, revision) };
-  if (row.number) safe.number = row.number;
-  if (row.status) safe.status = displayText(row.status, 48);
-  if (row.requestId) safe.request = displayText(row.text, 160);
-  return safe;
+  return { revision: currentRevision, directory, dispose, chatsSince: openChats.since };
 }
 
 /** What is open on screen, by kind. A place voice cannot see has no row here. */
-export function openVoiceRows(sources) {
+function openVoiceRows(sources) {
   const route = App.route;
   const sameProject = ({ target }) => route?.deviceId === target.deviceId && route?.projectId === target.projectId;
   const selected = selectedConversationKey();
+  const project = sources.projects.find(sameProject);
   return {
-    projects: sources.projects.find(sameProject),
+    devices: sources.devices.find(({ place }) => place.deviceId === route?.deviceId),
+    environments: project && sources.environments.find((row) => livesIn(project, row)),
+    projects: project,
     workspaces: sources.workspaces.find((row) => sameProject(row) && route.workspaceId === row.target.workspaceId),
     tasks: sources.tasks.find((row) => sameProject(row) && route.taskId === row.target.taskId),
     agents: sources.agents.find((row) => row.key === selected),
   };
 }
 
-export function currentBuildContext(directory, describe, revision, sharedSelection) {
-  const { sources, taskLists } = directory;
-  const { projects: project, workspaces: workspace, tasks: task, agents: agent } = openVoiceRows(sources);
-  const conversation = agent ?? sources.tasks.find((row) => row.key === selectedConversationKey());
-  const outstanding = new Set(taskLists.flatMap(({ tasks }) => tasks.filter((row) => row.has_pending_asks).map(({ id }) => id)));
+/** What is open, where "this agent" is the one whose chat was open while the
+ * user spoke. Once that changed there is no such agent, only those it could be. */
+export function openWhileSpeaking(sources, { changed, chats }) {
+  const open = openVoiceRows(sources);
+  if (!changed) return { open };
+  return { open: { ...open, agents: undefined }, agentsWhileSpeaking: sources.agents.filter(({ key }) => chats.includes(key)) };
+}
+
+export function currentBuildContext({ sources, onScreen, agentsWhileSpeaking, describe, sharedSelection }) {
+  const { projects: project, workspaces: workspace, tasks, agents: agent } = onScreen;
+  const task = tasks ?? sources.tasks.find((row) => row.key === selectedConversationKey());
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
   const describeCurrent = (row) => row ? describe(row) : null;
   return {
-    version: 1, revision, cached: true,
     project: describeCurrent(project), workspace: describeCurrent(workspace),
-    task: describeCurrent(task), conversation: describeCurrent(conversation),
-    selection: selection ? { kind: "selection", start: selection.line_start, end: selection.line_end, ...(sharedSelection && { text: sharedSelection }) } : null,
-    outstanding: sources.tasks.filter((row) => outstanding.has(row.target.taskId)).slice(0, PAGE_SIZE)
-      .map((row) => ({ number: row.number, handle: describe(row).handle })),
+    task: describeCurrent(task), agent: describeCurrent(agent),
+    ...(agentsWhileSpeaking && { agents_open_while_user_spoke: agentsWhileSpeaking.slice(-4).map(describe), note: CHAT_CHANGED }),
+    selection: selection ? { start: selection.line_start, end: selection.line_end, ...(sharedSelection && { text: sharedSelection }) } : null,
+    tasks_waiting_on_user: sources.tasks.filter(({ waiting }) => waiting).length,
   };
 }

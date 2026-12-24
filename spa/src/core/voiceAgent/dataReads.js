@@ -11,7 +11,9 @@ import { unreadAsks } from "../trackerAttentionModel.js";
 import { captureTaskDetailRead, readTaskRecord, taskAddress, writeTaskRecord } from "../trackerCache.js";
 import { isDismissedPost, isProvisionalItem } from "../thread.js";
 import { syncThreadWindow } from "../threadSync.js";
-import { displayText, PAGE_SIZE } from "./context.js";
+import { displayText } from "./displayText.js";
+
+const LATEST = 5;
 
 const unavailable = () => Object.assign(new Error("The selected device is unavailable."), { code: "voice_target_unavailable" });
 
@@ -67,14 +69,14 @@ const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && a
 
 function comments(timeline) {
   return timeline.filter((entry) => entry.type === "comment" && entry.body && !entry.dismissed)
-    .slice(-PAGE_SIZE).map((entry) => ({ role: entry.author?.kind === "user" ? "user" : "other", text: displayText(entry.body, 180) }));
+    .slice(-LATEST).map((entry) => ({ role: entry.author?.kind === "user" ? "user" : "other", text: displayText(entry.body, 180) }));
 }
 
 export async function readTask(target, lifetime, commit) {
   const result = await taskDetail(target, lifetime, commit);
   if (!result) return { error: "task_unavailable" };
   const { task, timeline = [] } = result.value;
-  return { status: "looked_up", cached: result.cached, number: task.number,
+  return { status: "looked_up", number: task.number,
     title: displayText(task.title), task_status: task.status, body: displayText(task.body, 640), comments: comments(timeline) };
 }
 
@@ -89,9 +91,9 @@ export async function recentMessages(target, lifetime, commit) {
   const window = previous ?? await cached();
   if (!window || window.thread_id !== target.threadId) return { error: "conversation_unavailable" };
   const messages = window.items.filter((item) => item.type === "message" && !isDismissedPost(item) && !isProvisionalItem(item))
-    .slice(-PAGE_SIZE).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
+    .slice(-LATEST).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
     .filter(({ text }) => text);
-  return { status: "looked_up", cached: Boolean(previous), messages };
+  return { status: "looked_up", messages };
 }
 
 export async function reviewMetadata(target, lifetime, commit, { live = false } = {}) {

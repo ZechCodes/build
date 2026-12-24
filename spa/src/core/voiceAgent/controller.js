@@ -1,3 +1,4 @@
+import { createSpeechClock } from "./speechClock.js";
 import { createToolDispatch } from "./toolDispatch.js";
 
 const OFF = Object.freeze({
@@ -99,6 +100,7 @@ export function createVoiceController({ connect } = {}) {
     press = owner;
     pressTimer = setTimeout(() => release(owner), PRESS_TIMEOUT);
     attempt.unheard = false;
+    attempt.speech.pressed();
     attempt.session.setTalking(true);
     updateInput();
     return press === owner;
@@ -137,7 +139,7 @@ export function createVoiceController({ connect } = {}) {
     const current = () => attempt?.lifetime === lifetime;
     const isLive = () => current() && snapshot.connection === "live";
     const registration = toolRegistration;
-    const opening = { lifetime, current };
+    const opening = { lifetime, current, speech: createSpeechClock() };
     opening.tools = createToolDispatch({ ...registration, signal: lifetime.signal, onApproved: () => { opening.unheard = false; },
       isLive, isHeld: () => snapshot.hold, isRegistered: () => registration === toolRegistration });
     return opening;
@@ -171,7 +173,7 @@ export function createVoiceController({ connect } = {}) {
   }
 
   function callbacks(opening) {
-    const { current, tools } = opening;
+    const { current, tools, speech } = opening;
     return {
       canSend: () => current() && canSend(),
       canPlay: () => current() && snapshot.connection === "live" && !snapshot.hold,
@@ -179,13 +181,22 @@ export function createVoiceController({ connect } = {}) {
       onPlaybackLevel: (level) => {
         if (!current() || snapshot.hold) return;
         const outputLevel = safeLevel(level);
+        if (outputLevel) speech.replied();
         publish({ outputLevel, playback: outputLevel ? "playing" : "idle" });
       },
       onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
       schema: tools.schema, onToolRetired: tools.retire,
       // Until the user is heard or approves a question after an update, nobody may have asked for the call.
-      onHeard: () => { if (current() && canSend()) opening.unheard = false; },
-      onToolCall: (call) => tools.dispatch(opening.unheard ? { ...call, unheard: true } : call),
+      onHeard: () => {
+        if (!current() || !canSend()) return;
+        opening.unheard = false;
+        speech.heard();
+      },
+      onToolCall: (call) => {
+        const spokenSince = speech.began();
+        speech.replied();
+        return tools.dispatch({ ...call, spokenSince, ...(opening.unheard && { unheard: true }) });
+      },
     };
   }
 

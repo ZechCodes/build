@@ -15,6 +15,8 @@ RESOURCES = REPO / "desktop/src/bridge-http-resources.json"
 REQUEST_SECONDS = 30
 WRITE_SECONDS = 30
 CHECK_SECONDS = 10
+SIGNED_OUT = 401
+SESSION_GONE = 404
 
 
 class BridgeRefused(RuntimeError):
@@ -66,8 +68,17 @@ class BridgeApi:
 
     def call(self, method, operation=None, **params):
         """The result. A write that names an `operation` is only accepted; see `finish`."""
-        route = self.routes[method]
         self.stay_signed_in()
+        try:
+            return self._call(method, operation, dict(params))
+        except BridgeRefused as refusal:
+            if refusal.status != SIGNED_OUT:
+                raise
+        self.sign_in()  # The bridge turned the call away without acting on it, so asking again is safe.
+        return self._call(method, operation, params)
+
+    def _call(self, method, operation, params):
+        route = self.routes[method]
         path = re.sub(r"\{(\w+)\}", lambda name: quote(str(params.pop(name[1])), safe=""), route["path"])
         headers = {"X-Build-Session": self.session, "X-Build-Request-Id": str(uuid4()), "X-Build-Priority": "user"}
         if operation:
@@ -105,7 +116,7 @@ class BridgeApi:
         try:
             self.send("PATCH", f"/v1/sessions/{self.session}")
         except BridgeRefused as refusal:
-            if refusal.status not in (401, 404):
+            if refusal.status not in (SIGNED_OUT, SESSION_GONE):
                 raise
             self.sign_in()
 

@@ -21,14 +21,16 @@ class World:
             self._name(seeder)
 
     def _name(self, seeder):
+        """Each bridge counts its projects from one, so an id means something only on its own device."""
+        names = self.names[seeder.bridge.id] = {}
         for project, each in seeder.projects.items():
-            self.names[each] = {"project": project}
+            names[each] = {"project": project}
         for (project, _), each in seeder.workspaces.items():
-            self.names[each] = {"project": project}
+            names[each] = {"project": project}
         for (project, title), each in seeder.tasks.items():
-            self.names[each] = {"project": project, "task": title}
+            names[each] = {"project": project, "task": title}
         for (project, agent), chat in seeder.chats.items():
-            self.names[chat["agent"]] = {"project": project, "agent": agent}
+            names[chat["agent"]] = {"project": project, "agent": agent}
 
     def seeder_of(self, project):
         return next(seeder for seeder in self.seeders if project in seeder.projects)
@@ -99,10 +101,11 @@ class World:
 
     def page(self, state):
         """What the app is showing: the page in its address, and the chat beside it."""
-        shown = [self.names[part] for part in re.split(r"[/?=&]", state["hash"]) if part in self.names]
-        page = {key: value for names in shown for key, value in names.items() if key != "agent"}
-        chat = self.names.get((state["chat"] or "::").split(":")[1])
-        return {"page": page, "chat": chat}
+        parts = re.split(r"[/?=&]", state["hash"])
+        here = next((self.names[part] for part in parts if part in self.names), {})
+        page = {key: value for part in parts for key, value in here.get(part, {}).items() if key != "agent"}
+        agent = (state["chat"] or "::").split(":")[1]
+        return {"page": page, "chat": next((names[agent] for names in self.names.values() if agent in names), None)}
 
     def opened(self, before, after):
         was, now = self.page(before), self.page(after)

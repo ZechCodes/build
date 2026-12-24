@@ -28,7 +28,9 @@ def speaking(state):
 
 
 class Typed:
-    """Asks in writing. The microphone stays silent, so hearing and turn-taking are not tried."""
+    """Asks in writing. The microphone stays silent, so hearing and turn-taking are not tried.
+
+    Voice may only answer a question once it has heard somebody speak after reading it out, so answers are not tried either."""
 
     def __init__(self, line):
         self.line = line
@@ -39,7 +41,7 @@ class Typed:
         self.unclear_until = time.monotonic() + MOVED_SECONDS
 
     def can(self, case):
-        return not any("interrupt" in turn for turn in case["turns"])
+        return not any(key in turn for turn in case["turns"] for key in ("interrupt", "answer"))
 
     async def ask(self, _app, text):
         await asyncio.sleep(max(0, self.unclear_until - time.monotonic()))

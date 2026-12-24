@@ -27,6 +27,12 @@ class TypedTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(await self.ask(moved=True), 0.19)
         self.assertLess(await self.ask(moved=False), 0.1)
 
+    def test_leaves_out_what_only_speech_can_try(self):
+        asking = Typed(Line())
+        self.assertTrue(asking.can({"turns": [{"say": "Hello.", "nothing": True}]}))
+        self.assertFalse(asking.can({"turns": [{"say": "What's waiting?"}, {"say": "Say yes.", "answer": {}}]}))
+        self.assertFalse(asking.can({"turns": [{"say": "List them.", "interrupt": "Stop."}]}))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -581,7 +581,9 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   .dirtab { padding:0; }
   .dirtab-label { display:none; }
   .dirtab-icon { position:relative; display:flex; flex:none; }
-  .dirtab-count { position:absolute; top:-7px; left:10px; }
+  /* Held by its right edge: a longer count grows over its own glyph, never
+     toward the next one. */
+  .dirtab-count { position:absolute; top:-7px; right:-10px; min-width:14px; padding:0 3px; text-align:center; }
 }
 @container view-head (max-width:559.98px) {
   #dir-rail { padding-right:2px; }
@@ -600,7 +602,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   .dirmenu .dirtab.active { color:var(--accent); }
   .dirmenu .dirtab-label { display:block; }
   .dirmenu .dirtab-icon { display:contents; }
-  .dirmenu .dirtab-count { position:static; margin-left:auto; }
+  .dirmenu .dirtab-count { position:static; margin-left:auto; padding:0 5px; }
 }
 @container view-head (max-width:340px) {
   .dirtrigger { min-width:40px; }

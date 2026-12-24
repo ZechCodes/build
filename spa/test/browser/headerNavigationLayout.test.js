@@ -228,6 +228,7 @@ for (const width of [1024, 600, 390, 320]) {
           };
           return { beside: beside.length, covers: beside.filter(meets).length, inside: count.right <= cell.getBoundingClientRect().right + 8 && count.top >= document.querySelector("#view-head").getBoundingClientRect().top };
         }));
+      await captureLayout(page, `header-navigation-count-${width}.png`);
       const cell = { beside: 1, covers: 0, inside: true };
       expect(covered).toEqual({ 1024: [cell], 600: [{ ...cell, beside: 0 }] }[width] || [cell, cell]);
     }, { width, height: 740, hasTouch: width < 600 });

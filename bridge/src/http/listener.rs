@@ -79,8 +79,9 @@ struct AuthorityState {
     releases: Mutex<Vec<(uuid::Uuid, Box<dyn Send>)>>,
     waker: AtomicWaker,
     pending_write: AtomicBool,
-    // Zero until the terminal upgrade. Then counts TCP bytes plus one.
+    // Zero until an upgrade. Then counts TCP bytes plus one.
     write_progress: AtomicU64,
+    short_write_stall: AtomicBool,
     peer_closed: AtomicBool,
     peer_close: tokio::sync::Notify,
     #[cfg(test)]
@@ -103,6 +104,10 @@ pub struct OutputTicket {
 impl OutputAuthority {
     pub(in crate::http) fn track_write_progress(&self) {
         self.0.write_progress.store(1, Ordering::Relaxed);
+    }
+
+    pub(in crate::http) fn limit_voice_stall(&self) {
+        self.0.short_write_stall.store(true, Ordering::Relaxed);
     }
 
     /// Resolves once the client is seen to have closed its side of the
@@ -149,7 +154,12 @@ impl OutputAuthority {
         if let Some(cut) = self.0.stall_cut.lock().unwrap().clone() {
             return Box::pin(cut.notified_owned());
         }
-        Box::pin(tokio::time::sleep(STALLED_WRITE_TIMEOUT))
+        let limit = if self.0.short_write_stall.load(Ordering::Relaxed) {
+            std::time::Duration::from_secs(1)
+        } else {
+            STALLED_WRITE_TIMEOUT
+        };
+        Box::pin(tokio::time::sleep(limit))
     }
 
     /// Healthy output cadence and independent idle-authority wakeups.

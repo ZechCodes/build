@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
+import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
+
+const ticket = "A".repeat(43);
+const streamId = "c95a77b5-fe48-4e52-820e-0e11c58acb01";
+const frame = (seq, body) => ({ v: 1, stream: streamId, seq, ...body });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const silenceDelta = btoa(String.fromCharCode(...new Uint8Array(1920)));
+const outputFrame = (block) => frame(block + 1, {
+  kind: "response.output_audio.delta", block, turn: 1, start: block * 960, delta: silenceDelta,
+});
+
+class Socket extends EventTarget {
+  protocol = "build.voice.v1";
+  extensions = "";
+  readyState = 0;
+  bufferedAmount = 0;
+  sent = [];
+
+  send(bytes) { this.sent.push(JSON.parse(new TextDecoder().decode(bytes))); }
+  close() { this.readyState = 3; }
+  open() { this.readyState = 1; this.dispatchEvent(new Event("open")); }
+  receive(value) {
+    this.dispatchEvent(new MessageEvent("message", {
+      data: new TextEncoder().encode(JSON.stringify(value)).buffer,
+    }));
+  }
+}
+
+function fixture() {
+  const signal = new AbortController();
+  const socket = new Socket();
+  const createWebSocket = vi.fn(() => socket);
+  const onAudio = vi.fn(() => true);
+  const onEnd = vi.fn();
+  const onCut = vi.fn();
+  const ready = openVoiceWebSocket({
+    url: voiceWebSocketUrl("https://bridge.example", "https://app.example"),
+    issueTicket: async () => ticket, createWebSocket, signal: signal.signal, isCurrent: () => true,
+    onAudio, onCut, onEnd,
+  });
+  void ready.catch(() => {});
+  return { ready, signal, socket, createWebSocket, onAudio, onCut, onEnd };
+}
+
+async function handshake(f, first = frame(0, { kind: "session.created" })) {
+  await vi.waitFor(() => expect(f.createWebSocket).toHaveBeenCalledOnce());
+  f.socket.open();
+  f.socket.receive(first);
+  return await f.ready;
+}
+
+describe("Voice WSS", () => {
+  it("dials only a distinct HTTPS authority and offers the voice protocol and ticket", async () => {
+    expect(() => voiceWebSocketUrl("http://bridge.example", "https://app.example")).toThrow();
+    expect(() => voiceWebSocketUrl("https://app.example:1234", "https://app.example")).toThrow();
+    const f = fixture();
+    await vi.waitFor(() => expect(f.createWebSocket).toHaveBeenCalledWith(
+      "wss://bridge.example/v1/voice", ["build.voice.v1", `ticket.${ticket}`],
+    ));
+    f.signal.abort();
+    await expect(f.ready).rejects.toThrow("scope_ended");
+    expect(f.socket.sent).toHaveLength(0);
+    expect(f.socket.readyState).toBe(3);
+  });
+
+  it("fails when the bridge sends media before readiness", async () => {
+    const f = fixture();
+    await expect(handshake(f, frame(0, { kind: "response.output_audio.delta" }))).rejects.toThrow("protocol");
+    expect(f.socket.sent).toHaveLength(0);
+  });
+
+  it("keeps input and output independent and closes on replay", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    const pcm = new Uint8Array(1920).fill(41);
+    const output = frame(1, { kind: "response.output_audio.delta", block: 0, turn: 1, start: 0, delta: btoa(String.fromCharCode(...pcm)) });
+    f.socket.receive(output);
+    expect(stream.sendAudio(pcm)).toBe(true);
+    expect(f.onAudio).toHaveBeenCalledWith(pcm, 0);
+    expect(stream.consumed(0, true)).toBe(true);
+    f.socket.receive(frame(2, { kind: "output_audio_buffer.cleared", turn: 1 }));
+    expect(f.onCut).toHaveBeenCalledOnce();
+    expect(f.socket.sent).toMatchObject([
+      { seq: 0, kind: "input_audio_buffer.append", start: 0 },
+      { seq: 1, kind: "playback.cut_ack", turn: 1, samples: 960 },
+    ]);
+    f.socket.receive(output);
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+    expect(f.onAudio).toHaveBeenCalledOnce();
+    expect(stream.sendAudio(pcm)).toBe(false);
+  });
+
+  it("drops captured audio during a 300 ms send stall and resumes at the next wire offset", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    const pcm = new Uint8Array(1920);
+    f.socket.bufferedAmount = 13 * 1024;
+    expect(stream.sendAudio(pcm)).toBe(true);
+    await pause(300);
+    f.socket.bufferedAmount = 0;
+    expect(stream.sendAudio(pcm)).toBe(true);
+    expect(f.socket.sent).toMatchObject([{ seq: 0, kind: "input_audio_buffer.append", start: 0 }]);
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+
+  it("closes when physical output stays blocked", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    f.socket.bufferedAmount = 13 * 1024;
+    expect(stream.sendAudio(new Uint8Array(1920))).toBe(true);
+    await pause(1050);
+    expect(stream.sendAudio(new Uint8Array(1920))).toBe(false);
+    expect(f.onEnd).toHaveBeenCalledWith("slow_peer");
+    expect(f.socket.sent).toHaveLength(0);
+  });
+
+  it("plays every delayed block after a 300 ms downlink pause", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    await pause(300);
+    for (let block = 0; block < 8; block++) f.socket.receive(outputFrame(block));
+    expect(f.onAudio.mock.calls.map(([, block]) => block)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    for (let block = 0; block < 8; block++) expect(stream.consumed(block, true)).toBe(true);
+    f.socket.receive(frame(9, { kind: "output_audio_buffer.cleared", turn: 1 }));
+    expect(f.socket.sent[0]).toMatchObject({ kind: "playback.cut_ack", turn: 1, samples: 7680 });
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+
+  it("bounds playback and excludes a dropped block from the rendered prefix", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    for (let block = 0; block < 12; block++) f.socket.receive(outputFrame(block));
+    expect(f.onAudio).toHaveBeenCalledTimes(11);
+    for (let block = 0; block < 11; block++) expect(stream.consumed(block, true)).toBe(true);
+    f.socket.receive(outputFrame(12));
+    expect(stream.consumed(12, true)).toBe(true);
+    f.socket.receive(frame(14, { kind: "output_audio_buffer.cleared", turn: 1 }));
+    expect(f.socket.sent[0]).toMatchObject({ kind: "playback.cut_ack", turn: 1, samples: 10560 });
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+
+  it("closes when queued playback never reports progress", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    f.socket.receive(outputFrame(0));
+    await vi.waitFor(() => expect(f.onEnd).toHaveBeenCalledWith("slow_peer"), { timeout: 1600 });
+    expect(stream.consumed(0, true)).toBe(false);
+  });
+
+  it("reports zero before any render and accepts a fresh reply after the cut", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    const pcm = new Uint8Array(1920).fill(42);
+    const delta = btoa(String.fromCharCode(...pcm));
+    f.socket.receive(frame(1, { kind: "response.output_audio.delta", block: 0, turn: 1, start: 0, delta }));
+    f.socket.receive(frame(2, { kind: "output_audio_buffer.cleared", turn: 1 }));
+    expect(f.socket.sent[0]).toMatchObject({ kind: "playback.cut_ack", turn: 1, samples: 0 });
+    expect(stream.consumed(0, false)).toBe(true);
+    f.socket.receive(frame(3, { kind: "response.output_audio.delta", block: 1, turn: 2, start: 0, delta }));
+    expect(f.onAudio.mock.calls).toEqual([[pcm, 0], [pcm, 1]]);
+    stream.close();
+    f.socket.receive(frame(4, { kind: "response.output_audio.delta", block: 2, turn: 2, start: 960, delta }));
+    expect(f.onAudio).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes if a cut reply hands off any more audio", async () => {
+    const f = fixture();
+    await handshake(f);
+    const delta = btoa(String.fromCharCode(...new Uint8Array(1920)));
+    f.socket.receive(frame(1, { kind: "response.output_audio.delta", block: 0, turn: 1, start: 0, delta }));
+    f.socket.receive(frame(2, { kind: "output_audio_buffer.cleared", turn: 1 }));
+    f.socket.receive(frame(3, { kind: "response.output_audio.delta", block: 1, turn: 1, start: 960, delta }));
+    expect(f.onAudio).toHaveBeenCalledOnce();
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+  });
+
+});

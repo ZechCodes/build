@@ -656,7 +656,12 @@ fn start_http_service(
     transport.begin_rtc_policy_check();
     transport.restore_hosted_history(&state_path, mode, &stored, issuer);
     transport.log_initial_check();
+    let voice = (runtime.config.channel == config::Channel::Dev)
+        .then(|| build_bridge::voice::VoiceService::load(&runtime.config.state_root))
+        .flatten()
+        .map(Arc::new);
     let services = hosted::Services {
+        voice,
         identity: stored,
         issuer: issuer.clone(),
         web_origin: runtime.config.web_url.clone(),
@@ -709,6 +714,7 @@ async fn run_http_services(
                 build_bridge::http::supervisor::HttpSignals {
                     shutdown: stopped.clone(),
                     ready: Some(ready),
+                    voice: services.voice.clone(),
                 },
             )
             .await;

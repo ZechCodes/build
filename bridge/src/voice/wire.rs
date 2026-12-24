@@ -1,0 +1,137 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+pub(super) const FRAME_BYTES: usize = 16 * 1024;
+pub(super) const BLOCK_SAMPLES: usize = 960;
+pub(super) const BLOCK_BYTES: usize = 2 * BLOCK_SAMPLES;
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Protocol;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum ClientBody {
+    #[serde(rename = "input_audio_buffer.append")]
+    Input { start: u64, audio: String },
+    // Build reports a conservative render prefix for the explicit local cut.
+    #[serde(rename = "playback.cut_ack")]
+    CutAck { turn: u64, samples: u64 },
+    // The Voice Opening has a separate application-level liveness lease.
+    #[serde(rename = "heartbeat")]
+    Heartbeat {},
+}
+
+pub(super) enum ClientFrame {
+    Input { start: u64, pcm: Vec<u8> },
+    CutAck { turn: u64, samples: u64 },
+    Heartbeat,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]
+pub(super) enum ServerFrame<'a> {
+    #[serde(rename = "session.created")]
+    Ready,
+    #[serde(rename = "response.output_audio.delta")]
+    Output {
+        block: u64,
+        turn: u64,
+        start: u64,
+        delta: &'a str,
+    },
+    #[serde(rename = "output_audio_buffer.cleared")]
+    Cut { turn: u64 },
+    #[serde(rename = "heartbeat")]
+    Heartbeat,
+    #[serde(rename = "error")]
+    Error { code: &'static str },
+}
+
+#[derive(Serialize)]
+struct Packet<'a> {
+    v: u8,
+    stream: &'a str,
+    seq: u64,
+    #[serde(flatten)]
+    frame: ServerFrame<'a>,
+}
+
+pub(super) struct Wire {
+    stream: String,
+    incoming: u64,
+    outgoing: u64,
+}
+
+impl Wire {
+    pub(super) fn new(stream: Uuid) -> Self {
+        Self {
+            stream: stream.to_string(),
+            incoming: 0,
+            outgoing: 0,
+        }
+    }
+
+    pub(super) fn receive(&mut self, bytes: &[u8]) -> Result<ClientFrame, Protocol> {
+        if bytes.len() > FRAME_BYTES {
+            return Err(Protocol);
+        }
+        let mut object: Map<String, Value> = serde_json::from_slice(bytes).map_err(|_| Protocol)?;
+        self.check_header(&mut object)?;
+        let body = serde_json::from_value(Value::Object(object)).map_err(|_| Protocol)?;
+        let frame = match body {
+            ClientBody::Input { start, audio } => ClientFrame::Input {
+                start,
+                pcm: decode(&audio)?,
+            },
+            ClientBody::CutAck { turn, samples } => ClientFrame::CutAck { turn, samples },
+            ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
+        };
+        self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
+        Ok(frame)
+    }
+
+    fn check_header(&self, object: &mut Map<String, Value>) -> Result<(), Protocol> {
+        let version = object.remove("v").ok_or(Protocol)?;
+        let sequence = object.remove("seq").ok_or(Protocol)?;
+        let stream = object.remove("stream").ok_or(Protocol)?;
+        if version.as_u64() != Some(1)
+            || sequence.as_u64() != Some(self.incoming)
+            || stream.as_str() != Some(self.stream.as_str())
+        {
+            return Err(Protocol);
+        }
+        Ok(())
+    }
+
+    pub(super) fn serialize(&self, frame: ServerFrame<'_>) -> Result<Vec<u8>, Protocol> {
+        let bytes = serde_json::to_vec(&Packet {
+            v: 1,
+            stream: &self.stream,
+            seq: self.outgoing,
+            frame,
+        })
+        .map_err(|_| Protocol)?;
+        if bytes.len() > FRAME_BYTES {
+            return Err(Protocol);
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn sent(&mut self) -> Result<(), Protocol> {
+        self.outgoing = self.outgoing.checked_add(1).ok_or(Protocol)?;
+        Ok(())
+    }
+}
+
+fn decode(pcm: &str) -> Result<Vec<u8>, Protocol> {
+    if pcm.len() != BLOCK_BYTES.div_ceil(3) * 4 {
+        return Err(Protocol);
+    }
+    let bytes = STANDARD.decode(pcm).map_err(|_| Protocol)?;
+    if bytes.len() != BLOCK_BYTES {
+        return Err(Protocol);
+    }
+    Ok(bytes)
+}

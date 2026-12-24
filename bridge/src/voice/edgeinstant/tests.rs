@@ -1,0 +1,349 @@
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::net::{Ipv4Addr, SocketAddrV4};
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{
+        self,
+        handshake::server::{Callback, ErrorResponse, Request, Response},
+    },
+    WebSocketStream,
+};
+
+fn settings(rate: u64) -> Value {
+    json!({
+        "type": "realtime",
+        "tools": [],
+        "tool_choice": "none",
+        "audio": {
+            "input": {"format":{"type":"audio/pcm","rate":rate}},
+            "output": {"format":{"type":"audio/pcm","rate":24000}}
+        }
+    })
+}
+
+async fn send(socket: &mut WebSocketStream<TcpStream>, event: Value) {
+    socket
+        .send(tungstenite::Message::Text(event.to_string()))
+        .await
+        .unwrap();
+}
+
+async fn receive(socket: &mut WebSocketStream<TcpStream>) -> Value {
+    let message = socket.next().await.unwrap().unwrap();
+    serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+async fn listener() -> TcpListener {
+    TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap()
+}
+
+struct ProviderUpgrade {
+    busy: bool,
+}
+
+impl Callback for ProviderUpgrade {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        assert_eq!(request.uri(), "/v1/realtime");
+        assert!(!request.headers().contains_key("authorization"));
+        assert!(!request.headers().contains_key("cookie"));
+        if self.busy {
+            return Err(tungstenite::http::Response::builder()
+                .status(503)
+                .body(None)
+                .unwrap());
+        }
+        Ok(response)
+    }
+}
+
+// A synthetic fixed-address provider with the media sizes and event order seen
+// in the lab's spoken overlap trace. Only generated marker PCM enters the test.
+async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    let listener = listener().await;
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        readiness(&listener, "200 OK").await;
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_hdr_async(stream, ProviderUpgrade { busy: false })
+            .await
+            .unwrap();
+        send(
+            &mut socket,
+            json!({"type":"session.created","session":settings(24000)}),
+        )
+        .await;
+        let setup = receive(&mut socket).await;
+        assert_eq!(setup["type"], "session.update");
+        assert_eq!(setup["session"]["tool_choice"], "none");
+        assert_eq!(setup["session"]["tools"], json!([]));
+        assert_eq!(
+            setup["session"]["audio"]["input"]["format"],
+            json!({"type":"audio/pcm","rate":24000})
+        );
+        send(&mut socket, update).await;
+        socket
+    });
+    (port, task)
+}
+
+async fn readiness(listener: &TcpListener, status: &str) {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut stream = BufReader::new(stream);
+    let mut line = String::new();
+    stream.read_line(&mut line).await.unwrap();
+    assert_eq!(line, "GET /readyz HTTP/1.1\r\n");
+    while line != "\r\n" {
+        line.clear();
+        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+    }
+    let head = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\nLocation: http://example.test/\r\n\r\n");
+    stream.get_mut().write_all(head.as_bytes()).await.unwrap();
+}
+
+pub(crate) async fn synthetic_provider() -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    synthetic(json!({"type":"session.updated","session":settings(24000)})).await
+}
+
+pub(crate) async fn send_synthetic_response(socket: &mut WebSocketStream<TcpStream>, marker: u8) {
+    assistant(socket).await;
+    let pcm = STANDARD.encode([marker; 3840]);
+    send(socket, delta(0, 1920, &pcm)).await;
+}
+
+async fn open() -> (ProviderInput, ProviderOutput, WebSocketStream<TcpStream>) {
+    let (port, synthetic) = synthetic_provider().await;
+    let (input, output) = connect(port).await.unwrap();
+    (input, output, synthetic.await.unwrap())
+}
+
+async fn assistant(socket: &mut WebSocketStream<TcpStream>) {
+    begin_assistant(socket, 1).await;
+}
+
+async fn begin_assistant(socket: &mut WebSocketStream<TcpStream>, turn: u64) {
+    send(
+        socket,
+        json!({"type":"response.output_item.added","turn":turn,"response_id":format!("resp_{turn}"),"output_index":0,
+        "item":{"type":"message","role":"assistant","id":format!("item_{turn}")}}),
+    )
+    .await;
+}
+
+fn delta(start: u64, samples: u64, data: &str) -> Value {
+    audio_delta(1, start, samples, data)
+}
+
+fn audio_delta(turn: u64, start: u64, samples: u64, data: &str) -> Value {
+    json!({"type":"response.output_audio.delta", "turn":turn,"response_id":format!("resp_{turn}"),"item_id":format!("item_{turn}"),"output_index":0,
+        "content_index":0, "rate":24000, "sample_start":start,"sample_end":start+samples,"delta":data})
+}
+
+#[tokio::test]
+async fn synthetic_duplex_round_trip_and_barge_in() {
+    let (mut input, mut output, mut socket) = open().await;
+    let mic = vec![103; 1920];
+    let speaker = vec![97; 3840];
+    input.send_audio(&mic).await.unwrap();
+    assert_eq!(
+        receive(&mut socket).await,
+        json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(&mic)})
+    );
+    assistant(&mut socket).await;
+    send(&mut socket, delta(0, 1920, &STANDARD.encode(&speaker))).await;
+    send(
+        &mut socket,
+        json!({"type":"response.output_audio_transcript.delta","delta":"synthetic-transcript"}),
+    )
+    .await;
+    assert_eq!(
+        output.recv().await.unwrap(),
+        ProviderEvent::Audio {
+            turn: 1,
+            start: 0,
+            pcm: speaker
+        }
+    );
+    input.send_audio(&mic).await.unwrap();
+    assert_eq!(
+        receive(&mut socket).await["type"],
+        "input_audio_buffer.append"
+    );
+
+    send(
+        &mut socket,
+        json!({"type":"edgeinstant.playback.stop_requested","turn":1,"response_id":"resp_1",
+        "emitted_samples":1920,"played_samples":1600,"reason":"yield"}),
+    )
+    .await;
+    let ProviderEvent::Interrupt(interruption) = output.recv().await.unwrap() else {
+        panic!("expected interruption")
+    };
+    assert_eq!(interruption.turn, 1);
+    input.truncate(&interruption, 961).await.unwrap();
+    assert_eq!(
+        receive(&mut socket).await,
+        json!({"type":"conversation.item.truncate","item_id":"item_1",
+        "content_index":0,"audio_end_ms":40})
+    );
+    send(
+        &mut socket,
+        json!({"type":"response.done","turn":1,"response":{"id":"resp_1","status":"cancelled"}}),
+    )
+    .await;
+    assert_eq!(
+        output.recv().await.unwrap(),
+        ProviderEvent::Finished { turn: 1 }
+    );
+}
+
+#[tokio::test]
+async fn synthetic_zero_cut_can_resume_with_its_own_turn_and_offsets() {
+    let (mut input, mut output, mut socket) = open().await;
+    send_synthetic_response(&mut socket, 17).await;
+    assert_eq!(
+        output.recv().await.unwrap(),
+        ProviderEvent::Audio {
+            turn: 1,
+            start: 0,
+            pcm: vec![17; 3840]
+        }
+    );
+    send(
+        &mut socket,
+        json!({"type":"edgeinstant.playback.stop_requested","turn":1,
+        "response_id":"resp_1","emitted_samples":1920,"played_samples":0,"reason":"requested"}),
+    )
+    .await;
+    let ProviderEvent::Interrupt(interruption) = output.recv().await.unwrap() else {
+        panic!("expected zero cut request")
+    };
+    input.truncate(&interruption, 0).await.unwrap();
+    assert_eq!(receive(&mut socket).await["audio_end_ms"], 0);
+    send(
+        &mut socket,
+        json!({"type":"response.output_audio.done","turn":1,
+        "response_id":"resp_1","item_id":"item_1","output_index":0,"content_index":0}),
+    )
+    .await;
+    send(
+        &mut socket,
+        json!({"type":"response.done","turn":1,"response":{"id":"resp_1","status":"cancelled"}}),
+    )
+    .await;
+    assert_eq!(
+        output.recv().await.unwrap(),
+        ProviderEvent::Finished { turn: 1 }
+    );
+
+    begin_assistant(&mut socket, 2).await;
+    send(&mut socket, json!({"type":"error","error":{"type":"invalid_request_error",
+        "code":"conversation_already_has_active_response","message":"synthetic provider response in progress"}})).await;
+    let resumed = vec![23; 3840];
+    send(
+        &mut socket,
+        audio_delta(2, 0, 1920, &STANDARD.encode(&resumed)),
+    )
+    .await;
+    assert_eq!(
+        output.recv().await.unwrap(),
+        ProviderEvent::Audio {
+            turn: 2,
+            start: 0,
+            pcm: resumed
+        }
+    );
+
+    send(&mut socket, delta(1920, 1920, &STANDARD.encode([17; 3840]))).await;
+    assert_eq!(output.recv().await, Err(ProviderError::Protocol));
+}
+
+#[tokio::test]
+async fn truncate_keeps_a_played_sub_millisecond_prefix_positive() {
+    let (mut input, _output, mut socket) = open().await;
+    let interruption = Interruption {
+        turn: 1,
+        emitted_samples: 1920,
+        item_id: "item_1".into(),
+    };
+    for (played, millis) in [
+        (0, 0),
+        (1, 1),
+        (23, 1),
+        (24, 1),
+        (47, 1),
+        (48, 2),
+        (1921, 80),
+    ] {
+        input.truncate(&interruption, played).await.unwrap();
+        assert_eq!(receive(&mut socket).await["audio_end_ms"], millis);
+    }
+}
+
+#[tokio::test]
+async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
+    for (status, expected) in [
+        ("302 Found", ProviderError::Unavailable),
+        ("503 Service Unavailable", ProviderError::NotReady),
+    ] {
+        let listener = listener().await;
+        let port = listener.local_addr().unwrap().port();
+        let upstream = tokio::spawn(async move { readiness(&listener, status).await });
+        assert!(matches!(connect(port).await, Err(error) if error == expected));
+        upstream.await.unwrap();
+    }
+    let listener = listener().await;
+    let port = listener.local_addr().unwrap().port();
+    let upstream = tokio::spawn(async move {
+        readiness(&listener, "200 OK").await;
+        let (stream, _) = listener.accept().await.unwrap();
+        let result = accept_hdr_async(stream, ProviderUpgrade { busy: true }).await;
+        assert!(result.is_err());
+    });
+    assert!(matches!(connect(port).await, Err(ProviderError::Busy)));
+    upstream.await.unwrap();
+}
+
+#[tokio::test]
+async fn refuses_unconfirmed_or_ignored_setup() {
+    for update in [
+        json!({"type":"edgeinstant.session.ignored_fields","fields":["tool_choice"]}),
+        json!({"type":"session.updated","session":settings(16000)}),
+    ] {
+        let (port, upstream) = synthetic(update).await;
+        assert!(matches!(connect(port).await, Err(ProviderError::Protocol)));
+        upstream.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rejects_gaps_malformed_media_and_provider_tools() {
+    let audio = STANDARD.encode([42u8; 3840]);
+    for event in [
+        delta(1, 1920, &audio),
+        delta(0, 1921, &audio),
+        delta(0, 1920, "?!"),
+        delta(0, 12001, ""),
+        json!({"type":"response.function_call_arguments.done","arguments":"synthetic-secret"}),
+        json!({"type":"error","error":{"type":"server_error","code":"conversation_already_has_active_response"}}),
+        json!({"type":"error","error":{"type":"invalid_request_error","code":"input_capacity"}}),
+        json!({"type":"error","error":{"code":"conversation_already_has_active_response"}}),
+    ] {
+        let (mut input, mut output, mut socket) = open().await;
+        assert_eq!(
+            input.send_audio(&[0; 1922]).await,
+            Err(ProviderError::Protocol)
+        );
+        assistant(&mut socket).await;
+        send(&mut socket, event).await;
+        assert_eq!(output.recv().await, Err(ProviderError::Protocol));
+    }
+}

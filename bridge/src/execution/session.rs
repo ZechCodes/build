@@ -442,19 +442,21 @@ pub(crate) enum TerminalInterestState {
 pub enum StreamClass {
     Application,
     Terminal,
+    Voice,
 }
 impl StreamClass {
     fn index(self) -> usize {
         match self {
             Self::Application => 0,
             Self::Terminal => 1,
+            Self::Voice => 2,
         }
     }
 }
 
 struct SessionState {
-    bindings: [Option<Arc<EventState>>; 2],
-    last_bindings: [Option<Arc<AtomicBool>>; 2],
+    bindings: [Option<Arc<EventState>>; 3],
+    last_bindings: [Option<Arc<AtomicBool>>; 3],
     inflight: usize,
 }
 struct Session {
@@ -586,8 +588,8 @@ impl ClientSessions {
             authorization,
             active_authorizations: Mutex::new(Vec::new()),
             state: Mutex::new(SessionState {
-                bindings: [None, None],
-                last_bindings: [None, None],
+                bindings: Default::default(),
+                last_bindings: Default::default(),
                 inflight: 0,
             }),
         }));
@@ -929,7 +931,7 @@ impl ClientSessions {
     ) -> bool {
         session.opening().invalidate_unlocked();
         let bindings = std::mem::take(&mut state.bindings);
-        state.last_bindings = [None, None];
+        state.last_bindings = Default::default();
         for binding in bindings.iter().flatten() {
             binding.live.store(false, Ordering::SeqCst);
         }

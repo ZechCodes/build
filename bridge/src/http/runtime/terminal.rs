@@ -58,7 +58,7 @@ pub(super) async fn upgrade(State(state): State<HttpState>, request: Request) ->
 fn admit(state: HttpState, mut request: Request) -> HttpResult<Response> {
     // Host is guarded upstream. Strict Origin precedes handshake syntax and the
     // ticket transaction; only this checked origin enters the redemption.
-    let origin = policy::terminal_origin(&request)?;
+    let origin = policy::socket_origin(&request)?;
     let handshake = Handshake::parse(&request).map_err(refusal)?;
     let upgrade = extension::<TerminalUpgrade>(&request)?;
     let output = extension::<OutputAuthority>(&request)?;

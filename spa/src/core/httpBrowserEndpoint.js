@@ -2,6 +2,7 @@ import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
 import { boundedJson, httpRequest, jsonHeaders } from "./httpFetch.js";
 import { createStreamWatch, readTransientEvents } from "./httpSse.js";
 import { openTerminalWebSocket } from "./terminalWebSocket.js";
+import { createBrowserVoiceAccess } from "./voiceAgent/browserAccess.js";
 
 const LIFECYCLE_BYTES = 64 * 1024;
 const RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -56,6 +57,7 @@ export function createBrowserHttpEndpoint({
     closed = true;
     clearTimeout(hardTimer); clearTimeout(refreshTimer);
     terminal?.retire();
+    voice.retire();
     const bindingClosed = stream?.close();
     const openingClosed = opening && deleteQuietly(`/v1/sessions/${segment(opening.session_id)}`, {});
     lifetime.abort(httpFailure("scope_ended"));
@@ -109,6 +111,9 @@ export function createBrowserHttpEndpoint({
     }, { signal: signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal, timeoutMs, isCurrent: active });
   };
 
+  const voice = createBrowserVoiceAccess({ origin, callerOrigin, createWebSocket,
+    deviceId: grant.identity.deviceId, opening: () => opening, active, check, json, now });
+
   const armGrant = (value, started) => {
     const serverDeadline = Date.parse(value.grant_expires_at);
     const wait = Math.min(30000 - (monotonic() - started), serverDeadline - now(), grant.expiresAt() - now());
@@ -148,6 +153,7 @@ export function createBrowserHttpEndpoint({
     const renewed = await json(`/v1/sessions/${segment(opening.session_id)}`, "PATCH", undefined, { timeoutMs });
     assertLifecycle(renewed);
     if (renewed.session_id !== opening.session_id || renewed.opening_generation !== opening.opening_generation) throw httpFailure("protocol");
+    voice.renew(renewed);
     armGrant(renewed, started);
   };
 
@@ -245,6 +251,7 @@ export function createBrowserHttpEndpoint({
       return json(route.path, route.method, route.body, { ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES });
     },
     subscribe, openTerminal, close,
+    openVoice: voice.open, voiceCurrent: voice.current,
   };
 }
 

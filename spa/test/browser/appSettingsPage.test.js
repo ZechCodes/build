@@ -364,3 +364,31 @@ it("offers App alone, and says so, when no device is paired", async () => {
     await page.locator("[data-settings-scopes]").waitFor({ state: "hidden" });
   }, { width: 390, height: 800, hasTouch: true });
 }, 30_000);
+
+it("keeps the experimental voice panel off until enabled and refuses an old Opening before prompting", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { hash: "#/account/settings/appearance" });
+    await page.evaluate(async () => {
+      const account = document.createElement("meta");
+      account.name = "build-account-id";
+      account.content = "00000000-0000-4000-8000-000000000001";
+      document.head.append(account);
+      window.__layoutModules.app.rememberSelectedDevice("workstation");
+      globalThis.requestedMicrophones = 0;
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => { globalThis.requestedMicrophones++; } });
+      await window.__layoutModules.app.go({ name: "account", page: "settings", section: "account" });
+    });
+    const enabled = page.getByLabel("Enable experimental voice");
+    await enabled.waitFor();
+    expect(await enabled.isChecked()).toBe(false);
+    const controls = page.getByRole("button", { name: "Start", exact: true });
+    expect(await controls.isVisible()).toBe(false);
+    await enabled.check();
+    expect(await page.locator("#voice-proof-device").textContent()).toBe("Workstation");
+    await controls.click();
+    await page.getByText("Voice requires a current supported HTTPS connection on the selected device.").waitFor();
+    expect(await page.evaluate(() => globalThis.requestedMicrophones)).toBe(0);
+    await enabled.uncheck();
+    expect(await controls.isVisible()).toBe(false);
+  });
+}, 30_000);

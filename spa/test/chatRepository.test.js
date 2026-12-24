@@ -62,7 +62,6 @@ describe("chat controller ownership", () => {
     provisional.setProvisionalChoice({ provider: "codex", model: "gpt-5", effort: "high" });
     const view = first.railView("branch:p1:main");
     view.chooseAgent("agent-1");
-    view.chooseKind("overview");
     view.setPanelMode("console");
 
     const reloaded = createChatRepository(options);
@@ -71,16 +70,28 @@ describe("chat controller ownership", () => {
       attachments: [{ path: "uploads/a.png" }],
     });
     expect(reloaded.railView("branch:p1:main").selectedAgentId()).toBe("agent-1");
-    expect(reloaded.railView("branch:p1:main").selectedKind()).toBe("overview");
     expect(reloaded.railView("branch:p1:main").panelMode()).toBe("console");
-    expect(reloaded.railView("branch:p1:other").selectedKind()).toBe("agent");
-    // The chooser is not somewhere to come back to: the conversation behind it is.
-    reloaded.railView("branch:p1:other").chooseKind("add");
-    expect(createChatRepository(options).railView("branch:p1:other").selectedKind()).toBe("agent");
     expect(reloaded.provisional("new-agent", {
       entityId: "run-1",
       conversationId: "conversation-1",
     }).choice()).toMatchObject({ provider: "codex", requestedModel: "gpt-5", effort: "high" });
+  });
+
+  // Before #448 a rail could be left on the agents overview, and that was saved.
+  it("comes back on the chosen agent where the rail was left on the old agents overview", () => {
+    const values = new Map();
+    const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    const options = { scope: { key: "device-1" }, call: vi.fn(), storage };
+    createChatRepository(options).railView("branch:p1:main").chooseAgent("agent-1");
+    for (const [key, saved] of values) {
+      const state = JSON.parse(saved);
+      state.railViews["branch:p1:main"].selectedKind = "overview";
+      values.set(key, JSON.stringify(state));
+    }
+
+    const view = createChatRepository(options).railView("branch:p1:main");
+    expect(view.selectedAgentId()).toBe("agent-1");
+    expect(view.panelMode()).toBe("chat");
   });
 
   it("moves a provisional draft to the durable agent address when creation resolves", () => {

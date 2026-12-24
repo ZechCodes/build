@@ -309,9 +309,8 @@ function standChat(route, parts, standing, asked) {
 function keepStandingChat(route, parts, context, asked) {
   const reopensAgent = reopenAgentOnStand(route, asked.fromNotification);
   const kept = !asked.secretIntent && !asked.fromNotification && keepChatSubview(route, parts.rail);
-  const reveal = !returningWithOverview(route);
   stoodAt = hashFromRoute(route);
-  if (!kept) reconcileStandingRail(parts, context, reopensAgent || asked.secretIntent, reveal);
+  if (!kept) reconcileStandingRail(parts, context, reopensAgent || asked.secretIntent);
 }
 
 function moveChat(route, parts, standing, asked) {
@@ -403,17 +402,11 @@ export function recordChatRoute(route) {
   stoodAt = hashFromRoute(route);
 }
 
-function returningWithOverview(route) {
-  if (route.agentView !== "overview" || isProjectSettings(route) || !stoodAt) return false;
-  const previous = routeFromHash(stoodAt);
-  return isProjectSettings(previous) && previous.agentView === "overview";
-}
-
-function reconcileStandingRail(parts, context, reopen, reveal) {
+function reconcileStandingRail(parts, context, reopen) {
   // An explicit link can name another agent on the same host. Other
   // navigations dismiss a grant view with the rest of the chat panel.
   const linked = parts.rail.agentView || parts.rail.addingAgent;
-  if (reopen || (linked && !chat.rail?.setAgentView?.(parts.rail, { reveal }))) standRail(parts, context);
+  if (reopen || (linked && !chat.rail?.setAgentView?.(parts.rail))) standRail(parts, context);
   else if (!linked) chat.rail?.setAgentView?.();
 }
 
@@ -727,8 +720,8 @@ function mountRail(descriptor, context) {
 
 const chatRoute = () => routeFromHash(stoodAt);
 
-/** The conversation stays where it is and names something else: another agent,
- *  the overview, a new agent. Only the page's own conversation is in the URL. */
+/** The conversation stays where it is and names something else: another agent
+ *  or a new one. Only the page's own conversation is in the URL. */
 function replaceChatPlace(place) {
   if (chatBindsRoute()) replaceChatSelection(place);
   else recordChatRoute({ ...chatRoute(), ...chatPlaceOf(place) });
@@ -751,7 +744,6 @@ const CHAT_PLACE = {
   place: () => (chatBindsRoute() ? App.route : chatRoute()),
   replacePlace: replaceChatPlace,
   setAgentView: setChatView,
-  projectHref: () => stoodAt,
 };
 
 /** Whether this mount is the one that was asked to open with the composer

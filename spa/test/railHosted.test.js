@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #1667: the rail as the conversation host's agent view. Hosted, it is always
 // the open panel: no pin, no card to dismiss, no strip of its own to answer to.
-// Its head carries Back, the layout menu and Open in project. It reports a
+// Its head carries Back and the layout menu. It reports a
 // reader only while the host shows it, and it writes its place through the
 // host, so a conversation open over another page never rewrites that page's URL.
 
@@ -89,7 +89,6 @@ const mountRail = async (more = {}, { projects = [{ project_id: PROJECT_ID, name
     headerLayout: () => "single",
     hostShown: () => hostShown,
     routeBound: () => onPage,
-    projectHref: () => OWN_HREF,
     ...hooks,
     ...more,
   });
@@ -221,8 +220,7 @@ describe("a hosted rail's head", () => {
   it("carries no pin: where the conversation sits is the layout's to say", async () => {
     await mountRail();
     expect(head().querySelector(".pinbtn")).toBeNull();
-    // The overview's head is painted by another path, and has none either.
-    host().querySelector('[data-bubble="overview"]').click();
+    host().querySelector('[data-bubble="add"]').click();
     await flush();
     expect(head().querySelector(".pinbtn")).toBeNull();
   });
@@ -257,18 +255,6 @@ describe("a hosted rail's head", () => {
     rail.hostChanged();
     expect(head().querySelectorAll("[data-chat-back]")).toHaveLength(1);
     expect(head().querySelectorAll(".chat-head-project")).toHaveLength(1);
-  });
-
-  it("leaves a head that forms its own controls as it stands", async () => {
-    await mountRail();
-    head().innerHTML = '<div class="chat-head-bar"></div><a data-chat-open-project href="#/own"></a>';
-    head().dataset.chatHeader = "compact";
-
-    rail.hostChanged();
-
-    expect(head().querySelector("[data-chat-back]")).toBeNull();
-    expect(head().querySelectorAll("[data-chat-open-project]")).toHaveLength(1);
-    expect(head().querySelector("[data-chat-open-project]").getAttribute("href")).toBe("#/own");
   });
 
   it("is painted again when the layout gives the header another form", async () => {
@@ -334,20 +320,6 @@ describe("a hosted rail's place", () => {
     await flush();
     expect(hooks.replacePlace).toHaveBeenLastCalledWith({ agent: "wa-2" });
     expect(location.hash).toBe("#/inbox");
-    expect(App.route).toEqual({ name: "inbox" });
-  });
-
-  it("opens another workspace's agent in the host instead of moving the page", async () => {
-    await mountRail();
-    host().querySelector('[data-bubble="overview"]').click();
-    await flush();
-    const list = panel().querySelector(".rail-overview-list");
-    list.insertAdjacentHTML("beforeend",
-      '<button id="far" data-overview-agent="x-1" data-overview-source="workspace" data-overview-workspace="ws-other"></button>');
-    list.querySelector("#far").click();
-    expect(hooks.navigateChat).toHaveBeenCalledWith({
-      name: "workspace", deviceId: DEVICE_ID, projectId: PROJECT_ID, workspaceId: "ws-other", tab: "changes", agent: "x-1",
-    });
     expect(App.route).toEqual({ name: "inbox" });
   });
 });

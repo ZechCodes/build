@@ -117,7 +117,7 @@ or workspace scope beneath it. When the account has multiple devices, show
 the conversation's device name from the cached account inventory on that
 same line. Keep the name and controls in place when
 the topic changes. Show model controls in the composer. The Agents
-overview remains available from the console bar. In Workspace layout
+menu in the page header lists every agent. In Workspace layout
 keep the inbox opener on the left. Ctrl+K or ⌘K opens search from any view.
 
 ## Workspace views — #522 implementation amendment (2026-10-13)

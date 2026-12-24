@@ -10,7 +10,6 @@
 import "../styles/chat.css";
 import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";
-import { railWhoHtml } from "./agentRailRender.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { inboxBackHtml, panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
@@ -71,8 +70,6 @@ const HEAD_DEFAULTS = Object.freeze({
   name: "",
   heading: null,
   provider: "",
-  /// False on a head that is nobody's conversation.
-  identity: true,
   scope: null,
   project: null,
   controlsHtml: "",
@@ -130,7 +127,6 @@ export const chatHeaderForm = (layout) => (layout === "single" ? "single" : "com
 /** One conversation's head. */
 export function chatHeaderHtml(given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
-  if (!head.identity) return `<div class="rail-head" data-chat-header="plain">${railWhoHtml(head.name, null)}${head.controlsHtml}</div>`;
   const form = chatHeaderForm(head.layout);
   const content = head.hosted ? barHtml(head) + whoHtml(head) : whoHtml(head) + head.controlsHtml;
   return `<div class="rail-head" data-chat-header="${form}"${head.hosted ? " data-hosted-chat-head" : ""}>${content}</div>`;

@@ -116,9 +116,4 @@ await withLayoutPage(async ({ page, basePath }) => {
   if (!(await watch.innerText()).includes("Not watching")) throw new Error("Review agent's Watch row is mislabeled");
   await watch.hover();
   await page.locator("#agent-rail .rail-surface-menu .splitmenu").screenshot({ path: join(output, "agent-unwatched.png"), animations: "disabled" });
-  await page.keyboard.press("Escape");
-  await page.locator(".rail-overview-toggle").click();
-  const overview = page.locator('#agent-rail .rail-overview-row[data-overview-agent="review-agent"]');
-  await overview.locator('.rail-overview-watch[aria-label="Not watching"]').waitFor();
-  await overview.screenshot({ path: join(output, "agent-overview-unwatched.png"), animations: "disabled" });
 }, { width: 1320, height: 850 });

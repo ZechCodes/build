@@ -21,10 +21,6 @@ github	scripts/refresh-landing-activity.py
 github	planning/v2/Tasks Spec.md	like GitHub issues
 github	spa/src/core/previewText.js	\| Issue \| Verdict \|
 github	spa/test/previewText.test.js	\| Issue \| Verdict \||Issue Verdict Evidence
-github	spa/test/agentsOverviewFixture.js	\| Issue \| Verdict \||Skrift issue pipeline|Issue (?:fixer|auditor)|issue-implementation-audit
-github	spa/test/agentOverviewDense.test.js	issue-implementation-audit|Issue Verdict Evidence
-github	spa/test/browser/agentOverviewLayout.test.js	issue-implementation-audit
-github	spa/test/browser/captureHeadingSlots.mjs	issue-implementation-audit
 
 @third-party	Another product's issue: vendored dependency code, Linear's MCP tool, and the Do documents the 2026-08 redesign was planned in.
 third-party	bridge/vendor/rtc/*

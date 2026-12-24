@@ -4,9 +4,9 @@
 // A row of the list opens here. An agent's chat is the shell's (`core/shell.js`
 // stands the rail in `#agent-rail`); a task's discussion is the task chat's,
 // mounted in `#task-chat`, one per chosen task. Opening either leaves the page
-// alone: only Open in project moves it. Back turns the single panel to the
-// list and keeps the conversation mounted, so its draft and scroll are there
-// when the reader returns.
+// alone: only its links and Open in project move it. Back turns the single
+// panel to the list and keeps the conversation mounted, so its draft and scroll
+// are there when the reader returns.
 
 import { go } from "../app.js";
 import { $ } from "../dom.js";
@@ -354,15 +354,6 @@ export function closeConversation() {
   focusList(origin);
 }
 
-const taskPageRoute = ({ deviceId, projectId, taskId }) => ({ name: "trackerTask", deviceId, projectId, taskId });
-
-function agentPageRoute(chosen) {
-  if (!chosen) return null;
-  const { route, agentId } = chosen;
-  const onAgent = agentId && !route.agentView && !route.newAgent;
-  return onAgent ? { ...route, agent: agentId } : route;
-}
-
 /** Move the page, then put a floating panel away so the page is in view. */
 function openInProject(route) {
   const settle = (accepted) => {
@@ -371,13 +362,6 @@ function openInProject(route) {
   };
   const navigation = host.navigate(route);
   return navigation instanceof Promise ? navigation.then(settle) : settle(navigation);
-}
-
-/** Open in project: take the page to where the chosen conversation lives. */
-export function openConversationInProject() {
-  if (!host) return false;
-  const route = task ? taskPageRoute(task.row) : agentPageRoute(chosenChat());
-  return route ? openInProject(route) : false;
 }
 
 /** The phone's X: the panel goes away and the chat stays as it was, for the
@@ -390,7 +374,6 @@ const followHeadLink = (link) => openInProject(routeFromHash(link.getAttribute("
 const HEADER_ACTIONS = [
   ["[data-chat-back], [data-projects-back]", closeConversation],
   ["[data-panel-close]", closePanel],
-  ["[data-chat-open-project]", openConversationInProject],
   [`[${CHAT_HEAD_LINK}]`, followHeadLink],
 ];
 // A modified press on a link is the browser's: a new tab, a new window.

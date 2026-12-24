@@ -46,7 +46,7 @@ function workspacesHeading(group) {
 
 const IDLE = { status: "idle", word: "idle" };
 const ENDED = { status: "ended", word: "ended" };
-/** What the menu shows of `overviewState`. An agent waiting for the reader is
+/** What the menu shows of `agentStanding`. An agent waiting for the reader is
  *  idle here: its bubble is what says the rest. */
 const STATUSES = {
   error: ({ word }) => ({ status: "failed", word: word.toLowerCase() }),

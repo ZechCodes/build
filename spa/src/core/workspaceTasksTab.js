@@ -62,8 +62,7 @@ export const workspaceTasksPlace = (route) => ({
  *  workspace, so the rail beside it never moves. */
 export const workspaceTaskRoute = (route, taskId) => ({ ...workspaceTasksPlace(route), taskId });
 
-/** The way out of this tab to the project's whole tracker (#117): the same
- *  arrow the chat overview's workspace scope wears to reach every workspace. */
+/** The way out of this tab to the project's whole tracker (#117). */
 export const projectTasksRoute = (route) => ({
   name: "project",
   deviceId: route.deviceId,

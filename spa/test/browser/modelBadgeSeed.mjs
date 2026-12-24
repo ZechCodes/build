@@ -3,14 +3,13 @@ import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 
 export async function mountModelBadges(page, basePath) {
   await mountLayout(page, `<div id="shell"><div id="view"><header id="toolbar">Build / #539</header>
-    <div id="view-body"><main id="root"><div class="task-page"><div class="task-page-main" id="badge-task"></div></div></main>
-    <aside id="agent-rail" aria-label="Agents"></aside></div><div id="console-region"></div></div></div>`, { basePath,
+    <div id="view-body"><main id="root"><div class="task-page"><div class="task-page-main" id="badge-task"></div></div></main></div><div id="console-region"></div></div></div>`, { basePath,
     styles: ".task-page{padding:20px;max-width:760px} #toolbar{padding:12px 20px}",
   });
   await loadChatOverviewModules(page, basePath, { task: "src/core/trackerTaskRender.js",
     assignee: "src/core/trackerAssignee.js" });
   await page.evaluate(async () => {
-    const { cache, task, assignee, rail, app, feed: taskFeed, merge } = window.__layoutModules;
+    const { cache, task, assignee, app, merge } = window.__layoutModules;
     app.App.devices = [{ id: "badge-device", name: "This computer", status: "online" }];
     app.App.selectedDeviceId = "badge-device";
     const agents = [
@@ -38,14 +37,5 @@ export async function mountModelBadges(page, basePath) {
       key: `badge-comment-${index}`, type: "comment", actor: { kind: "agent", agent_id: agent.id },
       at: new Date().toISOString(), body: "The proposed navigation model keeps the current project in view.",
     })), context)}`;
-    localStorage.setItem("build.rail.expanded", "1");
-    await taskFeed.startFeed();
-    window.__badgeRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
-      kind: "workspace", deviceId: "badge-device", projectId: "badge-project", workspaceId: "badge-workspace", entityId: "badge-run",
-      call: async (method) => method === "models.list" ? { providers: [] } : { items: [] },
-    });
   });
-  await page.waitForSelector(".rail-overview-toggle");
-  await page.locator(".rail-overview-toggle").click();
-  await page.waitForSelector('[data-overview-agent="badge-astra"]');
 }

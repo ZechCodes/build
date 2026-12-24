@@ -1,4 +1,4 @@
-// #539: isolated production task headers and agent rail, both sizes and themes.
+// #539: isolated production task comments, both sizes and themes.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { withLayoutPage } from "./layoutHarness.mjs";
@@ -20,10 +20,7 @@ for (const { label, width, height, hasTouch } of [
         return animation instanceof CSSTransition ? animation.finished : Promise.resolve();
       })));
       await page.mouse.move(0, 0);
-      await page.locator("#rail-panel").screenshot({ path: join(directory, `${label}-${theme}-rail.png`) });
-      await page.locator(".rail-overview-toggle").click();
       await page.locator("#badge-task").screenshot({ path: join(directory, `${label}-${theme}-comments.png`) });
-      await page.locator(".rail-overview-toggle").click();
     }
   }, { width, height, hasTouch });
 }

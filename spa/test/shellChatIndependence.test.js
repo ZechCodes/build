@@ -215,7 +215,7 @@ describe("what the reader is looking at", () => {
 
 // The rail asks the shell where it stands and tells it where it went, so a
 // conversation open over another page keeps its own place: its agent, its
-// grants view, its overview. The page's URL is the page's.
+// grants view. The page's URL is the page's.
 describe("the conversation's own place", () => {
   const openElsewhere = () => {
     standOn(workspace("w-1"));
@@ -227,7 +227,6 @@ describe("the conversation's own place", () => {
   it("is the conversation's route, not the page's", () => {
     const rail = openElsewhere();
     expect(rail.place()).toMatchObject({ name: "workspace", workspaceId: "w-2", agent: "agent-2" });
-    expect(rail.projectHref()).toBe(hashFromRoute(workspace("w-2", { agent: "agent-2" })));
   });
 
   it("is the page's route where the conversation is the page's own", () => {
@@ -273,9 +272,9 @@ describe("the conversation's own place", () => {
     const rail = openElsewhere();
     lastHandle().setAgentView.mockReturnValue(false);
     const mounts = mountAgentRail.mock.calls.length;
-    rail.setAgentView(null, "overview");
+    rail.setAgentView("agent-2", "secrets");
     expect(mountAgentRail).toHaveBeenCalledTimes(mounts + 1);
-    expect(lastRail()).toMatchObject({ workspaceId: "w-2", agentView: "overview" });
+    expect(lastRail()).toMatchObject({ workspaceId: "w-2", agentView: "secrets" });
     expect(location.hash).toBe(pageHash());
   });
 

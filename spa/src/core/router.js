@@ -274,9 +274,9 @@ export const supportsChatAgentRoute = route => AGENT_SURFACES.has(route.name);
 const TASKS_SURFACES = new Set(["project", "workspace"]);
 
 const NAMED_CHAT_VIEWS = new Set(["secrets", "closed"]);
-const chatViewOf = ({ agent, agentView }) => agent
-  ? (NAMED_CHAT_VIEWS.has(agentView) ? agentView : undefined)
-  : (agentView === "overview" ? agentView : undefined);
+/// A view is of one agent's chat. A link to any other view, the Agents overview
+/// that is gone (#448) among them, opens the page with its usual chat.
+const chatViewOf = ({ agent, agentView }) => (agent && NAMED_CHAT_VIEWS.has(agentView) ? agentView : undefined);
 
 /// The selection and visibility a URL names for the rail.
 function railAgent(query) {

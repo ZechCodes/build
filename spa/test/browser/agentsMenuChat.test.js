@@ -160,6 +160,34 @@ it.each(CHOICES)("shows the chat beside its page on a desktop after choosing $ch
   });
 }, 60_000);
 
+// The agents overview had an address of its own until the menu replaced it
+// (#448). A bookmark of it is its page's plain address now.
+const OLD_OVERVIEWS = [
+  { page: "a project", hash: PROJECT, name: "Coordinator" },
+  { page: "a workspace", hash: PAYMENTS, name: "Builder" },
+];
+const chatWords = (page) => page.locator("#agent-rail").innerText();
+
+it.each(OLD_OVERVIEWS)("opens the usual chat on a desktop from an old overview link to $page", async ({ hash, name }) => {
+  await onPage({ ...DESKTOP, hash: `${hash}?agentView=overview` }, async (page) => {
+    const words = page.locator("#agent-rail").getByText(`${name} reporting`);
+    await words.waitFor({ state: "visible" });
+    expect(await seenOnTop(words)).toBe(true);
+  });
+});
+
+it.each(OLD_OVERVIEWS)("opens $page on a phone from its old overview link as its plain address does", async ({ hash, name }) => {
+  const stood = {};
+  for (const [kind, address] of [["plain", hash], ["old", `${hash}?agentView=overview`]]) {
+    await onPage({ ...PHONE, hash: address }, async (page) => {
+      stood[kind] = { words: await chatWords(page), chatShown: await page.locator("#conversation-host").isVisible() };
+      await chooseAgent(page, name);
+      await expectVisibleChat(page, name);
+    });
+  }
+  expect(stood.old).toEqual(stood.plain);
+});
+
 it("stays put when the page refuses to be left, and shows the chat once it agrees", async () => {
   await onPage({ ...PHONE, hash: LANDING }, async (page) => {
     await page.evaluate(() => { window.__layoutModules.app.App.routeLeaveGuard = async () => Boolean(window.__mayLeave); });

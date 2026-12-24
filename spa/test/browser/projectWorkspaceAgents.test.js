@@ -4,7 +4,8 @@ import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.m
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
 import { hostedShellHtml } from "./hostedChatShell.mjs";
-import { openFlowOverview } from "./projectWorkspaceFlowFixture.mjs";
+import { agentMenuRow, openAgentChat, openAgentsMenu, standToolbar } from "./agentsMenuAccess.mjs";
+import { awaitFlowAgent, clearFlowPage, flowAgents } from "./projectWorkspaceFlowFixture.mjs";
 
 let session;
 const workspaceAgentModules = {
@@ -13,18 +14,13 @@ const workspaceAgentModules = {
   router: "src/core/router.js", rosterCache: "src/core/projectAgentsCache.js",
   sync: "src/core/cacheSync.js", visible: "src/core/syncVisibleScopes.js",
   // The page as it ships since #1667: the inbox shell starts the layout, the
-  // conversation host. The header menu opens the overview.
+  // conversation host. The toolbar holds the Agents menu.
   toolbar: "src/core/toolbar.js",
   inboxShell: "src/core/inboxShell.js",
 };
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOverviewModuleGroups(workspaceAgentModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
 
-// The rail's strip of bubbles is gone (#1667): an agent is found on its row of
-// the Agents overview, which its route opens.
-const overviewRow = (agentId) => `[data-overview-agent="${agentId}"]`;
-const WORKER = overviewRow("project-worker");
-const PIN = overviewRow("project-pin");
 const NAMES = { "project-pin": "Build coordinator", "project-worker": "Project worker", "workspace-agent": "Workspace editor" };
 const HEAD_NAME = ".rail-who-name";
 const INPUT = ".thread-composer textarea";
@@ -133,12 +129,12 @@ async function seedProjectWorkers({ scoped = false, activity = false } = {}) {
   // Legacy rows and lists retain only the pin. The full roster is a separate
   // replica, intentionally ordered worker-first to expose first-agent aliases.
   await cache.writeCached({ deviceId, entityId, kind: "row" },
-    { kind: "project", entity_id: entityId, project_id: projectId, agents: [pin] });
+    merge.stampRow({ kind: "project", entity_id: entityId, project_id: projectId, agents: [pin] }, deviceId));
   await cache.writeCached({ deviceId, entityId: "", kind: "projects" },
     [merge.stampProject({ id: projectId, project_id: projectId, entity_id: entityId, name: "Build", agents: [pin] }, deviceId)]);
-  await cache.writeCached({ deviceId, entityId: "workspace-owner", kind: "row" }, {
+  await cache.writeCached({ deviceId, entityId: "workspace-owner", kind: "row" }, merge.stampRow({
     kind: "workspace", entity_id: "workspace-owner", workspace_id: "workers-workspace", project_id: projectId, agents: [own],
-  });
+  }, deviceId));
   await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, [merge.stampWorkspace(workspaceOwner, deviceId)]);
   for (const held of [pin, worker]) {
     await cache.writeCached({ deviceId, entityId, kind: "thread", sub: held.conversation_id }, { items: [
@@ -190,17 +186,13 @@ async function mountWorkers(page, basePath, options) {
   await mountLayout(page, markup, { basePath, styles: SHELL_STYLES });
   await loadChatOverviewModules(page, basePath, workspaceAgentModules);
   await page.evaluate(seedProjectWorkers, options);
-  await openFlowOverview(page);
-  await page.locator(WORKER).waitFor();
+  await standToolbar(page);
 }
 
 const headNamed = (page, name) => page.locator(HEAD_NAME).getByText(name, { exact: true });
 
-/** Choose an agent from the Agents overview with the keyboard alone. */
-async function selectWithKeyboard(page, agentId) {
-  await openFlowOverview(page);
-  await page.locator(overviewRow(agentId)).focus();
-  await page.keyboard.press("Enter");
+async function openChat(page, agentId) {
+  await openAgentChat(page, agentId);
   await headNamed(page, NAMES[agentId]).waitFor();
   await settled(page);
 }
@@ -220,41 +212,24 @@ const writeRoster = (page, change) => page.evaluate(async (change) => {
   await cache.writeCached({ deviceId: "workers-device", entityId: "project-owner", kind: "project-agents" },
     window.__workerRoster);
 }, change);
-const rowState = async (page, selector) => ({
-  state: await page.locator(selector).getAttribute("data-state"),
-  word: await page.locator(`${selector} .rail-overview-state`).textContent(),
-});
-
-// The strip's bubbles carried an agent's unread count in their accessible
-// names and tooltips. The Agents overview's rows say what is waiting instead:
-// the state a row is in, and the one word it wears for it.
-for (const { state, worker, pin } of [
-  { state: "done", worker: { state: "waiting", word: "Finished" }, pin: { state: "waiting", word: "Finished" } },
-  { state: "blocked", worker: { state: "waiting", word: "Blocked" }, pin: { state: "waiting", word: "Blocked" } },
-  { state: "working", worker: { state: "working", word: "Working" }, pin: { state: "waiting", word: "Finished" } },
-]) {
-  it(`says what the project worker's unread news is on its Agents overview row (${state})`, async () => {
-    await session.withPage(async ({ page, basePath }) => {
-      await mountWorkers(page, basePath);
-      await writeRoster(page, { unread_count: 2, unread_reason: state === "working" ? "done" : state,
-        workingAgent: state === "working" ? "project-worker" : null });
-      await page.locator(`${WORKER}[data-state="${worker.state}"]`).waitFor();
-      expect(await rowState(page, WORKER)).toEqual(worker);
-      expect(await rowState(page, PIN)).toEqual(pin);
-      expect(await page.getByRole("button", { name: new RegExp(`^Project worker.*${worker.word}`) }).count()).toBe(1);
-      await writeRoster(page, { unread_count: 0, workingAgent: state === "working" ? "project-worker" : null });
-      await page.locator(`${PIN}[data-state="idle"]`).waitFor();
-      expect(await rowState(page, PIN)).toEqual({ state: "idle", word: "Idle" });
-      expect(await rowState(page, WORKER)).toEqual(state === "working" ? worker : { state: "idle", word: "Idle" });
-    });
+// The menu says an agent's news in its row's accessible name.
+it("keeps an agent's status and unread news current on its row while the Agents menu is open", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath);
+    await openAgentsMenu(page);
+    const says = (agentId, label) => expect.poll(() => agentMenuRow(page, agentId).getAttribute("aria-label")).toBe(label);
+    await writeRoster(page, { unread_count: 2, unread_reason: "done", workingAgent: "project-worker" });
+    await says("project-worker", "Project worker, working, 2 unread");
+    await says("project-pin", "Build coordinator, idle, 2 unread");
+    await writeRoster(page, { unread_count: 0 });
+    await says("project-worker", "Project worker, idle");
+    await says("project-pin", "Build coordinator, idle");
   });
-}
+});
 
 async function openProjectStartupError(page, error) {
   await writeRoster(page, { provider: "claude_adk", has_terminal: false, state: "exited", start_error: error });
-  await page.locator(WORKER).press("Enter");
-  await headNamed(page, NAMES["project-worker"]).waitFor();
-  await settled(page);
+  await openChat(page, "project-worker");
 
   const status = page.locator("#rail-start-error[role=status]");
   await status.waitFor();
@@ -355,7 +330,7 @@ it("keeps the message box on screen with a 2,000-character startup error at phon
 it("updates visible parent and child clocks while both child conversations stay closed", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath, { scoped: true, activity: true });
-    await selectWithKeyboard(page, "project-pin");
+    await openChat(page, "project-pin");
     await page.locator('[data-floating-panel="subagents"]').click();
     const parentClock = page.locator(".rail-status-working .rail-status-text");
     const clock = (id) => page.locator(`[data-build-agent="${id}"] [data-running-since]`);
@@ -404,7 +379,7 @@ it("updates visible parent and child clocks while both child conversations stay 
   });
 }, 40_000);
 
-it("says a workspace agent's unread news on its Agents overview row", async () => {
+it("says a workspace agent's unread news on its Agents menu row", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath);
     await page.evaluate(async () => {
@@ -416,26 +391,22 @@ it("says a workspace agent's unread news on its Agents overview row", async () =
       })) });
       window.__standRoute({ ...app.App.route, name: "workspace", workspaceId: "workers-workspace" });
     });
-    await openFlowOverview(page);
-    const selector = overviewRow("workspace-agent");
-    await page.locator(`${selector}[data-state="waiting"]`).waitFor();
-    expect(await rowState(page, selector)).toEqual({ state: "waiting", word: "Blocked" });
-    expect(await page.locator(`${selector} .rail-overview-state`).getAttribute("title")).toBe("Blocked — the agent needs you");
+    await openAgentsMenu(page);
+    await expect.poll(() => agentMenuRow(page, "workspace-agent").getAttribute("aria-label")).toBe("Workspace editor, idle, 2 unread");
   });
 });
 
 for (const viewport of VIEWPORTS) {
-  it(`paints cached workers before greeting, selects by keyboard and falls back on downgrade (${viewport.width})`, async () => {
+  it(`paints cached workers before greeting, opens their chats and falls back on downgrade (${viewport.width})`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkers(page, basePath);
-      const rows = await page.locator("[data-overview-agent]").evaluateAll((nodes) => nodes.map((node) => node.dataset.overviewAgent));
-      expect(rows).toEqual(expect.arrayContaining(["project-pin", "project-worker"]));
+      expect(await flowAgents(page)).toEqual(expect.arrayContaining(["project-pin", "project-worker"]));
       expect(await page.evaluate(() => window.__workerCalls)).toEqual([]);
-      await selectWithKeyboard(page, "project-worker");
+      await openChat(page, "project-worker");
       await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Project worker conversation"));
-      await selectWithKeyboard(page, "project-pin");
+      await openChat(page, "project-pin");
       await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Build coordinator conversation"));
-      await selectWithKeyboard(page, "project-worker");
+      await openChat(page, "project-worker");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
       for (const theme of ["light", "dark"]) {
         await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
@@ -444,12 +415,11 @@ for (const viewport of VIEWPORTS) {
       }
       await page.evaluate(() => window.__greetWorkers(true));
       // A bridge without project workers leaves the coordinator alone in the
-      // project: its conversation takes the worker's place, and the overview
-      // lists only it.
+      // project: its conversation takes the worker's place, and the Agents
+      // menu lists no worker.
       await headNamed(page, NAMES["project-pin"]).waitFor();
-      await openFlowOverview(page);
-      await page.locator(WORKER).waitFor({ state: "detached" });
-      expect(await page.locator(PIN).count()).toBe(1);
+      await awaitFlowAgent(page, "project-worker", false);
+      expect(await flowAgents(page)).toContain("project-pin");
       expect(await page.evaluate(() => window.__workerCalls.some(({ params }) => params?.include_project_workers || params?.project_role))).toBe(false);
     }, viewport);
   }, 40_000);
@@ -459,7 +429,7 @@ it("names a worker through Add and sends only to each exact project conversation
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath);
     await page.evaluate(() => window.__greetWorkers());
-    await selectWithKeyboard(page, "project-worker");
+    await openChat(page, "project-worker");
     await page.locator(INPUT).fill("Work on the project sources");
     await page.locator(".composer-send").click();
     await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "thread.post"));
@@ -487,8 +457,7 @@ it("names a worker through Add and sends only to each exact project conversation
       conversation_id: "conversation-created-worker", body: "Check the release notes" });
     expect(createdPost.operation_id).not.toBe(firstPost.operation_id);
     await headNamed(page, "Release helper").waitFor();
-    await openFlowOverview(page);
-    await page.locator(overviewRow("created-worker")).waitFor();
+    await awaitFlowAgent(page, "created-worker");
   }, { width: 390, height: 844 });
 }, 40_000);
 
@@ -550,7 +519,7 @@ async function createHeadlessWorker(page, basePath, { leaveTuiOpen = true } = {}
   await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "sync.changes")).catch(async (error) => {
     throw new Error(`${error.message} ${JSON.stringify(await page.evaluate(() => window.__workerCalls))}`);
   });
-  await selectWithKeyboard(page, "project-worker");
+  await openChat(page, "project-worker");
   if (leaveTuiOpen) {
     await page.locator(".rail-tui").click();
     await page.locator(".rail-body-tui").waitFor();
@@ -620,15 +589,10 @@ it.each([true, false])("paints the created worker's reply without choosing it ag
   }, { width: 1280, height: 900 });
 }, 40_000);
 
-const overviewAgents = async (page) => {
-  await openFlowOverview(page);
-  return page.locator("[data-overview-agent]").evaluateAll((nodes) => nodes.map((node) => node.dataset.overviewAgent));
-};
-
 it("keeps project task workers and draft, while a named workspace shows its pin and own agents", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath);
-    await selectWithKeyboard(page, "project-worker");
+    await openChat(page, "project-worker");
     await page.locator(INPUT).fill("Keep this worker draft");
     const sameRail = await page.evaluate(() => {
       const { app } = window.__layoutModules;
@@ -639,7 +603,7 @@ it("keeps project task workers and draft, while a named workspace shows its pin 
     });
     expect(sameRail).toBe(true);
     expect(await page.locator(INPUT).inputValue()).toBe("Keep this worker draft");
-    await selectWithKeyboard(page, "project-pin");
+    await openChat(page, "project-pin");
     await page.locator(INPUT).fill("Keep the coordinator draft across surfaces");
     await page.evaluate(() => {
       const { app } = window.__layoutModules;
@@ -647,8 +611,8 @@ it("keeps project task workers and draft, while a named workspace shows its pin 
     });
     // The chosen conversation stays where it is while the page moves under it.
     expect(await page.locator(INPUT).inputValue()).toBe("Keep the coordinator draft across surfaces");
-    // A workspace's overview shows that workspace beside the project's agents (#117).
-    expect(await overviewAgents(page)).toEqual(expect.arrayContaining(["workspace-agent", "project-pin", "project-worker"]));
+    // The menu lists the workspace's agents beside the project's.
+    expect(await flowAgents(page)).toEqual(expect.arrayContaining(["workspace-agent", "project-pin", "project-worker"]));
     const sameWorkspaceRail = await page.evaluate(() => {
       const { app } = window.__layoutModules;
       const panel = document.querySelector("#rail-panel");
@@ -656,13 +620,13 @@ it("keeps project task workers and draft, while a named workspace shows its pin 
       return panel === document.querySelector("#rail-panel");
     });
     expect(sameWorkspaceRail).toBe(true);
-    expect(await overviewAgents(page)).toContain("workspace-agent");
-    await selectWithKeyboard(page, "project-pin");
+    expect(await flowAgents(page)).toContain("workspace-agent");
+    await openChat(page, "project-pin");
     await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Build coordinator conversation"));
     expect(await page.locator(INPUT).inputValue()).toBe("Keep the coordinator draft across surfaces");
     await page.evaluate(() => window.__standRoute({ name: "project", deviceId: "workers-device", projectId: "workers-project", tab: "changes" }));
     await page.waitForFunction(() => document.querySelector(".thread-composer textarea")?.value === "Keep the coordinator draft across surfaces");
-    expect(await overviewAgents(page)).toContain("project-worker");
+    expect(await flowAgents(page)).toContain("project-worker");
     await page.evaluate(() => window.__layoutModules.shell.stopShell());
   }, { width: 1280, height: 900 });
 }, 40_000);
@@ -706,7 +670,7 @@ for (const viewport of VIEWPORTS) {
           entity_id: "workspace-b-owner", name: "Workspace B" }, "workers-device")]);
       });
       await standWithSharedContext(page);
-      await selectWithKeyboard(page, "project-pin");
+      await openChat(page, "project-pin");
       await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Build coordinator"));
       await page.locator(INPUT).fill("Keep my exact mounted draft");
       await page.locator(INPUT).focus();
@@ -854,7 +818,7 @@ for (const viewport of VIEWPORTS) {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkers(page, basePath);
       await standWithSharedContext(page);
-      await selectWithKeyboard(page, "project-pin");
+      await openChat(page, "project-pin");
       await page.locator(INPUT).fill("Draft on the pin");
       await page.locator(INPUT).focus();
       await page.evaluate(() => { window.__heldComposer = document.querySelector(".thread-composer textarea"); });
@@ -891,7 +855,7 @@ for (const viewport of VIEWPORTS) {
 }
 
 // Both pages own a browser context/IndexedDB cache. Only RPC is mocked; rail
-// and overview discover workers by rereading the production roster replica.
+// and Agents menu discover workers by rereading the production roster replica.
 it("discovers a created worker in two independent caches during streaming, including navigation away", async () => {
   await session.withPage(async ({ page: creator, basePath }) => {
     await session.withPage(async ({ page: observer }) => {
@@ -959,8 +923,7 @@ it("discovers a created worker in two independent caches during streaming, inclu
         }, authoritative);
         if (page === creator) await page.evaluate(() => window.__standRoute(
           { name: "project", deviceId: "workers-device", projectId: "workers-project", tab: "changes" }));
-        await openFlowOverview(page);
-        await page.locator(overviewRow("created-worker")).waitFor();
+        await awaitFlowAgent(page, "created-worker");
         const facts = await page.evaluate(async () => {
           const { cache, rosterCache } = window.__layoutModules;
           return { roster: await rosterCache.readProjectAgents("workers-device", "project-owner"),

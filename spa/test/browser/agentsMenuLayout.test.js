@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { alertOf } from "../alertsFixture.js";
+import { captureLayout, loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
 import { mountNavigationPicker, navigationPickerModules, seedNavigationAgents } from "./navigationPickerSeed.mjs";
 
+const alertModules = { alertCache: "src/core/alertCache.js" };
 let session;
 beforeAll(async () => {
   session = await openLayoutSession({
     plugins: [navigationAppShim],
-    moduleGroups: [navigationFixtureModules(true), navigationPickerModules].map(Object.values),
+    moduleGroups: [navigationFixtureModules(true), navigationPickerModules, alertModules].map(Object.values),
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });
@@ -115,7 +117,7 @@ for (const { name, ...viewport } of devices) {
     const menu = agentsMenu(page);
     await activate(menu.trigger);
     await menu.agent("Builder").waitFor();
-    await run(page, menu);
+    await run(page, menu, basePath);
   }, viewport);
 
   it(`lists project agents, the current workspace, then the rest, inside the window on a ${name}`, async () => {
@@ -238,6 +240,29 @@ for (const { name, ...viewport } of devices) {
       }
     });
   }, 40_000);
+
+  it(`fits a workspace's alert between its name and its counts on a ${name}`, async () => {
+    const alerts = [alertOf({ place: { project_id: "build", workspace_id: "current", agent_id: "builder" } }),
+      alertOf({ kind: "update", place: { project_id: "build", workspace_id: "busy", agent_id: "tester" } })];
+    for (const theme of ["dark", "light"]) await withMenu(async (page, menu, basePath) => {
+      await seedNavigationAgents(page, { fields: { current: { name: "A workspace name that is far too long for this menu" } } });
+      await loadBrowserModules(page, alertModules, basePath);
+      await page.evaluate(async (alerts) => {
+        const { alertCache } = window.__layoutModules;
+        await alertCache.rememberAlertSupport("nav-device", { alerts: { v1: true } });
+        await alertCache.writeOpenAlerts("nav-device", { alerts, revision: 1 });
+      }, alerts);
+      const badges = menu.popup.locator(".tbmenu-list .badge");
+      await expect.poll(() => badges.allTextContents()).toEqual(["?", "?", "!", "!"]);
+      const row = menu.popup.locator(".tb-workspace-group.current");
+      const boxes = await Promise.all([".mt", ".badge", ".tb-current", ".tb-agent-counts", "[data-new-agent]", "[data-workspace]"]
+        .map((part) => row.locator(part).boundingBox()));
+      expect(boxes[0].width).toBeGreaterThan(40);
+      boxes.slice(1).forEach((box, index) => expect(box.x).toBeGreaterThanOrEqual(boxes[index].x + boxes[index].width));
+      expect(await menu.popup.locator(".tbmenu-list").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await captureLayout(page, `agents-menu-${name.replace(" ", "-")}-alerts-${theme}.png`);
+    }, { theme });
+  }, 60_000);
 
   it(`shows each agent's status by its robot, and unread in one column, on a ${name}`, async () => {
     const long = "An agent whose name is far too long for any one row of this menu to hold";

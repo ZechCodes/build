@@ -3,6 +3,7 @@
 // core/toolbar.js mounts the menu and answers it.
 
 import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
+import { alertsAt, bubbleOf } from "./attentionBubble.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH } from "./icons.js";
 import { hashFromRoute } from "./router.js";
@@ -44,7 +45,7 @@ function workspacesHeading(group) {
 const IDLE = { status: "idle", word: "idle" };
 const ENDED = { status: "ended", word: "ended" };
 /** What the menu shows of `overviewState`. An agent waiting for the reader is
- *  idle here: its unread badge is what says the rest. */
+ *  idle here: its bubble is what says the rest. */
 const STATUSES = {
   error: ({ word }) => ({ status: "failed", word: word.toLowerCase() }),
   working: () => ({ status: "working", word: "working" }),
@@ -61,11 +62,13 @@ function agentStatus({ standing, done }) {
  *  and tooltip. `branch` hangs it on the line down from the workspace above it. */
 function agentEntry(agent, { branch = false } = {}) {
   const { status, word } = agentStatus(agent);
-  const label = esc([agent.name, word, ...(agent.unreadCount ? [`${agent.unreadCount} unread`] : [])].join(", "));
+  const place = { deviceId: agent.deviceId, kind: "agent", id: agent.agentId };
+  const bubble = bubbleOf({ ...alertsAt(place.deviceId, place.kind, place.id), unread: agent.unreadCount });
+  const label = esc([agent.name, word, ...(bubble ? [bubble.label] : [])].join(", "));
   return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line${branch ? " tb-branch" : ""}"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
       href="${esc(hashFromRoute(agent.route))}" data-status="${status}" aria-label="${label}" title="${label}">
       <span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span><span class="mt">${esc(agent.name)}</span>
-      <span class="tb-agent-unread">${unreadBadgeHtml(agent.unreadCount, agent.name)}</span></a></div>` };
+      <span class="tb-agent-unread">${unreadBadgeHtml(agent.unreadCount, agent.name, place)}</span></a></div>` };
 }
 
 /** Ready is how a workspace is expected to be, so only another state is said. */
@@ -89,6 +92,7 @@ function workspaceEntry(group) {
   const open = esc(`Open workspace ${group.name}`);
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
       <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
+      ${unreadBadgeHtml(0, group.name, { deviceId: group.deviceId, kind: "workspace", id: group.workspaceId })}
       ${group.current ? currentMark : ""}
       <span class="tb-workspace-tools">${agentCountsHtml(group.agentCounts)}
         ${group.newAgentRoute ? newAgentLink(group) : ""}

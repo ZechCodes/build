@@ -13,6 +13,7 @@
 // same way. Completion ends any Unread hold immediately. The caller schedules
 // a redraw at `nextAt`.
 
+import { hasAlerts } from "./attentionBubble.js";
 import { accepts } from "./inboxFilters.js";
 import { nextSnoozeEnd, snoozeActive } from "./snooze.js";
 
@@ -31,6 +32,10 @@ function finishExpiry(row) {
  *  core/taskUnread.js), so no total here asks about snoozes. */
 export const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
 
+/** Whether the row waits for the user: something unread, or an open alert,
+ *  which reading does not end. */
+const waitsForUser = (row) => !finished(row) && (row.unreadCount > 0 || hasAlerts(row.alerts));
+
 /** Rows nobody watches are listed only for their snooze. */
 const unwatched = (row) => row.watched === false;
 
@@ -42,7 +47,7 @@ function naturalGroup(row, now) {
 }
 
 function watchedGroup(row, now) {
-  if (countsAsUnread(row)) return "unread";
+  if (waitsForUser(row)) return "unread";
   if (finished(row)) {
     if ((finishExpiry(row) ?? -Infinity) <= now) return null;
     return row.closed ? "closed" : "done";

@@ -23,6 +23,8 @@
 // its count come straight off the cached list (#104 review). Only a route that
 // names no project has no face to draw.
 
+import { onAlertsChanged } from "./alertStore.js";
+import { alertsAt } from "./attentionBubble.js";
 import { paintFaceCount } from "./directoryRail.js";
 import { subscribeCache } from "./localCache.js";
 import { tasksAddress, readTasksRecord } from "./trackerCache.js";
@@ -35,7 +37,7 @@ import { workspaceTasksTitle, workspaceTasksUnread, workspaceOpenTaskCount } fro
  * than captured, because a workspace gains and loses agents while the rail
  * stands there.
  */
-export function mountWorkspaceTasks(button, { deviceId, projectId, agents }) {
+export function mountWorkspaceTasks(button, { deviceId, projectId, workspaceId, agents }) {
   const named = Boolean(deviceId) && Boolean(projectId);
   const state = { tasks: [], disposed: false };
 
@@ -43,7 +45,7 @@ export function mountWorkspaceTasks(button, { deviceId, projectId, agents }) {
     if (state.disposed || !button) return;
     const unread = named ? workspaceTasksUnread(state.tasks, agents()) : 0;
     const open = named ? workspaceOpenTaskCount(state.tasks, agents()) : 0;
-    paintFaceCount(button, unread);
+    paintFaceCount(button, unread, named ? alertsAt(deviceId, "workspace", workspaceId) : undefined);
     // The entry stays whether or not anything is waiting — it is how the view
     // is reached — but its bubble says nothing when nothing is unread.
     button.hidden = !named;
@@ -61,6 +63,8 @@ export function mountWorkspaceTasks(button, { deviceId, projectId, agents }) {
 
   const unsubscribe = named && subscribeCache(tasksAddress(deviceId, projectId), () => void reread());
 
+  const stopAlerts = onAlertsChanged(paintBadge);
+
   paintBadge();
   void reread();
 
@@ -75,6 +79,7 @@ export function mountWorkspaceTasks(button, { deviceId, projectId, agents }) {
     },
     dispose() {
       state.disposed = true;
+      stopAlerts();
       if (unsubscribe) unsubscribe();
     },
   };

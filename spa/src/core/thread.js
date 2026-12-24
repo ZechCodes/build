@@ -1,3 +1,4 @@
+import { alertOutcomeHtml } from "./alertOutcome.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { messageCopyButtonHtml } from "./copyButton.js";
 import { agentName } from "./agentName.js";
@@ -938,7 +939,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${body ? `<div class="thread-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
       ${messageAttachmentsHtml(message, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
-      ${optionsHtml(message, live, offer, threadState)}
+      ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, live, offer, threadState)}
       ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, context) : ""}
     `;
 }

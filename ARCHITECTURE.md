@@ -7609,7 +7609,7 @@ current workspace first, the rest by latest activity (the newer of the
 workspace's own activity and its agents' last messages, then visit, creation and
 key). `agentMenuModel.js` holds that order for as long as the menu is open, so a
 live update changes rows in place and new ones are appended. Agents nobody
-watches (`watched` is false) are listed only under Show background agents, which
+follows (`watched` is false) are listed only under Show background agents, which
 is unchecked each time the menu opens; they still count towards activity, and
 hiding them never hides their workspace. Choosing an agent opens both its chat
 and the workspace or project that owns it. Finished workspaces stay folded, and creation and
@@ -8338,7 +8338,8 @@ Words written beside a staged secret are never sent without it.
   the Later tab are not drawn, and a saved Later view paints the List.
 - **Task header and Task info** (#1432). `trackerTaskPage.js` mounts the
   shared header (`trackerTaskHeader.js`) on task and review pages. The
-  issue number and status share a row with Watch and More task actions.
+  issue number and status share a row with the level menu (Watch on a device
+  [without levels](#alerts-and-levels)) and More task actions.
   Request review joins those controls when eligible and appears in the menu
   on phones. A downward scroll past the header collapses it to the title,
   actions and a compact breadcrumb. The breadcrumb shows the current number
@@ -8357,7 +8358,8 @@ Words written beside a staged secret are never sent without it.
   run in order and keep their mutation fences through the trailing read.
   A refusal removes only its own edit, and queued label changes use the
   latest canonical labels when they send.
-- **Task-page watch presses** (#1264). Each press toggles the held task
+- **Task-page watch presses** (#1264), on a device without
+  [levels](#alerts-and-levels). Each press toggles the held task
   detail, normalized summary and list rows in a cache transaction. The
   button paints the cached value and stays available through pending presses.
   The transaction allocates the action order with the watch write. A tab
@@ -8376,7 +8378,9 @@ Words written beside a staged secret are never sent without it.
   requested value when newer task fields already landed. If a later press is
   pending, the earlier success only updates its rollback baseline. A refusal
   restores the baseline on replicas still stamped with the refused owner.
-- **Sub-task asks** (#1229). A sub-task's inbox row reads "#parent › #child"
+- **Sub-task asks** (#1229). Where the device keeps
+  [alerts](#alerts-and-levels), the strip lists the sub-tasks' alerts instead
+  (`taskSubtaskAlerts.js`), one row each. A sub-task's inbox row reads "#parent › #child"
   (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
   parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the
   cached detail's `parent` digest when it matches `links.parent_task_id`, else
@@ -9488,7 +9492,7 @@ decides what is routine, and it logs out every held token in all other cases.
   conversation and thread selectors. App dispatch waits for the current
   greeting and adapter; there is no pre-greeting legacy-shape conversion.
   `conversation.reset` still controls whether the reset action is offered.
-- The task and conversation watch switches, task attachment buttons, and
+- The level menus and the older watch switches, task attachment buttons, and
   conversation compaction settings are available before a greeting (#182).
   Their values come from cached task and agent records. A late greeting does
   not replace the controls or their drafts, and an older bridge refusing a
@@ -9538,7 +9542,9 @@ decides what is routine, and it logs out every held token in all other cases.
   read restores timeline history and unread mentions. Same-clock cache writes
   are distinguished by record identity. `trackerTaskChecklistDom.test.js` and
   `trackerAssignmentDetailRefresh.test.js` cover these respective paths.
-  `tasks.commentUserNotifies` becomes the per-device Needs you rule in
+  `alerts.v1` becomes whether the device keeps alerts and levels
+  ([Alerts and levels](#alerts-and-levels)).
+  `tasks.commentUserNotifies` becomes, on a device without them, the per-device Needs you rule in
   `spa/src/core/needsYouRule.js`, read by the Tasks tab and the inbox's
   watched tasks; `branches.finishDelete` becomes whether Done deletes the
   branch on that machine in `spa/src/core/branchDeleteSupport.js`, read by the
@@ -9606,6 +9612,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
+| Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
@@ -9712,7 +9719,8 @@ family from `providerCatalog.js`, so Claude headless and TUI carriers share
 their limits without displaying them on Codex sessions. Rail switches reread
 the provider in focus; the overview and new-agent chooser show no session limit.
 
-Unread counters count only watched conversations and tasks. A workspace's
+Unread counters count only watched conversations and tasks: those at the
+`messages` [level](#alerts-and-levels), where the device keeps levels. A workspace's
 count sums its watched agents. Conversation watches persist a thread sequence
 baseline on the agent; task watches persist a timeline entry baseline
 (`watch_started_after` on task records and wire summaries). Counts
@@ -9729,7 +9737,8 @@ same unread calculation as Inbox, so an accepted task-page read clears both
 before the next list refresh. The task page's New divider also starts after
 the watch baseline (`watch_started_after`, or the legacy watch event).
 
-Explicit agent asks (#1464) keep an active task in Needs you until the user
+This and the next paragraph describe a device without
+[alerts](#alerts-and-levels). Explicit agent asks (#1464) keep an active task in Needs you until the user
 posts a later comment, dismisses the individual ask or the task finishes. Reading
 updates the unread counters independently. The bridge stores `ask_pending`
 on the comment and matches replies by timeline order (`created_at,id`). The
@@ -9798,6 +9807,7 @@ floating panel under 740 px, show one side at a time and are never greyed.
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
 tasks have unread messages, up to 99; its accessible name gives the full number.
+Open alerts replace the number with ["?" or "!"](#alerts-and-levels).
 `inboxGroups.js` counts each unread row once before filters and folding,
 `conversationInbox.js` publishes the count through `inboxAttention.js`, and the
 conversation host paints it onto the standing buttons. CSS transitions turn one
@@ -9896,8 +9906,9 @@ user RPCs and cache writes do not acquire these background read slots.
 Task and agent rows open their exact device's hosted conversation in either
 grouping. Back restores list focus and scroll. A row's first line holds its
 name, unread count and time; its second holds where it lives. In both modes an
-open watched task row ends its second line with a menu button, whose checked
-Watch switch (`inboxRowMenu.js`) turns off through the same optimistic task
+open watched task row ends its second line with a menu button. It offers the
+[level](#alerts-and-levels), or on a device without levels a checked Watch
+switch (`inboxRowMenu.js`) that turns off through the same optimistic task
 watch update and rollback. That menu and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
 scroll shuts it only when the row or button it opened from has moved or gone,
@@ -9931,6 +9942,68 @@ summarize it with an ephemeral `agents_unread` flag. Their own unread counts
 remain unchanged, so a message contributes to the Inbox total only at its
 owning row. Complete project rosters use the same lineage, including aliases,
 and a cached read update clears ancestor dots without a history fetch.
+
+### Alerts and levels
+
+An agent or Build raises an **alert** when it wants the user: an ask or an
+update. A **level** (`messages`, `alerts`, `muted`) says what else an agent or
+task brings them. The rules are in the
+[Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>); this
+section is the app's side of it.
+
+**One switch.** `alertCache.js` `rememberAlertSupport` writes whether a device
+keeps alerts at each greeting: `alerts.v1` in the capabilities and
+`alerts.changed` in the events. Views ask `keepsAlerts(deviceId)` from
+`alertStore.js`, so they draw the same with the device away. Without it, that
+device keeps the earlier interface: the Watch switch, mentions, asks with
+Dismiss, and `needsYouRule.js`. Nothing mixes the two on one device.
+
+**One collection.** `alertSync.js` lists the open alerts when a bridge greets and
+applies each `alerts.changed`; `alertModel.js` merges by revision. The panel,
+bubbles, Needs you and app icon are all computed from this record. The newest
+200 ended alerts are kept too, so a message can say how its alert ended
+(`alertOutcome.js`). `alertSnoozes.js` finds the snoozed sources from the cached
+rows: their alerts leave the bubbles and Needs you, and stay in the panel.
+
+| Part | Files in `spa/src/core/` |
+| --- | --- |
+| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertWanted.js`) |
+| Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
+| Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
+| Answers | `alertActions.js`, `alertDrafts.js` |
+| Levels | `attentionLevel.js` (names and menu), `levelChanges.js` (sending), `levelField.js` (the choice on create forms) |
+
+- **Panel.** It stands above the composer in agent chats, task chats and task
+  pages, finished tasks included. It shows one alert at a time with its place in
+  the list, folds to one line and scrolls inside a height limit, so many or long
+  alerts leave the conversation in view. A chat message with an alert shows no
+  options of its own.
+- **Answers.** The alert leaves every surface at once. A refusal brings it back
+  with the draft and the reason, and a retry of the same answer reuses its
+  operation id. If someone settled it first, the panel says how. Half-written
+  answers are kept per alert in this browser. `alerts.changed` can end the alert
+  before the reply arrives, and does not say whose operation did it, so the
+  panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
+  same operation id again after the next greeting, or the next push that ends an
+  alert, and takes `applied` from that.
+- **Bubbles.** Orange "?" for an ask, else "!" for an update, else the unread
+  number. The accessible name always says the kind and count. Reading clears
+  only the number.
+- **Inbox.** An unfinished row with an alert stands in Unread. A project heading
+  always shows its alerts; a status heading does so only while folded. Mark all
+  read touches unread messages only. A place that is not followed gets no Inbox
+  row for its alert: the project, device and Needs you show it.
+- **Needs you** lists every open alert the user holds, asks first, whatever the
+  task's level or status. A row opens the message or comment, and the panel there
+  stands on that alert. A `detached` alert is read and answered in its row, and
+  one that ends while open there stays until Done.
+- **Levels.** The menu is in the task header (finished tasks too), the chat menu
+  and the Inbox row's menu. Every choice is sent, even the level already shown,
+  because it makes that level the user's own. Create forms start on `messages`.
+  The device setting for watching tasks agents file is replaced by a note.
+- **App icon.** The number is unread items plus open alerts. The app cannot see
+  which unread message carried an alert, so it estimates the overlap from the
+  row's newest unread messages and its newest alert's time.
 
 ### Window chrome
 

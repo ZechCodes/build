@@ -50,8 +50,10 @@ describe("the frame", () => {
     const form = root.querySelector("form[data-task-composer]");
 
     expect(root.lastElementChild).toBe(form);
-    expect(form.previousElementSibling.matches("[data-task-chat-scroll]")).toBe(true);
-    expect(form.previousElementSibling.previousElementSibling.matches("[data-task-chat-panels]")).toBe(true);
+    const alerts = form.previousElementSibling;
+    expect(alerts.matches("[data-alert-panel]")).toBe(true);
+    expect(alerts.previousElementSibling.matches("[data-task-chat-scroll]")).toBe(true);
+    expect(alerts.previousElementSibling.previousElementSibling.matches("[data-task-chat-panels]")).toBe(true);
     expect(form.querySelector("textarea").placeholder).toBe("Reply to task…");
     expect(form.querySelector("textarea").id).toBe("reply-1");
     expect(form.querySelector("[data-task-chat-mention]").getAttribute("aria-label")).toBe("Mention someone");

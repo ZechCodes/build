@@ -8,13 +8,15 @@
   border-radius:9px; background:currentColor; transform:translate(-50%, calc(-50% + 2px)) rotate(45deg);
   transition:width var(--badge-ease), height var(--badge-ease), transform var(--badge-ease), background-color var(--badge-ease); }
 .back-badge > .back-badge-arm:first-child { transform:translate(-50%, calc(-50% - 2px)) rotate(-45deg); }
-.back-badge:not([data-digits="0"]) > .back-badge-arm { width:18px; height:18px; background:var(--accent-fill);
+.back-badge:not([data-digits="0"]) > .back-badge-arm { width:18px; height:18px; background:var(--badge-fill, var(--accent-fill));
   transform:translate(-50%, calc(-50% + 0px)) rotate(0deg); }
 .back-badge[data-digits="2"] > .back-badge-arm { width:22px; }
+.back-badge[data-says="ask"] { --badge-fill:var(--ask); --badge-ink:var(--on-ask); }
+.back-badge[data-says="update"] { --badge-fill:var(--mint); --badge-ink:var(--on-mint); }
 
 /* The number arrives once the bubble can hold it and leaves before it closes. */
 .back-badge-number { position:absolute; top:50%; left:50%; transform:translate(-50%, -50%) scale(.5); opacity:0;
-  color:var(--accent-ink); font-size:11px; font-weight:700; line-height:18px; font-variant-numeric:tabular-nums;
+  color:var(--badge-ink, var(--accent-ink)); font-size:11px; font-weight:700; line-height:18px; font-variant-numeric:tabular-nums;
   pointer-events:none; transition:opacity var(--motion-fast) var(--motion-ease), transform var(--badge-ease); }
 .back-badge:not([data-digits="0"]) > .back-badge-number { transform:translate(-50%, -50%) scale(1); opacity:1;
   transition-delay:calc(var(--motion-slow) * .4), 0ms; }

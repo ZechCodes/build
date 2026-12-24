@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { wipeCache } from "../src/core/localCache.js";
 
+import { cacheAlertSupport } from "./alertsFixture.js";
 import { mountWatchSetting, watchSettingPanelHtml, watchesAgentFiledTasks } from "../src/core/watchSetting.js";
 
 const host = () => document.querySelector("#panels");
@@ -81,5 +82,14 @@ describe("the switch", () => {
     await mountWatchSetting(host(), { callRpc });
     expect(error()).toContain("no session");
     expect(box().disabled).toBe(true);
+  });
+
+  it("gives way to what the levels do on a device that keeps them", async () => {
+    await cacheAlertSupport("dev-levels");
+    const callRpc = vi.fn(async () => ({}));
+    await mountWatchSetting(host(), { callRpc, deviceId: "dev-levels" });
+    expect(box()).toBeNull();
+    expect(host().textContent).toContain("start on Messages");
+    expect(callRpc).not.toHaveBeenCalled();
   });
 });

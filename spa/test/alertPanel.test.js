@@ -1,0 +1,389 @@
+// @vitest-environment jsdom
+// Reading, answering and clearing alerts in the panel (#425): one at a time,
+// in any order, with a half-written answer kept while the reader moves.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { alertOf, deferred, listed } from "./alertsFixture.js";
+
+const call = vi.hoisted(() => vi.fn());
+vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), deviceCall: () => call }));
+
+const { readAlertRecord, rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
+const { resumeAlertWrites } = await import("../src/core/alertActions.js");
+const { alertDrafts } = await import("../src/core/alertDrafts.js");
+const { createAlertPanelSlot } = await import("../src/core/alertPanel.js");
+const { panelAlerts, panelSummary, standOn, stepFrom } = await import("../src/core/alertPanelModel.js");
+const { wantAlert } = await import("../src/core/alertWanted.js");
+
+const AGENT = { kind: "agent", agentId: "agent-1" };
+const TASK = { kind: "task", taskId: "task-1" };
+const minute = (count) => new Date(Date.UTC(2026, 11, 23, 9, count)).toISOString();
+const options = [{ id: "o1", label: "Staging" }, { id: "o2", label: "Production" }];
+const single = (fields = {}) => alertOf({ id: "al-single", created_at: minute(30), selection: "single", options, text: "Where to?", ...fields });
+const multi = (fields = {}) => alertOf({ id: "al-multi", created_at: minute(20), selection: "multi", options, text: "Which ones?", ...fields });
+const free = (fields = {}) => alertOf({ id: "al-free", created_at: minute(10), text: "What name?", ...fields });
+const update = (fields = {}) => alertOf({ id: "al-update", kind: "update", created_at: minute(40), text: "It is live.", ...fields });
+
+let devices = 0;
+let deviceId, slot, panel;
+const part = (name) => slot.querySelector(`[data-alert-${name}]`);
+const text = () => part("text").textContent;
+const option = (label) => [...slot.querySelectorAll(".alert-option")].find((row) => row.textContent.includes(label)).querySelector("input");
+const next = () => slot.querySelector('[data-alert-step="1"]').click();
+const write = (words) => { part("words").value = words; part("words").dispatchEvent(new Event("input", { bubbles: true })); };
+const sent = () => call.mock.calls.map(([method, { operation_id: _id, ...params }]) => [method, params]);
+const answered = (alert, applied = true, resolution = { by: { kind: "user" }, at: minute(50) }) => ({
+  applied, alert: { ...alert, revision: alert.revision + 100, state: "answered", resolution },
+});
+
+async function open(alerts, { place = AGENT, supported = true } = {}) {
+  await rememberAlertSupport(deviceId, { alerts: { v1: supported } });
+  await writeAlerts(deviceId, alerts);
+  panel = createAlertPanelSlot({ deviceId, nameOf: (id) => ({ "agent-2": "Release manager" })[id] });
+  panel.show(slot, place);
+  if (supported && alerts.length) await vi.waitFor(() => expect(slot.hidden).toBe(false));
+}
+
+beforeEach(() => {
+  deviceId = `panel-device-${++devices}`;
+  document.body.innerHTML = '<div id="slot" hidden></div><textarea id="reply"></textarea>';
+  slot = document.querySelector("#slot");
+  call.mockReset();
+});
+afterEach(() => panel?.dispose());
+
+describe("which alert the panel stands on", () => {
+  const alerts = [{ id: "a" }, { id: "b" }, { id: "c" }];
+
+  it("stays on the reader's alert, and takes the next one's place when it ends", () => {
+    expect(standOn(alerts, { id: "c", index: 0 })).toEqual({ id: "c", index: 2 });
+    expect(standOn(alerts, { id: "gone", index: 1 })).toEqual({ id: "b", index: 1 });
+    expect(standOn(alerts, { id: "gone", index: 9 })).toEqual({ id: "c", index: 2 });
+  });
+
+  it("steps round the ends", () => {
+    expect(stepFrom(alerts, { index: 2 }, 1).id).toBe("a");
+    expect(stepFrom(alerts, { index: 0 }, -1).id).toBe("c");
+  });
+
+  it("puts questions before updates and says how many of each", () => {
+    const shown = panelAlerts({ open: [update(), free(), single()], drafts: {}, held: () => null, place: AGENT });
+    expect(shown.map(({ id }) => id)).toEqual(["al-single", "al-free", "al-update"]);
+    expect(panelSummary(shown)).toBe("2 questions, 1 update");
+  });
+});
+
+describe("a repaint with nothing new", () => {
+  // The rail refreshes the panel with every message of a working agent.
+  it.each([["a question", [single(), free()]], ["an update raised on a task", [update({ source: { kind: "task", task_id: "task-1", number: 12 } })]], ["no alerts", []]])("writes nothing with %s", async (_name, alerts) => {
+    await open(alerts);
+    await new Promise((resolve) => setTimeout(resolve));
+    const writes = new MutationObserver(() => {});
+    writes.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    panel.show(slot, AGENT);
+    expect(writes.takeRecords().map(({ target, attributeName }) => `${target.className || target.id || target.nodeName}@${attributeName}`)).toEqual([]);
+    writes.disconnect();
+  });
+});
+
+describe("answering", () => {
+  it("sends one choice", async () => {
+    const alert = single();
+    call.mockResolvedValue(answered(alert));
+    await open([alert]);
+    expect(part("send").disabled).toBe(true);
+    option("Staging").click();
+    option("Production").click();
+    part("send").click();
+    await vi.waitFor(() => expect(sent()).toEqual([["alerts.answer", { alert_id: "al-single", option_ids: ["o2"] }]]));
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+  });
+
+  it("sends words in place of a single choice", async () => {
+    call.mockResolvedValue(answered(single()));
+    await open([single()]);
+    option("Staging").click();
+    write("Neither");
+    expect(option("Staging").checked).toBe(false);
+    part("send").click();
+    await vi.waitFor(() => expect(sent()).toEqual([["alerts.answer", { alert_id: "al-single", text: "Neither" }]]));
+  });
+
+  it("sends several choices with words beside them", async () => {
+    call.mockResolvedValue(answered(multi()));
+    await open([multi()]);
+    option("Staging").click();
+    option("Production").click();
+    write("Staging first");
+    part("send").click();
+    await vi.waitFor(() => expect(sent()).toEqual([["alerts.answer", { alert_id: "al-multi", option_ids: ["o1", "o2"], text: "Staging first" }]]));
+  });
+
+  it("offers an update only Clear", async () => {
+    call.mockResolvedValue({ applied: true, alert: update({ state: "cleared", revision: 9000 }) });
+    await open([update()]);
+    expect(part("send").hidden).toBe(true);
+    expect(part("words").hidden).toBe(true);
+    part("clear").click();
+    await vi.waitFor(() => expect(sent()).toEqual([["alerts.clear", { alert_id: "al-update" }]]));
+  });
+
+  it("goes at once and moves on before the bridge has said anything", async () => {
+    const hold = deferred();
+    call.mockReturnValue(hold.promise);
+    await open([free(), update()]);
+    write("Alpha");
+    part("send").click();
+    await vi.waitFor(() => expect(text()).toBe("It is live."));
+    hold.resolve(answered(free()));
+  });
+
+  it("comes back with the words and the reason when sending fails", async () => {
+    call.mockRejectedValue(new Error("The device could not be reached."));
+    await open([free()]);
+    write("Alpha");
+    part("send").click();
+    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
+    expect(part("error").textContent).toBe("The device could not be reached.");
+    expect(part("words").value).toBe("Alpha");
+    expect(part("send").disabled).toBe(false);
+    expect((await readAlertRecord(deviceId)).pending).toEqual({});
+  });
+
+  it("shows the standing answer, and what was not sent, when someone else was first", async () => {
+    const alert = single();
+    call.mockResolvedValue(answered(alert, false, { by: { kind: "agent", agent_id: "agent-2" }, at: minute(45), option_ids: ["o1"] }));
+    await open([alert]);
+    option("Production").click();
+    part("send").click();
+    await vi.waitFor(() => expect(part("ending").hidden).toBe(false));
+    expect(part("ending").textContent).toContain("Release manager");
+    expect(part("ending").textContent).toContain("Staging");
+    expect(part("ending").textContent).toMatch(/Yours was not sent:\s*Production/);
+    part("done").click();
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+  });
+});
+
+// The bridge pushes the ended alert to every device, this one included, and the
+// push can come before the reply that says whose answer it was.
+describe("a push that ends the alert before the reply", () => {
+  const production = { by: { kind: "user" }, at: minute(50), option_ids: ["o2"] };
+  const staging = { ...production, option_ids: ["o1"] };
+  const dismissed = (alert) => ({ applied: true, alert: { ...alert, revision: alert.revision + 100, state: "cleared", resolution: { by: { kind: "user" }, at: minute(50) } } });
+  const operations = () => call.mock.calls.map(([, { operation_id: id }]) => id);
+  const pending = async () => (await readAlertRecord(deviceId)).pending;
+  let said, watcher;
+
+  /** Everything the panel says from here on, however briefly. */
+  function listen() {
+    said = [];
+    watcher = new MutationObserver(() => said.push(slot.textContent));
+    watcher.observe(slot, { subtree: true, childList: true, characterData: true });
+  }
+  const quiet = () => new Promise((resolve) => setTimeout(resolve, 30));
+  afterEach(() => watcher?.disconnect());
+
+  /** Send "Production", or clear with `words` half written, with the reply held. */
+  async function sendHeld(alert, act) {
+    const hold = deferred();
+    call.mockReturnValueOnce(hold.promise);
+    await open([alert]);
+    act();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    listen();
+    return hold;
+  }
+  const choose = () => { option("Production").click(); part("send").click(); };
+  const clearHalf = () => { write("half"); part("clear").click(); };
+
+  it.each([
+    ["Send", single, choose, (alert) => answered(alert, true, production)],
+    ["Clear with a half-written answer", free, clearHalf, dismissed],
+  ])("says nothing extra after %s", async (_name, make, act, replyTo) => {
+    const alert = make();
+    const hold = await sendHeld(alert, act);
+    await writeAlerts(deviceId, [replyTo(alert).alert]);
+    await quiet();
+    expect(slot.hidden).toBe(true);
+    hold.resolve(replyTo(alert));
+    await vi.waitFor(async () => expect(await pending()).toEqual({}));
+    expect(alertDrafts(deviceId)).toEqual({});
+    expect(slot.hidden).toBe(true);
+    expect(said.join()).not.toMatch(/not sent|by you/);
+  });
+
+  it.each([
+    ["ours was the one", true, production],
+    ["the same user answered otherwise on another device", false, staging],
+  ])("asks again after a lost reply, and learns that %s", async (_name, applied, resolution) => {
+    const alert = single();
+    const hold = await sendHeld(alert, choose);
+    await writeAlerts(deviceId, [answered(alert, applied, resolution).alert]);
+    hold.reject(new Error("The connection dropped."));
+    await quiet();
+    expect(slot.hidden).toBe(true);
+    call.mockResolvedValue(answered(alert, applied, resolution));
+    await resumeAlertWrites(deviceId);
+    expect(operations()[1]).toBe(operations()[0]);
+    await vi.waitFor(async () => expect(await pending()).toEqual({}));
+    if (applied) {
+      expect(alertDrafts(deviceId)).toEqual({});
+      expect(slot.hidden).toBe(true);
+      expect(said.join()).not.toContain("not sent");
+    } else {
+      await vi.waitFor(() => expect(slot.hidden).toBe(false));
+      expect(part("ending").textContent).toMatch(/Answered by you\s*Answer: Staging\s*Yours was not sent: Production/);
+    }
+  });
+
+  it("asks again when the reply was lost first, and the alert ended after", async () => {
+    const alert = single();
+    call.mockRejectedValueOnce(new Error("The connection dropped."));
+    await open([alert]);
+    choose();
+    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
+    listen();
+    await writeAlerts(deviceId, [answered(alert, true, production).alert]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+    call.mockResolvedValue(answered(alert, true, production));
+    await resumeAlertWrites(deviceId);
+    expect(operations()[1]).toBe(operations()[0]);
+    expect(alertDrafts(deviceId)).toEqual({});
+    expect(said.join()).not.toContain("not sent");
+  });
+
+  it("leaves a failed answer to the reader while its alert is open", async () => {
+    call.mockRejectedValueOnce(new Error("The connection dropped."));
+    await open([single()]);
+    choose();
+    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
+    await resumeAlertWrites(deviceId);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps words written after an answer that did arrive", async () => {
+    const alert = free();
+    const alpha = answered(alert, true, { by: { kind: "user" }, at: minute(50), text: "Alpha" });
+    call.mockRejectedValueOnce(new Error("The connection dropped."));
+    await open([alert]);
+    write("Alpha");
+    part("send").click();
+    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
+    write("Beta");
+    await writeAlerts(deviceId, [alpha.alert]);
+    call.mockResolvedValue(alpha);
+    await resumeAlertWrites(deviceId);
+    await vi.waitFor(() => expect(part("ending")?.textContent).toMatch(/Answer: Alpha\s*Yours was not sent: Beta/));
+  });
+
+  it("shows someone else's answer once the reply says ours came second", async () => {
+    const alert = single();
+    const other = { by: { kind: "agent", agent_id: "agent-2" }, at: minute(45), option_ids: ["o1"] };
+    const hold = await sendHeld(alert, choose);
+    await writeAlerts(deviceId, [answered(alert, false, other).alert]);
+    await quiet();
+    expect(slot.hidden).toBe(true);
+    hold.resolve(answered(alert, false, other));
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    expect(part("ending").textContent).toMatch(/Answered by Release manager\s*Answer: Staging\s*Yours was not sent: Production/);
+    expect(await pending()).toEqual({});
+  });
+
+  it("says so when the bridge refuses the answer outright", async () => {
+    const alert = single();
+    const hold = await sendHeld(alert, choose);
+    await writeAlerts(deviceId, [answered(alert, false, staging).alert]);
+    hold.reject(Object.assign(new Error("No such option."), { bridgeRefusal: true, error_code: "invalid_params" }));
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    expect(part("ending").textContent).toContain("Yours was not sent: Production");
+    expect(await pending()).toEqual({});
+    await resumeAlertWrites(deviceId);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("moving between alerts", () => {
+  it("keeps every half-written answer", async () => {
+    await open([single(), multi(), free()]);
+    option("Production").click();
+    next();
+    option("Staging").click();
+    write("With care");
+    next();
+    write("Alpha");
+    next();
+    expect(option("Production").checked).toBe(true);
+    next();
+    expect(option("Staging").checked).toBe(true);
+    expect(part("words").value).toBe("With care");
+    next();
+    expect(part("words").value).toBe("Alpha");
+  });
+
+  it("stays put and leaves the reply box alone when another alert arrives", async () => {
+    await open([update()]);
+    document.querySelector("#reply").focus();
+    await writeAlerts(deviceId, [single()]);
+    await vi.waitFor(() => expect(part("position").textContent).toBe("2 of 2"));
+    expect(text()).toBe("It is live.");
+    expect(document.activeElement.id).toBe("reply");
+  });
+
+  it("stands on the alert Needs you opened", async () => {
+    await open([single(), free()]);
+    wantAlert(deviceId, "al-free");
+    expect(text()).toBe("What name?");
+  });
+});
+
+describe("which alerts belong here", () => {
+  it("shows an owner's alert as theirs, still answerable", async () => {
+    await open([free({ holder: { kind: "agent", agent_id: "agent-2" } })]);
+    expect(part("title").textContent).toBe("Question · With Release manager");
+    expect(slot.classList.contains("is-with-owner")).toBe(true);
+    expect(part("words").hidden).toBe(false);
+  });
+
+  it("names the task an agent's alert was raised on", async () => {
+    const alert = listed("al-42");
+    await open([alert], { place: { kind: "agent", agentId: alert.place.agent_id } });
+    expect(part("source").textContent).toBe(`On #${alert.source.number}`);
+    expect(part("source").getAttribute("href")).toContain(alert.source.task_id);
+  });
+
+  it("keeps another agent's and another task's alerts out", async () => {
+    await open([free()], { place: AGENT });
+    panel.show(slot, TASK);
+    expect(slot.hidden).toBe(true);
+    panel.show(slot, { kind: "agent", agentId: "agent-9" });
+    expect(slot.hidden).toBe(true);
+  });
+
+  it("stays away on a bridge without alerts", async () => {
+    await open([free()], { supported: false });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(slot.hidden).toBe(true);
+  });
+
+  // A surface looks for its composer's field by tag, and must find only that one.
+  it("draws nothing at all before the first alert, or after the last", async () => {
+    await open([]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(slot.childElementCount).toBe(0);
+
+    await writeAlerts(deviceId, [free()]);
+    await vi.waitFor(() => expect(text()).toBe("What name?"));
+    await writeAlerts(deviceId, [answered(free()).alert]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+    expect(slot.childElementCount).toBe(0);
+
+    await writeAlerts(deviceId, [update()]);
+    await vi.waitFor(() => expect(text()).toBe("It is live."));
+  });
+
+  it("writes an alert's words as text", async () => {
+    await open([free({ text: "<img src=x onerror=alert(1)>" })]);
+    expect(slot.querySelector("img")).toBeNull();
+    expect(text()).toBe("<img src=x onerror=alert(1)>");
+  });
+});

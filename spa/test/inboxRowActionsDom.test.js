@@ -287,3 +287,60 @@ it("news for snoozed items arrives quietly and stays unread", async () => {
   expect(rowFor(AGENT_KEY).querySelector(".conversation-count")).toBe(null);
   expect(unreadTotal).toBe(0);
 });
+
+describe("levels", () => {
+  const LEVELLED = { ...GREETING, api_version: "3.64.0", capabilities: [...GREETING.capabilities, "alerts.v1"], events: ["alerts.changed"] };
+  const pick = (key, level) => choose(key, `level:${level}`);
+  const shown = (key) => {
+    if (!option("level:messages")) openMenu(key);
+    return document.querySelector('.inbox-row-menu [data-action^="level:"][aria-checked="true"]')?.dataset.action;
+  };
+  const start = (over = {}) => {
+    answers["alerts.list"] = async () => ({ alerts: [], revision: 1 });
+    return boot({ hello: LEVELLED, task: { ...TASK, level: "messages" }, agent: agentFact({ level: "messages" }), ...over });
+  };
+
+  it("replaces Watch on tasks and chats", async () => {
+    await start();
+    for (const key of [TASK_KEY, AGENT_KEY]) {
+      await vi.waitFor(() => expect(shown(key)).toBe("level:messages"), WAIT);
+      expect(shownActions()).not.toContain("unwatch");
+      closeMenu(key);
+    }
+  });
+
+  it("caches a chat's new level, which stops its number", async () => {
+    await start();
+    answers["conversation.set_level"] = async ({ level }) => ({ agent_id: AGENT, level });
+    await pick(AGENT_KEY, "alerts");
+    await vi.waitFor(async () => expect(await cachedAgent()).toMatchObject({ level: "alerts", watched: true }), WAIT);
+    expect(sent("conversation.set_level")).toEqual([{ entity_id: RUN, agent_id: AGENT, level: "alerts" }]);
+    await vi.waitFor(() => expect(unreadTotal).toBe(2), WAIT);
+  });
+
+  it("caches a task's new level, and its row leaves the Inbox", async () => {
+    await start();
+    answers["tasks.set_level"] = async ({ level }) => ({ task: { ...TASK, level, watched: false } });
+    await pick(TASK_KEY, "muted");
+    await vi.waitFor(async () => expect(await cachedTask()).toMatchObject({ level: "muted", watched: false }), WAIT);
+    expect(sent("tasks.set_level")).toEqual([{ task_id: TASK.id, level: "muted" }]);
+    await vi.waitFor(() => expect(rowFor(TASK_KEY)).toBeFalsy(), WAIT);
+  });
+
+  it("puts the level back when the device refuses", async () => {
+    await start();
+    answers["conversation.set_level"] = async () => { throw new Error("disk is full"); };
+    await pick(AGENT_KEY, "muted");
+    await vi.waitFor(() => expect(notices()).toContain("disk is full"), WAIT);
+    expect(await cachedAgent()).toMatchObject({ level: "messages", watched: true });
+    expect(shown(AGENT_KEY)).toBe("level:messages");
+  });
+
+  it("sends Muted again for a chat already muted", async () => {
+    await start({ agent: agentFact({ level: "muted", watched: false, snooze: until(HOUR) }) });
+    answers["conversation.set_level"] = async ({ level }) => ({ agent_id: AGENT, level });
+    await vi.waitFor(() => expect(shown(AGENT_KEY)).toBe("level:muted"), WAIT);
+    await pick(AGENT_KEY, "muted");
+    await vi.waitFor(() => expect(sent("conversation.set_level")).toHaveLength(1), WAIT);
+  });
+});

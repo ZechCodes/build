@@ -14,9 +14,10 @@ import { notifyError, notifySuccess } from "./notify.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { taskReviewRequest } from "./taskWorkReview.js";
-import { ICON_ELLIPSIS, ICON_USER } from "./icons.js";
+import { LEVEL_COPY, levelMenuOptions } from "./attentionLevel.js";
+import { ICON_ELLIPSIS, ICON_EYE, ICON_EYE_OFF, ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
-import { watchButtonHtml } from "./watchToggle.js";
+import { WATCH_BUTTON_SELECTOR, watchButtonHtml } from "./watchToggle.js";
 
 function assigneeChipContents(task, context) {
   const html = assigneeHtml(task.assignee, context);
@@ -47,6 +48,16 @@ function moreMenu(task, { canEditBody, review, subtaskSupport }, request) {
   return menuButtonMarkup("⋯", options, { title: "More task actions", iconHtml: ICON_ELLIPSIS });
 }
 
+/** What the task brings to the reader. `level` is absent on a device that keeps
+ *  no levels, which shows the Watch button instead. */
+function levelMenu(level) {
+  if (!level) return "";
+  const label = `Notify me about: ${LEVEL_COPY[level].label}`;
+  return menuButtonMarkup(label, levelMenuOptions(level), {
+    title: label, iconHtml: level === "muted" ? ICON_EYE_OFF : ICON_EYE,
+  });
+}
+
 const hasPriority = (task) => Boolean(task.priority && task.priority !== "none");
 const priorityChip = (task) =>
   `<button type="button" class="task-meta-chip task-meta-priority" data-task-priority-chip aria-label="Priority: ${esc(priorityLabel(task.priority))}" aria-haspopup="dialog">${esc(priorityLabel(task.priority))}</button>`;
@@ -68,7 +79,7 @@ export function taskHeaderActionsHtml(task, context) {
   const requestAttrs = request ? ` aria-label="${esc(requestLabel(request))}" title="${esc(requestLabel(request))}"` : " hidden";
   return `<div class="task-meta-actions">
     <button type="button" class="btn mini task-review-request" data-task-request-review${requestAttrs}>Request review</button>
-    ${watch}<div data-task-more-menu>${moreMenu(task, context)}</div>
+    ${watch}<div data-task-level-menu></div><div data-task-more-menu>${moreMenu(task, context)}</div>
   </div>`;
 }
 
@@ -100,9 +111,29 @@ function keepTaskMenu(slot, buttonMarker, onChoose, { liftFromScroller = true } 
   };
 }
 
-export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, chooseAction }) {
+/** The level menu, mounted the first time the task has a level to show. */
+function keepLevelMenu(host, chooseLevel) {
+  const slot = host.querySelector("[data-task-level-menu]");
+  const watchButton = host.querySelector(WATCH_BUTTON_SELECTOR);
+  let menu = null;
+  return {
+    update(level) {
+      if (watchButton) watchButton.hidden = Boolean(level);
+      slot.hidden = !level;
+      if (!level) return;
+      if (menu) { menu.update(levelMenu(level)); return; }
+      slot.innerHTML = levelMenu(level);
+      menu = keepTaskMenu(slot, "data-task-level", chooseLevel, { liftFromScroller: false });
+    },
+    reposition: () => menu?.reposition(),
+    close: () => menu?.close(),
+  };
+}
+
+export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, chooseAction, chooseLevel }) {
   const status = keepTaskMenu(host.querySelector("[data-task-status-menu]"), "data-task-status-chip", changeStatus);
   const more = keepTaskMenu(host.querySelector("[data-task-more-menu]"), "data-task-more", chooseAction, { liftFromScroller: false });
+  const levels = keepLevelMenu(host, chooseLevel);
   const priority = host.querySelector("[data-task-priority-chip]");
   const labels = host.querySelector("[data-task-label-chips]");
   const assignee = host.querySelector("[data-task-assign]");
@@ -132,6 +163,7 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
       requestButton.setAttribute("aria-label", label);
     }
     updateMore();
+    levels.update(context.level);
   }
   return {
     more: more.button,
@@ -156,11 +188,15 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
       if (host.contains(active) && active.closest(hiding)) more.button.focus({ preventScroll: true });
       if (collapsed) void status.close();
     },
-    reposition: more.reposition,
+    reposition() {
+      more.reposition();
+      levels.reposition();
+    },
     dispose() {
       phone?.removeEventListener("change", updateMore);
       void status.close();
       void more.close();
+      void levels.close();
     },
   };
 }
@@ -212,7 +248,7 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog, navi
 
   return {
     mount(head) {
-      mount = mountTaskHeader(head, { openInfo, openPicker, chooseAction, changeStatus: actions.status });
+      mount = mountTaskHeader(head, { openInfo, openPicker, chooseAction, changeStatus: actions.status, chooseLevel: actions.level });
     },
     sync(task, context) {
       current = { task, context };

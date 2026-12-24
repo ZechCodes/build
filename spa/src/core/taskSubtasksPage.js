@@ -1,6 +1,9 @@
 // The strip and any open sheet share cached child records, including the
 // parent's scoped list once it lands and the project's list before it.
 
+import { keepsAlerts, loadAlerts, onAlertsChanged } from "./alertStore.js";
+import { countAlerts, hasAlerts, NO_ALERTS } from "./attentionBubble.js";
+import { alertsBeneath, subtaskAlertRows } from "./taskSubtaskAlerts.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { messageOf } from "./text.js";
@@ -15,7 +18,7 @@ import { createSnoozeClock } from "./snoozeClock.js";
 import { branchUnreadSources, subtaskBranches, sumUnread } from "./taskSubtaskUnread.js";
 import { countsInTotals, taskUnreadCount, unreadBubbleHtml } from "./taskUnread.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
-import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
+import { askKey, subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
 import { isFinished } from "./trackerModel.js";
 import { isDoneSubtask, subtaskFilter, subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
 import { openSubtaskAsksSheet, openSubtaskSheet } from "./taskSubtaskSheet.js";
@@ -68,11 +71,12 @@ function mountStrip(host, place, open, asksOnly) {
   const show = strip.querySelector("[data-subtasks-show]");
   show.onclick = () => open(show);
 
-  return (reading, asks, askCount, unread = 0) => {
-    strip.hidden = !reading.total && !askCount && !unread;
+  return (reading, asks, askCount, unread = 0, alerts = NO_ALERTS) => {
+    const waiting = unread > 0 || hasAlerts(alerts);
+    strip.hidden = !reading.total && !askCount && !waiting;
     paintStripProgress(progress, count, reading);
-    badge.hidden = !unread;
-    patchInnerHtml(badge, unreadBubbleHtml(unread, { showUnit: true, description: "in sub-tasks" }));
+    badge.hidden = !waiting;
+    patchInnerHtml(badge, unreadBubbleHtml(unread, { showUnit: true, description: "in sub-tasks", alerts }));
     show.hidden = asksOnly && asks.length <= MAX_STRIP_ASKS;
     const shown = asks.slice(0, MAX_STRIP_ASKS);
     const extra = askCount - shown.length;
@@ -80,7 +84,7 @@ function mountStrip(host, place, open, asksOnly) {
     more.hidden = extra <= 0;
     if (more.textContent !== notice) more.textContent = notice;
     patchList(list, shown, {
-      keyOf: (ask) => ask.task.id,
+      keyOf: askKey,
       render: (ask) => subtaskAskRowHtml(ask, (task) => subtaskHref(place, task.id)),
     });
     list.hidden = !shown.length;
@@ -139,7 +143,8 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     if (state.disposed) return;
     host.hidden = state.support.subtasks !== true;
     if (host.hidden) return;
-    const rows = asks.read();
+    const beneath = alertsBeneath(deviceId, taskId);
+    const rows = keepsAlerts(deviceId) ? subtaskAlertRows(deviceId, beneath) : asks.read();
     const askCount = rows.length;
     if (asksOnly) {
       drawStrip(NO_PROGRESS, rows, askCount);
@@ -150,7 +155,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     const progress = countsRows() ? listProgress(lists) : detailProgress(state.task);
     snoozes.follow([...branches.values()].flat());
     const unread = readSubtaskUnread(branches, details.read());
-    drawStrip(progress.total ? progress : listProgress(lists), rows, askCount, unread.total);
+    drawStrip(progress.total ? progress : listProgress(lists), rows, askCount, unread.total, countAlerts(beneath));
     sheet?.sync({ ...state, columns: columns(), lists, asks: rows, ...unread });
   }
 
@@ -176,8 +181,11 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
       releaseScope();
       releaseScope = null;
     }
-    asks.sync(asksOpen(state.task), state.support);
+    syncAsks();
   }
+
+  /** A bridge that keeps alerts says what is asked in them. */
+  const syncAsks = () => asks.sync(keepsAlerts(deviceId) ? 0 : asksOpen(state.task), state.support);
 
   async function readSupport() {
     const support = await readSubtaskSupport(deviceId);
@@ -199,7 +207,10 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
   }
   const reread = (read) => () => void read().then(paint);
 
-  const watchers = [subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport))];
+  const watchers = [
+    subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport)),
+    onAlertsChanged((changed) => { if (changed === deviceId) { syncScope(); paint(); } }),
+  ];
   if (!asksOnly) watchers.push(subscribeCache(scopedAddress, reread(readLists)), subscribeCache(wholeAddress, reread(readLists)));
 
   async function placeChild(childId, action) {
@@ -233,7 +244,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     }
   }
 
-  const reads = asksOnly ? [readSupport()] : [readSupport(), readLists()];
+  const reads = [loadAlerts([deviceId]).then(syncScope), readSupport(), ...(asksOnly ? [] : [readLists()])];
   const ready = Promise.all(reads).then(paint);
 
   return {
@@ -241,7 +252,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     open,
     update(task, { reviewsHtml = "", readOnly = false } = {}) {
       Object.assign(state, { task, reviewsHtml, readOnly });
-      asks.sync(asksOpen(task), state.support);
+      syncAsks();
       paint();
     },
     dispose() {

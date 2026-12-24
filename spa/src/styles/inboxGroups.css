@@ -120,6 +120,7 @@
 .conversation-count { min-width:17px; height:17px; padding:0 5px; border-radius:9px; font-size:10.5px; font-weight:700;
   line-height:17px; text-align:center; font-variant-numeric:tabular-nums;
   background:var(--mint, var(--accent-fill)); color:var(--on-mint, var(--accent-ink)); }
+.conversation-heading-bubble { flex:none; display:flex; }
 .conversation-working { width:12px; height:12px; margin-right:2px; border:1.5px dashed var(--accent); border-radius:50%; }
 
 /* Control changes only. Group travel is measured in core/inboxMotion.js, and

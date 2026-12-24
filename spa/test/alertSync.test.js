@@ -1,0 +1,237 @@
+/** @vitest-environment jsdom */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import answerFixture from "../../fixtures/api/v1/alerts.answer.json";
+import { alertOf, alertsGreeting, bridgeAnswering, deferred, listed } from "./alertsFixture.js";
+import { sessionAnswering } from "./deviceSessionFixture.js";
+
+globalThis.indexedDB = new IDBFactory();
+globalThis.IDBKeyRange = IDBKeyRange;
+
+const { dispatchChangeEvent, greetBridge, resetChangeEvents } = await import("../src/core/changeEvents.js");
+const contexts = await import("../src/core/deviceContexts.js");
+const cache = await import("../src/core/alertCache.js");
+const drafts = await import("../src/core/alertDrafts.js");
+const actions = await import("../src/core/alertActions.js");
+const store = await import("../src/core/alertStore.js");
+const bubbles = await import("../src/core/attentionBubble.js");
+const { startAlertSync } = await import("../src/core/alertSync.js");
+const { writeCached } = await import("../src/core/localCache.js");
+const { tasksAddress, tasksRecord } = await import("../src/core/trackerCache.js");
+
+let device = 0;
+let deviceId;
+let stop;
+const page = (alerts, revision, next_cursor = null) => ({ alerts, revision, next_cursor });
+const openIds = async () => {
+  await store.loadAlerts([deviceId]);
+  return store.openAlertsOn(deviceId).map(({ id }) => id).sort();
+};
+const push = (event) => dispatchChangeEvent({ type: "alerts.changed", truncated: false, ...event }, deviceId);
+
+/** The device's session and greeting, answering with `answers`. */
+async function connect(answers, greeting = alertsGreeting()) {
+  const call = bridgeAnswering({ "session.hello": () => greeting, ...answers });
+  const bridge = { call };
+  const context = contexts.adoptDeviceSession(sessionAnswering(bridge, deviceId));
+  await greetBridge(call, { deviceId, install(selection) {
+    const adapter = selection.create(call);
+    contexts.adoptBridgeSelection(context, selection, adapter);
+    return adapter;
+  } });
+  return call;
+}
+
+beforeEach(() => {
+  deviceId = `dev-alerts-${++device}`;
+  stop = startAlertSync();
+});
+afterEach(() => { stop(); resetChangeEvents(); });
+
+describe("listing on greeting", () => {
+  it("follows the cursor to the last page and paints from the cache", async () => {
+    const first = alertOf({ id: "first" }), second = alertOf({ id: "second" });
+    const call = await connect({ "alerts.list": ({ cursor }) => (cursor ? page([second], 90) : page([first], 80, "more")) });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["first", "second"]));
+    expect(call).toHaveBeenCalledWith("alerts.list", { cursor: "more", limit: 200 });
+    expect(store.keepsAlerts(deviceId)).toBe(true);
+    expect((await cache.readAlertRecord(deviceId)).revision).toBe(80);
+  });
+
+  it("asks nothing of a bridge without alerts and says so in the cache", async () => {
+    const call = await connect({}, alertsGreeting({ capabilities: ["tasks"] }));
+    await store.loadAlerts([deviceId]);
+    expect(store.keepsAlerts(deviceId)).toBe(false);
+    expect(call).not.toHaveBeenCalledWith("alerts.list", expect.anything());
+  });
+
+  it("keeps what a push brought while the pages loaded", async () => {
+    const hold = deferred();
+    const stale = alertOf({ id: "answered-meanwhile", revision: 10 });
+    await connect({ "alerts.list": () => hold.promise });
+    push({ project_id: "proj-1", revision: 21, alerts: [{ ...stale, revision: 21, state: "answered" }, alertOf({ id: "raised", revision: 22 })] });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["raised"]));
+    hold.resolve(page([stale], 20));
+    await vi.waitFor(async () => expect((await cache.readAlertRecord(deviceId)).revision).toBe(20));
+    expect(await openIds()).toEqual(["raised"]);
+  });
+});
+
+describe("alerts.changed", () => {
+  it("lists the project again when the push was cut short", async () => {
+    const other = alertOf({ id: "other", revision: 5, place: { project_id: "proj-2" } });
+    const old = alertOf({ id: "old", revision: 6 });
+    const fresh = alertOf({ id: "fresh", revision: 40 });
+    const call = await connect({ "alerts.list": ({ project_id }) => (project_id ? page([fresh], 41) : page([other, old], 10)) });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["old", "other"]));
+    push({ project_id: "proj-1", revision: 41, alerts: [], truncated: true });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["fresh", "other"]));
+    expect(call).toHaveBeenCalledWith("alerts.list", { project_id: "proj-1", limit: 200 });
+  });
+});
+
+describe("answering", () => {
+  const ask = () => listed("al-41");
+  const chosen = { option_ids: ["option-1"] };
+  const reply = (fields = {}) => ({ alert: { ...ask(), revision: 421, state: "answered", resolution: { by: { kind: "user" }, at: "2026-12-23T09:44:00Z" } }, applied: true, ...fields });
+
+  async function connected(answer) {
+    const call = await connect({ "alerts.list": () => page([ask()], 418), "alerts.answer": answer });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["al-41"]));
+    return call;
+  }
+
+  it("goes at once and forgets the draft when it is applied", async () => {
+    const hold = deferred();
+    await connected(() => hold.promise);
+    await drafts.editAlertDraft(deviceId, "al-41", { optionIds: ["option-1"], text: "" });
+    const answering = actions.answerAlert(deviceId, "al-41", chosen);
+    await vi.waitFor(async () => expect(await openIds()).toEqual([]));
+    expect(drafts.alertDraft(deviceId, "al-41").optionIds).toEqual(["option-1"]);
+    hold.resolve(reply());
+    expect(await answering).toBe(true);
+    expect(drafts.alertDraft(deviceId, "al-41").optionIds).toEqual([]);
+    expect(await openIds()).toEqual([]);
+  });
+
+  it("comes back with the draft and the reason, and repeats the same operation", async () => {
+    let fails = true;
+    const call = await connected(() => { if (fails) throw new Error("The connection dropped."); return reply(); });
+    await drafts.editAlertDraft(deviceId, "al-41", { optionIds: ["option-1"], text: "half" });
+    expect(await actions.answerAlert(deviceId, "al-41", chosen)).toBe(false);
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["al-41"]));
+    expect(drafts.alertDraft(deviceId, "al-41")).toMatchObject({ text: "half", error: "The connection dropped." });
+    fails = false;
+    expect(await actions.answerAlert(deviceId, "al-41", chosen)).toBe(true);
+    const sent = call.mock.calls.filter(([method]) => method === "alerts.answer").map(([, params]) => params.operation_id);
+    expect(sent[0]).toBe(sent[1]);
+  });
+
+  it("uses a new operation for a changed answer", async () => {
+    const call = await connected(() => { throw new Error("no"); });
+    await actions.answerAlert(deviceId, "al-41", chosen);
+    await actions.answerAlert(deviceId, "al-41", { text: "Different" });
+    const sent = call.mock.calls.filter(([method]) => method === "alerts.answer").map(([, params]) => params.operation_id);
+    expect(new Set(sent).size).toBe(2);
+  });
+
+  it("keeps the draft and the standing resolution when another device was first", async () => {
+    await connected(() => reply({ applied: false, alert: { ...ask(), revision: 422, state: "answered", resolution: answerFixture.examples[0].result.alert.resolution } }));
+    await drafts.editAlertDraft(deviceId, "al-41", { optionIds: [], text: "Mine" });
+    await actions.answerAlert(deviceId, "al-41", { text: "Mine" });
+    await vi.waitFor(() => expect(store.heldAlert(deviceId, "al-41").state).toBe("answered"));
+    expect(await openIds()).toEqual([]);
+    expect(drafts.alertDraft(deviceId, "al-41")).toMatchObject({ text: "Mine", settled: true });
+    expect(store.heldAlert(deviceId, "al-41").resolution.by.kind).toBe("agent");
+  });
+
+  it("sends again what a closed page left on its way", async () => {
+    await cache.writeAlerts(deviceId, [ask()]);
+    await cache.startResolving(deviceId, "al-41", { verb: "answer", answer: chosen, operationId: "op-left", sent: "x" });
+    const call = await connect({ "alerts.list": () => page([ask()], 418), "alerts.answer": () => reply() });
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("alerts.answer", { alert_id: "al-41", ...chosen, operation_id: "op-left" }));
+    await vi.waitFor(async () => expect((await cache.readAlertRecord(deviceId)).alerts["al-41"].state).toBe("answered"));
+  });
+});
+
+describe("a page reopened after the push that ended its alert", () => {
+  const ask = () => listed("al-41");
+  const chosen = { option_ids: ["option-1"] };
+  const waiting = { verb: "answer", answer: chosen, operationId: "op-left", sent: "x" };
+  const ended = (by = { kind: "user" }) => ({ ...ask(), revision: 421, state: "answered", resolution: { by, at: "2026-12-23T09:44:00Z" } });
+
+  async function closedAfter(...stored) {
+    await cache.writeAlerts(deviceId, [ask()]);
+    await drafts.editAlertDraft(deviceId, "al-41", { optionIds: ["option-1"], text: "" });
+    await cache.startResolving(deviceId, "al-41", waiting);
+    await cache.writeAlerts(deviceId, stored);
+  }
+  const reopen = async (applied, alert = ended()) => {
+    const call = await connect({ "alerts.list": () => page([], 430), "alerts.answer": () => ({ applied, alert }) });
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("alerts.answer", { alert_id: "al-41", ...chosen, operation_id: "op-left" }));
+    await vi.waitFor(async () => expect((await cache.readAlertRecord(deviceId)).pending).toEqual({}));
+  };
+
+  it.each([["the push", () => [ended()]], ["neither push nor reply", () => []]])("drops the draft when its own answer stood, having heard %s", async (_name, stored) => {
+    await closedAfter(...stored());
+    await reopen(true);
+    expect(drafts.alertDrafts(deviceId)).toEqual({});
+  });
+
+  it("keeps the draft beside the standing answer when another was first", async () => {
+    const other = ended({ kind: "agent", agent_id: "agent-2" });
+    await closedAfter(other);
+    await reopen(false, other);
+    expect(drafts.alertDraft(deviceId, "al-41")).toMatchObject({ optionIds: ["option-1"], settled: true });
+    expect((await cache.readAlertRecord(deviceId)).alerts["al-41"].resolution.by.kind).toBe("agent");
+  });
+
+  it("asks again on the same connection when the push follows a lost reply", async () => {
+    let lost = true;
+    const call = await connect({ "alerts.list": () => page([ask()], 418),
+      "alerts.answer": () => { if (lost) throw new Error("timed out"); return { applied: true, alert: ended() }; } });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["al-41"]));
+    await drafts.editAlertDraft(deviceId, "al-41", { optionIds: ["option-1"], text: "" });
+    await actions.answerAlert(deviceId, "al-41", chosen);
+    lost = false;
+    push({ project_id: "proj-1", revision: 421, alerts: [ended()] });
+    await vi.waitFor(() => expect(drafts.alertDrafts(deviceId)).toEqual({}));
+    const sent = call.mock.calls.filter(([method]) => method === "alerts.answer").map(([, params]) => params.operation_id);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+  });
+});
+
+describe("bubbles", () => {
+  it("counts by the bridge's place, asks first, and leaves the owner's out", async () => {
+    await cache.writeAlerts(deviceId, ["al-41", "al-40", "al-39"].map(listed));
+    await store.loadAlerts([deviceId]);
+    const [task, parent] = listed("al-41").place.task_ids;
+    expect(bubbles.alertsAt(deviceId, "task", task)).toEqual({ asks: 1, updates: 0 });
+    expect(bubbles.alertsAt(deviceId, "task", parent)).toEqual({ asks: 1, updates: 0 });
+    expect(bubbles.alertsAt(deviceId, "agent", "agent-1")).toEqual({ asks: 0, updates: 1 });
+    expect(bubbles.alertsAt(deviceId, "agent", "agent-2")).toEqual({ asks: 0, updates: 0 });
+    expect(bubbles.alertsAt(deviceId, "workspace", "ws-3f2a91c4")).toEqual({ asks: 1, updates: 1 });
+    expect(bubbles.alertsAt(deviceId, "project", "proj-1")).toEqual({ asks: 1, updates: 1 });
+    expect(bubbles.alertsOnDevices([deviceId])).toEqual({ asks: 1, updates: 1 });
+  });
+
+  it("shows ? before ! before the number, each with its name", () => {
+    expect(bubbles.bubbleOf({ asks: 2, updates: 1, unread: 5 })).toMatchObject({ mark: "?", label: "2 questions" });
+    expect(bubbles.bubbleOf({ asks: 0, updates: 1, unread: 5 })).toMatchObject({ mark: "!", label: "1 update" });
+    expect(bubbles.bubbleOf({ unread: 5 })).toMatchObject({ mark: "5", label: "5 unread" });
+    expect(bubbles.bubbleOf({ unread: 0 })).toBe(null);
+  });
+
+  it("holds a snoozed source back until the snooze ends, and the panel still shows it", async () => {
+    const ask = listed("al-41");
+    const task = { id: ask.source.task_id, number: 12, title: "Kanban", status: "todo", snooze: { until: null } };
+    await writeCached(tasksAddress(deviceId, "proj-1"), tasksRecord([task], []));
+    await cache.writeAlerts(deviceId, [ask]);
+    await store.loadAlerts([deviceId]);
+    await vi.waitFor(() => expect(store.attentionAlertsOn(deviceId)).toEqual([]));
+    expect(await openIds()).toEqual(["al-41"]);
+    await writeCached(tasksAddress(deviceId, "proj-1"), tasksRecord([{ ...task, snooze: undefined }], []));
+    await vi.waitFor(() => expect(store.attentionAlertsOn(deviceId)).toHaveLength(1));
+  });
+});

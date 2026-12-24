@@ -25,6 +25,7 @@
 // and one rule in styles.css reads that to drop the column. Where the column is
 // a drawer, that rule is not in force and the toggle is not drawn.
 
+import { bubbleOf, NO_ALERTS } from "./attentionBubble.js";
 import {
   ICON_ELLIPSIS,
   ICON_FOLDER,
@@ -98,7 +99,7 @@ function writeSidebarCollapsed(collapsed, storage) {
  *  and the only value here not escaped — an SVG constant from core/icons.js,
  *  resolved at build time and never user data. */
 const cellFaceHtml = ({ icon, badge }, word) =>
-  `<span class="dirtab-icon">${icon}${badge ? '<span class="badge dirtab-count"></span>' : ""}</span><span class="dirtab-label">${esc(word)}</span>`;
+  `<span class="dirtab-icon">${icon}${badge ? '<span class="badge dirtab-count" role="img"></span>' : ""}</span><span class="dirtab-label">${esc(word)}</span>`;
 
 /** Pure: one button per face. */
 export function directoryRailHtml(tabs, active) {
@@ -128,13 +129,22 @@ const settingsHtml = (settings) => {
 const standingFace = (tabs, active, settings) =>
   tabs.find((tab) => tab.id === active) || (settings?.current ? SETTINGS_FACE : { label: "", icon: ICON_ELLIPSIS });
 
+function paintCount(badge, bubble) {
+  badge.textContent = bubble?.mark || "";
+  badge.classList.toggle("alert-ask", bubble?.kind === "ask");
+  badge.classList.toggle("alert-update", bubble?.kind === "update");
+  if (bubble) badge.setAttribute("aria-label", bubble.label);
+  else badge.removeAttribute("aria-label");
+}
+
 /** Say a face's count on its cell and on the menu's trigger, which stands for
  *  it while the menu is shut. Nothing waiting says nothing. */
-export function paintFaceCount(cell, count) {
+export function paintFaceCount(cell, unread, alerts = NO_ALERTS) {
+  const bubble = bubbleOf({ ...alerts, unread });
   const trigger = cell.closest(".dirmenu")?.parentElement?.querySelector(RAIL_MENU_TRIGGER);
   for (const part of [cell, trigger]) {
     const badge = part?.querySelector(".dirtab-count");
-    if (badge) badge.textContent = count ? String(count) : "";
+    if (badge) paintCount(badge, bubble);
   }
 }
 

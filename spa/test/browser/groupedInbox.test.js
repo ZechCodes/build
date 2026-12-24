@@ -902,7 +902,7 @@ it("shows the same agents and active tasks in both groupings without workspace o
       await closeInboxFilters(page);
       const status = await keys();
       expect(parseInt(statusCount, 10)).toBe(status.length);
-      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
+      expect(await page.locator("#inbox-open .inbox-open-count").textContent()).toBe("8");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-status");
 
@@ -913,7 +913,7 @@ it("shows the same agents and active tasks in both groupings without workspace o
       await expect.poll(async () => parseInt(await count.textContent(), 10)).toBe(active.length);
       await closeInboxFilters(page);
       expect(await keys()).toEqual(active);
-      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
+      expect(await page.locator("#inbox-open .inbox-open-count").textContent()).toBe("8");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-project");
 

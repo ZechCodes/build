@@ -31,12 +31,16 @@ export const ATTENTION_REASONS = Object.freeze({
   inReview: "in_review",
   inbox: "inbox_comment",
   assigned: "assigned_to_user",
+  question: "open_question",
+  update: "open_update",
 });
 
 const REASON_LABELS = Object.freeze({
   [ATTENTION_REASONS.inReview]: "In review",
   [ATTENTION_REASONS.inbox]: "Mentioned you",
   [ATTENTION_REASONS.assigned]: "Assigned to you",
+  [ATTENTION_REASONS.question]: "Question",
+  [ATTENTION_REASONS.update]: "Update",
 });
 
 export const attentionReasonLabel = (reason) => REASON_LABELS[reason] || "";
@@ -236,14 +240,22 @@ export function watchedTaskReasons(task, detail, askedOnly = false, reviewSuppor
     requiresReply(task, detail, reviewSupport), reviewSupport);
 }
 
+/** On a bridge that keeps alerts, only an open one puts a task in Needs you (#422). */
+const alertReasons = ({ asks, updates }) => [
+  ...(asks ? [ATTENTION_REASONS.question] : []), ...(updates ? [ATTENTION_REASONS.update] : []),
+];
+
+const reasonsWithoutAlerts = (task, { detail = null, inboxRow = null, askedOnly = false, reviewSupport = {} }) =>
+  attentionReasonsOf(task, detail, inboxRow, askedOnly || usesStickyAsks(task), reviewSupport);
+
 /** One task's attention, with every reason available to a Dashboard row.
  *  A pending ask takes priority for list placement. Otherwise a known agent
- *  holding the task places it in Working, with its attention reasons retained. */
-export function taskAttention(task, {
-  knownAgents = new Map(), projectAgent = null, detail = null, inboxRow = null, askedOnly = false, reviewSupport = {},
-} = {}) {
+ *  holding the task places it in Working, with its attention reasons retained.
+ *  `alertsOf(task)`, given where the device's bridge keeps alerts, counts the
+ *  open ones and replaces every other reason. */
+export function taskAttention(task, { knownAgents = new Map(), projectAgent = null, ...facts } = {}) {
   const holdingAgent = holdingAgentOf(task, knownAgents, projectAgent);
-  const reasons = attentionReasonsOf(task, detail, inboxRow, askedOnly || usesStickyAsks(task), reviewSupport);
+  const reasons = facts.alertsOf ? alertReasons(facts.alertsOf(task)) : reasonsWithoutAlerts(task, facts);
   return { holdingAgent, needsYou: reasons.length > 0, reasons, reason: reasons[0] || null };
 }
 
@@ -251,30 +263,29 @@ const inboxRowsOf = (feed, projectKey) => new Map(itemsOf(feed)
   .filter((row) => row.projectKey === projectKey && row.kind === "tracker_task")
   .map((row) => [row.task_id, row]));
 
-function attentionGroupOf(task, attention) {
-  if (attention.needsYou && task.has_pending_asks === true) return NEEDS_YOU_GROUP;
+function attentionGroupOf(task, attention, keepsAlerts) {
+  if (attention.needsYou && (keepsAlerts || task.has_pending_asks === true)) return NEEDS_YOU_GROUP;
   return attention.holdingAgent ? WORKING_GROUP : attention.needsYou ? NEEDS_YOU_GROUP : REST_GROUP;
 }
 
 /** Stable partition of the list's existing order. `detailById` contains the
  *  cached `{task,timeline}` records, keyed by task id; it may be incomplete
  *  while a task page has never been opened. */
-export function attentionGroups(tasks, { feed = null, projectKey = "", detailById = new Map(), askedOnly = false, reviewSupport } = {}) {
+export function attentionGroups(tasks, { feed = null, projectKey = "", detailById = new Map(), askedOnly = false, reviewSupport, alertsOf = null } = {}) {
   const groups = { [WORKING_GROUP]: [], [NEEDS_YOU_GROUP]: [], [REST_GROUP]: [], attentionById: new Map() };
   const knownAgents = knownAgentsOf(feed, projectKey);
   const projectAgent = projectAgentOf(feed, projectKey);
   const inboxRows = inboxRowsOf(feed, projectKey);
   for (const task of tasks || []) {
-    const detail = detailById.get(task.id) || null;
     const attention = taskAttention(task, {
       knownAgents,
       projectAgent,
-      detail,
-      inboxRow: inboxRows.get(task.id) || null,
-      askedOnly, reviewSupport,
+      detail: detailById.get(task.id),
+      inboxRow: inboxRows.get(task.id),
+      askedOnly, reviewSupport, alertsOf,
     });
     groups.attentionById.set(task.id, attention);
-    groups[attentionGroupOf(task, attention)].push(task);
+    groups[attentionGroupOf(task, attention, Boolean(alertsOf))].push(task);
   }
   return groups;
 }

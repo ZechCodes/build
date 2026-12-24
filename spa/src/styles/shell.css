@@ -148,6 +148,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   width:auto; height:16px; min-width:16px; padding:0 3px; align-self:auto; justify-self:auto;
   border:1px solid var(--panel); border-radius:999px; background:var(--accent-fill, var(--accent));
   color:var(--accent-ink); opacity:1; transform:none; }
+#inbox-open.has-attention .inbox-open-count.alert-ask { background:var(--ask); color:var(--on-ask); }
 @media (prefers-reduced-motion: reduce) {
   #inbox-open, .inbox-open-icon, .inbox-open-count { transition:none; animation:none !important; }
 }
@@ -882,6 +883,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .rail-count { position:absolute; inset:0; display:grid; place-items:center;
   color:var(--amber); font:700 11px/1 var(--mono); letter-spacing:-.02em;
   pointer-events:none; }
+/* An alert covers the face: its colour is the mark's, not the number's. */
+.rail-count:is(.alert-ask, .alert-update) { inset:4px; border-radius:50%; font-size:14px; }
 /* A bubble that speaks in a glyph rather than a pattern — the project's initial
    — makes the same room: the count sits where the mark does, so the mark drops
    back under it the way a pattern does. */
@@ -924,6 +927,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .rail-watch svg { display:block; width:17px; height:17px; }
 .rail-watch.watching { color:var(--accent); }
 .rail-watch[disabled] { opacity:.55; cursor:default; }
+.rail-watch[hidden] { display:none; }
 .rail-harness-icon { flex:none; width:20px; height:20px; display:grid; place-items:center;
   color:var(--ink); }
 .rail-harness-icon svg { display:block; width:20px; height:20px; }

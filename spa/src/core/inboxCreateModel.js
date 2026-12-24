@@ -7,6 +7,7 @@
 // No DOM, no app imports beyond pure helpers.
 
 import { projectIsArchived } from "./archivedProjectModel.js";
+import { STARTING_LEVEL } from "./attentionLevel.js";
 import { deviceTags } from "./inboxProjects.js";
 import { workspaceDisplayName, workspaceTakesAgents } from "./workspaceModel.js";
 
@@ -23,6 +24,7 @@ export const emptyAgentDraft = () => ({
   workspaceId: "",
   workspaceName: "",
   name: "",
+  level: STARTING_LEVEL,
 });
 
 /** Whether nothing has been chosen or typed in `draft`. */

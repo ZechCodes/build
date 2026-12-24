@@ -155,8 +155,10 @@ const focusQuietly = (element) => element?.focus({ preventScroll: true });
 const typesOnGlass = () => Boolean(window.matchMedia?.("(pointer: coarse)").matches);
 /** The agent's composer. Never a control of the head: the rail repaints its
  *  head as it stands up, and focus put there would fall off the page with it.
- *  While there is nothing to type in, focus waits on the panel. */
-const agentFocusTarget = () => $("#agent-rail")?.querySelector("textarea:not([disabled])");
+ *  Nor an alert's answer, which stands above the composer. While there is
+ *  nothing to type in, focus waits on the panel. */
+const agentFocusTarget = () => [...($("#agent-rail")?.querySelectorAll("textarea:not([disabled])") || [])]
+  .find((field) => !field.closest("[data-alert-panel]"));
 
 const DETAIL_FOCUS = {
   task: () => task.chat.focusComposer(),

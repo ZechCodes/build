@@ -13,6 +13,8 @@ import { App, followNotificationLink, initRouter } from "./app.js";
 import { mountDeviceFilterCache } from "./core/deviceFilter.js";
 import { installPushOpenListener, registerPushWorker } from "./push.js";
 import { startPushKeySync } from "./core/pushKeySync.js";
+import { startAlertSync } from "./core/alertSync.js";
+import { installAlertLinks } from "./core/alertWanted.js";
 import { createVersionWatcher, fetchServedVersion } from "./core/version.js";
 import { requestSheetDismiss } from "./core/sheetDismiss.js";
 import { installTheme } from "./core/theme.js";
@@ -42,6 +44,7 @@ configureHttpManifest(httpManifest);
 initBuildChannel();
 installWindowControlsOverlay();
 installMarkdownNavigation();
+installAlertLinks();
 installMarkdownTableFocus();
 installMarkdownImages();
 installCopyControls();
@@ -110,3 +113,6 @@ startUserPresence();
 // Every bridge that greets is handed this browser's notification key again, so
 // it can seal what a push says (#200).
 startPushKeySync();
+// Every bridge that keeps alerts lists its open ones into the cache when it
+// greets, and its pushes keep them current (#425).
+startAlertSync();

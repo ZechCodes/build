@@ -12,6 +12,8 @@
 import { commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
+import { alertOutcomeHtml } from "./alertOutcome.js";
+import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
 import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
@@ -74,6 +76,7 @@ export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
   <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
   <ol class="task-chat-transcript" data-task-chat-transcript></ol>
 </div>
+<div data-alert-panel hidden></div>
 ${composerHtml(inputId)}`;
 
 /** `Build [Studio] / #1639`, for the single-panel header. The device chip is
@@ -135,7 +138,7 @@ const bodyHtml = (row, context) =>
   `<div class="task-chat-body task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(row.body, {
     place: { deviceId: context.deviceId, projectId: context.projectId }, identities: context.identities,
     taskLabelScope: JSON.stringify([context.deviceId, context.projectId, "chat", row.key]),
-  })}</div>${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}`;
+  })}</div>${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}${alertOutcomeHtml(context.deviceId, row.alert, (agentId) => context.agentLabels?.[agentId])}`;
 
 const questionHtml = (row, context) => `<div class="task-chat-question">
     <p class="task-chat-question-label">Question for you</p>
@@ -143,11 +146,14 @@ const questionHtml = (row, context) => `<div class="task-chat-question">
     <div class="task-chat-question-actions"><button type="button" class="btn mini" data-task-chat-dismiss="${esc(row.key)}"${context.dismissingAsks.has(row.key) ? " disabled" : ""}>Dismiss</button></div>
   </div>`;
 
+/** A bridge that keeps alerts asks through them (core/alertPanel.js). */
+const asksHere = (item, context) => item.question && !keepsAlerts(context.deviceId);
+
 const messageHtml = (item, context) =>
-  `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}${item.row.pending ? " data-pending-task-comment" : ""}>
+  `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${asksHere(item, context) ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}${item.row.pending ? " data-pending-task-comment" : ""}>
   <div class="task-comment-card${item.actor?.kind === "user" ? " task-chat-user-body" : ""}">
     ${commentHeadHtml(item, context)}
-    ${item.question ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
+    ${asksHere(item, context) ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
   </div>
 </li>`;
 

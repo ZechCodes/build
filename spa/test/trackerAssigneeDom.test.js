@@ -11,6 +11,7 @@ import { assignRefusalText, assigneeOptions, workspaceAgents } from "../src/core
 import { openAssigneePicker } from "../src/core/trackerAssigneePicker.js";
 import { attachmentsWentNowhere, composedTaskParams, openTaskComposer } from "../src/core/taskComposer.js";
 import { task } from "./trackerWireFixture.js";
+import { cacheAlertSupport } from "./alertsFixture.js";
 import { called, painted } from "./waits.js";
 import { fakeSession } from "./deviceSessionFixture.js";
 import { greetBridge, resetChangeEvents } from "../src/core/changeEvents.js";
@@ -273,6 +274,37 @@ describe("the inline task composer", () => {
     press("[data-compose-file]");
     await flush();
     expect(call.mock.calls[0][1]).toEqual({ project_id: "proj-1", title: "Kanban drag" });
+  });
+
+  describe("what a new task brings the reader", () => {
+    const levelChoice = () => slot.querySelector("[data-level-choice]");
+    const pickLevel = (level) => {
+      levelChoice().value = level;
+      levelChoice().dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    it("starts on Messages and files with the level chosen", async () => {
+      await cacheAlertSupport(DEVICE_ID);
+      for (const [level, choose] of [["messages", () => {}], ["muted", () => pickLevel("muted")]]) {
+        call.mockClear();
+        open({ deviceId: DEVICE_ID });
+        expect(levelChoice().value).toBe("messages");
+        type("#task-new-summary", "Kanban drag");
+        choose();
+        press("[data-compose-file]");
+        await flush();
+        expect(call.mock.calls[0][1]).toEqual({ project_id: "proj-1", title: "Kanban drag", level });
+        const filedSlot = slot;
+        await painted(() => filedSlot.innerHTML === "");
+        handle = null;
+      }
+    });
+
+    it("offers no level on an older device", async () => {
+      await cacheAlertSupport(DEVICE_ID, false);
+      open({ deviceId: DEVICE_ID });
+      expect(levelChoice()).toBeNull();
+    });
   });
 
   it("cancels without a confirm when there is nothing to throw away", async () => {

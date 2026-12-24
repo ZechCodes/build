@@ -607,6 +607,24 @@ describe("questions", () => {
     await vi.waitFor(() => expect(listed("tasks.dismiss_ask")).toHaveLength(1));
     expect(listed("tasks.dismiss_ask")[0][1]).toEqual({ task_id: "task-1", comment_id: ask.id });
   });
+
+  it("says under the comment how its alert ended, as soon as it does", async () => {
+    const { alertOf, cacheAlertSupport } = await import("./alertsFixture.js");
+    const { writeAlerts } = await import("../src/core/alertCache.js");
+    await cacheAlertSupport("dev-1");
+    try {
+      const alert = alertOf({ id: "al-chat", source: { kind: "task", task_id: "task-1" }, options: [{ id: "one", label: "Ship" }] });
+      await writeRecord({}, [...TIMELINE, comment(6, { author: AGENT, body: "Ship today?", ask_pending: true, mentions_user: true, alert })]);
+      await mounted();
+      await vi.waitFor(() => expect(host.textContent).toContain("Ship today?"));
+      expect(host.querySelector(".task-chat-question, .alert-outcome")).toBeNull();
+      await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
+        resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
+      await vi.waitFor(() => expect(host.querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Ship"));
+    } finally {
+      await cacheAlertSupport("dev-1", false);
+    }
+  });
 });
 
 describe("drafts", () => {

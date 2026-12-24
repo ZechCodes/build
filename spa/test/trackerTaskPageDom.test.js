@@ -878,6 +878,30 @@ describe("the timeline", () => {
     expect(host.querySelector(`#comment-${ask.id}`).classList.contains("task-comment-mentioned")).toBe(true);
   });
 
+  it("offers no Dismiss where the device keeps alerts, and says how the comment's own alert ended", async () => {
+    const { alertOf, cacheAlertSupport } = await import("./alertsFixture.js");
+    const { writeAlerts } = await import("../src/core/alertCache.js");
+    await cacheAlertSupport("dev-1");
+    try {
+      const alert = alertOf({ id: "al-page", source: { kind: "task", task_id: "task-1", comment_id: "tc-ask" },
+        options: [{ id: "one", label: "Blue" }] });
+      const ask = comment({ id: "tc-ask", author: { kind: "agent" }, mentions_user: true, ask_pending: true, alert });
+      await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", answerFor({ has_pending_asks: true }, [ask]));
+      call = vi.fn((method) => method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({}));
+      await mount({}, { waitForPaint: false });
+      const row = () => host.querySelector("#comment-tc-ask");
+      await vi.waitFor(() => expect(row()).not.toBeNull());
+      expect(row().querySelector("[data-task-ask-dismiss], .alert-outcome")).toBeNull();
+      expect(row().classList.contains("task-comment-mentioned")).toBe(false);
+
+      await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
+        resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
+      await vi.waitFor(() => expect(row().querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Blue"));
+    } finally {
+      await cacheAlertSupport("dev-1", false);
+    }
+  });
+
   it("keeps a failed dismissal actionable without clearing the cached ask", async () => {
     const ask = comment({ id: "tc-ask", author: { kind: "agent" }, mentions_user: true, ask_pending: true });
     const initial = answerFor({ has_pending_asks: true }, [ask]);

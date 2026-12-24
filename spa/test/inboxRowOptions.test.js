@@ -64,4 +64,12 @@ describe("an Inbox row's menu", () => {
     expect(presetOf("snooze:tomorrow")).toBe("tomorrow");
     expect(presetOf("done")).toBe(null);
   });
+
+  it("offers the level in Watch's place, on finished work too", () => {
+    const support = { ...ALL, level: "alerts" };
+    const levels = ["level:messages", "level:alerts", "level:muted"];
+    expect(ids(task(), support)).toEqual(["done", "close", ...levels, ...PRESETS]);
+    expect(ids(chat(), support)).toEqual(["done", "lock", ...levels, ...PRESETS]);
+    expect(ids(task({ done: true }), { ...OLDER, level: "muted" })).toEqual(levels);
+  });
 });

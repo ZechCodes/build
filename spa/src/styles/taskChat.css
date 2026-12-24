@@ -216,6 +216,8 @@
 .task-chat-unread::before { content: ""; flex: 1 1 0; height: 1px; background: var(--accent); }
 
 /* ── Composer ──────────────────────────────────────────────────────────── */
+/* The alerts panel stands in the same column as the field under it. */
+.task-chat > .alert-panel { margin-inline: var(--task-chat-side); }
 .task-chat-composer { flex: none; margin: 0; padding: 0 var(--task-chat-side) 16px; }
 /* The shared glass composer already carries the field's frame on its panel
    and leaves the textarea bare; here the panel takes the chat's input tone. */

@@ -60,6 +60,8 @@ import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
 import { watchTaskCommentOutbox } from "./taskCommentOutbox.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
+import { createAlertPanelSlot } from "./alertPanel.js";
+import { onAlertsChanged } from "./alertStore.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
 import { taskChatSession } from "./taskChatSession.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
@@ -174,6 +176,9 @@ export function mountTaskChat(host, options) {
   // Replies on their way. It listens after the composer, so a box has let go
   // of its words when their row is drawn.
   const outgoing = watchTaskCommentOutbox(state, () => paint());
+  const alertPanel = createAlertPanelSlot({
+    deviceId: state.deviceId, nameOf: (agentId) => context().agentLabels[agentId],
+  });
   // A sent comment's secrets: what each may still do, and the ones a page of
   // comments arrived without.
   const taskSecrets = mountTaskSecrets(host, { ...state, onChange: () => paint({ ifChanged: true }) });
@@ -206,6 +211,7 @@ export function mountTaskChat(host, options) {
     relations.update(state.task, drawn);
     transcript.paint(how, drawn);
     composer.sync();
+    alertPanel.show(host.querySelector("[data-alert-panel]"), { kind: "task", taskId: state.taskId });
     commentSecrets.refresh();
     openingHistory.advance();
     readMarks.schedule();
@@ -291,6 +297,8 @@ export function mountTaskChat(host, options) {
     onDevicesChanged(() => paintIdentity(context())),
     // A reference in a comment becomes a link once the index knows its target.
     subscribeReferenceIndex(() => paint()),
+    // A comment says how the alert it raised ended.
+    onAlertsChanged((deviceId) => { if (deviceId === state.deviceId) paint(); }),
   ];
 
   const stopPreview = watchTaskOpeningPreview(state, {
@@ -330,6 +338,7 @@ export function mountTaskChat(host, options) {
       openingHistory.dispose();
       composer.dispose();
       outgoing.dispose();
+      alertPanel.dispose();
       taskSecrets.dispose();
       readMarks.dispose();
       reads.dispose();

@@ -3,6 +3,8 @@
 import { commentCopyButtonHtml } from "./copyButton.js";
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
+import { alertOutcomeHtml } from "./alertOutcome.js";
+import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
@@ -146,7 +148,10 @@ const commentReplyButtonHtml = (row, context) =>
     ? `<button class="task-comment-reply" type="button" data-review-reply="${esc(row.key)}" aria-label="Reply" title="Reply">${ICON_REPLY}</button>`
     : "";
 
-const commentDismissButtonHtml = (row, context) => row.askPending && !context.taskFinished && !context.readOnly
+/** A bridge that keeps alerts asks through them, not through comment mentions. */
+const mentionsStand = (context) => !keepsAlerts(context.deviceId);
+
+const commentDismissButtonHtml = (row, context) => row.askPending && mentionsStand(context) && !context.taskFinished && !context.readOnly
   ? `<button class="btn mini" type="button" data-task-ask-dismiss="${esc(row.key)}"${context.dismissingAsks?.has(row.key) ? " disabled" : ""}>Dismiss</button>`
   : "";
 
@@ -159,7 +164,7 @@ const commentHeaderHtml = (row, context) =>
 /// The id an action line in a conversation lands on: a comment is linked as
 /// `#comment-<id>` (core/trackerActionLine.js), so the row has to answer to it.
 const commentIdentityAttribute = row => row.pending ? " data-pending-task-comment" : "";
-const commentHtml = (row, context) => `<li class="task-entry task-comment${row.replyTo ? " task-comment-indented" : ""}${row.mentionsUser ? " task-comment-mentioned" : ""}" id="comment-${esc(row.key)}" data-comment-id="${esc(row.key)}"${commentIdentityAttribute(row)}>
+const commentHtml = (row, context) => `<li class="task-entry task-comment${row.replyTo ? " task-comment-indented" : ""}${row.mentionsUser && mentionsStand(context) ? " task-comment-mentioned" : ""}" id="comment-${esc(row.key)}" data-comment-id="${esc(row.key)}"${commentIdentityAttribute(row)}>
     <div class="task-comment-card">
       ${commentHeaderHtml(row, context)}
       ${reviewMetadataHtml(row, context)}
@@ -168,6 +173,7 @@ const commentHtml = (row, context) => `<li class="task-entry task-comment${row.r
       <div class="task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
       ${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
       ${taskCommentSecretsHtml(row, context.taskSecrets)}
+      ${alertOutcomeHtml(context.deviceId, row.alert, (agentId) => context.agentLabels?.[agentId])}
       ${commentRepliesHtml(row, context)}
     </div>
   </li>`;
@@ -320,6 +326,7 @@ const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-
       <button class="btn primary" type="button">Approve</button><div class="task-comment-review-menu"></div>
     </div>
   </div>
+  <div data-alert-panel hidden></div>
   <form class="task-composer" data-task-composer>
     <div class="task-comment-terminal" data-task-comment-restriction hidden>
       <p class="sub" id="task-comment-terminal" data-task-comment-terminal role="status" hidden></p>

@@ -111,6 +111,7 @@ const nextStep = Object.freeze({
   ambiguous: (noun) => `More than one matches. Ask which ${noun} they mean, by name, then use that choice.`,
   incomplete: (noun) => `Build has not loaded every ${noun} yet. Ask which ${noun} they mean, by name.`,
   request_unavailable: () => "That task has no open request Build can use.",
+  request_not_read: () => "Build could not read what that task is asking just now.",
   stale: () => "The page changed since that answer. Try again with the name.",
 });
 

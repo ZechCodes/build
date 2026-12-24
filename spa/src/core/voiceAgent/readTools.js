@@ -6,6 +6,7 @@ import { knownDeviceContext } from "../deviceContexts.js";
 import { taskConversationKey } from "../inboxConversations.js";
 import { inboxTaskRoute } from "../watchedTaskRows.js";
 import { currentBuildContext, displayText, fromDevices, PAGE_SIZE, voiceDeviceName } from "./context.js";
+import { refused } from "./refusals.js";
 import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
 
 const page = (rows, at, describe = (value) => value) => {
@@ -88,8 +89,9 @@ const reviewerKind = (task) => task?.assignee?.kind ?? "user";
 async function reviewSummary(row, lifetime, commit) {
   const target = row.target;
   const found = await reviewMetadata(target, lifetime, commit);
-  const snapshot = found?.value.snapshots?.at(-1);
-  if (!snapshot) return { error: "review_unavailable" };
+  if (!found) return refused("review_not_read");
+  const snapshot = found.value?.snapshots?.at(-1);
+  if (!snapshot) return refused("no_review");
   const directories = await Promise.all(snapshot.directories.slice(0, 3)
     .map((directory) => reviewDirectorySummary(target, snapshot, directory, lifetime, commit)));
   const verdict = found.value.pull_request?.status ?? found.value.state;
@@ -97,6 +99,15 @@ async function reviewSummary(row, lifetime, commit) {
   return { cached: found.cached, revision: snapshot.number, directories, verdict,
     reviewer: reviewerKind(task),
     incomplete: snapshot.directories.length > 3 || directories.some((directory) => directory.incomplete) };
+}
+
+/** Pending requests, then the tasks known to be waiting whose request Build could not read. */
+async function listRequests(args, directory) {
+  const [requests, unread] = [await directory.requests(), await directory.unreadRequests()];
+  const covered = coverage(directory);
+  return cachedResult({ ...page([...requests, ...unread], args.offset, directory.describe), ...covered,
+    ...(unread.length && { incomplete: true,
+      note: "Rows of kind task are waiting on the user too, but Build could not read what they ask." }) });
 }
 
 function findProjectTasks(args, directory, lifetime) {
@@ -147,11 +158,7 @@ export const READ_TOOL_PLANS = {
     (row) => lookedUp("Read recent messages", row.qualified, (commit) => recentMessages(row.target, lifetime, commit))),
   read_review: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
     (row) => lookedUp("Read review", row.qualified, (commit) => reviewSummary(row, lifetime, commit))),
-  list_requests: (args, directory) => lookedUp("List pending requests", directory.scopeLabel, async () => {
-    const rows = await directory.requests();
-    return cachedResult({ ...page(rows, args.offset, directory.describe),
-      ...coverage(directory), incomplete: true });
-  }),
+  list_requests: (args, directory) => lookedUp("List pending requests", directory.scopeLabel, () => listRequests(args, directory)),
 };
 
 function withTarget(value, directory, kinds, plan) {

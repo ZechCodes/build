@@ -7,6 +7,7 @@ import { resolveReviewCommitReference } from "../reviewCommitReference.js";
 import { resolveReviewFileReference } from "../reviewFileReference.js";
 import { reviewCommitsAddress } from "../taskReviewReads.js";
 import { reviewAnchorSelection, routeReviewSelection } from "../taskReviewSelection.js";
+import { refused } from "./refusals.js";
 import { reviewChanges, reviewDirectoryName, reviewMetadata, voiceDeviceCurrent } from "./dataReads.js";
 
 const KINDS = Object.freeze({ project: "projects", workspace: "workspaces", task: "tasks", agent: "agents", review: "tasks" });
@@ -75,7 +76,8 @@ async function reviewFile(row, review, snapshot, args, lifetime, commit) {
 
 async function openReview(row, args, lifetime, commit) {
   const result = await reviewMetadata(row.target, lifetime, commit);
-  const review = result?.value;
+  if (!result) return refused("review_not_read");
+  const review = result.value;
   const snapshot = review?.snapshots?.find(({ number }) => args.revision === number);
   if (!snapshot) return noTarget("specify_saved_review_revision");
   const selection = args.path || args.directory || args.range ? await reviewFile(row, review, snapshot, args, lifetime, commit)

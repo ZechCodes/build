@@ -16,6 +16,7 @@ export const CARGO_BACKED_SUITES = Object.freeze([
   "test/taskUnreadKinds183.test.js",
   "test/voiceMessageSending.test.js",
   "test/voiceOfferWire.test.js",
+  "test/voiceTaskReads.test.js",
   "test/watchedTaskInboxWire.test.js",
   "test/browser/agentAttachmentPages.test.js",
 ]);

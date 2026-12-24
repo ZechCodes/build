@@ -71,6 +71,34 @@ impl Fixture {
             .unwrap();
         crate::encoding::b64decode(&piece.content_b64).unwrap()
     }
+
+    /// The project's library folder, with an asset published into it.
+    #[cfg(unix)]
+    fn library_home(&mut self) -> std::path::PathBuf {
+        self.publish(b"one", None);
+        let home = self.state.project_library.project_home(&self.project_id);
+        std::fs::create_dir_all(home.join("pages")).unwrap();
+        home
+    }
+
+    /// Move `folder` out of the library, with a file of the user's in it, and
+    /// leave a link to it in its place.
+    #[cfg(unix)]
+    fn linked_outside(&self, folder: &std::path::Path) -> std::path::PathBuf {
+        let outside = self.files.path().join("outside");
+        std::fs::rename(folder, &outside).unwrap();
+        std::fs::write(outside.join("kept"), "kept").unwrap();
+        std::os::unix::fs::symlink(&outside, folder).unwrap();
+        outside
+    }
+
+    #[cfg(unix)]
+    fn delete_project(&mut self) -> Value {
+        self.state.handle(req(
+            "project.delete",
+            json!({ "project_id": self.project_id, "confirm": true }),
+        ))
+    }
 }
 
 fn asset(path: String, asset_id: Option<&str>, task_id: Option<&str>) -> BridgeAction {
@@ -213,28 +241,41 @@ async fn a_page_folder_that_links_to_a_file_is_refused() {
 #[cfg(unix)]
 #[tokio::test]
 async fn deleting_the_project_follows_no_link_out_of_its_library() {
-    for part in ["", "assets", "pages"] {
+    for part in ["assets", "pages"] {
         let mut fx = Fixture::new();
-        fx.publish(b"one", None);
-        let home = fx.state.project_library.project_home(&fx.project_id);
-        let inside = if part.is_empty() {
-            home.clone()
-        } else {
-            home.join(part)
-        };
-        let outside = fx.files.path().join("outside");
-        std::fs::rename(&inside, &outside).unwrap();
-        std::fs::write(outside.join("kept"), "kept").unwrap();
-        std::os::unix::fs::symlink(&outside, &inside).unwrap();
-
-        let deleted = fx.state.handle(req(
-            "project.delete",
-            json!({ "project_id": fx.project_id, "confirm": true }),
-        ));
-        assert_eq!(deleted["ok"], true, "{part:?}: {deleted}");
-        assert!(std::fs::symlink_metadata(&home).is_err(), "{part:?}");
-        assert!(outside.join("kept").exists(), "{part:?}");
+        let home = fx.library_home();
+        let outside = fx.linked_outside(&home.join(part));
+        let deleted = fx.delete_project();
+        assert_eq!(deleted["ok"], true, "{part}: {deleted}");
+        assert!(std::fs::symlink_metadata(&home).is_err(), "{part}");
+        assert!(outside.join("kept").exists(), "{part}");
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_project_whose_library_folder_is_a_link_is_not_deleted() {
+    let mut fx = Fixture::new();
+    let home = fx.library_home();
+    let outside = fx.linked_outside(&home);
+
+    let refused = fx.delete_project();
+    assert_eq!(refused["ok"], false, "{refused}");
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains("is a link"), "{error}");
+    assert!(error.contains(home.to_str().unwrap()), "{error}");
+    assert!(fx.state.projects.get(&fx.project_id).is_some());
+    assert!(fx.state.project_deletion_records().unwrap().is_empty());
+    assert_eq!(std::fs::read_link(&home).unwrap(), outside);
+    for kept in ["kept", "assets", "library.json"] {
+        assert!(outside.join(kept).exists(), "{kept}");
+    }
+
+    std::fs::remove_file(&home).unwrap();
+    let deleted = fx.delete_project();
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    assert!(fx.state.projects.get(&fx.project_id).is_none());
+    assert!(outside.join("kept").exists());
 }
 
 #[tokio::test]

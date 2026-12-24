@@ -6,6 +6,7 @@ pub(super) struct CapturedDeletion {
     pub(super) sources: Vec<PathBuf>,
     pub(super) workspaces: Vec<crate::workspace::Workspace>,
     pub(super) candidates: Vec<(PathBuf, PathBuf, PathBuf)>,
+    pub(super) library: PathBuf,
     pub(super) storage_roots: Arc<StorageRoots>,
 }
 impl AppState {
@@ -106,6 +107,7 @@ impl AppState {
             workspaces,
             sources: self.deletion_sources(),
             candidates,
+            library: self.project_library.project_home(id),
             storage_roots: self.workspaces.storage_roots(),
         })
     }

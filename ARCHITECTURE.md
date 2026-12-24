@@ -3801,7 +3801,8 @@ An asset version is a copy, so it outlives the file it came from, the message
 that mentioned it, its workspace and any page. Publishing the same bytes again
 adds nothing. A name in use by another asset is refused with that asset's id,
 so an agent adds a version by saying so. No tool or verb deletes an asset;
-deleting the project removes its whole library.
+deleting the project removes its whole library, and is refused while that
+library's own folder is a link.
 
 `bridge/src/mcp/library_tools.rs` holds the tools, on the Coding and Project
 surfaces: `publish_asset`, `publish_page`, `list_project_library` and

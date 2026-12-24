@@ -62,6 +62,10 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 .tb-control-icon { display:flex; flex:none; }
 .tb-control-icon svg { width:18px; height:18px; }
 
+/* The button's rounded corners take no presses of their own: this leaves its
+   whole box available to pointer input. */
+.toolbar > .tb-sel { position:relative; }
+.toolbar > .tb-sel::after { content:""; position:absolute; inset:0; }
 .toolbar :is(button, a[href]):not(.splitmenu *):hover:not(:disabled, [aria-disabled="true"]) {
   color:var(--accent); background:transparent; box-shadow:none;
 }

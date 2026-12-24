@@ -93,6 +93,7 @@ pub mod plan;
 pub mod presence;
 pub mod priority;
 mod private_dir;
+pub(crate) mod process_identity;
 pub mod project_details;
 pub mod project_library;
 pub mod project_roster;

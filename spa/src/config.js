@@ -11,10 +11,18 @@ export function voiceProofBrowser() {
   const windowRef = globalThis.window;
   if (!VOICE_PROOF_ENABLED) return false;
   if (!windowRef) return true;
-  if (!webVoiceDocument(windowRef)) return false;
+  if (!voiceDocument(windowRef)) return false;
   return Boolean(windowRef.AudioContext && windowRef.AudioWorkletNode
     && windowRef.navigator.mediaDevices?.getUserMedia && windowRef.AbortSignal.any && windowRef.Promise.withResolvers);
 }
 
-const webVoiceDocument = (windowRef) => windowRef.top === windowRef && windowRef.isSecureContext
-  && !windowRef.buildBridgeHttp && !/\bElectron\//u.test(windowRef.navigator.userAgent);
+const NATIVE_VOICE_METHODS = ["voiceOpen", "voiceSend", "voiceConsume", "voiceClose", "onVoiceEvent"];
+
+/** Whether this desktop app can hold a voice connection for the page. */
+export const nativeVoiceApi = (api) => NATIVE_VOICE_METHODS.every((name) => typeof api?.[name] === "function");
+
+const isDesktopApp = ({ buildBridgeHttp, navigator }) =>
+  Boolean(buildBridgeHttp) || /\bElectron\//u.test(navigator.userAgent);
+
+const voiceDocument = (windowRef) => windowRef.top === windowRef && windowRef.isSecureContext
+  && (!isDesktopApp(windowRef) || nativeVoiceApi(windowRef.buildBridgeHttp));

@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { terminalIpcArguments, terminalRequestSequence } from "./bridge-http-contract.mjs";
 import { createBridgeHttp } from "./bridge-http.mjs";
+import { isVoiceMethod, voiceIpcArguments } from "./bridge-http-voice.mjs";
 import { transportError, MAX_JSON_BYTES } from "./bridge-http-network.mjs";
 import { APP_URL } from "./security-policy.mjs";
 
 const CHANNEL = "build:bridge-http";
 const EVENT = "build:bridge-http-event";
 const TERMINAL_EVENT = "build:bridge-http-terminal-event";
+const VOICE_EVENT = "build:bridge-http-voice-event";
 const MAX_TERMINAL_ARGS = 128 * 1024;
 const TERMINAL_ARITY = new Map([
   ["terminalOpen", [3, 3]],
@@ -40,25 +42,29 @@ function trustedUrl(value) {
   }
 }
 
-function safeError(error, terminal) {
-  const safe = !terminal && error?.code === "discovery_failed"
-    ? transportError("discovery_failed")
-    : error?.message?.startsWith("Bridge HTTP ")
-    ? error
-    : transportError("request_failed");
+function requestError(error) {
+  const safe = error?.code === "discovery_failed" ? transportError("discovery_failed") : bridgeError(error);
+  return { code: safe.code, message: safe.message };
+}
+
+function terminalError(error) {
+  const { code, message, status, retryable } = bridgeError(error);
   return {
-    ok: false,
-    error: {
-      code: safe.code,
-      message: safe.message,
-      ...(error?.uncertain ? { uncertain: true } : {}),
-      ...(terminal && Number.isInteger(safe.status) && { status: safe.status }),
-      ...(terminal && typeof safe.retryable === "boolean" && { retryable: safe.retryable }),
-    },
+    code, message,
+    ...(Number.isInteger(status) && { status }),
+    ...(typeof retryable === "boolean" && { retryable }),
   };
 }
-function validateArguments(method, args, terminal) {
-  const limits = (terminal ? TERMINAL_ARITY : ARITY).get(method);
+
+function voiceError(error) {
+  const { code, message, takeover } = bridgeError(error);
+  return { code, message, ...(takeover && { takeover }) };
+}
+
+const bridgeError = (error) =>
+  error?.message?.startsWith("Bridge HTTP ") ? error : transportError("request_failed");
+
+function validateArguments(args, limits, maxBytes) {
   if (!limits) throw transportError("unsupported_operation");
   if (
     !Array.isArray(args) ||
@@ -66,12 +72,32 @@ function validateArguments(method, args, terminal) {
     args.length > limits[1]
   )
     throw transportError("invalid_params");
-  if (terminal) terminalIpcArguments(method, args);
   let bytes;
   try { bytes = Buffer.byteLength(JSON.stringify(args)); }
   catch { throw transportError("invalid_params"); }
-  if (bytes > (terminal ? MAX_TERMINAL_ARGS : 8 * MAX_JSON_BYTES))
-    throw transportError("invalid_params");
+  if (bytes > maxBytes) throw transportError("invalid_params");
+}
+
+// Each surface checks its own arguments and decides what the page may learn
+// about a failure. A live surface holds a socket, so a page that has started
+// to leave can no longer use it.
+const REQUESTS = {
+  describe: requestError,
+  validate: (method, args) => validateArguments(args, ARITY.get(method), 8 * MAX_JSON_BYTES),
+};
+const TERMINAL = {
+  live: true,
+  describe: terminalError,
+  validate(method, args) {
+    validateArguments(args, TERMINAL_ARITY.get(method), MAX_TERMINAL_ARGS);
+    terminalIpcArguments(method, args);
+  },
+};
+const VOICE = { live: true, describe: voiceError, validate: voiceIpcArguments };
+
+function surfaceFor(method) {
+  if (TERMINAL_ARITY.has(method)) return TERMINAL;
+  return isVoiceMethod(method) ? VOICE : REQUESTS;
 }
 
 export function installBridgeHttpIpc({
@@ -100,10 +126,12 @@ export function installBridgeHttpIpc({
       if (isOwnerCurrent(owner)) owner.contents.send(EVENT, event);
     },
   });
-  const terminal = createTerminalIpc({
-    bridge, getAuth,
-    isOwnerCurrent: (owner) => isOwnerCurrent(owner) && !navigationPending(owner.contents),
-  });
+  const isPagePresent = (owner) => isOwnerCurrent(owner) && !navigationPending(owner.contents);
+  const targets = new Map([
+    [REQUESTS, bridge],
+    [TERMINAL, createTerminalIpc({ bridge, getAuth, isOwnerCurrent: isPagePresent })],
+    [VOICE, createVoiceIpc({ bridge, isPagePresent })],
+  ]);
   function retire(contents) {
     const owner = owners.get(contents);
     if (owner) {
@@ -176,29 +204,40 @@ export function installBridgeHttpIpc({
     return owner;
   }
   ipcMain.handle(CHANNEL, async (event, method, args) => {
-    const isTerminal = TERMINAL_ARITY.has(method);
+    const surface = surfaceFor(method);
     try {
-      if (isTerminal && navigationPending(event.sender)) throw transportError("untrusted_caller");
+      if (surface.live && navigationPending(event.sender)) throw transportError("untrusted_caller");
       const owner = caller(event);
-      validateArguments(method, args, isTerminal);
-      const value = await invoke(owner, method, args, isTerminal);
+      surface.validate(method, args);
+      const value = await invoke(surface, owner, method, args);
       if (!isOwnerCurrent(owner)) throw transportError("stale_owner");
       return { ok: true, value };
     } catch (error) {
-      return safeError(error, isTerminal);
+      return { ok: false, error: { ...surface.describe(error), ...(error?.uncertain && { uncertain: true }) } };
     }
   });
-  function invoke(owner, method, args, isTerminal) {
+  function invoke(surface, owner, method, args) {
     if (method === "settingsRead") return settings.read(getSettingsToken());
     if (method === "settingsWrite") return settings.write(getSettingsToken(), args[0]);
     if (method === "hostedNotice") return settings.hostedNotice(getSettingsToken(), args[0]);
-    return (isTerminal ? terminal : bridge)[method](owner, ...args);
+    return targets.get(surface)[method](owner, ...args);
   }
   return {
     attach,
     retire,
     clear: () => bridge.clear(),
     revoke: (token) => bridge.revoke(token),
+  };
+}
+
+function createVoiceIpc({ bridge, isPagePresent }) {
+  return {
+    voiceOpen: (owner, ...args) => bridge.voiceOpen(owner, ...args, (event) => {
+      if (isPagePresent(owner)) owner.frame.send(VOICE_EVENT, event);
+    }),
+    voiceSend: bridge.voiceSend,
+    voiceConsume: bridge.voiceConsume,
+    voiceClose: bridge.voiceClose,
   };
 }
 

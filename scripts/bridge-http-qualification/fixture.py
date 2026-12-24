@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import sys
 import tempfile
 import time
@@ -202,6 +203,17 @@ def lib_test_binary(binary, scratch):
     return binary
 
 
+def configure_voice(run_dir, speech):
+    """Point the bridge at a synthetic provider, which the desktop test serves."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    private_write(run_dir / "home/voice.json", json.dumps({
+        "enabled": True, "adapter": "edgeinstant", "model": "Synthetic voice", "port": port,
+    }))
+    return {"BUILD_HTTP_QUALIFICATION_SPEECH": str(speech.resolve(strict=True))}
+
+
 def terminal_qualification(args):
     from run import (base_environment, cargo_target, ensure_free_ports, install_shutdown_handlers,
                      launch, run_logged, wait_ready)
@@ -238,6 +250,8 @@ def terminal_qualification(args):
         env["BUILD_HTTP_QUALIFICATION_REBIND"] = "1"
     if args.client == "electron-sign-out":
         env["BUILD_HTTP_QUALIFICATION_ELECTRON_SIGN_OUT"] = "1"
+    if args.client == "electron-voice":
+        env.update(configure_voice(run_dir, args.speech))
     if args.webkit:
         webkit = args.webkit.resolve(strict=True)
         if not webkit.is_relative_to(scratch):
@@ -266,7 +280,8 @@ def terminal_qualification(args):
 
         bridge = start_bridge("bridge.log")
         desktop = ["node", "--test"]
-        test_file = repo / "desktop/test/bridge-http-qualification.test.mjs"
+        voice = "voice-" if args.client == "electron-voice" else ""
+        test_file = repo / f"desktop/test/bridge-http-{voice}qualification.test.mjs"
         if args.client == "browser":
             run_logged(["node", repo / "scripts/bridge-http-qualification/browser.mjs"],
                        env=env, cwd=repo, log=run_dir / "browser.log")
@@ -287,6 +302,7 @@ def terminal_qualification(args):
             pattern = {
                 "electron": "terminal qualification recovers actual Electron",
                 "electron-sign-out": "terminal qualification fences delayed Electron",
+                "electron-voice": "voice qualification",
                 "native-grid": "terminal qualification restores the maximum grid",
                 "desktop": "terminal qualification (?!recovers actual Electron|fences delayed Electron|restores the maximum grid|disables)",
             }[args.client]
@@ -327,10 +343,11 @@ def main():
                         help="enable the terminal-specific issuer fixture and navigation routes")
     parser.add_argument("--bridge-test-binary", type=Path)
     parser.add_argument("--electron", type=Path)
+    parser.add_argument("--speech", type=Path, help="synthetic speech WAV for the electron-voice client")
     parser.add_argument("--webkit", type=Path)
     parser.add_argument("--gate", choices=["off", "on"], default="on")
     parser.add_argument("--client", choices=[
-        "browser", "desktop", "electron", "electron-sign-out", "native-grid", "rebind",
+        "browser", "desktop", "electron", "electron-sign-out", "electron-voice", "native-grid", "rebind",
     ], default="desktop")
     args = parser.parse_args()
     if not all(1024 <= port <= 65535 for port in [args.issuer_port, args.bridge_port]):
@@ -343,8 +360,10 @@ def main():
             parser.error("terminal qualification requires --bridge-host 127.0.0.1 --issuer-terminal-policy on")
         if not args.bridge_test_binary or not args.bridge_test_binary.is_absolute():
             parser.error("--bridge-test-binary must be an absolute cargo test executable path")
-        if args.client in ("electron", "electron-sign-out") and (not args.electron or args.gate != "on"):
+        if args.client.startswith("electron") and (not args.electron or args.gate != "on"):
             parser.error("Electron qualification requires --electron and --gate on")
+        if args.client == "electron-voice" and not args.speech:
+            parser.error("electron-voice qualification requires --speech")
         if args.client in ("native-grid", "rebind") and args.gate != "on":
             parser.error(f"{args.client} qualification requires --gate on")
         terminal_qualification(args)

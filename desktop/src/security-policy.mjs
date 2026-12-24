@@ -69,21 +69,29 @@ export function installUnauthorizedResponsePolicy(webRequest, getWebContents, re
   });
 }
 
+const isAppOrigin = (value) => parseUrl(value)?.origin === APP_ORIGIN;
+
 // Electron names the media in a request's list and in a check's single field.
-function isMicrophoneOnly({ isMainFrame, mediaType, mediaTypes = [mediaType] }) {
-  return isMainFrame === true && mediaTypes.length > 0 && mediaTypes.every((media) => media === "audio");
+function isMicrophoneOnly({ mediaType, mediaTypes = [mediaType] }) {
+  return mediaTypes.length > 0 && mediaTypes.every((media) => media === "audio");
 }
 
-const PERMITTED = {
-  notifications: () => true,
-  media: isMicrophoneOnly,
-};
-
-export function createPermissionPolicy() {
-  return (permission, requestingUrl, details = {}) => {
-    if (!Object.hasOwn(PERMITTED, permission) || !PERMITTED[permission](details)) return false;
-    return parseUrl(requestingUrl)?.origin === APP_ORIGIN;
+/** Grants notifications to the application origin, and the microphone only to
+ * the application page in the main frame of the main window. */
+export function installPermissionPolicy(session, getMainContents) {
+  const isMainPage = (contents, { isMainFrame, requestingUrl }) =>
+    Boolean(contents) && contents === getMainContents() && isMainFrame === true &&
+    classifyNavigation(requestingUrl) === "internal";
+  const permitted = {
+    notifications: (_contents, origin) => isAppOrigin(origin),
+    media: (contents, _origin, details) => isMainPage(contents, details) && isMicrophoneOnly(details),
   };
+  const allowed = (contents, permission, origin, details) =>
+    Object.hasOwn(permitted, permission) && permitted[permission](contents, origin, details);
+
+  session.setPermissionCheckHandler(allowed);
+  session.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(allowed(contents, permission, details.requestingUrl, details)));
 }
 
 function isAuthenticatedRequest(value, resourceType) {

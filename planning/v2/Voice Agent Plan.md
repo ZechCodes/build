@@ -735,6 +735,8 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
   `desktop/src/preload.cjs`, `desktop/package.json` and `httpDesktopEndpoint.js`.
 - **Tests** — TURN, relay refusal, challenge replay, peer replacement, terminal isolation, main-frame
   permission, TLS pin, IPC bounds, renderer exit, rotation during audio and old clients.
+- **Built** — The desktop half (#1908). [ARCHITECTURE.md](../../ARCHITECTURE.md#experimental-voice-websocket)
+  records its limits. The packaged app loads the production channel, where voice is still off.
 - **Parallel** — Both paths can run independently alongside V3 and V4.
 
 ### V6 · Qualification and setup

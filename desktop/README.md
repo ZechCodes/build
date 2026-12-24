@@ -120,9 +120,8 @@ or incompatible bridge manifest fails connection compatibility explicitly.
 
 The direct connection uses normal HTTPS certificate verification and rejects
 redirects. It requires a trusted certificate and a reachable configured bridge;
-there is no certificate bypass. The terminal continues to require its separate
-WebRTC connection. Native HTTP operations do not alter hosted OAuth header
-injection, renderer web security, browser permissions or hosted CSP.
+there is no certificate bypass. Native HTTP operations do not alter hosted OAuth
+header injection, renderer web security, browser permissions or hosted CSP.
 
 Application SSE is transient. The native adapter validates the opening and fresh
 subscription identity before forwarding events, bounds unacknowledged delivery
@@ -141,6 +140,21 @@ after the subscribe reply. Correlation conveys no authority. Main rejects reuse
 on the same endpoint handle and retains at most 128 attempt IDs; capacity fails
 explicitly without evicting protected IDs. Recovery may obtain a fresh endpoint
 handle. This API must be paired with the matching hosted client correction.
+
+Live voice uses its own native WSS connection. `voiceOpen` takes an endpoint
+handle, a fresh canonical UUID and the Opening generation; main asks the bridge
+for the ticket, verifies the certificate and dials `/v1/voice`. The page then
+exchanges only binary frames of at most 16 KiB under that UUID, and never sees a
+ticket, an address or a takeover token. Main holds at most 64 unread frames or
+256 KiB for the page and 16 KiB for the bridge. Either side that stalls for one
+second, a page that navigates, crashes or signs out, and a renewed Opening for a
+different bridge run or voice all end voice only: the device handle, terminal
+and event stream stay up. A device token renewal keeps the voice socket. Bridges
+that do not advertise `voice_websocket`, and clients without the voice preload
+methods, offer no voice.
+
+Main grants the microphone only to the application page in the main frame of
+the main window, and never grants the camera.
 
 Every OAuth access-token rotation retires the old native bridge generation and
 requires new account verification. The account service binds bridge credential

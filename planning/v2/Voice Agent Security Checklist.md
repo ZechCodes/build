@@ -40,3 +40,21 @@ stores. Mark inaccessible logs unverified. Never attach credentials, payloads or
 **Record** commit, flags, runtime revision, carrier, client, commands, results and redacted timings.
 Include both human checks and the release scans. Keep failing combinations off. Stop affected
 sessions, preserve accepted actions and repeat failed tests after fixes.
+
+## Results so far
+
+Recorded on 24 December 2026 for V6 (#1895), which holds the runs, commits and timings. **Still
+unscored, and not 100/100**, so voice stays in the dev channel. Browser runs used desktop Chromium.
+
+| # | State | Still to show |
+| --- | --- | --- |
+| 1 | **Open.** Both opt-ins, unsafe files and a model that is still starting are covered. | Any program under the bridge's account can reach the model's port. Dev and production sharing one model. |
+| 2 | Shown over direct WebRTC in the app, and over TURN in bridge tests. Wrong, replayed and replaced sessions are refused. | The app itself through a real TURN server. |
+| 3 | Partly shown. Tickets, scopes, certificates and frame checks are covered on local TLS. | A real session through the hosted tunnel. |
+| 4 | Shown, including desktop token refresh, sign-out, device revocation and account suspension. | None known. |
+| 5 | Shown in Chromium. No microphone audio leaves while muted or after Stop. | A real phone. |
+| 6 | Shown for Hold, stale audio and interruption. | Echo in a room. |
+| 7 | Shown. The cycle test passes on HTTPS and WebRTC, within every proposed limit. | Terminal echo and sync timings beside live voice. |
+| 8 | Shown for Always, Ask and Never. | None known. |
+| 9 | Partly shown. A task asked for as voice drops is filed once, also after a reload. | Two tabs racing, and a crash either side of the write, through voice itself. |
+| 10 | Partly shown. The sentinel search is clean in browser storage, console and network records and in the bridge's logs. | The real model's logs, and hosted issuer, tunnel, relay, desktop and crash logs, are **unverified**. |

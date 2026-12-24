@@ -260,6 +260,8 @@ const publicIdentity = (identity) => Object.freeze({
   ...(identity.threadGenerationRevision !== undefined ? { threadGenerationRevision: identity.threadGenerationRevision } : {}),
 });
 
+const olderGeneration = (revision, current) => BigInt(revision || 0) < BigInt(current || 0);
+
 const draftSnapshot = (draft) => ({
   body: draft.body,
   attachments: cloneAttachments(draft.attachments),
@@ -706,15 +708,15 @@ class ChatController {
    * not the page's, not a restored draft's, not one the caller stamped.
    * `standalone` sends a message that is not the draft's words, such as a
    * recording: it takes the files and leaves the rest of the draft. */
-  captureSubmission(message = this.#draft, { shareContext = true, standalone = false, agentRunning = false } = {}) {
-    this.#repository.assertActive();
-    if (!this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
-    assertAddress(this.#identity);
+  captureSubmission(message = this.#draft, { shareContext = true, standalone = false, agentRunning = false, stageDraft = false } = {}) {
+    const durable = this.#repository.usesWriteOperations("thread.post");
+    const waitsForStaging = stageDraft && !durable;
+    this.#assertCanCapturePost(waitsForStaging);
     const operationId = this.#repository.createOperationId();
     const { staged, captured } = this.#captureMessage(message, { shareContext, standalone });
     const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
     const call = this.#repository.currentCall();
-    this.#clearSentDraft(standalone);
+    if (!waitsForStaging) this.#clearSentDraft(standalone);
     const submission = Object.freeze({
       operationId,
       address: publicIdentity(this.#identity),
@@ -727,11 +729,25 @@ class ChatController {
       scopeEpoch: this.#repository.epoch,
       threadPostOperations: this.#repository.threadPostOperations(),
       call,
-      durable: this.#repository.usesWriteOperations("thread.post"),
+      durable,
+      waitsForStaging,
     });
     this.#operations.set(operationId, { submission, status: "sending", error: "" });
     this.announce();
     return submission;
+  }
+
+  #assertCanCapturePost(waitsForStaging) {
+    this.#repository.assertActive();
+    if (!waitsForStaging && !this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
+    assertAddress(this.#identity);
+  }
+
+  finishStagingDraft(submission) {
+    if (!submission.waitsForStaging) return submission;
+    if (this.#draft.revision !== submission.clearedDraftRevision) return { ...submission, standalone: true };
+    this.#clearSentDraft(submission.standalone);
+    return { ...submission, clearedDraftRevision: this.#draft.revision };
   }
 
   /** Capture a send whose agent does not exist yet. Its call, operation id,
@@ -788,12 +804,14 @@ class ChatController {
     return this.postWithCall(submission.call, submission, extra);
   }
 
-  sendInOrder(submission, send) {
+  sendInOrder(submission, send, { staged = false } = {}) {
     const tracked = this.#operations.get(submission.operationId);
     if (tracked) tracked.local = true;
     this.#localPostIds.add(submission.operationId);
     return this.#serializePosts(() => {
-      this.#repository.assertSubmissionActive(submission);
+      // A newly staged post validates the exact claimed generation at retry().
+      // Its incoming composer identity may have lagged the local cache.
+      if (!staged) this.#repository.assertSubmissionActive(submission);
       return send();
     }).finally(() => this.#localPostIds.delete(submission.operationId));
   }
@@ -1569,14 +1587,14 @@ export function createChatRepository({
     if (!current) return identity;
     const retired = retiredGenerations.get(identity.conversationId)?.has(identity.threadId);
     const revision = generationRevisions.get(identity.conversationId) || 0;
-    const older = revision > (identity.threadGenerationRevision || 0);
+    const older = olderGeneration(identity.threadGenerationRevision, revision);
     if (identity.threadId && !retired && !older) return identity;
     return { ...identity, threadId: current, threadGenerationRevision: revision };
   };
 
   const obsoleteRepositoryGeneration = (conversationId, threadId, revision) => !threadId
     || generations.get(conversationId) === threadId || retiredGenerations.get(conversationId)?.has(threadId)
-    || (generationRevisions.get(conversationId) || 0) > revision;
+    || olderGeneration(revision, generationRevisions.get(conversationId));
 
   const rememberRetiredGeneration = (conversationId, current) => {
     if (!current) return;

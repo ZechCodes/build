@@ -16,9 +16,9 @@ import {
   acknowledgeProvisionalMessage,
   claimPendingPost,
   prunePendingPostOwner,
+  stageProvisionalMessage,
   threadCacheAddress,
   withdrawProvisionalMessage,
-  writeProvisionalMessage,
 } from "./conversationCache.js";
 import { MUTATION_THREAD_PAGE } from "./thread.js";
 import { isTransientTransportError } from "./transientRead.js";
@@ -86,18 +86,21 @@ export const conversationRecordAddress = (cacheScope, address) => {
   return threadCacheAddress({ ...scoped, agentId: address.agentId, conversationId: address.conversationId, threadId: address.threadId });
 };
 
-export function stageSubmission(address, submission) {
+export function stageSubmission(address, submission, onSaved = (ready) => ready) {
   const { message, operationId, choiceRevision } = submission;
-  const saved = writeProvisionalMessage(address, operationId, message, {
+  const saved = stageProvisionalMessage(address, operationId, {
     message, choiceRevision, address: submission.address, attempted: false,
+  }).then((post) => {
+    if (!post) throw new Error("Could not save the pending message");
+    return onSaved({ ...submission, address: post.address, choiceRevision: post.choiceRevision });
   });
   // Attach a rejection handler while the older post still owns transport.
   void saved.catch(() => {});
   const claim = async () => {
-    if (!await saved) throw new Error("Could not save the pending message");
-    const claimed = await claimPendingPost(address, operationId);
+    const ready = await saved;
+    const claimed = await claimPendingPost({ ...address, threadId: ready.address.threadId }, operationId);
     if (!claimed) return null;
-    return { ...submission, cachedPost: true, message: claimed.message, originalDraft: { ...submission.originalDraft, body: claimed.message.body } };
+    return { ...ready, cachedPost: true, message: claimed.message, originalDraft: { ...ready.originalDraft, body: claimed.message.body } };
   };
   return { persisted: saved, claim };
 }
@@ -196,5 +199,5 @@ export function postSubmission(controller, submission, settle, { persisted, clai
       return false;
     }
     return deliverPreparedPost(controller, ready, settle);
-  });
+  }, { staged: Boolean(persisted) });
 }

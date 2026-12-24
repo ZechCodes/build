@@ -3226,8 +3226,11 @@ export function wireThreadComposer(root, {
   };
 
   const sendDraft = () => {
-    const sent = onSubmit(input.value.trim(), tray ? tray.attachments() : []);
-    return sent?.then ? sent.then(clearDraft) : clearDraft();
+    const words = input.value;
+    const sent = onSubmit(words.trim(), tray ? tray.attachments() : []);
+    return sent?.then ? sent.then((saved) => {
+      if (saved !== false && input.value === words) clearDraft();
+    }) : clearDraft();
   };
 
   const submit = () => {

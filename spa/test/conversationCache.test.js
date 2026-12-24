@@ -207,6 +207,37 @@ describe("a message sent from this panel", () => {
     expect(items[1].data.delivery_status).toBe("sending");
   });
 
+  it("stages fresh text on the thread confirmed by the journal and claims it once", async () => {
+    const oldAddress = { ...identity, conversationId: "ag-1", threadId: "old", threadGenerationRevision: "9" };
+    const target = { ...threadAddress, threadId: "old" };
+    const journal = { deviceId: identity.deviceId, entityId: "", kind: "sync-device-record", sub: JSON.stringify(["agent", identity.agentId]) };
+    await cache.writeCached(threadAddress, { ...savedWindow, thread_id: "current", thread_generation_revision: "10" });
+    await cache.writeCached(journal, {
+      row: { id: identity.agentId, owner_id: identity.entityId, thread_id: "current", thread_generation_revision: "10", choice_revision: 4 },
+    });
+    const message = { body: "keep these words" };
+    const post = await conversationCache.stageProvisionalMessage(target, "op-1", { address: oldAddress, message, attempted: false });
+    expect(post).toMatchObject({ address: { threadId: "current" }, choiceRevision: 4, message });
+    expect(await conversationCache.claimPendingPost(target, "op-1")).toBeNull();
+    const current = { ...target, threadId: "current" };
+    expect(await conversationCache.claimPendingPost(current, "op-1")).toMatchObject({ attempted: true, message });
+    expect(await conversationCache.claimPendingPost(current, "op-1")).toBeNull();
+    expect((await sentItems()).map(({ data }) => data.body)).toEqual(["m-4", message.body]);
+  });
+
+  it.each([{ attachments: [{ path: "uploads/file.txt" }] }, { secret_ids: ["staged-secret"] }, { interrupt: true }])(
+    "keeps a generation-bound submission from being moved to a different transcript (%j)", async (fields) => {
+      const oldAddress = { ...identity, conversationId: "ag-1", threadId: "old", threadGenerationRevision: "1" };
+      await cache.writeCached(threadAddress, { ...savedWindow, thread_id: "current", thread_generation_revision: "2" });
+      const journal = { deviceId: identity.deviceId, entityId: "", kind: "sync-device-record", sub: JSON.stringify(["agent", identity.agentId]) };
+      await cache.writeCached(journal, { row: { owner_id: identity.entityId, id: identity.agentId, thread_id: "current", choice_revision: 4 } });
+      const message = { body: "this is still a draft", ...fields };
+      expect(await conversationCache.stageProvisionalMessage({ ...threadAddress, threadId: "old" }, "op-1",
+        { address: oldAddress, message, attempted: false })).toBeNull();
+      expect(await sentItems()).toEqual(savedWindow.items);
+    },
+  );
+
   it("uses the edited text when claiming and refuses edits or deletes that lose the claim", async () => {
     const message = { body: "first words" };
     await conversationCache.writeProvisionalMessage(threadAddress, "op-1", message, { message, attempted: false });

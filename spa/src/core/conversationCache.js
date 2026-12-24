@@ -13,6 +13,8 @@
 // and would still show the two out of order.
 
 import { mergeCachedAtomically, mergeCachedTogether, readCached } from "./localCache.js";
+import { advanceCachedThread, advancesCachedThread } from "./conversationReset.js";
+import { deviceRecordAddress } from "./scopedDeviceSyncRecords.js";
 import {
   THREAD_RECORD_KIND,
   acknowledgeProvisionalItem,
@@ -96,11 +98,49 @@ export function writeProvisionalMessage(address, operationId, message, localPost
     return window;
   };
   if (!localPost) return sendTimeWrite(mergeCachedAtomically(address, put));
-  return mergeCachedTogether([address, pendingPostIndex(address.deviceId)], ([held, index]) => {
-    const next = put(held);
-    return next ? [next, { ...index, [postOwnerKey(address)]: localPost.address }] : [];
-  });
+  return writeLocalPost(address, operationId, localPost, message).then(Boolean);
 }
+
+/** Resolve only a fresh send. Claims, retries and earlier pending posts keep
+ * their saved generation even when another tab has since cleared the chat. */
+export const stageProvisionalMessage = (address, operationId, localPost) =>
+  writeLocalPost(address, operationId, localPost, localPost.message, true);
+
+async function writeLocalPost(address, operationId, localPost, message, resolveGeneration = false) {
+  const { deviceId } = address;
+  const addresses = [address, pendingPostIndex(deviceId)];
+  if (resolveGeneration) addresses.push(deviceRecordAddress(deviceId, "agent", localPost.address.agentId));
+  let staged;
+  const committed = await mergeCachedTogether(addresses, ([held, index, agentRecord]) => {
+    staged = acceptsProvisionalWrite(address, held) ? { held, post: localPost }
+      : resolveGeneration ? reconcileLocalPost(address, held, localPost, agentRecord?.row) : null;
+    if (!staged) return null;
+    const { post } = staged;
+    const items = mergeThreadItems(staged.held?.items || [], [localPostItem(operationId, message, post)]);
+    const window = withItems(staged.held, items);
+    const threadId = post.address?.threadId || address.threadId;
+    if (threadId) window.thread_id = threadId;
+    return [window, { ...index, [postOwnerKey(address)]: post.address }];
+  });
+  return committed ? staged.post : null;
+}
+
+function reconcileLocalPost(address, held, post, agent) {
+  const requested = { thread_id: address.threadId, thread_generation_revision: post.address.threadGenerationRevision };
+  const advanced = advanceCachedThread(held, requested);
+  if (advanced) return { held: advanced, post };
+  if (!advancesCachedThread(requested, held) || !sameJournalThread(address, held, agent) || !canRetargetMessage(post.message)) return null;
+  return { held, post: { ...post, choiceRevision: agent.choice_revision,
+    address: { ...post.address, threadId: held.thread_id, threadGenerationRevision: held.thread_generation_revision } } };
+}
+
+const sameJournalThread = (address, held, agent) => agent?.owner_id === address.entityId
+  && (agent.conversation_id || agent.id) === address.sub && agent.thread_id === held.thread_id;
+
+// Files, vault grants and actions refer to a particular transcript. Only
+// freshly submitted text can follow its recipient across a stale roster.
+const canRetargetMessage = (message) => !message.attachments?.length && !message.secret_ids?.length
+  && !message.option_reply && !message.interrupt;
 
 export function prunePendingPostOwner(address) {
   return mergeCachedTogether([address, pendingPostIndex(address.deviceId)], ([held, index]) => {
@@ -227,6 +267,7 @@ export const withdrawProvisionalMessage = (address, operationId) =>
 export function createConversationCache({ addressOf, threadCache, onThreadSeeded, onSurfacesSeeded }) {
   let opened = false;
   let surfacesSeeded = false;
+  let generationMismatch = false;
   let windowRead = 0;
 
   /** Whether the panel is still on the conversation a read was made for. A
@@ -260,6 +301,7 @@ export function createConversationCache({ addressOf, threadCache, onThreadSeeded
     // turns an ordinary sync into a visible painted -> empty -> painted wipe.
     // A stored record whose value is empty remains authoritative; only the
     // absence of a record leaves the last opened window standing.
+    generationMismatch = Boolean(identity.threadId && record?.value?.thread_id && identity.threadId !== record.value.thread_id);
     if (!record || wrongWindowGeneration(record.value, identity)) return false;
     opened = true;
     threadCache.seedWindow(record.value || null);
@@ -268,6 +310,8 @@ export function createConversationCache({ addressOf, threadCache, onThreadSeeded
   };
 
   return {
+    generationMismatch: () => generationMismatch,
+
     /** Where this conversation is held, for whoever wants to hear it move. */
     address() {
       const identity = addressOf();
@@ -306,6 +350,7 @@ export function createConversationCache({ addressOf, threadCache, onThreadSeeded
       threadCache.reset();
       opened = false;
       surfacesSeeded = false;
+      generationMismatch = false;
     },
   };
 }

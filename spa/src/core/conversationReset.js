@@ -156,6 +156,17 @@ const unchangedGeneration = (held, agent) => heldThreadId(held) === agent.thread
 const canAdoptLegacyWindow = (held, agent, conversationId, forceReset) =>
   !forceReset && !heldThreadId(held) && agent.thread_id === `thread:${conversationId}`;
 const adoptLegacyWindow = (held, agent) => held ? { ...held, thread_id: agent.thread_id, thread_generation_revision: agent.thread_generation_revision || 0 } : emptyConversationWindow(agent.thread_id, agent.thread_generation_revision);
+export function advancesCachedThread(held, incoming) {
+  return Boolean(held?.thread_id && incoming?.thread_id && held.thread_id !== incoming.thread_id
+    && !held.retired_thread_ids?.includes(incoming.thread_id)
+    && BigInt(incoming.thread_generation_revision || 0) > BigInt(held.thread_generation_revision || 0));
+}
+
+// A missed reset can be learned by a roster publisher before any socket tip.
+// Callers that own the roster can install this window in their transaction.
+export const advanceCachedThread = (held, incoming) => advancesCachedThread(held, incoming)
+  ? replacementGenerationWindow(held, incoming, held.thread_id) : null;
+
 const replacementGenerationWindow = (held, agent, previousThreadId) => ({
   ...emptyConversationWindow(agent.thread_id, agent.thread_generation_revision),
   retired_thread_ids: [...(held?.retired_thread_ids || []), previousThreadId],

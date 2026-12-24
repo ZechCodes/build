@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
+import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
 
@@ -107,7 +108,7 @@ it("asks when a project is really called what sounds like the open one", async (
   expect(world.filed.map((entry) => entry.project)).toEqual(["now"]);
 });
 
-it("points at the kind of thing that was said, and never sends to an agent it was not told by name", async () => {
+it("points at the kind of thing that was said, not at another kind", async () => {
   world.details = { t1: { task: task("t1", 1, "Water the plants"), timeline: [] } };
   App.route = { name: "trackerTask", deviceId: "goblin", projectId: "garden", taskId: "t1" };
   const call = await voice();
@@ -116,7 +117,18 @@ it("points at the kind of thing that was said, and never sends to an agent it wa
   expect(await call("read_task", { task: "this task" })).toMatchObject({ number: 1 });
   expect((await call("find_tasks", { project: "this project", query: "layout" })).rows).toEqual([]);
   expect((await call("find_tasks", { project: "this project", query: "plants" })).rows).toHaveLength(1);
-  expect((await call("send_instruction", { agent: "this agent", text: "Stop" })).error).toBe("missing_target");
+});
+
+it("looks up the open agent but never sends to it unless it is named", async () => {
+  const agent = { id: "a1", name: "Gardener", provider: "claude", state: "idle", watched: true };
+  Object.assign(world.feed.projects[0], { projectKey: "goblin:garden", entity_id: "garden-chat", projectRoster: { agents: [agent] } });
+  world.selected = everyAgentRow(world.feed)[0].key;
+  const call = await voice();
+  expect(await call("status", { name: "this agent" })).toMatchObject({ name: "Gardener" });
+  for (const said of ["this agent", "it", " "]) {
+    const answer = await call("send_instruction", { agent: said, text: "Stop" });
+    expect(["missing_target", "invalid_arguments"]).toContain(answer.error);
+  }
 });
 
 it.each(["garden", "Garden", "the garden project", "project Garden"])("takes a project the way a person says it: %s", async (spoken) => {

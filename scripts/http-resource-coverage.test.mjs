@@ -706,10 +706,11 @@ const sourceFingerprintParts = {
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["78cf4991", "60fa1fcb", "b44ad322", "cd3f865f", "dbe3f5fa", "61d83b18", "0abb060a", "35523e6a"],
   "core/voiceAgent/descriptor.js": ["ae0c08c5", "e11e98de", "a9ab254f", "20a5b247", "eff18749", "307bb18e", "b57fe2b5", "f2f644a6"],
-  "core/voiceAgent/actionTools.js": ["37553c00", "8de17c3f", "3a098b25", "6cc64329", "155a8bea", "dffc2c27", "fcc04e42", "bb745ad3"],
+  // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["4de2cfe7", "ad4c92c4", "f29cf192", "059bcd3b", "d1e4dd41", "7fe24b3d", "7978bd1b", "09392d2f"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
-  "core/voiceAgent/readTools.js": ["ba016e0e", "2df354f7", "8cff9e85", "052f820b", "a503e0cf", "4ea618b3", "a8be9f11", "5c990977"],
+  "core/voiceAgent/readTools.js": ["616f47bb", "2ae07071", "57dfa75f", "adef9425", "d1441332", "fd89f97a", "33cf339c", "28d56501"],
   "core/voiceAgent/toolFrames.js": ["3d1d12dd", "593b6326", "18828d42", "b93f571f", "2343e37d", "d0ed29a9", "5ac41c4d", "f3026b9a"],
   "core/voiceAgent/wss.js": ["39604463", "ab2803ab", "138a81b0", "7b4a5243", "244bf65c", "5091fc81", "60940cc2", "fc221e11"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],

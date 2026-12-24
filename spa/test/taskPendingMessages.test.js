@@ -96,8 +96,16 @@ const type = (view, value) => {
 const listed = (method) => call.mock.calls.filter(([name]) => name === method);
 const say = (view, value) => { type(view, value); view.submit(); };
 const land = (...comments) => cache.writeTaskRecord("dev-1", "proj-1", "task-1", { task: task(), timeline: [EARLIER, ...comments].map((entry) => ({ type: "comment", ...entry })) });
-const savedDraft = async () => (await uiStore.readUiRecord(uiState.uiAddress({
-  deviceId: "dev-1", entityId: "task-1", view: "tracker-task", kind: "draft", sub: "proj-1" })))?.value;
+const draftAddress = () => uiState.uiAddress({
+  deviceId: "dev-1", entityId: "task-1", view: "tracker-task", kind: "draft", sub: "proj-1" });
+const savedDraft = async () => (await uiStore.readUiRecord(draftAddress()))?.value;
+/** A draft as versions before the text ranges saved it: the words alone. */
+const saveOlderDraft = (body) => uiState.updateUiState(draftAddress(), () => ({ body }));
+/** Typing inside the words already there, which `type` replaces whole. */
+const edit = (view, value) => {
+  view.field().value = value;
+  view.field().dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+};
 const settled = () => new Promise((done) => setTimeout(done, 40));
 
 async function open(name, over = {}) {
@@ -280,6 +288,48 @@ describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
     await vi.waitFor(async () => expect((await savedDraft()).body).toBe("Never left\n\nTyped since"));
     expect(view.field().value).toBe("Never left\n\nTyped since");
     expect(notifyError).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes all of an older draft edited in the middle, and stays out of the box", async () => {
+    await saveOlderDraft("Check it and check it again");
+    const view = await open(name);
+    edit(view, "Check it twice and check it again");
+    view.submit();
+    expect(view.field().value).toBe("");
+    await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
+    expect(listed("tasks.comment")[0][1].body).toBe("Check it twice and check it again");
+    await vi.waitFor(async () => expect((await savedDraft()).body).toBe(""));
+    await settled();
+    expect(view.field().value).toBe("");
+  });
+
+  it("gives an older draft edited in the middle back once when it never left", async () => {
+    await saveOlderDraft("Check it and check it again");
+    const draft = "Check it twice and check it again";
+    const view = await open(name);
+    call.mockImplementation((method) => (method === "tasks.comment" ? Promise.reject(new Error("not sent"))
+      : method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({})));
+    edit(view, draft);
+    view.submit();
+    expect(view.field().value).toBe("");
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
+    await vi.waitFor(() => expect(view.field().value).toBe(draft));
+    await settled();
+    expect(view.field().value).toBe(draft);
+    expect((await savedDraft()).body).toBe(draft);
+  });
+
+  it("shows all an older tab saved while a draft edited in the middle was going out", async () => {
+    await saveOlderDraft("Check it and check it again");
+    const view = await open(name);
+    edit(view, "Check it twice and check it again");
+    view.submit();
+    await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
+    await saveOlderDraft("Check it and leave it");
+    await vi.waitFor(() => expect(view.field().value).toBe("Check it and leave it"));
+    await settled();
+    expect(view.field().value).toBe("Check it and leave it");
+    expect((await savedDraft()).body).toBe("Check it and leave it");
   });
 
   it("is still there after a reload, and lands without a second row", async () => {

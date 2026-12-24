@@ -161,7 +161,7 @@ async function composerState(page) {
   }, { bar, field });
 }
 
-it("keeps the old draft, nodes, focus and caret through cache writes and sending", async () => {
+it("keeps the old draft through cache writes, and the nodes, focus and caret through sending it", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountTask(page, basePath, draft);
     const text = page.locator(field);
@@ -190,11 +190,13 @@ it("keeps the old draft, nodes, focus and caret through cache writes and sending
 
     await page.locator(`${bar} button[type="submit"]`).click();
     await page.waitForFunction(() => window.__floatingBar.sent.length === 1);
-    expect(await composerState(page)).toEqual(expected);
+    expect(await page.evaluate(() => window.__floatingBar.sent[0].body)).toBe(composed);
+    const emptied = { ...expected, value: "", caret: 0 };
+    expect(await composerState(page)).toEqual(emptied);
     await page.evaluate(() => window.__floatingBar.accept());
     await page.locator("#comment-bar-sent").waitFor();
-    await page.waitForFunction((field) => document.querySelector(field).value === "", field);
-    expect(await composerState(page)).toEqual({ ...expected, value: "", caret: 0 });
+    await page.locator("[data-pending-task-comment]").waitFor({ state: "detached" });
+    expect(await composerState(page)).toEqual(emptied);
   }, { width: 390, height: 844 });
 }, 25_000);
 

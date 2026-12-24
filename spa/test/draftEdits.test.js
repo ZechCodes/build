@@ -80,6 +80,29 @@ describe("a draft while a send holds part of it", () => {
   it.each(["good morning everyone", "hello again", "help!"])("shows all of %s, saved by an older tab since", (body) => {
     expect(withoutDraftParts([legacy(body)], [legacy("hello")])).toEqual([legacy(body)]);
   });
+
+  const saved = "go on, go on, go home";
+  /** The saved draft with the characters from `start` to `end` typed over. */
+  const edited = (start, end, typed) => editDraftBody([legacy(saved)], saved.slice(0, start) + typed + saved.slice(end),
+    text => ({ id: "tab", start: 0, text }), { start, end });
+  const edits = [
+    ["an insert", edited(7, 7, "please ")],
+    ["a replacement", edited(7, 12, "stay")],
+    ["a deletion", edited(7, 14, "")],
+    ["an edit at the start", edited(0, 2, "Come")],
+  ];
+
+  it.each(edits)("sets aside all of an older draft sent after %s", (_edit, sent) => {
+    const typed = { id: "tab", start: 40, text: "go on" };
+    expect(withoutDraftParts(sent, sent)).toEqual([]);
+    expect(withoutDraftParts([...sent, typed], sent)).toEqual([typed]);
+  });
+
+  it.each(edits)("shows all an older tab saved since a send that followed %s", (_edit, sent) => {
+    for (const body of ["go home, go on", `${saved} now`, sent.map(part => part.text).join("")]) {
+      expect(withoutDraftParts([legacy(body)], sent)).toEqual([legacy(body)]);
+    }
+  });
 });
 
 describe("two-view draft edits", () => {

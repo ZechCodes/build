@@ -11,28 +11,43 @@ const fixture = JSON.parse(await readFile(process.env.BUILD_HTTP_QUALIFICATION_F
 const { hostedOrigin, bridgeOrigin, deviceId, email, runDir, caFile } = fixture;
 const model = process.env.VOICE_MODEL;
 
+// What each connection has to show beyond the conversation they share.
+const transport = {
+  https: { connect: addDeviceByUrl, staysLive: staysLiveThroughRenewal, carriedVoice: async () => {} },
+  webrtc: { connect: connectsPeerToPeer, staysLive: staysLivePastTheLease, carriedVoice: onlyTheVoiceChannelCarriedAudio },
+}[process.env.VOICE_TRANSPORT];
+
 const browser = await launchChromium();
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ["microphone"], serviceWorkers: "block" });
 const page = await context.newPage();
 const pageErrors = [];
 const requests = [];
+const sockets = [];
 page.on("pageerror", (error) => pageErrors.push(error.message));
 page.on("response", (response) => requests.push({
-  at: Date.now(), method: response.request().method(), path: new URL(response.url()).pathname, status: response.status(),
+  at: Date.now(), method: response.request().method(), origin: new URL(response.url()).origin,
+  path: new URL(response.url()).pathname, status: response.status(),
 }));
 await context.route("**/*", (route) =>
   [hostedOrigin, bridgeOrigin].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
 await context.addInitScript(measureSpeakers);
+await context.addInitScript(measureChannels);
+page.on("websocket", (socket) => {
+  const seen = { origin: new URL(socket.url()).origin, bytes: 0 };
+  sockets.push(seen);
+  for (const event of ["framesent", "framereceived"]) socket.on(event, ({ payload }) => { seen.bytes += payload.length; });
+});
 
 try {
   await signIn();
-  await addDeviceByUrl();
+  await transport.connect();
   await offerAppearsByItself();
   await chooseDevice();
   await conversation();
-  await staysLiveThroughRenewal();
+  await transport.staysLive();
   await stopFreesTheSession(1);
   await secondConversation();
+  await transport.carriedVoice();
   assert.deepEqual(pageErrors, [], "no uncaught page errors");
 } catch (error) {
   await page.screenshot({ path: resolve(runDir, "voice-failure.png") }).catch(() => {});
@@ -41,8 +56,9 @@ try {
   throw error;
 } finally {
   const speakers = await speakerChanges().catch(() => []);
+  const peers = await peerConnections().catch(() => []);
   await writeFile(resolve(runDir, "voice-evidence.json"),
-    JSON.stringify({ requests, speakers, pageErrors, provider: await providerEvents() }, null, 2));
+    JSON.stringify({ requests, sockets, peers, speakers, pageErrors, provider: await providerEvents() }, null, 2));
   await browser.close();
 }
 
@@ -87,6 +103,35 @@ function measureSpeakers() {
   }
 }
 
+// Runs in the page: counts what each data channel of each peer connection carried.
+function measureChannels() {
+  window.__peers = [];
+  window.RTCPeerConnection = class extends RTCPeerConnection {
+    constructor(...options) {
+      super(...options);
+      this.seen = { openedAt: Date.now(), state: "new", channels: {} };
+      window.__peers.push(this.seen);
+      this.addEventListener("connectionstatechange", () => { this.seen.state = this.connectionState; });
+    }
+
+    // Closing a peer from this side fires no event.
+    close() {
+      super.close();
+      this.seen.state = "closed";
+    }
+
+    createDataChannel(label, options) {
+      const channel = super.createDataChannel(label, options);
+      const seen = this.seen.channels[label] ??= { sent: 0, received: 0 };
+      const size = (data) => data.byteLength ?? data.length;
+      const send = channel.send;
+      channel.send = (data) => { send.call(channel, data); seen.sent += size(data); };
+      channel.addEventListener("message", ({ data }) => { seen.received += size(data); });
+      return channel;
+    }
+  };
+}
+
 async function signIn() {
   await page.goto(`${hostedOrigin}/auth/dummy/login`);
   await page.fill("#email", email);
@@ -106,6 +151,12 @@ async function addDeviceByUrl() {
   await page.click("[data-http-address] button[type=submit]");
   assert.equal((await greeting).status(), 200);
   console.log("PASS the app connected to the bridge over HTTPS");
+}
+
+async function connectsPeerToPeer() {
+  await until("an open peer connection", async () => (await peerConnections()).some(({ state }) => state === "connected"), 30_000);
+  assert.equal(requests.some(({ origin }) => origin === bridgeOrigin), false);
+  console.log("PASS the app connected to the bridge over WebRTC");
 }
 
 async function offerAppearsByItself() {
@@ -167,12 +218,13 @@ async function conversation() {
 // Playback has to go quiet well before the reply would have run out: the app
 // alone holds 440 ms, and the provider's lead adds as much in the bridge.
 async function assertCut(cause, at, nextTurn) {
-  const quiet = await speakersBecome(false, at - 500);
-  assert.ok(quiet.at - at < 300, `${cause}: the speakers went quiet ${Math.round(quiet.at - at)} ms later`);
   const next = await providerEvent("speaking", { session: 1, turn: nextTurn });
-  const leaked = (await speakerChanges()).filter((change) => change.audible && change.at > quiet.at && change.at < next.at);
-  assert.deepEqual(leaked, [], `${cause}: nothing of the cut reply played afterwards`);
-  console.log(`PASS ${cause} cut playback (${Math.round(quiet.at - at)} ms from the provider's event)`);
+  // A gap inside the reply is not its end: that is the last silence before the next reply.
+  const last = (await speakerChanges()).filter((change) => change.at < next.at).at(-1);
+  assert.equal(last.audible, false, `${cause}: the cut reply was still playing when the next one began`);
+  const quietAfter = Math.round(last.at - at);
+  assert.ok(quietAfter < 300, `${cause}: the speakers went quiet ${quietAfter} ms later`);
+  console.log(`PASS ${cause} cut playback (${quietAfter} ms from the provider's event)`);
 }
 
 async function staysLiveThroughRenewal() {
@@ -183,6 +235,27 @@ async function staysLiveThroughRenewal() {
   assert.equal(await page.locator('#toolbar .voice-active[data-connection="live"]').count(), 1);
   assert.equal((await providerEvents()).some(({ event }) => event === "closed"), false);
   console.log("PASS voice stayed live through a session renewal");
+}
+
+// The bridge drops a voice session that goes six seconds without a sign of life.
+async function staysLivePastTheLease() {
+  const { at } = await providerEvent("opened", { session: 1 });
+  await until("three leases of live voice", () => Date.now() - at > 18_000, 20_000);
+  assert.equal(await page.locator('#toolbar .voice-active[data-connection="live"]').count(), 1);
+  assert.equal((await providerEvents()).some(({ event }) => event === "closed"), false);
+  console.log("PASS voice stayed live well past the bridge's lease");
+}
+
+async function onlyTheVoiceChannelCarriedAudio() {
+  const live = (await peerConnections()).filter(({ state }) => state === "connected");
+  assert.equal(live.length, 1, "Stop left the app on its own connection");
+  const { voice } = live[0].channels;
+  assert.ok(voice.sent > 100_000 && voice.received > 100_000, `voice carried ${JSON.stringify(voice)}`);
+  assert.deepEqual([...new Set(sockets.map(({ origin }) => origin))], ["ws://localhost:18090"], "no socket but the relay's");
+  const relayed = sockets.reduce((sum, { bytes }) => sum + bytes, 0);
+  assert.ok(relayed < voice.received / 4, `the relay carried ${relayed} bytes`);
+  assert.equal(requests.some(({ origin }) => origin === bridgeOrigin), false, "nothing used the bridge's HTTPS address");
+  console.log(`PASS audio stayed on the voice channel (${voice.sent} bytes up, ${voice.received} down; relay ${relayed})`);
 }
 
 async function stopFreesTheSession(session) {
@@ -219,6 +292,10 @@ function providerEvent(event, fields) {
 
 function speakerChanges() {
   return page.evaluate(() => window.__speakers);
+}
+
+function peerConnections() {
+  return page.evaluate(() => window.__peers);
 }
 
 function speakersBecome(audible, after) {

@@ -122,6 +122,22 @@ throwaway credentials, so don't attach all of it. Ports 18486 (issuer), 19486
 (bridge) and 18686 (provider) must be free, or pass `--issuer-port`,
 `--bridge-port` and `--provider-port`.
 
+`--transport webrtc` runs the same conversation over a peer connection. The
+bridge starts with its HTTPS listener off and signs in to a real relay on port
+18090, which the runner starts. Beside the conversation, it checks that the
+session outlives the bridge's voice lease, that all audio crossed the voice
+channel and that the relay only carried signaling. Build the relay next to the
+bridge, and point the SPA build at that port:
+
+```sh
+CARGO_TARGET_DIR="$VOICE_SCRATCH/target" nice -n 10 cargo build \
+  --manifest-path bridge/Cargo.toml --bin build-bridge --bin relay
+(cd spa && VITE_BUILD_CHANNEL=dev VITE_RELAY_URL=ws://localhost:18090 nice -n 10 npm run build)
+BUILD_HTTP_QUALIFICATION_BINARY="$VOICE_SCRATCH/target/debug/build-bridge" \
+  nice -n 10 skriftapp/.venv/bin/python \
+  scripts/bridge-http-qualification/voice.py --transport webrtc --scratch-root "$VOICE_SCRATCH"
+```
+
 ## Terminal WSS qualification
 
 Terminal qualification uses `fixture.py qualify` with a library test

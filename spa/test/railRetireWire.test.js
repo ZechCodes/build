@@ -29,6 +29,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { expectToolbarStopped } from "./stoppedToolbar.js";
 import { painted } from "./waits.js";
 
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -239,6 +240,7 @@ afterEach(async () => {
   App._watch = null;
   devices.stopWatchingPresence();
   connection.stopWatchingForWake();
+  await (await import("../src/core/toolbar.js")).stopToolbar();
   sync.stopCacheSync();
   feed.stopFeed();
   (await import("../src/core/inboxView.js")).unmountInboxList();
@@ -246,6 +248,7 @@ afterEach(async () => {
   // re-reading task lists; left standing, a read landing after the file's
   // document is gone repaints it ("document is not defined", full run 2).
   (await import("../src/core/shell.js")).stopShell();
+  await expectToolbarStopped();
   delete globalThis.RTCPeerConnection;
 });
 

@@ -12,12 +12,11 @@
 @container view-head (max-width:759.98px) {
   .toolbar:has(> [data-voice-toolbar]:not([hidden])) {
     gap:1px;
-    & .chat-head-device, & .tb-project-item:has(+ .tb-workspace-item) .tb-name, & > .tb-sel .tb-name { display:none; }
+    & .chat-head-device, & .tb-project-item:has(+ .tb-workspace-item) .tb-name { display:none; }
     & .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
     & .tb-project-item:has(+ .tb-workspace-item) { flex:none; min-width:32px; }
     & .tb-project-item:has(+ .tb-workspace-item) .tb-project { min-width:32px; justify-content:center; }
     & > .tb-sel { gap:1px; padding-inline:4px; }
-    & > .tb-sel .tb-control-icon { display:flex; }
     & > .workspace-lock-toggle, & .tb-workspace-actions { width:36px; min-width:36px; padding:0; }
   }
 }

@@ -83,13 +83,14 @@ it.each([false, true])("keeps the project and Agents control aligned on desktop 
   }, { width: 1280, height: 240 });
 }, 30_000);
 
-it("keeps Agents readable in the mobile toolbar", async () => {
+it("keeps the Agents icon and chevron whole in the mobile toolbar", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountToolbar(page, basePath, { theme: "light", route: project, names: { project: "Build" } });
     await checkRow(page, ["[data-project-return]", agentsSelector]);
-    const label = page.locator(`${agentsSelector} .tb-name`);
-    expect(await label.textContent()).toBe("Agents");
-    expect(await label.evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
+    const agents = page.locator(agentsSelector);
+    expect(await agents.innerText()).toBe("");
+    expect(await agents.locator("svg").evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect().width))).toEqual([18, 14]);
+    expect(await agents.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true);
   }, { width: 390, height: 240, hasTouch: true });
 }, 30_000);
 

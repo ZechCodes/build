@@ -18,7 +18,9 @@ it("keeps the project breadcrumb and Agents control with a slot for a contextual
   const scoped = host.querySelector('[data-select="agents"]');
   expect(current.getAttribute("href")).toBe(hashFromRoute(project));
   expect(current.querySelector('[aria-hidden="true"][data-kind="project"]')).toBeTruthy();
-  expect(scoped.querySelector(".tb-name").textContent).toBe("Agents");
+  expect(scoped.textContent.trim()).toBe("");
+  expect([...scoped.querySelectorAll('[aria-hidden="true"] > svg')].map((icon) => [...icon.classList].at(-1))).toEqual(["lucide-bot", "lucide-chevron-down"]);
+  expect([scoped.getAttribute("aria-label"), scoped.title]).toEqual(["Agents in Build", "Agents in Build"]);
   expect([...host.querySelectorAll("button")]).toEqual([scoped]);
   expect(host.querySelector(".tb-right > #tb-verb")).toBeTruthy();
   expect(host.querySelector('[data-select="workspace-actions"]')).toBeNull();

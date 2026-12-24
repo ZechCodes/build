@@ -72,7 +72,6 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 .toolbar :is(button, a[href]):not(.splitmenu *):hover:not(:disabled, [aria-disabled="true"]) {
   color:var(--accent); background:transparent; box-shadow:none;
 }
-.tb-sel .tb-control-icon { display:none; }
 .tb-sel:hover .tb-caret { color:inherit; }
 .toolbar :is(.tb-sel, .tb-workspace-actions, .workspace-lock-toggle, .tb-breadcrumbs a):focus-visible,
 .tb-task-ancestry a:focus-visible {
@@ -114,10 +113,7 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   .tb-workspace-link { padding-inline:2px; }
   .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
   .tb-breadcrumbs:not(:has(.tb-workspace-item)) ~ .tb-sel { margin-left:4px; }
-  /* The workspace's name needs the room more than the word Agents does. */
   .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel { gap:1px; padding-inline:4px; }
-  .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel .tb-name { display:none; }
-  .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel .tb-control-icon { display:flex; }
   /* The Done split button and the navigation's trigger leave room for two
      names, the project's and the branch's. The machine stays in the project
      link's name and title. */
@@ -139,8 +135,6 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   .toolbar:has(.tb-leaf.mono):has(.tb-verb .splitbtn) {
     & .tb-project-item, & .tb-project { min-width:36px; }
     & > .tb-sel { gap:1px; }
-    & > .tb-sel .tb-name { display:none; }
-    & > .tb-sel .tb-control-icon { display:flex; }
   }
 }
 @container view-head (max-width:260px) {

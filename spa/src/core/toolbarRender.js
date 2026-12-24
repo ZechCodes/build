@@ -2,7 +2,7 @@
 import { workspaceLockHtml } from "./workspaceLock.js";
 import { esc } from "./text.js";
 import { toolbarBreadcrumbs } from "./toolbarBreadcrumbs.js";
-import { ICON_CHEVRON_DOWN, ICON_ELLIPSIS, ICON_USERS } from "./icons.js";
+import { ICON_AGENT, ICON_CHEVRON_DOWN, ICON_ELLIPSIS } from "./icons.js";
 import { identityBadgeHtml, projectIdentityText } from "./environmentIdentity.js";
 import { deviceKey } from "./deviceKey.js";
 import { patchElement } from "./domPatch.js";
@@ -12,7 +12,7 @@ const agentsControlHtml = (project) => {
   const label = `Agents in ${project}`;
   return `<button class="tb-sel" id="tb-agents" data-select="agents" type="button" aria-haspopup="dialog" aria-expanded="false"
      aria-label="${esc(label)}" title="${esc(label)}">
-     <span class="tb-control-icon" aria-hidden="true">${ICON_USERS}</span><span class="tb-name">Agents</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
+     <span class="tb-control-icon" aria-hidden="true">${ICON_AGENT}</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
    </button>`;
 };
 

@@ -112,7 +112,6 @@ const flush = () => new Promise((done) => setTimeout(done, 0));
 const bar = () => document.querySelector("#toolbar .toolbar");
 const menu = () => document.querySelector(".tbmenu");
 const names = () => [...bar().querySelectorAll(".tb-name")]
-  .filter((name) => !name.closest('[data-select="agents"]'))
   .map((name) => name.textContent);
 const agentsControl = () => bar().querySelector('[data-select="agents"]');
 const openPicker = () => {
@@ -311,7 +310,7 @@ describe("the project's pages", () => {
     standOn({ name: "project", deviceId: "dev-1", projectId: "p1" });
     expect(names()).toEqual(["relaydb"]);
     expect(bar().querySelector("[data-project-tab], [role='tablist']")).toBeNull();
-    expect(bar().querySelector('[data-select="agents"]').textContent.trim()).toBe("Agents");
+    expect(bar().querySelector('[data-select="agents"]').title).toBe("Agents in relaydb");
     standOn({ name: "trackerTask", deviceId: "dev-1", projectId: "p1", taskId: "task-1" });
     expect(bar().querySelector("[data-project-tab], [role='tablist']")).toBeNull();
   });
@@ -355,7 +354,7 @@ describe("the workspace breadcrumbs", () => {
     expect(workspace.tagName).toBe("A");
     expect(workspace.textContent.trim()).toBe("payment-work");
     expect(workspace.getAttribute("aria-current")).toBe("page");
-    expect(picker().textContent.trim()).toBe("Agents");
+    expect(picker().querySelector("svg.lucide-bot")).not.toBeNull();
     expect(picker().querySelector(".tb-caret svg")).not.toBeNull();
     expect([...bar().querySelectorAll("button:not([hidden]), a")])
       .toEqual([project, workspace, picker(), bar().querySelector('[data-select="workspace-actions"]')]);

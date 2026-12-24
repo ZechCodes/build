@@ -173,13 +173,12 @@ for (const width of [390, 320]) {
   }, 30_000);
 }
 
-// The page's gaps leave the header 20px narrower than the window: the word
-// Agents goes at a 420px header, and a 421px one has it back.
+// The page's gaps leave the header 20px narrower than the window, and a 420px
+// header is the first to tighten its spacing.
 const AGENTS_WIDTHS = [
-  { width: 441, head: 421, wordShown: true }, { width: 440, head: 420, wordShown: false }, { width: 421, head: 401, wordShown: false },
-  { width: 390, head: 370, wordShown: false }, { width: 320, head: 300, wordShown: false },
+  { width: 441, head: 421 }, { width: 440, head: 420 }, { width: 421, head: 401 }, { width: 390, head: 370 }, { width: 320, head: 300 },
 ];
-for (const { width, head, wordShown } of AGENTS_WIDTHS) for (const longNames of [false, true]) {
+for (const { width, head } of AGENTS_WIDTHS) for (const longNames of [false, true]) {
   it(`keeps the workspace name clear of an Agents button that opens by tap at ${width}px${longNames ? ", long names" : ""}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountHeader(page, basePath, { kind: "workspace", longNames });
@@ -187,15 +186,14 @@ for (const { width, head, wordShown } of AGENTS_WIDTHS) for (const longNames of 
       const facts = await page.evaluate(() => {
         const button = document.querySelector('[data-select="agents"]');
         const name = document.querySelector(".tb-workspace-link .tb-name").getBoundingClientRect();
-        const word = button.querySelector(".tb-name");
         const target = button.getBoundingClientRect();
-        return { head: document.querySelector("#view-head").getBoundingClientRect().width, buttonWidth: target.width, buttonHeight: target.height, nameRight: name.right, nameWidth: name.width, buttonLeft: target.left, wordShown: word.getClientRects().length > 0,
+        return { head: document.querySelector("#view-head").getBoundingClientRect().width, buttonWidth: target.width, buttonHeight: target.height, nameRight: name.right, nameWidth: name.width, buttonLeft: target.left, text: button.innerText,
           icons: [...button.querySelectorAll("svg")].filter((icon) => icon.getClientRects().length > 0).length };
       });
       expect(facts.nameRight, JSON.stringify(facts)).toBeLessThanOrEqual(facts.buttonLeft);
       expect(facts.nameWidth, JSON.stringify(facts)).toBeGreaterThanOrEqual(40);
       expect(facts.buttonWidth, JSON.stringify(facts)).toBeGreaterThanOrEqual(44);
-      expect(facts).toMatchObject({ head, wordShown, icons: wordShown ? 1 : 2, buttonHeight: 44 });
+      expect(facts).toMatchObject({ head, text: "", icons: 2, buttonHeight: 44 });
       expect(await agents.getAttribute("aria-label")).toMatch(/^Agents in /);
 
       await agents.tap();

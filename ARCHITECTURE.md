@@ -7560,14 +7560,14 @@ own width, so a docked panel counts and no script measures anything:
 | 560 to 760px | icons, named by tooltip and accessible name | the same |
 | under 560px | one trigger (`[data-rail-menu]`) opening `.dirmenu`, icons with labels | the project's name, or its icon beside the workspace's name |
 
-At 420px and under with a workspace open, the Agents button is an icon and caret
-so the workspace's name keeps its room. The project crumb stays a link at every
-width, named "Open project {name} · {machine}"; under 560px an open workspace
-hides the machine's chip with the project's name, and that name and the tooltip
-still say it. A phone's branch row with a split button hides the chip the same
-way. The desktop voice controls (`voice-agent.css`) share the row too: beside
-them the navigation is icons up to 1000px, and under 760px the project is its
-icon, Agents is its icon and the chip hides. `directoryRailMenu.js` owns the menu:
+The Agents button is an icon and caret at every width, named "Agents in
+{project}". The project crumb stays a link at every width, named "Open project
+{name} · {machine}"; under 560px an open workspace hides the machine's chip with
+the project's name, and that name and the tooltip still say it. A phone's branch
+row with a split button hides the chip the same way. The desktop voice controls
+(`voice-agent.css`) share the row too: beside them the navigation is icons up to
+1000px, and under 760px the project is its icon and the chip hides.
+`directoryRailMenu.js` owns the menu:
 opening, closing on a choice, Escape, an outside press or a wider head, and
 where focus goes. The list column's toggle stands at the navigation's end and
 hides where that column is a drawer. The shapes and widths are held by

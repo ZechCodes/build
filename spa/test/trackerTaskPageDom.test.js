@@ -1225,11 +1225,13 @@ describe("the composer", () => {
     pressEnter(field, { ctrlKey: true });
     await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
     const sendingField = host.querySelector("#task-comment");
-    expect(sendingField.readOnly).toBe(true);
+    // The box is empty and ready for the next one (#417), so a third press has nothing to send.
+    expect(sendingField.readOnly).toBe(false);
+    expect(sendingField.value).toBe("");
     pressEnter(sendingField, { ctrlKey: true });
     expect(listed("tasks.comment")).toHaveLength(1);
     finishSend({});
-    await vi.waitFor(() => expect(host.querySelector("#task-comment").readOnly).toBe(false));
+    await flush();
     expect(listed("tasks.comment")).toHaveLength(1);
   });
 

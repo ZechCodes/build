@@ -8869,6 +8869,17 @@ Words written beside a staged secret are never sent without it.
   omitted history. An unavailable history read preserves the cursor.
 - **Optimistic writes** also go into the cache first, and the push that follows
   confirms them.
+  A task comment (#417) is drawn sooner still. `taskCommentOutbox.js` holds one
+  in-memory entry per operation, shared by the task page and the task chat, and
+  both draw it as a pending row and empty their reply boxes in the same turn as
+  Send. The saved draft keeps the words until the write queue has admitted the
+  operation, and sends leave in the order they were made. Rows are matched to
+  comments by the comment ID the operation reserved. A push that arrives before
+  the answer is matched to a comment that was not there at Send with the same
+  words and number of files. The row keeps its element when the comment lands.
+  After a reload the write queue's journal restores the entries. A send that
+  never reached the queue returns its words to the box; one the queue could not
+  land goes to the recovery notice.
   Edit body and checklist ticks share `spa/src/core/taskBodyWrites.js`. Ticks
   rewrite only the checked character of a marker identified by the markdown
   renderer. Both save through `tasks.update` with the original cached body's

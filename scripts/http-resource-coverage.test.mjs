@@ -447,7 +447,9 @@ const sourceFingerprintParts = {
   // #1884: The toolbar and the agent rail share the device chip renderer.
   // #324: the rail reads the page's own hash under an open Device dialog; no RPC edge changed.
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
-  "core/agentRail.js": ["2a2bc70d", "13ad1959", "c1a71271", "296ba213", "4eaedd05", "54e9f628", "97b09555", "e6288d33"],
+  // #418: a send notes where the composer stood and its painted row moves from there. The submission and thread.post keep
+  // their arguments; no RPC, alias or producer edge changes.
+  "core/agentRail.js": ["78b0d504", "e5b9aa07", "49cacd79", "3b0f065a", "0cfe0dc7", "efeb82a1", "b942913c", "1ad78a5c"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],

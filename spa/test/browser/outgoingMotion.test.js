@@ -59,6 +59,9 @@ it("never plays again: not for the receipt, a reply, a repaint, or a return visi
 
 it("gives each of several quick sends its own motion", async () => {
   await onSender("phone", async (page) => {
+    // The box opens when it takes the focus; the sends follow one another, not that.
+    await page.locator("#railinput").focus();
+    await settled(page);
     for (const text of ["First quick", "Second quick", "Third quick"]) {
       await page.locator("#railinput").fill(text);
       await page.locator("#rail-composer .composer-send").click();

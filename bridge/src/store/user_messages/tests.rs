@@ -145,9 +145,12 @@ fn malformed_rows_break_neither_the_index_build_nor_later_writes() {
     assert_eq!(sequences(&page(&store, 0, 500)), expected);
 }
 
+/// Puts a store back to how an older schema left it.
+type Downgrade = fn(&Store);
+
 #[test]
 fn every_old_schema_upgrades_to_the_index_once() {
-    let stages: [(&str, fn(&Store)); 5] = [
+    let stages: [(&str, Downgrade); 5] = [
         ("v1", Store::pretend_to_be_v1),
         ("v2", Store::pretend_to_be_v2),
         ("v3", Store::pretend_to_be_v3),

@@ -400,7 +400,8 @@ const sourceFingerprintParts = {
   // #275: Device settings and the dashboard are pages with their own history entries; no RPC edge changed.
   // #1851: Tests dispose their router listeners between cases. No RPC edge changed.
   // #324: the Device dialog overlays the page and guarded Voice navigation still checks authority.
-  "app.js": ["1c50f323", "09b0c7f7", "81c9328b", "e2cf4303", "e692b7e9", "d8c470e9", "05b2c2a7", "e35d3a76"],
+  // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
+  "app.js": ["8f12a21c", "d48bb55d", "0a0575ab", "f9a9d806", "a5e7c069", "7529f6da", "d54ff01c", "d1e29cda"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],

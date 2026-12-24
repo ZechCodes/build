@@ -17,6 +17,8 @@ mod agent_tools;
 mod failing;
 #[path = "alerts/interrupted.rs"]
 mod interrupted;
+#[path = "alerts/rerouting.rs"]
+mod rerouting;
 
 /// A project whose store is on disk, with one agent the user follows.
 struct Scene {
@@ -168,8 +170,12 @@ impl Scene {
 
     /// What anyone but the agent itself has said to it.
     fn told(&self) -> Vec<ThreadMessage> {
+        self.told_by(&self.who)
+    }
+
+    fn told_by(&self, who: &(String, String)) -> Vec<ThreadMessage> {
         self.with(|app| {
-            let thread = app.agent_conversation(&self.who.0, Some(&self.who.1));
+            let thread = app.agent_conversation(&who.0, Some(&who.1));
             let items = thread.unwrap().items.iter();
             items
                 .filter_map(|item| match item {

@@ -21,6 +21,8 @@ mod listing;
 mod migrate;
 #[path = "alerts/outgoing.rs"]
 mod outgoing;
+#[path = "alerts/posts.rs"]
+mod posts;
 #[path = "alerts/refreshing.rs"]
 mod refreshing;
 #[path = "alerts/rules.rs"]

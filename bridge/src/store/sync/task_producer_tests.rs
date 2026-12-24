@@ -609,8 +609,9 @@ fn tracker_asks_migration_publishes_the_pending_comment_once() {
         store.load_tracker_comment(&legacy.id).unwrap(),
         Some(legacy)
     );
-    assert_eq!(tracker_asks_routes(&store, &task), before + 1);
+    // Marking the ask and raising its alert each publish the task.
+    assert_eq!(tracker_asks_routes(&store, &task), before + 2);
     drop(store);
     let reopened = Store::new(dir.path()).unwrap();
-    assert_eq!(tracker_asks_routes(&reopened, &task), before + 1);
+    assert_eq!(tracker_asks_routes(&reopened, &task), before + 2);
 }

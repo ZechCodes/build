@@ -3074,8 +3074,21 @@ impl ThreadPost {
     }
 }
 
+/// What a thread post may carry. An agent on an older prompt still sends the
+/// last four, which are ignored: the message they ride is a real outcome.
+const POST_ARGUMENTS: &[&str] = &[
+    "status",
+    "body",
+    "alert",
+    "attachments",
+    "phase",
+    "outputs",
+    "anchor",
+    "links",
+];
+
 fn thread_post(params: Option<&Value>) -> Result<ThreadPost, String> {
-    only_known_arguments(params, &["status", "body", "alert", "attachments"])?;
+    only_known_arguments(params, POST_ARGUMENTS)?;
     let status = argument(params, "status").ok_or("status is required")?;
     let status =
         serde_json::from_value(status).map_err(|error| format!("invalid status: {error}"))?;
@@ -3546,10 +3559,10 @@ mod tests {
     }
 
     /// The whole coding schema: what the agent says, how its turn stands, and
-    /// the choices it offers and the files it carries. Nothing about phases,
+    /// the alert it raises and the files it carries. Nothing about phases,
     /// outputs, anchors or links.
     #[test]
-    fn the_message_schema_carries_status_body_options_and_attachments() {
+    fn the_message_schema_carries_status_body_alert_and_attachments() {
         let h = server().handle_message(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let v = parse(&h.reply.unwrap());
         let schema = &v["result"]["tools"][0]["inputSchema"];
@@ -3560,7 +3573,7 @@ mod tests {
             .map(String::as_str)
             .collect();
         fields.sort_unstable();
-        assert_eq!(fields, ["attachments", "body", "options", "status"]);
+        assert_eq!(fields, ["alert", "attachments", "body", "status"]);
         assert_eq!(schema["required"], json!(["status", "body"]));
     }
 
@@ -3749,7 +3762,7 @@ mod tests {
     #[test]
     fn post_thread_message_carries_the_choices_of_its_ask() {
         let post = server().handle_message(
-            r#"{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"post_thread_message","arguments":{"status":"Waiting","body":"Which way?","alert":{"kind":"ask","options":[{"label":"Revert it","message":"Revert the commit that turned the tests red."},{"label":"  Fix forward  "}]}}}}"#,
+            r#"{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"post_thread_message","arguments":{"status":"Waiting","body":"Which way?","alert":{"kind":"ask","options":[{"label":"Revert it","message":"Revert the commit that turned the tests red."},{"label":"Fix forward"}]}}}}"#,
         );
 
         let Some(BridgeAction::PostThreadMessage {
@@ -4606,7 +4619,7 @@ mod tests {
             for guidance in [
                 "Done and Closed refuse new comments and replies",
                 "Task #45 is Closed. Change its status to an active status before commenting.",
-                "Reading the comment leaves the request pending.",
+                crate::alert::words::ASK_STAYS_OPEN,
             ] {
                 assert!(comment.contains(guidance), "{owner}: {guidance}");
             }

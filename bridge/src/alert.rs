@@ -636,6 +636,16 @@ mod tests {
     }
 
     #[test]
+    fn an_asks_option_labels_are_trimmed() {
+        let draft: AlertDraft = serde_json::from_value(json!({
+            "kind": "ask", "options": [{ "label": "  Fix forward  " }]
+        }))
+        .unwrap();
+        let checked = draft.checked("Which way?").unwrap();
+        assert_eq!(checked.options[0].label, "Fix forward");
+    }
+
+    #[test]
     fn a_single_select_ask_takes_one_option_or_one_custom_answer() {
         let ask = ask(Some(AlertSelection::Single));
         assert!(ask.checked_answer(&answer(&["option-1"], None)).is_ok());

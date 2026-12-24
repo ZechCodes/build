@@ -358,3 +358,48 @@ it("lets Chromium free the audio of finished voice sessions", async () => {
     await expect.poll(liveContexts, { timeout: 5000 }).toBeLessThanOrEqual(1);
   });
 });
+
+it("adds no audio nodes however often the microphone is muted and unmuted", async () => {
+  await browser.withPage(async ({ page, basePath }) => {
+    await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
+    await page.evaluate(() => {
+      const button = document.createElement("button");
+      button.textContent = "Start";
+      button.onclick = () => { globalThis.started = start(); };
+      document.body.append(button);
+      async function start() {
+        let context;
+        class SilentMicContext extends AudioContext { constructor(options) { super(options); context = this; } }
+        const audio = window.__layoutModules.voiceAudio.startVoiceAudio({
+          Context: SilentMicContext,
+          mediaDevices: { getUserMedia: async () => context.createMediaStreamDestination().stream },
+        });
+        await audio.ready;
+        audio.setCapture(true);
+        globalThis.muteAndUnmute = async (times) => {
+          for (let i = 0; i < times; i++) {
+            for (const enabled of [false, true]) {
+              audio.setCapture(enabled);
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+          }
+        };
+      }
+    });
+    await page.click("button");
+    await page.evaluate(() => globalThis.started);
+    const devtools = await page.context().newCDPSession(page);
+    await devtools.send("Performance.enable");
+    const liveNodes = async () => {
+      await devtools.send("HeapProfiler.collectGarbage");
+      const { metrics } = await devtools.send("Performance.getMetrics");
+      return metrics.find(({ name }) => name === "AudioHandlers").value;
+    };
+    await page.evaluate(() => globalThis.muteAndUnmute(5));
+    const before = await liveNodes();
+    expect(before).toBeGreaterThan(0);
+    await page.evaluate(() => globalThis.muteAndUnmute(30));
+    // Chromium frees a disconnected microphone source only when its context closes.
+    expect(await liveNodes()).toBeLessThanOrEqual(before);
+  });
+}, 20_000);

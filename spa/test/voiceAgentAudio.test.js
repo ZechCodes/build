@@ -119,21 +119,34 @@ it("closes the renderer capture gate synchronously and ignores worklet messages 
   expect(onCapture).toHaveBeenCalledTimes(2);
 });
 
-it("listens through a new microphone source after each mute", async () => {
+it("keeps one microphone source and silences its track whenever capture is closed", async () => {
+  track.enabled = true;
   await start().ready;
   const { createMediaStreamSource } = FakeContext.instance;
-  expect(createMediaStreamSource).not.toHaveBeenCalled();
-  audio.setCapture(true);
-  const [first] = createMediaStreamSource.mock.results.map(({ value }) => value);
-  expect(first.connect).toHaveBeenCalledExactlyOnceWith(captureNode());
+  expect(createMediaStreamSource).toHaveBeenCalledExactlyOnceWith(stream);
+  const [{ value: source }] = createMediaStreamSource.mock.results;
+  expect(source.connect).toHaveBeenCalledExactlyOnceWith(captureNode());
+  expect(track.enabled).toBe(false);
 
-  audio.setCapture(false);
-  expect(first.disconnect).toHaveBeenCalledOnce();
+  for (let i = 0; i < 3; i++) {
+    audio.setCapture(true);
+    expect(track.enabled).toBe(true);
+    audio.setCapture(false);
+    expect(track.enabled).toBe(false);
+  }
   expect(createMediaStreamSource).toHaveBeenCalledOnce();
-  audio.setCapture(true);
-  expect(createMediaStreamSource).toHaveBeenCalledTimes(2);
-  expect(createMediaStreamSource).toHaveBeenLastCalledWith(stream);
-  expect(createMediaStreamSource.mock.results[1].value.connect).toHaveBeenCalledExactlyOnceWith(captureNode());
+  expect(source.disconnect).not.toHaveBeenCalled();
+  audio.stop();
+  expect(source.disconnect).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it("releases the microphone when it cannot be connected", async () => {
+  class RefusingContext extends FakeContext {
+    createMediaStreamSource = () => { throw new Error("refused"); };
+  }
+  await expect(start({ Context: RefusingContext }).ready).rejects.toThrow("audio_unavailable");
+  expect(track.stop).toHaveBeenCalledOnce();
 });
 
 it("goes quiet at once on Stop, and closes the context after its worklets have ended", async () => {

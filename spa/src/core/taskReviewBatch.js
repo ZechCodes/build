@@ -1,15 +1,13 @@
-// A revision owns its local drafts; the durable write outbox owns submission.
+// A revision owns its local drafts and the submission made from them.
+// taskReviewDelivery.js takes a saved submission to the bridge.
 import { uiAddress } from "./localUiState.js";
 import { readUiRecord, subscribeUiRecords, updateUiRecord } from "./localUiStore.js";
-import { provenExpiredFailure } from "./writeOperationIntent.js";
+import { deliverReview, outboxDeclined, outboxRecoverable, resumesUnasked, reviewRows, reviewStanding, successful } from "./taskReviewDelivery.js";
+import { editUnsentReview, removeSent } from "./taskReviewSend.js";
 
 const empty = () => ({ drafts: [], summary: "", submission: null });
 const nonempty = (draft) => Boolean(draft.body?.trim());
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-const successful = (row) => row?.acknowledged && !row.unresolved && row.state === "succeeded";
-const failure = (row) => row?.state === "failed" || row?.unresolved || row?.state === "result_expired";
-const failureDetails = (row) => row.error || row.confirmation?.error;
-const failureMessage = (row) => failureDetails(row)?.message || "A pending comment could not be sent. Edit the pending comments and try again.";
 const batchAddress = ({ deviceId, projectId, taskId, snapshot }) =>
   uiAddress({ deviceId, entityId: projectId, kind: "draft", view: "task-review-batch", sub: JSON.stringify([taskId, snapshot.id]) });
 
@@ -18,10 +16,11 @@ export async function readTaskReviewDraft(scope) {
   return held?.value ? { ...empty(), ...held.value } : empty();
 }
 
-/** Save the confirmed draft to the shared outbox. The caller owns the verdict
- * confirmation and permission check before admitting the batch. */
-export async function submitVoiceReviewBatch(scope, expected, { summary, verdict, writeOperations, isCurrent = () => true }) {
-  if (!writeOperations?.enqueueBatch) return { error: "review_submission_unavailable" };
+/** Send the confirmed draft. The caller owns the verdict confirmation and
+ * permission check before admitting the batch. The review stays saved with the
+ * revision until the bridge has it, so its page can carry on. */
+export async function submitVoiceReviewBatch(scope, expected, { summary, verdict, writeOperations, callRpc, isCurrent = () => true }) {
+  if (!writeOperations?.enqueueBatch && !callRpc) return { error: "review_submission_unavailable" };
   const address = batchAddress(scope);
   let submission;
   let refusal = "review_draft_changed";
@@ -36,11 +35,15 @@ export async function submitVoiceReviewBatch(scope, expected, { summary, verdict
     return { ...draft, submission };
   }, isCurrent);
   if (!written || !submission) return { error: refusal };
+  return deliverVoiceReview(scope, { address, submission, writeOperations, callRpc });
+}
+
+async function deliverVoiceReview({ snapshot }, delivery) {
   try {
-    await enqueueReviewSubmission(address, writeOperations, submission);
-    return { status: "verdict_queued", revision: scope.snapshot.number };
-  } catch {
-    return { status: "unknown" };
+    const { queued } = await deliverReview(delivery);
+    return { status: queued ? "verdict_queued" : "verdict_sent", revision: snapshot.number };
+  } catch (error) {
+    return error.reviewSend && !error.unknown ? { error: "review_not_sent" } : { status: "unknown" };
   }
 }
 
@@ -88,28 +91,6 @@ function prepareReviewSubmission(options, state, summary, verdict, uuid, priorAn
   return operations.length ? { id: uuid(), drafts, priorAnchors, summary, verdict, operations, acknowledged: [] } : null;
 }
 
-async function enqueueReviewSubmission(address, writeOperations, submission) {
-  const saveError = (enqueueError) => updateUiRecord(address, (held) => held?.submission?.id === submission.id
-    ? { ...held, submission: { ...held.submission, enqueueError } } : held);
-  try {
-    const ids = await writeOperations.enqueueBatch(submission.operations);
-    await saveError(null);
-    return ids;
-  } catch (error) {
-    await saveError(String(error?.message || error));
-    throw error;
-  }
-}
-
-function recoverablySettled(row) {
-  return successful(row) || (row.state === "failed" && row.effect === "unapplied") || provenExpiredFailure(row);
-}
-
-function recoverableFailure(bad, rows) {
-  if (!bad || bad.unresolved || bad.effect !== "unapplied") return false;
-  return !rows.some((row) => row?.unresolved || (row?.transportAttempted && !recoverablySettled(row)));
-}
-
 function legacyBatchValue(legacy, uuid) {
   if (typeof legacy?.body !== "string" || !legacy.body.trim()) return null;
   if (!legacy.anchor && !legacy.replyTo) return { ...empty(), summary: legacy.body };
@@ -117,17 +98,11 @@ function legacyBatchValue(legacy, uuid) {
     replyTo: legacy.replyTo || null, view: "changes" }] };
 }
 
-function removeSent(state, submission, acknowledgedIds) {
-  const sent = submission.drafts.filter((draft, index) => acknowledgedIds.has(submission.operations[index]?.operationId));
-  return { ...state, drafts: state.drafts.filter((draft) => !sent.some((held) => held.id === draft.id && same(held, draft))),
-    summary: state.summary === submission.summary ? "" : state.summary, submission: null };
-}
-
 /** All changes commit transactionally, then paint from the durable UI record.
- * enqueueBatch resolves at persistence; the submission stays visible until
- * every comment has succeeded. Existing operation IDs survive remounts. */
+ * The submission stays visible until the bridge has accepted every comment.
+ * Existing operation IDs survive remounts. */
 export function createTaskReviewBatch(options) {
-  const { deviceId, projectId, taskId, snapshot, writeOperations, callRpc, onChange = () => {} } = options;
+  const { deviceId, projectId, taskId, snapshot, writeOperations, callRpc, onChange = () => {}, onSent = () => {} } = options;
   const uuid = options.randomUUID || (() => crypto.randomUUID());
   const address = batchAddress({ deviceId, projectId, taskId, snapshot });
   let value = empty();
@@ -135,16 +110,13 @@ export function createTaskReviewBatch(options) {
   let edits = Promise.resolve();
   let readSerial = 0;
   let submitting = null;
+  let resuming = false;
 
-  const operationRows = () => writeOperations?.readOperations() || [];
   function read() {
     const submission = value.submission;
     if (!submission) return { ...value, error: "" };
-    const rows = operationRows();
-    const bad = submission.operations.map((operation) => rows.find((row) => row.operationId === operation.operationId)).find(failure);
-    const error = bad ? failureMessage(bad) : submission.enqueueError || "";
-    return { ...value, submission: { ...submission, status: error ? "failed" : "queued" }, error,
-      ...(bad ? { failure: { operationId: bad.operationId, code: failureDetails(bad)?.code } } : {}) };
+    const { status, ...standing } = reviewStanding(writeOperations, submission);
+    return { ...value, ...standing, submission: { ...submission, status } };
   }
   async function hydrate() {
     const serial = ++readSerial;
@@ -161,10 +133,13 @@ export function createTaskReviewBatch(options) {
     if (migrated) await updateUiRecord(address, (held) => held === undefined ? migrated : held);
   }
   const ready = adoptLegacyDraft().then(hydrate).then(async () => {
-    if (!disposed && value.submission && writeOperations?.enqueueBatch) {
-      try { await enqueuePersisted(value.submission); }
-      catch { /* The retained enqueue error makes this submission retryable. */ }
-    }
+    await writeOperations?.ready;
+    const submission = value.submission;
+    if (disposed || !submission || !resumesUnasked(writeOperations, submission)) return;
+    // Ordinary comments wait for the device; the saved drafts must not.
+    if (submission.route === "ordinary" || outboxDeclined(writeOperations, submission)) { void resume(); return; }
+    try { await deliver(submission); }
+    catch { /* The retained error makes this submission retryable. */ }
   });
   function change(update) {
     const task = edits.then(async () => {
@@ -180,11 +155,25 @@ export function createTaskReviewBatch(options) {
   async function reconcile() {
     if (disposed || !value.submission || !writeOperations) return;
     const submission = value.submission;
-    const rows = operationRows();
-    const acknowledged = submission.operations.filter((operation) => successful(rows.find((row) => row.operationId === operation.operationId)));
+    if (submission.route === "ordinary") return;
+    if (outboxDeclined(writeOperations, submission) && submission.waitsForDevice) void resume();
+    const acknowledged = reviewRows(writeOperations, submission).filter(successful);
     if (acknowledged.length !== submission.operations.length) { onChange(read()); return; }
-    const ids = new Set(acknowledged.map((operation) => operation.operationId));
+    const ids = new Set(acknowledged.map((row) => row.operationId));
     await change((state) => state.submission?.id === submission.id ? removeSent(state, submission, ids) : state);
+  }
+  /** Carry on with a review the person already asked to send. */
+  async function resume() {
+    if (resuming) return;
+    resuming = true;
+    try {
+      await ready;
+      await submitting?.catch(() => {});
+      if (disposed || !value.submission || !resumesUnasked(writeOperations, value.submission)) return;
+      await startSubmission(() => deliver(value.submission));
+      onSent();
+    } catch { /* The retained error makes this submission retryable. */ }
+    finally { resuming = false; }
   }
   const stopOperations = writeOperations?.subscribe(() => { void reconcile(); }) || (() => {});
 
@@ -201,41 +190,22 @@ export function createTaskReviewBatch(options) {
     });
     return value.submission;
   }
-  async function sendFallback(submission) {
-    const acknowledged = new Set(submission.acknowledged);
-    for (const operation of submission.operations) {
-      if (acknowledged.has(operation.operationId)) continue;
-      await callRpc(operation.method, operation.params, { operationId: operation.operationId, after: operation.after, owner: operation.owner, draft: operation.draft });
-      acknowledged.add(operation.operationId);
-      await change((state) => state.submission?.id === submission.id ? { ...state, submission: { ...state.submission, acknowledged: [...acknowledged] } } : state);
-    }
-    await change((state) => state.submission?.id === submission.id ? removeSent(state, submission, acknowledged) : state);
-    return [...acknowledged];
-  }
-  async function send(verdict) {
-    const submission = await prepare(verdict);
-    if (!submission) return [];
-    if (!writeOperations?.enqueueBatch) return sendFallback(submission);
-    const ids = await enqueuePersisted(submission);
-    await reconcile();
+  async function deliver(submission) {
+    let ids;
+    try { ({ ids } = await deliverReview({ address, submission, writeOperations, callRpc, now: options.now })); }
+    finally { await hydrate(); }
     return ids;
   }
-  async function enqueuePersisted(submission) {
-    try {
-      return await enqueueReviewSubmission(address, writeOperations, submission);
-    } finally {
-      await hydrate();
-    }
+  async function deliverPrepared(submission) {
+    if (!submission) return [];
+    const ids = await deliver(submission);
+    await reconcile();
+    return ids;
   }
   async function retry() {
     await ready;
     await edits;
-    const submission = value.submission;
-    if (!submission) return [];
-    if (!writeOperations?.enqueueBatch) return sendFallback(submission);
-    const ids = await enqueuePersisted(submission);
-    await reconcile();
-    return ids;
+    return deliverPrepared(value.submission);
   }
   function startSubmission(action) {
     if (submitting) return submitting;
@@ -246,10 +216,13 @@ export function createTaskReviewBatch(options) {
     await edits;
     const submission = value.submission;
     if (!submission) return;
-    const rows = operationRows();
-    const held = submission.operations.map((operation) => rows.find((row) => row.operationId === operation.operationId));
-    const bad = held.find(failure);
-    if (!recoverableFailure(bad, held)) throw new Error("The result is still being checked. These comments remain pending.");
+    if (submission.route === "ordinary") {
+      await editUnsentReview(address, submission.id);
+      await hydrate();
+      return;
+    }
+    const held = reviewRows(writeOperations, submission);
+    if (!outboxRecoverable(held)) throw new Error("The result is still being checked. These comments remain pending.");
     const unsent = held.filter((row) => row && !row.acknowledged && !row.transportAttempted && row.state === "queued");
     await writeOperations.cancelUnsentBatch(unsent.map((row) => row.operationId));
     const sentIds = new Set(held.filter(successful).map((row) => row.operationId));
@@ -274,7 +247,7 @@ export function createTaskReviewBatch(options) {
     flush: () => edits,
     submit(verdict = "") {
       if (!["", "approve", "request_changes", "reject"].includes(verdict)) return Promise.reject(new Error("Invalid review verdict"));
-      return startSubmission(() => send(verdict));
+      return startSubmission(async () => deliverPrepared(await prepare(verdict)));
     },
     retry: () => startSubmission(retry),
     recover,

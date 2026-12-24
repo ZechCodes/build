@@ -299,3 +299,20 @@ export function anchorTop(selector = "[data-key]") {
     },
   };
 }
+
+const scrolls = (element) => ["auto", "scroll"].includes(getComputedStyle(element).overflowY);
+
+function scrollerAround(element) {
+  let above = element.parentElement;
+  while (above && !scrolls(above)) above = above.parentElement;
+  return above;
+}
+
+const FOLLOWING = followConversation();
+
+/** Paint something that changes `element`'s height, such as a picture taking
+ *  its placeholder's place, without moving what the reader is reading in the
+ *  nearest scroller around it. */
+export function paintKeepingPlaceAround(element, paint) {
+  paintKeepingPlace(scrollerAround(element), paint, { opening: () => false, policy: FOLLOWING });
+}

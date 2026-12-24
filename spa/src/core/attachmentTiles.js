@@ -2,19 +2,20 @@
 // chat message, on a task's body, and under a task's comments (#116).
 //
 // One markup for all of them, down to the classes and `data-attachment-path`,
-// so `wireThreadAttachments` (core/thread.js) fills and opens every one of them
+// so `wireThreadAttachments` (core/threadAttachments.js) fills and opens every one of them
 // the same way and the lightbox (core/threadAttachmentLightbox.js) is the only
 // one there is.
 //
-// Three tiles. A picture is a thumbnail of itself. A video is a thumbnail too —
-// its first frame once the bytes are here, a play mark over it either way. And
-// everything else is a chip that downloads, and wears the mark that says so.
+// Three tiles. A picture is a thumbnail of itself. A video is a thumbnail too:
+// its first frame with a play mark over it. Until either has something to show
+// it is the placeholder card (core/mediaPlaceholder.js). And everything else is a chip that downloads, and wears the mark that says so.
 //
 // Pure: HTML in, no DOM.
 
 import { esc } from "./text.js";
 import { attachmentGlyphHtml, formatAttachmentSize, isImageAttachment } from "./composer.js";
 import { ICON_DOWNLOAD, ICON_PLAY } from "./icons.js";
+import { LOADING, mediaCardHtml } from "./mediaPlaceholder.js";
 
 export const isVideoAttachment = (mime) => String(mime || "").startsWith("video/");
 
@@ -22,25 +23,69 @@ export const isVideoAttachment = (mime) => String(mime || "").startsWith("video/
 export const isMediaAttachment = (mime) => isImageAttachment(mime) || isVideoAttachment(mime);
 
 const captionHtml = (name, size) =>
-  `<figcaption><span class="thread-attachment-name">${name}</span> <span class="thread-attachment-size">${size}</span></figcaption>`;
+  `<figcaption><span class="thread-attachment-name">${esc(name)}</span> <span class="thread-attachment-size">${esc(size)}</span></figcaption>`;
 
-const imageTileHtml = ({ path, name, size, state }) => `<figure class="thread-attachment-figure${state}">
-    <button type="button" class="thread-attachment-preview" data-attachment-path="${path}" data-attachment-kind="image" aria-label="Open ${name}">
-      <img class="thread-attachment-image" data-attachment-path="${path}" alt="${name}">
-    </button>
-    ${captionHtml(name, size)}
-  </figure>`;
+/** Until its picture is here, a tile's caption is the placeholder card, with
+ *  the picture's button laid over it. The figure keeps the same two children
+ *  either way, so a repaint patches one into the other. */
+const placeholderHtml = (state, name, size) => mediaCardHtml(state, {
+  name, size, tag: "figcaption", classes: { name: "thread-attachment-name", size: "thread-attachment-size" },
+});
+
+/** The class a figure carries for each phase. */
+const PHASE_CLASS = { ready: "", loading: " loading", waiting: " waiting", failed: " unavailable" };
+
+const IMAGE_MAX_HEIGHT_PX = 320;
+
+/** The place a picture of a known size takes, before it is decoded again. */
+const placeStyle = ({ width, height }) => {
+  if (!width || !height) return "";
+  const shown = Math.round(Math.min(width, (IMAGE_MAX_HEIGHT_PX * width) / height));
+  return ` style="width:${shown}px;aspect-ratio:${width} / ${height}"`;
+};
 
 /** `muted` and `preload="metadata"` make the frame a picture and nothing
  *  else: the thumbnail never plays, never makes a sound, and asks the element
  *  for no more than the first frame. Playing is the lightbox's. */
-const videoTileHtml = ({ path, name, size, state, bytes }) => `<figure class="thread-attachment-figure thread-attachment-video-figure${state}">
-    <button type="button" class="thread-attachment-preview" data-attachment-path="${path}" data-attachment-kind="video" aria-label="Play ${name}">
-      <video class="thread-attachment-video" data-attachment-path="${path}" data-attachment-size="${bytes}" muted playsinline preload="metadata" tabindex="-1" aria-hidden="true"></video>
-      <span class="thread-attachment-play" aria-hidden="true">${ICON_PLAY}</span>
+const MEDIA_TILES = {
+  image: {
+    figureClass: "",
+    verb: "Open",
+    mediaHtml: ({ path, name, state }) =>
+      `<img class="thread-attachment-image" data-attachment-path="${path}" alt="${name}"${placeStyle(state)}>`,
+  },
+  video: {
+    figureClass: " thread-attachment-video-figure",
+    verb: "Play",
+    mediaHtml: ({ path }) => `<video class="thread-attachment-video" data-attachment-path="${path}" muted playsinline preload="metadata" tabindex="-1" aria-hidden="true"></video>
+      <span class="thread-attachment-play" aria-hidden="true">${ICON_PLAY}</span>`,
+  },
+};
+
+const mediaKind = (mime) => (isVideoAttachment(mime) ? "video" : "image");
+
+function mediaTileHtml({ attachment, path, name, size }, state) {
+  const kind = mediaKind(attachment.mime);
+  const { figureClass, verb, mediaHtml } = MEDIA_TILES[kind];
+  const label = attachmentName(attachment);
+  return `<figure class="thread-attachment-figure${figureClass}${PHASE_CLASS[state.phase]}" data-attachment-size="${Number(attachment.size) || 0}">
+    <button type="button" class="thread-attachment-preview" data-attachment-path="${path}" data-attachment-kind="${kind}" aria-label="${verb} ${name}">
+      ${mediaHtml({ path, name, state })}
     </button>
-    ${captionHtml(name, size)}
+    ${state.phase === "ready" ? captionHtml(label, size) : placeholderHtml(state, label, size)}
   </figure>`;
+}
+
+/** The attachment a media tile on the page was drawn from. */
+export const attachmentOfTile = (figure) => {
+  const { attachmentPath: path, attachmentKind } = figure.querySelector(".thread-attachment-preview").dataset;
+  return {
+    path,
+    mime: `${attachmentKind}/*`,
+    name: figure.querySelector(".thread-attachment-name")?.textContent || "",
+    size: Number(figure.dataset.attachmentSize) || 0,
+  };
+};
 
 const chipHtml = ({ attachment, path, name, size }) => `<button type="button" class="thread-attachment" data-attachment-path="${path}" data-attachment-name="${name}" title="Download ${name}" aria-label="Download ${name}, ${size}">
     ${attachmentGlyphHtml(attachment.name, attachment.mime, "thread-attachment-glyph")}
@@ -51,33 +96,28 @@ const chipHtml = ({ attachment, path, name, size }) => `<button type="button" cl
     <span class="thread-attachment-download" aria-hidden="true">${ICON_DOWNLOAD}</span>
   </button>`;
 
-const tileFor = (mime) => {
-  if (isImageAttachment(mime)) return imageTileHtml;
-  if (isVideoAttachment(mime)) return videoTileHtml;
-  return chipHtml;
-};
+const attachmentName = (attachment) => attachment.name || attachment.path || "file";
 
 /**
- * One attachment's tile. `state` is the class suffix a media tile carries for
- * what its bytes are doing (" unavailable", " waiting"), so a repaint of the
- * same list is the same markup down to the class.
+ * One attachment's tile. `state` is what a media tile's bytes are doing, as
+ * core/attachmentStates.js answers it, so a repaint of the same list is the
+ * same markup. Without one a picture is still loading.
  */
-export function attachmentTileHtml(attachment, state = "") {
-  return tileFor(attachment.mime)({
+export function attachmentTileHtml(attachment, state = null) {
+  const parts = {
     attachment,
     path: esc(attachment.path || ""),
-    name: esc(attachment.name || attachment.path || "file"),
+    name: esc(attachmentName(attachment)),
     size: esc(formatAttachmentSize(attachment.size)),
-    bytes: esc(String(Number(attachment.size) || 0)),
-    state,
-  });
+  };
+  return isMediaAttachment(attachment.mime) ? mediaTileHtml(parts, state || LOADING) : chipHtml(parts);
 }
 
 /**
- * A list of them, in one row. `stateOf(attachment)` answers each tile's state
- * suffix; `className` names the surface the row sits on.
+ * A list of them, in one row. `stateOf(attachment)` answers each media tile's
+ * state; `className` names the surface the row sits on.
  */
-export function attachmentListHtml(attachments, { stateOf = () => "", className = "" } = {}) {
+export function attachmentListHtml(attachments, { stateOf = () => null, className = "" } = {}) {
   const held = (attachments || []).filter((one) => one && one.path);
   if (!held.length) return "";
   const classes = className ? `thread-attachments ${className}` : "thread-attachments";

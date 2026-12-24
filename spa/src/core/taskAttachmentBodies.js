@@ -144,10 +144,13 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
 
   let swept;
   return {
-    async load(path) {
+    /** `fresh` asks the wire again past a copy already kept, for a Retry. */
+    async load(path, { fresh = false } = {}) {
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;
-      if (!bodies.has(path)) await bodies.ensure([path]);
+      // A key whose record was looked up already goes to the wire.
+      if (fresh) await bodies.hydrate([path]);
+      if (fresh || !bodies.has(path)) await bodies.ensure([path]);
       let body = bodies.read(path) ?? answered.get(path);
       if (!hasAllBytes(body)) {
         await bodies.ensure([path]);

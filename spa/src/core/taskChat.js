@@ -237,6 +237,7 @@ export function mountTaskChat(host, options) {
     if (state.disposed || !take(cached)) return;
     reads.succeeded();
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
+    transcript.reachable();
   }
 
   function toggleRun(key) {

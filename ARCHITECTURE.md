@@ -8021,7 +8021,15 @@ Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
-gate attachment display. `attachmentDownload.js` saves them: a chip in one
+gate attachment display. Until a picture or video is here, and whenever it will
+not be, one placeholder card stands for it (`mediaPlaceholder.js`): loading,
+waiting for the computer, or failed with a reason and a Retry, which a file that
+is gone leaves out. The phase comes from what the fetch answered, never from the
+connection, and each surface keeps it (`attachmentStates.js`) so a repaint draws
+the same card; held bytes show no card. `threadAttachments.js` wires the tiles,
+and `taskAttachmentTiles.js` owns a task's. The lightbox, Files, reviews and
+Markdown web images use the same card through `mediaCover.js`, which lays it
+over an `<img>` or `<video>` as its next sibling. `attachmentDownload.js` saves attachments: a chip in one
 press, and a posted picture or video from the lightbox's Download, which always
 means the item showing and drops a press the reader has moved on from. The
 lightbox offers Download only where its opener passes `downloadable`; a

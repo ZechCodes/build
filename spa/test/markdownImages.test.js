@@ -101,7 +101,25 @@ describe("markdown image activation", () => {
     expect(image.getAttribute("alt")).toBe('<svg onload="alert(1)">');
     expect(image.getAttribute("title")).toBe('x" onerror="alert(1)');
     expect(image.hasAttribute("onerror")).toBe(false);
-    expect(host.querySelectorAll("svg")).toHaveLength(0);
+    expect(host.querySelectorAll("svg[onload]")).toHaveLength(0);
+    expect(host.querySelector(".media-card-name").textContent).toBe('<svg onload="alert(1)">');
+  });
+
+  it("covers the picture until it is here, and offers Retry when it is not", () => {
+    const host = mount("![](https://images.test/shots/a.png)");
+    expect(host.querySelector(".media-card"), "nothing loads before the press").toBeNull();
+    host.querySelector("button").click();
+    const image = host.querySelector("img");
+    const card = () => host.querySelector("span.media-card");
+    expect(card().dataset.mediaPhase).toBe("loading");
+    expect(card().querySelector(".media-card-name").textContent).toBe("a.png");
+    image.dispatchEvent(new Event("error"));
+    expect(card().querySelector(".media-card-state").textContent).toBe("Could not be loaded");
+    card().querySelector("button").click();
+    expect(card().dataset.mediaPhase).toBe("loading");
+    expect(image.getAttribute("src")).toBe("https://images.test/shots/a.png");
+    image.dispatchEvent(new Event("load"));
+    expect(card()).toBeNull();
   });
 
   it("resets to an inert placeholder on a cached repaint", () => {

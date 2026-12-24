@@ -135,7 +135,7 @@ const bodyHtml = (row, context) =>
   `<div class="task-chat-body task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(row.body, {
     place: { deviceId: context.deviceId, projectId: context.projectId }, identities: context.identities,
     taskLabelScope: JSON.stringify([context.deviceId, context.projectId, "chat", row.key]),
-  })}</div>${attachmentListHtml(row.attachments, { className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}`;
+  })}</div>${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}`;
 
 const questionHtml = (row, context) => `<div class="task-chat-question">
     <p class="task-chat-question-label">Question for you</p>

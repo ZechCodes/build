@@ -11,7 +11,9 @@ import { fileBodyReading, isMediaPath } from "./fileViewer.js";
 import { mountPagedFile, sourceLinesPainter, wholeBytesPainter } from "./pagedFileView.js";
 import { langForPath } from "./highlight.js";
 import { markdownHtml } from "./markdown.js";
-import { attachMediaSource, createMediaBody, releaseMediaSource } from "./mediaBlob.js";
+import { createMediaBody, releaseMediaSource } from "./mediaBlob.js";
+import { LOADING, mediaFailure, NOT_LOADED } from "./mediaPlaceholder.js";
+import { attachPreviewMedia, isPicturePath, showMediaCard } from "./previewMedia.js";
 import { readCached, recordWriteOf, subscribeCache, writeCached } from "./localCache.js";
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { syncPaneShown } from "./syncVisibleScopes.js";
@@ -67,7 +69,7 @@ const previewHtml = (path, file, showSource) => {
   return head + previewBodyHtml(path, file, mode);
 };
 
-const pagedPainter = (path, file, showSource) => {
+const pagedPainter = (path, file, showSource, onRetry) => {
   const mode = showSource ? "source" : previewModeFor(file.mime, file.truncated);
   if (isDotenvPath(path)) return wholeBytesPainter((host, body) => {
     host.innerHTML = sourceHtml(path, decodeBase64Text(body));
@@ -75,7 +77,7 @@ const pagedPainter = (path, file, showSource) => {
   if (imageModes.has(mode) || avModes.has(mode)) {
     return wholeBytesPainter((host, pages) => {
       host.innerHTML = imageModes.has(mode) ? '<img class="trf-media" alt="">' : mediaPreviewHtml(mode);
-      attachMediaSource(host.querySelector("img, audio, video"), createMediaBody(pages, file.mime));
+      attachPreviewMedia(host.querySelector("img, audio, video"), createMediaBody(pages, file.mime), { path, file, onRetry });
     }, { asPages: true });
   }
   if (mode === "html") return wholeBytesPainter((host, body) => {
@@ -111,6 +113,7 @@ export function mountTaskReviewFiles(host, options) {
   let tabSelection = null;
   let shownFile = null;
   let shownSource = false;
+  let waitingPicture = null;
   const navigationCurrent = (generation) => !disposed && generation === selectionGeneration;
   const beginSelection = (target = null) => {
     selectedAnchor = target;
@@ -134,15 +137,38 @@ export function mountTaskReviewFiles(host, options) {
       readCached(treeFailureAddress), path ? readCached(fileFailureAddress(path)) : null,
     ]);
     if (!disposed && serial === failureSerial) keepReadingPlace(() => {
-      status.textContent = fileHeld?.value?.message || treeHeld?.value?.message || "";
+      const onCard = paintPictureFailure(path, fileHeld?.value);
+      status.textContent = (!onCard && fileHeld?.value?.message) || treeHeld?.value?.message || "";
     });
+  };
+  const showPictureCard = (name, state) => showMediaCard(preview, name, state, () => retryPicture(name));
+  /** A picture that could not be read says so where it would be. Answers
+   *  whether it did, so that nothing repeats it. */
+  const paintPictureFailure = (name, failure) => {
+    waitingPicture = null;
+    if (!failure?.message || shownFile || !isPicturePath(name)) return false;
+    const state = failure.media || NOT_LOADED;
+    if (state.phase === "waiting") waitingPicture = name;
+    showPictureCard(name, state);
+    return true;
+  };
+  /** Read a picture again from its card. The file that comes back is painted
+   *  whether or not it changed; a failure is painted as it is recorded. */
+  const retryPicture = (name) => {
+    if (!shownFile) showPictureCard(name, LOADING);
+    void refreshFile(name).then(() => {
+      if (shownFile) paintFile(name, shownFile);
+    });
+  };
+  const retryWaitingPicture = () => {
+    if (waitingPicture && waitingPicture === selected) retryPicture(waitingPicture);
   };
   const unwatchTreeFailure = subscribeCache(treeFailureAddress, () => void paintFailure());
   const unwatchFileFailure = subscribeCache({ deviceId, entityId: projectId, kind: "task-review-file-error" }, () => void paintFailure());
   void paintFailure();
 
   const setTreeFailure = (message) => void writeCached(treeFailureAddress, { message });
-  const setFileFailure = (name, message) => void writeCached(fileFailureAddress(name), { message });
+  const setFileFailure = (name, message, media = null) => void writeCached(fileFailureAddress(name), { message, media });
   const listDirectory = (name, continuation) => {
     if (sourceUnavailable) throw new Error("Source unavailable");
     return live
@@ -215,7 +241,7 @@ export function mountTaskReviewFiles(host, options) {
     paintLineMetadata();
     if (!file.paged) {
       const media = preview.querySelector("img.trf-media, audio.fmedia, video.fmedia");
-      if (media) attachMediaSource(media, [file.content_b64], file.mime);
+      if (media) attachPreviewMedia(media, [file.content_b64], { path: name, file, onRetry: () => retryPicture(name) });
       return;
     }
     const body = preview.querySelector(".trf-paged");
@@ -223,7 +249,7 @@ export function mountTaskReviewFiles(host, options) {
       head: address(fileKind(live), name), file,
       readPage: pageReader(name, file.mime),
       restart: () => void refreshFile(name),
-      painter: pagedPainter(name, file, showSource),
+      painter: pagedPainter(name, file, showSource, () => retryPicture(name)),
       onPaint: paintLineMetadata,
       keepReadingPlace: (paint) => keepReadingPlace(() => { onBeforePaint?.(); paint(); }),
     });
@@ -276,7 +302,7 @@ export function mountTaskReviewFiles(host, options) {
       setFileFailure(name, "");
       await paintHeldFile(name, serial);
     } catch (error) {
-      if (current()) setFileFailure(name, readError(error));
+      if (current()) setFileFailure(name, readError(error), mediaFailure(error));
     }
   };
 
@@ -308,7 +334,8 @@ export function mountTaskReviewFiles(host, options) {
       tree.setOpenPath(name);
       if (!name) { preview.innerHTML = '<div class="fpidle">Choose a file</div>'; return; }
       if (!safePath(name)) { setFileFailure(name, "Invalid file path"); return; }
-      preview.innerHTML = '<div class="throbber" role="status" aria-label="loading"></div>';
+      if (isPicturePath(name)) showPictureCard(name, LOADING);
+      else preview.innerHTML = '<div class="throbber" role="status" aria-label="loading"></div>';
       unwatchFile = subscribeCache(address(fileKind(live), name), () => void paintHeldFile(name, serial));
       void readShownFile(name, serial);
     });
@@ -421,7 +448,11 @@ export function mountTaskReviewFiles(host, options) {
       },
     });
   };
-  const stopLiveGreeting = onBridgeGreeted((changed) => { if (changed === deviceId) bindLiveWatcher(); });
+  const stopLiveGreeting = onBridgeGreeted((changed) => {
+    if (changed !== deviceId) return;
+    bindLiveWatcher();
+    retryWaitingPicture();
+  });
   bindLiveWatcher();
 
   const reveal = async (target) => {

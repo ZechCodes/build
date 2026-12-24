@@ -20,8 +20,7 @@ import { patchList, rekeyEntry } from "./patchList.js";
 import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { keepEndInView } from "./keepEndInView.js";
-import { createThreadState, wireThreadAttachments } from "./thread.js";
-import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
+import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
 import { taskChatItems } from "./taskChatModel.js";
 import { taskChatItemHtml } from "./taskChatRender.js";
 import { createTaskChatPlace } from "./taskChatPlace.js";
@@ -57,17 +56,6 @@ function tookChange(painted, entries) {
   return true;
 }
 
-/** The files on a task's comments, through the conversation's own wiring so a
- *  refusal and a dropped wire are drawn the way they are everywhere else. */
-function taskFiles(state, list) {
-  const held = createThreadState({ ownerId: `task:${state.taskId}` });
-  const bodies = createTaskAttachmentBodies({
-    deviceId: state.deviceId, taskId: state.taskId, call: (...args) => state.callRpc(...args),
-  });
-  const load = async (path) => ({ ...await bodies.load(path), onBlob: () => void bodies.forget(path) });
-  return { wire: () => wireThreadAttachments(list, load, held), dispose: () => bodies.dispose() };
-}
-
 /**
  * `state` carries what is painted: `task`, `rows`, `cursor`. `visit` is the
  * read boundary for this visit. `context()` answers the render context.
@@ -81,7 +69,9 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
   const earlier = host.querySelector("[data-task-chat-earlier]");
   const painted = new Map();
   let lastDrawn = null;
-  const files = taskFiles(state, list);
+  const files = createTaskAttachmentTiles({
+    deviceId: state.deviceId, taskId: state.taskId, call: (...args) => state.callRpc(...args), root: () => list,
+  });
   const clocks = watchTimeUpdates(() => refreshChatTimes(list));
   const visibilityChanged = () => clocks.setVisible(shown());
   visibilityChanged();
@@ -125,7 +115,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     // control changes have their own calls to paint.
     if (reusePaint(ifChanged, inputs)) return;
     const items = taskChatItems([...rows, ...drawn.outgoing.rows, ...drawn.pendingRows], { boundary, now });
-    const markupContext = { ...drawn, now };
+    const markupContext = { ...drawn, now, stateOf: files.stateOf };
     const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, markupContext) }));
     lastDrawn = inputs;
     const changed = tookChange(painted, entries);
@@ -148,6 +138,8 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     scroller,
     paint,
     visibilityChanged,
+    /** The computer answered, so files that were waiting for it can be read. */
+    reachable: files.reachable,
     /** Whether the transcript is still finding where it opens. */
     landing: () => opening.waiting(),
     dispose() {

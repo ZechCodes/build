@@ -1,5 +1,6 @@
 use crate::app::{require_array, require_str, require_value, AppState};
 use crate::carrier::SessionSender;
+use crate::device_authority::DeviceAuthority;
 use crate::rtc::{SessionPeerFactory, SessionPeers};
 use serde_json::{json, Value};
 use std::sync::{Arc, RwLock};
@@ -88,18 +89,20 @@ impl AppState {
     /// is the last thing the daemon hands the app, not something it is born
     /// with.
     pub fn set_peer_factory(&mut self, factory: Arc<dyn SessionPeerFactory>) {
-        self.set_peer_factory_on(factory, None);
+        self.peers.set(SessionPeers::with_factory(factory));
     }
 
     /// [`set_peer_factory`](Self::set_peer_factory), with every peer's work
-    /// driven on `driver` — the daemon's liveness runtime.
-    pub fn set_peer_factory_on(
+    /// driven on `driver` — the daemon's liveness runtime — and ended when
+    /// `authority` is withdrawn.
+    pub fn set_authorized_peer_factory(
         &mut self,
         factory: Arc<dyn SessionPeerFactory>,
-        driver: Option<tokio::runtime::Handle>,
+        driver: tokio::runtime::Handle,
+        authority: DeviceAuthority,
     ) {
         self.peers
-            .set(SessionPeers::with_factory_on(factory, driver));
+            .set(SessionPeers::with_authority(factory, driver, authority));
     }
 
     /// The sessions' peer connections, for a caller that must not hold the app

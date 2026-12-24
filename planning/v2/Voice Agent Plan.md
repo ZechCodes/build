@@ -60,7 +60,8 @@ File names below are relative to `spa/src/core/` for JS and `bridge/src/` for Ru
 ```
 
 Allow only registered adapters and a numeric port 1024–65535. Each adapter fixes `127.0.0.1`, scheme,
-readiness path and `/v1/realtime`. No URL, DNS, proxy inheritance, redirect, user-supplied headers or
+readiness path and `/v1/realtime`. From #1935 `socket`, the full path of a Unix socket private to the
+bridge's account, can replace `port`; the same protocol runs over it. No URL, DNS, proxy inheritance, redirect, user-supplied headers or
 process command. Model is a bounded display identifier checked against the configured runtime where
 possible. If credentials are needed, resolve a local protected credential reference inside the adapter.
 Keep Build credentials out of the runtime. For NVIDIA use `voicechat` and its configured local port (the

@@ -1886,8 +1886,11 @@ Recovery after restart requires fresh verification and a new Opening.
 ### Experimental Voice WebSocket
 
 The dev bridge mounts voice only when its state root contains an enabled,
-owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
-the desktop header and in the phone tray. The account opts in and selects its
+owner-only `voice.json` for EdgeInstant. The file names either a loopback
+`port` or a `socket`. Before every connection to a socket the bridge checks that
+it and its folder belong to the bridge's account and are closed to all others.
+Programs under the same account can still open it. Dev Chromium has voice
+controls at the desktop header and in the phone tray. The account opts in and selects its
 inference device and model in App settings → Voice agent. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
 its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate

@@ -4,14 +4,16 @@ use serde::Deserialize;
 use std::fs::{Metadata, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use super::endpoint::Endpoint;
 
 const MAX_CONFIG_BYTES: u64 = 4096;
 
 #[derive(Clone)]
 pub struct VoiceConfig {
     pub model: String,
-    pub port: u16,
+    pub endpoint: Endpoint,
 }
 
 #[derive(Deserialize)]
@@ -26,7 +28,8 @@ struct OptIn {
     enabled: bool,
     adapter: Adapter,
     model: String,
-    port: u16,
+    port: Option<u16>,
+    socket: Option<PathBuf>,
 }
 
 impl VoiceConfig {
@@ -60,8 +63,15 @@ impl OptIn {
             adapter: Adapter::Edgeinstant,
             model,
             port,
+            socket,
         } = self;
-        (enabled && port >= 1024 && valid_model(&model)).then_some(VoiceConfig { model, port })
+        let endpoint = match (port, socket) {
+            (Some(port), None) => Endpoint::Port(port),
+            (None, Some(socket)) => Endpoint::Socket(socket),
+            _ => return None,
+        };
+        let endpoint = endpoint.valid()?;
+        (enabled && valid_model(&model)).then_some(VoiceConfig { model, endpoint })
     }
 }
 
@@ -113,7 +123,7 @@ mod tests {
         let path = create(root, ENABLED);
         let config = VoiceConfig::load(root).unwrap();
         assert_eq!(config.model, "EdgeIn-Omni-2B-INT8");
-        assert_eq!(config.port, 18611);
+        assert_eq!(config.endpoint, Endpoint::Port(18611));
 
         for rejected in [
             ENABLED.replace("true", "false"),
@@ -129,6 +139,37 @@ mod tests {
         ] {
             fs::write(&path, rejected).unwrap();
             assert!(VoiceConfig::load(root).is_none());
+        }
+    }
+
+    #[test]
+    fn names_a_port_or_a_socket_but_never_both() {
+        let directory = tempdir().unwrap();
+        let root = directory.path();
+        let at = |place: &str| ENABLED.replace(r#""port":18611"#, place);
+        // The model may start after the bridge, so the socket need not exist yet.
+        let path = create(root, &at(r#""socket":"/run/user/1000/voice/m.sock""#));
+        let config = VoiceConfig::load(root).unwrap();
+        assert_eq!(config.model, "EdgeIn-Omni-2B-INT8");
+        assert_eq!(
+            config.endpoint,
+            Endpoint::Socket("/run/user/1000/voice/m.sock".into())
+        );
+
+        for rejected in [
+            at(r#""port":18611,"socket":"/run/user/1000/voice/m.sock""#),
+            ENABLED.replace(r#","port":18611"#, ""),
+            at(r#""port":null"#),
+            at(r#""socket":null"#),
+            at(r#""socket":18611"#),
+            at(r#""socket":"""#),
+            at(r#""socket":"voice/m.sock""#),
+            at(r#""socket":"~/voice/m.sock""#),
+            at(r#""socket":"http://127.0.0.1:18611""#),
+            at(&format!(r#""socket":"/{}""#, "a".repeat(108))),
+        ] {
+            fs::write(&path, &rejected).unwrap();
+            assert!(VoiceConfig::load(root).is_none(), "{rejected}");
         }
     }
 

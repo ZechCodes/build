@@ -200,6 +200,20 @@ async def test_a_move_names_one_exact_family_of_that_token_account_and_device(db
 
 
 @pytest.mark.asyncio
+async def test_a_move_through_another_of_my_own_devices_is_refused(db):
+    user, device, key = await registered(db)
+    _, second, _ = await registered(db, "other@example.com")
+    second.owner_user_id = user
+    (await auth._endpoint(db, second.id)).user_id = user
+    await db.flush()
+    old, new = desktop_binding(60), desktop_binding(900)
+    minted = await mint_for_client(db, user, device, key, old)
+    with pytest.raises(NotAuthorizedException):
+        await renew(db, user, second, minted, new, old)
+    assert (await stored_family(db, minted)).client_binding == old
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stale", ["family", "device", "epoch", "issuer", "endpoint"])
 async def test_a_move_never_writes_a_family_that_could_not_renew(db, stale):
     user, device, key = await registered(db)
@@ -367,6 +381,18 @@ def test_a_valid_token_of_another_account_cannot_hand_over_its_own_family(route)
     minted = route.family(theirs)
     assert route.renew(minted, route.token(900), previous_token=theirs).status_code == 401
     assert route.bound_to(minted) == route.binding(theirs)
+
+
+@pytest.mark.parametrize("claims", [
+    {"type": "refresh"}, {"client_id": "another-client"}, {"scope": "email"},
+])
+def test_a_token_that_is_not_the_desktop_apps_own_cannot_hand_over_its_family(route, claims):
+    """The family is bound to the offered token here, so only the token's own
+    kind can refuse it."""
+    old = route.token(60, **claims)
+    minted = route.family(old)
+    assert route.renew(minted, route.token(900), previous_token=old).status_code == 401
+    assert route.bound_to(minted) == route.binding(old)
 
 
 def test_a_revoked_previous_token_is_refused(route):

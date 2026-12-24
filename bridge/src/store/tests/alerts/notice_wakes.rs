@@ -39,7 +39,7 @@ impl World {
         alert
     }
 
-    fn clear(&self, alert: &Alert, operation: &str) {
+    fn user_clears(&self, alert: &Alert, operation: &str) {
         self.end(alert, operation, &Actor::User, cleared()).unwrap();
     }
 
@@ -115,7 +115,7 @@ fn an_ask_waits_only_while_its_owner_holds_it() {
     world.notify_owner(AlertNoticeKind::Handed, "An ask for you.");
     assert_eq!(world.waiting(), owner_waits_for("An ask for you."));
 
-    world.clear(&alert, "op-1");
+    world.user_clears(&alert, "op-1");
     assert_eq!(world.waiting(), []);
 
     world.notify_owner(AlertNoticeKind::Taken, "It ended.");
@@ -128,7 +128,7 @@ fn an_owner_that_read_the_ask_waits_to_hear_it_ended() {
     let alert = world.hand_over("al-1");
     world.notify_owner(AlertNoticeKind::Handed, "An ask for you.");
     world.reads(OWNER);
-    world.clear(&alert, "op-1");
+    world.user_clears(&alert, "op-1");
     world.notify_owner(AlertNoticeKind::Taken, "It ended.");
     assert_eq!(world.waiting(), owner_waits_for("It ended."));
 }
@@ -139,9 +139,9 @@ fn a_notice_of_two_asks_waits_while_one_is_held() {
     let first = world.hand_over("al-1");
     let second = world.hand_over("al-2");
     world.notify_owner(AlertNoticeKind::Handed, "Two asks for you.");
-    world.clear(&first, "op-1");
+    world.user_clears(&first, "op-1");
     assert_eq!(world.waiting(), owner_waits_for("Two asks for you."));
-    world.clear(&second, "op-2");
+    world.user_clears(&second, "op-2");
     assert_eq!(world.waiting(), []);
 }
 
@@ -149,7 +149,7 @@ fn a_notice_of_two_asks_waits_while_one_is_held() {
 fn the_agent_that_asked_waits_to_hear_the_answer() {
     let mut world = World::new();
     let alert = world.ask(OWNER);
-    world.clear(&alert, "op-1");
+    world.user_clears(&alert, "op-1");
     let owed = world.owed();
     world.notify(OWNER, "The user dismissed it.", &owed);
     assert_eq!(world.waiting(), owner_waits_for("The user dismissed it."));

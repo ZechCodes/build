@@ -188,6 +188,47 @@ it.each([
   }, { width: 320, height: 640 });
 }, 60_000);
 
+it.each(["light", "dark"])("stands the pill out from the conversation behind it, %s", async (theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath);
+    // Colours still in transition report the theme being left.
+    await page.evaluate(async (theme) => {
+      document.documentElement.dataset.theme = theme;
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      await Promise.allSettled(document.getAnimations().filter((each) => each instanceof CSSTransition).map((each) => each.finished));
+    }, theme);
+    const read = await page.evaluate(() => {
+      const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+      const pixel = (colour) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = colour;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data];
+      };
+      const luminance = (colour) => {
+        const [r, g, b] = pixel(colour).map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const ratio = (one, other) => {
+        const [low, high] = [luminance(one), luminance(other)].sort((a, b) => a - b);
+        return (high + 0.05) / (low + 0.05);
+      };
+      const bar = getComputedStyle(document.querySelector("[data-floating-panels-bar]"));
+      const chat = getComputedStyle(document.documentElement).getPropertyValue("--chat");
+      return {
+        alpha: pixel(bar.backgroundColor)[3], shadow: bar.boxShadow, edge: ratio(bar.borderTopColor, chat), border: bar.borderTopWidth,
+        ink: [...document.querySelectorAll(".floating-pill")].map((pill) => ratio(getComputedStyle(pill).color, bar.backgroundColor)),
+      };
+    });
+    expect(read.alpha).toBe(255);
+    expect(read.shadow).not.toBe("none");
+    expect(read.border).toBe("1px");
+    expect(read.edge).toBeGreaterThan(1.5);
+    expect(read.ink.length).toBeGreaterThan(1);
+    for (const ratio of read.ink) expect(ratio).toBeGreaterThan(10);
+  }, { width: 390, height: 844 });
+}, 60_000);
+
 it("keeps the first message clear of the pill", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath);

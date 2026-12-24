@@ -299,6 +299,7 @@ async fn an_offer_whose_peer_is_closed_mid_answer_answers_through_a_fresh_peer()
 fn webrtc_peer(session_id: &str) -> WebrtcPeer {
     let (handler, _) = crate::carrier::testing::reporting_handler();
     WebrtcPeer {
+        closed: AtomicBool::default(),
         session_id: session_id.into(),
         intake: FrameIntake::new(handler, crate::transport::generate_transport_keypair()),
         policy: Arc::new(IcePolicy::default()),

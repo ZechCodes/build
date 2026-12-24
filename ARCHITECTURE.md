@@ -256,7 +256,7 @@ Modules are declared in `bridge/src/lib.rs`. The main groups (paths relative to 
 | --- | --- |
 | RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `checkout_counts`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
 | Wire contract | `api/` (`API_VERSION`, capabilities, `ApiError`), `api/v1/` (typed verbs, one file per family) |
-| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs` |
+| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs`, `device_authority.rs` |
 | Push | `changes.rs` (`ChangeBus`) |
 | Persistence | `store.rs` + `store/` (SQLite), `identity.rs`, `workspace.rs` (manifests) |
 | Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs` + `diff/`, `gitgui/`, `git_process.rs` |
@@ -1646,10 +1646,22 @@ runtime that starts them.
 
 - **Presence** (`bridge/src/presence.rs`): a device-signed heartbeat to
   skriftapp's `/api/devices/heartbeat` every 30 s (`HEARTBEAT_INTERVAL`), sent
-  only while the relay socket is authenticated (`bridge/src/reachability.rs`).
+  while the relay socket is authenticated (`bridge/src/reachability.rs`) or a
+  WebRTC peer is held. Holding a peer never marks the device as reachable.
   `Reachability` is a watch channel, and the beat also goes out the moment the
   socket becomes authenticated, so a just-started or reconnected bridge is
   online within a second rather than an interval (#321).
+- **Device authority** (`bridge/src/device_authority.rs`): one state shared by
+  the heartbeat, which reports each answer to it, and `SessionPeers`, which acts
+  on it (#1929). The api's exact refusal, a 401 whose detail is
+  `heartbeat not authorized` (`bridge/tests/fixtures/heartbeat_refusal.txt`,
+  read by both test suites), ends every peer at once: the device was revoked, or
+  its account disabled or removed. Every other failure, another 401 included,
+  ends nothing until an hour (`LONGEST_UNCONFIRMED`) has passed since the first
+  beat not accepted, on a timer that neither `Retry-After` nor a replaced beat
+  moves. Until a beat is accepted again, `rtc.offer` is refused. Closing a peer
+  is final, whoever closes it: an offer still waiting on it is refused too, and
+  never rebuilds the connection.
 - **Signaling**: the `rtc_offer`, `rtc_ice` and `rtc_close` handlers in
   `bridge/src/app/rtc.rs`. The ICE policy is `bridge/src/rtc/policy.rs`, set by
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
@@ -7238,6 +7250,8 @@ relay contract.
 7. Relay→app calls to `/internal/*` carry `X-Internal-Secret:
    $INTERNAL_API_SECRET`.
 8. The bridge posts a device-signed `POST /api/devices/heartbeat` every 30 s.
+   Its refusal ends the bridge's WebRTC connections (Device authority, under
+   [Relay and direct connection](#relay-and-direct-connection)).
 
 ### Update and install
 

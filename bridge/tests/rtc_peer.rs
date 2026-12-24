@@ -19,7 +19,10 @@ use std::time::Duration;
 use build_bridge::app::AppState;
 use build_bridge::carrier::testing::{client_request, reporting, within_patience};
 use build_bridge::carrier::FrameIntake;
+use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::harness::HarnessContext;
+use build_bridge::presence::PresenceReporter;
+use build_bridge::reachability::Reachability;
 use build_bridge::rtc::testing::{
     browser_peer, browser_peer_with, orphan_part, past_one_message, BrowserIce, BrowserPeer,
     RelaySignaling,
@@ -31,6 +34,8 @@ use common::{connected_device, device_identity, recv, request_message, session_i
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 mod common;
 #[path = "support/gathering_turn.rs"]
@@ -138,8 +143,39 @@ async fn browser_session(
     session_id: &str,
     intake: Arc<FrameIntake>,
 ) -> (RelaySession, JoinHandle<()>) {
+    let (session, demux, _rendezvous) = browser_session_at(session_id, intake).await;
+    (session, demux)
+}
+
+/// The relay side of one device: what it takes to cut the bridge's signaling
+/// socket, and the flag the daemon's heartbeat reads about it.
+struct Rendezvous {
+    relay_socket: JoinHandle<()>,
+    bridge: JoinHandle<Result<(), build_bridge::relay::RelayError>>,
+    reachable: Reachability,
+}
+
+impl Rendezvous {
+    /// The relay lets the bridge's socket go, as its recheck does.
+    async fn cut(self) {
+        self.relay_socket.abort();
+        let _ = self.bridge.await;
+        assert!(!self.reachable.is_reachable(), "the bridge saw the cut");
+    }
+}
+
+/// [`browser_session`], with the rendezvous it was minted over handed back.
+async fn browser_session_at(
+    session_id: &str,
+    intake: Arc<FrameIntake>,
+) -> (RelaySession, JoinHandle<()>, Rendezvous) {
     let identity = device_identity();
     let device = connected_device(intake, &identity).await;
+    let rendezvous = Rendezvous {
+        relay_socket: device.relay_socket,
+        bridge: device.bridge,
+        reachable: device.reachable,
+    };
     let mut from_device = device.from_device;
     let session_key = transport::generate_session_key();
     device
@@ -184,6 +220,7 @@ async fn browser_session(
             next_id: AtomicU64::new(1),
         },
         demux,
+        rendezvous,
     )
 }
 
@@ -208,11 +245,31 @@ fn ledgered_peer_bridge(
     policy_peer_bridge(state_dir, IcePolicy::default())
 }
 
+/// [`peer_bridge`], whose peers live by `authority`, as the daemon's do.
+fn authorized_peer_bridge(
+    state_dir: &std::path::Path,
+    authority: &DeviceAuthority,
+) -> Arc<FrameIntake> {
+    built_peer_bridge(state_dir, IcePolicy::default(), authority).0
+}
+
 /// [`ledgered_peer_bridge`], with the ICE policy every peer it builds gathers
 /// under — what an operator sets `BRIDGE_ICE_*` to (spec rule 8).
 fn policy_peer_bridge(
     state_dir: &std::path::Path,
     policy: IcePolicy,
+) -> (
+    Arc<FrameIntake>,
+    mpsc::UnboundedReceiver<String>,
+    Arc<RecordingLedger>,
+) {
+    built_peer_bridge(state_dir, policy, &DeviceAuthority::default())
+}
+
+fn built_peer_bridge(
+    state_dir: &std::path::Path,
+    policy: IcePolicy,
+    authority: &DeviceAuthority,
 ) -> (
     Arc<FrameIntake>,
     mpsc::UnboundedReceiver<String>,
@@ -230,9 +287,11 @@ fn policy_peer_bridge(
         transport::generate_transport_keypair(),
         ledger.clone(),
     );
-    app.lock()
-        .unwrap()
-        .set_peer_factory(WebrtcPeerFactory::new(intake.clone(), policy));
+    app.lock().unwrap().set_authorized_peer_factory(
+        WebrtcPeerFactory::new(intake.clone(), policy),
+        tokio::runtime::Handle::current(),
+        authority.clone(),
+    );
     (intake, reports, ledger)
 }
 
@@ -930,4 +989,132 @@ async fn an_interface_allow_list_that_names_nothing_refuses_the_offer() {
     let error = refused["error"].as_str().expect("a refusal says why");
     assert!(error.contains("bridge-nope0"), "{error}");
     assert!(error.contains("BRIDGE_ICE_INTERFACES"), "{error}");
+}
+
+/// The api's heartbeat endpoint, and what it says about this device's owner.
+struct HeartbeatApi(MockServer);
+
+impl HeartbeatApi {
+    async fn authorizing() -> Self {
+        let api = HeartbeatApi(MockServer::start().await);
+        api.answer(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+            .await;
+        api
+    }
+
+    /// What the server answers today once a device is revoked, and what a
+    /// disabled owner's device is to be answered too.
+    async fn refuse(&self) {
+        self.0.reset().await;
+        self.answer(ResponseTemplate::new(401).set_body_json(json!({
+            "status_code": 401, "detail": "heartbeat not authorized"
+        })))
+        .await;
+    }
+
+    async fn answer(&self, response: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(path("/api/devices/heartbeat"))
+            .respond_with(response)
+            .mount(&self.0)
+            .await;
+    }
+
+    /// The daemon's heartbeat, beating here in milliseconds.
+    fn beaten_by(&self, reachable: &Reachability, authority: &DeviceAuthority) -> JoinHandle<()> {
+        PresenceReporter::start_with_transport(
+            &self.0.uri(),
+            &device_identity(),
+            reachable,
+            BEAT,
+            None,
+            authority,
+        )
+    }
+
+    async fn beats(&self) -> usize {
+        self.0.received_requests().await.unwrap_or_default().len()
+    }
+
+    async fn heard(&self, beats: usize) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while self.beats().await < beats {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the bridge stopped asking: {} of {beats} beats",
+                self.beats().await
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+const BEAT: Duration = Duration::from_millis(40);
+
+/// What the bridge still answers a page that never closes its peer, or `None`
+/// once the bridge has ended it. A page can miss the close itself, so silence
+/// counts as well.
+async fn answer_to_an_unclosed_page(peer: &mut BrowserPeer) -> Option<Value> {
+    const GRACE: Duration = Duration::from_secs(2);
+    let closed = tokio::time::timeout(GRACE, peer.app.closed_after_draining()).await;
+    if closed == Ok(true) {
+        return None;
+    }
+    tokio::time::timeout(GRACE, peer.app.call("project.list", json!({})))
+        .await
+        .ok()
+}
+
+/// The peer is the bridge's to end (#1929): this browser never closes anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_the_api_refuses_ends_the_peer_it_already_has() {
+    let state_dir = tempfile::tempdir().expect("a state dir");
+    let authority = DeviceAuthority::default();
+    let intake = authorized_peer_bridge(state_dir.path(), &authority);
+    let (session, _demux, rendezvous) = browser_session_at("sess-revoked", intake).await;
+    let api = HeartbeatApi::authorizing().await;
+    let beating = api.beaten_by(&rendezvous.reachable, &authority);
+    let mut peer = upgraded(&session).await;
+    api.heard(2).await;
+    assert_eq!(peer.app.call("project.list", json!({})).await["ok"], true);
+
+    api.refuse().await;
+    api.heard(5).await;
+
+    if let Some(answer) = answer_to_an_unclosed_page(&mut peer).await {
+        panic!(
+            "refused {} times, the bridge still answers: {answer}",
+            api.beats().await
+        );
+    }
+    beating.abort();
+}
+
+/// The relay's own recheck can cut the signaling socket first. The bridge must
+/// still ask the api while it holds a peer, or it never learns to end it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bridge_the_relay_cut_off_still_ends_the_peer_of_a_refused_device() {
+    let state_dir = tempfile::tempdir().expect("a state dir");
+    let authority = DeviceAuthority::default();
+    let intake = authorized_peer_bridge(state_dir.path(), &authority);
+    let (session, _demux, rendezvous) = browser_session_at("sess-cut", intake).await;
+    let api = HeartbeatApi::authorizing().await;
+    let beating = api.beaten_by(&rendezvous.reachable, &authority);
+    let mut peer = upgraded(&session).await;
+    api.heard(2).await;
+    // Answered over the peer, so the session outlives the relay's socket.
+    assert_eq!(peer.app.call("project.list", json!({})).await["ok"], true);
+
+    rendezvous.cut().await;
+    // A beat already on its way when the socket went is not one sent after it.
+    tokio::time::sleep(BEAT * 3).await;
+    api.refuse().await;
+
+    if let Some(answer) = answer_to_an_unclosed_page(&mut peer).await {
+        panic!(
+            "asked {} times since the cut, the bridge still answers: {answer}",
+            api.beats().await
+        );
+    }
+    beating.abort();
 }

@@ -525,7 +525,7 @@ for (const width of [320, 1280]) {
 
       await activate();
       expect(await search.evaluate((field) => field === document.activeElement)).toBe(true);
-      expect(await menu.locator(":scope > :first-child").getAttribute("class")).toBe("tb-search");
+      expect(await menu.locator(":scope > :first-child > *").evaluateAll((nodes) => nodes.map((node) => node.className))).toEqual(["tb-search", "tb-row-icon"]);
       expect(await menu.locator(".tbmenu-head, .tb-scope, [data-menu-close]").count()).toBe(0);
       await menu.locator('[data-create="workspace"]').waitFor();
       await menu.locator("[data-manage-workspaces]").waitFor();

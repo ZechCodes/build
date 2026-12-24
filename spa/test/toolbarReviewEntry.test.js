@@ -343,9 +343,9 @@ describe("arrow keys in the workspace picker", () => {
     openPicker();
   });
 
-  it("walks the rows from New agent, which has no workspace, and wraps around both ends", () => {
-    expect(walk(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp"]))
-      .toEqual([undefined, first, second, undefined, second, first]);
+  it("walks the rows and wraps around both ends", () => {
+    expect(walk(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp"]))
+      .toEqual([first, second, first, second, first]);
   });
 
   it("enters from the search box at the end the arrow points from", () => {

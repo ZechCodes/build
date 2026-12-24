@@ -23,8 +23,9 @@
 
 .tbmenu .mi[hidden] { display:none; }
 
+.tb-menu-head { display:flex; flex:none; align-items:center; gap:4px; margin:4px 8px 10px 12px; }
 .tb-search {
-  position:relative; display:flex; align-items:center; min-height:44px; flex:none; margin:4px 12px 10px;
+  position:relative; display:flex; align-items:center; min-height:44px; flex:1 1 auto; min-width:0;
   --field-icon-inset:34px;
 }
 .tb-search > span {
@@ -69,9 +70,6 @@
 .tb-agent-line { position:relative; display:flex; align-items:center; min-width:0; }
 .tbmenu .tb-agent-row { flex:1 1 auto; width:auto; }
 .tbmenu .tb-agent-row .md { flex:none; }
-/* In the column of the workspaces' new-agent buttons, which have one more
-   button to their right. */
-.tb-agent-line > .tb-row-icon { margin-right:44px; }
 /* A line from under the workspace's icon down to its last agent, with a branch
    to each. It is drawn a row at a time, so it ends wherever the agents do. */
 .tb-branch { padding-left:34px; }

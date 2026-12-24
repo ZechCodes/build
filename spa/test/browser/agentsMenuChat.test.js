@@ -22,8 +22,8 @@ const PHONE = { width: 390, height: 760 };
 const DESKTOP = { width: 1440, height: 840 };
 
 /** Runs in the page: a project and three workspaces, each agent with a cached
- *  thread that names it. `projectAgents` false leaves the project with none. */
-async function seed({ hash, projectAgents, longName }) {
+ *  thread that names it. */
+async function seed({ hash, longName }) {
   const { app, cache, contexts, feed, layout, shell, toolbar, ui } = window.__layoutModules;
   const deviceId = "dev";
   const now = new Date().toISOString();
@@ -33,7 +33,7 @@ async function seed({ hash, projectAgents, longName }) {
   const coordinators = [agent("coordinator", "Coordinator"), agent("planner", "Planner", { ordinal: 2, project_role: "worker" })];
   const roster = (entityId, agents, over) => ({ ...stamps, entity_id: entityId, anchor: now, last_activity: now, agents, ...over });
   const rosters = [
-    roster("project-run", projectAgents ? coordinators : [], { kind: "project", pinned_agent_id: projectAgents ? "coordinator" : null }),
+    roster("project-run", coordinators, { kind: "project", pinned_agent_id: "coordinator" }),
     roster("payments-run", [agent("builder", "Builder"), agent("checker", "Checker", { ordinal: 2 })], { kind: "workspace", workspace_id: "payments" }),
     roster("landing-run", [agent("writer", "Writer")], { kind: "workspace", workspace_id: "landing" }),
     roster("stuck-run", [], { kind: "workspace", workspace_id: "stuck" }),
@@ -75,13 +75,13 @@ const menu = (page) => page.locator(".tb-picker");
 const agentRow = (page, name) => menu(page).locator(".tb-agent-row", { hasText: name });
 const hashOf = (page) => page.evaluate(() => location.hash);
 
-async function onPage({ hash = PROJECT, projectAgents = true, ...viewport }, check) {
+async function onPage({ hash = PROJECT, ...viewport }, check) {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(8000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, body, { basePath });
     await loadChatOverviewModules(page, basePath, modules);
-    await page.evaluate(seed, { hash, projectAgents, longName: LONG_NAME });
+    await page.evaluate(seed, { hash, longName: LONG_NAME });
     await agentsButton(page).waitFor();
     await settled(page);
     await check(page);
@@ -185,14 +185,12 @@ const composer = (page) => page.locator("#agent-rail #railinput");
 const STARTS = [
   { place: "this workspace", from: PAYMENTS, owner: "Payment work", lands: `${PAYMENTS}?newAgent=1` },
   { place: "another workspace", from: LANDING, owner: "Payment work", lands: `${PAYMENTS}?newAgent=1` },
-  { place: "the project from a workspace", from: LANDING, owner: "Build", lands: `${PROJECT}?newAgent=1` },
-  { place: "a project with no agents", from: PROJECT, owner: "Build", lands: `${PROJECT}?newAgent=1`, projectAgents: false },
 ];
 const FORMS = [{ form: "phone", ...PHONE }, { form: "desktop", ...DESKTOP }];
 
 it.each(STARTS.flatMap((start) => FORMS.map((form) => ({ ...start, ...form }))))(
-  "opens a new agent's composer for $place on a $form", async ({ from, owner, lands, projectAgents, width, height }) => {
-    await onPage({ width, height, hash: from, projectAgents }, async (page) => {
+  "opens a new agent's composer for $place on a $form", async ({ from, owner, lands, width, height }) => {
+    await onPage({ width, height, hash: from }, async (page) => {
       await agentsButton(page).click();
       await newAgentIn(page, owner).click();
       await settled(page);

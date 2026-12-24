@@ -12,12 +12,16 @@ import { unreadBadgeHtml } from "./toolbarRender.js";
 export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name || "this project"}`;
 const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
 
-/** What stays put while the rows change: search, the overview and the footer. */
+const agentIcon = `<span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span>`;
+const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
+
+/** What stays put while the rows change: search, New agent, the overview and the footer. */
 export function agentMenuShellHtml(group, query) {
   const label = agentSearchLabel(group);
-  return `<label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
+  return `<div class="tb-menu-head"><label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
       <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(query)}"
         aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>
+      <button class="tb-row-icon" data-start-agent type="button" aria-label="New agent" title="New agent">${newAgentIcon}</button></div>
     <div class="tbmenu-list"></div>
     <button type="button" class="mi" data-agents-overview>Agents overview</button>
     <div class="tbmenu-foot">
@@ -26,24 +30,10 @@ export function agentMenuShellHtml(group, query) {
     </div>`;
 }
 
-/** What `data-new-agent` says for the project; a workspace's says its key. */
-export const PROJECT_OWNER = "project";
-
-const agentIcon = `<span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span>`;
-const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
-const newAgentLabel = ({ name }) => esc(`Add an agent to ${name}`);
-
-function newAgentLink(owner, place) {
-  const label = newAgentLabel(place);
-  return `<a class="tb-row-icon" data-new-agent="${esc(owner)}" href="${esc(hashFromRoute(place.newAgentRoute))}"
+function newAgentLink(group) {
+  const label = esc(`Add an agent to ${group.name}`);
+  return `<a class="tb-row-icon" data-new-agent="${esc(group.key)}" href="${esc(hashFromRoute(group.newAgentRoute))}"
       aria-label="${label}" title="${label}">${newAgentIcon}</a>`;
-}
-
-/** What stands for the project's agents when none is listed: a row that starts one. */
-function newProjectAgentEntry(project) {
-  return { key: "new-project-agent", html: `<a class="mi tb-new-agent-row" data-new-agent="${PROJECT_OWNER}"
-      href="${esc(hashFromRoute(project.newAgentRoute))}" title="${newAgentLabel(project)}">
-      <span class="mi-line">${newAgentIcon}<span class="mt">New agent</span></span></a>` };
 }
 
 /** The workspaces' heading, which stands without any: its + creates the first. */
@@ -58,20 +48,12 @@ function agentState(agent) {
   return agent.done ? "Ended" : "";
 }
 
-/** An agent's row: its link, then `control`, which is never inside the link.
- *  `branch` hangs it on the line down from the workspace above it. */
-function agentEntry(agent, { branch = false, control = "" } = {}) {
+/** An agent's row. `branch` hangs it on the line down from the workspace above it. */
+function agentEntry(agent, { branch = false } = {}) {
   return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line${branch ? " tb-branch" : ""}"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
       href="${esc(hashFromRoute(agent.route))}" title="${esc(agent.name)}">
       <span class="mi-line">${agentIcon}<span class="mt">${esc(agent.name)}</span>${unreadBadgeHtml(agent.unreadCount, agent.name)}</span>
-      <span class="md">${agentState(agent)}</span></a>${control}</div>` };
-}
-
-/** The project's own agents, the first with the project's new-agent button. */
-function projectEntries(agents, project, searching) {
-  if (!project) return agents.map((agent) => agentEntry(agent));
-  if (!agents.length) return searching ? [] : [newProjectAgentEntry(project)];
-  return agents.map((agent, index) => agentEntry(agent, { control: index ? "" : newAgentLink(PROJECT_OWNER, project) }));
+      <span class="md">${agentState(agent)}</span></a></div>` };
 }
 
 /** Ready is how a workspace is expected to be, so only another state is said. */
@@ -85,7 +67,7 @@ function workspaceEntry(group) {
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
       <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
       ${group.current ? currentMark : ""}
-      ${group.newAgentRoute ? newAgentLink(group.key, group) : ""}
+      ${group.newAgentRoute ? newAgentLink(group) : ""}
       <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
         aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_CHEVRON_RIGHT}</a></div>` };
 }
@@ -118,12 +100,12 @@ function noteEntries({ hiddenMatches }, empty, context) {
 /**
  * `model` as list entries. `searching` opens the Finished fold, as
  * `finishedOpen` does; `listed` says the project's workspaces have been read,
- * and `project` is the menu's own, as `{ name, newAgentRoute }`.
+ * and `project` is the menu's own, as `{ name }`.
  */
 export function agentMenuEntries(model, { searching, finishedOpen, listed, project }) {
   const { projectAgents, active, finished } = model;
   const workspaceRows = [...active.flatMap(groupEntries), ...finishedEntries(finished, searching || finishedOpen)];
   const empty = !workspaceRows.length && !(searching && projectAgents.length);
-  return [...projectEntries(projectAgents, project, searching), workspacesHeading(project), ...workspaceRows,
+  return [...projectAgents.map((agent) => agentEntry(agent)), workspacesHeading(project), ...workspaceRows,
     ...noteEntries(model, empty, { searching, listed })];
 }

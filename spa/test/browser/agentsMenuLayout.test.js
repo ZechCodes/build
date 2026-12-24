@@ -12,7 +12,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-const ROWS = ".tb-new-agent-row, .tb-workspaces-heading, .tb-workspace-group, .tb-agent-row";
+const ROWS = ".tb-workspaces-heading, .tb-workspace-group, .tb-agent-row";
 const FOREGROUND = ["Late arrival", "Workspaces", "navigation-plan", "Builder", "busy", "Tester", "Sibling workspace"];
 const agentsMenu = (page) => {
   const trigger = page.locator('[data-select="agents"]');
@@ -20,6 +20,7 @@ const agentsMenu = (page) => {
   return {
     trigger, popup,
     filter: popup.locator(".tb-filter"),
+    newAgent: popup.locator("[data-start-agent]"),
     checkbox: popup.locator("[data-background-agents]"),
     names: () => popup.locator(ROWS).evaluateAll((rows) => rows.map((row) => row.querySelector(".mt").textContent)),
     agent: (name) => popup.locator(".tb-agent-row", { has: page.getByText(name, { exact: true }) }),
@@ -99,7 +100,7 @@ for (const { name, ...viewport } of devices) {
       expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
       expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-      const targets = await menu.popup.locator("[data-workspace], [data-new-agent], .tb-agent-row, [data-create], [data-manage-workspaces], label:has([data-background-agents])")
+      const targets = await menu.popup.locator("[data-start-agent], [data-workspace], [data-new-agent], .tb-agent-row, [data-create], [data-manage-workspaces], label:has([data-background-agents])")
         .evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent.trim(), ...node.getBoundingClientRect().toJSON() })));
       for (const target of targets) {
         expect(target.height, JSON.stringify(target)).toBeGreaterThanOrEqual(viewport.hasTouch ? 44 : 28);
@@ -117,10 +118,10 @@ for (const { name, ...viewport } of devices) {
         return Math.round(box.left + box.width / 2);
       }));
       const adders = await columnOf("[data-new-agent]");
-      expect(adders).toHaveLength(4);
+      expect(adders).toHaveLength(3);
       expect(new Set(adders).size).toBe(1);
-      const last = await columnOf("[data-workspace], [data-create], [data-manage-workspaces]");
-      expect(last).toHaveLength(5);
+      const last = await columnOf("[data-start-agent], [data-workspace], [data-create], [data-manage-workspaces]");
+      expect(last).toHaveLength(6);
       expect(Math.max(...last) - Math.min(...last)).toBeLessThanOrEqual(1);
       expect(last[0]).toBeGreaterThan(adders[0]);
       const footer = await Promise.all(["label:has([data-background-agents])", "[data-manage-workspaces]"].map((selector) => menu.popup.locator(selector).boundingBox()));
@@ -168,14 +169,31 @@ for (const { name, ...viewport } of devices) {
     });
   }, 60_000);
 
-  it(`offers to start the first project agent on a ${name}`, async () => {
+  it(`keeps New agent beside a search that can still be read on a ${name}`, async () => {
     await withMenu(async (page, menu) => {
+      const beside = async () => {
+        const [search, button, popup] = await Promise.all([menu.filter, menu.newAgent, menu.popup].map((part) => part.boundingBox()));
+        expect(search.width).toBeGreaterThan(200);
+        expect(button.width).toBeGreaterThanOrEqual(44);
+        expect(button.x).toBeGreaterThanOrEqual(search.x + search.width);
+        expect(button.x + button.width).toBeLessThanOrEqual(popup.x + popup.width);
+        expect(Math.abs(button.y + button.height / 2 - search.y - search.height / 2)).toBeLessThanOrEqual(1);
+      };
+      await beside();
+      await menu.filter.fill("nothing is called this");
+      expect(await menu.popup.locator("[data-new-agent], .tb-agent-row").count()).toBe(0);
+      await beside();
+      await menu.filter.fill("");
       await seedNavigationAgents(page, { rosters: { project: [] } });
-      const row = menu.popup.locator(".tb-new-agent-row");
-      await row.waitFor();
-      expect(await menu.names()).toEqual(["New agent", ...FOREGROUND.slice(1)]);
-      expect((await row.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await expect.poll(menu.names).toEqual(FOREGROUND.slice(1));
+      await beside();
+      await menu.filter.focus();
+      await page.keyboard.press("Tab");
+      expect(await isFocused(menu.newAgent)).toBe(true);
+      expect(await menu.newAgent.evaluate((node) => getComputedStyle(node).outlineStyle)).not.toBe("none");
       await captureLayout(page, `agents-menu-${name.replace(" ", "-")}-no-project-agents.png`);
+      await page.keyboard.press("Tab");
+      expect(await isFocused(menu.popup.locator("[data-create]"))).toBe(true);
     });
   }, 40_000);
 

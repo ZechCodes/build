@@ -36,14 +36,16 @@ import { toolbarIdentity } from "./toolbarModel.js";
 import { projectNameOf } from "./inboxProjects.js";
 import { filterByDevice } from "./deviceFilter.js";
 import { deviceKey, routeProjectKey, routeWorkspaceKey } from "./deviceKey.js";
+import { creationDevice } from "./deviceContexts.js";
 import { deviceView } from "./feedMerge.js";
+import { messageOf } from "./text.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { patchList } from "./patchList.js";
 import { toolbarHtml, patchToolbarProjectIdentity } from "./toolbarRender.js";
 import { detachToolbarVoice, replaceToolbarHtml } from "./toolbarVoiceHost.js";
 import { navigationCatalog } from "./navigationModel.js";
-import { agentMenuModel, createHeldOrder, projectNewAgentRoute, workspaceNewAgentRoute } from "./agentMenuModel.js";
-import { PROJECT_OWNER, agentMenuEntries, agentMenuShellHtml, agentSearchLabel } from "./agentMenuView.js";
+import { agentMenuModel, createHeldOrder, workspaceNewAgentRoute } from "./agentMenuModel.js";
+import { agentMenuEntries, agentMenuShellHtml, agentSearchLabel } from "./agentMenuView.js";
 import { everyAgentRow } from "./inboxConversations.js";
 import { createGlobalSearch } from "./globalSearch.js";
 import { globalSearchSources } from "./globalSearchSources.js";
@@ -575,7 +577,7 @@ function paintMenu() {
   open.bestMatch = model.bestMatch;
   reconcileMenuRows(agentMenuEntries(model, {
     searching: Boolean(query.trim()), finishedOpen: Boolean(finishedOpen), listed: group?.roster.present,
-    project: group && { name: group.name, newAgentRoute: projectNewAgentRoute(group.destination.project) },
+    project: group,
   }));
   updateMenuFrame(group);
   positionToolbarPopup(open.element, pickerAnchor());
@@ -585,15 +587,13 @@ const NEW_AGENT = "[data-new-agent]";
 const entryOf = (node) => node?.closest(".tbmenu-list [data-key]");
 
 /** The rows the arrows walk. A row's new-agent button is reached with Tab. */
-const pickerRows = (list) => [...list.querySelectorAll(`a[href]:not(.tb-row-icon${NEW_AGENT})`)];
+const pickerRows = (list) => [...list.querySelectorAll(`a[href]:not(${NEW_AGENT})`)];
 
-/** What takes the focus of a redrawn control: the same owner's new-agent
- *  button wherever it stands now, else the first link of the entry it was in. */
+/** What takes the focus of a redrawn control: the same control in its entry's
+ *  new row, else that row's first link. */
 function focusReplacement(list, focused, key) {
-  const links = [...list.querySelectorAll("a[href]")];
-  const owner = focused.dataset.newAgent;
-  return (owner && links.find((link) => link.dataset.newAgent === owner))
-    || links.find((link) => entryOf(link).dataset.key === key);
+  const links = [...list.querySelectorAll("a[href]")].filter((link) => entryOf(link).dataset.key === key);
+  return links.find((link) => link.matches(NEW_AGENT) === focused.matches(NEW_AGENT)) || links[0];
 }
 
 function reconcileMenuRows(entries) {
@@ -647,19 +647,36 @@ function pickAgent(element) {
   void openConversationPage(row.route, go);
 }
 
-/** Where a new-agent button starts an agent, read again in case its owner has gone. */
-function newAgentRouteFor(owner) {
-  if (owner === PROJECT_OWNER) return localProject() && projectNewAgentRoute(localProject());
-  const row = scopedGroup()?.workspaces.find((candidate) => candidate.key === owner);
-  return row && workspaceNewAgentRoute(row.workspace);
-}
-
-/** Open a new agent's composer on its owner's page, wherever the reader is. */
+/** Open a new agent's composer on its workspace's page, wherever the reader is. */
 function pickNewAgent(element) {
-  const route = newAgentRouteFor(element.dataset.newAgent);
+  // Read again, in case the workspace has gone or stopped taking agents.
+  const row = scopedGroup()?.workspaces.find((candidate) => candidate.key === element.dataset.newAgent);
+  const route = row && workspaceNewAgentRoute(row.workspace);
   closeMenu({ restoreFocus: true });
   if (route) void openConversationPage(route, go);
   else notifyError("An agent can't be added there now.", "Open Agents again to see what is available.");
+}
+
+/** The Inbox's new-agent form, on this menu's project. It starts on the project
+ *  and also offers its workspaces, or a new one. Closing it gives the focus
+ *  back to where closing the menu put it. */
+async function openNewAgentForm() {
+  const { projectKey } = open;
+  const run = toolbarRun;
+  closeMenu({ restoreFocus: true });
+  const anchor = document.activeElement;
+  try {
+    const { openInboxCreate } = await import("./inboxCreate.js");
+    if (!mounted || run !== toolbarRun || open || search?.isOpen()) return;
+    const { projects, workspaces, items, runs } = feed;
+    openInboxCreate("agent", {
+      projects, workspaces, items, runs, projectKey, anchor, environmentNavigation, devices: App.devices,
+      getProjects: () => feed.projects, deviceId: creationDevice(),
+      navigate: (route) => openConversationPage(route, go),
+    });
+  } catch (error) {
+    notifyError("Could not open the new agent form", messageOf(error));
+  }
 }
 
 function pickWorkspace(element) {
@@ -721,11 +738,10 @@ function movePickerFocus(event) {
 }
 
 /** What Enter in the search opens: the row the words name best, else
- *  the first place listed. Starting an agent is only ever chosen. */
+ *  the first one listed. */
 function searchedRow() {
   const rows = pickerRows(open.element.querySelector(".tbmenu-list"));
-  return rows.find(({ dataset }) => (dataset.agent || dataset.workspace) === open.bestMatch)
-    || rows.find((row) => !row.matches(NEW_AGENT));
+  return rows.find(({ dataset }) => (dataset.agent || dataset.workspace) === open.bestMatch) || rows[0];
 }
 
 function onMenuKeydown(event) {
@@ -754,6 +770,7 @@ const MENU_ACTIONS = [
   ["[data-manage-workspaces]", manageWorkspaces],
   ["[data-finished-fold]", () => { open.finishedOpen = !open.finishedOpen; paintMenu(); }],
   ["[data-create]", () => openCreate()],
+  ["[data-start-agent]", openNewAgentForm],
   ["[data-agent]", pickAgent],
   [NEW_AGENT, pickNewAgent],
   ["[data-workspace]", pickWorkspace],

@@ -7602,8 +7602,9 @@ is unchecked each time the menu opens; they still count towards activity, and
 hiding them never hides their workspace. Choosing an agent opens both its chat
 and the workspace or project that owns it. Finished workspaces stay folded, and creation and
 management stay with that project. A new agent starts from the agent icon with a
-+ on a workspace's row or, for the project, on its first agent's row; with no
-project agent listed, a New agent row takes its place. `agentMenuView.js` draws the rows, read from
++: beside the search it opens the Inbox's new-agent form (`inboxCreate.js`) on
+the project, which also offers a workspace, and on a workspace's row it opens a
+new chat there. `agentMenuView.js` draws the rows, read from
 the cached rosters through `everyAgentRow`. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and

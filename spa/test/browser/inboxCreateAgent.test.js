@@ -8,7 +8,7 @@ import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOvervie
 import { captureLayout, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { sidePanelModules } from "./sidePanelSeed.mjs";
 
-const modules = { ...sidePanelModules, changes: "src/core/changeEvents.js" };
+const modules = { ...sidePanelModules, changes: "src/core/changeEvents.js", toolbar: "src/core/toolbar.js" };
 const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 
 const PLACEMENTS = {
@@ -50,12 +50,14 @@ async function seed() {
   const answers = {
     "project.ensure_conversation": { entity_id: "project-run" },
     "workspace.ensure_conversation": { entity_id: "workspace-run" },
+    "workspace.create": { workspace: { ...workspace, id: "cut", workspace_id: "cut", workspaceKey: "dev/cut", name: "Cut for this", entity_id: "cut-run" } },
     "agent.add": { created: true, agent: made() },
     "thread.post": { posted_sequence: 1 },
   };
   const call = (method, params) => {
     window.__asked.push({ method, params });
     if (method === "agent.add") window.__onCreated?.();
+    if (method === "workspace.ensure_conversation" && params.workspace_id === "cut") return Promise.resolve({ entity_id: "cut-run" });
     return answers[method] ? Promise.resolve(answers[method]) : new Promise(() => {});
   };
   await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Laptop" }]);
@@ -295,5 +297,58 @@ it.each([
     await expect.poll(() => place(page)).toBe(PLACEMENTS.workspace.hash);
     expect(await asked(page, "workspace.create")).toHaveLength(0);
     expect((await asked(page, "agent.add"))[0]).toMatchObject({ creation_id: "create-1", name: "Rail" });
+  }, { width, height });
+}, 60_000);
+
+/** The Agents menu's New agent button (#445) opens the same form over the page
+ *  on screen. */
+const MENU_STARTS = [
+  { placement: "project", title: "the project", from: "#/device/dev/project/build/workspace/ws/changes", owner: "project-run", hash: PLACEMENTS.project.hash },
+  { placement: "workspace", title: "an existing workspace", from: "#/device/dev/project/build", owner: "workspace-run", hash: PLACEMENTS.workspace.hash },
+  { placement: "new_workspace", title: "a new workspace", from: "#/device/dev/project/build", owner: "cut-run",
+    hash: "#/device/dev/project/build/workspace/cut/changes?agent=ag-new" },
+];
+const MENU_FORMS = [...FORMS, { form: "narrow phone", width: 320, height: 640 }];
+
+async function openMenuForm(page, from) {
+  await page.evaluate(async (link) => {
+    location.hash = link;
+    await window.__layoutModules.toolbar.initToolbar();
+    if (innerWidth <= 900) window.__layoutModules.layout.setPanelOpen(false);
+  }, from);
+  await page.locator('#toolbar [data-select="agents"]').click();
+  await page.locator(".tb-picker [data-start-agent]").click();
+  const form = page.locator(".inbox-create-agent");
+  await form.waitFor();
+  return form;
+}
+
+it.each(MENU_STARTS.flatMap((start) => MENU_FORMS.map((form) => ({ ...start, ...form }))))(
+  "makes an agent in $title from the Agents menu on a $form", async ({ placement, from, owner, hash, form: device, width, height }) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await openInbox(page, basePath);
+      const form = await openMenuForm(page, from);
+      expect(await form.locator("[name=inbox-create-placement]:checked").inputValue()).toBe("project");
+      const choice = form.locator(`[name=inbox-create-placement][value=${placement}]`);
+      await choice.check();
+      if (placement === "workspace") await form.locator("[name=workspace]").selectOption("ws");
+      if (placement === "new_workspace") await form.locator("[name=workspace-label]").fill("Cut for this");
+      await captureLayout(page, `agents-menu-form-${placement}-${device.replace(" ", "-")}.png`);
+      await form.locator("[data-create-agent]").click();
+      await expect.poll(() => place(page)).toBe(hash);
+      expect((await asked(page, "agent.add"))[0]).toMatchObject({ entity_id: owner });
+      expect(await asked(page, "workspace.create")).toHaveLength(placement === "new_workspace" ? 1 : 0);
+      await composer(page).waitFor({ state: "visible" });
+    }, { width, height });
+  }, 60_000);
+
+it.each(MENU_FORMS)("gives the focus back to Agents when the form is closed on a $form", async ({ width, height }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openInbox(page, basePath);
+    await openMenuForm(page, "#/device/dev/project/build");
+    await page.keyboard.press("Escape");
+    await page.locator("#inbox-create-scrim").waitFor({ state: "detached" });
+    expect(await page.locator('#toolbar [data-select="agents"]').evaluate((node) => node === document.activeElement)).toBe(true);
+    expect(await asked(page, "agent.add")).toEqual([]);
   }, { width, height });
 }, 60_000);

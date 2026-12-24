@@ -210,7 +210,7 @@ describe("a reader who is busy with another alert", () => {
   const start = {
     "picked an option": () => option("Staging").click(),
     typed: () => write("Beta"),
-    "has focus in the field": () => part("words").focus(),
+    "put focus in the field": () => part("words").focus(),
   };
 
   it.each(Object.keys(start))("is left there when they have %s, with a notice that leads back", async (how) => {

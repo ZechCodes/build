@@ -31,40 +31,70 @@ import { historyCheckOf } from "./historyStart.js";
  * missing and nothing that would ever ask for it again.
  */
 export function widenCachedThread(address, page, beforeSequence) {
-  if (!address || !page) return Promise.resolve();
-  const arrived = threadPageWithDismissals(page);
+  return page ? widenCachedThreadBy(address, [{ page, beforeSequence }]) : Promise.resolve();
+}
+
+/** The same for pages read one above the other, folded in with one write. */
+function widenCachedThreadBy(address, reads) {
+  if (!address || !reads.length) return Promise.resolve();
   return mergeCachedAtomically(address, (held) => {
-    if (differentThreadGeneration(held, page)) return null;
-    const items = held?.items || [];
-    if (!items.length || threadPageFloor(items, held.activityDigests) !== beforeSequence) return trimThreadHistory(held, page);
-    return trimThreadHistory({
-      ...held,
-      items: mergeThreadItems(items, arrived.items || []),
-      // What the page says about the far end replaces what the last one said:
-      // it is the answer about the floor this window now has.
-      olderItemsRemain: page.has_more === true,
-      ...historyCheckOf(arrived, beforeSequence),
-      activityDigests: mergeActivityDigests(held.activityDigests || [], page),
-    }, page);
+    const widened = reads.reduce((window, read) => widenedThread(window, read) ?? window, held);
+    return widened === held ? null : widened;
   });
 }
 
-/** The one read a rail makes: the page above the window, written where the
- *  panel reads it from. Shared by every kind of work item — a conversation is
- *  paged the same way whatever holds it. */
-async function olderThreadPage(call, { entityId, agentId, beforeSequence, address, threadId, limit }) {
-  const page = await call("thread.page", {
-    entity_id: entityId,
-    ...(agentId ? { agent_id: agentId } : {}),
-    ...threadGenerationParam(threadId),
-    ...threadActivityParam(address?.deviceId),
-    ...threadDismissalsParam(address?.deviceId),
-    before_sequence: beforeSequence,
-    ...(limit ? { limit } : {}),
-  });
-  await widenCachedThread(address, page, beforeSequence);
-  return page;
+function widenedThread(held, { page, beforeSequence }) {
+  if (differentThreadGeneration(held, page)) return null;
+  const arrived = threadPageWithDismissals(page);
+  const items = held?.items || [];
+  if (!items.length || threadPageFloor(items, held.activityDigests) !== beforeSequence) return trimThreadHistory(held, page);
+  return trimThreadHistory({
+    ...held,
+    items: mergeThreadItems(items, arrived.items || []),
+    // What the page says about the far end replaces what the last one said:
+    // it is the answer about the floor this window now has.
+    olderItemsRemain: page.has_more === true,
+    ...historyCheckOf(arrived, beforeSequence),
+    activityDigests: mergeActivityDigests(held.activityDigests || [], page),
+  }, page);
 }
+
+/** The read a rail makes: the page above the window, written where the panel
+ *  reads it from. Shared by every kind of work item — a conversation is paged
+ *  the same way whatever holds it.
+ *
+ *  `pages` lets one ask read that many, one above the other, until
+ *  `enough(floor)`: the record is rewritten whole each time, so a long way up
+ *  is written a stretch at a time. What was read before a failure is kept. */
+async function olderThreadPage(call, { address, beforeSequence, pages = 1, enough = () => false, ...asked }) {
+  const reads = [];
+  try {
+    for (let seek = beforeSequence; seek !== null; seek = seekAbove(reads, { pages, enough })) {
+      reads.push({ page: await requestOlderPage(call, { ...asked, address, beforeSequence: seek }), beforeSequence: seek });
+    }
+  } finally {
+    await widenCachedThreadBy(address, reads.filter(({ page }) => page));
+  }
+  return reads.at(-1).page;
+}
+
+/** Where the next page of a stretch is read from, or null when it is done. */
+function seekAbove(reads, { pages, enough }) {
+  const { page, beforeSequence } = reads.at(-1);
+  if (reads.length >= pages || page?.has_more !== true) return null;
+  const floor = threadPageFloor(threadPageWithDismissals(page).items, page.activity_digests);
+  return floor < beforeSequence && !enough(floor) ? floor : null;
+}
+
+const requestOlderPage = (call, { entityId, agentId, beforeSequence, address, threadId, limit }) => call("thread.page", {
+  entity_id: entityId,
+  ...(agentId ? { agent_id: agentId } : {}),
+  ...threadGenerationParam(threadId),
+  ...threadActivityParam(address?.deviceId),
+  ...threadDismissalsParam(address?.deviceId),
+  before_sequence: beforeSequence,
+  ...(limit ? { limit } : {}),
+});
 
 class BranchRailContext {
   constructor({ deviceId = null, projectId, branch }) {

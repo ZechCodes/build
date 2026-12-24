@@ -3,7 +3,7 @@
 // top of, written into the record the panel paints from.
 
 import { describe, expect, it, beforeEach, vi } from "vitest";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 
 let cache, agentRailContext;
 let createAgentRailContext, widenCachedThread;
@@ -179,6 +179,66 @@ describe("the page above the window", () => {
     await widenCachedThread(address, page, 3);
 
     expect((await cache.readCached(address)).value).toEqual(held);
+  });
+
+  // On the way to a message far up, a page at a time costs a rewrite of the
+  // whole conversation each (#462).
+  describe("read several at a time", () => {
+    const window = (sequence) => ({ items: [item(sequence)], deliveredSequence: sequence, olderItemsRemain: true, activityDigests: [] });
+    /** Two messages a page, down to sequence 1. */
+    const history = () => vi.fn(async (_, { before_sequence: before }) => {
+      const items = [before - 2, before - 1].filter((sequence) => sequence >= 1).map(item);
+      return { items, has_more: before > 3 };
+    });
+    const read = (call, options) => createAgentRailContext({ kind: "branch", deviceId: "dev-1", projectId: "p1", branch: "b" })
+      .olderPage(call, { entityId: "run-1", agentId: "agent-2", address, ...options });
+    const held = async () => (await cache.readCached(address)).value;
+    const seeks = (call) => call.mock.calls.map(([, params]) => params.before_sequence);
+
+    it("folds them into the record in one write", async () => {
+      await cache.writeCached(address, window(20));
+      const call = history();
+      const writes = vi.spyOn(IDBObjectStore.prototype, "put");
+
+      await read(call, { beforeSequence: 20, pages: 4, enough: () => false });
+
+      expect(seeks(call)).toEqual([20, 18, 16, 14]);
+      expect((await held()).items.map(({ data }) => data.sequence)).toEqual([12, 13, 14, 15, 16, 17, 18, 19, 20]);
+      expect((await held()).olderItemsRemain).toBe(true);
+      expect(writes.mock.calls.filter(([record]) => record.value?.items).length).toBe(1);
+      writes.mockRestore();
+    });
+
+    it("stops at the page that is enough, and at the start of the conversation", async () => {
+      await cache.writeCached(address, window(20));
+      const near = history();
+      await read(near, { beforeSequence: 20, pages: 9, enough: (floor) => floor <= 17 });
+      expect(seeks(near)).toEqual([20, 18]);
+
+      await cache.writeCached(address, window(5));
+      const whole = history();
+      await read(whole, { beforeSequence: 5, pages: 9, enough: () => false });
+      expect(seeks(whole)).toEqual([5, 3]);
+      expect((await held()).olderItemsRemain).toBe(false);
+    });
+
+    it("does not ask twice from the same place", async () => {
+      await cache.writeCached(address, window(20));
+      const call = vi.fn(async () => ({ items: [], has_more: true }));
+      await read(call, { beforeSequence: 20, pages: 9, enough: () => false });
+      expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps what was read when a later one fails, and says it failed", async () => {
+      await cache.writeCached(address, window(20));
+      const answer = history();
+      const call = vi.fn((method, params) => (params.before_sequence === 16 ? Promise.reject(new Error("gone")) : answer(method, params)));
+
+      await expect(read(call, { beforeSequence: 20, pages: 9, enough: () => false })).rejects.toThrow("gone");
+
+      expect((await held()).items[0].data.sequence).toBe(16);
+      expect((await held()).olderItemsRemain).toBe(true);
+    });
   });
 
   it("leaves a record that holds no window at all alone", async () => {

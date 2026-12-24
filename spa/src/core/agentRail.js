@@ -238,9 +238,10 @@ import { fieldTraits } from "./fieldTraits.js";
  *  than wait at. */
 const OLDER_ITEMS_TRIGGER_PX = 120;
 
-/** How many messages a page holds on the way to one the reader pressed a
- *  marker for: the most the bridge ships, since nobody watches them arrive. */
-const JUMP_PAGE_MESSAGES = 200;
+/** How history is read on the way to a message the reader pressed a marker
+ *  for, which nobody watches arrive: the most messages the bridge ships in a
+ *  page, and ten pages to each write of the record. */
+const JUMP_STRETCH = { limit: 200, pages: 10 };
 
 /** Where the reader's pin choice is kept. Named for what the flag used to mean
  *  — the panel out or shut — and holding what it means now: docked beside the
@@ -3068,7 +3069,7 @@ function mountRailOnContext(host, context, swap) {
     return { seek, call, addressed, asked: selectedId, address: bindConversationCache().address() };
   };
 
-  const fetchOlderPage = async ({ call, addressed, seek, asked, address }, { quiet, pageLimit }) => {
+  const fetchOlderPage = async ({ call, addressed, seek, asked, address }, { quiet, stretch }) => {
     try {
       return await railContext.olderPage(call, {
         entityId: addressed?.identity.entityId || entity.entityId,
@@ -3076,7 +3077,7 @@ function mountRailOnContext(host, context, swap) {
         threadId: addressed?.identity.threadId,
         beforeSequence: seek.before_sequence,
         address,
-        limit: pageLimit,
+        ...stretch,
       });
     } catch (error) {
       if (!quiet) notifyError("Could not load older messages", error.message);
@@ -3203,7 +3204,8 @@ function mountRailOnContext(host, context, swap) {
     const there = () => asked !== selectedId || reached(olderPageFloor());
     await olderWalk;
     if (there() || !threadCache.hasOlderItems()) return asked === selectedId ? "loaded" : "left";
-    const ended = await readOlderItems(there, { limit: Infinity, quiet: true, pageLimit: JUMP_PAGE_MESSAGES });
+    const enough = (floor) => !standing() || asked !== selectedId || reached(floor);
+    const ended = await readOlderItems(there, { limit: Infinity, quiet: true, stretch: { ...JUMP_STRETCH, enough } });
     if (!standing() || asked !== selectedId || (ended === WALK.stopped && !olderReadRequest())) return "left";
     return ended === WALK.reached || ended === WALK.exhausted ? "loaded" : "failed";
   };

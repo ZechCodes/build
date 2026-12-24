@@ -475,7 +475,7 @@ const sourceFingerprintParts = {
   "core/agentRail.js": ["4d5b364f", "f8c04368", "04cf731b", "b435d61c", "9e89a7c9", "f82d6a89", "f00cbfd9", "d9ce0f72"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
-  "core/agentRailContext.js": ["5645b57b", "88093b6d", "716d3024", "3dc8efb0", "43f09b5d", "6952e1f4", "d7480e32", "d76108ca"],
+  "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],

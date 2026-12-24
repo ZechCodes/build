@@ -94,6 +94,7 @@ pub use mutations::{
     ProjectDeletionPlan,
 };
 pub use writer::StoreWriter;
+mod notice_wakes;
 mod operations;
 mod read_agents;
 mod read_pool;
@@ -609,6 +610,7 @@ impl Store {
         tracker_asks::install(&conn)?;
         task_filing::install(&conn)?;
         alerts::install(&conn)?;
+        notice_wakes::install(&conn)?;
         webhook_inbox::install(&conn)?;
         webhook_hooks::install(&conn)?;
         webhook_outcome_rejections::install(&conn)?;

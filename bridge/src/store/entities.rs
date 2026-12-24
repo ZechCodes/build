@@ -636,6 +636,7 @@ impl Store {
                 ])?;
                 if previous.is_none() {
                     super::alerts::item_inserted(tx, owner_id, agent, item)?;
+                    super::notice_wakes::item_inserted(tx, agent, item)?;
                 }
             }
             // An item can be taken off a conversation (a withdrawn draft), so

@@ -2888,6 +2888,10 @@ store tests both run.
   owner raises an ask for the user. A plain comment on a muted task goes to the
   owner as an ordinary tracker notice. `courier.rs` delivers the queues and
   wakes the owner. A notice overtaken by an answer is followed by a correction.
+- **What the agent that asked is told.** Its ask was answered, dismissed or
+  withdrawn. It stopped to wait for that, so `write_awaited_notice` starts its
+  turn at once and any notice still settling goes with it. Everything the
+  courier tells an owner waits out the 30-second settle window.
 - **Agent tools.** `post_thread_message` and `comment_task` take an `alert`.
   `list_alerts`, `answer_alert` and `clear_alert` (`mcp/alert_tools.rs`,
   `app/alerts/agent_tools.rs`) work on alerts the caller raised or holds. The
@@ -6054,6 +6058,18 @@ its screen. A late delivery writeback, provider Working snapshot or MCP
 progress report cannot start it again after EOF. Checkout abandonment clears
 the marks on the detached roster when its tabs retire. Failed delivery and
 idle demotion clear a working mark whose session never opened or has gone.
+
+A notice from Build is stored at once, but its wake waits out the settle window
+in memory. The transaction that stores the notice also writes a `notice_wakes`
+row (`bridge/src/store/notice_wakes.rs`), so a stop or a crash inside the window
+loses nothing. `resume_after_restart` asks the store which of those messages
+still wait and queues one ordinary turn per agent
+(`app/runtime/resume/waiting_notices.rs`), at once if one of them is an ending
+the agent waits for. It skips an agent the roster already resumed, a removed
+agent, a missing checkout, an archived project and an ask its owner no longer
+holds. A roll that opts out of resuming leaves the rows for the next start. A
+message stored before the table existed has no row and wakes nobody; it goes
+with the agent's next turn. The restart notice and reminders have no row either.
 
 The shutdown and crash rosters drive restart admission. After startup queues
 eligible resumptions, it durably clears any marks without a live session or

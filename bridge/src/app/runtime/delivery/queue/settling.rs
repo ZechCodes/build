@@ -14,8 +14,8 @@
 //! A turn waits one of two ways: until its settle window ends, or with no end
 //! of its own, for the next delivery to its agent (the Complete reminder). Both
 //! stop waiting the moment anything else is delivered to that agent: a direct
-//! message or an assignment is never delayed, and it takes what is waiting
-//! with it.
+//! message, an assignment or the answer to its ask is never delayed, and it
+//! takes what is waiting with it.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};

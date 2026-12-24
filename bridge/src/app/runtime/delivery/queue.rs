@@ -194,6 +194,12 @@ impl DeliveryQueue {
         self.enqueue_waiting(turn, Some(Instant::now() + window));
     }
 
+    /// Queue a turn that wakes its agent now, taking what waits for it along.
+    /// Unlike [`Self::enqueue`] it joins a turn that already carries it.
+    pub(in crate::app) fn enqueue_with_what_waits(&mut self, turn: PendingAgentTurn) {
+        self.enqueue_waiting(turn, Some(Instant::now()));
+    }
+
     /// Queue a turn that never wakes its agent on its own: it goes with the
     /// next turn that does.
     pub(in crate::app) fn enqueue_with_next_delivery(&mut self, turn: PendingAgentTurn) {

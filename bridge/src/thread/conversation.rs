@@ -860,6 +860,13 @@ impl Thread {
             message.settles_alert_notices = receipts;
         }
     }
+    /// The message just posted is to wake its agent.
+    pub(crate) fn wake_for_last_message(&mut self, wake: super::NoticeWake) {
+        if let Some(ThreadItem::Message(message)) = self.items.last_mut() {
+            message.wake = Some(wake);
+        }
+    }
+
     /// Record an outcome the agent reported: its summary as an ordinary agent
     /// message carrying the outcome as a status, and the structured report
     /// attached when the agent wrote one.
@@ -989,6 +996,7 @@ impl Thread {
             settles_alert_notices: Vec::new(),
             raises: None,
             new_post: None,
+            wake: None,
             answers_options_of: None,
         }));
         self.last_message_sequence_summary = sequence;

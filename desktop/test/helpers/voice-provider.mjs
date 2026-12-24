@@ -25,9 +25,11 @@ function loudness(pcm) {
 }
 
 /** One provider connection: it answers speech with a tone, then interrupts
- *  itself so the bridge reports how much of the tone the page played. */
+ *  itself so the bridge reports how much of the tone the page played. It
+ *  speaks an update the same way. From then on every reply also tries to
+ *  create a task without saying which, so no task can come of it. */
 function converse(socket) {
-  const session = { open: true, pcm: [], heardBlocks: 0, playedMs: [] };
+  const session = { open: true, pcm: [], heardBlocks: 0, playedMs: [], replying: false, updates: [], toolOutputs: [] };
   const send = (type, fields) => socket.send(JSON.stringify({ type, ...fields }));
   let turn = 0;
   let reply = null;
@@ -37,6 +39,7 @@ function converse(socket) {
     clearInterval(reply.timer);
     send("response.done", { turn, response: { id: reply.stream.response_id, status: "cancelled" } });
     reply = null;
+    session.replying = false;
   }
 
   function sendBlock() {
@@ -57,7 +60,20 @@ function converse(socket) {
     const stream = { turn, response_id: `response-${turn}`, output_index: 0 };
     send("response.output_item.added", { ...stream, item: { type: "message", role: "assistant", id: `item-${turn}` } });
     reply = { stream: { ...stream, item_id: `item-${turn}` }, blocks: 0, timer: setInterval(sendBlock, BLOCK_MS) };
+    session.replying = true;
+    if (session.updates.length) callCreateTask({ ...stream, output_index: 1 });
   }
+
+  function callCreateTask(stream) {
+    const call = { name: "create_task", call_id: `call-${turn}` };
+    send("response.output_item.added", { ...stream, item: { type: "function_call", id: `tool-${turn}`, ...call } });
+    send("response.function_call_arguments.done", { ...stream, item_id: `tool-${turn}`, ...call, arguments: "{}" });
+  }
+
+  const createItem = {
+    message: ({ content }) => session.updates.push(content[0].text),
+    function_call_output: ({ output }) => session.toolOutputs.push(output),
+  };
 
   const handlers = {
     "session.update": ({ session: wanted }) => send("session.updated", { session: { ...wanted, audio } }),
@@ -66,8 +82,13 @@ function converse(socket) {
       session.pcm.push(pcm);
       if (loudness(pcm) < HEARD_RMS) return;
       session.heardBlocks += 1;
-      if (!reply) startReply();
+      if (reply) return;
+      send("input_audio_buffer.speech_started");
+      send("input_audio_buffer.speech_stopped");
+      startReply();
     },
+    "conversation.item.create": ({ item }) => createItem[item.type](item),
+    "response.create": startReply,
     "conversation.item.truncate": (event) => {
       session.playedMs.push(event.audio_end_ms);
       endReply();

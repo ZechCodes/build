@@ -198,7 +198,9 @@ the fixture bridge and the test serves a synthetic provider on a free loopback
 port. Chromium plays the WAV as the microphone, and the app's own permission
 policy has to grant it. The group connects the device and turns on voice in the
 real pages, then checks the audio in both directions, a refused subframe,
-a session renewal during audio, Stop, and a killed page. Sound is muted.
+a session renewal during audio, a spoken update, Stop, and a killed page. After
+the update the provider tries to create a task, which the page must refuse until
+it hears speech again. Sound is muted.
 `received.pcm` in the run directory holds what the provider heard, as 24 kHz
 mono PCM16. This group opens a real window on the X display in `DISPLAY`, so
 run it under Xvfb to keep it off your desktop. Electron 44 crashes in its

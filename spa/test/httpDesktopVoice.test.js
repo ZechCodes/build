@@ -32,6 +32,7 @@ function nativeApi(held) {
   return {
     api, listeners, id, emit,
     answer: (value) => answers.shift()(value),
+    sent: () => JSON.parse(new TextDecoder().decode(api.voiceSend.mock.lastCall[1])),
     frame(body, seq = sequence) {
       const data = new TextEncoder().encode(JSON.stringify({ v: 1, stream: streamId, seq, ...body }));
       sequence = seq + 1;
@@ -91,6 +92,31 @@ describe("voice in the desktop app", () => {
     const f = await setup(opening({ capabilities: ["voice.tools.v1"], controls: 2 }));
     await f.talk({ tools: voiceTools.definitions });
     expect(f.api.voiceOpen.mock.lastCall[2]).toEqual({ opening_generation: "generation", tools: voiceTools.definitions });
+  });
+
+  it("speaks an update through the app, and passes on the mark on the calls that follow", async () => {
+    const f = await setup(opening({ capabilities: ["voice.tools.v1", "voice.announcements.v1"], controls: 2 }));
+    const onToolCall = vi.fn(async () => ({ error: "user_must_ask" }));
+    const session = await f.talk({ tools: [{ ...voiceTools.definitions[0], name: "create_task" }], onToolCall });
+    expect(session.announce("Task 7 is finished.")).toBe(true);
+    expect(f.sent()).toMatchObject({ kind: "conversation.item.create", item: {
+      type: "message", role: "user", content: [{ type: "input_text", text: "Task 7 is finished." }],
+    } });
+
+    const call = { kind: "response.function_call_arguments.done", response_id: "response-1", name: "create_task",
+      arguments: {}, remaining_ms: 12_000 };
+    f.frame({ ...call, call_id: "call-1", unprompted: true });
+    expect(onToolCall.mock.lastCall[0]).toMatchObject({ id: "call-1", unprompted: true });
+    await vi.waitFor(() => expect(f.sent().item).toMatchObject({ call_id: "call-1", output: '{"error":"user_must_ask"}' }));
+    f.frame({ ...call, call_id: "call-2" });
+    expect(onToolCall.mock.lastCall[0]).not.toHaveProperty("unprompted");
+  });
+
+  it("sends no update to a bridge that can't speak one", async () => {
+    const f = await setup(opening({ controls: 2 }));
+    const session = await f.talk();
+    expect(session.announce("Task 7 is finished.")).toBe(false);
+    expect(f.api.voiceSend).not.toHaveBeenCalled();
   });
 
   it("keeps frames that arrive before the app says voice is open", async () => {

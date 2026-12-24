@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
 
-function fixture({ schema = async () => [], current = () => true, openStream } = {}) {
+function fixture({ schema = async () => [], current = () => true, openStream, onHeard } = {}) {
   const calls = [];
   const audioReady = Promise.withResolvers();
   const audio = {
@@ -19,7 +19,7 @@ function fixture({ schema = async () => [], current = () => true, openStream } =
   const session = connectVoiceSession({
     authority: { current, open },
     startAudio: audioStart, canSend: () => send, signal: abort.signal,
-    schema, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
+    schema, onHeard, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
   });
   return { audio, audioStart, audioReady, open, stream, session, calls, abort, sending: (value) => { send = value; } };
 }
@@ -85,7 +85,8 @@ it("releases a late stream after authority ends during admission", async () => {
 });
 
 it("keeps input live during playback and forwards the played prefix at a cut", async () => {
-  const { audio, audioStart, audioReady, open, session, stream, sending } = fixture();
+  const onHeard = vi.fn();
+  const { audio, audioStart, audioReady, open, session, stream, sending } = fixture({ onHeard });
   audioReady.resolve();
   await session.ready;
   sending(true);
@@ -101,4 +102,6 @@ it("keeps input live during playback and forwards the played prefix at a cut", a
   expect(stream.consumed).toHaveBeenCalledWith(3, false, 48);
   outgoing.onBargeIn();
   expect(stream.interrupt).toHaveBeenCalledOnce();
+  outgoing.onHeard();
+  expect(onHeard).toHaveBeenCalledOnce();
 });

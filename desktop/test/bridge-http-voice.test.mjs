@@ -31,7 +31,7 @@ function voiceOpening(change = () => {}) {
     grant_expires_at: new Date(Date.now() + 30_000).toISOString(),
     greeting: {
       api_version: "3.41.0", bridge_epoch: "epoch-one", journal_incarnation: "journal",
-      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1"],
+      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1"],
       voice: { adapter: "edgeinstant", model: "Test voice", controls: 2 },
     },
     transport: {
@@ -43,6 +43,10 @@ function voiceOpening(change = () => {}) {
   };
   change(value);
   return value;
+}
+
+function dropCapability({ greeting }, dropped) {
+  greeting.capabilities = greeting.capabilities.filter((capability) => capability !== dropped);
 }
 
 function json(response, status, body) {
@@ -317,6 +321,26 @@ test("voice refuses malformed or oversized page messages without ending the sess
   await sendsAudio(h);
 });
 
+const spokenUpdate = (text) => ({ kind: "conversation.item.create", item: {
+  type: "message", role: "user", content: [{ type: "input_text", text }],
+} });
+
+test("a spoken update reaches the bridge, and the mark on the calls after it reaches the page", async (t) => {
+  const h = await connect(t);
+  await sendsAudio(h, spokenUpdate("Task 7 is finished."));
+  await receivesAudio(h, { kind: "response.function_call_arguments.done", response_id: "response-1", call_id: "call-1",
+    name: "create_task", arguments: { text: "Tidy up" }, remaining_ms: 12_000, unprompted: true });
+});
+
+test("a spoken update gets the same size and type checks as any other page message", async (t) => {
+  const h = await connect(t);
+  const update = spokenUpdate("Task 7 is finished.");
+  const oversized = frame(spokenUpdate("x".repeat(16 * 1024)));
+  for (const bytes of [update, JSON.stringify(update), [...frame(update)], new Uint16Array(frame(update)), new Uint8Array(oversized)])
+    assert.equal((await h.invoke("voiceSend", [attempt, bytes])).error.code, "invalid_params");
+  await sendsAudio(h, update);
+});
+
 test("a message at the 16 KiB limit passes in both directions", async (t) => {
   const h = await connect(t);
   const pad = 16 * 1024 - frame({ pad: "" }).length;
@@ -499,7 +523,8 @@ for (const [name, change] of [
   ["bridge epoch", (value) => { value.greeting.bridge_epoch = "epoch-two"; }],
   ["voice model", (value) => { value.greeting.voice.model = "Other voice"; }],
   ["voice controls", (value) => { delete value.greeting.voice.controls; }],
-  ["voice tools", (value) => { value.greeting.capabilities.pop(); }],
+  ["voice tools", (value) => dropCapability(value, "voice.tools.v1")],
+  ["spoken updates", (value) => dropCapability(value, "voice.announcements.v1")],
   ["voice protocol", (value) => { delete value.transport.voice_websocket; }],
 ]) test("a renewal that changes the " + name + " ends voice for this Opening", { timeout: 5000 }, async (t) => {
   const h = await renewable(t);

@@ -341,6 +341,7 @@ fn voice_tool_contract_binds_result_to_one_live_call() {
         call_id: "call_1".into(),
         name: "find_tasks".into(),
         arguments: json!({"query":"Layout"}).as_object().unwrap().clone(),
+        unprompted: false,
     };
     calls.open(&call, now).unwrap();
     let approved = now + Duration::from_secs(31);
@@ -389,6 +390,7 @@ fn provider_cancellation_retires_only_reported_live_tool_calls() {
                     call_id: id.into(),
                     name: "find_tasks".into(),
                     arguments: Default::default(),
+                    unprompted: false,
                 },
                 now,
             )
@@ -507,6 +509,245 @@ async fn browser_controls_generate_silence_in_bridge_and_cut_to_the_partial_pref
         let live = browser.next().await.unwrap().unwrap();
         let live: Value = serde_json::from_slice(&live.into_data()).unwrap();
         assert_eq!(live["kind"], "heartbeat");
+        drop(browser);
+        task.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn an_announcement_is_one_bounded_line_of_typed_text() {
+    let stream = Uuid::new_v4();
+    let mut wire = Wire::new(stream);
+    let mut receive = |seq: u64, item: serde_json::Value| {
+        let frame = json!({
+            "v": 1, "stream": stream.to_string(), "seq": seq,
+            "kind": "conversation.item.create", "item": item,
+        });
+        wire.receive(&serde_json::to_vec(&frame).unwrap())
+    };
+    let said = |text: &str| {
+        json!({
+            "type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": text}],
+        })
+    };
+    for refused in [
+        said("  "),
+        said("two\nlines"),
+        said(&"a".repeat(513)),
+        json!({"type": "message", "role": "system", "content": [{"type": "input_text", "text": "Hi"}]}),
+        json!({"type": "message", "role": "user", "content": []}),
+        json!({"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "One"}, {"type": "input_text", "text": "Two"}]}),
+        json!({"type": "message", "role": "user", "extra": 1, "content": [{"type": "input_text", "text": "Hi"}]}),
+    ] {
+        assert!(receive(0, refused).is_err());
+    }
+    assert!(matches!(
+        receive(0, said("Task 31 is ready for review.")),
+        Ok(ClientFrame::Announcement(line)) if line.text() == "Task 31 is ready for review."
+    ));
+    let result = json!({"type": "function_call_output", "call_id": "call_1", "output": "{}"});
+    assert!(matches!(
+        receive(1, result),
+        Ok(ClientFrame::ToolResult(result)) if result.call_id == "call_1"
+    ));
+}
+
+#[tokio::test]
+async fn an_announcement_reaches_the_provider_only_while_nothing_is_playing_or_held() {
+    use super::{send_synthetic_response, synthetic_provider, VoiceService};
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use tokio::time::timeout;
+    use tokio_tungstenite::{
+        tungstenite::{protocol::Role, Message},
+        WebSocketStream,
+    };
+
+    timeout(Duration::from_secs(5), async {
+        let (port, provider) = synthetic_provider().await;
+        let (bridge, client) = tokio::io::duplex(32 * 1024);
+        let service = VoiceService::for_test(port);
+        let task = tokio::spawn(async move {
+            let permit = service.reserve().unwrap();
+            let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
+            let tools = super::ToolDefinitions::default();
+            service.run(&mut socket, permit, tools, || true).await;
+        });
+        let mut browser = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut provider = provider.await.unwrap();
+        let ready = browser.next().await.unwrap().unwrap();
+        let ready: Value = serde_json::from_slice(&ready.into_data()).unwrap();
+        let packet = |seq, mut frame: Value| {
+            frame["v"] = json!(1);
+            frame["stream"] = ready["stream"].clone();
+            frame["seq"] = json!(seq);
+            Message::Binary(serde_json::to_vec(&frame).unwrap())
+        };
+        let announce = |seq, text: &str| {
+            packet(
+                seq,
+                json!({"kind":"conversation.item.create", "item":{
+                    "type":"message", "role":"user",
+                    "content":[{"type":"input_text", "text":text}],
+                }}),
+            )
+        };
+        let hold = |seq, held, generation| {
+            packet(
+                seq,
+                json!({"kind":"build.hold", "held":held, "turn":0, "samples":0, "generation":generation}),
+            )
+        };
+
+        browser.send(hold(0, true, 1)).await.unwrap();
+        browser.send(announce(1, "Held")).await.unwrap();
+        browser.send(hold(2, false, 2)).await.unwrap();
+        browser.send(announce(3, "Task 7 is finished.")).await.unwrap();
+        let mut said = Vec::new();
+        while said.len() < 2 {
+            let sent = provider.next().await.unwrap().unwrap();
+            let sent: Value = serde_json::from_str(sent.to_text().unwrap()).unwrap();
+            if sent["type"] != "input_audio_buffer.append" {
+                said.push(sent);
+            }
+        }
+        assert_eq!(
+            said,
+            [
+                json!({"type":"conversation.item.create", "item":{
+                    "type":"message", "role":"user",
+                    "content":[{"type":"input_text", "text":"Task 7 is finished."}],
+                }}),
+                json!({"type":"response.create"}),
+            ]
+        );
+
+        send_synthetic_response(&mut provider, 35).await;
+        loop {
+            let frame = browser.next().await.unwrap().unwrap();
+            let Message::Binary(frame) = frame else { continue };
+            let frame: Value = serde_json::from_slice(&frame).unwrap();
+            if frame["kind"] == "response.output_audio.delta" {
+                break;
+            }
+        }
+        // The synthetic reply is still open, so this line would talk over it.
+        browser.send(announce(4, "Over the reply")).await.unwrap();
+        let marker = STANDARD.encode([91; BLOCK_BYTES]);
+        browser
+            .send(packet(
+                5,
+                json!({"kind":"input_audio_buffer.append", "start":0, "audio":marker}),
+            ))
+            .await
+            .unwrap();
+        loop {
+            let sent = provider.next().await.unwrap().unwrap();
+            let sent: Value = serde_json::from_str(sent.to_text().unwrap()).unwrap();
+            assert_eq!(sent["type"], "input_audio_buffer.append");
+            if sent["audio"] == marker {
+                break;
+            }
+        }
+        drop(browser);
+        task.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn calls_made_while_speaking_an_announcement_are_marked_until_the_user_speaks() {
+    use super::edgeinstant::tests::{send_synthetic_call, synthetic_provider_offered};
+    use super::{ToolDefinitions, VoiceService};
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use tokio::time::timeout;
+    use tokio_tungstenite::{
+        tungstenite::{protocol::Role, Message},
+        WebSocketStream,
+    };
+
+    timeout(Duration::from_secs(5), async {
+        let tools: ToolDefinitions = serde_json::from_value(json!([{
+            "name":"create_task", "description":"File a task",
+            "parameters":{"type":"object", "properties":{"title":{"type":"string"}},
+                "required":["title"], "additionalProperties":false}
+        }]))
+        .unwrap();
+        let (port, provider) = synthetic_provider_offered(&tools).await;
+        let (bridge, client) = tokio::io::duplex(32 * 1024);
+        let service = VoiceService::for_test(port);
+        let task = tokio::spawn(async move {
+            let permit = service.reserve().unwrap();
+            let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
+            service.run(&mut socket, permit, tools, || true).await;
+        });
+        let mut browser = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut provider = provider.await.unwrap();
+        let ready = browser.next().await.unwrap().unwrap();
+        let ready: Value = serde_json::from_slice(&ready.into_data()).unwrap();
+        let item = |seq, item: Value| {
+            let frame = json!({"v":1, "stream":ready["stream"], "seq":seq,
+                "kind":"conversation.item.create", "item":item});
+            Message::Binary(serde_json::to_vec(&frame).unwrap())
+        };
+        let arguments = json!({"title":"Nobody asked for this"});
+
+        browser
+            .send(item(
+                0,
+                json!({"type":"message", "role":"user",
+                    "content":[{"type":"input_text", "text":"Task 7 is finished."}]}),
+            ))
+            .await
+            .unwrap();
+        while !provider
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .to_text()
+            .unwrap()
+            .contains("response.create")
+        {}
+
+        let mut marks = Vec::new();
+        for turn in 1..=4 {
+            if turn == 3 {
+                for kind in ["speech_started", "speech_stopped"] {
+                    let event = json!({"type":format!("input_audio_buffer.{kind}")});
+                    provider
+                        .send(Message::Text(event.to_string()))
+                        .await
+                        .unwrap();
+                }
+            }
+            send_synthetic_call(&mut provider, turn, "create_task", &arguments).await;
+            let call = loop {
+                let frame = browser.next().await.unwrap().unwrap();
+                let Message::Binary(frame) = frame else { continue };
+                let frame: Value = serde_json::from_slice(&frame).unwrap();
+                if frame["kind"] == "response.function_call_arguments.done" {
+                    break frame;
+                }
+            };
+            assert_eq!(call["arguments"], arguments);
+            marks.push(call.get("unprompted").cloned());
+            browser
+                .send(item(
+                    turn,
+                    json!({"type":"function_call_output", "call_id":call["call_id"], "output":"{}"}),
+                ))
+                .await
+                .unwrap();
+        }
+        // The second reply only follows the first one's tool result.
+        assert_eq!(marks, [Some(json!(true)), Some(json!(true)), None, None]);
         drop(browser);
         task.await.unwrap();
     })

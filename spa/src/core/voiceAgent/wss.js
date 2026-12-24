@@ -1,4 +1,5 @@
 import { VOICE_PROTOCOL } from "./descriptor.js";
+import { createAnnouncement } from "./announcement.js";
 import { createToolFrames, toolFrame } from "./toolFrames.js";
 
 const FRAME_BYTES = 16 * 1024;
@@ -48,7 +49,7 @@ function nextOutput(frame, cursor) {
   return pcm;
 }
 
-function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
+function wireState({ onAudio, onCut, finish, controls, announcements, watchPlayback }) {
   let inputNext = 0;
   let rendered = { turn: 0, end: 0 };
   let serverRetiredTurn = 0;
@@ -60,6 +61,7 @@ function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
   let holdGeneration = 0;
   const pending = [];
   const output = { block: 0, turn: 0, end: 0 };
+  const announcement = createAnnouncement();
   function cut(turn) {
     const fallback = rendered.turn === turn ? rendered.end : 0;
     retiredTurn = Math.max(retiredTurn, turn);
@@ -70,12 +72,20 @@ function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
     return samples;
   }
 
+  function interrupt(send) {
+    const { turn } = output;
+    if (!controls || suppressOutput || turn <= retiredTurn) return true;
+    const samples = cut(turn);
+    return send({ kind: "playback.interrupt", turn, samples });
+  }
+
   const receive = {
-    "response.output_audio.delta"(frame) {
+    "response.output_audio.delta"(frame, send) {
       const pcm = nextOutput(frame, output);
       const { block, turn, start } = frame;
       if (turn <= serverRetiredTurn) badFrame();
       if (suppressOutput) retiredTurn = Math.max(retiredTurn, turn);
+      if (announcement.mustStop(turn)) interrupt(send);
       if (turn <= retiredTurn) return;
       // Sequence the full reply even if the local playback queue is full.
       if (pending.length >= WORKLET_BLOCKS) return;
@@ -136,11 +146,17 @@ function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
       const samples = held ? cut(turn) : 0;
       return send({ kind: "build.hold", held, turn, samples, generation: holdGeneration });
     },
-    interrupt(send) {
-      const { turn } = output;
-      if (!controls || suppressOutput || turn <= retiredTurn) return true;
-      const samples = cut(turn);
-      return send({ kind: "playback.interrupt", turn, samples });
+    interrupt,
+    announce(text, send) {
+      if (!announcements || held || suppressOutput) return false;
+      announcement.requested(output.turn);
+      return send({ kind: "conversation.item.create", item: {
+        type: "message", role: "user", content: [{ type: "input_text", text }],
+      } });
+    },
+    setTalking(talking, send) {
+      announcement.setTalking(talking);
+      if (announcement.mustStop(output.turn)) interrupt(send);
     },
     consumed(block, played, samples) {
       const current = pending.shift();
@@ -156,18 +172,20 @@ function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
 }
 
 export async function openVoiceWebSocket({
-  url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, tools, onToolCall, onToolRetired,
+  url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, onToolCall, onToolRetired,
 }) {
   const ticket = await issueTicket(signal);
   if (signal?.aborted || !isCurrent()) throw new Error("scope_ended");
   if (typeof ticket !== "string" || !ticketShape.test(ticket)) badFrame();
   return attachVoiceSocket(
     createWebSocket(url, [VOICE_PROTOCOL, `ticket.${ticket}`]),
-    { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired },
+    { signal, isCurrent, onAudio, onCut, onEnd, controls, announcements, tools, onToolCall, onToolRetired },
   );
 }
 
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired }) {
+export function attachVoiceSocket(socket, {
+  signal, isCurrent, onAudio, onCut, onEnd, controls, announcements, tools, onToolCall, onToolRetired,
+}) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -202,7 +220,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, o
     clearTimeout(playbackWatchdog);
     if (pending) playbackWatchdog = setTimeout(() => finish("slow_peer"), MEDIA_STALL_MS);
   };
-  const state = wireState({ onAudio, onCut, finish, controls, watchPlayback });
+  const state = wireState({ onAudio, onCut, finish, controls, announcements, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
   const toolState = createToolFrames({ tools, onToolCall, onToolRetired, live });
   const abort = () => finish("scope_ended");
@@ -238,6 +256,8 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, o
     setInputGate: (open) => !closed && state.setInputGate(open, send),
     setHold: (held) => !closed && state.setHold(held, send),
     interrupt: () => !closed && state.interrupt(send),
+    announce: (text) => !closed && state.announce(text, send),
+    setTalking: (talking) => { if (!closed) state.setTalking(talking, send); },
     close: () => finish("stopped", false),
   };
 

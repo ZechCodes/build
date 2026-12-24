@@ -130,7 +130,7 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
       const { onAudio, onCut, onEnd, onToolCall, onToolRetired } = options;
       const ready = attachVoiceSocket(socket, {
         signal, isCurrent, onAudio, onCut, onToolCall, onToolRetired,
-        controls: support.controls === 2, tools: request.tools,
+        controls: support.controls === 2, announcements: support.announcements === true, tools: request.tools,
         onEnd: (code) => { release(); onEnd?.(reason(code)); },
       });
       socket.start();

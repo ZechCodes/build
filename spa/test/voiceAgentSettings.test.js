@@ -2,6 +2,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
+import { updateUiState } from "../src/core/localUiState.js";
 import { readUiRecord, wipeUiRecords } from "../src/core/localUiStore.js";
 import { captureVoiceSettingsAccount, readVoiceSettings, saveVoiceSettings, voiceSettingsAddress, watchVoiceSettings } from "../src/core/voiceAgent/settings.js";
 import { createVoicePolicy, VOICE_PERMISSION_ROWS, voicePermission } from "../src/core/voiceAgent/policy.js";
@@ -40,6 +41,25 @@ it("persists settings per account, merges concurrent edits and fences an account
   await wipeUiRecords();
   expect(await readVoiceSettings(other)).toMatchObject({ enabled: false, permissions: {} });
   expect(await readVoiceSettings(signIn(A))).toMatchObject({ enabled: true, provider });
+});
+
+it("speaks every kind of update until one is turned off, and keeps each choice", async () => {
+  const account = signIn(A);
+  const spoken = { decision: "spoken", blocker: "spoken", review: "spoken", finished: "spoken" };
+  expect((await readVoiceSettings(account)).announcements).toEqual(spoken);
+  await Promise.all([
+    saveVoiceSettings(account, { announcements: { finished: "off" } }),
+    saveVoiceSettings(account, { announcements: { review: "off" } }),
+  ]);
+  await saveVoiceSettings(account, { announcements: { blocker: "loudly", other: "spoken" } });
+  await saveVoiceSettings(account, { enabled: true });
+  expect((await readVoiceSettings(account)).announcements).toEqual({ ...spoken, finished: "off", review: "off" });
+});
+
+it("stays quiet for a saved update choice it cannot read", async () => {
+  const account = signIn(A);
+  await updateUiState(voiceSettingsAddress(A), () => ({ version: 1, revision: 1, announcements: { finished: "later", review: "spoken" } }));
+  expect((await readVoiceSettings(account)).announcements).toMatchObject({ finished: "off", review: "spoken" });
 });
 
 it("stops voice in this tab immediately on disable and reports committed changes", async () => {

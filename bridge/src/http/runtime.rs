@@ -1164,6 +1164,7 @@ fn advertise_voice(
     };
     capabilities.push(json!("voice.duplex.v1"));
     capabilities.push(json!("voice.tools.v1"));
+    capabilities.push(json!("voice.announcements.v1"));
     greeting["voice"] =
         json!({"adapter": "edgeinstant", "model": voice.service.model(), "controls": 2});
     transport["voice_websocket"] = json!({

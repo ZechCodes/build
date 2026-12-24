@@ -61,6 +61,7 @@ async function qualify() {
   console.log("PASS the page played the provider's reply and reported how much it played");
   await assertSubframeRefused();
   await assertLeaseRenewalKeepsAudio();
+  await assertUpdateIsSpoken();
   await stopVoice();
 
   await startVoice();
@@ -143,6 +144,38 @@ async function assertLeaseRenewalKeepsAudio() {
   await wait(async () => (await provider(0)).heardBlocks > heardBlocks + 40, "speech after the renewal");
   assert.equal((await provider(0)).open, true);
   console.log("PASS audio kept flowing on one connection through a session renewal");
+}
+
+// Muting leaves a quiet moment, which the looping speech never does. The words
+// come from here because the fixture has no agent whose work could prompt them.
+async function assertUpdateIsSpoken() {
+  const update = "Synthetic task 7 is finished.";
+  await click("[data-voice-action=mute]");
+  await sleep(500);
+  await wait(async () => (await provider(0)).replying === false, "the reply to end");
+  const { playedMs } = await provider(0);
+  assert.equal(await announce(update), true, "the page must offer to speak updates");
+  await wait(async () => (await provider(0)).playedMs.length > playedMs.length, "the update to be spoken");
+  await wait(async () => (await provider(0)).toolOutputs.length > 0, "an answer to the call after the update");
+  const spoken = await provider(0);
+  assert.deepEqual(spoken.updates, [update]);
+  assert.ok(spoken.playedMs.at(-1) > 0, "the page must play the update");
+  assert.deepEqual(spoken.toolOutputs.map((output) => JSON.parse(output)), [{ error: "user_must_ask" }]);
+  console.log("PASS the provider spoke an update, and the page refused the change it then tried to make");
+
+  await click("[data-voice-action=mute]");
+  await wait(async () => (await provider(0)).toolOutputs.length > 1, "an answer to a call after speech");
+  assert.deepEqual(JSON.parse((await provider(0)).toolOutputs[1]), { error: "invalid_arguments" });
+  console.log("PASS the page considered changes again once it heard speech");
+}
+
+// The app exports its one voice controller under a name the build picks.
+function announce(text) {
+  return evaluate(`(async () => {
+    const chunk = performance.getEntriesByType("resource").find(({ name }) => /\\/assets\\/app-[^/]+\\.js$/u.test(name));
+    const controller = Object.values(await import(chunk.name)).find((value) => typeof value?.canAnnounce === "function");
+    return controller.announce(${JSON.stringify(text)});
+  })()`);
 }
 
 async function killRenderer() {

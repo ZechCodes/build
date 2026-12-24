@@ -8,6 +8,7 @@ import { dialBridge, ticketDeadline, ticketResponse, tokenDeadline, validUpgrade
 const PROTOCOL = "build.voice.v1";
 const VOICE = "voice.duplex.v1";
 const TOOLS = "voice.tools.v1";
+const ANNOUNCEMENTS = "voice.announcements.v1";
 const FRAME_BYTES = 16 * 1024;
 const REQUEST_BYTES = 12 * 1024;
 const RESPONSE_BYTES = 1024;
@@ -44,7 +45,7 @@ function voiceBinding({ transport, greeting }) {
       typeof adapter === "string" && typeof model === "string",
     identity: JSON.stringify([
       greeting.bridge_epoch, version, protocol, adapter, model, controls,
-      capabilities.includes(VOICE), capabilities.includes(TOOLS),
+      ...[VOICE, TOOLS, ANNOUNCEMENTS].map((capability) => capabilities.includes(capability)),
     ]),
   };
 }

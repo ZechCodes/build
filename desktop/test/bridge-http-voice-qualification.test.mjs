@@ -19,7 +19,7 @@ test("voice qualification carries synthetic speech through the real desktop app"
   const { sessions } = await startVoiceProvider(t, port);
   const evidence = resolve(fixture.runDir, "voice-provider.json");
   const publish = setInterval(() => {
-    const summary = sessions.map(({ open, pcm, heardBlocks, playedMs }) => ({ open, blocks: pcm.length, heardBlocks, playedMs }));
+    const summary = sessions.map(({ pcm, ...session }) => ({ ...session, blocks: pcm.length }));
     void writeFile(evidence, JSON.stringify(summary));
   }, 100);
   t.after(() => clearInterval(publish));

@@ -2,12 +2,14 @@
 //! reply into its answer. The write that stores one records the other.
 
 use super::super::StoreError;
-use super::{close, conditions, load, notices, raise, venue, NewAlert};
+use super::posts::{self, Post};
+use super::{close, conditions, load, notices, raise, NewAlert};
 use crate::agent::Agent;
 use crate::alert::{
-    AlertDraft, AlertKind, AlertResolution, AlertSource, AlertState, CheckedAlertDraft,
+    AlertDraft, AlertKind, AlertNoticeReceipt, AlertResolution, AlertSource, AlertState,
+    CheckedAlertDraft,
 };
-use crate::thread::{MessageOptionDraft, ThreadItem, ThreadMessage};
+use crate::thread::{MessageOptionDraft, NewPost, ThreadItem, ThreadMessage};
 use crate::tracker::{Actor, TaskComment};
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -55,7 +57,7 @@ fn attached(raised: &AlertDraft, body: &str) -> Option<CheckedAlertDraft> {
 }
 
 /// A comment or message that says nothing still asks, so it gets a line.
-fn draft(
+pub(super) fn draft(
     kind: AlertKind,
     options: Vec<MessageOptionDraft>,
     body: &str,
@@ -130,41 +132,31 @@ pub(in crate::store) fn item_inserted(
         }
     };
     for receipt in &message.settles_alert_notices {
-        notices::delivered(tx, receipt, &agent.id)?;
+        match receipt {
+            AlertNoticeReceipt::Notice { seq, holding } => {
+                notices::delivered(tx, *seq, holding.as_ref(), &agent.id)?;
+            }
+            AlertNoticeReceipt::Post { seq } => posts::delivered(tx, *seq)?,
+        }
     }
     if let Some(offer) = &message.answers_options_of {
         return option_reply_inserted(tx, agent, offer, message);
     }
-    match message_draft(message) {
-        Some(draft) => raise(tx, message_alert(tx, owner_id, agent, message, draft)?),
+    let post = Post::of(owner_id, agent, message);
+    let draft = message_draft(message);
+    let handed = match message.new_post {
+        Some(NewPost::Blocked) => true,
+        // An alert is routed by itself, and its message with it.
+        Some(NewPost::Said) => draft.is_none(),
+        None => false,
+    };
+    if handed {
+        posts::queue(tx, &post, message.new_post == Some(NewPost::Blocked))?;
+    }
+    match draft {
+        Some(draft) => raise(tx, post.alert(tx, draft)?),
         None => Ok(()),
     }
-}
-
-fn message_alert(
-    tx: &Transaction<'_>,
-    owner_id: &str,
-    agent: &Agent,
-    message: &ThreadMessage,
-    draft: CheckedAlertDraft,
-) -> Result<NewAlert, StoreError> {
-    Ok(NewAlert {
-        id: message_alert_id(&agent.thread.id, &message.id),
-        source: AlertSource::Agent {
-            entity_id: owner_id.into(),
-            agent_id: agent.id.clone(),
-            message_id: Some(message.id.clone()),
-        },
-        project_path: venue::project_path(tx, owner_id)?,
-        thread_id: Some(agent.thread.id.clone()),
-        raised_by: Actor::Agent {
-            agent_id: agent.id.clone(),
-        },
-        draft,
-        body: Some(message.body.clone()),
-        assigned_to_user: false,
-        created_at: message.created_at.clone(),
-    })
 }
 
 /// The reply is itself what the raiser is told, so it queues no notice.

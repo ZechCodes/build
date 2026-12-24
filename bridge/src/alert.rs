@@ -333,12 +333,18 @@ impl AlertHolder {
     }
 }
 
-/// The queued notice a message delivers, settled as the message is stored.
+/// What a message delivers from the store's queues, settled as the message is
+/// stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AlertNoticeReceipt {
-    pub seq: i64,
-    /// The alert whose holding the message speaks of, checked once more then.
-    pub holding: Option<String>,
+pub enum AlertNoticeReceipt {
+    Notice {
+        seq: i64,
+        /// The alert whose holding the message speaks of, checked once more
+        /// then.
+        holding: Option<String>,
+    },
+    /// Another agent's post, handed to its owner.
+    Post { seq: i64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

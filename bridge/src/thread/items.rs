@@ -778,6 +778,18 @@ pub struct ThreadMessage {
     /// the record nor the wire carries it.
     #[serde(skip)]
     pub raises: Option<Box<crate::alert::AlertDraft>>,
+    /// Set while the agent's own post is on its way to the store, which hands
+    /// it to the agent's owner when it is due there. Never stored, so a thread
+    /// written again hands nothing on twice.
+    #[serde(skip)]
+    pub new_post: Option<NewPost>,
+}
+
+/// What an agent's post reports, as far as its owner is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewPost {
+    Said,
+    Blocked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

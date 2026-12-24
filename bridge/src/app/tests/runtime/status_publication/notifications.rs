@@ -250,6 +250,7 @@ fn a_provider_stop_after_a_completion_report_publishes_while_a_sibling_works() {
                 still_working: false,
                 attachments: Vec::new(),
                 waiting: false,
+                blocked: false,
                 alert: None,
             },
         )

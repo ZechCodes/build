@@ -407,6 +407,7 @@ async fn control_agent(
                 body: format!("busy progress {round}"),
                 still_working: true,
                 waiting: false,
+                blocked: false,
                 alert: None,
                 attachments: vec![],
             },

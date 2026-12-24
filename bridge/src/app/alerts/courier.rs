@@ -4,6 +4,7 @@
 
 use super::holder_notice::HolderNews;
 use super::notice::Ending;
+use super::post_notice::OwnerNews;
 use crate::app::scopes::{ScopeSet, ScopeSetBuilder};
 use crate::app::tracker::delivery_admission::{covers, discovery_set};
 use crate::app::tracker::scoped::mutation::add_agent_claims;
@@ -46,8 +47,8 @@ impl Courier<'_> {
     /// What an agent was given goes first: the answer to its own ask names what
     /// it still holds.
     pub(super) fn run(&self) -> bool {
-        let sources: [fn(&Self) -> Result<Vec<Box<dyn Due>>, StoreError>; 3] =
-            [Self::handed, Self::taken, Self::endings];
+        let sources: [fn(&Self) -> Result<Vec<Box<dyn Due>>, StoreError>; 4] =
+            [Self::handed, Self::posts, Self::taken, Self::endings];
         let mut waiting = false;
         for due in sources {
             match due(self) {
@@ -60,6 +61,13 @@ impl Courier<'_> {
 
     fn handed(&self) -> Result<Vec<Box<dyn Due>>, StoreError> {
         Ok(HolderNews::grouped(self.notices(AlertNoticeKind::Handed)?))
+    }
+
+    fn posts(&self) -> Result<Vec<Box<dyn Due>>, StoreError> {
+        let posts = self.store.handed_posts()?.into_iter();
+        Ok(posts
+            .map(|post| Box::new(OwnerNews(post)) as Box<dyn Due>)
+            .collect())
     }
 
     fn taken(&self) -> Result<Vec<Box<dyn Due>>, StoreError> {

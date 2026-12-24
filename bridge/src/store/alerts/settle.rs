@@ -5,8 +5,8 @@
 use super::super::StoreError;
 use super::venue::{self, Project, Standing};
 use super::{
-    conditions, current_revision, load, notices, projection, save, withdraw, AlertPush, AlertRow,
-    RouteBasis,
+    conditions, current_revision, load, notices, posts, projection, save, withdraw, AlertPush,
+    AlertRow, RouteBasis,
 };
 use crate::alert::{AlertHolder, AlertRoute, AlertSource, DetachedAlert, WithdrawReason};
 use crate::tracker::Actor;
@@ -53,7 +53,9 @@ pub(in crate::store) fn settle(tx: &Transaction<'_>, rerouting: bool) -> Result<
         rerouting,
         facts: RefCell::default(),
     };
+    posts::hand_on(tx, rerouting)?;
     settling.refresh_each(settling.due()?)?;
+    posts::forget_told_by_alert(tx)?;
     tx.prepare_cached(
         "DELETE FROM alert_agent_removals WHERE NOT EXISTS(SELECT 1 FROM agents WHERE id=agent_id)",
     )?

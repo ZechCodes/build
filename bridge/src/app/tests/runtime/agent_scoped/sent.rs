@@ -119,6 +119,7 @@ fn final_reply(app: &mut AppState, agent: &str) -> String {
                 still_working: false,
                 body: REPLY.into(),
                 waiting: false,
+                blocked: false,
                 alert: None,
                 attachments: Vec::new(),
             },

@@ -7,6 +7,7 @@ mod feed;
 mod holder_notice;
 mod notice;
 mod phone;
+mod post_notice;
 mod service;
 
 pub(in crate::app) use feed::AlertFeed;

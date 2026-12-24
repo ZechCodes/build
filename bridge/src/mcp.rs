@@ -170,6 +170,9 @@ pub enum BridgeAction {
         /// Whether the turn ends here for an answer, which takes an ask.
         #[serde(default)]
         waiting: bool,
+        /// Whether the work cannot go on, which its owner hears at any level.
+        #[serde(default)]
+        blocked: bool,
         body: String,
         /// What it pins above the reader's composer, checked against the body.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3063,6 +3066,7 @@ impl ThreadPost {
         BridgeAction::PostThreadMessage {
             still_working: self.status == MessageStatus::Working,
             waiting: self.status == MessageStatus::Waiting,
+            blocked: self.status == MessageStatus::Blocked,
             body: self.body,
             alert: self.alert,
             attachments: self.attachments,

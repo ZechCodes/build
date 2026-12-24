@@ -259,6 +259,10 @@ pub(crate) const ALERT_REASON_SUFFIX: &str = " Reason: {reason}";
 pub(crate) const MESSAGE_ALERT_REROUTED_ASK: &str = template!("messages/alerts/rerouted_ask.md");
 pub(crate) const MESSAGE_ALERT_REROUTED_UPDATE: &str =
     template!("messages/alerts/rerouted_update.md");
+/// A post by an agent whose messages the user turned off, and one that says it
+/// is blocked, as its owner is told them.
+pub(crate) const MESSAGE_REROUTED_MESSAGE: &str = template!("messages/alerts/rerouted_message.md");
+pub(crate) const MESSAGE_REROUTED_BLOCKED: &str = template!("messages/alerts/rerouted_blocked.md");
 /// Alerts an agent held that somebody else ended or took, and one of them.
 pub(crate) const MESSAGE_ALERTS_NO_LONGER_HELD: &str =
     template!("messages/alerts/no_longer_held.md");

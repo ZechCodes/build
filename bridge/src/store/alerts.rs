@@ -23,6 +23,7 @@ mod listing;
 mod migrate;
 mod notices;
 mod outgoing;
+mod posts;
 mod projection;
 mod raising;
 mod settle;
@@ -36,6 +37,7 @@ pub(super) use migrate::migrate;
 pub(crate) use notices::{AlertNotice, AlertNoticeKind};
 pub(super) use outgoing::CommitSignals;
 pub(crate) use outgoing::UnsentAlert;
+pub(crate) use posts::HandedPost;
 pub(crate) use raising::message_alert_id;
 pub(super) use raising::{comment_inserted, item_inserted};
 pub(super) use settle::settle;
@@ -94,6 +96,7 @@ CREATE TABLE IF NOT EXISTS alert_notices (
 pub(super) fn install(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(TABLES)?;
     conn.execute_batch(conditions::TABLES)?;
+    conn.execute_batch(posts::TABLES)?;
     Ok(())
 }
 

@@ -42,7 +42,7 @@ pub(crate) struct AlertNotice {
 impl AlertNotice {
     /// What the message carrying this notice settles.
     pub(crate) fn receipt(&self) -> AlertNoticeReceipt {
-        AlertNoticeReceipt {
+        AlertNoticeReceipt::Notice {
             seq: self.seq,
             holding: (self.kind != AlertNoticeKind::Resolved).then(|| self.alert.id.clone()),
         }
@@ -290,14 +290,15 @@ pub(super) fn settled(tx: &Transaction<'_>, seq: i64) -> Result<(), StoreError> 
 /// something that is no longer so, and is owed the correction.
 pub(super) fn delivered(
     tx: &Transaction<'_>,
-    receipt: &AlertNoticeReceipt,
+    seq: i64,
+    holding: Option<&String>,
     agent_id: &str,
 ) -> Result<(), StoreError> {
     let was_due = tx
         .prepare_cached("DELETE FROM alert_notices WHERE seq=?1")?
-        .execute([receipt.seq])?
+        .execute([seq])?
         != 0;
-    let Some(alert_id) = receipt.holding.as_ref().filter(|_| !was_due) else {
+    let Some(alert_id) = holding.filter(|_| !was_due) else {
         return Ok(());
     };
     let Some(row) = load(tx, alert_id)? else {

@@ -334,6 +334,7 @@ async fn a_process_that_exits_after_handing_back_records_no_interruption() {
                 body: "here is what I did".to_string(),
                 still_working: false,
                 waiting: false,
+                blocked: false,
                 alert: None,
             },
         )

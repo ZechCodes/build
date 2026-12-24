@@ -4,6 +4,7 @@ use crate::app::{optional_nonempty_string, require_str};
 use crate::mcp::BridgeAction;
 use crate::operation::{OperationPayload, OperationReceipt};
 use crate::store::now_rfc3339;
+use crate::thread::NewPost;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone)]
@@ -190,6 +191,7 @@ pub(in crate::app) fn apply_thread_action(
         BridgeAction::PostThreadMessage {
             body,
             still_working,
+            blocked,
             alert,
             ..
         } => {
@@ -200,7 +202,11 @@ pub(in crate::app) fn apply_thread_action(
                 .transpose()?;
             let options = checked.map(|alert| alert.options).unwrap_or_default();
             let message_id = thread.post_agent_offering(body, options, now, still_working);
-            thread.wear_thread_post();
+            thread.wear_thread_post(if blocked {
+                NewPost::Blocked
+            } else {
+                NewPost::Said
+            });
             if let Some(alert) = alert {
                 thread.wear_alert(alert);
             }

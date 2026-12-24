@@ -135,6 +135,7 @@ fn pressing_a_suggested_action_answers_the_agent_and_marks_the_offer() {
                 body: "Two ways out. Which?".into(),
                 still_working: false,
                 waiting: false,
+                blocked: false,
                 alert: suggested(&[
                     (
                         "Revert it",
@@ -196,6 +197,7 @@ fn a_choice_made_after_the_conversation_moved_on_is_refused() {
                 body: "Two ways out. Which?".into(),
                 still_working: false,
                 waiting: false,
+                blocked: false,
                 alert: suggested(&[("Revert it", None), ("Fix forward", None)]),
             },
         )
@@ -237,6 +239,7 @@ fn an_option_the_agent_never_offered_cannot_be_answered_with() {
                 body: "Which?".into(),
                 still_working: false,
                 waiting: false,
+                blocked: false,
                 alert: suggested(&[("Revert it", None)]),
             },
         )
@@ -753,6 +756,7 @@ fn operation_payload_preserves_batches_attachments_and_normalized_options() {
                 body: "Choose a repair".into(),
                 still_working: false,
                 waiting: false,
+                blocked: false,
                 alert: suggested(&[(
                     "Fix forward",
                     Some("Apply the forward repair and retain the migration."),

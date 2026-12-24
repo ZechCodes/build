@@ -128,6 +128,7 @@ fn post(body: &str, waiting: bool, alert: Option<AlertDraft>) -> BridgeAction {
     BridgeAction::PostThreadMessage {
         still_working: false,
         waiting,
+        blocked: false,
         body: body.into(),
         alert,
         attachments: Vec::new(),

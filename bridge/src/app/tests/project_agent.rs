@@ -1030,6 +1030,7 @@ fn a_project_agents_message_lands_on_its_own_conversation() {
                 still_working: false,
                 body: "one workspace, nobody in it".to_string(),
                 waiting: false,
+                blocked: false,
                 alert: None,
             },
         )
@@ -1799,6 +1800,7 @@ fn a_mid_turn_message_reaches_no_agent_either() {
                     still_working: body == "still reading",
                     body: body.to_string(),
                     waiting: false,
+                    blocked: false,
                     alert: None,
                 },
             )

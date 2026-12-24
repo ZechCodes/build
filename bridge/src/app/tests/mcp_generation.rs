@@ -178,6 +178,7 @@ async fn mcp_generation_accepts_the_fresh_endpoint_after_clear() {
         body: "fresh answer".into(),
         still_working: false,
         waiting: false,
+        blocked: false,
         alert: None,
     };
     let (frame, endpoint) = admitted_frame(

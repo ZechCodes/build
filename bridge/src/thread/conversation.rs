@@ -484,11 +484,12 @@ impl Thread {
     }
 
     /// Mark the message just posted as the agent's own `post_thread_message`.
-    pub fn wear_thread_post(&mut self) {
+    pub fn wear_thread_post(&mut self, post: super::NewPost) {
         let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
             return;
         };
         message.thread_post = true;
+        message.new_post = Some(post);
     }
 
     /// The message just posted raises this alert when it is stored.
@@ -987,6 +988,7 @@ impl Thread {
             alert: None,
             settles_alert_notices: Vec::new(),
             raises: None,
+            new_post: None,
             answers_options_of: None,
         }));
         self.last_message_sequence_summary = sequence;

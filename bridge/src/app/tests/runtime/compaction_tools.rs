@@ -269,6 +269,7 @@ async fn a_report_mid_turn_still_holds_the_turn_queued_behind_compact_self() {
                 still_working: false,
                 body: "done".to_string(),
                 waiting: false,
+                blocked: false,
                 alert: None,
                 attachments: Vec::new(),
             },

@@ -1968,14 +1968,17 @@ and the model is told to ask which of the two is meant (`open_chat_changed`). Th
 preview names the agent, project and device, and a sent message reports where it
 went. The open project follows the same rule: a call that names no project, or
 says `this project`, does nothing once the project on screen has changed since the
-user began speaking (`open_project_changed`). `create_task` always reports the
-project and device it filed in, as `filed_in`.
+user began speaking (`open_project_changed`). `create_task` reports the project
+and device a task was filed in as `filed_in`. A saved draft or an unknown result
+names them as `project` and `device`, because nothing is known to be filed.
 
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
 the start moves only once 500 ms of new speech has been heard, counting pauses
 shorter than 500 ms as part of it. Until then the older start stands, so a single
 noise after a page change cannot make the new page look like the one that was
-meant. `openHistory.js` remembers which chat and project were open when.
+meant. A push-to-talk press moves nothing by itself either: once real speech
+follows it, the start is the press. `openHistory.js` remembers which chat and
+project were open when.
 
 `voice.announcements.v1` lets the browser send one line of typed text, at most
 512 bytes, for the model to say aloud. The bridge drops the line while Hold is

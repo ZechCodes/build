@@ -51,6 +51,15 @@ it("files a fresh task after sixteen unsent or uncertain voice filings", async (
   expect(Object.keys(await saved(scope))).toHaveLength(16);
 });
 
+it.each([
+  ["draft_saved", "nothing could be filed there", [{}]],
+  ["unknown", "the bridge never answered", [receipt, null, null]],
+])("does not call it filed when the task is %s because %s", async (status, _, replies) => {
+  replies.forEach((reply) => rpc.mockResolvedValueOnce(reply));
+  const plan = filing.taskFilingPlan({ title: "New task" }, row, directory, lifetime, account(`not-filed-${status}`));
+  await expect(plan.execute(commit)).resolves.toEqual({ status, project: "Fixture project", device: "Fixture machine" });
+});
+
 it("offers one notice across reconnects and only files an unsent draft after Retry", async () => {
   const scope = account("unsent-draft");
   await updateUiState(address(scope), () => ({ unsent: draft("unsent") }));

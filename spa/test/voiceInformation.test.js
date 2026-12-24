@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { notifyNavigationCommitted } from "../src/core/navigationLifetime.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
+import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
 
@@ -25,7 +26,7 @@ vi.mock("../src/core/conversationHost.js", async (original) => ({
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({
   ...await original(), readVoiceSettings: async () => world.settings, watchVoiceSettings: () => () => {},
 }));
-vi.mock("../src/core/voiceAgent/controller.js", () => ({ voiceController: {
+vi.mock("../src/core/voiceAgent/controller.js", async (original) => ({ ...await original(), voiceController: {
   state: () => ({ connection: "live" }),
   setToolCallHandler: (handler, options) => { world.handler = handler; world.options = options; },
 } }));
@@ -57,7 +58,7 @@ beforeEach(() => {
     settings: { enabled: true, revision: 1, provider: { deviceId: "beast" }, shareAcrossDevices: true,
       permissions: { lookup: "always", create: "always", navigate: "always", answer: "always", message: "always" } } });
 });
-afterEach(() => { unmount?.(); document.body.replaceChildren(); });
+afterEach(() => { unmount?.(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 function openChat(projectId) {
   world.selected = projectId && everyAgentRow(world.account.feed).find((row) => row.projectId === projectId).key;
@@ -89,6 +90,37 @@ async function voice() {
   return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, spokenSince: performance.now(), ...heard },
     { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
 }
+
+/** The same tools behind the real session controller in push to talk, on a
+ * clock the test moves. */
+async function pushToTalk() {
+  let time = 100_000;
+  let session;
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  await voice();
+  const controller = createVoiceController({ connect: (callbacks) => {
+    session = callbacks;
+    return { ready: callbacks.schema(), capture() {}, setTalking() {}, close() {} };
+  } });
+  controller.setToolCallHandler(world.handler, world.options);
+  controller.configure({ enabled: true, providerDeviceId: "beast" });
+  controller.setMode("ptt");
+  await controller.start();
+  const wait = (ms) => { time += ms; };
+  let id = 0;
+  return {
+    wait,
+    pressAndSay(ms) {
+      controller.press("button");
+      wait(200);
+      for (let spent = 0; spent < ms; spent += 40) { session.onHeard(); wait(40); }
+      controller.release("button");
+      wait(700);
+    },
+    call: (name, args) => session.onToolCall({ id: String(id += 1), name, arguments: args }),
+  };
+}
+
 const namesOf = ({ rows }) => rows.map(({ name }) => name);
 
 it("says which environments are on one device, all of them, by its spoken name", async () => {
@@ -230,6 +262,38 @@ it("files in the project on screen when the user spoke after opening it, or only
   window.dispatchEvent(new Event("hashchange"));
   expect(await call("create_task", { title: "Fix the lights" }, { spokenSince })).toMatchObject({ status: "filed" });
   expect(world.filed).toEqual([{ title: "Fix the lights", projectId: "relay" }]);
+});
+
+describe.each([
+  ["send_instruction", { agent: "this agent", text: "Stop" }, "open_chat_changed", { sent_to: { project: "Relay Tools" } }],
+  ["create_task", { title: "Stop" }, "open_project_changed", { status: "filed" }],
+])("%s after push to talk is pressed on another page", (name, args, changed, done) => {
+  /** Said on one page, looked up, and not acted on before the user moved on. */
+  async function movedOn() {
+    openChat("harbor");
+    openProject("harbor");
+    const user = await pushToTalk();
+    user.pressAndSay(2_000);
+    await user.call("list_agents", {});
+    openChat("relay");
+    openProject("relay");
+    user.wait(100);
+    return user;
+  }
+
+  it.each([["nothing is said", 0], ["there is only a noise", 40]])("asks when %s", async (_, sound) => {
+    const user = await movedOn();
+    user.pressAndSay(sound);
+    expect((await user.call(name, args)).error).toBe(changed);
+    expect([...world.sent, ...world.filed]).toEqual([]);
+  });
+
+  it("acts there once the user has said something there", async () => {
+    const user = await movedOn();
+    user.pressAndSay(1_000);
+    expect(await user.call(name, args)).toMatchObject(done);
+    expect([...world.sent, ...world.filed]).toHaveLength(1);
+  });
 });
 
 it("knows when a project was opened without the address bar saying so", async () => {

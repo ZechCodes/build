@@ -109,3 +109,33 @@ it("does not take noises apart from each other for speech", () => {
   for (let noise = 0; noise < 4; noise += 1) { say(40); wait(1_000); }
   expect(speech.began()).toBe(began);
 });
+
+it.each([
+  ["nothing", 0],
+  ["only a noise", 40],
+])("keeps the older start when %s follows a press", (_, sound) => {
+  const { speech, say, wait, now } = clock();
+  const began = now();
+  say(1_000);
+  wait(700);
+  speech.replied();
+  speech.pressed();
+  wait(200);
+  say(sound);
+  wait(1_000);
+  expect(speech.began()).toBe(began);
+});
+
+it("counts from the latest press once real speech follows it", () => {
+  const { speech, say, wait, now } = clock();
+  say(1_000);
+  wait(1_000);
+  speech.replied();
+  speech.pressed();
+  wait(9_000);
+  const began = now();
+  speech.pressed();
+  wait(300);
+  say(1_000);
+  expect(speech.began()).toBe(began);
+});

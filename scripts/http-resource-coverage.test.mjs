@@ -731,7 +731,7 @@ const sourceFingerprintParts = {
   // #1945: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
   "core/voiceAgent/actionTools.js": ["76b1ea4b", "70460b51", "240a29d1", "d81c8416", "2466e2ad", "09b35d85", "8bd903e6", "2e26d83c"],
   "core/voiceAgent/dataReads.js": ["853d6093", "b7e13d52", "65d434a2", "098081f5", "9b79a4cb", "805d0287", "1f04264d", "be722d8d"],
-  "core/voiceAgent/filing.js": ["f7863c11", "d7881ba0", "1a82c7a9", "8198dbff", "851a63e0", "45bec87d", "635f8fb7", "c9758495"],
+  "core/voiceAgent/filing.js": ["b3e444c6", "660c40cd", "9d0e968e", "f8661425", "6fce7454", "b3854437", "1755312e", "f4ecd7fa"],
   "core/voiceAgent/readTools.js": ["762a9096", "138c2a4f", "c5e21bc0", "b3ed5cdd", "1a307529", "728a56f6", "e4caf71d", "61e88dde"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],

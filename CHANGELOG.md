@@ -10,6 +10,12 @@ protocol versions; see
 
 ### Added
 
+- Alerts and attention levels: an agent's question, or a run that failed,
+  raises an alert that stays open until it is answered, cleared or no longer
+  true. Each task and chat has a level (alerts, messages or muted) that decides
+  what reaches you (#423, #424, wire 3.69.0). The bridge keeps both but does
+  not offer them yet: `ALERTS_ENABLED` is off, and stays off in a release until
+  the agent tools (#426) and #427 ship with it.
 - Agents can publish files to a project's Assets page. Every version is kept
   apart from chats and workspaces, with its preview, source task and download.
   Request changes opens a task draft about that exact version (#410, wire

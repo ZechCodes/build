@@ -1409,6 +1409,8 @@ pub enum SessionLoss {
     Died,
     /// Build ended it, because its checkout or its place was going.
     Closed,
+    /// Build itself was stopping, and took the process with it.
+    BuildStopped,
 }
 
 impl SessionLoss {
@@ -1417,16 +1419,30 @@ impl SessionLoss {
         match self {
             SessionLoss::Died => "The agent's session ended without reporting back",
             SessionLoss::Closed => "The agent's session was closed before it reported back",
+            SessionLoss::BuildStopped => "Build stopped while the agent was working",
         }
     }
 }
 
+/// How a Git action the user ran on a run begins its `RunFailed` event.
+const GIT_ACTION: &str = "Git action ";
+
+/// What the conversation reads when a Git action on its run failed.
+pub fn git_action_failure(action: &str, error: &str) -> String {
+    format!("{GIT_ACTION}{action} failed: {error}")
+}
+
 impl ThreadEvent {
     /// Whether the agent stopped when nobody asked it to. Work interrupted by
-    /// a Build restart, or by Build closing the session, is not a crash.
+    /// a Build restart, or by Build closing the session, is not a crash, and
+    /// neither is a Git action that failed after the work was done.
     pub fn is_a_crash(&self) -> bool {
         match self.event {
-            ThreadEventKind::RunFailed | ThreadEventKind::RecoveryFailed => true,
+            ThreadEventKind::RunFailed => !self
+                .summary
+                .as_deref()
+                .is_some_and(|summary| summary.starts_with(GIT_ACTION)),
+            ThreadEventKind::RecoveryFailed => true,
             ThreadEventKind::Interrupted => {
                 self.summary.as_deref() == Some(SessionLoss::Died.summary())
             }

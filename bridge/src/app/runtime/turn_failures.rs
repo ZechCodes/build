@@ -224,6 +224,12 @@ impl AppState {
                 .map(|task| format!(" while handling #{}", task.number))
                 .unwrap_or_default()
         );
+        if !newer_turn {
+            // The failure still counts when its alert could not be written.
+            if let Err(why) = self.alert_failed_turn(owner, agent_id, summary) {
+                eprintln!("failed turn alert not written: agent={agent_id} error={why}");
+            }
+        }
         // A Failed report cannot queue completion Git work; it disarms auto
         // advance and stops this agent's execution clock like an MCP report.
         self.report_turn_failure(owner, agent_id, summary, newer_turn, failure_kind);
@@ -261,6 +267,23 @@ impl AppState {
             && delivery_agent == agent_id
             && receipt.conversation_id == address.conversation_id)
             .then_some(receipt)
+    }
+
+    /// Raise Build's alert for a turn the agent did not end itself. It goes
+    /// before the report, which then makes no sound of its own. Raising it again
+    /// for the same failure changes nothing.
+    pub(in crate::app) fn alert_failed_turn(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        said: &str,
+    ) -> Result<(), String> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        store
+            .turn_failed(owner, agent_id, said)
+            .map_err(|why| why.to_string())
     }
 
     fn report_turn_failure(

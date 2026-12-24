@@ -7,7 +7,7 @@ use crate::alert::{
     Alert, AlertAnswer, AlertDraft, AlertHolder, AlertKind, AlertSource, AlertState,
     AttentionLevel, LevelSetBy, WithdrawReason,
 };
-use crate::store::{AlertEnding, AlertNoticeKind, AlertPush, NewAlert, RunNotice};
+use crate::store::{AlertEnding, AlertNotice, AlertNoticeKind, AlertPush, NewAlert, RunNotice};
 use crate::thread::MessageOptionDraft;
 use crate::tracker::{Actor, Task, TaskComment};
 
@@ -21,6 +21,8 @@ mod listing;
 mod migrate;
 #[path = "alerts/outgoing.rs"]
 mod outgoing;
+#[path = "alerts/refreshing.rs"]
+mod refreshing;
 #[path = "alerts/rules.rs"]
 mod rules;
 
@@ -104,6 +106,21 @@ impl World {
             .unwrap();
     }
 
+    /// An agent in another workspace's run, without a pin.
+    fn elsewhere(&self, id: &str) -> PersistedRun {
+        let mut run = run_record("run-8", None, NOW);
+        run.pinned_agent_id = None;
+        run.agents = vec![Agent::new(id, "run-8", ModelChoice::default(), 1, NOW)];
+        self.store.save_run(&run).unwrap();
+        run
+    }
+
+    /// The run is over. Its agents keep their rows and can be told nothing.
+    fn retire(&self, mut run: PersistedRun) {
+        run.state = RunState::Merged;
+        self.store.save_run(&run).unwrap();
+    }
+
     fn task(&self, filed_by: Actor, level: AttentionLevel, set_by: LevelSetBy) -> Task {
         let mut task = Task::drafted(PROJECT, "Cut the release", filed_by, NOW);
         task.set_level(level, set_by);
@@ -135,6 +152,11 @@ impl World {
     fn told(&self, kind: AlertNoticeKind) -> Vec<String> {
         let notices = self.store.alert_notices(kind, 0).unwrap();
         notices.into_iter().map(|notice| notice.agent_id).collect()
+    }
+
+    fn owed(&self) -> Vec<AlertNotice> {
+        let owed = self.store.alert_notices(AlertNoticeKind::Resolved, 0);
+        owed.unwrap()
     }
 
     /// Everything owed so far has reached its agent.

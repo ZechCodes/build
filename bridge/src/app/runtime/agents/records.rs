@@ -288,6 +288,16 @@ impl AppState {
     /// Returns whether a successful canonical save carries this owner's runtime
     /// projection, including publication deferred behind an outer mutation.
     /// Callers that removed runtime state can otherwise schedule its projection.
+    pub(in crate::app) fn record_agent_session_lost(
+        &mut self,
+        instance: &SessionInstance,
+        loss: SessionLoss,
+    ) -> bool {
+        self.settle_ended_session(&instance.entity_id, &instance.agent_id, instance, loss)
+    }
+
+    /// The process died on its own.
+    #[cfg(test)]
     pub(in crate::app) fn record_agent_session_end(
         &mut self,
         owner: &str,
@@ -297,15 +307,13 @@ impl AppState {
         self.settle_ended_session(owner, agent_id, instance, SessionLoss::Died)
     }
 
-    /// [`Self::record_agent_session_end`] for a session Build itself is
+    /// [`Self::record_agent_session_lost`] for a session Build itself is
     /// closing, which is not the agent crashing.
-    pub(in crate::app) fn record_agent_session_closed(&mut self, instance: &SessionInstance) {
-        self.settle_ended_session(
-            &instance.entity_id,
-            &instance.agent_id,
-            instance,
-            SessionLoss::Closed,
-        );
+    pub(in crate::app) fn record_agent_session_closed(
+        &mut self,
+        instance: &SessionInstance,
+    ) -> bool {
+        self.record_agent_session_lost(instance, SessionLoss::Closed)
     }
 
     fn settle_ended_session(
@@ -330,7 +338,7 @@ impl AppState {
             Ok(())
         });
         if let Err(error) = &saved {
-            eprintln!("record_agent_session_end {owner}: {error}");
+            eprintln!("settle_ended_session {owner}: {error}");
         }
         let published_owner = publishes_owner && saved.is_ok();
         self.session_registry.release_execution(instance);

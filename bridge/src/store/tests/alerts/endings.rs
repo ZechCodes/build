@@ -185,11 +185,45 @@ fn an_answer_still_owed_when_its_agent_goes_moves_to_the_owner() {
     let answer = chosen(&["option-1"], None);
     world.end(&alert, "op-1", &Actor::User, answer).unwrap();
     world.remove("agent-2");
-    let owed = world.store.alert_notices(AlertNoticeKind::Resolved, 0);
-    for notice in owed.unwrap() {
+    for notice in world.owed() {
         world.store.alert_notice_unread(notice.seq).unwrap();
     }
     assert_eq!(world.told(AlertNoticeKind::Resolved), ["agent-1"]);
+}
+
+/// The raiser works in a run of its own, under `agent-1`.
+fn raiser_in_its_own_run() -> (World, PersistedRun, Alert) {
+    let mut world = World::new();
+    world.agent("agent-1", None, AttentionLevel::Messages);
+    let mut run = world.elsewhere("agent-8");
+    run.agents[0].created_by = Some("agent-1".into());
+    world.store.save_run(&run).unwrap();
+    let alert = world.ask("agent-8");
+    (world, run, alert)
+}
+
+#[test]
+fn an_answer_goes_to_the_raisers_owner_once_the_raisers_run_is_over() {
+    for ending in [chosen(&["option-1"], None), cleared()] {
+        let (world, run, alert) = raiser_in_its_own_run();
+        world.retire(run);
+        world.end(&alert, "op-1", &Actor::User, ending).unwrap();
+        assert_eq!(world.told(AlertNoticeKind::Resolved), ["agent-1"]);
+    }
+}
+
+#[test]
+fn a_notice_an_agent_could_not_be_given_goes_on_to_each_owner_once() {
+    let (world, _, alert) = raiser_in_its_own_run();
+    let answer = chosen(&["option-1"], None);
+    world.end(&alert, "op-1", &Actor::User, answer).unwrap();
+    let mut offered = Vec::new();
+    // Every row still says the agent is there; only the app knows better.
+    while let Some(notice) = world.owed().pop() {
+        world.store.alert_notice_unread(notice.seq).unwrap();
+        offered.push(notice.agent_id);
+    }
+    assert_eq!(offered, ["agent-8", "agent-1", "project-1"]);
 }
 
 #[test]
@@ -350,4 +384,32 @@ fn a_reset_conversation_keeps_its_alert_and_numbers_the_next_one_apart() {
     assert_eq!(alert.state, AlertState::Open);
     assert!(alert.detached.is_some());
     assert_eq!(alert.place.agent_id.as_deref(), Some("agent-2"));
+}
+
+#[test]
+fn a_delete_that_failed_leaves_no_mark_of_who_wanted_it() {
+    let world = World::new();
+    let theirs = world.elsewhere("agent-8");
+    let alert = world.raise(in_thread("agent-8", by("agent-8"), ask()));
+    let delete = |by: &Actor| {
+        let store = &world.store;
+        store.delete_run_retaining_inbox_messages(&theirs.id, PROJECT, by)
+    };
+    world.store.fail_next_write();
+    assert!(delete(&Actor::User).is_err());
+
+    delete(&Actor::Build).unwrap();
+    assert_eq!(world.alert(&alert.id).state, AlertState::Open);
+}
+
+#[test]
+fn a_run_the_user_deletes_takes_its_alerts_along() {
+    let world = World::new();
+    let theirs = world.elsewhere("agent-8");
+    let alert = world.raise(in_thread("agent-8", by("agent-8"), ask()));
+    let store = &world.store;
+    store
+        .delete_run_retaining_inbox_messages(&theirs.id, PROJECT, &Actor::User)
+        .unwrap();
+    assert_ne!(world.alert(&alert.id).state, AlertState::Open);
 }

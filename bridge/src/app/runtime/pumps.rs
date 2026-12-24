@@ -9,7 +9,7 @@ use crate::app::{
 };
 use crate::harness::{AgentSession, AgentStatus};
 use crate::screen::{ScreenHandle, TERM_FLUSH_MS};
-use crate::thread::SessionInstance;
+use crate::thread::{SessionInstance, SessionLoss};
 use crate::timing::{FrameTimer, LockedFor, LoggedAppLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -594,6 +594,16 @@ fn observed_session_end(state: &AppMutex, provider_exit: bool) -> SessionEndReas
     }
 }
 
+/// What a turn still in flight lost its session to. Build stopping takes every
+/// agent's process with it, and none of them crashed.
+fn observed_session_loss(state: &AppMutex) -> SessionLoss {
+    if state.signals().is_shutting_down() {
+        SessionLoss::BuildStopped
+    } else {
+        SessionLoss::Died
+    }
+}
+
 /// The death rites of the session a byte pump was watching.
 ///
 /// The app mutex is taken twice, with the reading a dying session owes between
@@ -691,7 +701,7 @@ pub(in crate::app) fn end_of_session(
         return;
     }
     AgentWrite::inline(&mut s).note_self_report(&instance, report);
-    let wake = finish_output_end(&mut s, key, &instance);
+    let wake = finish_output_end(&mut s, key, &instance, observed_session_loss(state));
     drop(s);
     drain_after_output_end(state, wake);
 }
@@ -700,8 +710,9 @@ fn finish_output_end(
     app: &mut AppState,
     key: &TabKey,
     instance: &SessionInstance,
+    loss: SessionLoss,
 ) -> Option<Arc<crate::timing::FrameClock>> {
-    app.record_agent_session_end(&instance.entity_id, &instance.agent_id, instance);
+    app.record_agent_session_lost(instance, loss);
     app.publish_owner_snapshot_projection(&instance.entity_id);
 
     // After a redirect back, a turn can wait behind the older process even
@@ -1038,7 +1049,7 @@ impl ActivityPump {
             s.record_agent_status_snapshot(&instance.entity_id, &instance.agent_id, snapshot);
         }
         self.observe_background_work(&mut s, false);
-        let wake = finish_output_end(&mut s, &self.key, instance);
+        let wake = finish_output_end(&mut s, &self.key, instance, observed_session_loss(&state));
         drop(s);
         drop(timer);
         drain_after_output_end(&state, wake);

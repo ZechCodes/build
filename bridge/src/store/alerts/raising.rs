@@ -161,19 +161,35 @@ fn option_reply_inserted(
     offer: &str,
     reply: &ThreadMessage,
 ) -> Result<(), StoreError> {
-    let Some(mut row) = load(tx, &message_alert_id(&agent.thread.id, offer))? else {
-        return Ok(());
-    };
-    if !row.is_open() {
-        return Ok(());
-    }
     let option_ids = agent.thread.items.iter().find_map(|item| match item {
         ThreadItem::Message(message) if message.id == offer => {
             Some(message.selected_options.clone())
         }
         _ => None,
     });
-    let option_ids = option_ids.unwrap_or_default();
+    offer_answered(
+        tx,
+        &agent.thread.id,
+        offer,
+        option_ids.unwrap_or_default(),
+        reply,
+    )
+}
+
+/// The user's `reply` chose `option_ids`, or none of them, from an offer.
+pub(super) fn offer_answered(
+    tx: &Transaction<'_>,
+    thread_id: &str,
+    offer: &str,
+    option_ids: Vec<String>,
+    reply: &ThreadMessage,
+) -> Result<(), StoreError> {
+    let Some(mut row) = load(tx, &message_alert_id(thread_id, offer))? else {
+        return Ok(());
+    };
+    if !row.is_open() {
+        return Ok(());
+    }
     let text = option_ids.is_empty().then(|| reply.body.clone());
     close(
         tx,

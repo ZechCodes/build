@@ -164,7 +164,10 @@ fn base_record() -> String {
         'closed_at',substr(json_extract(t.record,'$.closed_at'),1,64),
         'done_at',substr(json_extract(t.record,'$.done_at'),1,64),
         'watched',json(CASE WHEN json_extract(t.record,'$.watched')=1 THEN 'true' ELSE 'false' END),
-        'level',json_extract(t.record,'$.level'),
+        'level',CASE
+            WHEN (json_extract(t.record,'$.level')='messages')=(COALESCE(json_extract(t.record,'$.watched'),0)=1)
+            THEN json_extract(t.record,'$.level')
+            WHEN json_extract(t.record,'$.watched')=1 THEN 'messages' ELSE 'muted' END,
         '_summary_invalid_labels',json(CASE WHEN json_array_length(t.record,'$.labels')>20 OR
             EXISTS(SELECT 1 FROM json_each(t.record,'$.labels') WHERE type<>'text' OR value='' OR value<>trim(value) OR length(CAST(value AS BLOB))>40)
             THEN 'true' ELSE 'false' END),

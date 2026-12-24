@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::store::DeliveryIntent;
-use crate::thread::{SessionLoss, ThreadEventKind};
+use crate::thread::{git_action_failure, SessionLoss, ThreadEventKind};
 use crate::tracker::Assignee;
 use serde_json::json;
 
@@ -100,6 +100,7 @@ fn a_session_dying_mid_turn_is_a_crash_and_one_build_ended_is_not() {
     for ended in [
         "Build restarted; the agent can pick this up again.",
         SessionLoss::Closed.summary(),
+        SessionLoss::BuildStopped.summary(),
     ] {
         world.event(ThreadEventKind::Interrupted, ended);
         assert_eq!(world.state("al-crashed-agent-1-1"), None, "{ended}");
@@ -107,6 +108,14 @@ fn a_session_dying_mid_turn_is_a_crash_and_one_build_ended_is_not() {
     world.event(ThreadEventKind::Interrupted, SessionLoss::Died.summary());
     let crash = world.alert("al-crashed-agent-1-1");
     assert_eq!(crash.text, SessionLoss::Died.summary());
+}
+
+#[test]
+fn a_git_action_that_failed_is_not_the_agent_crashing() {
+    let mut world = watched_agent();
+    let said = git_action_failure("push", "remote rejected");
+    world.event(ThreadEventKind::RunFailed, &said);
+    assert_eq!(world.state("al-crashed-agent-1-1"), None);
 }
 
 #[test]

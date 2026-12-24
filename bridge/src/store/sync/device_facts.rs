@@ -133,6 +133,7 @@ pub(in crate::store) fn seed_pin(
         .execute(params![owner,pin])?;
     if changed > 0 {
         super::device_families::touch_retained(conn, "owner", owner)?;
+        super::device_producers::touch_owner(conn, owner)?;
     }
     Ok(())
 }
@@ -197,7 +198,10 @@ pub(in crate::store) fn seed_owner(
     workspace: Option<&str>,
 ) -> Result<(), StoreError> {
     if installed(conn)? {
-        conn.prepare_cached("INSERT INTO device_owner_projects VALUES(?1,?2,?3) ON CONFLICT(owner_id) DO UPDATE SET project_path=?2,workspace_path=?3 WHERE project_path IS NOT excluded.project_path OR workspace_path IS NOT excluded.workspace_path")?.execute(params![id,project,workspace])?;
+        let changed = conn.prepare_cached("INSERT INTO device_owner_projects VALUES(?1,?2,?3) ON CONFLICT(owner_id) DO UPDATE SET project_path=?2,workspace_path=?3 WHERE project_path IS NOT excluded.project_path OR workspace_path IS NOT excluded.workspace_path")?.execute(params![id,project,workspace])?;
+        if changed > 0 {
+            super::device_producers::touch_owner(conn, id)?;
+        }
     }
     Ok(())
 }

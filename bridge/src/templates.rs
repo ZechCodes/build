@@ -249,6 +249,9 @@ pub(crate) const MESSAGE_ALERT_DISMISSED_FOR_OWNER: &str =
 pub(crate) const NOTE_ALERT_RAISER_GONE: &str = template!("messages/alerts/raiser_gone.md");
 pub(crate) const NOTE_ALERT_BUILDS_OWN: &str = template!("messages/alerts/builds_own.md");
 pub(crate) const NOTE_ALERT_TASK_FINISHED: &str = template!("messages/alerts/task_finished.md");
+pub(crate) const NOTE_ALERT_COMMENTED_SINCE: &str = template!("messages/alerts/commented_since.md");
+/// A dismissal's `{unanswered}`, unless the user has said something since.
+pub(crate) const ALERT_UNANSWERED: &str = " without an answer";
 /// A dismissal's `{reason}`, when one was given.
 pub(crate) const ALERT_REASON_SUFFIX: &str = " Reason: {reason}";
 

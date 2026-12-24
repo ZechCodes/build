@@ -1036,12 +1036,19 @@ impl Store {
     /// Done deletes the workspace conversation but keeps its message times in
     /// the project's session history. Copy and delete are one transaction so
     /// a failed deletion cannot lose the only remaining timestamps.
+    ///
+    /// `removed_by` decides what becomes of the open alerts in it: they go with
+    /// a conversation the user removes, and outlive one anybody else does.
     pub fn delete_run_retaining_inbox_messages(
         &self,
         run_id: &str,
         project_id: &str,
+        removed_by: &crate::tracker::Actor,
     ) -> Result<(), StoreError> {
         let retired = self.in_transaction(|tx| {
+            if *removed_by == crate::tracker::Actor::User {
+                super::alerts::note_user_removal_of_owner(tx, run_id)?;
+            }
             super::sync::retain_device_owner(tx, run_id, project_id)?;
             super::sync::touch_device_owner(tx, run_id)?;
             let retired = remove_owner_identities(tx, run_id)?;
@@ -1351,6 +1358,7 @@ pub(super) fn write_run(
 ) -> Result<(), StoreError> {
     let mut skeleton = record.clone();
     skeleton.agents.clear();
+    let moved_on = run_state_changes(tx, record)?;
     tx.execute(
         "INSERT INTO implementations (id, task_id, created_at, updated_at, record)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -1371,7 +1379,27 @@ pub(super) fn write_run(
         Some(&record.worktree_path),
     )?;
     super::sync::seed_device_pin(tx, &record.id, record.pinned_agent_id.as_deref())?;
+    if moved_on {
+        super::sync::touch_device_owner(tx, &record.id)?;
+    }
     super::task_summaries::owner_refresh(tx, &record.id)
+}
+
+/// Whether the stored run is in another state. Its agents can be told nothing
+/// once it is over, so what depends on them has to hear of it.
+fn run_state_changes(
+    tx: &rusqlite::Transaction,
+    record: &PersistedRun,
+) -> Result<bool, StoreError> {
+    let stored: Option<Option<String>> = tx
+        .prepare_cached(
+            "SELECT CASE WHEN json_valid(record) THEN json_extract(record,'$.state') END
+             FROM implementations WHERE id=?1",
+        )?
+        .query_row([&record.id], |row| row.get(0))
+        .optional()?;
+    let now = serde_json::to_value(record.state).expect("a run's state always serializes");
+    Ok(stored.is_some_and(|stored| stored.as_deref() != now.as_str()))
 }
 
 /// Capture roster IDs before deleting canonical rows so their bounded identity

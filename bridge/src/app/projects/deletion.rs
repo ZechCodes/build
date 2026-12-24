@@ -341,11 +341,14 @@ impl AppState {
             .filter(|id| self.projects.project_id_of(id) == Some(project_id))
             .cloned()
             .collect();
-        self.note_users_removal_of(&run_ids)?;
         for id in run_ids {
             if let Some(store) = &self.store {
                 store
-                    .delete_run_retaining_inbox_messages(&id, project_id)
+                    .delete_run_retaining_inbox_messages(
+                        &id,
+                        project_id,
+                        &crate::tracker::Actor::User,
+                    )
                     .map_err(|error| {
                         format!("delete project run: {error}; retry project deletion")
                     })?;

@@ -243,11 +243,17 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         for candidate in &self.terminal_cleanup {
             app.reap_terminal_candidate(candidate);
         }
-        if self.removal.is_the_users() {
-            app.note_users_removal_of(&self.run_ids)?;
-        }
-        let _cleanup =
-            app.complete_workspace_delete(&self.workspace, &self.run_ids, &self.aliases)?;
+        let removed_by = if self.removal.is_the_users() {
+            crate::tracker::Actor::User
+        } else {
+            crate::tracker::Actor::Build
+        };
+        let _cleanup = app.complete_workspace_delete(
+            &self.workspace,
+            &self.run_ids,
+            &self.aliases,
+            &removed_by,
+        )?;
         // A failed durable delete leaves its owner's checkout held even
         // after the filesystem worker has removed the root.
         if let Some(marker) = self.cleanup_marker.take() {
@@ -901,20 +907,6 @@ impl AppState {
         }
     }
 
-    /// Record that the user is deleting these conversations, so the alerts in
-    /// their threads go with them.
-    pub(in crate::app) fn note_users_removal_of(&self, run_ids: &[String]) -> Result<(), String> {
-        let Some(store) = &self.store else {
-            return Ok(());
-        };
-        for run_id in run_ids {
-            store
-                .note_user_removal_of_owner(run_id)
-                .map_err(|error| format!("delete {run_id}: {error}; retry the deletion"))?;
-        }
-        Ok(())
-    }
-
     /// The files are gone: drop the runs that lived in them and the record
     /// that listed them, so `workspace.list` stops naming it.
     fn complete_workspace_delete(
@@ -922,11 +914,12 @@ impl AppState {
         workspace: &Workspace,
         run_ids: &[String],
         aliases: &[(String, TopologyRevision)],
+        removed_by: &crate::tracker::Actor,
     ) -> Result<crate::compaction::CompactionCleanup, String> {
         for run_id in run_ids {
             if let Some(store) = &self.store {
                 store
-                    .delete_run_retaining_inbox_messages(run_id, &workspace.project_id)
+                    .delete_run_retaining_inbox_messages(run_id, &workspace.project_id, removed_by)
                     .map_err(|error| {
                         format!("delete workspace conversation: {error}; retry the deletion")
                     })?;

@@ -1,1 +1,1 @@
-Your ask on {source} was dismissed by {resolver} without an answer: {text}{reason}
+Your ask on {source} was dismissed by {resolver}{unanswered}: {text}{reason}{note}

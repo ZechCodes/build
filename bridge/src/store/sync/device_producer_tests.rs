@@ -1003,7 +1003,11 @@ fn retained_deletion_cost(items: usize, remove_agent: bool) -> (u64, u64) {
         store.save_run(&run).unwrap();
     } else {
         store
-            .delete_run_retaining_inbox_messages(&run.id, "proj-registry")
+            .delete_run_retaining_inbox_messages(
+                &run.id,
+                "proj-registry",
+                &crate::tracker::Actor::Build,
+            )
             .unwrap();
     }
     let measured = DEVICE_SQL_COST.with(|cost| cost.get());
@@ -1103,7 +1107,11 @@ fn device_followup_retained_summaries_use_saved_facts_after_owner_history_is_rem
         last
     );
     store
-        .delete_run_retaining_inbox_messages(&run.id, "proj-registry")
+        .delete_run_retaining_inbox_messages(
+            &run.id,
+            "proj-registry",
+            &crate::tracker::Actor::Build,
+        )
         .unwrap();
     assert_eq!(
         projection(&store, "project_session", "proj-registry")["retained_last_activity_ms"],

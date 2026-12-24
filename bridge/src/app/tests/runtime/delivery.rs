@@ -440,8 +440,8 @@ async fn the_reaper_closes_the_turn_of_an_agent_whose_worktree_vanished() {
         interruption
             .summary
             .as_deref()
-            .is_some_and(|said| said.contains("without reporting")),
-        "the entry says the session ended without reporting: {interruption:?}"
+            .is_some_and(|said| said.contains("closed before it reported back")),
+        "the entry says Build closed the session, not that it crashed: {interruption:?}"
     );
 }
 

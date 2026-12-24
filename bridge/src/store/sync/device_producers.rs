@@ -18,12 +18,17 @@ pub(in crate::store) fn install(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Not yet while a store is still being brought up to date.
+fn touches_installed(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='sync_device_agent_touches')",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
 pub(in crate::store) fn touch_agent(conn: &Connection, id: &str) -> Result<(), StoreError> {
-    let installed: bool = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='sync_device_agent_touches')")?.query_row(
-        [],
-        |row| row.get(0),
-    )?;
-    if !installed {
+    if !touches_installed(conn)? {
         return Ok(());
     }
     conn.prepare_cached("INSERT OR IGNORE INTO temp.sync_device_agent_touches VALUES(?1)")?
@@ -32,6 +37,9 @@ pub(in crate::store) fn touch_agent(conn: &Connection, id: &str) -> Result<(), S
 }
 
 pub(in crate::store) fn touch_owner(conn: &Connection, owner: &str) -> Result<(), StoreError> {
+    if !touches_installed(conn)? {
+        return Ok(());
+    }
     conn.prepare_cached(
         "INSERT OR IGNORE INTO temp.sync_device_agent_touches
          SELECT id FROM agents WHERE owner_id=?1",
@@ -240,11 +248,7 @@ pub(super) fn owner_project_path(
 }
 
 pub(in crate::store) fn touch_conversation(conn: &Connection, id: &str) -> Result<(), StoreError> {
-    let installed: bool = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='sync_device_agent_touches')")?.query_row(
-        [],
-        |row| row.get(0),
-    )?;
-    if !installed {
+    if !touches_installed(conn)? {
         return Ok(());
     }
     touch_agent(conn, id)?;

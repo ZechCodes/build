@@ -1636,3 +1636,37 @@ mod query_subtasks;
 
 #[path = "task_summaries/progress.rs"]
 mod progress;
+
+#[test]
+fn a_task_from_before_levels_shows_the_one_its_watch_means() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let recorded = [
+        ("null", true, "messages"),
+        ("null", false, "muted"),
+        ("'alerts'", false, "alerts"),
+        ("'alerts'", true, "messages"),
+        ("'messages'", false, "muted"),
+    ]
+    .map(|(level, watched, shown)| {
+        let project = format!("/{level}-{watched}");
+        let task = Task::drafted(&project, "a card", Actor::User, support::NOW);
+        let task = store.create_tracker_task(task, &[]).unwrap();
+        let patched = format!(
+            "UPDATE tracker_tasks SET record=json_patch(record,
+             json_object('level',{level},'watched',json('{watched}'))) WHERE id=?1"
+        );
+        store.connection().execute(&patched, [&task.id]).unwrap();
+        (project, task.id, shown)
+    });
+    // The summaries are built from the records again, as an upgrade does.
+    let rebuild = "INSERT INTO meta(key,value) VALUES('task_summary_rebuild','1')";
+    store.connection().execute(rebuild, []).unwrap();
+    drop(store);
+    let store = Store::new(dir.path()).unwrap();
+    for (project, id, shown) in recorded {
+        assert_eq!(summary(&store, &project)["level"], shown, "{project}");
+        let read = store.load_tracker_task(&id).unwrap().unwrap();
+        assert_eq!(serde_json::json!(read.level()), shown, "{project}");
+    }
+}

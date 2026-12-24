@@ -419,6 +419,11 @@ a level, refuses with `unsupported_feature`. #424 fills in the handlers. #426
 adds the agent tools and the owner's notices, then turns it on and removes the five
 ids from the withheld lists' tests.
 
+**#424 is not released without #426 and #427.** While the switch is off, a question
+on a muted task is held by the user but no app shows it as an alert, and
+`notify_user` does less than its description says. No level is raised to make up
+for that.
+
 ## Migration
 
 | Today | Becomes |
@@ -437,6 +442,12 @@ ids from the withheld lists' tests.
   bubbles. Its next level change follows the normal rules.
 - Ids derive from the comment or message id. The backfill runs in checkpointed
   batches, like `task_asks_backfill`, so a restart repeats nothing.
+- **Going back to an older bridge and forward again** loses no question. An older
+  bridge writes no alerts, so every open compares what is pending with what is open:
+  a pending ask or newest offer without an alert gets one, an ask or a condition that
+  ended is closed, and moved or renamed sources are routed again. All of it is as
+  silent as the backfill, and it writes nothing when there is nothing to do. A plain
+  reply to an offer does not name it, so that alert stays until the user clears it.
 - `is_stray_agent_filing` tests `!watched` today. It becomes `level != messages`.
 
 ### Old app, new bridge

@@ -11,6 +11,8 @@ use crate::mcp::BridgeAction;
 use crate::thread::{MessageOption, MessageRole, SessionLoss, ThreadItem, ThreadMessage};
 use crate::tracker::Actor;
 
+#[path = "alerts/failing.rs"]
+mod failing;
 #[path = "alerts/interrupted.rs"]
 mod interrupted;
 

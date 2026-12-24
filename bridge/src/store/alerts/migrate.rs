@@ -5,13 +5,17 @@
 //! Every batch commits with its position, and an alert's id names what it came
 //! from, so an upgrade that stops half way goes on from there. None of it
 //! makes a sound or leaves the user: they had all of it already.
+//!
+//! An older bridge may run again after that, and it writes no alerts. So every
+//! open also catches up with what one left behind (`reconcile`).
 
 use super::super::writer::StoreWriter;
 use super::super::StoreError;
-use super::{conditions, raising};
+use super::{close, conditions, load, raising, settle};
 use crate::agent::Agent;
-use crate::thread::ThreadItem;
-use crate::tracker::TaskComment;
+use crate::alert::{AlertResolution, AlertState};
+use crate::thread::{ThreadItem, ThreadMessage};
+use crate::tracker::{Actor, TaskComment};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 const DONE: &str = "done";
@@ -53,11 +57,158 @@ fn position(conn: &Connection) -> Result<Position, StoreError> {
 
 /// Whether what is raised now was there before alerts were.
 pub(super) fn migrating(conn: &Connection) -> Result<bool, StoreError> {
-    Ok(!matches!(position(conn)?, Position::Done))
+    Ok(!matches!(position(conn)?, Position::Done) || reconciling(conn)?)
+}
+
+/// The mark is a temporary table inside the reconcile's own transaction, so an
+/// open with nothing to do writes nothing to the store.
+fn reconciling(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name='alerts_reconciling')",
+        )?
+        .query_row([], |row| row.get(0))?)
 }
 
 pub(in crate::store) fn migrate(writer: &StoreWriter) -> Result<(), StoreError> {
     while writer.transaction(migrate_batch)? {}
+    let rerouting = writer.alerts.rerouting();
+    writer.transaction(|tx| {
+        tx.execute_batch("CREATE TEMP TABLE alerts_reconciling(mark)")?;
+        reconcile(tx, rerouting)?;
+        tx.execute_batch("DROP TABLE temp.alerts_reconciling")?;
+        Ok(())
+    })
+}
+
+/// Catch up with what an older bridge wrote: questions with no alert, and open
+/// alerts whose question or condition is over. It reads what is still pending
+/// or open and the newest message of each agent, never the whole history.
+///
+/// A plain reply to an offer does not name it, so that offer stays open.
+fn reconcile(tx: &Transaction<'_>, rerouting: bool) -> Result<(), StoreError> {
+    close_ended_asks(tx)?;
+    close_answered_offers(tx)?;
+    raise_missing_asks(tx)?;
+    raise_missing_offers(tx)?;
+    conditions::catch_up(tx)?;
+    settle::catch_up(tx, rerouting)
+}
+
+/// An older bridge ends an ask by taking its mark off the comment, whether the
+/// user replied, dismissed it or finished the task.
+fn close_ended_asks(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    let ended = tx
+        .prepare_cached(
+            "SELECT alert.id FROM alerts AS alert
+             JOIN tracker_comments AS comment ON comment.id=alert.source_item
+             WHERE alert.state='open' AND alert.holder_agent IS NULL
+             AND json_extract(alert.record,'$.kind')='ask'
+             AND CASE WHEN json_valid(comment.record)
+              THEN COALESCE(json_extract(comment.record,'$.ask_pending'),0)<>1 END",
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for id in &ended {
+        let Some(mut row) = load(tx, id)? else {
+            continue;
+        };
+        let cleared = AlertResolution {
+            by: Actor::User,
+            at: super::super::now_rfc3339(),
+            option_ids: Vec::new(),
+            text: None,
+            reason: None,
+        };
+        close(tx, &mut row, AlertState::Cleared, cleared)?;
+    }
+    Ok(())
+}
+
+fn close_answered_offers(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    let offers = tx
+        .prepare_cached(
+            "SELECT alert.source_item,agent.id,agent.record FROM alerts AS alert
+             JOIN agents AS agent ON agent.id=alert.source_id
+             WHERE alert.state='open' AND alert.holder_agent IS NULL
+             AND alert.source_item IS NOT NULL",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<(String, String, String)>, _>>()?;
+    for (offer, agent_id, record) in &offers {
+        let Some(agent) = readable::<Agent>(record) else {
+            continue;
+        };
+        if let Some((offered, reply)) = answered(tx, agent_id, offer)? {
+            let chosen = offered.selected_options;
+            raising::offer_answered(tx, &agent.thread.id, offer, chosen, &reply)?;
+        }
+    }
+    Ok(())
+}
+
+/// The offer as it now reads and the message that answered it, looked for from
+/// the newest message back to the offer itself.
+fn answered(
+    tx: &Transaction<'_>,
+    agent_id: &str,
+    offer: &str,
+) -> Result<Option<(ThreadMessage, ThreadMessage)>, StoreError> {
+    let mut newest_first = tx.prepare_cached(
+        "SELECT json_extract(item,'$.data.id'),json_extract(item,'$.data.answers_options_of'),item
+         FROM thread_items WHERE agent_id=?1 AND message=1 ORDER BY sequence DESC",
+    )?;
+    let mut rows = newest_first.query([agent_id])?;
+    let mut reply = None;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, Option<String>>(1)?.as_deref() == Some(offer) {
+            reply = message(&row.get::<_, String>(2)?);
+        }
+        if row.get::<_, Option<String>>(0)?.as_deref() == Some(offer) {
+            return Ok(message(&row.get::<_, String>(2)?).zip(reply));
+        }
+    }
+    Ok(None)
+}
+
+fn message(raw: &str) -> Option<ThreadMessage> {
+    match readable(raw) {
+        Some(ThreadItem::Message(message)) => Some(message),
+        _ => None,
+    }
+}
+
+fn raise_missing_asks(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    let missing = tx
+        .prepare_cached(
+            "SELECT record FROM tracker_comments
+             WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.ask_pending')=1 END
+             AND NOT EXISTS(SELECT 1 FROM alerts WHERE alerts.id='al-'||tracker_comments.id)",
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for asked in missing.iter().filter_map(|raw| readable(raw)) {
+        raising::comment_inserted(tx, &asked)?;
+    }
+    Ok(())
+}
+
+fn raise_missing_offers(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    let offering = tx
+        .prepare_cached(
+            "SELECT agent.owner_id,agent.record FROM agents AS agent
+             JOIN thread_items AS newest ON newest.agent_id=agent.id AND newest.sequence=(
+              SELECT MAX(sequence) FROM thread_items WHERE agent_id=agent.id AND message=1)
+             WHERE CASE WHEN json_valid(newest.item)
+              THEN json_array_length(newest.item,'$.data.options')>0 END",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<(String, String)>, _>>()?;
+    for (owner_id, record) in &offering {
+        if let Some(agent) = readable::<Agent>(record) {
+            migrate_offer(tx, owner_id, &agent)?;
+        }
+    }
     Ok(())
 }
 

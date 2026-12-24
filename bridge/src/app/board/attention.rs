@@ -27,6 +27,8 @@ pub(in crate::app) struct ConversationNews {
     pub(in crate::app) attention_sequence: Option<u64>,
     /// That item raised an alert, which sends its own notification.
     pub(in crate::app) alerted: bool,
+    /// The newest of it reports a failed turn.
+    pub(in crate::app) failed: bool,
 }
 
 /// One agent's [`ConversationNews`], and whether the user follows its messages:
@@ -52,6 +54,11 @@ fn newest_attention_after(
         .iter()
         .rev()
         .find(|item| item.sequence() > seen && item.attention_reason().is_some())
+}
+
+fn reports_a_failure(item: &crate::thread::ThreadItem) -> bool {
+    use crate::thread::{MessageOutcome, ThreadItem};
+    matches!(item, ThreadItem::Message(message) if message.outcome == Some(MessageOutcome::Failed))
 }
 
 impl AppState {
@@ -189,7 +196,17 @@ impl AppState {
             attention_reason: observed.and_then(|seen| thread.unread_since(seen).reason),
             attention_sequence: newest.map(crate::thread::ThreadItem::sequence),
             alerted: newest.is_some_and(crate::thread::ThreadItem::raises_an_alert),
+            failed: newest.is_some_and(reports_a_failure),
         }
+    }
+
+    /// Whether Build's own alert already tells the user this agent failed.
+    fn failure_is_alerted(&self, agent_id: &str) -> bool {
+        let alerted = self
+            .store
+            .as_ref()
+            .map(|it| it.failure_is_alerted(agent_id));
+        alerted.is_some_and(|alerted| alerted.unwrap_or_default())
     }
 
     /// What every agent on a roster has said since a tail last looked, each
@@ -204,9 +221,11 @@ impl AppState {
             .iter()
             .filter_map(|agent| {
                 let thread = self.conversation_thread_of(agent)?;
+                let mut news = self.conversation_news(thread);
+                news.alerted |= news.failed && self.failure_is_alerted(&agent.id);
                 Some(AgentNews {
                     agent_id: agent.id.clone(),
-                    news: self.conversation_news(thread),
+                    news,
                     followed: agent.level() == AttentionLevel::Messages,
                     snoozed: snoozes.silences(agent.snooze.as_ref()),
                 })

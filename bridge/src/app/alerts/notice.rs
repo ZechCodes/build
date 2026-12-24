@@ -13,9 +13,9 @@ use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState};
 use crate::store::{message_alert_id, AlertNotice, AlertNoticeKind, Store};
 use crate::templates::{
-    fill, ALERT_REASON_SUFFIX, MESSAGE_ALERT_ANSWERED, MESSAGE_ALERT_DISMISSED,
-    MESSAGE_ALERT_DISMISSED_FOR_OWNER, NOTE_ALERT_BUILDS_OWN, NOTE_ALERT_RAISER_GONE,
-    NOTE_ALERT_TASK_FINISHED,
+    fill, ALERT_REASON_SUFFIX, ALERT_UNANSWERED, MESSAGE_ALERT_ANSWERED, MESSAGE_ALERT_DISMISSED,
+    MESSAGE_ALERT_DISMISSED_FOR_OWNER, NOTE_ALERT_BUILDS_OWN, NOTE_ALERT_COMMENTED_SINCE,
+    NOTE_ALERT_RAISER_GONE, NOTE_ALERT_TASK_FINISHED,
 };
 use crate::thread::Thread;
 use crate::timing::FrameTimer;
@@ -134,6 +134,7 @@ impl AgentWrite<'_> {
                 .map(|it| self.actor_words(&it.by).to_agent)
                 .unwrap_or_default(),
             finished: task.as_ref().is_some_and(Task::is_finished),
+            commented_since: self.user_commented_since(alert),
         };
         let reply = self.reply_target(entity, agent_id, alert);
         let kind = reply.is_none().then_some(MessageKind::AlertEnded);
@@ -156,6 +157,15 @@ impl AgentWrite<'_> {
         };
         self.with_store(|store| store.load_tracker_task(task_id))?
             .ok()?
+    }
+
+    /// Whether the user said something on the task after the alert was raised.
+    fn user_commented_since(&mut self, alert: &Alert) -> bool {
+        let AlertSource::Task { task_id, .. } = &alert.source else {
+            return false;
+        };
+        self.with_store(|store| store.user_commented_since(task_id, &alert.created_at))
+            .is_some_and(|found| found.unwrap_or_default())
     }
 
     /// The message the user answered, when it is still in this agent's own
@@ -198,6 +208,7 @@ struct Words<'a> {
     raiser: String,
     resolver: String,
     finished: bool,
+    commented_since: bool,
 }
 
 impl Words<'_> {
@@ -236,6 +247,7 @@ impl Words<'_> {
                 ("raiser", &self.raiser),
                 ("source", &self.source()),
                 ("resolver", &self.resolver),
+                ("unanswered", self.unanswered()),
                 ("text", &self.alert.text),
                 ("answer", &self.alert.answer_words()),
                 ("reason", &reason),
@@ -252,6 +264,14 @@ impl Words<'_> {
         }
     }
 
+    fn unanswered(&self) -> &'static str {
+        if self.commented_since {
+            ""
+        } else {
+            ALERT_UNANSWERED
+        }
+    }
+
     /// What the reader has to know to act on it, each a paragraph of its own.
     fn note(&self) -> String {
         let mut note = String::new();
@@ -265,6 +285,10 @@ impl Words<'_> {
         if self.finished && self.alert.state == AlertState::Answered {
             note.push_str("\n\n");
             note.push_str(NOTE_ALERT_TASK_FINISHED);
+        }
+        if self.commented_since && self.alert.state != AlertState::Answered {
+            note.push_str("\n\n");
+            note.push_str(NOTE_ALERT_COMMENTED_SINCE);
         }
         note
     }
@@ -305,15 +329,19 @@ mod tests {
         alert
     }
 
-    fn said(alert: &Alert, recipient: &str, finished: bool) -> String {
+    fn words<'a>(alert: &'a Alert, recipient: &'a str, finished: bool) -> Words<'a> {
         Words {
             alert,
             recipient,
             raiser: "Parser".into(),
             resolver: "the user".into(),
             finished,
+            commented_since: false,
         }
-        .body()
+    }
+
+    fn said(alert: &Alert, recipient: &str, finished: bool) -> String {
+        words(alert, recipient, finished).body()
     }
 
     #[test]
@@ -339,6 +367,21 @@ mod tests {
                 "{words}"
             );
             assert!(words.contains(end), "{words}");
+            assert!(!words.contains('{'), "{words}");
+        }
+    }
+
+    #[test]
+    fn an_ask_dismissed_after_the_user_commented_points_to_the_comments() {
+        let alert = ended(AlertState::Cleared, None);
+        for recipient in ["agent-1", "agent-9"] {
+            let words = Words {
+                commented_since: true,
+                ..words(&alert, recipient, false)
+            }
+            .body();
+            assert!(!words.contains("without an answer"), "{words}");
+            assert!(words.contains("Read the later comments"), "{words}");
             assert!(!words.contains('{'), "{words}");
         }
     }

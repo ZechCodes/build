@@ -2833,12 +2833,22 @@ store tests both run.
   works out from the rows the write touched who holds each alert, what its place
   is now, and whether a removed thread withdraws it or leaves it detached. A
   write that ends an alert stores the resolution and the notice owed in one
-  commit, so the first resolution wins and a restart loses no answer.
+  commit, so the first resolution wins and a restart loses no answer. An alert
+  watches every row its place and holder came from, with a digest of the facts
+  that decide them (`venue::facts`: level, creator, pin, title, thread, run
+  state). Only a write that changes the digest works the alert out again, so an
+  ordinary message costs the same however many alerts are open.
+- **Opening the store.** `alerts/migrate.rs` backfills once in batches. Every
+  open then catches up with what an older bridge wrote in between, silently: it
+  raises pending asks and newest offers that have no alert, closes alerts whose
+  ask or condition ended, and routes the rest again. An open with nothing to
+  catch up on writes nothing.
 - **Who removed an agent.** The user removing an agent, workspace or project
   withdraws the alerts in those threads. An agent or a cleanup doing it leaves
   them open. The callers pass the `Actor`. For one agent the write that takes it
   off the roster also records who asked (`RunNotice::UserRemoved`). Deleting a
-  workspace or project records it first, and stops if that fails.
+  workspace or project passes the `Actor` to the delete, which records it in the
+  same transaction.
 - **Build's own alerts.** `alerts/conditions.rs` keeps one row per condition and
   episode: a crash, a failed start, exhausted usage, an undelivered review, a
   review or hands-on task waiting for the user. The last two reach the user
@@ -2846,8 +2856,11 @@ store tests both run.
   an agent is raised on the task. A failed start or delivery stays open while
   the same hand-off is retried, and ends when it arrives or the task goes to
   somebody else. A crash is an agent's process going away mid-turn on its own. A
-  Build restart, or Build closing the session itself (`SessionLoss::Closed`), is
-  news and raises nothing.
+  Build restart, Build stopping (`SessionLoss::BuildStopped`), Build closing the
+  session itself (`SessionLoss::Closed`) and a Git action of the user's that
+  failed are news and raise nothing. A turn the harness reports as failed, such
+  as a sign-in or API error, raises the same alert before its message is posted,
+  so the phone hears of it once.
 - **Sending.** `AlertService` (`bridge/src/app/alerts/service.rs`) works from
   what the store saved: `alerts.changed` to the apps, one phone notification per
   alert, and the ending to the agent that raised it. An answer to an ask in a

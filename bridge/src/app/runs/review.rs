@@ -322,7 +322,7 @@ impl AppState {
             ),
             (Err(error), _) => (
                 crate::thread::ThreadEventKind::RunFailed,
-                format!("Git action {action} failed: {error}"),
+                crate::thread::git_action_failure(&action, error),
             ),
             _ => unreachable!("validated git action"),
         };
@@ -477,7 +477,11 @@ impl AppState {
                     return;
                 }
                 if let Some(store) = &self.store {
-                    if let Err(e) = store.delete_run_retaining_inbox_messages(run_id, project_id) {
+                    if let Err(e) = store.delete_run_retaining_inbox_messages(
+                        run_id,
+                        project_id,
+                        &crate::tracker::Actor::Build,
+                    ) {
                         eprintln!("merge cleanup release {run_id}: run store: {e}");
                         return;
                     }

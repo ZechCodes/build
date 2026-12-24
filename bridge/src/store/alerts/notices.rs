@@ -7,6 +7,7 @@ use super::{load, venue, AlertRow};
 use crate::alert::{Alert, AlertHolder, AlertKind, AlertState};
 use crate::tracker::Actor;
 use rusqlite::{params, OptionalExtension, Transaction};
+use std::collections::BTreeSet;
 
 /// Why an agent is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,36 +118,69 @@ pub(super) fn queue_ending(tx: &Transaction<'_>, row: &AlertRow) -> Result<(), S
 }
 
 /// The agent an answer or a dismissal goes to: the raiser, or the nearest agent
-/// above it that is still there.
+/// above it that can still be told.
 fn raisers_side(tx: &Transaction<'_>, row: &AlertRow) -> Result<Option<String>, StoreError> {
+    first_available(tx, raiser_and_owners(tx, row)?)
+}
+
+/// Who stands in for an agent that could not be told. Only those above it, so
+/// a notice nobody can be given comes to an end.
+fn stand_in(
+    tx: &Transaction<'_>,
+    row: &AlertRow,
+    gone: &str,
+) -> Result<Option<String>, StoreError> {
+    let mut candidates = raiser_and_owners(tx, row)?;
+    if let Some(at) = candidates.iter().position(|id| id == gone) {
+        candidates.drain(..=at);
+    }
+    first_available(tx, candidates)
+}
+
+fn first_available(
+    tx: &Transaction<'_>,
+    candidates: Vec<String>,
+) -> Result<Option<String>, StoreError> {
+    for candidate in candidates {
+        if venue::available(tx, &candidate)? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
+}
+
+/// Everyone the ending may go to, nearest first and each once. Empty when it is
+/// not owed to an agent.
+fn raiser_and_owners(tx: &Transaction<'_>, row: &AlertRow) -> Result<Vec<String>, StoreError> {
     let alert = &row.alert;
     let said = alert.resolution.as_ref().and_then(|it| it.text.as_ref());
-    let project = venue::Project::read(tx, &row.context.project_path)?;
     let due = match alert.state {
         AlertState::Answered => true,
         AlertState::Cleared => alert.kind == AlertKind::Ask && alert.raised_by != Actor::Build,
         AlertState::Open | AlertState::Withdrawn => false,
     };
     if !due {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    match &alert.raised_by {
-        Actor::User => Ok(None),
+    let project = venue::Project::read(tx, &row.context.project_path)?;
+    let mut candidates = match &alert.raised_by {
+        Actor::User => return Ok(Vec::new()),
         // Only words on Build's own asks are for anyone: the task's filer.
-        Actor::Build if said.is_none() => Ok(None),
-        Actor::Build => Ok(project
-            .standing(&alert.source, &alert.raised_by, false)?
-            .and_then(|standing| standing.routing.raised_in.owner)),
+        Actor::Build if said.is_none() => return Ok(Vec::new()),
+        Actor::Build => match project.standing(&alert.source, &alert.raised_by, false)? {
+            Some(standing) => standing.owners(),
+            None => return Ok(Vec::new()),
+        },
         Actor::Agent { agent_id } => {
-            let above = &row.context.raiser_owners;
-            for candidate in std::iter::once(agent_id).chain(above) {
-                if venue::available(tx, candidate)? {
-                    return Ok(Some(candidate.clone()));
-                }
-            }
-            Ok(project.agent())
+            let mut above = row.context.raiser_owners.clone();
+            above.insert(0, agent_id.clone());
+            above
         }
-    }
+    };
+    candidates.extend(project.agent());
+    let mut met = BTreeSet::new();
+    candidates.retain(|id| met.insert(id.clone()));
+    Ok(candidates)
 }
 
 impl Store {
@@ -206,8 +240,8 @@ impl Store {
                 .resolution
                 .as_ref()
                 .and_then(|it| it.by.agent_id());
-            match raisers_side(tx, &row)? {
-                Some(next) if next != gone && resolver != Some(&next) => {
+            match stand_in(tx, &row, &gone)? {
+                Some(next) if resolver != Some(&next) => {
                     queue(tx, &alert_id, &next, AlertNoticeKind::Resolved)
                 }
                 _ => Ok(()),

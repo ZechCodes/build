@@ -139,7 +139,11 @@ fn deleted_workspace_message_times_survive_reopen_for_project_rebuild() {
         .post_agent("later", None, "2026-09-02T00:00:00Z");
     store.save_run(&record).unwrap();
     store
-        .delete_run_retaining_inbox_messages("run-finished", "proj-1")
+        .delete_run_retaining_inbox_messages(
+            "run-finished",
+            "proj-1",
+            &crate::tracker::Actor::Build,
+        )
         .unwrap();
     let reopened = Store::new(&root).unwrap();
     assert!(reopened.load_all_runs().unwrap().is_empty());
@@ -186,7 +190,7 @@ fn removed_agent_times_survive_reopen_and_transfer_to_finished_project() {
     );
 
     reopened
-        .delete_run_retaining_inbox_messages("run-1", "proj-1")
+        .delete_run_retaining_inbox_messages("run-1", "proj-1", &crate::tracker::Actor::Build)
         .unwrap();
     let times = Store::new(&root).unwrap().session_message_times().unwrap();
     assert_eq!(times.len(), 1);
@@ -208,14 +212,14 @@ fn project_history_survives_each_run_delete_until_explicit_project_clear() {
         store.save_run(&run).unwrap();
     }
     store
-        .delete_run_retaining_inbox_messages("run-a", "proj-1")
+        .delete_run_retaining_inbox_messages("run-a", "proj-1", &crate::tracker::Actor::Build)
         .unwrap();
     let reopened = Store::new(&root).unwrap();
     let times = reopened.session_message_times().unwrap();
     assert_eq!(times.len(), 2);
     assert!(times.iter().any(|row| row.1.as_deref() == Some("proj-1")));
     reopened
-        .delete_run_retaining_inbox_messages("run-b", "proj-1")
+        .delete_run_retaining_inbox_messages("run-b", "proj-1", &crate::tracker::Actor::Build)
         .unwrap();
     let times = Store::new(&root).unwrap().session_message_times().unwrap();
     assert_eq!(times.len(), 2);

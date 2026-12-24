@@ -6,7 +6,7 @@ use super::super::StoreError;
 use super::{load, migrate, raise, venue, withdraw, NewAlert};
 use crate::agent::Agent;
 use crate::alert::{AlertDraft, AlertKind, AlertSource, CheckedAlertDraft, WithdrawReason};
-use crate::thread::{ThreadEvent, ThreadEventKind};
+use crate::thread::{ThreadEvent, ThreadEventKind, ThreadItem};
 use crate::tracker::{Actor, CLOSED_STATUS, DONE_STATUS};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
@@ -62,6 +62,15 @@ impl Condition {
         }
         .checked(said)
         .ok()
+    }
+
+    /// Whether this event shows that the agent came back from it.
+    fn ended_by(self, event: ThreadEventKind) -> bool {
+        match event {
+            ThreadEventKind::Done => matches!(self, Self::Crashed | Self::UsageExhausted),
+            ThreadEventKind::SessionStarted | ThreadEventKind::RunStarted => self == Self::Crashed,
+            _ => false,
+        }
     }
 
     fn alert_id(self, subject: &str, episode: i64) -> String {
@@ -201,23 +210,13 @@ pub(super) fn event_inserted(
     event: &ThreadEvent,
 ) -> Result<(), StoreError> {
     if event.is_a_crash() {
-        // A turn that died at a usage limit is that condition, not a crash.
-        if usage_is_exhausted(tx, agent_id)? {
-            return Ok(());
-        }
-        let subject = agent_subject(tx, owner_id, agent_id)?;
-        let said = or_else(
-            event.summary.as_deref().unwrap_or_default(),
-            "The agent stopped unexpectedly.",
-        );
-        return begin(tx, subject, Condition::Crashed, said, &event.created_at);
+        let said = event.summary.as_deref().unwrap_or_default();
+        return turn_failed(tx, owner_id, agent_id, said, &event.created_at);
     }
-    match event.event {
-        ThreadEventKind::SessionStarted | ThreadEventKind::RunStarted | ThreadEventKind::Done => {
-            end(tx, agent_id, Condition::Crashed, &event.created_at)
-        }
-        _ => Ok(()),
+    if Condition::Crashed.ended_by(event.event) {
+        end(tx, agent_id, Condition::Crashed, &event.created_at)?;
     }
+    Ok(())
 }
 
 /// The agent's own row says whether its last start failed and whether it works.
@@ -299,8 +298,10 @@ fn note_cause(
     condition: Condition,
     cause: &str,
 ) -> Result<(), StoreError> {
-    tx.prepare_cached("UPDATE alert_conditions SET cause=?3 WHERE subject=?1 AND kind=?2")?
-        .execute([subject, condition.as_str(), cause])?;
+    tx.prepare_cached(
+        "UPDATE alert_conditions SET cause=?3 WHERE subject=?1 AND kind=?2 AND cause IS NOT ?3",
+    )?
+    .execute([subject, condition.as_str(), cause])?;
     Ok(())
 }
 
@@ -320,6 +321,30 @@ fn or_else<'a>(said: &'a str, fallback: &'a str) -> &'a str {
 pub(super) fn usage_is_exhausted(conn: &Connection, agent_id: &str) -> Result<bool, StoreError> {
     let limited = episode(conn, agent_id, Condition::UsageExhausted)?;
     Ok(limited.is_some_and(|limited| limited.active))
+}
+
+pub(super) fn failure_stands(conn: &Connection, agent_id: &str) -> Result<bool, StoreError> {
+    let crash = episode(conn, agent_id, Condition::Crashed)?;
+    Ok(crash.is_some_and(|crash| crash.active) || usage_is_exhausted(conn, agent_id)?)
+}
+
+/// The agent's turn ended without the agent ending it: its process went, or its
+/// provider refused the turn. An agent that reports failure itself stays quiet
+/// here, because its own report says so.
+pub(super) fn turn_failed(
+    tx: &Transaction<'_>,
+    owner_id: &str,
+    agent_id: &str,
+    said: &str,
+    now: &str,
+) -> Result<(), StoreError> {
+    // A turn that died at a usage limit is that condition, not a crash.
+    if usage_is_exhausted(tx, agent_id)? {
+        return Ok(());
+    }
+    let subject = agent_subject(tx, owner_id, agent_id)?;
+    let said = or_else(said, "The agent stopped unexpectedly.");
+    begin(tx, subject, Condition::Crashed, said, now)
 }
 
 pub(super) fn usage_exhausted(
@@ -565,6 +590,84 @@ fn settle_start(tx: &Transaction<'_>, task_id: &str, facts: &TaskFacts) -> Resul
         }
         Ok((facts.source(task_id), facts.project_path.clone()))
     })
+}
+
+/// Tasks that a condition may hold for, and subjects one is recorded for.
+const STANDING_TASKS: &str = "
+SELECT id FROM tracker_tasks WHERE status NOT IN(?1,?2) AND state<>'closed'
+UNION SELECT subject FROM alert_conditions WHERE active=1 AND subject NOT IN(SELECT id FROM agents)";
+
+const TROUBLED_AGENTS: &str = "
+SELECT id,owner_id,record FROM agents
+WHERE id IN(SELECT subject FROM alert_conditions WHERE active=1)
+ OR CASE WHEN json_valid(record) THEN json_extract(record,'$.start_error') IS NOT NULL END";
+
+/// Bring every condition in step with rows an older bridge wrote.
+pub(super) fn catch_up(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    let tasks = tx
+        .prepare_cached(STANDING_TASKS)?
+        .query_map([DONE_STATUS, CLOSED_STATUS], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for task_id in &tasks {
+        settle_task(tx, task_id)?;
+    }
+    let agents = tx
+        .prepare_cached(TROUBLED_AGENTS)?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<(String, String, String)>, _>>()?;
+    for (agent_id, owner_id, record) in &agents {
+        if let Ok(agent) = serde_json::from_str::<Agent>(record) {
+            agent_written(tx, owner_id, &agent)?;
+        }
+        for condition in [Condition::Crashed, Condition::UsageExhausted] {
+            end_if_recovered(tx, agent_id, condition)?;
+        }
+    }
+    Ok(())
+}
+
+/// End a failure that the agent's own thread shows it came back from.
+fn end_if_recovered(
+    tx: &Transaction<'_>,
+    agent_id: &str,
+    condition: Condition,
+) -> Result<(), StoreError> {
+    let failed = episode(tx, agent_id, condition)?.filter(|failed| failed.active);
+    let Some(failed) = failed else {
+        return Ok(());
+    };
+    match recovery_after(tx, agent_id, condition, &failed.since)? {
+        Some(at) => end(tx, agent_id, condition, &at),
+        None => Ok(()),
+    }
+}
+
+/// Read from the newest item back to the failure, and no further.
+fn recovery_after(
+    tx: &Transaction<'_>,
+    agent_id: &str,
+    condition: Condition,
+    since: &str,
+) -> Result<Option<String>, StoreError> {
+    let mut newest_first = tx
+        .prepare_cached("SELECT item FROM thread_items WHERE agent_id=?1 ORDER BY sequence DESC")?;
+    let mut rows = newest_first.query([agent_id])?;
+    while let Some(row) = rows.next()? {
+        let Ok(item) = serde_json::from_str::<ThreadItem>(&row.get::<_, String>(0)?) else {
+            continue;
+        };
+        let (at, recovered) = match &item {
+            ThreadItem::Message(message) => (&message.created_at, message.done),
+            ThreadItem::Event(event) => (&event.created_at, condition.ended_by(event.event)),
+        };
+        if !later(at, since) {
+            return Ok(None);
+        }
+        if recovered {
+            return Ok(Some(at.clone()));
+        }
+    }
+    Ok(None)
 }
 
 fn owner_of(tx: &Transaction<'_>, agent_id: &str) -> Result<Option<String>, StoreError> {

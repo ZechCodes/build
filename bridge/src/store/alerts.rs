@@ -66,11 +66,15 @@ CREATE TABLE IF NOT EXISTS alert_revision (
  value INTEGER NOT NULL
 );
 INSERT OR IGNORE INTO alert_revision VALUES (1, 0);
--- Every agent and task an open alert's place or holder was worked out from.
+-- Every agent and task an open alert's place or holder was worked out from,
+-- and a digest of what that row then said (`venue::facts`). Rows are written
+-- far more often than any of that changes, and the key finds the alerts for
+-- which it did without reading the rest.
 CREATE TABLE IF NOT EXISTS alert_watches (
  row_id TEXT NOT NULL,
+ facts TEXT NOT NULL,
  alert_id TEXT NOT NULL,
- PRIMARY KEY(row_id, alert_id)
+ PRIMARY KEY(row_id, facts, alert_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS alert_watches_by_alert ON alert_watches(alert_id);
 -- Agents the user asked to remove. Read when their rows go; without a mark a
@@ -603,6 +607,29 @@ impl Store {
         self.in_transaction(migrate::migrate_batch)
     }
 
+    /// What every open does to the alerts of a store that is already open.
+    #[cfg(test)]
+    pub(crate) fn catch_up_alerts(&self) -> Result<(), StoreError> {
+        migrate::migrate(&self.writer)
+    }
+
+    /// The agent's last turn failed without the agent ending it.
+    pub(crate) fn turn_failed(
+        &self,
+        owner_id: &str,
+        agent_id: &str,
+        said: &str,
+    ) -> Result<(), StoreError> {
+        let now = super::now_rfc3339();
+        self.in_transaction(|tx| conditions::turn_failed(tx, owner_id, agent_id, said, &now))
+    }
+
+    /// Whether Build has an alert, or had one the user cleared, for a failure
+    /// this agent has not come back from.
+    pub(crate) fn failure_is_alerted(&self, agent_id: &str) -> Result<bool, StoreError> {
+        conditions::failure_stands(&self.connection(), agent_id)
+    }
+
     /// The agent's last turn stopped at a usage limit.
     pub(crate) fn usage_exhausted(
         &self,
@@ -637,22 +664,34 @@ impl Store {
         ReadTransaction::new(&self.connection()).users_alerts_on_task(task_id)
     }
 
-    /// Note that the user is deleting this conversation owner, such as a
-    /// workspace's run, so the alerts of its agents go with them. Without it
-    /// their alerts stay open.
-    pub(crate) fn note_user_removal_of_owner(&self, owner_id: &str) -> Result<(), StoreError> {
-        self.in_transaction(|tx| {
-            tx.prepare_cached(
-                "INSERT OR IGNORE INTO alert_agent_removals SELECT id FROM agents WHERE owner_id=?1",
+    /// Whether the user has commented on this task after `at`.
+    pub(crate) fn user_commented_since(&self, task_id: &str, at: &str) -> Result<bool, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM tracker_comments WHERE task_id=?1 AND created_at>?2
+                 AND CASE WHEN json_valid(record) THEN json_extract(record,'$.author.kind')='user' END)",
             )?
-            .execute([owner_id])?;
-            Ok(())
-        })
+            .query_row([task_id, at], |row| row.get(0))?)
     }
 }
 
+/// Note that the user is deleting this conversation owner, such as a
+/// workspace's run, so the alerts of its agents go with them. Without it their
+/// alerts stay open. It is part of the delete, so one that fails leaves none.
+pub(in crate::store) fn note_user_removal_of_owner(
+    tx: &Transaction<'_>,
+    owner_id: &str,
+) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "INSERT OR IGNORE INTO alert_agent_removals SELECT id FROM agents WHERE owner_id=?1",
+    )?
+    .execute([owner_id])?;
+    Ok(())
+}
+
 /// Note that the user asked for this agent to go, as
-/// [`Store::note_user_removal_of_owner`] does for all of an owner's.
+/// [`note_user_removal_of_owner`] does for all of an owner's.
 pub(in crate::store) fn note_user_removal(
     tx: &Transaction<'_>,
     agent_id: &str,

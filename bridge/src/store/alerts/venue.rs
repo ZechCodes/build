@@ -4,9 +4,12 @@
 use super::super::{ReadTransaction, StoreError};
 use crate::alert::{AlertPlace, AlertRouting, AlertSource, AlertVenue, RecordedLevel};
 use crate::alert::{AttentionLevel, LevelSetBy};
+use crate::run::RunState;
 use crate::tracker::{Actor, Assignee, Task};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
@@ -76,17 +79,75 @@ impl Standing {
             .unwrap_or(&self.on_task)
     }
 
+    /// Who is above what it was raised on, nearest first.
+    pub fn owners(self) -> Vec<String> {
+        let AlertRouting {
+            raised_in,
+            above_owner,
+            ..
+        } = self.routing;
+        raised_in.owner.into_iter().chain(above_owner).collect()
+    }
+
     pub fn watches(&self) -> &BTreeSet<String> {
         &self.watches
     }
 }
 
-/// An agent can be given something as long as its record exists: a stopped one
-/// is started by what it is sent.
+/// Whether an agent can still be told something. A stopped one is started by
+/// what it is sent; one whose run is over is not, though its row stays.
 pub(super) fn available(conn: &Connection, agent_id: &str) -> Result<bool, StoreError> {
-    Ok(conn
-        .prepare_cached("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1)")?
-        .query_row([agent_id], |row| row.get(0))?)
+    let state: Option<Option<String>> = conn
+        .prepare_cached(
+            "SELECT CASE WHEN json_valid(run.record) THEN json_extract(run.record,'$.state') END
+             FROM agents JOIN implementations AS run ON run.id=agents.owner_id
+             WHERE agents.id=?1",
+        )?
+        .query_row([agent_id], |row| row.get(0))
+        .optional()?;
+    let state = state.flatten().map(serde_json::Value::String);
+    let state = state.and_then(|state| serde_json::from_value::<RunState>(state).ok());
+    Ok(state.is_some_and(|state| !state.is_terminal()))
+}
+
+/// A digest of everything routing reads from one agent's or task's row. The
+/// alerts worked out from the row are out of date when this changes, and only
+/// then. A row that is gone has a digest too.
+pub(super) fn facts(conn: &Connection, row_id: &str) -> Result<String, StoreError> {
+    let said = match agent(conn, row_id)? {
+        Some(facts) => agent_says(conn, row_id, &facts)?,
+        None => task_says(conn, row_id)?,
+    };
+    let digest = Sha256::digest(said.to_string());
+    Ok(digest[..8].iter().map(|it| format!("{it:02x}")).collect())
+}
+
+fn agent_says(conn: &Connection, agent_id: &str, facts: &AgentFacts) -> Result<Value, StoreError> {
+    let path = project_path(conn, &facts.entity_id)?;
+    Ok(json!([
+        facts.title(),
+        facts.level(),
+        facts.record.created_by,
+        facts.record.thread.id,
+        available(conn, agent_id)?,
+        workspace_id(conn, &facts.entity_id)?,
+        project_id(conn, &path)?,
+        project_agent(conn, &path)?,
+        path,
+    ]))
+}
+
+fn task_says(conn: &Connection, task_id: &str) -> Result<Value, StoreError> {
+    let Some(task) = ReadTransaction::new(conn).load_tracker_task(task_id)? else {
+        return Ok(Value::Null);
+    };
+    Ok(json!([
+        task.title,
+        task.level_and_chooser(),
+        task.created_by,
+        task.assignee,
+        task.links.parent_task_id,
+    ]))
 }
 
 /// The project's id, or its path while it has none registered.

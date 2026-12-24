@@ -35,7 +35,8 @@ const placeholderHtml = (state, name, size) => mediaCardHtml(state, {
 /** The class a figure carries for each phase. */
 const PHASE_CLASS = { ready: "", loading: " loading", waiting: " waiting", failed: " unavailable" };
 
-const IMAGE_MAX_HEIGHT_PX = 320;
+/** The stylesheet's 320px cap, less the picture's border. */
+const IMAGE_MAX_HEIGHT_PX = 318;
 
 /** The place a picture of a known size takes, before it is decoded again. */
 const placeStyle = ({ width, height }) => {

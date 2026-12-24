@@ -5,7 +5,7 @@ one level per agent and task, and with explicit alerts.
 
 | Who | Builds |
 | --- | --- |
-| #423 | This document, the wire types, verbs, event, fixtures. All withheld. |
+| #423 | This document, the wire types, verbs, event, fixtures. All withheld until #426. |
 | #424 | Storage, migration, lifecycle, Build's own alerts, counts, phone. Turns the capability on. |
 | #425 | The app. |
 | #426 | Agent tools, rerouting, mention removal. |
@@ -416,13 +416,11 @@ release is put together.
 **Turning it on.** `ALERTS_ENABLED` in `api/v1/alerts.rs` is one switch for the
 capability, verbs and event. While it is off every verb, and any creation that names
 a level, refuses with `unsupported_feature`. #424 fills in the handlers. #426
-adds the agent tools and the owner's notices, then turns it on and removes the five
-ids from the withheld lists' tests.
+adds the agent tools and the owner's notices, and turns it on.
 
-**#424 is not released without #426 and #427.** While the switch is off, a question
-on a muted task is held by the user but no app shows it as an alert, and
-`notify_user` does less than its description says. No level is raised to make up
-for that.
+**#424 is not released without #426 and #427.** Were the switch turned off
+again, a question on a muted task would be held by the user but no app would show it
+as an alert. No level is raised to make up for that.
 
 ## Migration
 

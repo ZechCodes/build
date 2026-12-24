@@ -18,9 +18,7 @@ export const alertOf = (fields = {}) => ({
 });
 
 export const alertsGreeting = (extra = {}) => ({
-  ...greetingFixture.result, api_version: "3.64.0",
-  capabilities: [...(greetingFixture.result.capabilities || []), "alerts.v1"],
-  events: [...(greetingFixture.result.events || []), "alerts.changed"], ...extra,
+  ...greetingFixture.result, ...extra,
 });
 
 export const deferred = () => {

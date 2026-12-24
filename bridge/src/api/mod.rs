@@ -107,7 +107,7 @@ use std::collections::BTreeSet;
 /// 3.66.0 adds typed announcements to the authorized Voice WSS Opening (#1893).
 /// 3.67.0 adds Voice over WebRTC to a verified peer's greeting (#1909).
 /// 3.68.0 adds a project's published pages and versioned assets (#410).
-/// 3.69.0 adds the withheld alert and attention level shapes (#423).
+/// 3.69.0 adds alerts and attention levels (#423, #424, #426).
 pub const API_VERSION: &str = "3.69.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
@@ -137,7 +137,7 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
-    // Since 3.69.0: alerts and levels, withheld until the bridge keeps them (#423).
+    // Since 3.69.0: alerts and levels (#423).
     v1::alerts::ALERTS_CAPABILITY,
     // Since 3.62.0: snooze verbs and row facts, and conversation.complete (#344).
     INBOX_SNOOZE_CAPABILITY,
@@ -280,9 +280,9 @@ pub const INBOX_COMPLETE_CHAT_CAPABILITY: &str = "inbox.completeChat";
 /// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";
-/// Registered methods and features withheld from the greeting: the alert and
-/// level verbs and `alerts.v1` (#423), until the bridge keeps levels and alerts
-/// and turns on [`v1::alerts::ALERTS_ENABLED`].
+/// Registered methods and features withheld from the greeting: none, or the
+/// alert and level verbs and `alerts.v1` (#423) while
+/// [`v1::alerts::ALERTS_ENABLED`] is off.
 pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::alerts::ALERTS_ENABLED {
     &[]
 } else {

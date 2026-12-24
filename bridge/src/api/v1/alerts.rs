@@ -2,9 +2,9 @@
 //! or clearing one alert, and setting how much of an agent or task reaches the
 //! user. `planning/v2/Alerts and Levels Contract.md` has the rules.
 //!
-//! Until agents can hold and answer alerts (#426), [`ALERTS_ENABLED`] is off:
-//! every verb and every `level` parameter refuses as unsupported and
-//! `alerts.v1` stays out of the greeting. The store behind them is live.
+//! [`ALERTS_ENABLED`] turns all of it off: every verb and every `level`
+//! parameter refuses as unsupported, `alerts.v1` leaves the greeting, and the
+//! user holds every alert. The store behind them keeps working.
 
 use super::thread::ConversationLevel;
 use super::{Answer, Handler};
@@ -27,8 +27,9 @@ pub const ALERT_METHODS: [&str; 5] = [
     "tasks.set_level",
 ];
 
-/// One switch for the advertised capability, its verbs and its event.
-pub(crate) const ALERTS_ENABLED: bool = false;
+/// One switch for the advertised capability, its verbs, its event and
+/// rerouting. On since agents can hold and answer alerts (#426).
+pub(crate) const ALERTS_ENABLED: bool = true;
 
 /// The most alerts one `alerts.changed` carries. Past it the push is
 /// `truncated`: the client lists the project's open alerts again.
@@ -125,22 +126,7 @@ pub struct TasksSetLevelParams {
     pub level: AttentionLevel,
 }
 
-#[cfg(test)]
-thread_local! {
-    static ENABLED_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Serve alerts and levels on this test's thread, as when they are turned on.
-#[cfg(test)]
-pub(crate) fn enable_for_test() {
-    ENABLED_HERE.set(true);
-}
-
 pub(crate) fn enabled() -> bool {
-    #[cfg(test)]
-    if ENABLED_HERE.get() {
-        return true;
-    }
     ALERTS_ENABLED
 }
 
@@ -260,13 +246,8 @@ mod tests {
     }
 
     #[test]
-    fn a_creation_naming_a_level_is_refused_until_levels_are_on() {
+    fn a_creation_may_name_a_level() {
         assert!(check_level(None).is_ok());
-        assert!(matches!(
-            check_level(Some(AttentionLevel::Muted)),
-            Err(ApiError::UnsupportedFeature { .. })
-        ));
-        enable_for_test();
         assert!(check_level(Some(AttentionLevel::Muted)).is_ok());
     }
 

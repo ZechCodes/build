@@ -8,5 +8,5 @@
     "sourceCommit": "ee82d81c6328bb1863a8b3ea7a31b86f739f360b",
     "sha256": "a10261353dcb3f2d47b42645ed3260b979c082fac1fce050ae1368bc0c3f76e7"
   },
-  "scope": "#423 packages the 204-operation manifest: listing, answering and clearing alerts, and setting levels. The bridge withholds all five until alerts are switched on."
+  "scope": "#423 packages the 204-operation manifest: listing, answering and clearing alerts, and setting levels. All five are optional, because older bridges have none."
 }

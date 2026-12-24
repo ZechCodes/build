@@ -2057,10 +2057,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
   optional `level` and `alert` fields on the records that will carry them. All of
   it sits behind `alerts.v1`, which `ALERTS_ENABLED` in
-  `bridge/src/api/v1/alerts.rs` withholds until it is turned on: the verbs
-  refuse as unsupported and nothing is pushed. What the bridge does behind them is in
+  `bridge/src/api/v1/alerts.rs` turned on with #426. Off, the verbs refuse as
+  unsupported and nothing is pushed. What the bridge does behind them is in
   [Alerts and levels](#alerts-and-levels). The manifest has 204
-  operations and the opening lists 199. The rules are in
+  operations and the opening lists them all. The rules are in
   [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>).
   3.68.0 adds `project.library`, `project.page` and `project.asset_read`, and
   the event `project.library_changed` (#410). Each method name is its
@@ -2896,7 +2896,7 @@ store tests both run.
   `muted` unless its creator passes `level`; a project agent starts at
   `messages`. What agents are told about posting lives in
   `bridge/src/alert/words.rs`, and tests hold the templates to it.
-- **The switch.** While `ALERTS_ENABLED` is off the writer keeps every alert
+- **The switch.** `ALERTS_ENABLED` is on. Turned off, the writer keeps every alert
   with the user, sends no phone notification for a suppressed one, and reroutes
   nothing. The agent tools work either way.
 

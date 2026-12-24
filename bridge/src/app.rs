@@ -1184,14 +1184,13 @@ impl AppState {
     }
 
     /// One client call to a bridge serving a store that another module's tests
-    /// filled, with alerts turned on.
+    /// filled.
     #[cfg(test)]
     pub(crate) fn call_on_store_for_test(
         store: Store,
         method: &str,
         params: serde_json::Value,
     ) -> serde_json::Value {
-        crate::api::v1::alerts::enable_for_test();
         let root = tempfile::tempdir().unwrap();
         let mut app = Self::new_unrooted(root.path().join("worktrees"), "main", false, "");
         app.store = Some(store);

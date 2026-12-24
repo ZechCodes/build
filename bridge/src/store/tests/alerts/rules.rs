@@ -121,7 +121,7 @@ fn each_step_of_a_chain_hands_the_alert_one_step_up() {
 }
 
 #[test]
-fn until_agents_can_answer_the_user_holds_what_a_level_keeps_from_them_silently() {
+fn while_rerouting_is_off_the_user_holds_what_a_level_keeps_from_them_silently() {
     for case in cases("routing") {
         let routing: AlertRouting = read(&case["alert"]);
         let expected: AlertRoute = read(&case["route"]);
@@ -129,7 +129,7 @@ fn until_agents_can_answer_the_user_holds_what_a_level_keeps_from_them_silently(
         let AlertHolder::Agent { .. } = &alert.holder else {
             continue;
         };
-        world.store.writer.alerts.reroute(false);
+        world.store.stop_rerouting_alerts();
         let again = NewAlert {
             id: "al-2".into(),
             source: alert.source.clone(),

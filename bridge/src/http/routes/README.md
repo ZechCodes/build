@@ -42,7 +42,7 @@ to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
 Manifest version 1 identifies the resource schema. Wire 3.69.0 has 204
-resources, five of them withheld from the opening until alerts are kept (#424). Operation IDs are method names with dots replaced by underscores.
+resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
 `durable_events: false`. The terminal WebSocket descriptor is an additive

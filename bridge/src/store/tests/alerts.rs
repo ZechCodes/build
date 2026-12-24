@@ -49,7 +49,6 @@ impl World {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path()).unwrap();
-        store.reroute_alerts();
         let mut run = run_record(RUN, None, NOW);
         run.agents.clear();
         run.pinned_agent_id = Some("project-1".into());
@@ -62,7 +61,6 @@ impl World {
         let Self { dir, store, run } = self;
         drop(store);
         let store = Store::new(dir.path()).unwrap();
-        store.reroute_alerts();
         Self { dir, store, run }
     }
 

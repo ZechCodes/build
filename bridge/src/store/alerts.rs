@@ -590,11 +590,10 @@ impl Store {
         })
     }
 
-    /// Test-only: let agents be given alerts, as they are once they can answer
-    /// them.
+    /// Test-only: leave every alert with the user, as when alerts are off.
     #[cfg(test)]
-    pub(crate) fn reroute_alerts(&self) {
-        self.writer.alerts.reroute(true);
+    pub(crate) fn stop_rerouting_alerts(&self) {
+        self.writer.alerts.reroute(false);
     }
 
     pub(crate) fn load_alert(&self, id: &str) -> Result<Option<Alert>, StoreError> {

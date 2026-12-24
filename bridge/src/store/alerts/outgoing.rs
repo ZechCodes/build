@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 
 /// What the writer keeps between commits to settle alerts and say they changed.
 pub(in crate::store) struct CommitSignals {
-    /// Set once agents can be given the alerts a level keeps from the user.
+    /// Whether owners are given the alerts a level keeps from the user.
     rerouting: AtomicBool,
     changed: Arc<Notify>,
     /// The alert revision the last commit left, so one that changed no alert

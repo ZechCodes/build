@@ -62,5 +62,5 @@
     "internal",
     "unsupported_feature"
   ],
-  "notes": "Withheld until the bridge keeps levels and alerts: alerts.v1 is not in the greeting and the verb refuses with unsupported_feature. Moves the task's open alerts between the user and the task's owner."
+  "notes": "Offered with alerts.v1; a bridge that leaves it out of the greeting refuses the verb with unsupported_feature. Moves the task's open alerts between the user and the task's owner."
 }

@@ -90,5 +90,5 @@
       }
     }
   ],
-  "notes": "Withheld until the bridge keeps levels and alerts: alerts.v1 is not in the greeting and the verb refuses with unsupported_feature. Clearing an ask tells its agent it was dismissed without an answer. applied reads as on alerts.answer."
+  "notes": "Offered with alerts.v1; a bridge that leaves it out of the greeting refuses the verb with unsupported_feature. Clearing an ask tells its agent it was dismissed without an answer. applied reads as on alerts.answer."
 }

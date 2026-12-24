@@ -15,21 +15,14 @@ impl Owned {
         let scene = Scene::new();
         let owner = scene.another_agent();
         let mut owned = Self { scene, owner };
-        owned.reroute();
         owned.scene.agent_level(level);
         owned.scene.step();
         owned.scene.sent_to_phone();
         owned
     }
 
-    fn reroute(&self) {
-        self.scene
-            .with(|app| app.store.as_ref().unwrap().reroute_alerts());
-    }
-
     fn restart(&mut self) {
         self.scene.restart_service();
-        self.reroute();
     }
 
     fn posts(&self, body: &str, blocked: bool, alert: Option<AlertDraft>) {
@@ -156,7 +149,6 @@ fn a_blocked_agent_with_no_owner_asks_the_user() {
             owner: scene.who.clone(),
             scene,
         };
-        owned.reroute();
         owned.posts("The disk is full.", true, alert);
         let open = owned.scene.open();
         assert_eq!(open.len(), 1, "{open:?}");
@@ -280,6 +272,7 @@ fn a_muted_owner_is_told_and_nothing_travels_further() {
 fn nothing_is_handed_over_while_rerouting_is_off() {
     let mut scene = Scene::new();
     let owner = scene.another_agent();
+    scene.with(|app| app.store.as_ref().unwrap().stop_rerouting_alerts());
     scene.agent_level("muted");
     scene.step();
     let mut owned = Owned { scene, owner };

@@ -400,7 +400,6 @@ const NOTIFY: Asks = Asks {
 /// the comment sends the notices it always sent: one each, none to its author.
 #[test]
 fn an_agents_comment_says_once_who_else_was_notified() {
-    crate::api::v1::alerts::enable_for_test();
     for (level, asks, user) in [
         ("muted", Asks::default(), false),
         ("muted", MENTION, false),

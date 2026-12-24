@@ -3321,22 +3321,24 @@ fn project_pages_and_assets_are_the_3_68_capability_additions() {
     }
 }
 
-/// 3.69.0 settles the alert and level shapes ahead of their behaviour (#423).
-/// The verbs parse and are registered, the greeting does not name them, and no
-/// client is told to expect `alerts.changed`.
+/// 3.69.0 adds alerts and levels, all of them named in the greeting along with
+/// the event that follows them (#423, #426).
 #[test]
-fn alerts_and_levels_are_the_withheld_3_69_addition() {
+fn alerts_and_levels_are_the_3_69_capability_additions() {
     use build_bridge::api::v1::alerts::{ALERTS_CAPABILITY, ALERT_METHODS};
     assert_eq!(API_VERSION, "3.69.0");
     let released = string_set(&previous_release_manifest(), "capabilities");
     let current: BTreeSet<_> = capabilities(false).into_iter().map(String::from).collect();
-    assert_eq!(current, released.into_iter().collect::<BTreeSet<_>>());
-    let withheld: BTreeSet<_> = UNADVERTISED_CAPABILITIES.iter().copied().collect();
     let expected: BTreeSet<_> = ALERT_METHODS
         .into_iter()
         .chain([ALERTS_CAPABILITY])
+        .map(String::from)
+        .chain(released)
         .collect();
-    assert_eq!(withheld, expected);
+    assert_eq!(current, expected);
+    assert_eq!(*UNADVERTISED_CAPABILITIES, [""; 0]);
+    let greeting = read_json(&fixtures_root().join("v1/session.hello.json"));
+    assert!(string_set(&greeting["result"], "events").contains("alerts.changed"));
     let methods = v1::methods();
     for method in ALERT_METHODS {
         let fixture = read_json(&fixtures_root().join(format!("v1/{method}.json")));

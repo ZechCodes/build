@@ -18,7 +18,7 @@ const detailOperations = ["device_metrics_history", "project_activity", "project
 const inboxActionOperations = ["conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze"];
 // Since 3.68.0: published pages and assets.
 const libraryOperations = ["project_asset_read", "project_library", "project_page"];
-// Since 3.69.0, withheld until the bridge keeps alerts and levels (#424).
+// Since 3.69.0; a bridge with alerts turned off withholds them (#424).
 const alertOperations = ["alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level"];
 const webhookOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
 const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");

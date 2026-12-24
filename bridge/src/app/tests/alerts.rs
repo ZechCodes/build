@@ -50,7 +50,6 @@ impl Scene {
     }
 
     fn asked_by(pick: impl FnOnce(&mut AppState, &str) -> (String, String)) -> Self {
-        crate::api::v1::alerts::enable_for_test();
         let root = tempfile::tempdir().unwrap();
         let (repo, state, project) = tracked(&std::fs::canonicalize(root.path()).unwrap());
         let mut state = listening(state);
@@ -615,14 +614,6 @@ async fn each_change_is_pushed_once_with_the_alert_as_it_is_now() {
         revisions.push(push["revision"].as_u64().unwrap());
     }
     assert!(revisions[0] < revisions[1], "{revisions:?}");
-}
-
-#[test]
-fn the_verbs_are_refused_while_alerts_are_off() {
-    let root = tempfile::tempdir().unwrap();
-    let (_repo, mut state, _project) = tracked(&std::fs::canonicalize(root.path()).unwrap());
-    let answered = state.handle(req("alerts.list", json!({})));
-    assert_eq!(answered["error_code"], "unsupported_feature");
 }
 
 /// A conversation the user opened at a level, before anybody is on it.

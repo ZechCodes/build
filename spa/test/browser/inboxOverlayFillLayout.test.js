@@ -7,7 +7,7 @@ const contexts = [
   { label: "active project", grouped: true, activeProject: true },
   { label: "inactive project", grouped: true, activeProject: false },
   { label: "ungrouped inbox", grouped: false },
-  { label: "project page", grouped: false, projectPage: true },
+  { label: "project settings workspaces", grouped: false, projectWorkspaces: true },
 ];
 // Start with the reported regression; cover every hover/selection/focus combination.
 const states = [
@@ -64,7 +64,7 @@ async function rowFill(row, expectedFill, state) {
 }
 
 function expectedFill(context, state, theme) {
-  if (context.projectPage && state.hover) return "var(--line2)";
+  if (context.projectWorkspaces && state.hover) return "var(--line2)";
   const inActiveBlock = context.grouped && context.activeProject;
   const standing = inActiveBlock ? "color-mix(in srgb, var(--accent-soft) 90%, var(--accent-ink))" : "var(--accent-soft)";
   const base = state.active ? standing : inActiveBlock ? "var(--accent-soft)" : "var(--inbox)";
@@ -117,7 +117,7 @@ for (const theme of ["light", "dark"]) {
           await page.evaluate(({ theme, context }) => {
             document.documentElement.dataset.theme = theme;
             document.querySelector(".inbox-project")?.classList.toggle("active", Boolean(context.activeProject));
-            document.querySelector("#inbox-list").classList.toggle("project-page", Boolean(context.projectPage));
+            document.querySelector("#inbox-list").classList.toggle("project-workspaces", Boolean(context.projectWorkspaces));
           }, { theme, context });
           const { root } = await session.send("DOM.getDocument");
           for (const key of rowKeys) {
@@ -150,8 +150,8 @@ for (const theme of ["light", "dark"]) {
                 expect(overlay.shadow, `${label}: ${overlay.className} fade`)
                   .toBe(overlay.fade ? `${fill.expected} ${overlay.fade}` : "none");
               }
-              if (fill.transparentRest && !context.projectPage) expect(fill.background, label).toBe("rgba(0, 0, 0, 0)");
-              if (state.hover && !context.projectPage) expect(fill.paint, label).toContain("linear-gradient");
+              if (fill.transparentRest && !context.projectWorkspaces) expect(fill.background, label).toBe("rgba(0, 0, 0, 0)");
+              if (state.hover && !context.projectWorkspaces) expect(fill.paint, label).toContain("linear-gradient");
               if (!state.hover && !fill.transparentRest) expect(fill.background, label).toBe(fill.expected);
             }
             await session.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });

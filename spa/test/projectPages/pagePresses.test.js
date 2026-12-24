@@ -59,7 +59,7 @@ it("counts no key while the page holds a focus it took", async () => {
   expect(await report("key")).toBe(false);
 });
 
-it("counts keys once Tab, a press or the app gave the page the keyboard", async () => {
+it("counts keys once Tab, or a dialog of the page's own as it closed, gave the page the keyboard", async () => {
   field.focus();
   key("Tab");
   await settled(); // the browser may move the focus only now
@@ -69,10 +69,26 @@ it("counts keys once Tab, a press or the app gave the page the keyboard", async 
   const now = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 9_000);
   field.focus();
   expect(await presses.pressed()).toBe(false);
-  frame.focus();
+  presses.focusReturn.focus();
   expect(document.activeElement).toBe(frame);
   expect(await report("key")).toBe(true);
   expect(now).toHaveBeenCalled();
+});
+
+it("counts no key where anything else in the app focused the page's frame", async () => {
+  field.focus();
+  frame.focus();
+  expect(document.activeElement).toBe(frame);
+  expect(await report("key")).toBe(false);
+});
+
+it("gives a closing dialog the page's place, and no keyboard to a page that is gone", async () => {
+  expect(presses.focusReturn.ownerDocument).toBe(document);
+  expect(presses.focusReturn.isConnected).toBe(true);
+  frame.remove();
+  expect(presses.focusReturn.isConnected).toBe(false);
+  presses.focusReturn.focus();
+  expect(await report("key")).toBe(false);
 });
 
 it.each([

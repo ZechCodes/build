@@ -13,10 +13,12 @@ const PRESS_LASTS_MS = 5_000;
 const TAB_LANDS_MS = 500;
 
 /**
- * Follow the presses on the page in `frame`. A key counts only where the
- * reader, or the app, gave the page the keyboard: by pressing on it, by Tab
- * into it, or as a dialog over it closed. Returns `{ connect, pressed, dispose }`;
- * `connect(port)` takes the reporter's port, once.
+ * Follow the presses on the page in `frame`. A key counts only where the page
+ * was given the keyboard: by a press on it, by Tab into it, or as a dialog of
+ * its own closed. Returns `{ connect, pressed, focusReturn, dispose }`.
+ * `connect(port)` takes the reporter's port, once. `focusReturn` stands for the
+ * frame as what such a dialog gives the focus back to, and is for those alone:
+ * a focus from anywhere else in the app may only repeat one the page took.
  */
 export function followPresses(frame) {
   const document = frame.ownerDocument;
@@ -53,14 +55,17 @@ export function followPresses(frame) {
   listen("blur", () => {
     if (inFrame() && window.performance.now() - tabbedAt < TAB_LANDS_MS) keyboardGiven = true;
   });
-  // The app's own call, as a dialog closes. The page cannot reach this one.
-  const focus = frame.focus.bind(frame);
-  frame.focus = (options) => {
-    keyboardGiven = true;
-    focus(options);
+  const focusReturn = {
+    ownerDocument: document,
+    get isConnected() { return frame.isConnected; },
+    focus(options) {
+      frame.focus(options);
+      if (inFrame()) keyboardGiven = true;
+    },
   };
 
   return {
+    focusReturn,
     connect(reporterPort) {
       if (port) return;
       port = reporterPort;

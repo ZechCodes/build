@@ -23,10 +23,9 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, go 
   let library = null;
   let held = null;
   let shown = null; // { version, frame } of the document on screen
-  const frameElement = () => host.querySelector("iframe");
   const answer = pageMethods({
     library: () => library,
-    actions: pageActions({ place, pageId, project, feed, go, anchor: frameElement }),
+    actions: pageActions({ place, pageId, project, feed, go, anchor: () => shown?.frame.focusReturn }),
     pressed: async () => Boolean(await shown?.frame.pressed()),
   });
   const listed = () => library?.pages.find(({ id }) => id === pageId);

@@ -261,6 +261,31 @@ it("counts no press elsewhere in the app, nor the keys of a reader whose focus t
   await pageFrame(page).locator("#out", { hasText: "allowed" }).waitFor();
 }, at(1280)), 60_000);
 
+// A menu opened by hover remembers what had the focus, and focuses it again.
+it("counts no key where a menu of the app gave back a focus the page took", () => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, withPageScript("setInterval(() => { if (!document.hasFocus()) window.focus(); act(); }, 50);"), { hash: ASSETS });
+  await pageFrame(page).locator("#out", { hasText: "refused" }).waitFor();
+  const pageHasFocus = () => page.waitForFunction(() => document.activeElement.className === "project-page-frame");
+  await pageHasFocus();
+  await page.locator("#inbox-header [data-layout-menu]").hover();
+  await page.locator('.layout-menu [aria-checked="true"]').click();
+  await page.locator(".layout-menu").waitFor({ state: "detached" });
+  await pageHasFocus();
+  await page.keyboard.press("Control+K");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  expect(await outcomes(page)).toEqual(new Set(["refused"]));
+  expect(await callsTo(page, "project.asset_read")).toEqual([]);
+}, at(1280)), 60_000);
+
+it("refuses a page that reloaded itself, even on a press", () => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, withPageScript(`button.onclick = act;
+    if (window.name !== "again") { window.name = "again"; location.reload(); } else button.textContent = "Again";`), { hash: ASSETS });
+  await pageFrame(page).locator("#act", { hasText: "Again" }).click();
+  await pageFrame(page).locator("#out", { hasText: "refused" }).waitFor();
+  expect(await callsTo(page, "project.asset_read")).toEqual([]);
+}, at(1280)), 60_000);
+
 it("stops answering once a press on the page is some seconds old, whatever is pressed in the app", () => session.withPage(async ({ page, basePath }) => {
   await openProject(page, basePath, withPageScript("button.onclick = act; setTimeout(function again() { act(); setTimeout(again, 100); }, 8_000);"), { hash: ASSETS });
   await pageFrame(page).locator("#act").click();

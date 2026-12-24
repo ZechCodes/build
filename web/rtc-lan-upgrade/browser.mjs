@@ -6,6 +6,7 @@ import { createSessionRpc } from "/src/core/sessionRpc.js";
 import { connectionDiagnosticHistory } from "/src/core/connectionDiagnostics.js";
 import { observeRecovery } from "/__recovery_observation__.mjs";
 import { observeArp } from "/__arp_observation__.mjs";
+import { observeSecondTry } from "/__second_try_observation__.mjs";
 
 const SESSION_ID = "lan-upgrade-fixture";
 const DEVICE_ID = "dev-1";
@@ -66,6 +67,9 @@ export async function run() {
       if (options?.iceRestart) restarts += 1;
       if (mode === "recovery-unresolved" && options?.iceRestart && restarts === 1) {
         return window.fixtureBeginRecovery().then(() => createOffer(options));
+      }
+      if (mode === "resolved-before-greeting" && options?.iceRestart && restarts === 1) {
+        return window.fixtureReleaseChecks().then(() => createOffer(options));
       }
       return createOffer(options);
     };
@@ -174,6 +178,9 @@ export async function run() {
   };
   if (mode === "recovery-unresolved") {
     return observeRecovery({ rpc, signaling, fixture, link, stats, pull, greet, hostCandidate, appRpcPaths });
+  }
+  if (mode === "resolved-before-greeting") {
+    return observeSecondTry({ rpc, signaling, fixture, link, stats, pull, greet, hostCandidate });
   }
   if (mode.startsWith("arp-")) {
     const result = await observeArp({ mode, rpc, signaling, fixture, link, hostCandidate, stats, pull, greet });

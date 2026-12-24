@@ -20,9 +20,8 @@ export function assertRecovery(result, sweepEvents, wire, bridgeLog) {
     && event.eligible_unresolved === 1 && event.at < attempts[0].at),
   "recovery already followed authenticated PRFLX while unresolved evidence still warrants the optional restart");
   const generations = result.diagnostics.filter((row) => row.phase === "generation");
-  // The page drops the first generation's report: the bridge pushes it before
-  // the channels open, and only ICE pushes are read before the greeting.
-  assert.deepEqual(generations.map((row) => row.generation), [2, 3], "each restart reports its own generation");
+  assert.deepEqual(generations.map((row) => row.generation), [1, 2, 3],
+    "the first negotiation and each restart report their own generation");
   assert(generations.every((row) => Object.values(row.candidates).every((count) => count === 0)),
     "every ICE restart clears all candidate counters");
   assert.deepEqual(result.appRpcPaths.map((row) => row.path),

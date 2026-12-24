@@ -293,9 +293,9 @@ checks the loss gate opens; the unchanged production 20-second monitor must
 perform its single optional restart and nominate direct on the same peer and
 encrypted session. A complete final pull must increase both byte counters on
 that selected native pair. Each restart clears candidate counters;
-both restart sweeps begin without an old followed-PRFLX flag. The page never
-sees the first generation's report: the bridge pushes it before the channels
-open, and the session reads only ICE pushes until it accepts the greeting.
+both restart sweeps begin without an old followed-PRFLX flag. The page records
+one report per generation, including the first, which the bridge pushes before
+the page has greeted it.
 
 Results retain the genuine offer/answer candidate types, native selected-pair
 snapshots, all application RPC paths and the reconnect-to-direct interval
@@ -307,4 +307,19 @@ main controls completed in 21.566–21.609 seconds after the logged recovery con
 
 ```sh
 BUILD_RTC_LAN_MODE=recovery-unresolved nice -n 10 cargo test --test rtc_lan_upgrade -- --ignored --nocapture
+```
+
+`BUILD_RTC_LAN_MODE=resolved-before-greeting` covers a home network where every
+first direct check fails. Chromium's own responder answers the bridge at once,
+so the bridge sends its one `mdns-resolved` report before the page greets it.
+The namespace drops every packet from the phone's host port to the bridge and
+stops only when the page starts its second try, so no direct pair can succeed
+by itself. The page must read the early report, carry a full pull over TURN,
+wait its production 20 seconds, make exactly one ICE restart for the reason
+`mdns-resolved`, and carry the next full pull on direct over the same peer and
+encrypted session. A page that drops the report stays on TURN and fails the
+32-second wait for direct.
+
+```sh
+BUILD_RTC_LAN_MODE=resolved-before-greeting nice -n 10 cargo test --test rtc_lan_upgrade -- --ignored --nocapture
 ```

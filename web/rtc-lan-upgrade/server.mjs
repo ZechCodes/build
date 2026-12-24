@@ -9,6 +9,7 @@ const fixtureModules = new Map([
   ["/__lan_fixture__.mjs", "browser.mjs"],
   ["/__recovery_observation__.mjs", "recovery-browser.mjs"],
   ["/__arp_observation__.mjs", "arp-browser.mjs"],
+  ["/__second_try_observation__.mjs", "second-try-browser.mjs"],
 ].map(([id, file]) => [id, path.join(here, file)]));
 
 export function createFixtureServer(artifacts) {

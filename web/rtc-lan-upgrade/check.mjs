@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { assertRecovery } from "./recovery-check.mjs";
+import { assertSecondTry } from "./second-try-check.mjs";
 import { createFixtureServer } from "./server.mjs";
 import { chromium } from "../../spa/node_modules/playwright-core/index.mjs";
 
@@ -98,10 +99,9 @@ try {
     await save("before.json", state);
     await save("release", "ready");
   });
-  await page.exposeFunction("fixtureChecks", async () => {
-    const wire = JSON.parse(await readFile(path.join(artifacts, "wire.json"), "utf8"));
-    return wire.host_checks.filter((row) => row.after_release).length;
-  });
+  const hostChecks = async () => JSON.parse(await readFile(path.join(artifacts, "wire.json"), "utf8")).host_checks;
+  await page.exposeFunction("fixtureHostChecks", async () => (await hostChecks()).length);
+  await page.exposeFunction("fixtureChecks", async () => (await hostChecks()).filter((row) => row.after_release).length);
   await page.exposeFunction("fixtureReleaseChecks", () => save("release-host-checks", "ready"));
   await page.exposeFunction("fixtureViable", (state) => {
     console.log("direct succeeded before restart", JSON.stringify(state));
@@ -187,6 +187,8 @@ try {
       .reduce((count, expression) => count + (expression.counter?.packets || 0), 0);
     assert(droppedResponses > 0, "the disposable recovery gate counts actual native STUN success loss");
     result.droppedRecoveryResponses = droppedResponses;
+  } else if (mode === "resolved-before-greeting") {
+    assertSecondTry(result, wire, bridgeLog);
   } else if (mode === "delayed") {
     assert.equal(finalChecks?.reason, "direct-checks-succeeded", "actual ICE Failed must retain its successful host history at rtc.close");
     assert(finalChecks.hosts.some((host) => host.requests_sent > 0 && host.responses_received > 0 && host.succeeded),

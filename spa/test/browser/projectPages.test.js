@@ -257,3 +257,53 @@ it("keeps the page menu whole beside voice in a narrow head", () => session.with
       .filter((tab) => tab.checkVisibility() && (tab.clientWidth < 180 || tab.getBoundingClientRect().right > menu.right)).length;
   })).toBe(0);
 }, at(1280)), 60_000);
+
+/** The Agents button among its neighbours: the machine chip, voice and the page tabs. */
+const agentsButtonRow = (page) => page.evaluate(() => {
+  const boxOf = (selector) => {
+    const element = [...document.querySelectorAll(selector)].find((it) => it.checkVisibility({ visibilityProperty: true }));
+    const box = element?.getBoundingClientRect();
+    return box?.width ? { left: box.left, right: box.right, top: box.top, bottom: box.bottom } : null;
+  };
+  const button = document.querySelector('[data-select="agents"]');
+  const own = boxOf('[data-select="agents"]');
+  const neighbours = { chip: boxOf("#toolbar .chat-head-device"), tabs: boxOf("#dir-rail"),
+    voice: boxOf("[data-voice-toolbar] .voice-controls, #voice-mobile .voice-strip") };
+  const meets = (box) => box && box.left < own.right - 0.5 && own.left < box.right - 0.5 && box.top < own.bottom && own.top < box.bottom;
+  return {
+    head: document.querySelector("#view-head").clientWidth,
+    voiceInHeader: Boolean(boxOf("[data-voice-toolbar] .voice-controls")),
+    shown: Object.keys(neighbours).filter((name) => neighbours[name]),
+    overlapping: Object.keys(neighbours).filter((name) => meets(neighbours[name])),
+    text: button.innerText, icons: [...button.querySelectorAll("svg")].map((icon) => icon.getBoundingClientRect().width),
+    reachable: button.contains(document.elementFromPoint((own.left + own.right) / 2, (own.top + own.bottom) / 2)),
+    whole: own.right - own.left >= 40 && own.left >= 0 && own.right <= innerWidth && button.scrollWidth <= button.clientWidth,
+    pageFits: document.documentElement.scrollWidth <= innerWidth,
+  };
+});
+
+it.each([320, 390, 760, 1000, 1280])("keeps the Agents button whole beside page tabs, the machine and voice at %i px", (width) => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, library.after);
+  await page.locator('#dir-rail [data-tab="page:assets"]').waitFor({ state: "attached" });
+  await page.locator('[data-select="agents"]').waitFor();
+  const whole = { overlapping: [], text: "", icons: [18, 14], reachable: true, whole: true, pageFits: true };
+  const quiet = await agentsButtonRow(page);
+  await captureLayout(page, `project-agents-button-${width}.png`);
+  expect(quiet, JSON.stringify(quiet)).toMatchObject({ ...whole, shown: ["chip", "tabs"] });
+
+  await showLiveVoice(page);
+  await page.locator(width > 900 ? '[data-voice-toolbar] [data-voice-action="stop"]' : "#voice-mobile .voice-strip").waitFor();
+  const live = await agentsButtonRow(page);
+  await captureLayout(page, `project-agents-button-${width}-voice.png`);
+  // The machine gives its room to voice only where they share a narrow header.
+  const chipShown = !(live.voiceInHeader && live.head < 760);
+  expect(live, JSON.stringify(live)).toMatchObject({ ...whole, voiceInHeader: width > 900, shown: [...(chipShown ? ["chip"] : []), "tabs", "voice"] });
+
+  await page.locator('[data-select="agents"]').click();
+  const menu = page.locator(".tb-picker");
+  await menu.waitFor();
+  await captureLayout(page, `project-agents-button-${width}-menu.png`);
+  const { x, width: menuWidth } = await menu.boundingBox();
+  expect(x).toBeGreaterThanOrEqual(0);
+  expect(x + menuWidth).toBeLessThanOrEqual(width);
+}, { width, height: 844, hasTouch: width < 600 }), 60_000);

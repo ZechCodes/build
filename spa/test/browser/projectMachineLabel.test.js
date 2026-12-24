@@ -81,9 +81,9 @@ function childHeaderLayout(bar, nameSelector) {
 }
 
 const children = [
-  { label: "task", name: "trackerTask", details: { taskId: "project-task" }, body: ".task-page-head", selector: ".tb-sel .tb-name" },
+  { label: "task", name: "trackerTask", details: { taskId: "project-task" }, body: ".task-page-head", selector: ".tb-sel" },
   { label: "review", name: "trackerTask", details: { taskId: "task-1", review: { revision: 1, mode: "all" } },
-    body: ".task-review-header", selector: ".tb-sel .tb-name" },
+    body: ".task-review-header", selector: ".tb-sel" },
   { label: "workspace", name: "workspace", details: { workspaceId: "child", tab: "changes" }, body: "#tabbody", selector: ".tb-workspace-link .tb-name" },
   { label: "branch", name: "branch", details: { branch, tab: "changes" }, body: "#tabbody .csbox", selector: ".tb-leaf .tb-name" },
 ];
@@ -155,7 +155,7 @@ function measureBranchHeader(bar) {
   const nodes = [...bar.querySelectorAll(".tb-project, .chat-head-device, .tb-leaf, .tb-sel, #tb-verb .splitbtn")];
   const bounds = nodes.filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect());
   const [project, machine, leaf] = nodes;
-  const agents = bar.querySelector('[data-select="agents"] .tb-name');
+  const agents = bar.querySelector('[data-select="agents"]');
   const machineStyle = getComputedStyle(machine);
   const labelWidth = node => node.querySelector(".tb-name").clientWidth;
   return {
@@ -212,14 +212,13 @@ function measureHeader(bar) {
   const chip = bar.querySelector(".chat-head-device");
   const project = bar.querySelector(".tb-project .tb-name");
   const control = bar.querySelector('[data-select="agents"]');
-  const controlName = control.querySelector(".tb-name");
   const header = bar.getBoundingClientRect();
   const button = control.getBoundingClientRect();
   const chipBox = chip.getBoundingClientRect();
   const right = bar.querySelector(".tb-right");
   return {
     sameRow: Math.abs((chipBox.top + chipBox.bottom) - (button.top + button.bottom)) < 2,
-    buttonFits: button.right <= header.right && button.left >= chipBox.right && controlName.scrollWidth <= controlName.clientWidth,
+    buttonFits: button.right <= header.right && button.left >= chipBox.right && control.scrollWidth <= control.clientWidth,
     buttonHit: control.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)),
     nameTruncates: project.scrollWidth > project.clientWidth && getComputedStyle(project).textOverflow === "ellipsis",
     chipTruncates: chip.scrollWidth > chip.clientWidth && getComputedStyle(chip).textOverflow === "ellipsis",

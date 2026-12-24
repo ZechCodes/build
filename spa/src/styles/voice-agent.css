@@ -6,9 +6,8 @@
 .voice-active[hidden], .voice-tray[hidden], :is(.voice-iconbtn, .voice-talk)[hidden] { display:none; }
 :is([data-voice-toolbar], #voice-mobile)[inert] { visibility:hidden; }
 /* Beside the header navigation's icons the voice controls leave the breadcrumbs
-   little, so the row takes the shapes it has on a phone: the project's icon, the
-   Agents icon and narrow buttons. The machine stays in the project link's name
-   and title. */
+   little, so the row takes the shapes it has on a phone: the project's icon and
+   narrow buttons. The machine stays in the project link's name and title. */
 @container view-head (max-width:759.98px) {
   .toolbar:has(> [data-voice-toolbar]:not([hidden])) {
     gap:1px;

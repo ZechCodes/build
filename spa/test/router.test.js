@@ -47,7 +47,7 @@ describe("shared destination route links", () => {
     expect(current.hash).toBe(currentHash);
   });
 });
-import { conversationRoute, routeFromHash, hashFromRoute, takePushOpenMark, withDeviceOrResolve } from "../src/core/router.js";
+import { conversationRoute, routeFromHash, hashFromRoute, namesRetiredOverview, takePushOpenMark, withDeviceOrResolve } from "../src/core/router.js";
 
 describe("saved review routes", () => {
   const route = { name: "trackerTask", deviceId: "d", projectId: "p", taskId: "task-7" };
@@ -719,6 +719,8 @@ describe("the conversation a URL names", () => {
       const named = routeFromHash(`${page}?agent=ag-1&agentView=overview`);
       expect(named).toMatchObject({ agent: "ag-1" });
       expect(named.agentView).toBeUndefined();
+      expect([`${page}?agentView=overview`, `${page}?agent=ag-1&agentView=overview`].map(namesRetiredOverview)).toEqual([true, true]);
+      expect([page, `${page}?agent=ag-1&agentView=closed`, ""].map(namesRetiredOverview)).toEqual([false, false, false]);
     }
   });
 

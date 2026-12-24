@@ -161,31 +161,28 @@ it.each(CHOICES)("shows the chat beside its page on a desktop after choosing $ch
 }, 60_000);
 
 // The agents overview had an address of its own until the menu replaced it
-// (#448). A bookmark of it is its page's plain address now.
+// (#448). A bookmark of it opens its page's usual chat, on the page's address.
 const OLD_OVERVIEWS = [
   { page: "a project", hash: PROJECT, name: "Coordinator" },
   { page: "a workspace", hash: PAYMENTS, name: "Builder" },
-];
-const chatWords = (page) => page.locator("#agent-rail").innerText();
+].flatMap((old) => [{ ...old, screen: "desktop", viewport: DESKTOP }, { ...old, screen: "phone", viewport: PHONE }]);
+const oldOverview = (hash) => `${hash}?agentView=overview`;
 
-it.each(OLD_OVERVIEWS)("opens the usual chat on a desktop from an old overview link to $page", async ({ hash, name }) => {
-  await onPage({ ...DESKTOP, hash: `${hash}?agentView=overview` }, async (page) => {
-    const words = page.locator("#agent-rail").getByText(`${name} reporting`);
-    await words.waitFor({ state: "visible" });
-    expect(await seenOnTop(words)).toBe(true);
+it.each(OLD_OVERVIEWS)("opens the usual chat of $page from an old overview link on a $screen", async ({ hash, name, viewport }) => {
+  await onPage({ ...viewport, hash: oldOverview(hash) }, async (page) => {
+    await expectVisibleChat(page, name);
+    expect(await hashOf(page)).toBe(hash);
   });
 });
 
-it.each(OLD_OVERVIEWS)("opens $page on a phone from its old overview link as its plain address does", async ({ hash, name }) => {
-  const stood = {};
-  for (const [kind, address] of [["plain", hash], ["old", `${hash}?agentView=overview`]]) {
-    await onPage({ ...PHONE, hash: address }, async (page) => {
-      stood[kind] = { words: await chatWords(page), chatShown: await page.locator("#conversation-host").isVisible() };
-      await chooseAgent(page, name);
-      await expectVisibleChat(page, name);
-    });
-  }
-  expect(stood.old).toEqual(stood.plain);
+it("opens the usual chat from an old overview link to the page on screen", async () => {
+  await onPage({ ...PHONE, hash: PAYMENTS }, async (page) => {
+    expect(await page.locator("#conversation-host").isVisible()).toBe(false);
+    await page.evaluate((hash) => { location.hash = hash; }, oldOverview(PAYMENTS));
+    await settled(page);
+    await expectVisibleChat(page, "Builder");
+    expect(await hashOf(page)).toBe(PAYMENTS);
+  });
 });
 
 it("stays put when the page refuses to be left, and shows the chat once it agrees", async () => {

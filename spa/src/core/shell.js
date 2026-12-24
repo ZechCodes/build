@@ -241,7 +241,7 @@ export function standShell(route) {
   if (opens) revealFace("detail", { still: arriving });
   else if (moved && !keepsPanel) collapseChatOverPage();
   chatChanged();
-  if (opens) awaited?.onShown();
+  if (opens) awaited?.onShown?.();
   return page.selection;
 }
 
@@ -269,7 +269,7 @@ function standPage(parts, standing) {
 }
 
 /** Whether the route itself asks for a conversation, rather than a page. */
-const asksForChat = (route, asked) => Boolean(asked.fromNotification || asked.secretIntent || hasChatPlace(route));
+const asksForChat = (route, asked) => Boolean(insistsOnChat(asked) || hasChatPlace(route));
 
 const samePlace = (left, right) => (left.agent || null) === (right.agent || null)
   && (left.agentView || null) === (right.agentView || null) && Boolean(left.newAgent) === Boolean(right.newAgent);
@@ -356,8 +356,8 @@ export function standChatSubview(route) {
 let awaitedChat = null; // { hash, onShown }
 
 /**
- * The next stand on `route` shows the conversation it names, then calls
- * `onShown()`, even where that conversation is already up and the panel was
+ * The next stand on `route` shows the conversation it names, or its page's
+ * usual one, then calls `onShown()` if there is one, even where that conversation is already up and the panel was
  * put away. Opening it before its page stands would not last: a page that
  * moves under a single panel puts the panel away. Ask only once the navigation
  * is committed. One-shot: a stand on any other route drops it.
@@ -394,7 +394,7 @@ function showAwaitedChat(route) {
   setFocusedSide(CHAT_SIDE);
   revealFace("detail");
   chatChanged();
-  awaited.onShown();
+  awaited.onShown?.();
 }
 
 export function recordChatRoute(route) {

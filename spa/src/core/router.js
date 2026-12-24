@@ -278,6 +278,10 @@ const NAMED_CHAT_VIEWS = new Set(["secrets", "closed"]);
 /// that is gone (#448) among them, opens the page with its usual chat.
 const chatViewOf = ({ agent, agentView }) => (agent && NAMED_CHAT_VIEWS.has(agentView) ? agentView : undefined);
 
+/// Whether a link is to the Agents overview the Agents menu replaced (#448).
+export const namesRetiredOverview = (hash) =>
+  new URLSearchParams(String(hash || "").split("?")[1]).get("agentView") === "overview";
+
 /// The selection and visibility a URL names for the rail.
 function railAgent(query) {
   const params = new URLSearchParams(query || "");

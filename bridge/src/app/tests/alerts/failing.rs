@@ -15,7 +15,7 @@ struct MidTurn {
 
 impl Scene {
     fn root_of_agent(&self) -> std::path::PathBuf {
-        self.with(|app| app.runs[&self.who.0].worktree.path.clone().into())
+        self.with(|app| app.runs[&self.who.0].worktree.path.clone())
     }
 
     fn mid_turn(&self) -> MidTurn {

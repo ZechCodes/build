@@ -7,11 +7,13 @@ import {
   tokens,
   flush,
 } from "./helpers/main-auth-harness.mjs";
+import manifest from "../src/bridge-http-resources.json" with { type: "json" };
+import { BRIDGE, CREDENTIALS, hostedSignIns, LOGOUT } from "./helpers/hosted-sign-ins.mjs";
 
 function bridgeFetch(requests, offline = false) {
   return async (url, options) => {
     requests.push({ url, options });
-    if (options.method === "DELETE") {
+    if (url.endsWith("/api/bridge-http/logout")) {
       if (offline) throw new Error("offline");
       return new Response(null, { status: 204 });
     }
@@ -56,35 +58,130 @@ function guardWindowContents(window) {
   return contents;
 }
 
-test("main installs only sandboxed typed preload and fences old handles on OAuth rotation", async (t) => {
-  const requests = [];
-  const h = await launch(t, {
-    bridgeFetch: bridgeFetch(requests),
-    fetch: (count) => response(tokens(count === 1 ? "initial" : "replacement")),
-  });
+test("main installs only the sandboxed typed preload", async (t) => {
+  const h = await launch(t, { bridgeFetch: bridgeFetch([]) });
   assert.equal(
     h.calls.windows[0].options.webPreferences.preload,
     fileURLToPath(new URL("../src/preload.cjs", import.meta.url)),
   );
-  const first = await invoke(h, "resume", [resume]);
-  assert.equal(first.ok, true);
-  await h.refreshTokens();
-  await flush();
-  const revoked = requests.find((r) => r.options.method === "DELETE");
-  assert.equal(
-    revoked.url,
-    "https://getbuild.ing/api/devices/device/http-credentials/family",
-  );
-  assert.equal(
-    revoked.options.headers.Authorization,
-    "Bearer fixture-access-initial",
-  );
-  assert.equal(h.header(), "Bearer fixture-access-replacement");
-  assert.equal((await invoke(h, "open", [first.value.handle, "1"])).ok, false);
-  assert.equal((await invoke(h, "resume", [resume])).ok, true);
 });
 
-test("offline native signout clears local credentials and retires IPC even when family revoke fails", async (t) => {
+const issued = ["initial", "replacement", "third"];
+/** The app signed in with one bridge connection, against the hosted server's rules. */
+async function connected(t, options = {}) {
+  const server = hostedSignIns({ transport: manifest.transport });
+  const h = await launch(t, {
+    bridgeFetch: server.fetch,
+    fetch: (count) => response(tokens(issued[count - 1])),
+    ...options,
+  });
+  const connect = async () => {
+    const { value } = await invoke(h, "discover", [BRIDGE]);
+    return {
+      family: server.families.get(value.familyId),
+      open: async () => (await invoke(h, "open", [value.handle, "1"])).ok,
+    };
+  };
+  return { ...h, server, connect, connection: await connect() };
+}
+const rejectSignIn = (h) => h.calls.responseHeaders({
+  url: "https://getbuild.ing/app/desktop", statusCode: 401, resourceType: "mainFrame",
+  webContentsId: h.calls.windows[0].webContents.id,
+}, () => {});
+
+test("a routine refresh keeps the bridge connections", async (t) => {
+  const h = await connected(t);
+  await h.refreshTokens();
+  await flush();
+  assert.equal(h.header(), "Bearer fixture-access-replacement");
+  assert.equal(await h.connection.open(), true);
+  assert.deepEqual(h.server.sent(LOGOUT), []);
+});
+
+test("a connection renewed after a routine refresh moves to the new token", async (t) => {
+  const h = await connected(t);
+  assert.equal(await h.connection.open(), true);
+  await h.refreshTokens();
+  // The 30 s Opening renews ten seconds before it ends.
+  t.mock.timers.tick(20_000);
+  await flush();
+  assert.equal(h.connection.family.token, "fixture-access-replacement");
+  assert.equal(h.connection.family.revoked, false);
+  assert.deepEqual(h.server.sent(CREDENTIALS), [
+    "POST fixture-access-replacement fixture-access-initial",
+  ]);
+});
+
+test("signing out after a refresh logs out both tokens", async (t) => {
+  const h = await connected(t);
+  await h.refreshTokens();
+  await h.signOut().click();
+  await flush();
+  assert.deepEqual(h.server.sent(LOGOUT), [
+    "POST fixture-access-replacement", "POST fixture-access-initial",
+  ]);
+  assert.equal(h.connection.family.revoked, true);
+});
+
+test("a second refresh while the first token is still live closes the connections", async (t) => {
+  const h = await connected(t);
+  await h.refreshTokens();
+  await h.refreshTokens();
+  await flush();
+  assert.equal(h.header(), "Bearer fixture-access-third");
+  assert.equal(await h.connection.open(), false);
+  assert.deepEqual(h.server.sent(LOGOUT), [
+    "POST fixture-access-replacement", "POST fixture-access-initial",
+  ]);
+  assert.equal(await (await h.connect()).open(), true);
+});
+
+test("a refresh that finishes after the old token expired closes the connections", async (t) => {
+  const h = await connected(t);
+  const later = Date.now() + 900_000;
+  t.mock.method(Date, "now", () => later);
+  await h.refreshTokens();
+  await flush();
+  assert.equal(await h.connection.open(), false);
+  assert.deepEqual(h.server.sent(LOGOUT), ["POST fixture-access-initial"]);
+});
+
+test("a rejected sign-in that joins a scheduled refresh closes the connections", async (t) => {
+  const answer = Promise.withResolvers();
+  const h = await connected(t, {
+    fetch: (count) => (count === 1 ? response(tokens("initial")) : answer.promise),
+  });
+  const scheduled = h.refreshTokens();
+  rejectSignIn(h);
+  answer.resolve(response(tokens("replacement")));
+  await scheduled;
+  await flush();
+  assert.equal(h.calls.fetch.length, 2, "both share one refresh");
+  assert.equal(await h.connection.open(), false);
+  assert.deepEqual(h.server.sent(LOGOUT), ["POST fixture-access-initial"]);
+});
+
+test("a refresh the server refuses closes the connections", async (t) => {
+  const h = await connected(t, {
+    fetch: (count) => (count === 1 ? response(tokens("initial")) : response({ error: "invalid_grant" }, false)),
+  });
+  await h.refreshTokens();
+  await flush();
+  assert.equal(h.header(), undefined);
+  assert.equal(h.connection.family.revoked, true);
+});
+
+test("signing in again closes the connections even while the old token is live", async (t) => {
+  const h = await connected(t);
+  await h.beginAuthentication();
+  h.callback();
+  await flush();
+  assert.equal(h.header(), "Bearer fixture-access-replacement");
+  assert.equal(await h.connection.open(), false);
+  assert.deepEqual(h.server.sent(LOGOUT), ["POST fixture-access-initial"]);
+});
+
+test("offline native signout clears local credentials and retires IPC even when the bridge logout fails", async (t) => {
   const requests = [];
   const h = await launch(t, { bridgeFetch: bridgeFetch(requests, true) });
   assert.equal((await invoke(h, "resume", [resume])).ok, true);
@@ -92,7 +189,7 @@ test("offline native signout clears local credentials and retires IPC even when 
   await flush();
   assert.equal(h.header(), undefined);
   assert.equal(h.calls.windows[0].destroyed, true);
-  assert.equal(requests.filter((r) => r.options.method === "DELETE").length, 1);
+  assert.equal(requests.filter((r) => r.url.endsWith("/logout")).length, 1);
   assert.ok(h.calls.quit);
 });
 
@@ -107,7 +204,7 @@ test("native sign-out completes when closed fires after Electron destroys the wi
   await h.signOut().click();
 
   assert.equal(window.destroyed, true);
-  assert.equal(requests.filter((r) => r.options.method === "DELETE").length, 1);
+  assert.equal(requests.filter((r) => r.url.endsWith("/logout")).length, 1);
   assert.deepEqual(h.calls.cleanup, ["storage", "cache"]);
   assert.equal(h.calls.quit, 1);
 });
@@ -138,10 +235,6 @@ test("late document and IPC callbacks ignore the destroyed window during close",
 });
 
 test("main IPC uses the actual packaged manifest for a body-free GET resource", async (t) => {
-  const { default: manifest } = await import(
-    "../src/bridge-http-resources.json",
-    { with: { type: "json" } }
-  );
   const requests = [];
   const hosted = bridgeFetch(requests);
   const h = await launch(t, {

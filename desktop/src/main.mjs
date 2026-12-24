@@ -22,6 +22,7 @@ import {
   TOKEN_URL,
 } from "./oauth.mjs";
 
+import { createAccessTokens } from "./access-tokens.mjs";
 import { createTokenStore } from "./token-store.mjs";
 import { installBridgeHttpIpc } from "./bridge-http-ipc.mjs";
 import { createBridgeHttpSettings } from "./bridge-http-settings.mjs";
@@ -33,7 +34,7 @@ const icon = app.isPackaged
   : fileURLToPath(new URL("../assets/icon.png", import.meta.url));
 
 let mainWindow = null;
-let accessToken = null;
+const accessTokens = createAccessTokens();
 let refreshToken = null;
 let pendingAuthorization = null;
 let exchangingCode = false;
@@ -126,28 +127,38 @@ function persistRefreshToken(token) {
   }
 }
 
-function retireBridgeCredentials() {
+function retireBridgeCredentials(abandonedTokens) {
   bridgeCredentialGeneration++;
-  const revocation=bridgeHttp?.revoke(accessToken) || Promise.resolve();
+  const revocation=bridgeHttp?.revoke(abandonedTokens) || Promise.resolve();
   bridgeRevocations.add(revocation);
   void revocation.finally(()=>bridgeRevocations.delete(revocation));
   return revocation;
 }
 
-function useTokens(payload) {
+function bridgeAuth() {
+  if (!accessTokens.current || signingOut || unauthorizedRecovery) return null;
+  return {
+    accessToken: accessTokens.current,
+    previousToken: accessTokens.previous,
+    generation: bridgeCredentialGeneration,
+  };
+}
+
+// Bridge connections survive only a routine refresh of the signed-in account.
+function useTokens(payload, { routine }) {
   persistRefreshToken(payload.refresh_token);
-  if (accessToken && accessToken !== payload.access_token) void retireBridgeCredentials();
-  accessToken = payload.access_token;
+  const lifetime = Number(payload.expires_in || 900);
+  const abandoned = accessTokens.replace(payload.access_token, lifetime, { routine });
+  if (abandoned.length) void retireBridgeCredentials(abandoned);
   refreshToken = payload.refresh_token;
   if (refreshTimer) clearTimeout(refreshTimer);
-  const refreshAfter = Math.max(30, Number(payload.expires_in || 900) - 60);
+  const refreshAfter = Math.max(30, lifetime - 60);
   refreshTimer = setTimeout(() => void refreshTokens(), refreshAfter * 1000);
 }
 
 function clearCredentials() {
-  const bridgeCleanup=retireBridgeCredentials();
+  const bridgeCleanup=retireBridgeCredentials(accessTokens.abandon());
   credentialGeneration++;
-  accessToken = null;
   refreshToken = null;
   pendingAuthorization = null;
   refreshInFlight = null;
@@ -176,7 +187,9 @@ async function performRefresh(generation) {
     client_id: CLIENT_ID,
   }));
   if (generation !== credentialGeneration) return false;
-  useTokens(payload);
+  // The server rejected the token this refresh replaces, even if the refresh
+  // was scheduled before that.
+  useTokens(payload, { routine: !unauthorizedRecovery });
   return true;
 }
 
@@ -491,7 +504,7 @@ async function handleAuthorizationCallback(url) {
       tokenRequestBody({ code, verifier: authorization.verifier }),
     );
     if (generation !== credentialGeneration) return;
-    useTokens(payload);
+    useTokens(payload, { routine: false });
     openAuthenticatedWindow();
   } catch (error) {
     exchangingCode = false;
@@ -598,14 +611,14 @@ if (!hasSingleInstanceLock) {
     bridgeHttp=installBridgeHttpIpc({
       ipcMain,manifest:resourceManifest,
       getWebContents: getMainWindowContents,
-      getAuth:()=>accessToken && !signingOut && !unauthorizedRecovery ? {accessToken,generation:bridgeCredentialGeneration} : null,
+      getAuth: bridgeAuth,
       settings: createBridgeHttpSettings(app.getPath("userData")),
-      getSettingsToken: () => signingOut ? null : accessToken,
+      getSettingsToken: () => signingOut ? null : accessTokens.current,
     });
     tokenSession = session.fromPartition("build-oauth", { cache: false });
     tokenStore = createTokenStore({ userData: app.getPath("userData"), safeStorage });
     installPermissionPolicy(session.defaultSession, getMainWindowContents);
-    installAuthorizationHeader(session.defaultSession.webRequest, () => accessToken);
+    installAuthorizationHeader(session.defaultSession.webRequest, () => accessTokens.current);
     installUnauthorizedResponsePolicy(
       session.defaultSession.webRequest,
       getMainWindowContents,
@@ -616,7 +629,7 @@ if (!hasSingleInstanceLock) {
 
     app.on("activate", () => {
       if (mainWindow || starting || exchangingCode || unauthorizedRecovery) return;
-      if (accessToken) mainWindow = createWindow();
+      if (accessTokens.current) mainWindow = createWindow();
       else if (!pendingAuthorization) void startAuthentication();
     });
   });

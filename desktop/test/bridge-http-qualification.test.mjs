@@ -741,8 +741,8 @@ async function qualifyElectron(main, sources, witness) {
     const url = new URL(input);
     assert.ok(allowedOrigins.has(url.origin), "qualification main requires a loopback fixture URL");
     const response = await fetch(input, { ...options, redirect: "error" });
-    if (signOutCheck && url.origin === fixture.hostedOrigin && options?.method === "DELETE" &&
-        /^\/api\/devices\/[^/]+\/http-credentials\/[^/]+$/.test(url.pathname)) {
+    if (signOutCheck && url.origin === fixture.hostedOrigin && options?.method === "POST" &&
+        url.pathname === "/api/bridge-http/logout") {
       signOutCheck.revoked.resolve(response.status);
       await signOutCheck.finishCleanup.promise;
     }
@@ -762,7 +762,7 @@ async function qualifyElectron(main, sources, witness) {
     terminalSockets.push({ socket, closed });
     return socket;
   };
-  globalThis.qualificationAccessToken = fixture.accessToken;
+  globalThis.qualificationTokens = fixture.tokens;
   const appUrl = fixture.hostedOrigin + "/app/desktop";
   app.setPath("userData", fixture.runDir + "/electron-profile");
   const external = [];
@@ -883,7 +883,7 @@ async function qualifyElectron(main, sources, witness) {
       assert.ok(signOut);
       assert.equal(socket.readyState, socket.OPEN);
       signOut.click();
-      assert.equal(await within(revoked.promise, "hosted credential revoke"), 204);
+      assert.equal(await within(revoked.promise, "hosted bridge logout"), 204);
       assert.equal(win.isDestroyed(), true);
       await within(destroyed.promise, "WebContents destruction");
       assert.equal(contents.isDestroyed(), true);
@@ -893,7 +893,7 @@ async function qualifyElectron(main, sources, witness) {
       assert.equal(socket.readyState, socket.CLOSED);
       deliver();
       assert.equal(signOutCheck.deliveries, 0, "the real reply must be fenced before renderer IPC");
-      console.log("Electron sign-out revoked the grant and fenced a held terminal reply (DELETE 204, zero IPC sends)");
+      console.log("Electron sign-out revoked the grant and fenced a held terminal reply (logout 204, zero IPC sends)");
       console.log(`PASS Native sign-out lifecycle: ${lifecycle.join(", ")}. Terminal socket close code ${closeCode}.`);
       await report(errors.length === 0);
     } finally {

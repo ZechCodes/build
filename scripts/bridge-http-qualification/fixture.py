@@ -99,12 +99,28 @@ def generated_identity(issuer):
     }
 
 
-async def seed(run_dir, issuer, bridge_origin, terminal=False):
+def seeded_tokens(account, email, access_seconds):
+    """The answer the app would have had from its own sign-in."""
+    from skrift.auth.tokens import create_signed_token
+    from skrift.config import get_settings
+    from skrift.controllers.oauth2 import REFRESH_TOKEN_TTL
+
+    secret = get_settings().secret_key
+    grant = {"user_id": str(account), "client_id": "build-desktop", "scope": "openid profile email"}
+    access = {"type": "access", "email": email, "name": "REST qualification", "picture_url": None, **grant}
+    refresh = {"type": "refresh", "family_id": uuid4().hex, **grant}
+    return {
+        "access_token": create_signed_token(access, secret, access_seconds),
+        "refresh_token": create_signed_token(refresh, secret, REFRESH_TOKEN_TTL),
+        "expires_in": access_seconds,
+    }
+
+
+async def seed(run_dir, issuer, bridge_origin, access_seconds, terminal=False):
     from uuid import UUID
     from buildapp.db_test_support import create_skrift_schema_in, file_session_maker, add_account, add_member
     from buildapp.models import Device
-    from skrift.auth.tokens import create_signed_token
-    from skrift.config import get_settings
+    from skrift.db.models.oauth2_client import OAuth2Client
     from skrift.db.models.setting import Setting
 
     database = run_dir / "app.db"
@@ -118,6 +134,8 @@ async def seed(run_dir, issuer, bridge_origin, terminal=False):
             account = await add_account(session, email)
             await add_member(session, account, email)
             session.add(Setting(key="setup_completed_at", value="qualification-fixture"))
+            session.add(OAuth2Client(client_id="build-desktop", display_name="Build Desktop",
+                redirect_uris="getbuilding://oauth/callback", allowed_scopes="openid\nprofile\nemail"))
             session.add(Device(id=UUID(identity["device_id"]), name=identity["name"],
                 owner_user_id=account, approved=True,
                 identity_public_key_b64=identity["identity_public_key_b64"],
@@ -129,12 +147,10 @@ async def seed(run_dir, issuer, bridge_origin, terminal=False):
         await maker.kw["bind"].dispose()
     identity_file = run_dir / "home/identity.json"
     private_write(identity_file, json.dumps(identity, indent=2))
-    token = create_signed_token({"type": "access", "user_id": str(account), "email": email,
-        "name": "REST qualification", "picture_url": None, "client_id": "build-desktop",
-        "scope": "openid profile email"}, get_settings().secret_key, 900)
+    tokens = seeded_tokens(account, email, access_seconds)
     metadata = {"hostedOrigin": issuer, "bridgeOrigin": bridge_origin,
         "accountId": str(account), "deviceId": identity["device_id"], "email": email,
-        "accessToken": token, "identityFile": str(identity_file),
+        "accessToken": tokens["access_token"], "tokens": tokens, "identityFile": str(identity_file),
         "projectsDir": str(run_dir / "home/projects"), "runDir": str(run_dir),
         "caFile": str(run_dir / "ca.pem"), "screenshotDir": str(run_dir / "screenshots"),
         "logsDir": str(run_dir), **unrelated}
@@ -193,6 +209,14 @@ TERMINAL_LISTENER = (
 )
 
 
+VOICE_CLIENTS = ("electron-voice", "electron-renewal")
+# The app refreshes a minute before expiry, so it uses each token for a minute.
+# A shorter life has the next refresh overlap the last one.
+RENEWAL_ACCESS_SECONDS = 120
+# Two of those refreshes, then up to 45 seconds for the sign-in to end.
+RENEWAL_TIMEOUT_SECONDS = 400
+
+
 def lib_test_binary(binary, scratch):
     from run import cargo_target
 
@@ -233,6 +257,7 @@ def terminal_qualification(args):
         "--scratch-root", scratch, "--bridge-host", args.bridge_host,
         "--issuer-terminal-policy", args.issuer_terminal_policy,
         "--issuer-port", args.issuer_port, "--bridge-port", args.bridge_port,
+        "--access-seconds", RENEWAL_ACCESS_SECONDS if args.client == "electron-renewal" else args.access_seconds,
     ]
     run_logged([*command, "prepare"], env=env, cwd=repo, log=run_dir / "prepare.log")
     fixture_path = run_dir / "runtime.json"
@@ -250,7 +275,9 @@ def terminal_qualification(args):
         env["BUILD_HTTP_QUALIFICATION_REBIND"] = "1"
     if args.client == "electron-sign-out":
         env["BUILD_HTTP_QUALIFICATION_ELECTRON_SIGN_OUT"] = "1"
-    if args.client == "electron-voice":
+    if args.client == "electron-renewal":
+        env["BUILD_HTTP_QUALIFICATION_ENDING"] = args.ending
+    if args.client in VOICE_CLIENTS:
         env.update(configure_voice(run_dir, args.speech))
     if args.webkit:
         webkit = args.webkit.resolve(strict=True)
@@ -280,7 +307,7 @@ def terminal_qualification(args):
 
         bridge = start_bridge("bridge.log")
         desktop = ["node", "--test"]
-        voice = "voice-" if args.client == "electron-voice" else ""
+        voice = "voice-" if args.client in VOICE_CLIENTS else ""
         test_file = repo / f"desktop/test/bridge-http-{voice}qualification.test.mjs"
         if args.client == "browser":
             run_logged(["node", repo / "scripts/bridge-http-qualification/browser.mjs"],
@@ -303,12 +330,15 @@ def terminal_qualification(args):
                 "electron": "terminal qualification recovers actual Electron",
                 "electron-sign-out": "terminal qualification fences delayed Electron",
                 "electron-voice": "voice qualification",
+                "electron-renewal": "renewal qualification",
                 "native-grid": "terminal qualification restores the maximum grid",
                 "desktop": "terminal qualification (?!recovers actual Electron|fences delayed Electron|restores the maximum grid|disables)",
             }[args.client]
             run_logged([*desktop, f"--test-name-pattern={pattern}", test_file],
-                       env=env, cwd=repo, log=run_dir / "desktop.log")
-        stop_terminal_bridge(bridge, run_dir / ("bridge-rebound.log" if args.client == "rebind" else "bridge.log"))
+                       env=env, cwd=repo, log=run_dir / "desktop.log",
+                       timeout=RENEWAL_TIMEOUT_SECONDS if args.client == "electron-renewal" else 300)
+        stop_terminal_bridge(bridge, run_dir / ("bridge-rebound.log" if args.client == "rebind" else "bridge.log"),
+                             refused=args.ending in ("device", "account"))
 
 
 def wait_for_client_marker(client, path, log):
@@ -322,11 +352,13 @@ def wait_for_client_marker(client, path, log):
     raise TimeoutError(f"Client did not create {path.name}; see {log}")
 
 
-def stop_terminal_bridge(bridge, log):
+def stop_terminal_bridge(bridge, log, refused=False):
+    """Once drained, the listener unregisters its endpoint. The server refuses
+    that from a revoked device or a disabled account, which ends the listener."""
     bridge.terminate()
     status = bridge.wait(timeout=10)
     print(f"Mounted bridge shutdown: exit={status}", flush=True)
-    if status:
+    if refused != ("an `Err` value: Refused" in log.read_text()) or bool(status) != refused:
         raise RuntimeError(f"Qualification listener failed to drain; see {log}")
 
 
@@ -343,12 +375,16 @@ def main():
                         help="enable the terminal-specific issuer fixture and navigation routes")
     parser.add_argument("--bridge-test-binary", type=Path)
     parser.add_argument("--electron", type=Path)
-    parser.add_argument("--speech", type=Path, help="synthetic speech WAV for the electron-voice client")
+    parser.add_argument("--speech", type=Path, help="synthetic speech WAV for the Electron voice clients")
     parser.add_argument("--webkit", type=Path)
     parser.add_argument("--gate", choices=["off", "on"], default="on")
     parser.add_argument("--client", choices=[
-        "browser", "desktop", "electron", "electron-sign-out", "electron-voice", "native-grid", "rebind",
+        "browser", "desktop", "electron", "electron-sign-out", "electron-voice", "electron-renewal", "native-grid",
+        "rebind",
     ], default="desktop")
+    parser.add_argument("--ending", choices=["sign-out", "device", "account"], default="sign-out",
+                        help="how the electron-renewal client ends the sign-in")
+    parser.add_argument("--access-seconds", type=int, default=900, help="access token lifetime")
     args = parser.parse_args()
     if not all(1024 <= port <= 65535 for port in [args.issuer_port, args.bridge_port]):
         parser.error("ports must be unprivileged loopback ports")
@@ -362,8 +398,8 @@ def main():
             parser.error("--bridge-test-binary must be an absolute cargo test executable path")
         if args.client.startswith("electron") and (not args.electron or args.gate != "on"):
             parser.error("Electron qualification requires --electron and --gate on")
-        if args.client == "electron-voice" and not args.speech:
-            parser.error("electron-voice qualification requires --speech")
+        if args.client in VOICE_CLIENTS and not args.speech:
+            parser.error(f"{args.client} qualification requires --speech")
         if args.client in ("native-grid", "rebind") and args.gate != "on":
             parser.error(f"{args.client} qualification requires --gate on")
         terminal_qualification(args)
@@ -384,11 +420,14 @@ def main():
     configure(args.repo.resolve(), run_dir, issuer)
     os.chdir(run_dir)
     from skrift.asgi import create_app
+    from skrift.controllers import oauth2
+    oauth2.ACCESS_TOKEN_TTL = args.access_seconds
     app = create_app()
     terminal = args.issuer_terminal_policy == "on"
     if args.command == "prepare":
         create_certificates(run_dir)
-        asyncio.run(seed(run_dir, issuer, f"https://{args.bridge_host}:{args.bridge_port}", terminal=terminal))
+        asyncio.run(seed(run_dir, issuer, f"https://{args.bridge_host}:{args.bridge_port}",
+                         args.access_seconds, terminal=terminal))
     else:
         asyncio.run(serve(app, run_dir, args.issuer_port, terminal=terminal))
 

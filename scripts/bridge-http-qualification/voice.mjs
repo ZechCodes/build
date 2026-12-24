@@ -77,7 +77,7 @@ async function openBrowserTab() {
 async function openDesktopApp() {
   const client = await electron.launch({
     executablePath: process.env.VOICE_ELECTRON, env: await trustingEnvironment(),
-    args: ["--ozone-platform=x11", ...microphone, fileURLToPath(new URL("electron-app.mjs", import.meta.url))],
+    args: ["--ozone-platform=x11", ...microphone, fileURLToPath(new URL("electron-launch.mjs", import.meta.url))],
   });
   return { client, context: client.context(), page: await client.firstWindow(), appUrl: `${hostedOrigin}/app/desktop`,
     signIn: loadSignedIn };

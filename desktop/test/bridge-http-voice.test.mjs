@@ -20,7 +20,9 @@ const ticket = "T".repeat(42) + "A";
 const takeover = "K".repeat(42) + "A";
 const bearer = "fixture-device-bearer";
 const rotatedBearer = "fixture-rotated-bearer";
-const secrets = [ticket, takeover, bearer, rotatedBearer, "fixture-hosted-bearer"];
+const signIn = "fixture-hosted-bearer";
+const refreshedSignIn = "fixture-refreshed-hosted-bearer";
+const secrets = [ticket, takeover, bearer, rotatedBearer, signIn, refreshedSignIn];
 const readWrite = "bridge:read bridge:write";
 const soon = () => new Date(Date.now() + 10_000).toISOString();
 const frame = (body) => Buffer.from(JSON.stringify({ v: 1, ...body }));
@@ -77,12 +79,14 @@ async function desktop(t, remote, {
   } };
   contents.send = () => {};
   let handler;
-  let auth = { accessToken: "fixture-hosted-bearer", generation: 1 };
+  let auth = { accessToken: signIn, generation: 1 };
   let mint = 0;
+  const renewals = [];
   const ipc = installBridgeHttpIpc({
     ipcMain: { handle(_channel, callback) { handler = callback; } },
     getAuth: () => auth, getWebContents: () => contents, manifest,
     fetch(url, options) {
+      if (url.endsWith("/http-credentials")) renewals.push([options.headers.Authorization, JSON.parse(options.body).previous_token]);
       if (url.startsWith(callerOrigin + "/api/")) return new Response(JSON.stringify({
         origin, issuer: callerOrigin, account_id: "account", device_id: "device",
         endpoint_epoch: "epoch", family_id: "family", scope,
@@ -104,7 +108,8 @@ async function desktop(t, remote, {
   assert.equal(opened.ok, true, JSON.stringify(opened));
   const voiceEvents = () => events.filter(({ channel }) => channel === VOICE_EVENT);
   return {
-    ipc, contents, events, voiceEvents, invoke, handle,
+    ipc, contents, events, voiceEvents, invoke, handle, renewals,
+    refreshSignIn() { auth = { ...auth, accessToken: refreshedSignIn, previousToken: auth.accessToken }; },
     open: (id = attempt, body = {}) => invoke("voiceOpen", [handle, id, { opening_generation: generation, ...body }]),
     signOut() { auth = null; },
     disposeFrame() { failDelivery = true; },
@@ -517,6 +522,23 @@ test("audio keeps flowing on the same socket while the device token rotates", { 
   await receivesAudio(h);
   assert.equal(closeCode(h), undefined);
   assert.equal(h.remote.upgrades.filter(({ url }) => url === "/v1/voice").length, 1);
+});
+
+test("audio keeps flowing on the same socket across a routine sign-in refresh", { timeout: 5000 }, async (t) => {
+  const h = await renewable(t);
+  await sendsAudio(h);
+  h.refreshSignIn();
+  await sendsAudio(h);
+  await h.beginRenewal();
+  await receivesAudio(h);
+  await h.finishRenewal();
+  await sendsAudio(h);
+  await receivesAudio(h);
+  assert.deepEqual(h.renewals.at(-1), ["Bearer " + refreshedSignIn, signIn]);
+  assert.equal(closeCode(h), undefined);
+  assert.equal(h.remote.upgrades.filter(({ url }) => url === "/v1/voice").length, 1);
+  const shown = JSON.stringify(h.events);
+  for (const secret of secrets) assert.ok(!shown.includes(secret));
 });
 
 for (const [name, change] of [

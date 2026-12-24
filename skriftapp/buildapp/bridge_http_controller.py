@@ -14,13 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from buildapp import bridge_http_auth as auth
 from buildapp import hosted_tunnel_claim
 from buildapp.clock import utc_now
-from buildapp.desktop_auth import bridge_http_client_binding, build_auth_guard
+from buildapp.desktop_auth import (
+    bridge_http_client_binding,
+    build_auth_guard,
+    replaced_desktop_binding,
+)
 from buildapp.email_message import provide_public_base_url
 from buildapp.request_body import require_json_object
 from buildapp.session_auth import require_user
 
 
-async def fields(request, allowed, maximum=18000):
+async def fields(request, required, maximum=18000, optional=()):
     # A JSON-only cookie API cannot be invoked by cross-origin HTML forms.
     if request.content_type[0] != "application/json":
         raise ClientException("JSON required")
@@ -33,7 +37,7 @@ async def fields(request, allowed, maximum=18000):
         body = require_json_object(json.loads(raw))
     except (ValueError, UnicodeError, RecursionError):
         raise ClientException("Invalid JSON") from None
-    if set(body) != set(allowed):
+    if not set(required) <= set(body) <= {*required, *optional}:
         raise ClientException("Invalid fields")
     return body
 
@@ -204,7 +208,14 @@ class BridgeHttpController(Controller):
         db_session: AsyncSession,
         public_base_url: str,
     ) -> Response:
-        body = await fields(request, ("family_id", "endpoint_epoch"), 2048)
+        body = await fields(
+            request, ("family_id", "endpoint_epoch"), 8192, optional=("previous_token",)
+        )
+        previous_binding = None
+        if "previous_token" in body:
+            previous_binding = await replaced_desktop_binding(
+                db_session, request, body["previous_token"]
+            )
         payload = await auth.renew(
             db_session,
             require_user(request),
@@ -214,6 +225,7 @@ class BridgeHttpController(Controller):
             body["endpoint_epoch"],
             public_base_url,
             utc_now(),
+            previous_binding=previous_binding,
         )
         await db_session.commit()
         return response(payload)

@@ -31,7 +31,7 @@ from buildapp import download_tokens
 from buildapp.alpha_membership import require_alpha_member
 from buildapp.clock import utc_now
 from buildapp.releases import DOWNLOAD_TOKEN_PARAM
-from buildapp.session_auth import DESKTOP_USER_STATE_KEY, session_user_id
+from buildapp.session_auth import DESKTOP_USER_STATE_KEY, require_user, session_user_id
 
 DESKTOP_CLIENT_ID = "build-desktop"
 BRIDGE_BINDING_KEY = "build_bridge_http_binding"
@@ -39,6 +39,8 @@ BRIDGE_ACCOUNT_KEY = "build_bridge_http_account"
 OAUTH_CLIENT_STATE_KEY = "build_oauth_client_id"
 OAUTH_JTI_STATE_KEY = "build_oauth_access_jti"
 OAUTH_EXP_STATE_KEY = "build_oauth_access_exp"
+#: The two base64url parts of a signed token. The verifier expects no other text.
+SIGNED_TOKEN = re.compile(r"[A-Za-z0-9_-]+=*\.[A-Za-z0-9_-]+=*")
 
 #: One way of saying who the caller is: the account it names, or ``None``.
 Identifier = Callable[[ASGIConnection], Awaitable[UUID | None]]
@@ -143,7 +145,9 @@ def bridge_http_client_binding(connection: ASGIConnection) -> str:
     """A cookie session family or an exact, verified desktop access-token family.
 
     Skrift access tokens lack an installation claim, so this binding is limited
-    to their jti and expiry. Refreshing OAuth starts a new discovery family.
+    to their jti and expiry. After an OAuth refresh the app proves both tokens to
+    move a family to the new one (``replaced_desktop_binding``); without that proof
+    it starts a new discovery family.
     """
     user_id = session_user_id(connection)
     if user_id is not None:
@@ -156,9 +160,30 @@ def bridge_http_client_binding(connection: ASGIConnection) -> str:
     state = connection.scope.get("state", {})
     if state.get(OAUTH_CLIENT_STATE_KEY) != DESKTOP_CLIENT_ID or not state.get(DESKTOP_USER_STATE_KEY):
         raise NotAuthorizedException("Authentication required")
-    jti, exp = state.get(OAUTH_JTI_STATE_KEY), state.get(OAUTH_EXP_STATE_KEY)
+    return _desktop_binding(state.get(OAUTH_JTI_STATE_KEY), state.get(OAUTH_EXP_STATE_KEY))
+
+
+def _desktop_binding(jti, exp) -> str:
     if not isinstance(jti, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", jti):
         raise NotAuthorizedException("Authentication required")
     if type(exp) is not int or exp <= int(utc_now().timestamp()):
         raise NotAuthorizedException("Authentication required")
     return f"desktop:{jti}:{exp}"
+
+
+async def replaced_desktop_binding(db_session, connection: ASGIConnection, token) -> str:
+    """The binding of the desktop token that the caller's current one replaced.
+
+    Only this app's own access token, still live and issued to the same account,
+    qualifies. A browser caller has no token to replace. The refusal never says
+    which check failed and never repeats the token.
+    """
+    if not bridge_http_client_binding(connection).startswith("desktop:"):
+        raise NotAuthorizedException("Authentication required")
+    if not isinstance(token, str) or not SIGNED_TOKEN.fullmatch(token):
+        raise NotAuthorizedException("Authentication required")
+    payload = await verify_oauth_token(token, get_settings().secret_key, db_session)
+    user_id = desktop_token_user_id(payload)
+    if user_id is None or user_id != require_user(connection):
+        raise NotAuthorizedException("Authentication required")
+    return _desktop_binding(payload.get("jti"), payload.get("exp"))

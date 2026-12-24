@@ -1971,8 +1971,9 @@ address. Main holds at most 64 unread frames or 256 KiB for the page and 16 KiB
 unsent to the bridge, and one second without progress in either direction ends
 voice. A frame is at most 16 KiB. Page navigation, exit or loss, a changed
 voice offer and Opening retirement end voice. A device token rotation keeps
-it, and ending voice leaves the Opening, events and terminals alone. An
-account token rotation retires every native handle, so it ends voice too. The
+it, and ending voice leaves the Opening, events and terminals alone. A routine
+refresh of the account token keeps the native handles and voice too. Signing
+out, a new sign-in, or a token the server rejected ends them all. The
 page offers voice only when the preload has the voice methods, so an older app
 shows no controls. The controls are in the dev channel only, while the packaged
 app loads production.
@@ -9225,7 +9226,8 @@ fence delayed replies.
 Sign-out first marks the account signing out and advances the bridge
 credential generation. Native revocation synchronously clears local handles,
 terminates terminal sockets and aborts pending native work before awaiting
-the hosted family DELETEs. Sign-out then destroys the window. Its
+the hosted `POST /api/bridge-http/logout` for each access token it still
+holds. Sign-out then destroys the window. Its
 `closed` callback retires the WebContents captured at window creation
 before clearing window references. If `destroyed` runs first, it retires
 the same owner. Retirement deletes the owner entry before clearing its
@@ -9233,6 +9235,28 @@ remaining handles, so whichever event runs second finds no owner to clear.
 The IPC lookup checks both the window and WebContents for destruction.
 Sign-out awaits bridge revocations before clearing browser storage and the
 HTTP cache.
+
+The desktop access token lasts 15 minutes, and hosted binds each family to the
+exact token that created it. A routine refresh leaves the handles alone and
+keeps the replaced token in main-process memory until that token expires, one
+at most (`access-tokens.mjs`). The next bridge renewal calls
+`POST /api/devices/{id}/http-credentials` with the new token and sends the
+replaced one as `previous_token` (`bridge-http-renewal.mjs`). Hosted checks that
+both are live desktop tokens of the same account and that neither was logged
+out, then moves that one family to the new token and issues the credential in
+the same transaction. The family ID stays, so the bridge sees the same identity
+and keeps the Opening and voice. Terminals still reconnect at each new
+credential. Afterwards, revoking the replaced token alone no longer ends the
+session. Revoking or logging out the new one does.
+
+The whole renewal has eight seconds, including one more try after a 401 or a
+network error. If a move still fails, that connection closes at once and the app
+separately deletes the family with the replaced token (tried twice if unanswered)
+and then with the new one, so a move that commits late cannot leave it running. A
+hosted server without `previous_token` refuses the field, and the app then
+reconnects as it did before. A refresh is not routine once hosted has rejected
+the token. Hosted cannot tell two sign-ins of one account apart, so the app
+decides what is routine, and it logs out every held token in all other cases.
 
 ### Capability gating
 

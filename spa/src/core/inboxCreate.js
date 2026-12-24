@@ -25,6 +25,7 @@ import { bridgeCapabilities } from "./changeEvents.js";
 import { creationCall } from "./inboxDevices.js";
 import { goFromInbox } from "./inboxShell.js";
 import { deviceKey } from "./deviceKey.js";
+import { projectText } from "./projectDevice.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
 import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";

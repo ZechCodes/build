@@ -21,6 +21,7 @@ import { notifyError } from "./notify.js";
 import { branchOptions } from "./compose.js";
 import { esc, messageOf } from "./text.js";
 import { deviceCall } from "./inboxDevices.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { entryKeyOf } from "./inbox.js";
 import { INBOX_SCOPE } from "./inboxView.js";
 import { forgetCaptureRecord } from "./composeView.js";

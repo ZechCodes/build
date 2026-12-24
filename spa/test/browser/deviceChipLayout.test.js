@@ -1,0 +1,103 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { openCenteredSearch, searchTab } from "./globalSearchPage.mjs";
+import { AWAY, globalSearchModuleGroups, HERE, mountGlobalSearch } from "./globalSearchSeed.mjs";
+import { groupInboxBy } from "./inboxGrouping.mjs";
+import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { seedNavigationAgents } from "./navigationPickerSeed.mjs";
+
+// The device after every project name (#482) in real Chromium: the Inbox, the
+// Agents menu and the search over two devices' cached records.
+let session;
+beforeAll(async () => {
+  session = await openLayoutSession({ plugins: [navigationAppShim], moduleGroups: globalSearchModuleGroups });
+}, 30_000);
+afterAll(async () => { await session?.close(); });
+
+const LAPTOP = { label: "laptop", width: 1280, height: 800 };
+const PHONE = { label: "phone", width: 390, height: 844, hasTouch: true };
+const LONG = "A project with a name far too long for any phone to show whole";
+const CHIP = ".chat-head-device:not([hidden])";
+
+/** Both devices hold a Build; only Laptop holds the long name. Every project
+ *  has one watched agent, so each is named in the Inbox. */
+async function standTwoDevices(page, basePath, { theme, size }) {
+  await mountGlobalSearch(page, basePath, { theme, layout: size === PHONE ? "workspace" : "one" });
+  await seedNavigationAgents(page);
+  await page.evaluate(async ({ away, long }) => {
+    const { app, cache } = window.__layoutModules;
+    app.App.deviceFilter = null;
+    const address = (kind) => ({ deviceId: away, entityId: "", kind });
+    const projects = (await cache.readCached(address("projects"))).value
+      .map((project) => project.id === "docs" ? { ...project, name: long } : project);
+    const runs = projects.map((project, index) => ({ kind: "project", entity_id: project.entity_id, run_id: project.entity_id,
+      project_id: project.id, projectKey: project.projectKey, deviceId: away,
+      agents: [{ id: `away-${index}`, name: ["Release notes", "Print shop"][index], provider: "codex", state: "idle", watched: true,
+        unread_count: index, last_message_at: new Date(Date.now() - 600_000).toISOString() }] }));
+    await cache.writeCached(address("projects"), projects);
+    await cache.writeCached(address("feed"), { projects, workspaces: [], items: runs, runs });
+    await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
+  }, { away: AWAY, long: LONG });
+}
+
+const nameDevices = (page, devices) => page.evaluate(async (devices) => {
+  const { cache } = window.__layoutModules;
+  await cache.writeCached(cache.DEVICES_ADDRESS, devices);
+}, devices);
+
+async function showInbox(page, size) {
+  if (size === PHONE && !await page.locator("#inbox-list").isVisible()) await page.locator("#inbox-open").click();
+  await page.locator(".conversation-row").first().waitFor();
+}
+
+/** Every shown chip under `scope`: whole, inside its row, after its name. */
+async function expectChips(page, scope, names) {
+  const chips = await page.locator(`${scope} ${CHIP}`).evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility()).map((node) => {
+    const box = node.getBoundingClientRect();
+    const row = node.closest("button, a").getBoundingClientRect();
+    return { name: node.textContent, whole: node.scrollWidth <= node.clientWidth + 1, inside: box.left >= row.left && box.right <= row.right + 1 };
+  }));
+  expect(new Set(chips.map(({ name }) => name))).toEqual(new Set(names));
+  expect(chips.filter(({ whole, inside }) => !whole || !inside)).toEqual([]);
+}
+
+const cases = [LAPTOP, PHONE].flatMap((size) => ["light", "dark"].map((theme) => [size.label, theme, size]));
+
+it.each(cases)("follows each project with its device on a %s in %s", async (label, theme, size) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(6000);
+    const shot = (name) => captureLayout(page, `device-chip-${name}-${label}-${theme}.png`);
+    await standTwoDevices(page, basePath, { theme, size });
+    await showInbox(page, size);
+    await groupInboxBy(page, "status");
+    await shot("inbox-status");
+    await groupInboxBy(page, "project");
+    await shot("inbox-project");
+    const devices = await page.evaluate(() => window.__layoutModules.app.App.devices.map(({ id, name }) => ({ id, name })));
+    const names = devices.map(({ name }) => name);
+    await expectChips(page, ".conversation-heading", names);
+
+    const heading = page.locator(`[data-inbox-group="project:${AWAY}/docs"] .conversation-heading`);
+    expect(await heading.getAttribute("aria-label")).toContain(`${LONG} · Laptop,`);
+    if (size === PHONE) expect(await heading.locator("b").evaluate((name) => name.scrollWidth > name.clientWidth)).toBe(true);
+
+    await nameDevices(page, devices.map((device) => device.id === AWAY ? { ...device, name: "Studio" } : device));
+    await expect.poll(() => heading.locator(CHIP).textContent()).toBe("Studio");
+    await nameDevices(page, devices.filter(({ id }) => id === HERE));
+    await expect.poll(() => page.locator(`#inbox-list ${CHIP}`).count()).toBe(0);
+    await nameDevices(page, devices);
+    await expect.poll(() => heading.locator(CHIP).textContent()).toBe("Laptop");
+    if (size === PHONE) await page.locator("#inbox-open").click();
+
+    await openCenteredSearch(page);
+    await shot("search");
+    await searchTab(page, "Projects").click();
+    await shot("search-projects");
+    await expectChips(page, ".global-search-results", names);
+    await page.keyboard.press("Escape");
+
+    await page.locator('[data-select="agents"]').click();
+    await page.locator(".tb-picker").waitFor();
+    await shot("agents-menu");
+  }, size);
+}, 60_000);

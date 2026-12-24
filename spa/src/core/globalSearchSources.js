@@ -20,10 +20,9 @@ import { inboxTaskRoute } from "./watchedTaskRows.js";
 
 const inOrder = (...parts) => parts.filter(Boolean).join(" · ");
 
-/** Name, context, device and badge of each project, by its device-qualified key. */
+/** Name, context and device of each project, by its device-qualified key. */
 function projectFacts(projects) {
   return new Map(projects.map((project) => [project.key, {
-    badge: { key: project.badgeKey, name: project.name },
     project: inOrder(project.name, project.projectContext),
     device: project.shownDevice,
     archived: project.archived,
@@ -82,7 +81,6 @@ const destinationRow = (destination, words) => ({
   key: `${destination.kind}:${destination.key}`,
   kind: destination.kind,
   name: destination.name,
-  badge: { key: destination.badgeKey, name: destination.name },
   unreadCount: destination.unreadCount,
   current: destination.current,
   finished: destination.archived,

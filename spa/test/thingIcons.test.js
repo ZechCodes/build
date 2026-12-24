@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 // One icon per kind of thing, everywhere the app names it (#464). core/icons.js
 // says which glyph is which thing's; these hold every surface to it.
 

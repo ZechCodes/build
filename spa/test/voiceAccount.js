@@ -18,6 +18,10 @@ function project(deviceId, environment, id, name, projectAgent = {}) {
     environment_id: environment, entity_id: `home-${id}`, projectRoster: { agents: [owner], pinned_agent_id: owner.id } };
 }
 
+/** One device's feed, with a project agent of no name in each named project. */
+export const feedOf = (deviceId, names) => ({ devices: { [deviceId]: known }, items: [], runs: [], workspaces: [],
+  projects: names.map((name, index) => project(deviceId, "Build", `p${index}`, name, { thread_generation_revision: 1 })) });
+
 export const task = (id, number, title, status = "backlog", rest = {}) => ({ id, number, title, status, ...rest });
 
 export function madeUpAccount() {

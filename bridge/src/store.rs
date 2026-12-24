@@ -569,6 +569,7 @@ impl Store {
         retention::upgrade_thread_retention_indexes(&conn)?;
         retention::upgrade_agent_conversation_index(&conn)?;
         conn.execute_batch(SCHEMA)?;
+        retention::ensure_chat_turn_indexes(&conn)?;
         schema::ensure_tracker_task_row_version(&mut conn)?;
         conn.execute_batch(task_custody::SCHEMA)?;
         ensure_operation_receipt_columns(&conn)?;

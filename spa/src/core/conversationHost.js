@@ -20,7 +20,7 @@ import {
   layoutState, panelCoversPage, paneShown, revealFace, setConversationShown, setPanelOpen, subscribeLayout,
 } from "./layoutController.js";
 import { routeFromHash } from "./router.js";
-import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
+import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, showChatWhenStood, subscribeChat } from "./shell.js";
 import { surfaceContext } from "./surfaceContext.js";
 import { mountTaskChat as builtInTaskChat } from "./taskChat.js";
 import { subscribeFeed } from "./taskFeed.js";
@@ -306,6 +306,22 @@ export function openConversation(row, { focus = true, projectOrigin = null } = {
   sync();
   if (focus && singlePanel()) focusDetail();
   return true;
+}
+
+/**
+ * Go to the page a conversation belongs to and show the conversation there.
+ *
+ * The page opens it as it stands, so the move cannot put the panel away again.
+ * `navigate` is app.js `go`: a leave guard that refuses changes nothing.
+ */
+export function openConversationPage(route, navigate) {
+  const restore = captureListReturn();
+  const shown = () => {
+    listReturn = restore;
+    sync();
+    focusDetail();
+  };
+  return navigate(route, { newEntry: true, beforeCommit: () => { showChatWhenStood(route, shown); } });
 }
 
 /** Back: the list again, on the row the reader came from. The conversation

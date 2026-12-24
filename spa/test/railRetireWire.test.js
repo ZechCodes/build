@@ -34,7 +34,7 @@ import { painted } from "./waits.js";
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 const DEVICE = "dev-1";
-const ROUTE_HASH = `#/device/${DEVICE}/project/proj-1/workspaces`;
+const ROUTE_HASH = `#/device/${DEVICE}/project/proj-1/settings/workspaces`;
 
 const wire = vi.hoisted(() => ({
   // What the account lists, and each session this tab was handed, newest last.

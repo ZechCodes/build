@@ -247,6 +247,14 @@ export async function mountLayout(page, markup, { styles = "", basePath = "/app/
 }
 
 /** Optional review artifacts; normal gates do not rewrite tracked images. */
+/** Press a face of the header navigation, opening its menu first where the
+ *  header is too narrow to show the faces themselves. */
+export async function pressFace(page, tab) {
+  const trigger = page.locator("#dir-rail [data-rail-menu]");
+  if (await trigger.isVisible()) await trigger.click();
+  await page.locator(`#dir-rail [data-tab="${tab}"]`).click();
+}
+
 export async function captureLayout(page, name) {
   const directory = process.env.BUILD_LAYOUT_SCREENSHOTS;
   if (!directory) return;

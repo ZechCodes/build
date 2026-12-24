@@ -228,7 +228,9 @@ pub(crate) async fn send_synthetic_speech(mut socket: WebSocketStream<TcpStream>
 
 async fn open() -> (ProviderInput, ProviderOutput, WebSocketStream<TcpStream>) {
     let (port, synthetic) = synthetic_provider().await;
-    let (input, output) = connect(port, ToolDefinitions::default()).await.unwrap();
+    let (input, output) = connect(&Endpoint::Port(port), ToolDefinitions::default())
+        .await
+        .unwrap();
     (input, output, synthetic.await.unwrap())
 }
 
@@ -411,7 +413,7 @@ async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
         let port = listener.local_addr().unwrap().port();
         let upstream = tokio::spawn(async move { readiness(&listener, status).await });
         assert!(
-            matches!(connect(port, ToolDefinitions::default()).await, Err(error) if error == expected)
+            matches!(connect(&Endpoint::Port(port), ToolDefinitions::default()).await, Err(error) if error == expected)
         );
         upstream.await.unwrap();
     }
@@ -424,7 +426,7 @@ async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
         assert!(result.is_err());
     });
     assert!(matches!(
-        connect(port, ToolDefinitions::default()).await,
+        connect(&Endpoint::Port(port), ToolDefinitions::default()).await,
         Err(ProviderError::Busy)
     ));
     upstream.await.unwrap();
@@ -438,7 +440,7 @@ async fn refuses_unconfirmed_or_ignored_setup() {
     ] {
         let (port, upstream) = synthetic(update).await;
         assert!(matches!(
-            connect(port, ToolDefinitions::default()).await,
+            connect(&Endpoint::Port(port), ToolDefinitions::default()).await,
             Err(ProviderError::Protocol)
         ));
         upstream.await.unwrap();
@@ -530,7 +532,7 @@ async fn translates_the_offered_runtime_call_and_sends_its_result() {
         serde_json::from_str(include_str!("../../../../fixtures/api/voice/tools.json")).unwrap();
     let tools: ToolDefinitions = serde_json::from_value(fixture["definitions"].clone()).unwrap();
     let (port, provider) = synthetic_provider_offered(&tools).await;
-    let (mut input, mut output) = connect(port, tools).await.unwrap();
+    let (mut input, mut output) = connect(&Endpoint::Port(port), tools).await.unwrap();
     let mut provider = provider.await.unwrap();
     send(
         &mut provider,
@@ -633,7 +635,7 @@ async fn sends_the_map_before_any_audio_and_keeps_markers_out_of_results() {
         serde_json::from_str(include_str!("../../../../fixtures/api/voice/tools.json")).unwrap();
     let tools: ToolDefinitions = serde_json::from_value(fixture["definitions"].clone()).unwrap();
     let (port, provider) = synthetic_provider_offered(&tools).await;
-    let (mut input, _output) = connect(port, tools).await.unwrap();
+    let (mut input, _output) = connect(&Endpoint::Port(port), tools).await.unwrap();
     let mut provider = provider.await.unwrap();
     let map = starting_map(json!({"devices":[], "complete":true}));
     assert!(input.takes_map());
@@ -670,7 +672,7 @@ async fn sends_the_longest_tools_the_wire_allows() {
     };
     let tools: ToolDefinitions = serde_json::from_value((0..18).map(tool).collect()).unwrap();
     let (port, provider) = synthetic_provider_offered(&tools).await;
-    assert!(connect(port, tools).await.is_ok());
+    assert!(connect(&Endpoint::Port(port), tools).await.is_ok());
     provider.await.unwrap();
 }
 

@@ -2,7 +2,7 @@
 // Unsnooze, by mouse and keyboard on a desktop and by touch on a phone.
 import { expect, it } from "vitest";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
-import { expandInboxGroup, inboxTaskSelector } from "./inboxGrouping.mjs";
+import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
 import { QUIET_TASK, WATCH_DEVICE, WATCH_PROJECT, disposeWatchedTaskInbox, mountWatchedTaskInbox } from "./watchedTaskInboxSeed.mjs";
 
 const AGENT = "menu-agent";
@@ -158,17 +158,20 @@ it("runs the menu from the keyboard and gives the focus back", async () => {
   }, { width: 1280, height: 720 });
 }, 60_000);
 
+/** Snooze a cached task as a device's push would, `ms` from now. */
+const snoozeCachedTask = (page, taskId, ms) => page.evaluate(async ({ deviceId, projectId, taskId, ms }) => {
+  const { tracker } = window.__layoutModules;
+  const { tasks } = await tracker.readTasksRecord(deviceId, projectId);
+  const until = new Date(Date.now() + ms).toISOString();
+  await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord(
+    tasks.map((task) => (task.id === taskId ? { ...task, snooze: { until } } : task)), []));
+}, { deviceId: WATCH_DEVICE, projectId: WATCH_PROJECT, taskId, ms });
+
 it("a snooze ends on an open page without a reload", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountWatchedTaskInbox(page, basePath, { unread: true });
     await seedMenus(page);
-    await page.evaluate(async ({ deviceId, projectId, taskId }) => {
-      const { tracker } = window.__layoutModules;
-      const { tasks } = await tracker.readTasksRecord(deviceId, projectId);
-      const until = new Date(Date.now() + 2500).toISOString();
-      await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord(
-        tasks.map((task) => (task.id === taskId ? { ...task, snooze: { until } } : task)), []));
-    }, { deviceId: WATCH_DEVICE, projectId: WATCH_PROJECT, taskId: QUIET_TASK });
+    await snoozeCachedTask(page, QUIET_TASK, 2500);
     await group(page, "snoozed").waitFor();
     await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "3");
     await group(page, "unread").locator(inboxTaskSelector(QUIET_TASK)).waitFor({ timeout: 10_000 });
@@ -178,3 +181,52 @@ it("a snooze ends on an open page without a reload", async () => {
     await disposeWatchedTaskInbox(page);
   }, { width: 1280, height: 720 });
 }, 60_000);
+
+for (const { label, width, height, hasTouch } of [
+  { label: "desktop", width: 1280, height: 720, hasTouch: false },
+  { label: "phone", width: 390, height: 760, hasTouch: true },
+]) {
+  it(`hides snoozed rows and their count from project groups until the snooze ends on ${label}`, async () => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      const press = (control) => hasTouch ? control.tap() : control.click();
+      const project = projectGroup(page, `${WATCH_DEVICE}/${WATCH_PROJECT}`);
+      const heading = project.locator(".conversation-heading");
+      const count = async () => Number(await project.locator(".conversation-group-count").textContent());
+      const snoozeFromMenu = async (row, preset) => {
+        await press(menuButton(row));
+        await press(item(page, preset));
+        await row.waitFor({ state: "detached" });
+      };
+      await mountWatchedTaskInbox(page, basePath, { unread: true });
+      await seedMenus(page);
+      await groupInboxBy(page, "projects");
+      await agentRow(page).waitFor();
+      const all = await count();
+      await captureLayout(page, `inbox-project-before-snooze-${label}.png`);
+
+      await snoozeFromMenu(taskRow(page), "Until I unsnooze");
+      await expect.poll(count).toBe(all - 1);
+      expect(await heading.evaluate((button) => document.activeElement === button)).toBe(true);
+      await snoozeFromMenu(agentRow(page), "Tomorrow morning");
+      await expect.poll(count).toBe(all - 2);
+      await captureLayout(page, `inbox-project-snoozed-${label}.png`);
+
+      await groupInboxBy(page, "inbox");
+      await expectSnoozed(page, taskRow(page), "Snoozed until you unsnooze");
+      await press(menuButton(taskRow(page)));
+      await press(item(page, "Unsnooze"));
+      await group(page, "unread").locator(inboxTaskSelector(QUIET_TASK)).waitFor();
+      await groupInboxBy(page, "projects");
+      await taskRow(page).waitFor();
+      expect(await count()).toBe(all - 1);
+
+      const verbs = await page.evaluate(() => window.__menuCalls.length);
+      await snoozeCachedTask(page, QUIET_TASK, 2500);
+      await taskRow(page).waitFor({ state: "detached" });
+      await taskRow(page).waitFor({ timeout: 10_000 });
+      expect(await count()).toBe(all - 1);
+      expect(await page.evaluate(() => window.__menuCalls.length)).toBe(verbs);
+      await disposeWatchedTaskInbox(page);
+    }, { width, height, hasTouch });
+  }, 60_000);
+}

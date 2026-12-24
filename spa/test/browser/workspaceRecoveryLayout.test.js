@@ -4,7 +4,7 @@ import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "
 const WORKSPACE = { id: "ws-1", name: "Login work", workspaceKey: "fixture/ws-1", status: "recovery_blocked", directories: [],
   root: `/home/developer/projects/website/.build-workspace-removing-${"0123456789abcdef".repeat(4)}/checkout` };
 
-const SHELL = `<div id="shell"><main id="root" class="surface"><div id="tabbody">Changes</div></main></div>
+const SHELL = `<div id="shell"><div id="view"><div id="view-body"><main id="root" class="surface"><div id="tabbody">Changes</div></main></div></div></div>
   <div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>`;
 
 it.each([["phone", 390], ["desktop", 1280]])("keeps the whole recovery path and its action readable on a %s", async (name, width) => {

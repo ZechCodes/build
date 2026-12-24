@@ -55,7 +55,7 @@ for (const { name, ...viewport } of devices) {
       expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
       expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-      const targets = await menu.popup.locator("[data-workspace], .tb-agent-row, label:has([data-background-agents])")
+      const targets = await menu.popup.locator("[data-workspace], [data-new-agent], .tb-agent-row, label:has([data-background-agents])")
         .evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent.trim(), ...node.getBoundingClientRect().toJSON() })));
       for (const target of targets) {
         expect(target.height, JSON.stringify(target)).toBeGreaterThanOrEqual(viewport.hasTouch ? 44 : 28);

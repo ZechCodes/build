@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, openLayoutSession, pressFace } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { settled } from "./chatMenuSeed.mjs";
@@ -60,7 +60,7 @@ for (const width of [390, 1280]) {
 
       // Edit the original source through Files, then use the unchanged
       // commit-all pane. Equal status/content keys cannot select Docs instead.
-      await page.locator('[data-tab="files"]').click();
+      await pressFace(page, "files");
       if (width === 390) await page.getByRole("button", { name: "Show files", exact: true }).click();
       await page.locator('[data-root="code"] .frow[data-path="README.md"]').dblclick();
       await page.locator('[data-file-mode="edit"]').click();
@@ -75,7 +75,7 @@ for (const width of [390, 1280]) {
         project_id: "p", source_id: "code", source_path: "/fixture/code", path: "README.md",
       }));
       expect(Buffer.from(saved.content_b64, "base64").toString("utf8")).toBe(SAVED_CONTENT);
-      await page.locator('[data-tab="changes"]').click();
+      await pressFace(page, "changes");
       await page.locator('[data-surface="code"] .csinput').fill("Commit the shared source edit");
       await page.locator('[data-surface="code"] .csbox-actions button').filter({ hasText: "Commit" }).click();
       await page.waitForFunction(() => window.__flowCalls.some((call) => call.method === "git.commit"));

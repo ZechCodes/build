@@ -195,6 +195,7 @@ pub(in crate::app) fn apply_thread_action(
         } => {
             let body = validate_agent_message_body(&body)?;
             let message_id = thread.post_agent_offering(body, options, now, still_working);
+            thread.wear_thread_post();
             thread.wear_attachments(attachments);
             Ok(json!({ "message_id": message_id }))
         }

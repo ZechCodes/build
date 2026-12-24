@@ -91,7 +91,7 @@ it("renders the complete device settings view with a connected fixture bridge", 
   await withLayoutPage(async ({ page, basePath }) => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
-    await mountLayout(page, '<div id="shell"><main id="root"></main></div><div id="scrim"></div>', { basePath });
+    await mountLayout(page, '<div id="shell"><div id="view"><div id="view-body"><main id="root"></main></div></div></div><div id="scrim"></div>', { basePath });
     await loadBrowserModules(page, { app: "src/app.js" }, basePath);
     await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
     await loadBrowserModules(page, {

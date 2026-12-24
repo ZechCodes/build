@@ -3,6 +3,7 @@ export const PROJECT_SETTINGS = "settings";
 export const PROJECT_SETTINGS_SECTIONS = new Map([
   ["general", "General"],
   ["sources", "Sources"],
+  ["workspaces", "Workspaces"],
   ["agent-defaults", "Agent defaults"],
   ["secrets", "Secrets"],
   ["webhooks", "Webhooks"],
@@ -11,6 +12,11 @@ export const PROJECT_SETTINGS_SECTIONS = new Map([
 
 export const projectSettingsRoute = (deviceId, projectId) => ({
   name: "project", deviceId, projectId, tab: PROJECT_SETTINGS,
+});
+
+/** Where the project's workspaces are managed (#403). */
+export const projectWorkspacesRoute = (deviceId, projectId) => ({
+  ...projectSettingsRoute(deviceId, projectId), section: "workspaces",
 });
 
 export const projectSettingsLinkId = (deviceId, projectId) =>

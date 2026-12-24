@@ -240,7 +240,7 @@ describe("current breadcrumb and picker destinations", () => {
     await initToolbar();
     openPicker();
     const filter = menu().querySelector(".tb-filter");
-    const first = menu().querySelector('.tbmenu-list a[href]');
+    const first = menu().querySelector('.tbmenu-list a[href]:not([data-new-agent])');
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(first);
   });

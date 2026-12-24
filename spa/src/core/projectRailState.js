@@ -5,7 +5,7 @@ import { uiAddress, watchUiState } from "./localUiState.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { projectRoute } from "./projectModel.js";
 
-const FACES = new Set(["tasks", "changes", "files", "workspaces"]);
+const FACES = new Set(["tasks", "changes", "files"]);
 const pendingWrites = new Map();
 const addressOf = (route) => uiAddress({
   deviceId: route.deviceId, entityId: projectLayoutCacheId(route.projectId),
@@ -28,7 +28,7 @@ function sourcePlace(route, tab) {
 function locationOf(route) {
   const tab = FACES.has(route.tab) ? route.tab : "tasks";
   if (tab === "tasks") return { tab, ...(route.view ? { view: route.view } : {}) };
-  return tab === "files" || tab === "changes" ? sourcePlace(route, tab) : { tab };
+  return sourcePlace(route, tab);
 }
 
 async function storeLocation(route, location) {

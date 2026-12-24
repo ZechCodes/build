@@ -219,6 +219,8 @@ function watchLayout() {
 export function standShell(route) {
   watchLayout();
   const asked = { fromNotification: takeNotificationOpen() };
+  const awaited = takeAwaitedChat(route);
+  asked.awaited = Boolean(awaited);
   const parts = shellPartsForRoute(route);
   // The rail and the console page what they show out of the records, so they
   // stand beside a surface whether or not its machine can answer, exactly as
@@ -235,6 +237,7 @@ export function standShell(route) {
   if (opens) revealFace("detail", { still: arriving });
   else if (moved) collapseChatOverPage();
   chatChanged();
+  if (opens) awaited?.onShown();
   return page.selection;
 }
 
@@ -260,12 +263,16 @@ const asksForChat = (route, asked) => Boolean(asked.fromNotification || asked.se
 const samePlace = (left, right) => (left.agent || null) === (right.agent || null)
   && (left.agentView || null) === (right.agentView || null) && Boolean(left.newAgent) === Boolean(right.newAgent);
 
+/** Asked for outright, so it comes forward even when it is already up. */
+const insistsOnChat = (asked) => asked.fromNotification || asked.secretIntent || asked.awaited;
+
 /** Whether this stand brings a conversation forward: a notification, a secrets
- *  link, or a link naming a conversation other than the one already up. The
- *  same link painting again (a tab change carries it) opens nothing. */
+ *  link, a choice awaiting its page, or a link naming a conversation other than
+ *  the one already up. The same link painting again (a tab change carries it)
+ *  opens nothing. */
 function opensChat(route, standing, asked, moved) {
   if (!standing.key || !asksForChat(route, asked)) return false;
-  if (asked.fromNotification || asked.secretIntent) return true;
+  if (insistsOnChat(asked)) return true;
   if (chat?.preservePageRoute && !moved) return false;
   return !(chatStandsOn(standing) && stoodAt && samePlace(route, routeFromHash(stoodAt)));
 }
@@ -331,7 +338,37 @@ export function standChatSubview(route) {
   if (agentAsked || !chatStandsOn(standing)) return standShell(route);
   if (!chat.rail?.setAgentView?.(parts.rail)) standRail(parts, standing.context);
   recordChatRoute(route);
+  showAwaitedChat(route);
   return shellSelection();
+}
+
+/** The chat the reader chose from a menu, until its page stands. */
+let awaitedChat = null; // { hash, onShown }
+
+/**
+ * The next stand on `route` shows the conversation it names, then calls
+ * `onShown()`, even where that conversation is already up and the panel was
+ * put away. Opening it before its page stands would not last: a page that
+ * moves under a single panel puts the panel away. Ask only once the navigation
+ * is committed. One-shot: a stand on any other route drops it.
+ */
+export function showChatWhenStood(route, onShown) {
+  awaitedChat = { hash: hashFromRoute(route), onShown };
+}
+
+function takeAwaitedChat(route) {
+  const awaited = awaitedChat?.hash === hashFromRoute(route) ? awaitedChat : null;
+  awaitedChat = null;
+  return awaited;
+}
+
+function showAwaitedChat(route) {
+  const awaited = takeAwaitedChat(route);
+  if (!awaited) return;
+  chat.chosen = true;
+  revealFace("detail");
+  chatChanged();
+  awaited.onShown();
 }
 
 export function recordChatRoute(route) {

@@ -1,5 +1,5 @@
-// A project workspace's rail: Tasks, Changes, Files and Workspaces, with
-// Settings at the foot. Changes and Files share the named workspace's
+// A project's navigation, in the header: Tasks, Changes and Files, then
+// Settings. Changes and Files share the named workspace's
 // list-column toggle.
 //
 // core/directoryRail.js draws the cells; this is what a project hangs on them —
@@ -11,7 +11,7 @@
 // The project page stands it up and so does a task's page, which is a page OF
 // the Tasks face: the rail is how the reader gets back to the list.
 
-import { PROJECT_TABS, paintDirectoryRail, releaseDirectoryRail } from "./directoryRail.js";
+import { PROJECT_TABS, paintDirectoryRail, paintFaceCount, releaseDirectoryRail } from "./directoryRail.js";
 import { followProjectTasksUnread } from "./projectTasksUnread.js";
 import { followProjectTaskCounts } from "./taskCountReaderRuntime.js";
 import { PROJECT_SETTINGS, projectSettingsRoute } from "./projectSettingsRoute.js";
@@ -31,9 +31,8 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
   const tasks = followProjectTasksUnread(() => sayCount());
 
   function sayCount() {
-    const badge = host.querySelector("[data-tab=tasks] .dirtab-count");
-    const count = tasks.count();
-    if (badge) badge.textContent = count ? String(count) : "";
+    const cell = host.querySelector("[data-tab=tasks]");
+    if (cell) paintFaceCount(cell, tasks.count());
   }
 
   tasks.follow(route.deviceId, route.projectId);
@@ -41,10 +40,14 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
 
   return {
     paint(active) {
-      paintDirectoryRail(host, { tabs: PROJECT_TABS, active, onSelect, settings: active === PROJECT_SETTINGS ? null : settings, sidebar: active === "files" || active === "changes" });
+      paintDirectoryRail(host, {
+        tabs: PROJECT_TABS, active, onSelect,
+        settings: { ...settings, current: active === PROJECT_SETTINGS },
+        sidebar: active === "files" || active === "changes",
+      });
       sayCount();
     },
-    // The rail is the shell's column, lent to whichever surface is standing on
+    // The rail is the shell's, lent to whichever surface is standing on
     // it: leaving hands it back empty, or to the next surface where the keyboard
     // is on it.
     dispose() {

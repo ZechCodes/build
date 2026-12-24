@@ -20,9 +20,10 @@ export function assertRecovery(result, sweepEvents, wire, bridgeLog) {
     && event.eligible_unresolved === 1 && event.at < attempts[0].at),
   "recovery already followed authenticated PRFLX while unresolved evidence still warrants the optional restart");
   const generations = result.diagnostics.filter((row) => row.phase === "generation");
-  assert.deepEqual(generations.map((row) => row.generation), [1, 2, 3]);
+  assert.deepEqual(generations.map((row) => row.generation), [1, 2, 3],
+    "the first negotiation and each restart report their own generation");
   assert(generations.every((row) => Object.values(row.candidates).every((count) => count === 0)),
-    "every native credential boundary clears all candidate counters");
+    "every ICE restart clears all candidate counters");
   assert.deepEqual(result.appRpcPaths.map((row) => row.path),
     ["direct", "direct", "direct", "direct", "direct", "turn", "turn", "turn", "turn", "direct", "direct", "direct", "direct"],
   "the complete encrypted pulls carry on their measured initial, recovered and upgraded paths");

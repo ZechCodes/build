@@ -5,6 +5,26 @@
 [data-voice-toolbar][hidden], #voice-mobile[hidden],
 .voice-active[hidden], .voice-tray[hidden], :is(.voice-iconbtn, .voice-talk)[hidden] { display:none; }
 :is([data-voice-toolbar], #voice-mobile)[inert] { visibility:hidden; }
+/* Beside the header navigation's icons the voice controls leave the breadcrumbs
+   little, so the row takes the shapes it has on a phone: the project's icon, the
+   Agents icon and narrow buttons. The machine stays in the project link's name
+   and title. */
+@container view-head (max-width:759.98px) {
+  .toolbar:has(> [data-voice-toolbar]:not([hidden])) {
+    gap:1px;
+    & .chat-head-device, & .tb-project-item:has(+ .tb-workspace-item) .tb-name, & > .tb-sel .tb-name { display:none; }
+    & .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
+    & .tb-project-item:has(+ .tb-workspace-item) { flex:none; min-width:32px; }
+    & .tb-project-item:has(+ .tb-workspace-item) .tb-project { min-width:32px; justify-content:center; }
+    & > .tb-sel { gap:1px; padding-inline:4px; }
+    & > .tb-sel .tb-control-icon { display:flex; }
+    & > .workspace-lock-toggle, & .tb-workspace-actions { width:36px; min-width:36px; padding:0; }
+  }
+}
+@container view-head (max-width:639.98px) {
+  [data-voice-toolbar] { flex-basis:134px; }
+  [data-voice-toolbar] .voice-wave { display:none; }
+}
 
 .voice-controls, .voice-active, .voice-input-control { display:flex; align-items:center; }
 .voice-active { gap:2px; }

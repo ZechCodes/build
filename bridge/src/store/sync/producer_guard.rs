@@ -212,6 +212,33 @@ fn files(root: &Path, out: &mut Vec<std::path::PathBuf>) {
         }
     }
 }
+/// Every production function in the bridge that calls one of `methods`, as
+/// `file::function -> method`.
+pub(in crate::store) fn callers_of(methods: &[&str]) -> BTreeSet<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = Vec::new();
+    files(&root, &mut paths);
+    let mut callers = BTreeSet::new();
+    for path in paths {
+        let source = std::fs::read_to_string(&path).unwrap();
+        if !methods.iter().any(|method| source.contains(method)) {
+            continue;
+        }
+        let file = path.strip_prefix(&root).unwrap().to_string_lossy();
+        let mut visitor = Inventory {
+            file: file.into_owned(),
+            constants: BTreeMap::new(),
+            writers: BTreeSet::new(),
+            hooks: BTreeMap::new(),
+        };
+        visitor.visit_file(&syn::parse_file(&source).unwrap());
+        for (function, calls) in visitor.hooks {
+            let called = calls.iter().filter(|call| methods.contains(&call.as_str()));
+            callers.extend(called.map(|call| format!("{function} -> {call}")));
+        }
+    }
+    callers
+}
 #[test]
 fn every_canonical_sql_writer_has_an_audited_publication_owner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/store");

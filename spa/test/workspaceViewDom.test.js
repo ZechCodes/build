@@ -375,10 +375,10 @@ describe("workspace surface", () => {
     await flush();
     expect(document.querySelector("#tabbody [data-tab]")).toBeNull();
     expect(document.querySelector("#dir-rail .dirtab.active").dataset.tab).toBe("changes");
-    // #174: Changes, Files and Tasks, then Settings at the foot above the
+    // #174: Changes, Files and Tasks, then Settings, then the
     // sidebar toggle.
     expect([...document.querySelectorAll("#dir-rail [data-tab]")].map((tab) => tab.dataset.tab)).toEqual(["changes", "files", "tasks"]);
-    expect([...document.querySelector("#dir-rail").children].slice(1).map((cell) => cell.getAttribute("aria-label")))
+    expect([...document.querySelectorAll("#dir-rail :is([data-rail-settings], [data-sidebar-toggle])")].map((cell) => cell.getAttribute("aria-label")))
       .toEqual(["Workspace settings", "Collapse sidebar"]);
     // The rail belongs to the surface standing on it: leaving hands the shell's
     // column back empty.

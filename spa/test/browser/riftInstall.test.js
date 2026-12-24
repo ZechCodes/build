@@ -64,7 +64,7 @@ function standUp(page, status) {
 
 async function withDevices(size, status, check) {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountLayout(page, '<div id="shell"><main id="root"></main></div><div id="scrim"></div>', { basePath });
+    await mountLayout(page, '<div id="shell"><div id="view"><div id="view-body"><main id="root"></main></div></div></div><div id="scrim"></div>', { basePath });
     await loadBrowserModules(page, MODULES, basePath);
     await standUp(page, status);
     await page.locator("[data-rift=action]:visible").waitFor();

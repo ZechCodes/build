@@ -449,10 +449,10 @@ impl AppState {
         task: Task,
         answered: &mut Value,
     ) -> bool {
-        let watched = self.top_level_ancestor(task).and_then(|top| {
-            if !top.watched && is_finished(&top) {
+        let watched = self.ancestor_to_watch(task).and_then(|top| {
+            let Some(top) = top else {
                 return Ok(None);
-            }
+            };
             let baseline = self.latest_timeline_entry(&top)?;
             let top_id = top.id.clone();
             self.watch_ancestor_after(project_id, top, scope.actor.clone(), baseline.as_deref())
@@ -469,6 +469,21 @@ impl AppState {
                 true
             }
         }
+    }
+
+    /// The top-level task a sub-task's `notify_user` watches, or `None` when
+    /// that ask is finished and unwatched, so the piece is watched itself.
+    fn ancestor_to_watch(&self, task: Task) -> Result<Option<Task>, String> {
+        let top = self.top_level_ancestor(task)?;
+        Ok((top.watched || !is_finished(&top)).then_some(top))
+    }
+
+    /// Whether `notify_user` alone, on a comment on `task`, starts the user
+    /// watching `task` itself. On a sub-task it watches the ask from after
+    /// the comment, which does not show them the comment.
+    pub(super) fn notifying_watches_the_task(&self, task: &Task) -> bool {
+        task.links.parent_task_id.is_none()
+            || matches!(self.ancestor_to_watch(task.clone()), Ok(None))
     }
 
     /// The newest entry on an unwatched task's timeline: where a watch that

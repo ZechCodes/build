@@ -69,9 +69,9 @@ const openProject = async () => {
   await renderProject();
 };
 
-/** The Workspaces tab, which a project URL no longer opens on its own (#46). */
-const openWorkspacesTab = async () => {
-  App.route = { ...App.route, tab: "workspaces" };
+/** The project's workspaces, which its settings hold (#403). */
+const openWorkspaces = async () => {
+  App.route = { ...App.route, tab: "settings", section: "workspaces" };
   await openProject();
 };
 
@@ -148,8 +148,8 @@ describe("the project surface", () => {
     const clear = vi.spyOn(App.viewingContext, "clear");
     try {
       await render();
-      pressProjectTab("workspaces");
-      expect(location.hash).toBe("#/device/dev-1/project/proj-1/workspaces");
+      pressProjectTab("changes");
+      expect(location.hash).toBe("#/device/dev-1/project/proj-1/changes");
       pressProjectTab("tasks");
       expect(location.hash).toBe("#/device/dev-1/project/proj-1");
       expect(clear).not.toHaveBeenCalled();
@@ -167,7 +167,7 @@ describe("the project surface", () => {
         { kind: "branch", run_id: "run-2", project_id: "proj-1", deviceId: "dev-1", projectKey: "dev-1/proj-1", unread: true, unread_count: 7 },
       ],
     };
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     const [running, unread, idle] = rows();
@@ -185,7 +185,7 @@ describe("the project surface", () => {
   it("says a workspace in trouble once, with no Done and no Reclaim", async () => {
     const lifecycle = { reclaimable: true, idle: true, holds: [] };
     snapshot = { ...snapshot, workspaces: [workspace("ws-1", { status: "recovery_blocked", can_finish: true, lifecycle }), workspace("ws-2", { status: "failed" })] };
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     expect(rows().map((row) => row.querySelector(".inbox-facts").textContent)).toEqual(["build/login · Needs manual recovery", "build/login · Failed"]);
     expect(rows()[0].querySelector("[data-workspace-done], [data-workspace-reclaim]")).toBeNull();
@@ -195,7 +195,7 @@ describe("the project surface", () => {
     const conversation = { kind: "branch", run_id: "run-1", project_id: "proj-1", deviceId: "dev-1", projectKey: "dev-1/proj-1", working: true };
     snapshot = { ...snapshot, workspaces: [workspace("ws-1", { entity_id: "run-1" })],
       items: [{ ...conversation, unread: true, unread_count: 2 }] };
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     expect(rows()[0].querySelector(".inbox-status-dot")?.classList.contains("inbox-status-unread")).toBe(true);
     expect(rows()[0].querySelector(".inbox-status-dot")?.classList.contains("inbox-status-running")).toBe(true);
@@ -207,7 +207,7 @@ describe("the project surface", () => {
   });
 
   it("lists the project's workspaces, each opening its own surface", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     expect(rows().map((row) => row.querySelector(".stitle").textContent)).toEqual(["ws-1", "docs"]);
@@ -217,7 +217,7 @@ describe("the project surface", () => {
   });
 
   it("repaints when the feed moves", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     expect(rows()).toHaveLength(2);
 
@@ -231,12 +231,12 @@ describe("the project surface", () => {
   // the page says what to do about it rather than looking broken.
   it("says there are no workspaces yet and points at the Workspaces picker, not a toolbar +", async () => {
     snapshot = { ...snapshot, workspaces: [] };
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     expect(rows()).toHaveLength(0);
     expect(document.querySelector("#root").textContent).toMatch(/no workspaces/i);
-    expect(document.querySelector("#root").textContent).toContain("Workspaces menu");
+    expect(document.querySelector("#root").textContent).toContain("Agents menu");
     expect(document.querySelector("#root").textContent).not.toContain("+");
   });
 
@@ -297,7 +297,7 @@ describe("the project surface", () => {
   for (const width of [390, 1280]) {
     it(`leaves the toolbar verb slot empty at ${width}px, across leaving and returning`, async () => {
       widthIs(width);
-      await openWorkspacesTab();
+      await openWorkspaces();
       await flush();
       const slot = () => document.querySelector("#tb-verb");
       const empty = () => {
@@ -311,7 +311,7 @@ describe("the project surface", () => {
       App.viewDispose = null;
       empty();
 
-      await openWorkspacesTab();
+      await openWorkspaces();
       await flush();
       empty();
       expect(openCreateWorkspaceWizard).not.toHaveBeenCalled();
@@ -346,11 +346,12 @@ describe("the project's two tabs", () => {
     expect(document.querySelector(".project-rows")).toBeNull();
   });
 
-  it("opens the workspaces when the route names that tab", async () => {
-    App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "workspaces" };
-    await openProject();
+  it("holds the workspaces in Project settings, under that section's heading", async () => {
+    await openWorkspaces();
     await flush();
-    expect(document.querySelector(".project-rows")).not.toBeNull();
+    expect(document.querySelector(".project-settings-detail .project-rows")).not.toBeNull();
+    expect(document.querySelector("#project-settings-heading").textContent).toBe("Workspaces");
+    expect(document.querySelector('[data-settings-section="workspaces"]').getAttribute("aria-current")).toBe("page");
     expect(mountTasksPane).not.toHaveBeenCalled();
   });
 
@@ -365,15 +366,15 @@ describe("the project's two tabs", () => {
 
   // Each tab owns the body outright, so the one leaving is torn down before
   // the one arriving is built.
-  it("tears the Tasks tab down on the way back to the workspaces", async () => {
+  it("tears the Tasks tab down on the way to the changes", async () => {
     App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "tasks" };
     await openProject();
     await flush();
     const pane = mountTasksPane.mock.results[0].value;
-    pressProjectTab("workspaces");
+    pressProjectTab("changes");
     await flush();
     expect(pane.dispose).toHaveBeenCalled();
-    expect(document.querySelector(".project-rows")).not.toBeNull();
+    expect(document.querySelector(".project-changes-page")).not.toBeNull();
   });
 
   // The page is the same page: a navigation would remount the rail beside it.
@@ -381,9 +382,9 @@ describe("the project's two tabs", () => {
     await openProject();
     await vi.waitFor(() => expect(mountAgentRail).toHaveBeenCalledTimes(1));
     mountAgentRail.mockClear();
-    pressProjectTab("workspaces");
+    pressProjectTab("changes");
     await flush();
-    expect(location.hash).toBe("#/device/dev-1/project/proj-1/workspaces");
+    expect(location.hash).toBe("#/device/dev-1/project/proj-1/changes");
     expect(mountAgentRail).not.toHaveBeenCalled();
   });
 
@@ -413,9 +414,9 @@ describe("the project's two tabs", () => {
   });
 });
 
-// #274: "The project view should use a left rail the way a workspace does,
-// with three entries only: Workspaces, Tasks and the project's Settings."
-describe("the project's rail", () => {
+// The project's faces and its settings stand in the header (#402). Its
+// workspaces are switched from the Agents menu.
+describe("the project's navigation", () => {
   const faces = () => [...rail().querySelectorAll("[data-tab]")].map((cell) => [cell.dataset.tab, cell.getAttribute("aria-selected")]);
 
   it.each(["terminal", "term-2"])("renders Tasks for a retired %s route object", async (tab) => {
@@ -426,24 +427,24 @@ describe("the project's rail", () => {
     expect(rail().querySelector('[data-tab="tasks"]').getAttribute("aria-selected")).toBe("true");
   });
 
-  it("stands Tasks, Changes, Files, Workspaces and Settings on the shell's rail", async () => {
+  it("stands Tasks, Changes, Files and Settings in the shell's header", async () => {
     await openProject();
     await flush();
-    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"], ["workspaces", "false"]]);
-    expect(rail().querySelectorAll("button")).toHaveLength(5);
+    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"]]);
+    expect(rail().querySelectorAll(".dirmenu button")).toHaveLength(4);
     expect(rail().querySelector("[data-rail-terminal]")).toBeNull();
     expect(rail().querySelector("[data-rail-settings]").getAttribute("aria-label")).toBe("Project settings");
     expect(rail().querySelector("[data-sidebar-toggle]")).toBeNull();
   });
 
   it("marks the face the route stands on, and follows a press", async () => {
-    App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "workspaces" };
+    App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "changes" };
     await openProject();
     await flush();
-    expect(faces()).toEqual([["tasks", "false"], ["changes", "false"], ["files", "false"], ["workspaces", "true"]]);
+    expect(faces()).toEqual([["tasks", "false"], ["changes", "true"], ["files", "false"]]);
     pressProjectTab("tasks");
     await flush();
-    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"], ["workspaces", "false"]]);
+    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"]]);
     expect(location.hash).toBe("#/device/dev-1/project/proj-1");
   });
 
@@ -452,11 +453,11 @@ describe("the project's rail", () => {
     await flush();
     const root = document.querySelector("#root");
     const pane = document.querySelector("#project-pane");
-    pressProjectTab("workspaces");
+    pressProjectTab("changes");
     await flush();
     expect(document.querySelector("#project-pane")).toBe(pane);
     expect(document.querySelector("#root")).toBe(root);
-    expect(document.querySelector(".project-rows")).not.toBeNull();
+    expect(document.querySelector(".project-changes-page")).not.toBeNull();
   });
 
   // A press switches the tab in place, so the shell's route rule never sees a
@@ -475,14 +476,14 @@ describe("the project's rail", () => {
   it("puts the panel away on a press where it floats over the page", async () => {
     await openProjectWithPanel(390);
     expect(paneShown("panel")).toBe(true);
-    pressProjectTab("workspaces");
+    pressProjectTab("changes");
     expect(paneShown("panel")).toBe(false);
-    expect(document.querySelector(".project-rows")).not.toBeNull();
+    expect(document.querySelector(".project-changes-page")).not.toBeNull();
   });
 
   it("leaves the panel open on a press where it stands beside the page", async () => {
     await openProjectWithPanel(1400);
-    pressProjectTab("workspaces");
+    pressProjectTab("changes");
     expect(paneShown("panel")).toBe(true);
   });
 
@@ -510,7 +511,7 @@ describe("the project's rail", () => {
 // The reclaim service's verdict on each workspace (#135), read off the cached
 // rows: a line saying what holds a quiet workspace, and a Reclaim when nothing
 // does.
-describe("a workspace's lifecycle on the Workspaces tab", () => {
+describe("a workspace's lifecycle in the Workspaces section", () => {
   const verdict = (extra = {}) => ({
     idle: true, reclaimable: false, holds: [], tasks: [], dirty_files: 0, unpushed_commits: 0,
     behind_commits: 0, size_bytes: 17_200_000_000, pruned_bytes: 0, pruned_at_ms: null, noticed_at_ms: null,
@@ -530,7 +531,7 @@ describe("a workspace's lifecycle on the Workspaces tab", () => {
 
   it.each([true, false])("keeps locked Reclaim visible and disabled with reclaimable=%s", async (reclaimable) => {
     snapshot.workspaces = [workspace("ws-1", { locked: true, lifecycle: verdict({ reclaimable, holds: ["locked"] }) })];
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     const button = reclaimButton(rows()[0]);
     expect(button).not.toBeNull();
@@ -547,7 +548,7 @@ describe("a workspace's lifecycle on the Workspaces tab", () => {
   });
 
   it("says what holds a quiet workspace and offers Reclaim only where nothing does", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     expect(rows()[0].textContent).toContain("Reclaimable · 17.2 GB");
@@ -564,7 +565,7 @@ describe("a workspace's lifecycle on the Workspaces tab", () => {
     let finish;
     here.mockImplementation((method) => method === "workspace.finish"
       ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({}));
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     const done = () => rows()[0]?.querySelector("[data-workspace-done]");
@@ -576,7 +577,7 @@ describe("a workspace's lifecycle on the Workspaces tab", () => {
     await vi.waitFor(() => expect(here).toHaveBeenCalledWith("workspace.finish", { workspace_id: "ws-1" }));
     expect(done().disabled).toBe(true);
     expect(reclaimButton(rows()[0]).disabled).toBe(true);
-    expect(App.route.tab).toBe("workspaces");
+    expect(App.route.section).toBe("workspaces");
     finish({});
     await vi.waitFor(() => expect(rows().map(row => row.dataset.workspace)).toEqual(["dev-1/ws-2"]));
     expect(refreshFeed).toHaveBeenCalledWith("dev-1");
@@ -588,18 +589,18 @@ describe("a workspace's lifecycle on the Workspaces tab", () => {
       if (method === "workspace.finish") throw new Error("Workspace has local changes");
       return {};
     });
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     rows()[0].querySelector("[data-workspace-done]").click();
     await vi.waitFor(() => expect(rows()[0].querySelector("[data-done-error]")?.textContent)
       .toBe("Workspace has local changes"));
     expect(rows()[0].querySelector("[data-workspace-done]").disabled).toBe(false);
-    expect(App.route.tab).toBe("workspaces");
+    expect(App.route.section).toBe("workspaces");
   });
 
   it("reclaims through the bridge without opening the workspace", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     const before = location.hash;
 
@@ -615,7 +616,7 @@ describe("a workspace's lifecycle on the Workspaces tab", () => {
       if (method === "workspace.reclaim") throw new Error("Build cannot reclaim ws-1 yet: it has uncommitted changes.");
       return {};
     });
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     reclaimButton(rows()[0]).click();
@@ -651,7 +652,7 @@ describe("the Reclaimable filter and the size column", () => {
   });
 
   it("lists every workspace in its order, each with its size, until narrowed", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     expect(shownIds()).toEqual(["dev-1/small", "dev-1/held", "dev-1/large", "dev-1/fresh"]);
@@ -661,7 +662,7 @@ describe("the Reclaimable filter and the size column", () => {
   });
 
   it("narrows to the reclaimable workspaces, largest first, and back", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     const before = location.hash;
 
@@ -677,7 +678,7 @@ describe("the Reclaimable filter and the size column", () => {
   });
 
   it("keeps the filter when the feed moves", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     filter("reclaimable").click();
 
@@ -690,7 +691,7 @@ describe("the Reclaimable filter and the size column", () => {
   // Review 1 (P2): the press repainted the pane and took the focused button
   // with it, so focus fell to the body.
   it("keeps keyboard focus on the filter pressed", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     filter("reclaimable").focus();
 
@@ -706,7 +707,7 @@ describe("the Reclaimable filter and the size column", () => {
   });
 
   it("keeps keyboard focus on a filter when the feed moves", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     filter("reclaimable").focus();
 
@@ -718,7 +719,7 @@ describe("the Reclaimable filter and the size column", () => {
   });
 
   it("keeps the workspace link focusable after the feed moves", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     const link = () => document.querySelector('[data-workspace="dev-1/large"] a[href]');
     expect(link()?.hash).toContain("/workspace/large");
@@ -732,7 +733,7 @@ describe("the Reclaimable filter and the size column", () => {
   });
 
   it("keeps keyboard focus on a row's Reclaim when the feed moves", async () => {
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
     const reclaim = () => document.querySelector('[data-workspace-reclaim="dev-1/large"]');
     reclaim().focus();
@@ -745,7 +746,7 @@ describe("the Reclaimable filter and the size column", () => {
 
   it("says so when nothing can be reclaimed", async () => {
     snapshot = { ...snapshot, workspaces: [workspace("held", { lifecycle: verdict(false, 1_000) })] };
-    await openWorkspacesTab();
+    await openWorkspaces();
     await flush();
 
     filter("reclaimable").click();
@@ -756,6 +757,19 @@ describe("the Reclaimable filter and the size column", () => {
   });
 });
 
+
+// The section keeps its rows' nodes and its machine's notices while the frame
+// around it repaints for settings records of its own (#403).
+describe("the Workspaces section inside the settings page", () => {
+  it("lets go of the feed when the page goes", async () => {
+    await openWorkspaces();
+    await flush();
+    expect(subscribers.length).toBeGreaterThan(0);
+    App.viewDispose();
+    App.viewDispose = null;
+    expect(subscribers).toHaveLength(0);
+  });
+});
 
 describe("project Files", () => {
   it.each(["removed primary", "cold mount"])("dispatches the reconciled Files root after a %s", async (caseName) => {
@@ -844,12 +858,12 @@ describe("project Files", () => {
     const explorer = renderFilesTab.mock.results[0].value;
     explorer.canLeave.mockResolvedValue(false);
     expect(App.routeLeaveGuard).toBe(explorer.canLeave);
-    pressProjectTab("workspaces");
+    pressProjectTab("tasks");
     await flush();
     expect(explorer.dispose).not.toHaveBeenCalled();
     expect(App.route.tab).toBe("files");
     explorer.canLeave.mockResolvedValue(true);
-    pressProjectTab("workspaces");
+    pressProjectTab("tasks");
     await flush();
     expect(explorer.dispose).toHaveBeenCalledTimes(1);
     expect(App.routeLeaveGuard).toBeNull();

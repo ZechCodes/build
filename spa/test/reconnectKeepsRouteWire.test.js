@@ -29,7 +29,7 @@ import { announced, painted, passesSettled } from "./waits.js";
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 const DEVICE = "dev-1";
-const ROUTE_HASH = `#/device/${DEVICE}/project/proj-1/workspaces`;
+const ROUTE_HASH = `#/device/${DEVICE}/project/proj-1/settings/workspaces`;
 
 /** This case's side of the wire, made new for each case:
  *  - listed: what the account lists;
@@ -207,9 +207,9 @@ async function warmCache() {
 }
 
 /** The page the route mounted, and the one control in it the reader is on. */
-const mountedPage = () => document.getElementById("tabbody");
-const workspaceRow = () => document.querySelector('#project-pane [data-workspace="dev-1/ws-1"]');
-const filterButton = () => document.querySelector('#project-pane [data-workspace-filter="all"]');
+const mountedPage = () => document.querySelector(".project-workspaces");
+const workspaceRow = () => document.querySelector('.project-workspaces [data-workspace="dev-1/ws-1"]');
+const filterButton = () => document.querySelector('.project-workspaces [data-workspace-filter="all"]');
 
 /** The page as the reader has it: painted, with their focus in it, and a watch
  *  on the view's teardown — which is what a remount runs first. */
@@ -272,7 +272,7 @@ async function sessionReady() {
 }
 
 const replacementPainted = (previous) => painted((root) => {
-  const mounted = root.querySelector("#tabbody");
+  const mounted = root.querySelector(".project-workspaces");
   return mounted && mounted !== previous;
 });
 

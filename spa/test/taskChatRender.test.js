@@ -215,6 +215,23 @@ describe("the lines between", () => {
     expect(line.textContent).toContain("You");
     expect(line.dataset.taskChatRows).toBe("te-01B");
   });
+
+  it("draws nearby subtask additions as one line that links each and stands for all", () => {
+    const added = (number, at) => event({ id: `te-0${number}`, task_id: TASK, at, actor: { kind: "build" },
+      kind: "subtask_added", payload: { task_id: `task-${number}`, number, later: false } });
+    const pair = [added(1, "2026-08-21T10:00:00"), added(2, "2026-08-21T10:01:00")];
+    const [, line, ...rest] = drawn(pair);
+    expect(rest).toEqual([]);
+    expect(line.querySelector(".task-chat-event-text").textContent.trim()).toBe("#1 and #2 added as subtasks");
+    expect([...line.querySelectorAll("a")].map((link) => link.getAttribute("href")))
+      .toEqual(["#/device/dev-1/project/p1/tasks/task-1", "#/device/dev-1/project/p1/tasks/task-2"]);
+    expect([...line.querySelectorAll("time")].map((time) => time.getAttribute("datetime"))).toEqual(["2026-08-21T10:01:00"]);
+    expect(line.dataset.taskChatRows).toBe("te-01 te-02");
+
+    const divided = drawn(pair, {}, { boundary: "02" });
+    expect(divided.map((item) => item.className)).toEqual(
+      ["task-chat-day", "task-chat-item task-chat-event", "task-chat-unread", "task-chat-item task-chat-event"]);
+  });
 });
 
 describe("the task chat's crumb", () => {

@@ -15,7 +15,7 @@ fn fixture(messages: usize) -> (TempDir, Store) {
     store.in_transaction(|tx| {
         tx.execute("INSERT INTO agents VALUES ('a', 'owner', 1, ?1)", [serde_json::to_string(&agent).unwrap()])?;
         for n in 1..=messages {
-            let item = serde_json::json!({"type":"message","data":{"created_at":"2026-10-23T12:00:00Z", "role":"assistant"}});
+            let item = serde_json::json!({"type":"message","data":{"created_at":"2026-10-23T12:00:00Z", "role":"agent"}});
             tx.execute("INSERT INTO thread_items(agent_id,sequence,updated_sequence,message,item) VALUES ('a',?1,?1,1,?2)", rusqlite::params![n as i64, item.to_string()])?;
         }
         Ok(())
@@ -994,7 +994,7 @@ fn intermediate_unguarded_target_index_is_upgraded_once_before_new_writes() {
 fn malformed_thread_items_and_dynamic_timestamp_literals_do_not_break_writes_or_retention() {
     let (dir, store) = fixture(150);
     store.in_transaction(|tx| {
-        tx.execute_batch("DROP INDEX thread_items_message_time; DROP INDEX thread_items_pending_delivery;")?;
+        tx.execute_batch("DROP INDEX thread_items_chat_turns; DROP INDEX thread_items_chat_turn_time; DROP INDEX thread_items_pending_delivery;")?;
         tx.execute("UPDATE thread_items SET item = 'not JSON' WHERE agent_id = 'a' AND sequence = 1", [])?;
         tx.execute("UPDATE thread_items SET item = json_set(item, '$.data.created_at', 'now') WHERE agent_id = 'a' AND sequence = 2", [])?;
         tx.execute("UPDATE meta SET value = '18' WHERE key = 'schema_version'", [])?;
@@ -1069,7 +1069,7 @@ fn timestamp_index_preserves_fractional_offset_dates_and_ignores_now_and_invalid
 fn prerelease_thread_indexes_upgrade_once_before_legacy_rows_are_reclassified() {
     let (dir, store) = fixture(150);
     store.in_transaction(|tx| {
-        tx.execute_batch("DROP INDEX thread_items_message_time; DROP INDEX thread_items_pending_delivery;
+        tx.execute_batch("DROP INDEX thread_items_chat_turns; DROP INDEX thread_items_chat_turn_time; DROP INDEX thread_items_pending_delivery;
             CREATE INDEX thread_items_message_time ON thread_items(agent_id,julianday(json_extract(item,'$.data.created_at'))) WHERE message = 1;
             CREATE INDEX thread_items_pending_delivery ON thread_items(agent_id) WHERE message = 1 AND json_extract(item,'$.data.role') = 'user' AND json_extract(item,'$.data.operation_id') IS NULL AND json_extract(item,'$.data.seen_at') IS NULL AND COALESCE(json_extract(item,'$.data.delivery_status'),'queued') IN ('queued','submitted');")?;
         tx.execute("UPDATE thread_items SET message = 0, item = 'not JSON' WHERE sequence = 1", [])?;
@@ -1107,7 +1107,7 @@ fn guarded_timestamp_planner_seeks_the_bounded_date_range() {
     let mut statement = conn
         .prepare(&format!(
             "EXPLAIN QUERY PLAN {}",
-            recent_message_count_sql()
+            recent_chat_turn_count_sql()
         ))
         .unwrap();
     let details = statement
@@ -1118,7 +1118,7 @@ fn guarded_timestamp_planner_seeks_the_bounded_date_range() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     eprintln!("retention guarded timestamp plan: {details:#?}");
-    assert!(details.iter().any(|detail|detail.contains("SEARCH thread_items USING INDEX thread_items_message_time") && detail.contains("agent_id=? AND <expr>>?")),"recent counting must seek its guarded timestamp range, not scan lifetime message bodies: {details:#?}");
+    assert!(details.iter().any(|detail|detail.contains("SEARCH thread_items USING INDEX thread_items_chat_turn_time") && detail.contains("agent_id=? AND <expr>>?")),"recent counting must seek its guarded timestamp range, not scan lifetime message bodies: {details:#?}");
 }
 
 #[test]
@@ -1297,3 +1297,5 @@ fn pruning_records_the_newest_sent_message_it_deletes_without_its_body() {
         serde_json::json!({"sequence": 6, "created_at": "2026-10-03T11:00:00Z", "completed": false})
     );
 }
+
+mod chat_turns;

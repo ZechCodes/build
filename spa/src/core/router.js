@@ -5,7 +5,7 @@
 //   #/project/<projectId>/changes[?source=<id>&commit=<sha>] — original-source Git
 //   #/project/<projectId>/files[?source=<id>&path=<path>&line=<n>] — original-source files
 //   #/project/<projectId>/settings[/<section>] — project settings
-//   #/project/<projectId>/workspaces            — the project: its named children
+//   #/project/<projectId>/workspaces            — an old link to its Workspaces settings
 //   #/project/<projectId>/tasks[?view=board]    — an alias for the tracker
 //   #/project/<projectId>/tasks/<taskId>[/c/<commentId>]
 //   #/project/<projectId>/tasks/<taskId>/review/r<N>/<all|since|commit/<sha>>[/<directory>/<path>]
@@ -54,11 +54,9 @@ const LEGACY_TASKS_TAB = "issues";
 const LEGACY_PLAN_COLLECTION = "issue";
 const isTasksSegment = (segment) => segment === TASKS_TAB || segment === LEGACY_TASKS_TAB;
 
-/// The named-child Workspaces face. Tasks is what a canonical project link
-/// opens on (#46), so Tasks writes nothing and this one names itself: a URL
-/// says only what is not the default. `#/project/<p>` IS the Tasks tab, and
-/// every `/tasks` link written before the flip still parses to the same place.
-const WORKSPACES_TAB = "workspaces";
+/// The project's workspaces had a tab of their own until they moved into its
+/// settings (#403). Links to it still open them; nothing writes it.
+const LEGACY_WORKSPACES_TAB = "workspaces";
 
 /// Which way the Tasks tab is laid out. Dashboard is the project's default;
 /// the workspace Tasks tab still opens on its list.
@@ -107,8 +105,9 @@ const inbox = () => ({ name: "inbox" });
 const inboxIn = (projectId) => (projectId ? { name: "inbox", projectId } : inbox());
 
 /**
- * The project workspace: Tasks by default, Changes and Files on its original
- * sources, and Workspaces for the named children cut from them. The source
+ * The project workspace: Tasks by default, so `#/project/<p>` IS the Tasks tab
+ * (#46), and Changes and Files on its original sources. Its settings hold the
+ * named workspaces cut from them. The source
  * checkouts are a shared place to work; they keep the project's existing ID.
  * Retired checkout tabs still land on this project page.
  */
@@ -422,7 +421,7 @@ function insideProject(projectId, parts) {
 }
 
 function extraProjectFace(projectId, collection, section) {
-  if (collection === WORKSPACES_TAB) return projectPage(projectId, WORKSPACES_TAB);
+  if (collection === LEGACY_WORKSPACES_TAB) return extraProjectFace(projectId, PROJECT_SETTINGS, "workspaces");
   if (collection !== PROJECT_SETTINGS) return null;
   const route = projectPage(projectId, PROJECT_SETTINGS);
   return section ? { ...route, section: projectSettingsSection(section) } : route;
@@ -539,10 +538,10 @@ const tasksViewPairs = (route, standing = TASKS_TAB) => {
 };
 
 /// Tasks is the project default and writes no path. The checkout faces and
-/// the named-child collection write their own names.
+/// settings write their own names.
 function projectTabPath(route) {
   if (isProjectSettings(route)) return route.section ? `/settings/${projectSettingsSection(route.section)}` : "/settings";
-  return [WORKSPACES_TAB, ...BRANCH_TABS].includes(route.tab) ? `/${route.tab}` : "";
+  return BRANCH_TABS.has(route.tab) ? `/${route.tab}` : "";
 }
 
 function projectPlacePairs(route) {

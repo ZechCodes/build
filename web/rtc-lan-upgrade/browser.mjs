@@ -6,6 +6,7 @@ import { createSessionRpc } from "/src/core/sessionRpc.js";
 import { connectionDiagnosticHistory } from "/src/core/connectionDiagnostics.js";
 import { observeRecovery } from "/__recovery_observation__.mjs";
 import { observeArp } from "/__arp_observation__.mjs";
+import { observeSecondTry } from "/__second_try_observation__.mjs";
 
 const SESSION_ID = "lan-upgrade-fixture";
 const DEVICE_ID = "dev-1";
@@ -66,6 +67,9 @@ export async function run() {
       if (options?.iceRestart) restarts += 1;
       if (mode === "recovery-unresolved" && options?.iceRestart && restarts === 1) {
         return window.fixtureBeginRecovery().then(() => createOffer(options));
+      }
+      if (mode === "resolved-before-greeting" && options?.iceRestart && restarts === 1) {
+        return window.fixtureReleaseChecks().then(() => createOffer(options));
       }
       return createOffer(options);
     };
@@ -162,6 +166,8 @@ export async function run() {
     }
     return rpc.call(method, params);
   };
+  // The page drops every other answer until it accepts this bridge's epoch.
+  const greet = async () => rpc.bridgeEpoch.acceptGreeting(await applicationCall("session.hello"));
   const pull = async () => {
     const board = await applicationCall("board.list");
     const { projects } = await applicationCall("project.list");
@@ -171,10 +177,13 @@ export async function run() {
     return { board, projectCount: projects.length, tasks, sessionId: rpc.sessionId };
   };
   if (mode === "recovery-unresolved") {
-    return observeRecovery({ rpc, signaling, fixture, link, stats, pull, applicationCall, hostCandidate, appRpcPaths });
+    return observeRecovery({ rpc, signaling, fixture, link, stats, pull, greet, hostCandidate, appRpcPaths });
+  }
+  if (mode === "resolved-before-greeting") {
+    return observeSecondTry({ rpc, signaling, fixture, link, stats, pull, greet, hostCandidate });
   }
   if (mode.startsWith("arp-")) {
-    const result = await observeArp({ mode, rpc, signaling, fixture, link, hostCandidate, stats, pull, applicationCall });
+    const result = await observeArp({ mode, rpc, signaling, fixture, link, hostCandidate, stats, pull, greet });
     return { ...result, appRpcPaths, diagnostics: connectionDiagnosticHistory() };
   }
   if (["early-unresolved", "far-edge-unresolved"].includes(mode)) {
@@ -185,7 +194,7 @@ export async function run() {
     if (!hostCandidate || before.restarts !== 0 || before.connections !== 1) {
       throw new Error("the early win must use its original real host candidate and peer");
     }
-    await applicationCall("session.hello");
+    await greet();
     const directPull = await pull();
     await waitFor(async () => {
       const current = await stats();
@@ -204,7 +213,7 @@ export async function run() {
     fixture.close();
     return result;
   }
-  await applicationCall("session.hello");
+  await greet();
   const before = await stats();
   if (!["never-arps-unresolved", "never-arps-clustered"].includes(mode)
     && before.selected?.localType !== "relay" && before.selected?.remoteType !== "relay") throw new Error(`initial path must use TURN: ${JSON.stringify(before)}`);

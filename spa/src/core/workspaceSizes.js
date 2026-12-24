@@ -1,5 +1,5 @@
 // The bridge queues measurements and publishes sizes through the workspace
-// roster. The Workspaces tab can reuse recent measurements from that roster.
+// roster. The Workspaces settings can reuse recent measurements from that roster.
 
 import { bridgeAdapter, bridgeCapabilities, onBridgeGreeted } from "./changeEvents.js";
 import { workspaceCanBeMeasured } from "./workspaceLifecycle.js";

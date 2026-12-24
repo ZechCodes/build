@@ -262,11 +262,11 @@ describe("the project's pages", () => {
   };
 
   it("keeps the project name on every face while naming the original-source destination", () => {
-    for (const tab of ["tasks", "changes", "files", "workspaces"]) {
+    for (const tab of ["tasks", "changes", "files", "settings"]) {
       standOn({ name: "project", deviceId: "dev-1", projectId: "p1", tab });
       const project = bar().querySelector("[data-project-return]");
       expect(project.textContent.trim()).toBe("relaydb");
-      expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb · workshop");
+      expect(project.getAttribute("aria-label")).toBe("Open project relaydb · workshop");
       const chip = project.nextElementSibling;
       expect(chip?.textContent).toBe("workshop");
       expect(chip?.title).toBe("Device: workshop");
@@ -355,7 +355,7 @@ describe("the workspace breadcrumbs", () => {
     expect(picker().querySelector(".tb-caret svg")).not.toBeNull();
     expect([...bar().querySelectorAll("button:not([hidden]), a")])
       .toEqual([project, workspace, picker(), bar().querySelector('[data-select="workspace-actions"]')]);
-    expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb · workshop");
+    expect(project.getAttribute("aria-label")).toBe("Open project relaydb · workshop");
     expect(picker().getAttribute("aria-label")).toBe("Agents in relaydb");
   });
 
@@ -459,6 +459,14 @@ describe("the workspace toolbar", () => {
     expect(listedWorkspaces()).toEqual(["payment-work"]);
     expect(workspaces.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
     expect(workspaces.querySelector("[data-manage-workspaces]").hidden).toBe(false);
+  });
+
+  it("manages the workspaces in the project's settings, on its machine", async () => {
+    await standOnWorkspace();
+    openPicker().querySelector("[data-manage-workspaces]").click();
+    await vi.waitFor(() => expect(location.hash).toBe("#/device/dev-1/project/p1/settings/workspaces"));
+    expect(menu()).toBeNull();
+    expect(history.state.projectSettings).toBeDefined();
   });
 
   it.each([
@@ -1282,6 +1290,7 @@ describe("the agents in the menu", () => {
   const listed = () => groupedRows(".tb-agents-heading, .tb-workspace-group, .tb-agent-row").map((row) => row.querySelector(".mt").textContent);
   const checkbox = () => menu().querySelector("[data-background-agents]");
   const agentRow = (name) => groupedRows(".tb-agent-row").find((row) => row.querySelector(".mt").textContent === name);
+  const adder = (owner) => menu().querySelector(`[data-new-agent="${owner === "project" ? owner : `dev-1/${owner}`}"]`);
   const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   beforeEach(async () => { seed(); await standOnWorkspace(); });
   afterAll(() => { feed = savedFeed; });
@@ -1291,8 +1300,10 @@ describe("the agents in the menu", () => {
   it("lists project agents, then the current workspace, then the others by activity", () => {
     openPicker();
     expect(listed()).toEqual(FOREGROUND);
-    expect(groupedRows("[data-workspace]").map((link) => link.textContent.trim())).toEqual(["Open", "Open", "Open"]);
-    expect(groupedRows("[data-workspace]")[1].getAttribute("aria-label")).toBe("Open workspace busy");
+    expect(groupedRows("[data-workspace]").map((link) => [link.textContent.trim(), link.getAttribute("aria-label")]))
+      .toEqual([["", "Open workspace payment-work"], ["", "Open workspace busy"], ["", "Open workspace hidden"]]);
+    expect(groupedRows(".tb-workspace-group").map((row) => row.textContent.replace(/\s+/g, " ").trim()))
+      .toEqual(["payment-work Current", "busy", "hidden"]);
     expect(agentRow("Builder").textContent).toContain("Working");
     expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
   });
@@ -1324,28 +1335,32 @@ describe("the agents in the menu", () => {
     expect(routeFromHash(agentRow(name).getAttribute("href"))).toMatchObject(target);
     agentRow(name).click();
     expect(menu()).toBeNull();
-    await vi.waitFor(() => expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: target.agent })));
-    expect(App.route).toMatchObject(target);
+    await vi.waitFor(() => expect(App.route).toMatchObject(target));
   });
 
   it("keeps the current chat when leaving the page is cancelled", async () => {
+    const { hash } = location;
     App.routeLeaveGuard = async () => false;
     try {
       openPicker();
       agentRow("Tester").click();
       await new Promise(resolve => setTimeout(resolve, 0));
-      expect(openConversation).not.toHaveBeenCalled();
+      openPicker();
+      adder("busy").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(location.hash).toBe(hash);
     } finally {
       App.routeLeaveGuard = null;
     }
   });
 
-  it("leaves a modified click on an agent to the browser", () => {
+  it.each([["an agent", () => agentRow("Tester")], ["a +", () => adder("busy")]])("leaves a modified click on %s to the browser", (_, control) => {
     openPicker();
+    const { hash } = location;
     const click = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
     window.addEventListener("click", (event) => { expect(event.defaultPrevented).toBe(false); event.preventDefault(); }, { once: true });
-    agentRow("Tester").dispatchEvent(click);
-    expect(openConversation).not.toHaveBeenCalled();
+    control().dispatchEvent(click);
+    expect(location.hash).toBe(hash);
     expect(menu()).not.toBeNull();
   });
 
@@ -1360,7 +1375,7 @@ describe("the agents in the menu", () => {
     searchPicker("tester");
     expect(listed()).toEqual(["busy", "Tester"]);
     press("Enter");
-    await vi.waitFor(() => expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: "tester" })));
+    await vi.waitFor(() => expect(App.route).toMatchObject({ workspaceId: "busy", agent: "tester" }));
     openPicker();
     searchPicker("busy");
     expect(listed()).toEqual(["busy", "Tester"]);
@@ -1400,7 +1415,66 @@ describe("the agents in the menu", () => {
     expect(document.activeElement).toBe(row);
   });
 
-  it("walks agents and Open buttons with the arrow keys", () => {
+  it.each([
+    ["ws-1", "payment-work", { name: "workspace", workspaceId: "ws-1", newAgent: true }],
+    ["busy", "busy", { name: "workspace", workspaceId: "busy", newAgent: true }],
+    ["project", null, { name: "project", projectId: "p1", newAgent: true }],
+  ])("starts an agent in %s from its +", async (owner, name, target) => {
+    openPicker();
+    const control = adder(owner);
+    expect(control.getAttribute("aria-label")).toBe(`Add an agent to ${name ?? savedFeed.projects.find(({ id }) => id === "p1").name}`);
+    expect(routeFromHash(control.getAttribute("href"))).toMatchObject(target);
+    control.click();
+    expect(menu()).toBeNull();
+    await vi.waitFor(() => expect(App.route).toMatchObject(target));
+    expect(App.route.agent).toBeFalsy();
+  });
+
+  it("offers the project's + with no agents to show, and not among search results", async () => {
+    holds([person("quiet", "Quiet helper", { watched: false })], { "ws-1": [] });
+    await refreshFeed();
+    openPicker();
+    expect(listed()).toEqual(["Project agents", "payment-work"]);
+    expect(adder("project")).not.toBeNull();
+    searchPicker("payment");
+    expect(listed()).toEqual(["payment-work"]);
+  });
+
+  it("offers no + in a workspace that takes no agents, and refuses one that stops taking them", async () => {
+    const withStatus = (status) => workshopHolds({ p1: [payments, { ...payments, id: "other", workspace_id: "other", name: "other", status }] });
+    withStatus("ready");
+    await refreshFeed();
+    openPicker();
+    const stale = adder("other").cloneNode(true);
+    withStatus("recovery_blocked");
+    await refreshFeed();
+    expect(adder("other")).toBeNull();
+    expect(groupedRows("[data-workspace]")).toHaveLength(2);
+    const { hash } = location;
+    menu().querySelector(".tbmenu-list").append(stale);
+    stale.click();
+    expect(notifyError).toHaveBeenCalledWith("An agent can't be added there now.", expect.any(String));
+    expect(location.hash).toBe(hash);
+  });
+
+  it("reaches a + with Tab, walks on from its row, and keeps focus on it through an update", async () => {
+    openPicker();
+    menu().querySelector('[data-workspace="dev-1/busy"]').focus();
+    press("Tab");
+    expect(document.activeElement).toBe(adder("busy"));
+    holds([person("lead", "Coordinator")], { "ws-1": [], busy: [person("tester", "Tester")] });
+    feed.workspaces = feed.workspaces.map((row) => (row.id === "busy" ? { ...row, name: "renamed" } : row));
+    await refreshFeed();
+    expect(adder("busy").getAttribute("aria-label")).toBe("Add an agent to renamed");
+    expect(adder("busy")).toBe(document.activeElement);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(agentRow("Tester"));
+    adder("project").focus();
+    press("ArrowDown");
+    expect(document.activeElement).toBe(agentRow("Coordinator"));
+  });
+
+  it("walks agents and workspace links with the arrow keys", () => {
     openPicker();
     const walked = [];
     for (let step = 0; step < 4; step += 1) {

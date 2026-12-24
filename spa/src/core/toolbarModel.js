@@ -99,8 +99,7 @@ const STANDING = {
   },
   project: {
     // The project name labels its breadcrumb. Its workspace has Tasks,
-    // Changes, Files and Workspaces faces on one kept shell, without a
-    // synthetic child workspace record (core/projectRail.js).
+    // Changes and Files faces on one kept shell, without a synthetic child workspace record (core/projectRail.js).
     rowIs: () => () => false,
     label: () => "",
   },

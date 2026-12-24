@@ -8,9 +8,7 @@ use futures_util::{
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio::time::{timeout, Instant};
 use tokio_tungstenite::{
     client_async_with_config,
@@ -20,6 +18,7 @@ use tokio_tungstenite::{
 };
 
 use super::announcement::{Announcement, Prompting};
+use super::endpoint::{Endpoint, ProviderStream};
 use super::plain_json::plain_json;
 use super::starting_map::StartingMap;
 use super::tools::{
@@ -42,7 +41,7 @@ const MAX_SAFE_COUNTER: u64 = (1 << 53) - 1;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
-type Socket = WebSocketStream<TcpStream>;
+type Socket = WebSocketStream<Box<dyn ProviderStream>>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProviderError {
@@ -108,27 +107,20 @@ pub struct ProviderOutput {
 /// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
 /// The caller owns the slot and both socket halves for the same lifetime.
 pub async fn connect(
-    port: u16,
+    endpoint: &Endpoint,
     tools: ToolDefinitions,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
-    if port < 1024 {
-        return Err(ProviderError::Unavailable);
-    }
-    timeout(SETUP_TIMEOUT, connect_and_configure(port, tools))
+    timeout(SETUP_TIMEOUT, connect_and_configure(endpoint, tools))
         .await
         .map_err(|_| ProviderError::Unavailable)?
 }
 
 async fn connect_and_configure(
-    port: u16,
+    endpoint: &Endpoint,
     tools: ToolDefinitions,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
-    check_readiness(port).await?;
-    let tcp = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
-        .await
-        .map_err(|_| ProviderError::Unavailable)?;
-    tcp.set_nodelay(true)
-        .map_err(|_| ProviderError::Unavailable)?;
+    check_readiness(endpoint).await?;
+    let stream = endpoint.open().await?;
     let config = WebSocketConfig {
         write_buffer_size: 0,
         max_write_buffer_size: MAX_WRITE_BYTES,
@@ -137,8 +129,10 @@ async fn connect_and_configure(
         accept_unmasked_frames: false,
         ..WebSocketConfig::default()
     };
-    let url = format!("ws://127.0.0.1:{port}/v1/realtime");
-    let (socket, _) = client_async_with_config(url, tcp, Some(config))
+    // The stream is already open on a loopback port or a private Unix socket, so this never leaves the machine.
+    // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
+    let url = format!("ws://{}/v1/realtime", endpoint.authority());
+    let (socket, _) = client_async_with_config(url, stream, Some(config))
         .await
         .map_err(upgrade_error)?;
     let (sink, stream) = socket.split();
@@ -187,18 +181,8 @@ fn tool_choice(schema: &[Value]) -> &'static str {
     }
 }
 
-async fn check_readiness(port: u16) -> Result<(), ProviderError> {
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| ProviderError::Unavailable)?;
-    let response = client
-        .get(format!("http://127.0.0.1:{port}/readyz"))
-        .send()
-        .await
-        .map_err(|_| ProviderError::Unavailable)?;
-    match response.status() {
+async fn check_readiness(endpoint: &Endpoint) -> Result<(), ProviderError> {
+    match endpoint.readiness().await? {
         StatusCode::OK => Ok(()),
         StatusCode::SERVICE_UNAVAILABLE => Err(ProviderError::NotReady),
         _ => Err(ProviderError::Unavailable),

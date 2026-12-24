@@ -430,6 +430,52 @@ fn chat_attachment_actions_still_decode_older_text_only_messages() {
     }
 }
 
+/// Retention counts what an agent posts here, so the post says it was one. The
+/// words Build writes on the agent's side do not.
+#[test]
+fn only_a_thread_post_is_marked_as_one() {
+    let mut scene = scene();
+    scene
+        .call(
+            "post_thread_message",
+            json!({"status":"Working","body":"Found it."}),
+        )
+        .unwrap();
+    scene
+        .state
+        .runs
+        .get_mut(&scene.who.0)
+        .unwrap()
+        .agents
+        .iter_mut()
+        .find(|agent| agent.id == scene.who.1)
+        .unwrap()
+        .thread
+        .post_outcome(
+            crate::thread::MessageOutcome::Failed,
+            "The provider failed",
+            None,
+            "2026-12-23T12:00:00Z",
+        );
+    let marked: Vec<(Value, Value)> = items(&mut scene.state, &scene.who.0, &scene.who.1)
+        .into_iter()
+        .filter(|item| item["data"]["role"] == "agent")
+        .map(|item| {
+            (
+                item["data"]["body"].clone(),
+                item["data"]["thread_post"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            (json!("Found it."), json!(true)),
+            (json!("The provider failed"), Value::Null)
+        ]
+    );
+}
+
 #[test]
 fn a_refused_chat_file_does_not_emit_a_complete_report() {
     let mut scene = scene();

@@ -142,7 +142,7 @@ export async function mountReclaimStatusDot(page, basePath) {
     const run = { ...stamp, kind: "branch", run_id: "reclaim-run", working: true, unread: true,
       agents: [{ id: "reclaim-agent", watched: true, working: true, unread_count: 1 }] };
     app.App.devices = [{ id: deviceId, name: "Fixture device", status: "online" }];
-    app.App.route = { name: "project", deviceId, projectId: "reclaim-project", tab: "workspaces" };
+    app.App.route = { name: "project", deviceId, projectId: "reclaim-project", tab: "settings", section: "workspaces" };
     const call = async (method) => method === "workspace.reclaim" ? new Promise(() => {}) : {};
     const context = contexts.adoptDeviceSession({ deviceId, call, close() {}, peer() {}, onCarrier() {}, onPush() {} });
     contexts.adoptBridgeSelection(context, { version: "3.24.0" }, adapter.create(call, { api_version: "3.24.0", capabilities: [] }));

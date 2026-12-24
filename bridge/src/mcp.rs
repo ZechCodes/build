@@ -1032,7 +1032,7 @@ impl DoneServer {
                 // means it is the ONE statement guaranteed to still be
                 // in context when an ambiguous message actually arrives.
                 // A pointer would resolve to nothing exactly then.
-                "description": format!("Send a message in this thread. The user reads this thread and the Build tasks they are on. In this thread, this tool is the only way they see what you say; terminal output and ordinary assistant responses are not visible to them. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. Every call needs a status: Complete when the objective is met, Blocked when an environment or implementation problem prevents progress, Waiting when you need a user response, or Working for a progress update while you continue. Always call it once with Complete or Blocked as the final outcome. {THREAD_WAITING_GUIDANCE}"),
+                "description": format!("Send a message in this thread. The user reads this thread and the Build tasks they are on. In this thread, this tool is the only way they see what you say; terminal output and ordinary assistant responses are not visible to them. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Every call needs a status: Complete when the objective is met, Blocked when an environment or implementation problem prevents progress, Waiting when you need a user response, or Working for a progress update while you continue. When work or a question you were given reaches its outcome, always call post_thread_message once with Complete or Blocked to report it. A turn that only brought a task comment notice, and gave you nothing to do, answer or add, has no outcome to report: end it without calling post_thread_message. {THREAD_WAITING_GUIDANCE}"),
                 "inputSchema": Self::message_input_schema()
             }),
             json!({
@@ -1484,7 +1484,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "track_task",
-                "description": "Start hearing about a task. Every later change to it — a move, a comment, an assignment, an edit — arrives as a message in your conversation, and starts your turn if you are idle. Use it on a task you depend on or are collaborating around; you are tracked automatically on anything assigned to you. Your own changes are never echoed back to you. Tracking ends on its own when the task reaches Done or Closed. You hear that final move. Reopening leaves it untracked. Track it again if you still want to hear about it after that. A comment from the user on a task another agent holds arrives as a short notice that it is not for you; the holder answers it unless the user replied to your comment.",
+                "description": "Start hearing about a task. Every later change to it — a move, a comment, an assignment, an edit — arrives as a message in your conversation, and starts your turn if you are idle. Use it on a task you depend on or are collaborating around; you are tracked automatically on anything assigned to you. Your own changes are never echoed back to you. Tracking ends on its own when the task reaches Done or Closed. You hear that final move. Reopening leaves it untracked. Track it again if you still want to hear about it after that. A comment from the user on a task another agent holds arrives as a short notice that it is not for you; the holder answers it unless the user replied to your comment. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id.clone() },
@@ -1915,7 +1915,7 @@ impl DoneServer {
             }
         }), compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({
             "name": "post_thread_message",
-            "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. {THREAD_WAITING_GUIDANCE}"),
+            "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. {THREAD_WAITING_GUIDANCE}"),
             "inputSchema": Self::project_message_input_schema()
         }), json!({
             "name": "message_agent",
@@ -3101,7 +3101,7 @@ const SUMMARY_DESCRIPTION: &str = concat!("The full report of this turn, in mark
 /// it, so it carries the shape rule itself.
 /// The one tool a session with no memory of the work needs to know exists, so
 /// the description says what to do INSTEAD of scrolling: ask a question.
-const MESSAGE_AGENT_DESCRIPTION: &str = "Say something to another agent working this project: a question for whoever is on the piece you depend on, or work to hand over. It arrives knowing you sent it and not the user, and when that agent finishes the turn its report comes back to you as a message. You cannot message yourself, and no agent outside this project is reachable. This talks to an agent. post_thread_message talks to the user in your thread, and comment_task talks to them on the tasks they are on.";
+const MESSAGE_AGENT_DESCRIPTION: &str = "Say something to another agent working this project: a question for whoever is on the piece you depend on, or work to hand over. It arrives knowing you sent it and not the user, and when that agent finishes the turn its report comes back to you as a message. You cannot message yourself, and no agent outside this project is reachable. This talks to an agent. post_thread_message talks to the user in your thread, and comment_task talks to them on the tasks they are on. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting.";
 
 const SEARCH_CONVERSATION_DESCRIPTION: &str = "Search your Build conversation history — every past message and event, including the ones from sessions before yours. Use it whenever you need context you do not have: what was decided about a file, why a commit was made, what the reviewer already asked for. Search rather than replay: never scroll the terminal or re-read the whole conversation to find something. Filters combine, results are newest first, and each hit is an excerpt with its sequence number, not the full item.";
 
@@ -3394,7 +3394,7 @@ mod tests {
         let lowered = description.to_lowercase();
         assert!(
             lowered.contains("only way they see what you say")
-                && lowered.contains("always call it once"),
+                && lowered.contains("always call post_thread_message once"),
             "the ambiguity carve-out must be stated here, not deferred to a block \
              that compaction removes: {description}"
         );
@@ -3409,6 +3409,28 @@ mod tests {
             assert!(
                 !lowered.contains(banned),
                 "an unqualified directive ban contradicts the ambiguity carve-out: {description}"
+            );
+        }
+    }
+
+    /// A comment notice alone is no outcome (#414): the final-report rule must
+    /// not make a tracker announce it. Coding agents list their tools again
+    /// after a compaction or a reconnect, so every listing has to say it.
+    #[test]
+    fn the_final_report_rule_exempts_a_notice_only_turn_on_every_listing() {
+        use crate::test_support::user_involvement::{says, ALREADY_NOTIFIED, FINAL_REPORT};
+        let server = server();
+        for listing in ["first", "rediscovered"] {
+            let h = server.handle_message(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+            let v = parse(&h.reply.unwrap());
+            let description = v["result"]["tools"][0]["description"].as_str().unwrap();
+            for rule in [ALREADY_NOTIFIED, FINAL_REPORT] {
+                assert!(says(description, rule), "{listing}: {description}");
+            }
+            assert_eq!(
+                description.matches("with Complete or Blocked").count(),
+                1,
+                "{listing}: no second, unconditional report rule: {description}"
             );
         }
     }
@@ -4347,6 +4369,7 @@ mod tests {
                         TASK_COMMENT_EVENTS,
                         ASKED_IN_THREAD,
                         RESULT_ON_TASK,
+                        ALREADY_NOTIFIED,
                         "A Waiting message links to the task that carries the ask.",
                     ],
                 ),
@@ -4363,6 +4386,16 @@ mod tests {
                     } else {
                         &[]
                     },
+                ),
+                (
+                    "track_task",
+                    text(&tool("track_task")["description"]),
+                    &[ALREADY_NOTIFIED],
+                ),
+                (
+                    "message_agent",
+                    text(&tool("message_agent")["description"]),
+                    &[ALREADY_NOTIFIED],
                 ),
                 (
                     "create_task",

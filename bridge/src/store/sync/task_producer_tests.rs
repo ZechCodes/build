@@ -5,8 +5,6 @@ use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind};
 use rusqlite::params;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
-#[path = "producer_guard.rs"]
-mod guard;
 fn events(store: &Store) -> Vec<(i64, String, String)> {
     store
         .connection()

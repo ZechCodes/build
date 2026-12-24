@@ -30,16 +30,14 @@ function projectFacts(projects) {
 }
 
 /** Where a row is. A project the list does not hold yet is only its name. */
-const placeOf = (facts, { key, name }) => ({
-  project: facts?.project ?? name, device: facts?.device ?? "", badge: facts?.badge ?? { key, name },
-});
+const placeOf = (facts, name) => ({ project: facts?.project ?? name, device: facts?.device ?? "" });
 
 function agentRow(agent, facts) {
   return {
     key: agent.key,
     kind: "agent",
     name: agent.name,
-    ...placeOf(facts, { key: agent.projectKey, name: agent.project }),
+    ...placeOf(facts, agent.project),
     context: agent.detail || "",
     status: agent.done ? "Ended" : agent.working ? "Working" : "",
     finished: agent.done,
@@ -65,7 +63,7 @@ function taskRow(task, { project, columns, facts, workspaces }) {
     kind: "task",
     number: task.number ?? null,
     name: task.title || "(untitled)",
-    ...placeOf(facts, { key: projectKey, name: project.name || projectId }),
+    ...placeOf(facts, project.name || projectId),
     context: "",
     status: columnName(columns, taskStatus(task)),
     finished: isFinished(task),

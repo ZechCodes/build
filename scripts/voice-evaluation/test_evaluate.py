@@ -1,13 +1,15 @@
 """python -m unittest test_evaluate"""
 
 from argparse import Namespace
+import json
 from pathlib import Path
+import tempfile
 import time
 import unittest
 
 from app import AppError
 import evaluate
-from evaluate import Evaluation, choose, spoken_texts
+from evaluate import Evaluation, choose, earlier_results, spoken_texts
 
 
 def case(name, group="Looking things up", **more):
@@ -36,6 +38,32 @@ class SpokenTextsTest(unittest.TestCase):
     def test_what_is_said_over_the_reply_is_recorded_too(self):
         talked_over = case("stop", turns=[{"say": "List them.", "interrupt": "Stop.", "nothing": True}])
         self.assertEqual(spoken_texts([talked_over, talked_over]), ["List them.", "Stop."])
+
+
+class ContinueTest(unittest.IsolatedAsyncioTestCase):
+    ABOUT = {"version": "abc", "model": "real", "mistake": None, "asked": "spoken", "repeats": 1, "started": "earlier"}
+    DONE = {"id": "devices", "repeat": 1}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name)
+        (self.output / "results.json").write_text(json.dumps({"about": self.ABOUT, "runs": [self.DONE]}))
+
+    def test_adds_repeats_to_the_same_version_and_model(self):
+        self.assertEqual(earlier_results(self.output, {**self.ABOUT, "repeats": 3, "started": "now"}), [self.DONE])
+
+    def test_refuses_to_mix_two_versions_or_models(self):
+        for difference in ({"version": "def"}, {"model": "stand-in"}, {"asked": "typed"}, {"mistake": "silent"}):
+            with self.subTest(difference), self.assertRaises(SystemExit):
+                earlier_results(self.output, {**self.ABOUT, **difference})
+
+    async def test_only_runs_what_is_missing(self):
+        evaluation = object.__new__(Evaluation)
+        evaluation.options = Namespace(repeats=2)
+        evaluation.cases = [case("devices"), case("open")]
+        evaluation.results = [self.DONE]
+        self.assertEqual([(each["id"], repeat) for each, repeat in evaluation.missing()], [("open", 0), ("devices", 1), ("open", 1)])
 
 
 class CalmTest(unittest.IsolatedAsyncioTestCase):

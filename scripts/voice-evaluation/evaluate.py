@@ -4,6 +4,7 @@
 import argparse
 import asyncio
 from datetime import datetime
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -47,7 +48,7 @@ class Evaluation:
         self.line = ModelLine(self.model, servers.model_port)
         self.speech = None if options.typed else Speech(options.voice_lab, VOICES[:options.repeats], options.speech_cache)
         self.about = about(options)
-        self.results = []
+        self.results = earlier_results(options.output, self.about) if options.resume else []
 
     async def run(self):
         if self.speech:
@@ -59,14 +60,17 @@ class Evaluation:
         try:
             await self.app.do("connect")
             await self.open_questions(self.world.asked())
-            for repeat in range(self.options.repeats):
-                for case in self.cases:
-                    await self.run_case(case, repeat)
+            for case, repeat in self.missing():
+                await self.run_case(case, repeat)
         finally:
             await self.app.close()
             await self.line.close()
             if self.standin:
                 await self.standin.close()
+
+    def missing(self):
+        done = {(result["id"], result["repeat"]) for result in self.results}
+        return [(case, repeat) for repeat in range(self.options.repeats) for case in self.cases if (case["id"], repeat + 1) not in done]
 
     async def open_questions(self, targets):
         """Voice only knows about a question once its task has been opened, as it is for a person who saw it arrive."""
@@ -150,6 +154,15 @@ def about(options):
             "asked": "typed" if options.typed else "spoken", "repeats": options.repeats, "started": options.started}
 
 
+def earlier_results(folder, about):
+    """The runs already in the folder, which must be of the same version and model."""
+    earlier = json.loads((folder / "results.json").read_text())
+    different = [name for name in ("version", "model", "mistake", "asked") if earlier["about"][name] != about[name]]
+    if different:
+        raise SystemExit(f"The earlier results have another {' and '.join(different)}.")
+    return earlier["runs"]
+
+
 def choose(cases, options):
     chosen = [case for case in cases
               if (not options.case or any(case["id"] == name or case["id"].startswith(f"{name}/") for name in options.case))
@@ -180,12 +193,15 @@ def parse(arguments):
     parser.add_argument("--voice-lab", type=Path, help="the folder with the speech generator; needed unless --typed")
     parser.add_argument("--mistake", choices=MISTAKES, help="what the stand-in does wrong")
     parser.add_argument("--output", type=Path, help="where the report goes (default: a new folder in ~/.cache/build-voice-evaluation)")
+    parser.add_argument("--continue", dest="resume", action="store_true", help="add the missing repeats to the results already in --output")
     parser.add_argument("--checkout", type=Path, default=REPO, help="the copy of Build to evaluate, with its app built (default: this one)")
     parser.add_argument("--bridge", type=Path, help="the bridge to run (default: the checkout's debug build)")
     parser.add_argument("--node", default="node")
     options = parser.parse_args(arguments)
     if not options.typed and not options.voice_lab:
         parser.error("--voice-lab is needed to speak the requests; or use --typed")
+    if options.resume and not options.output:
+        parser.error("--continue needs --output")
     options.checkout = options.checkout.resolve()
     options.bridge = options.bridge or options.checkout / "bridge/target/debug/build-bridge"
     options.started = datetime.now().astimezone().isoformat(timespec="seconds")

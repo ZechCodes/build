@@ -40,6 +40,7 @@ $python report.py <before>/results.json <after>/results.json
 | `--measure command-names` | projects and environments named like commands, with every permission on Always |
 | `--measure long-lists` | reply time as answers grow, and how many lookups voice remembers across |
 | `--repeats` | 1 to 4, default 3 |
+| `--continue` | add the repeats still missing from the results in `--output`, such as two more after reading the first |
 | `--checkout`, `--bridge` | another copy of Build to evaluate, and its bridge |
 | `--held-back` | a file of cases kept outside the repository |
 | `--mistake` | what the stand-in should do wrong, to check the scoring |

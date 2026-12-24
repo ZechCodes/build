@@ -11,6 +11,7 @@ import { patchInnerHtml } from "./domPatch.js";
 import { patchParts } from "./partPatch.js";
 import { subscribeCache } from "./localCache.js";
 import { notifyError } from "./notify.js";
+import { followConversation, paintKeepingPlace } from "./paintKeepingPlace.js";
 import { messageOf } from "./text.js";
 import { createTaskBodyDisclosure } from "./taskBodyDisclosure.js";
 import { createTaskBodyEditor } from "./taskBodyEditor.js";
@@ -19,7 +20,15 @@ import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChe
 import { taskChatMessageHeadHtml } from "./taskChatRender.js";
 import { taskMessageParts } from "./trackerTaskRender.js";
 
+const READING = followConversation();
 const CHECKBOX = "input[data-task-index]";
+
+/** Folding from above the reader's line leaves that line where it is. */
+function keepFolding(paintBody, toggle) {
+  const scroller = toggle.closest("[data-task-chat-scroll]");
+  if (toggle.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top) paintBody();
+  else paintKeepingPlace(scroller, paintBody, { opening: () => false, policy: READING });
+}
 
 /** `state` is the chat's own; `refresh()` reads the task again; `onChange()`
  *  asks for a repaint. */
@@ -42,7 +51,7 @@ export function createTaskChatMessage(host, state, { readOnly, refresh, onChange
       else notifyError("Could not save this checklist", messageOf(error));
     },
   });
-  const disclosure = createTaskBodyDisclosure(scroller, state, (paintBody) => paintBody());
+  const disclosure = createTaskBodyDisclosure(scroller, state, keepFolding);
   const editor = createTaskBodyEditor(region, {
     onEditing: disclosure.setEditing,
     readBody: () => state.task?.body, readRefs: () => state.task?.secrets,

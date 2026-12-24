@@ -114,7 +114,7 @@ it("says what a selector has chosen beside its name", () => {
 it("offers the projects of the chosen devices and reports each choice as a list", () => {
   const { header } = hosted();
   expect(offered("device")).toEqual(["Laptop", "Server"]);
-  expect(offered("project")).toEqual(["Build", "Build · Server"]);
+  expect(offered("project")).toEqual(["Build Laptop", "Build Server"]);
   chooseKind("task");
   expect(calls.filter).toHaveBeenLastCalledWith("kind", ["task"]);
   chooseKind("");

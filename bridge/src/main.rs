@@ -649,10 +649,7 @@ async fn observe_http_service(
 
 /// The one voice service, whose single slot HTTPS and peer connections share.
 fn voice_service(config: &BridgeConfig) -> Option<Arc<VoiceService>> {
-    (config.channel == config::Channel::Dev)
-        .then(|| VoiceService::load(&config.state_root))
-        .flatten()
-        .map(Arc::new)
+    VoiceService::load(&config.state_root).map(Arc::new)
 }
 
 fn start_http_service(
@@ -2369,3 +2366,6 @@ mod tests {
 
 #[cfg(test)]
 mod dev_mode_tests;
+
+#[cfg(test)]
+mod voice_service_tests;

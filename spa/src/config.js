@@ -5,11 +5,8 @@ export const RELAY_URL = import.meta.env?.VITE_RELAY_URL || "ws://localhost:1809
 // An explicit channel marks the deployed dev stack; local Vite mode is separate.
 export const BUILD_CHANNEL = import.meta.env?.VITE_BUILD_CHANNEL || "prod";
 
-export const VOICE_PROOF_ENABLED = BUILD_CHANNEL === "dev" || import.meta.env?.DEV;
-
 export function voiceProofBrowser() {
   const windowRef = globalThis.window;
-  if (!VOICE_PROOF_ENABLED) return false;
   if (!windowRef) return true;
   if (!voiceDocument(windowRef)) return false;
   return Boolean(windowRef.AudioContext && windowRef.AudioWorkletNode

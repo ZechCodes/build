@@ -30,7 +30,7 @@ const metadataUses = {
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891, #1893 and #1941: Media, control, announcement and starting map frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893, #1941 and #1968: Media, control, announcement, starting map and end-of-turn frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
@@ -41,6 +41,7 @@ const metadataUses = {
     ["build.input_gate","{ kind : [\"build.input_gate\"] , open }","b533d6fea875eb13587d83b92e80719835f439e013b5da94a5288b6fd4c0ee8f"],
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","d6e5680f4a1566876e242b6820b1e47d5b24479c91989494afa30cdf1a06fc89"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
   ],
@@ -777,23 +778,27 @@ const sourceFingerprintParts = {
   // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
   // #1950: a failed request or review read gets its own reason, never "changed"; RPC call sites are unchanged.
   // #1950: answers only a request voice has been given; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["40242a1b", "00bd83db", "eab4ea18", "71ff7ed6", "1cb856dd", "e6404479", "8c883b01", "c22d1da3"],
+  // #1968: says what makes two changes the same, so a request makes each once; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["bff4ec8f", "002fabaa", "7b82197f", "a3b06f25", "e9bb063f", "ea26786e", "261d60aa", "5b40fb9e"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
   "core/voiceAgent/dataReads.js": ["02986390", "56dc514d", "38b6bd8b", "608a1596", "3724c075", "6a3ceca9", "cc9cf229", "75edebe3"],
-  "core/voiceAgent/filing.js": ["b3e444c6", "660c40cd", "9d0e968e", "f8661425", "6fce7454", "b3854437", "1755312e", "f4ecd7fa"],
+  // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
+  "core/voiceAgent/filing.js": ["26b2dc5f", "5d28df24", "e9163b75", "6db9db12", "b3f5c37f", "6367dc97", "48e9181d", "d3a881da"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
   // #1950: request pages come from one held list; RPC call sites are unchanged.
   // #1950: gives a request whole when it is read; RPC call sites are unchanged.
   // #1968: an empty list says what was searched; RPC call sites are unchanged.
   "core/voiceAgent/readTools.js": ["b8eb6cf7", "61af982e", "7533d0c3", "ebf3885c", "8eeb1afe", "b47dad49", "014f65a1", "7b3cdfec"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
-  "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
+  // #1968: says which turn a call belongs to; no method.
+  "core/voiceAgent/toolFrames.js": ["a9efe79a", "0781643b", "f343dc7e", "69215cd7", "22d0fa91", "f2ec1f88", "3cbf847a", "a8198728"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
   // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["cf9c6a79", "9cebe6d7", "6cb28d39", "31b485e6", "855f9bbd", "165fd58e", "cb27dbcd", "1b08ba9b"],
+  // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["c54f94d7", "535a48fb", "3debf57e", "ca458c58", "7ce8d675", "499493fc", "8df5daac", "6a3bfc0c"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

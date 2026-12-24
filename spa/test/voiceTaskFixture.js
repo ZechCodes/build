@@ -9,6 +9,7 @@ import { deviceKey } from "../src/core/deviceKey.js";
 import { writeCached } from "../src/core/localCache.js";
 import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
 
@@ -102,7 +103,7 @@ export async function voiceOn(server, { transport = "https" } = {}) {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
-  const call = (name, args = {}) => world.handler({ name, arguments: args, heardAt, spokenSince: performance.now() },
+  const call = (name, args = {}) => ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() },
     { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };

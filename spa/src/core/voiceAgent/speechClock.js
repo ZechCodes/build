@@ -22,14 +22,17 @@ export function createSpeechClock(now = () => performance.now()) {
   }
 
   return {
-    /** A moment of sound loud enough to be the user. */
+    /** A moment of sound loud enough to be the user. True when it shows that
+     * they have begun to say something new. */
     heard() {
       const time = now();
       const silence = time - last;
       if (silence > NOISE_GAP_MS) stretch = { began: time, speech: 0 };
       else if (silence < STILL_SPEAKING_MS) stretch.speech += silence;
-      if (answered && stretch.speech >= REAL_SPEECH_MS) begin(press ?? stretch.began);
+      const begins = answered && stretch.speech >= REAL_SPEECH_MS;
+      if (begins) begin(press ?? stretch.began);
       last = time;
+      return begins;
     },
     /** Speech after a press counts from the press, for a first word too quiet to
      * notice. Sound from before it is no sign of that speech. */

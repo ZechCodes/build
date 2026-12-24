@@ -5,6 +5,7 @@ import { deviceKey } from "../src/core/deviceKey.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({
   feed: {}, tasks: {}, details: {}, selected: null, settings: null, handler: null, tools: null, filed: [], sent: [], answered: [],
@@ -94,7 +95,7 @@ afterEach(() => {
 async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
-  return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, spokenSince: performance.now(), ...heard },
+  return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
     { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
 }
 async function openPage(route) {

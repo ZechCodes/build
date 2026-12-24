@@ -43,12 +43,17 @@ it("files a fresh task after sixteen unsent or uncertain voice filings", async (
   rpc.mockResolvedValueOnce(receipt).mockResolvedValueOnce(filed);
   const plan = filing.taskFilingPlan({ title: "New task" }, row, directory, lifetime, scope);
 
-  await expect(plan.execute(commit)).resolves.toEqual({ status: "filed", number: 24,
-    filed_in: { project: "Fixture project", device: "Fixture machine" } });
+  const place = { filed_in: { project: "Fixture project", device: "Fixture machine" } };
+  await expect(plan.execute(commit)).resolves.toEqual({ status: "filed", number: 24, ...place,
+    note: "Filed with a title only. It has no description." });
   expect(rpc).toHaveBeenLastCalledWith(target.deviceId, "tasks.file", expect.objectContaining({
     project_id: target.projectId, receipt_incarnation: "original-store", title: "New task",
   }));
   expect(Object.keys(await saved(scope))).toHaveLength(16);
+
+  rpc.mockResolvedValueOnce(receipt).mockResolvedValueOnce(filed);
+  const described = filing.taskFilingPlan({ title: "New task", body: "What it needs" }, row, directory, lifetime, scope);
+  await expect(described.execute(commit)).resolves.toEqual({ status: "filed", number: 24, ...place });
 });
 
 it.each([

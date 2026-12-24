@@ -18,6 +18,7 @@ export const CARGO_BACKED_SUITES = Object.freeze([
   "test/voiceMessageAddressing.test.js",
   "test/voiceMessageSending.test.js",
   "test/voiceOfferWire.test.js",
+  "test/voiceRequestLimitsWire.test.js",
   "test/voiceTaskReads.test.js",
   "test/watchedTaskInboxWire.test.js",
   "test/browser/agentAttachmentPages.test.js",
@@ -90,6 +91,12 @@ function builtBridgeFixtures() {
 /** Run one Rust test of the bridge library by name and answer what it printed. */
 export async function runBridgeProbe(name, { args = [], ...options } = {}) {
   return runFixtureCommand(builtBridgeFixtures().probes, [name, "--nocapture", ...args], options);
+}
+
+/** Start one Rust test of the bridge library that speaks JSON lines. More than
+ *  one test thread keeps Cargo's own words off those lines. */
+export function startBridgeProbe(name, options) {
+  return startLineProcess(builtBridgeFixtures().probes, [name, "--nocapture", "--test-threads=2"], { cwd: bridgeFixtureRoot, ...options });
 }
 
 /** Start the `session_bridge` example, speaking JSON lines (lineProcess.js). */

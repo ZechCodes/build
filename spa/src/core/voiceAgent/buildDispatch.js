@@ -47,6 +47,8 @@ const nobodyAsked = (call) => call.unprompted && !voiceToolOnlyReads(call.name);
 const needsScreen = (call, permission) =>
   permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 
+/** A plan's `change` lists what it acts on and its content. One request makes the
+ * same change once, so a repeat is answered before anything is shown or sent. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, revision, definitions }) {
   return async (call, lifetime) => {
     if (nobodyAsked(call)) return refusal("user_must_ask");
@@ -61,7 +63,8 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
     const plan = await prepare(call.name, args, initial.settings, owned);
     if (!current()) return refusal("stale");
     if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate);
-    return executePlan({ call, gate, plan, initial, preview, report, owned });
+    const execute = () => executePlan({ call, gate, plan, initial, preview, report, owned });
+    return plan.change ? call.request.change([call.name, ...plan.change], execute) : execute();
   };
 }
 

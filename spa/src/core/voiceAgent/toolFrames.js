@@ -24,7 +24,7 @@ function callOf(frame, offered) {
   if (!isId(frame.response_id) || !isId(frame.call_id) || !offered.has(frame.name)) invalid();
   if (!validArgs(frame.arguments) || !validBudget(frame.remaining_ms)) invalid();
   if (!validUnprompted(frame.unprompted)) invalid();
-  return { id: frame.call_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms,
+  return { id: frame.call_id, responseId: frame.response_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms,
     ...(frame.unprompted ? { unprompted: true } : {}) };
 }
 
@@ -45,6 +45,7 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
     if (pending.delete(callId)) onToolRetired?.(callId, reason);
   }
 
+  /** `onToolCall` returns undefined when it ended the turn instead of answering. */
   async function dispatch(call, send) {
     let value;
     try { value = await onToolCall?.(call); }

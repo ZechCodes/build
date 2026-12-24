@@ -7,6 +7,7 @@ import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ account: null, selected: null, chatListeners: new Set(), settings: null, handler: null, options: null, sent: [], filed: [] }));
 
@@ -87,7 +88,7 @@ const moment = () => new Promise((done) => { setTimeout(done, 5); });
 async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.options.tools({ signal: new AbortController().signal });
-  return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, spokenSince: performance.now(), ...heard },
+  return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
     { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
 }
 

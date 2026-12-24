@@ -17,7 +17,7 @@ const base = wireTask({
 });
 const SAID = [comment({ id: "tc-1", task_id: taskId, body: "On it." })];
 
-let host, call, chat, cache, readOnly, serverTask, answerUpdate;
+let host, call, chat, cache, readOnly, serverTask, answerUpdate, answerAttachment;
 const query = (selector) => host.querySelector(selector);
 const message = () => query("[data-task-chat-message]");
 const updates = () => call.mock.calls.filter(([method]) => method === "tasks.update").map(([, params]) => params);
@@ -36,6 +36,7 @@ async function mount(over = {}, timeline = SAID) {
   const { mountTaskChat } = await import("../src/core/taskChat.js");
   call = vi.fn((method, params) => {
     if (method === "tasks.get") return Promise.resolve({ task: serverTask, timeline });
+    if (method === "tasks.attachment") return answerAttachment(params);
     return method === "tasks.update" ? answerUpdate(params) : Promise.resolve({});
   });
   chat = mountTaskChat(host, {
@@ -52,6 +53,7 @@ beforeEach(async () => {
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
   readOnly = false;
+  answerAttachment = async () => ({});
   answerUpdate = async ({ task_id: _task, body_sha256: _sha, ...patch }) => {
     serverTask = { ...serverTask, ...patch };
     return { task: serverTask };
@@ -70,6 +72,20 @@ it("opens the conversation with the task's own message, above the earlier button
   const after = (selector) => message().compareDocumentPosition(query(selector)) & Node.DOCUMENT_POSITION_FOLLOWING;
   expect(after("[data-task-chat-earlier]")).toBeTruthy();
   expect(after("[data-task-chat-transcript]")).toBeTruthy();
+});
+
+it("keeps the card of a picture that failed when the message's files are drawn again", async () => {
+  const shot = (name) => ({ path: `tasks/task-1/${name}`, name, mime: "image/png", size: 12 });
+  const phases = () => [...message().querySelectorAll(".media-card")].map((card) => card.dataset.mediaPhase);
+  const asked = () => call.mock.calls.filter(([method, params]) =>
+    method === "tasks.attachment" && JSON.stringify(params).includes("first.png")).length;
+  answerAttachment = async () => { throw new Error("permission denied"); };
+  await mount({ attachments: [shot("first.png")] });
+  await vi.waitFor(() => expect(phases()).toEqual(["failed"]));
+  serverTask = { ...serverTask, attachments: [shot("first.png"), shot("second.png")] };
+  await cache.writeTaskRecord(deviceId, projectId, taskId, { task: serverTask, timeline: SAID });
+  await vi.waitFor(() => expect(phases()).toEqual(["failed", "failed"]));
+  expect(asked(), "a refusal is not asked again by itself").toBe(1);
 });
 
 it("shows nothing extra for a task without a body", async () => {

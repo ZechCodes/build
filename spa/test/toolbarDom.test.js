@@ -1321,6 +1321,10 @@ describe("the agents in the menu", () => {
   const agentRow = (name) => groupedRows(".tb-agent-row").find((row) => row.querySelector(".mt").textContent === name);
   const adder = (owner) => menu().querySelector(`[data-new-agent="dev-1/${owner}"]`);
   const newAgent = () => menu().querySelector("[data-start-agent]");
+  const counts = () => Object.fromEntries(groupedRows(".tb-workspace-group").map((row) => {
+    const bubble = row.querySelector(".tb-agent-counts");
+    return [row.querySelector(".mt").textContent, bubble && [...bubble.children].map((half) => half.textContent)];
+  }));
   const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   beforeEach(async () => { openInboxCreate.mockClear(); seed(); await standOnWorkspace(); });
   afterAll(() => { feed = savedFeed; });
@@ -1333,7 +1337,7 @@ describe("the agents in the menu", () => {
     expect(groupedRows("[data-workspace]").map((link) => [link.textContent.trim(), link.getAttribute("aria-label")]))
       .toEqual([["", "Open workspace payment-work"], ["", "Open workspace busy"], ["", "Open workspace hidden"]]);
     expect(groupedRows(".tb-workspace-group").map((row) => row.textContent.replace(/\s+/g, " ").trim()))
-      .toEqual(["payment-work Current", "busy", "hidden"]);
+      .toEqual(["payment-work1 Current", "busy11", "hidden01"]);
     expect(agentRow("Builder").textContent).toContain("Working");
     expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
   });
@@ -1486,6 +1490,27 @@ describe("the agents in the menu", () => {
   it("branches the agents of a workspace, and no others, off its row", () => {
     openPicker();
     expect(labels(".tb-branch")).toEqual(["Builder", "Tester"]);
+  });
+
+  it("says how many agents a workspace has, and how many in the background", () => {
+    holds([], {
+      "ws-1": [person("a", "Ana"), person("b", "Bo"), person("c", "Cy", { watched: false })],
+      quiet: [person("d", "Di", { watched: false }), person("e", "Ed", { watched: false })],
+      plain: [person("f", "Fay")], empty: [],
+    });
+    openPicker();
+    const all = { "payment-work": ["2", "1"], quiet: ["0", "2"], plain: ["1"], empty: null };
+    expect(counts()).toEqual(all);
+    const said = groupedRows(".tb-agent-counts").map((bubble) => [bubble.getAttribute("role"), bubble.title, bubble.getAttribute("aria-label")]);
+    expect(said).toEqual(expect.arrayContaining(["2 agents, 1 background agent", "0 agents, 2 background agents", "1 agent"]
+      .map((text) => ["img", text, text])));
+    expect(menu().querySelector(".tb-agent-counts").closest("a, button")).toBeNull();
+    checkbox().click();
+    expect(counts()).toEqual(all);
+    searchPicker("ana");
+    expect(counts()).toEqual({ "payment-work": ["2", "1"] });
+    checkbox().click();
+    expect(counts()).toEqual({ "payment-work": ["2", "1"] });
   });
 
   it("keeps a New agent button beside the search, whatever is listed", async () => {

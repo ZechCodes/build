@@ -56,8 +56,18 @@
 .tb-workspace-group .mi-line { flex:1 1 auto; }
 .tb-workspace-text { display:flex; flex-direction:column; min-width:0; }
 .tb-workspace-text > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tb-workspace-text > .tb-workspace-name { display:flex; align-items:center; gap:8px; }
+.tb-workspace-name > .mt { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .tb-workspace-text .mt { font-size:14px; font-weight:650; }
 .tb-workspace-text .md { color:var(--dim); font-size:11px; }
+/* How many agents, then how many in the background: a quiet outline, unlike the
+   filled unread badge. The name gives way before it does. */
+.tb-agent-counts {
+  display:flex; flex:none; box-sizing:border-box; height:18px; overflow:hidden; border:1px solid var(--line3); border-radius:9px;
+  color:var(--ink2); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; line-height:16px;
+}
+.tb-agent-counts > span { padding:0 6px; }
+.tb-agent-counts > span + span { padding-left:5px; border-left:1px solid var(--line3); background:var(--hover); color:var(--dim); }
 .tb-workspace-icon { display:flex; flex:none; color:var(--dim); }
 .tb-current { display:flex; flex:none; align-items:center; gap:5px; color:var(--accent); font-size:11px; }
 .tb-row-icon {

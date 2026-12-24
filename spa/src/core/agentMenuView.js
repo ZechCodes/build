@@ -60,12 +60,23 @@ function agentEntry(agent, { branch = false } = {}) {
 const statusHtml = ({ status, statusText }) => (status === "ready" || !statusText ? ""
   : `<span class="md" title="${esc(statusText)}">${esc(statusText)}</span>`);
 
+const counted = (count, what) => `${count} ${what}${count === 1 ? "" : "s"}`;
+
+/** How many agents a workspace has, then how many more are in the background.
+ *  A workspace with none says nothing. */
+function agentCountsHtml({ foreground, background }) {
+  if (!foreground && !background) return "";
+  const label = [counted(foreground, "agent"), ...(background ? [counted(background, "background agent")] : [])].join(", ");
+  return `<span class="tb-agent-counts" role="img" aria-label="${label}" title="${label}"><span>${foreground}</span>${
+    background ? `<span>${background}</span>` : ""}</span>`;
+}
+
 const currentMark = `<span class="tb-current">Current <span aria-hidden="true">${ICON_CHECK}</span></span>`;
 
 function workspaceEntry(group) {
   const open = esc(`Open workspace ${group.name}`);
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
-      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
+      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="tb-workspace-name"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${agentCountsHtml(group.agentCounts)}</span>${statusHtml(group)}</span></span>
       ${group.current ? currentMark : ""}
       ${group.newAgentRoute ? newAgentLink(group) : ""}
       <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"

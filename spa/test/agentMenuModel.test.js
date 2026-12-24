@@ -83,6 +83,20 @@ describe("background agents", () => {
     expect(model.projectAgents).toEqual([]);
   });
 
+  it("counts each workspace's agents apart from its background ones, whatever is shown or searched", () => {
+    const agents = [agent("Lead", "w1"), agent("Second", "w1", { watched: undefined }), agent("Helper", "w1", { watched: false }),
+      agent("Shade", "w2", { watched: false }), agent("Silent", null, { watched: false })];
+    const workspaces = ["w1", "w2", "w3"].map((id) => workspace(id));
+    const counts = (over) => Object.fromEntries(menu({ workspaces, agents, ...over }).active.map((group) => [group.name, group.agentCounts]));
+    const all = { w1: { foreground: 2, background: 1 }, w2: { foreground: 0, background: 1 }, w3: { foreground: 0, background: 0 } };
+    expect(counts()).toEqual(all);
+    expect(counts({ showBackground: true })).toEqual(all);
+    for (const showBackground of [false, true]) {
+      expect(counts({ query: "lead", showBackground })).toEqual({ w1: all.w1 });
+      expect(counts({ query: "shade", showBackground })).toEqual({ w2: all.w2 });
+    }
+  });
+
   it("shows them on request without moving a group", () => {
     const model = menu({ ...input, showBackground: true });
     expect(shape(model)).toEqual([["w1", ["Helper"]], ["w2", ["Lead"]]]);

@@ -71,6 +71,28 @@ function expectTree(groups, agentCounts) {
     }
   }
 }
+
+/** How far the drawn colour of each match stands out from what is painted
+ *  behind it, as WCAG's ratio. Canvas resolves any CSS colour, and layers the
+ *  translucent ones. */
+const contrasts = (locator, property = "color") => locator.evaluateAll((nodes, property) => {
+  const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  const luminance = (colours) => {
+    context.clearRect(0, 0, 1, 1);
+    for (const colour of colours) { context.fillStyle = colour; context.fillRect(0, 0, 1, 1); }
+    const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((value) => {
+      const part = value / 255;
+      return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  return nodes.map((node) => {
+    const behind = [];
+    for (let at = node; at; at = at.parentElement) behind.unshift(getComputedStyle(at).backgroundColor);
+    const [back, front] = [luminance(behind), luminance([...behind, getComputedStyle(node)[property]])];
+    return (Math.max(back, front) + 0.05) / (Math.min(back, front) + 0.05);
+  });
+}, property);
 const isFocused = (locator) => locator.evaluate((node) => node === document.activeElement);
 const navigations = (page) => page.evaluate(() => window.__navigationHarness.navigations);
 
@@ -167,6 +189,29 @@ for (const { name, ...viewport } of devices) {
       await menu.filter.fill("binder");
       await heldIn([1], "search");
     });
+  }, 60_000);
+
+  it(`keeps a workspace's agent counts whole beside a long name on a ${name}`, async () => {
+    const roster = (id, watched, count) => Array.from({ length: count }, (_, index) => ({ id: `${id}-${watched}-${index}`, name: `Agent ${index}`, ageMinutes: 90 + index, watched }));
+    for (const theme of ["dark", "light"]) await withMenu(async (page, menu) => {
+      await seedNavigationAgents(page, {
+        rosters: { current: [...roster("current", true, 12), ...roster("current", false, 34)], busy: roster("busy", false, 12), sibling: [] },
+        fields: { current: { name: "A workspace name that is far too long for this menu", status: "setup_failed" } },
+      });
+      const counts = menu.popup.locator(".tb-agent-counts");
+      await expect.poll(() => counts.allInnerTexts().then((texts) => texts.map((text) => text.split(/\s+/)))).toEqual([["12", "34"], ["0", "12"]]);
+      expect(await counts.first().getAttribute("aria-label")).toBe("12 agents, 34 background agents");
+      const row = menu.popup.locator(".tb-workspace-group.current");
+      expect(await row.locator(".md").innerText()).not.toBe("");
+      const [mark, bubble, current] = await Promise.all([".mt", ".tb-agent-counts", ".tb-current"].map((part) => row.locator(part).boundingBox()));
+      expect(mark.width).toBeGreaterThan(40);
+      expect(bubble.x).toBeGreaterThanOrEqual(mark.x + mark.width);
+      expect(bubble.x + bubble.width).toBeLessThanOrEqual(current.x);
+      expect(bubble.height).toBe(18);
+      expect(await counts.evaluateAll((nodes) => nodes.map((node) => node.scrollWidth <= node.clientWidth))).toEqual([true, true]);
+      for (const ratio of await contrasts(counts.locator("span"))) expect(ratio).toBeGreaterThanOrEqual(4.5);
+      await captureLayout(page, `agents-menu-${name.replace(" ", "-")}-counts-${theme}.png`);
+    }, { theme });
   }, 60_000);
 
   it(`keeps New agent beside a search that can still be read on a ${name}`, async () => {

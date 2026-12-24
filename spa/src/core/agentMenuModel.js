@@ -49,12 +49,18 @@ const latest = (times) => times.reduce((last, time) => Math.max(last, navigation
 /** Where an agent is started for a workspace: null for one that takes none. */
 export const workspaceNewAgentRoute = (workspace) => (workspaceTakesAgents(workspace) ? { ...workspaceRoute(workspace), newAgent: true } : null);
 
-/** Every agent counts towards its workspace's activity, listed or not, so the
- *  background checkbox can never change the order. */
+function agentCounts(agents) {
+  const background = agents.filter(isBackground).length;
+  return { foreground: agents.length - background, background };
+}
+
+/** Every agent counts towards its workspace's activity and numbers, listed or
+ *  not, so neither the background checkbox nor a search can change them. */
 function workspaceGroup(row, agents, { currentKey, visits }) {
   return {
     ...row,
     agents,
+    agentCounts: agentCounts(agents),
     current: row.key === currentKey,
     newAgentRoute: workspaceNewAgentRoute(row.workspace),
     activeAt: latest([row.workspace.last_activity_ms, ...agents.map((agent) => agent.lastMessageMs)]),

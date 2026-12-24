@@ -7604,8 +7604,10 @@ and the workspace or project that owns it. Finished workspaces stay folded, and 
 management stay with that project. A new agent starts from the agent icon with a
 +: beside the search it opens the Inbox's new-agent form (`inboxCreate.js`) on
 the project, which also offers a workspace, and on a workspace's row it opens a
-new chat there. `agentMenuView.js` draws the rows, read from
-the cached rosters through `everyAgentRow`. The workspace actions menu
+new chat there. Beside each workspace's name are its agent counts, foreground
+then background, which neither a search nor the checkbox changes.
+`agentMenuView.js` draws the rows, read from the cached rosters through
+`everyAgentRow`. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and
 return behavior. Named children use their given workspace names.

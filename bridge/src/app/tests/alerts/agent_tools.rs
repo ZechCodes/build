@@ -3,15 +3,19 @@
 use super::*;
 
 impl Scene {
-    fn asks(&self, action: BridgeAction) -> Result<Value, String> {
+    pub(super) fn asks(&self, action: BridgeAction) -> Result<Value, String> {
         self.asks_as(&self.who, action)
     }
 
-    fn asks_as(&self, who: &(String, String), action: BridgeAction) -> Result<Value, String> {
+    pub(super) fn asks_as(
+        &self,
+        who: &(String, String),
+        action: BridgeAction,
+    ) -> Result<Value, String> {
         self.with(|app| app.on_agent_mcp_action(&who.0, &who.1, action))
     }
 
-    fn another_agent(&self) -> (String, String) {
+    pub(super) fn another_agent(&self) -> (String, String) {
         self.with(|app| super::super::project_agent::project_agent(app, &self.project))
     }
 }

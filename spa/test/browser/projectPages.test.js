@@ -79,11 +79,15 @@ it.each([1280, 390])("files the request on the project, naming the version, at %
   await assets.locator(`[data-asset="${hero.id}"]`).click();
   await assets.locator("#request").click();
   await page.waitForFunction(() => document.querySelector("#task-new-body")?.value.includes("version 2"));
+  const body = page.locator("#task-new-body");
+  await body.fill(`Warmer light, please.\n\n${await body.inputValue()}`);
   await page.locator("[data-compose-file]").click();
   await page.waitForFunction(() => window.__calls.some(({ method }) => method === "tasks.create"));
   const [{ params }] = await callsTo(page, "tasks.create");
   expect(params).toMatchObject({ project_id: "project", title: "Change Launch hero" });
+  expect(params.body).toMatch(/^Warmer light, please\./);
   expect(params.body).toContain(`(\`${hero.id}\`), version 2.`);
+  expect(await callsTo(page, "tasks.create")).toHaveLength(1);
 }, at(width)), 60_000);
 
 it.each([1280, 390])("starts a new asset as a fresh request, apart from a change's draft, at %i px", (width) => session.withPage(async ({ page, basePath }) => {

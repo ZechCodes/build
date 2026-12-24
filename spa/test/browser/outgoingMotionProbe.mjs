@@ -15,11 +15,17 @@ const longTranscript = Array.from({ length: 24 }, (_, index) => ({ type: "messag
 } }));
 export const NEXT_SEQUENCE = longTranscript.length + 3;
 
-/** The rail on a long conversation whose posts wait to be answered, with every
- *  motion of a chat row written to `__rowMotions`. The day's divider arrives
- *  with the first message of the day by its own fade, and is not counted. */
+/** The rail on a long conversation whose posts wait to be answered, with its
+ *  row motions recorded. */
 export async function mountSender(page, basePath, { theme = "dark", extraItems = longTranscript } = {}) {
   await mountChatMenu(page, basePath, "send", { theme, agentOver: { working: false }, extraItems, holdPosts: true });
+  await recordRowMotions(page);
+}
+
+/** Write every motion of a chat row to `__rowMotions`. The day's divider
+ *  arrives with the first message of the day by its own fade, and is not
+ *  counted. */
+export async function recordRowMotions(page) {
   await page.evaluate(() => {
     window.__rowMotions = [];
     const isRow = (element) => element.matches(".thread-items > :not(.chat-divider)");

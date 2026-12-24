@@ -4,6 +4,7 @@ import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
 import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 import { mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { recordRowMotions, rowMotions } from "./outgoingMotionProbe.mjs";
 
 const modules = {
   ...hostedLayoutModule,
@@ -237,6 +238,24 @@ it("stages a send against the current cached thread while the displayed roster i
     await expect.poll(() => page.getByText("Cached history before upgrade", { exact: true }).isVisible()).toBe(true);
     await page.evaluate(() => window.chatFixture.releaseRoster());
   });
+}, 90_000);
+
+it.each([1280, 390])("carries a staged send up from the composer once, through the roster's repair, at %i px", async (width) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, "3.61.0", true, true);
+    await recordRowMotions(page);
+    await send(page, "Sent during the split");
+    const sends = async () => (await rowMotions(page)).filter(({ kind }) => kind === "send").map(({ text }) => text);
+    await expect.poll(sends).toEqual([expect.stringContaining("Sent during the split")]);
+    await expect.poll(() => posts(page)).toEqual([
+      { body: "Sent during the split", thread: "thread-2", staged: true },
+    ]);
+    await page.evaluate(() => window.chatFixture.releaseRoster());
+    await expect.poll(() => page.evaluate(async () => (await window.chatFixture.read()).roster), { timeout: 10_000 }).toBe("thread-2");
+    await page.waitForTimeout(300);
+    expect(await sends()).toHaveLength(1);
+    expect(await page.locator(".thread-items > .user", { hasText: "Sent during the split" }).count()).toBe(1);
+  }, { width, height: 844 });
 }, 90_000);
 
 it("recovers a saved split cache and draft on a phone-sized page after resuming without reloading", async () => {

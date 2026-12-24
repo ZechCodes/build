@@ -212,14 +212,32 @@ for (const { name, ...viewport } of devices) {
       expect(await row.locator(".md").innerText()).not.toBe("");
       const [mark, bubble, current] = await Promise.all([".mt", ".tb-agent-counts", ".tb-current"].map((part) => row.locator(part).boundingBox()));
       expect(mark.width).toBeGreaterThan(40);
-      expect(bubble.x).toBeGreaterThanOrEqual(mark.x + mark.width);
-      expect(bubble.x + bubble.width).toBeLessThanOrEqual(current.x);
+      expect(current.x).toBeGreaterThanOrEqual(mark.x + mark.width);
+      expect(bubble.x).toBeGreaterThanOrEqual(current.x + current.width);
       expect(bubble.height).toBe(18);
       expect(await counts.evaluateAll((nodes) => nodes.map((node) => node.scrollWidth <= node.clientWidth))).toEqual([true, true]);
       for (const ratio of await contrasts(counts.locator("span"))) expect(ratio).toBeGreaterThanOrEqual(4.5);
       await captureLayout(page, `agents-menu-${name.replace(" ", "-")}-counts-${theme}.png`);
     }, { theme });
   }, 60_000);
+
+  it(`keeps a workspace's counts and buttons together at the row's end on a ${name}`, async () => {
+    await withMenu(async (page, menu) => {
+      const rows = await menu.popup.locator(".tb-workspace-group").evaluateAll((groups) => groups.map((group) => {
+        const box = (selector) => group.querySelector(selector)?.getBoundingClientRect().toJSON();
+        return { counts: box(".tb-agent-counts"), adder: box("[data-new-agent]"), robot: box("[data-new-agent] svg"), open: box("[data-workspace]"), chevron: box("[data-workspace] svg") };
+      }));
+      expect(rows).toHaveLength(3);
+      const [width, countsGap, iconGap] = viewport.hasTouch ? [36, 16, 20] : [24, 10, 10];
+      for (const { counts, adder, robot, open, chevron } of rows) {
+        expect(robot.left - counts.right).toBeLessThanOrEqual(countsGap);
+        expect(chevron.left - robot.right).toBeLessThanOrEqual(iconGap);
+        expect(adder.left).toBeGreaterThanOrEqual(counts.right);
+        expect(open.left).toBeGreaterThanOrEqual(adder.right);
+        for (const target of [adder, open]) expect(target.width).toBeGreaterThanOrEqual(width);
+      }
+    });
+  }, 40_000);
 
   it(`shows each agent's status by its robot, and unread in one column, on a ${name}`, async () => {
     const long = "An agent whose name is far too long for any one row of this menu to hold";

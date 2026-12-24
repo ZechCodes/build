@@ -88,11 +88,12 @@ const currentMark = `<span class="tb-current" title="Current workspace"><span cl
 function workspaceEntry(group) {
   const open = esc(`Open workspace ${group.name}`);
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
-      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="tb-workspace-name"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${agentCountsHtml(group.agentCounts)}</span>${statusHtml(group)}</span></span>
+      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
       ${group.current ? currentMark : ""}
-      ${group.newAgentRoute ? newAgentLink(group) : ""}
-      <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
-        aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_CHEVRON_RIGHT}</a></div>` };
+      <span class="tb-workspace-tools">${agentCountsHtml(group.agentCounts)}
+        ${group.newAgentRoute ? newAgentLink(group) : ""}
+        <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
+          aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_CHEVRON_RIGHT}</a></span></div>` };
 }
 
 const groupEntries = (group) => [workspaceEntry(group), ...group.agents.map((agent) => agentEntry(agent, { branch: true }))];

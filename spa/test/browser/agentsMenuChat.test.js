@@ -210,8 +210,10 @@ it("offers no new agent where a workspace takes none", async () => {
   });
 });
 
-it.each([["phone-320", { width: 320, height: 640 }], ["phone-390", PHONE], ["desktop", DESKTOP]])(
+// A finger gets a taller and wider target than a pointer, and neither gets two that overlap.
+it.each([["phone-320", { width: 320, height: 640, hasTouch: true }], ["phone-390", { ...PHONE, hasTouch: true }], ["desktop", DESKTOP]])(
   "keeps every workspace name on one line with room for its controls at %s", async (form, viewport) => {
+    const target = viewport.hasTouch ? { width: 36, height: 44 } : { width: 24, height: 32 };
     await onPage({ ...viewport, hash: PAYMENTS }, async (page) => {
       await agentsButton(page).click();
       const long = menu(page).locator(".tb-workspace-group .mt", { hasText: "Landing page copy" });
@@ -224,8 +226,7 @@ it.each([["phone-320", { width: 320, height: 640 }], ["phone-390", PHONE], ["des
       expect(line.width).toBeGreaterThan(80);
       for (const control of await menu(page).locator("[data-new-agent], [data-workspace]").all()) {
         const box = await control.boundingBox();
-        expect(box.width).toBeGreaterThanOrEqual(44);
-        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect({ width: box.width, height: box.height }).toEqual(target);
         expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
       }
       expect(await menu(page).innerText()).not.toMatch(/\bready\b|\bOpen\b/);

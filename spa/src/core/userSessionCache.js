@@ -7,9 +7,11 @@
 //
 // With it, `now_ms`: the bridge's clock when it answered, which is how the
 // Dashboard tells whether the user was away at that moment
-// (core/trackerDashboardModel.js). Nothing here reads this device's clock.
+// (core/trackerDashboardModel.js). Every answer's clock is also noted in
+// core/bridgeClock.js, whether or not its session is worth writing.
 
 import { DELETE_CACHED_RECORD, mergeCachedAtomically, mergeCachedRecordsTogether, readCached } from "./localCache.js";
+import { noteBridgeClock } from "./bridgeClock.js";
 import { standingOf } from "./trackerDashboardModel.js";
 
 export const USER_SESSION_KIND = "user-session";
@@ -55,6 +57,7 @@ function newer(held, session) {
 export function writeUserSession(deviceId, answer, accept = () => true) {
   const session = userSessionOf(answer);
   if (!session) return Promise.resolve(false);
+  noteBridgeClock(deviceId, session.now_ms);
   return mergeCachedAtomically(userSessionAddress(deviceId), (held) =>
     (accept() && newer(held, session) ? session : null));
 }
@@ -82,6 +85,7 @@ function listedSessionValue(held, session, clockOnly) {
 export async function writeListedUserSession(deviceId, answer, accept = () => true, clockOnly = () => false) {
   if (!answer) return false;
   const session = userSessionOf(answer);
+  noteBridgeClock(deviceId, session?.now_ms);
   return mergeCachedRecordsTogether([userSessionAddress(deviceId)], ([held]) =>
     accept() ? [listedSessionValue(held?.value, session, clockOnly())] : null);
 }

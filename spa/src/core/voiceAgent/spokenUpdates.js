@@ -32,7 +32,7 @@ export function mountSpokenUpdates({ voice, choices, follow = followWorkUpdates 
   }
 
   function startWatch() {
-    const ledger = createUpdateLedger();
+    const ledger = createUpdateLedger(Date.now());
     const stopSources = follow(ledger);
     let noisyAt = Date.now();
     let waitingSince = null;

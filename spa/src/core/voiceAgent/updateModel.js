@@ -2,6 +2,7 @@
 // words for them. Everything here is read off cached tasks and conversations.
 import { agentDisplayName } from "../agentName.js";
 import { isFailedReason } from "../agentRailModel.js";
+import { bridgeTime } from "../bridgeClock.js";
 import { conversationUnreadCount } from "../conversationUnread.js";
 import { deviceKey } from "../deviceKey.js";
 import { projectRosterRows } from "../projectRosterFeed.js";
@@ -22,17 +23,22 @@ const standing = (holds) => holds ? "" : null;
 const openRevision = ({ status, latest_published_snapshot_id: revision }) =>
   status === "open" ? String(revision ?? "") : null;
 
+/** The latest of some bridge timestamps, or 0 when none can be read. */
+const latest = (...times) => Math.max(...times.map((time) => Date.parse(time) || 0));
+const taskChangedAt = (kind, task) => latest((kind === "finished" && task.done_at) || task.updated_at);
+
 // The unread count leaves out what the user did, so their own changes are not news.
 const taskUnseen = (task) => task.watched === true && !snoozeActive(task) && Number(task.unread_count) > 0;
 
 export function taskUpdates({ deviceId, id: projectId }, tasks) {
   return tasks.flatMap((task) => {
     const entity = `task:${deviceKey(deviceId, projectId)}/${task.id}`;
-    const facts = { entity, unseen: taskUnseen(task), number: task.number,
+    const facts = { entity, deviceId, unseen: taskUnseen(task), number: task.number,
       detail: `Task ${task.number}: ${task.title}`, agent: agentEntity(deviceId, task.assignee?.agent_id) };
     return Object.entries(taskVersions).flatMap(([kind, versionOf]) => {
       const version = versionOf(task);
-      return version === null ? [] : [{ ...facts, kind, version, key: `${kind}:${entity}` }];
+      return version === null ? [] : [{ ...facts, kind, version, key: `${kind}:${entity}`,
+        changedAt: taskChangedAt(kind, task) }];
     });
   });
 }
@@ -43,25 +49,33 @@ const agentKinds = { done: "finished", blocked: "blocker", review_blocked: "bloc
 // Anything but a failure is from before the run in flight.
 const isCurrentReport = ({ working, unread_reason: reason }) => !working || isFailedReason(reason);
 
+const reportedAt = (kind, agent) => String((kind === "finished" && agent.ended_at) || agent.last_message_at || "");
+// A failure sends no message. The bridge dates it on the agent's row.
+const agentChangedAt = (row, agent, reported) => isFailedReason(agent.unread_reason)
+  ? latest(row.last_activity, agent.last_context_at, reported) : latest(reported);
+
 /** `view` is the device's own part of the feed. */
 export function agentUpdates(deviceId, view) {
   return projectRosterRows(view).flatMap((row) => (row.agents || []).flatMap((agent) => {
     const kind = agentKinds[agent.unread_reason];
     if (!kind || !isCurrentReport(agent)) return [];
     const entity = agentEntity(deviceId, agent.id);
-    return [{ entity, agent: entity, kind, key: `${kind}:${entity}`, detail: agentDisplayName(agent),
-      version: String((kind === "finished" && agent.ended_at) || agent.last_message_at || ""),
+    const version = reportedAt(kind, agent);
+    return [{ entity, deviceId, agent: entity, kind, key: `${kind}:${entity}`, detail: agentDisplayName(agent),
+      version, changedAt: agentChangedAt(row, agent, version),
       unseen: !row.muted && !row.dismissed && conversationUnreadCount(agent) > 0 }];
   }));
 }
 
 /** Remembers what each source held, so an update is news once. A source's
- *  first read is where it starts, and says nothing. */
-export function createUpdateLedger() {
+ *  first read is where it starts, and says nothing. Neither does anything that
+ *  last changed before `startedAt`: a list catching up brings old work too. */
+export function createUpdateLedger(startedAt) {
   const sources = new Map();
+  const isNews = ({ unseen, deviceId, changedAt }) => unseen && changedAt > bridgeTime(deviceId, startedAt);
 
   function note(held, update) {
-    if (update.unseen && held.versions.get(update.key) !== update.version) held.waiting.add(update.key);
+    if (isNews(update) && held.versions.get(update.key) !== update.version) held.waiting.add(update.key);
     held.versions.set(update.key, update.version);
   }
 

@@ -6,9 +6,11 @@ import { spokenUpdateChoices } from "../src/core/voiceAgent/updateRows.js";
 import { mountSpokenUpdates } from "../src/core/voiceAgent/spokenUpdates.js";
 
 const project = { deviceId: "laptop", id: "build" };
+const STARTED_AT = Date.parse("2026-12-24T10:00:00Z");
+const FINISHED_AT = "2026-12-24T10:00:01Z";
 const task = (number, fields = {}) => ({ id: `task-${number}`, number, title: `Title ${number}`, watched: true,
-  unread_count: 1, status: "in_progress", state: "open", ...fields });
-const done = (number, fields) => task(number, { status: "done", state: "closed", done_at: `day ${number}`, ...fields });
+  unread_count: 1, status: "in_progress", state: "open", updated_at: FINISHED_AT, ...fields });
+const done = (number, fields) => task(number, { status: "done", state: "closed", done_at: FINISHED_AT, ...fields });
 const kinds = (updates) => updates.map(({ kind, unseen }) => [kind, unseen]);
 const all = spokenUpdateChoices({});
 
@@ -59,7 +61,7 @@ describe("saying each update once", () => {
   const record = (ledger, tasks) => ledger.record("build", taskUpdates(project, tasks));
 
   it("starts silent, then keeps only what is new", () => {
-    const ledger = createUpdateLedger();
+    const ledger = createUpdateLedger(STARTED_AT);
     record(ledger, [done(1)]);
     expect(ledger.waiting()).toBe(false);
     record(ledger, [done(1), done(2)]);
@@ -70,19 +72,30 @@ describe("saying each update once", () => {
   });
 
   it("does not repeat a finish replayed after an older copy, and does say the next one", () => {
-    const ledger = createUpdateLedger();
+    const ledger = createUpdateLedger(STARTED_AT);
     record(ledger, [task(1)]);
     record(ledger, [done(1)]);
     expect(take(ledger)).toEqual(["finished 1"]);
     record(ledger, [task(1)]);
     record(ledger, [done(1)]);
     expect(take(ledger)).toEqual([]);
-    record(ledger, [done(1, { done_at: "later" })]);
+    record(ledger, [done(1, { done_at: "2026-12-24T10:09:00Z" })]);
     expect(take(ledger)).toEqual(["finished 1"]);
   });
 
+  it("keeps quiet about anything that last changed before voice started, or at no known time", () => {
+    const ledger = createUpdateLedger(STARTED_AT);
+    const before = "2026-12-24T09:59:59Z";
+    record(ledger, []);
+    record(ledger, [done(1, { done_at: before }), task(2, { status: "in_review", updated_at: before }),
+      task(3, { has_pending_asks: true, updated_at: undefined }), done(4, { done_at: undefined, updated_at: before })]);
+    expect(ledger.waiting()).toBe(false);
+    record(ledger, [task(3, { has_pending_asks: true, ask_resolution: "again" })]);
+    expect(take(ledger)).toEqual(["decision 3"]);
+  });
+
   it("says blocked again only after it stopped being blocked", () => {
-    const ledger = createUpdateLedger();
+    const ledger = createUpdateLedger(STARTED_AT);
     const blocked = task(1, { dependencies: { blocked: true } });
     record(ledger, [task(1)]);
     record(ledger, [blocked]);
@@ -95,7 +108,7 @@ describe("saying each update once", () => {
   });
 
   it("drops what was settled or read while it waited, and what the user turned off", () => {
-    const ledger = createUpdateLedger();
+    const ledger = createUpdateLedger(STARTED_AT);
     record(ledger, []);
     record(ledger, [task(1, { has_pending_asks: true }), done(2), done(3), task(4, { status: "in_review" })]);
     record(ledger, [task(1), done(2, { unread_count: 0 }), done(3), task(4, { status: "in_review" })]);
@@ -104,7 +117,7 @@ describe("saying each update once", () => {
   });
 
   it("starts over silently after the cache is cleared or replayed", () => {
-    const ledger = createUpdateLedger();
+    const ledger = createUpdateLedger(STARTED_AT);
     record(ledger, []);
     record(ledger, [done(1)]);
     ledger.forget("build");
@@ -158,7 +171,7 @@ describe("when updates are spoken", () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: STARTED_AT });
     document.body.innerHTML = "";
     voice = fakeVoice();
     choices = {};

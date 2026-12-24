@@ -15,7 +15,7 @@ async function headLayout(head) {
       name: box(name), nameBackground: getComputedStyle(name).backgroundColor,
       dot: box(element.querySelector(":scope > .inbox-status-dot")),
       controls: [...element.querySelectorAll(".inbox-fold, .inbox-project-create, .inbox-project-hide")].map(box),
-      deviceOpacity: getComputedStyle(element.querySelector(".inbox-project-device")).opacity,
+      device: box(element.querySelector(":scope > .chat-head-device")),
       actionsOpacity: getComputedStyle(element.querySelector(".inbox-project-actions")).opacity,
     };
   });
@@ -42,7 +42,8 @@ for (const { label, width, height } of [
           await page.mouse.move(width - 1, height - 1);
           await page.waitForFunction(() => getComputedStyle(document.querySelector(".inbox-project-actions")).opacity === "0");
           const before = await headLayout(head);
-          expect(before.deviceOpacity).toBe("0.72");
+          expect(before.device.x).toBeGreaterThan(before.name.x + before.name.width - 1);
+          expect(before.device.width).toBeGreaterThan(20);
           expect(before.dot).toBeNull();
           await row.hover();
           await row.evaluate((element) => {
@@ -77,7 +78,7 @@ for (const { label, width, height } of [
           await name.hover();
           await page.waitForFunction(() => getComputedStyle(document.querySelector(".inbox-project-actions")).opacity === "1");
           const hovered = await headLayout(head);
-          expect(hovered.deviceOpacity).toBe("0");
+          expect(hovered.device).toEqual(before.device);
           expect(hovered.actionsOpacity).toBe("1");
         }
         await page.mouse.move(width - 1, height - 1);

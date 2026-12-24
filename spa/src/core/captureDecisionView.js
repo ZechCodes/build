@@ -12,6 +12,7 @@
 // phone, the keyboard with it.
 
 import { App, go } from "../app.js";
+import { onDevicesChanged } from "../devices.js";
 import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { creationDevice, deviceFeedView } from "./deviceContexts.js";
@@ -396,6 +397,7 @@ export function mountCaptureDecision(host, captureId) {
     feed = deviceFeedView(next, captureDeviceId || creationDevice());
     if (record) drawFromPoll();
   });
+  const unwatchDevices = onDevicesChanged(() => record && drawFromPoll());
   const ready = resolveCaptureDevice();
 
   return {
@@ -403,6 +405,7 @@ export function mountCaptureDecision(host, captureId) {
     dispose() {
       disposed = true;
       unsubscribe();
+      unwatchDevices();
       unwatchCache();
     },
   };

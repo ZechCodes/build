@@ -41,7 +41,7 @@ function environmentWorkspaceText(projects) {
 /** A project's or environment's name on this device, with the device's chip. */
 const namedHtml = (nameHtml, device) =>
   projectWithDeviceHtml(nameHtml, projectDeviceName({ deviceId: device.id }, App.devices));
-const offlineHtml = device => (App.devices.length > 1 && device.status === "offline" ? ' <span class="dim inbox-away">Offline</span>' : "");
+const offlineHtml = device => (device.status === "offline" ? ' <span class="dim inbox-away">Offline</span>' : "");
 
 function projectSettingsLink(projectId, deviceId) {
   const hash = hashFromRoute(projectSettingsRoute(deviceId, projectId));

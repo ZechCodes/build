@@ -130,13 +130,13 @@ describe("workspace creation progress", () => {
     retry.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(document.querySelector('[data-progress-action="close"]'));
   });
-  it("preserves kind, dim device identity and task board outcome in the target summary", () => {
+  it("preserves kind, device chip and task board outcome in the target summary", () => {
     open(operation(), { target: { kind: "project", name: "Payments", summaryLabel: "Sources › Payments", deviceLabel: "Laptop", offline: true, taskText: "7 open tasks" } });
     const summary = document.querySelector(".create-target-summary");
     expect(summary.querySelector('.create-kind[aria-hidden="true"]')).not.toBeNull();
     expect(summary.querySelector('.create-kind').textContent).toBe("");
     expect(summary.textContent.trim().startsWith("Sources › Payments")).toBe(true);
-    expect(summary.querySelector(".dim.inbox-device").textContent).toBe("Laptop");
+    expect(summary.querySelector(".chat-head-device").textContent).toBe("Laptop");
     expect(summary.textContent).toContain("Offline");
     expect(document.body.textContent).toContain("Uses Payments's task board · 7 open tasks");
   });

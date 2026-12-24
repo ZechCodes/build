@@ -475,11 +475,12 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    was open when it had nothing to be open; the button keeps its column so the
    name stands where every other name does. */
 .inbox-fold[disabled] { visibility:hidden; cursor:default; }
-.inbox-project-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
+.inbox-project-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; text-align:left; background:none; border:0; padding:4px 4px;
   border-radius:6px; cursor:pointer; font:inherit; font-size:12.5px; font-weight:650;
   color:var(--ink2); }
 .inbox-project-name:hover { color:var(--ink); }
+.inbox-project-name:has(+ .chat-head-device) { flex:0 1 auto; }
 .inbox-project-head > .chat-head-device { flex:0 0 auto; max-inline-size:12em; }
 /* A folded head's dot fills the gutter left of the chevron, 2px clear of it. */
 .inbox-project-head > .inbox-status-dot { position:absolute;

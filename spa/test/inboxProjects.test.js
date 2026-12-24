@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from "vitest";
 import messageCircle from "lucide-static/icons/message-circle.svg?raw";
+import { deviceChipHtml } from "../src/core/deviceChip.js";
 import { deviceTagHtml, deviceTags, projectHeadHtml, projectsUnreadCount, workspaceProjectBlocks } from "../src/core/inboxProjects.js";
 import { projectMenuModel } from "../src/core/toolbarModel.js";
 import { RECENT_AFTER_MS } from "../src/core/inboxOrdering.js";
@@ -208,7 +209,8 @@ describe("workspace project blocks", () => {
       const menu = projectMenuModel({ projects, devices: cachedDevices });
       const { blocks } = workspaceProjectBlocks([], projects, cachedDevices, offlineDeviceIds);
       const alpha = blocks.find((block) => block.deviceId === "dev-2");
-      expect(deviceTagHtml(alpha)).toContain(offlineDeviceIds.has("dev-2") ? "Offline" : "Alpha");
+      expect(deviceTagHtml(alpha)).toContain("Alpha");
+      expect(deviceTagHtml(alpha).includes("Offline")).toBe(offlineDeviceIds.has("dev-2"));
       expect(menu.map((project) => project.key)).toEqual(expected);
       expect(blocks.map((block) => block.projectKey)).toEqual(expected);
     }
@@ -253,9 +255,8 @@ describe("workspace project blocks", () => {
   });
 });
 
-// Which machine a project is on is worth saying only where the name does not
-// say which project it is. One account, one rule: the whole set is asked once,
-// and every project reads its own answer out of that.
+// With more than one device on the account, every project says its own
+// (core/projectDevice.js).
 describe("the machine said after a project name", () => {
   const tagFor = (projects, list = devices) => (project) =>
     deviceTagHtml({ ...project, ...deviceTags(projects, list).get(project.projectKey) });
@@ -267,20 +268,25 @@ describe("the machine said after a project name", () => {
     expect(tag(projects[1])).toContain("laptop");
   });
 
-  it("says nothing where the names differ", () => {
+  it("says nothing on a one-device account", () => {
+    const projects = [on("dev-1", { id: "p1", name: "relaydb" }), on("dev-1", { id: "p2", name: "relaydb" })];
+    expect(projects.map(tagFor(projects, [devices[0]]))).toEqual(["", ""]);
+  });
+
+  it("says the machine where the names differ too", () => {
     const projects = [on("dev-1", { id: "p1", name: "relaydb" }), on("dev-2", { id: "p7", name: "dotfiles" })];
     const tag = tagFor(projects);
-    expect(tag(projects[0])).toBe("");
-    expect(tag(projects[1])).toBe("");
+    expect(tag(projects[0])).toBe(deviceChipHtml("workshop"));
+    expect(tag(projects[1])).toBe(deviceChipHtml("laptop"));
   });
 
   // A machine can answer before the account's device list has caught up with
   // it — paired in another tab, or still being fetched. There is no name to
-  // say, so the clash is marked and nothing is said.
+  // say, so nothing is said.
   it("says nothing for a machine the device list has not caught up with", () => {
     const projects = [on("dev-1", { id: "p1", name: "relaydb" }), on("dev-9", { id: "p7", name: "relaydb" })];
     const tags = deviceTags(projects, devices);
-    expect(tags.get("dev-9/p7")).toEqual({ clash: true, deviceName: null, offline: false });
+    expect(tags.get("dev-9/p7")).toEqual({ shownDevice: "", deviceName: null, offline: false });
     expect(tagFor(projects)(projects[1])).toBe("");
   });
 });
@@ -296,13 +302,12 @@ describe("the project header actions", () => {
       unreadCount: 4,
       unread: true,
       agentEntry: { ownUnreadCount: 4, unreadCount: 4, state: "unread" },
-      clash: true,
+      shownDevice: "workshop",
       deviceName: "workshop",
     };
     const html = projectHeadHtml(block, { folded: new Set([block.projectKey]) });
     expect(html).toContain('class="inbox-project-tools"');
-    expect(html).toContain('class="inbox-project-device"');
-    expect(html).toContain("workshop");
+    expect(html).toMatch(/Relay<\/button>\s*<span class="chat-head-device" title="Device: workshop">workshop<\/span>/i);
     expect(html).toContain('class="iconbtn inbox-project-hide"');
     expect(html).toContain('class="iconbtn inbox-project-create"');
     expect(html).not.toContain("data-project-settings");
@@ -314,11 +319,12 @@ describe("the project header actions", () => {
     expect(html.trim()).toMatch(/<span[^>]*inbox-status-dot[^>]*><\/span>\s*<\/div>$/);
   });
 
-  // Which machine a block is on is a secondary tag, not a second name: it wears
-  // a class of its own so it can be sized and quietened apart from the name it
-  // hangs off. One mark, worn the same way on a block head and on a row.
-  it("marks the machine as a tag of its own rather than plain dim text", () => {
-    expect(deviceTagHtml({ clash: true, deviceName: "workshop" })).toBe(' <span class="dim inbox-device">workshop</span>');
+  it("marks the machine with the device chip, and Offline beside it", () => {
+    expect(deviceTagHtml({ shownDevice: "workshop" })).toBe(deviceChipHtml("workshop"));
+    const away = deviceTagHtml({ shownDevice: "workshop", offline: true });
+    expect(away).toContain(deviceChipHtml("workshop"));
+    expect(away).toContain("Offline");
+    expect(deviceTagHtml({ shownDevice: "", deviceName: "workshop" })).toBe("");
   });
 });
 
@@ -335,19 +341,19 @@ describe("a project on a machine that is away", () => {
     ...over,
   });
 
-  // "Offline" always, not only on a name two machines share: which laptop holds
-  // it stops being the useful fact the moment none of them can answer.
-  it("says Offline instead of the machine's name, clash or no clash", () => {
-    expect(deviceTagHtml({ clash: false, deviceName: null, offline: true })).toContain("Offline");
-    expect(deviceTagHtml({ clash: true, deviceName: "workshop", offline: true })).toContain("Offline");
-    expect(deviceTagHtml({ clash: true, deviceName: "workshop", offline: true })).not.toContain("workshop");
+  // An offline device still counts, so its chip stays and "Offline" is a mark
+  // of its own beside it.
+  it("says Offline beside the machine's name, and alone on a one-device account", () => {
+    expect(deviceTagHtml({ shownDevice: "", offline: true })).toContain("Offline");
+    expect(deviceTagHtml({ shownDevice: "workshop", offline: true })).toContain("Offline");
+    expect(deviceTagHtml({ shownDevice: "workshop", offline: true })).toContain(deviceChipHtml("workshop"));
     expect(projectHeadHtml(block({ offline: true }))).toContain("Offline");
   });
 
   it("marks a project offline only when the device is listed offline", () => {
     const projects = [on("dev-9", { id: "p1", name: "relaydb" })];
     const tags = deviceTags(projects, devices, new Set());
-    expect(tags.get("dev-9/p1")).toEqual({ clash: false, deviceName: null, offline: false });
+    expect(tags.get("dev-9/p1")).toEqual({ shownDevice: "", deviceName: null, offline: false });
     const here = [on("dev-1", { id: "p1", name: "relaydb" })];
     expect(deviceTags(here, devices, new Set()).get("dev-1/p1").offline).toBe(false);
     expect(deviceTags(here, devices, new Set(["dev-1"])).get("dev-1/p1").offline).toBe(true);
@@ -567,7 +573,6 @@ describe("the project head's Chat button (#1215)", () => {
     expect(chat).toBeGreaterThan(-1);
     // Always shown, so it is not inside the actions that only hover reveals.
     expect(actions).not.toContain("data-project-chat");
-    expect(chat).toBeLessThan(tools.indexOf('class="inbox-project-device"'));
     expect(chat).toBeLessThan(tools.indexOf('class="inbox-project-actions"'));
     expect(actions.indexOf("data-project-hide")).toBeLessThan(actions.indexOf("data-project-create"));
     const button = html.match(/<button[^>]*data-project-chat[^>]*>/)[0];

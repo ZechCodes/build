@@ -17,6 +17,7 @@ import { projectIsArchived } from "./archivedProjectModel.js";
 import { canAnswer, creationDevice, deviceFeedView, homeContext } from "./deviceContexts.js";
 import { deviceCall, deviceCatalog } from "./inboxDevices.js";
 import { deviceNameOf } from "./devicePolicy.js";
+import { onDevicesChanged } from "../devices.js";
 import { projectDeviceName, projectNameText } from "./projectDevice.js";
 import { UNASKED_CATALOG } from "./modelCatalog.js";
 import { agentDefaultsFor, agentDefaultsIn, loadAgentDefaults } from "./agentDefaults.js";
@@ -743,6 +744,7 @@ export function initCompose() {
     paintCaptureRecovery(next?.items || []);
     refreshProjectChoices();
   });
+  onDevicesChanged(refreshProjectChoices);
   if (!$("#compose")) return;
   paintPrompt();
   document.addEventListener("keydown", (event) => {

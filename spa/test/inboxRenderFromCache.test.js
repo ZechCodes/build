@@ -19,7 +19,7 @@ it("paints cached offline marks while keeping the project and workspace controls
     paintOfflineRows(list, () => row, offlineDeviceIds);
     const actions = list.querySelectorAll("[data-project-chat], [data-project-hide], [data-project-create], [data-workspace-done]");
     return {
-      projectMark: list.querySelector(".inbox-project-device").textContent.trim(),
+      projectMark: list.querySelector(".inbox-project-head > .inbox-away")?.textContent ?? "",
       workspaceMark: list.querySelector(".inbox-away")?.textContent,
       enabledActions: [...actions].filter((action) => !action.matches(":disabled, [aria-disabled='true']"))
         .map((action) => action.outerHTML),

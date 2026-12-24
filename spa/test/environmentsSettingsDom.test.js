@@ -189,9 +189,10 @@ it("uses shared device tags on every environment and project row, including old 
   try {
     state.devices = [{ id: "laptop", name: "Laptop", status: "online" }, { id: "desktop", name: "Desktop", status: "offline" }];
     await seed("laptop"); await seed("desktop", [], [project], false); await mount();
-    expect(document.querySelector('[data-environment] .inbox-device').textContent).toBe("Laptop");
-    expect(document.querySelector('[data-environments-device="laptop"] .projrow .inbox-device').textContent).toBe("Laptop");
-    expect(document.querySelector('[data-environments-device="desktop"] .projrow .inbox-device').textContent).toBe("Offline");
+    expect(document.querySelector('[data-environment] h3 .chat-head-device').textContent).toBe("Laptop");
+    expect(document.querySelector('[data-environments-device="laptop"] .projrow .chat-head-device').textContent).toBe("Laptop");
+    expect(document.querySelector('[data-environments-device="desktop"] .projrow .chat-head-device').textContent).toBe("Desktop");
+    expect(document.querySelector('[data-environments-device="desktop"] .projrow .inbox-away').textContent).toBe("Offline");
   } finally { state.devices = original; }
 });
 
@@ -200,7 +201,7 @@ it("omits device tags on a single online device", async () => {
   try {
     state.devices = [{ id: "laptop", name: "Laptop", status: "online" }]; await seed("laptop"); await mount();
     expect(document.querySelector('[data-environment] h3').textContent).not.toContain("Laptop");
-    expect(document.querySelectorAll(".inbox-device")).toHaveLength(0);
+    expect(document.querySelectorAll(".chat-head-device")).toHaveLength(0);
   } finally { state.devices = original; }
 });
 

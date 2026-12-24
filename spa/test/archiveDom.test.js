@@ -202,30 +202,29 @@ describe("the account archive page", () => {
     expect(document.querySelector(".archive-record").textContent).toContain("relaydb");
   });
 
-  // Two machines' `repo` are two different checkouts under one word. The rail
-  // says the machine after a project name two machines share; the archive says
-  // it after a title two machines share, by the same rule and in the same dim
-  // words — and says nothing where the title is the account's own.
-  it("says the machine after a title two machines both filed", async () => {
-    filed = {
-      "dev-1": [{ ...workspaceItem, title: "repo" }, taskItem],
-      "dev-2": [{ ...branchItem, title: "repo" }],
-    };
+  // Every surface's rule (core/projectDevice.js): with two devices on the
+  // account each row's project is followed by its own.
+  const chips = () => rows().map((row) => row.querySelector(".meta .chat-head-device")?.textContent.trim() ?? "");
+
+  it("follows each row's project with its device, and a rename with it", async () => {
     await renderArchive();
     await settle();
+    expect(chips()).toEqual(["workshop", "workshop", "laptop"]);
 
-    const named = (row) => [...row.querySelectorAll(".title, .title + .dim")].map((node) => node.textContent);
-    expect(named(rows()[0])).toEqual(["repo", "workshop"]);
-    expect(named(rows()[2])).toEqual(["repo", "laptop"]);
-    expect(named(rows()[1])).toEqual(["Split the prompt templates"]);
+    const { cacheRenamedDevice } = await import("../src/devices.js");
+    const { DEVICES_ADDRESS, writeCached } = await import("../src/core/localCache.js");
+    await writeCached(DEVICES_ADDRESS, App.devices);
+    await cacheRenamedDevice("dev-2", "<i>desk</i>");
+    await vi.waitFor(() => expect(chips()).toEqual(["workshop", "workshop", "<i>desk</i>"]));
   });
 
-  it("says no machine when one machine holds the title", async () => {
-    filed = { "dev-1": [workspaceItem], "dev-2": [] };
+  it("names no device on a one-device account", async () => {
+    App.devices = [App.devices[0]];
+    filed = { "dev-1": [workspaceItem] };
     await renderArchive();
     await settle();
 
-    expect(rows()[0].querySelector(".dim")).toBeNull();
+    expect(chips()).toEqual([""]);
   });
 
   it("opens one record at a time, under its own row", async () => {

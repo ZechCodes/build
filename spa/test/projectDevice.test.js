@@ -20,9 +20,10 @@ test("with two devices every project names its own, clash or not, offline or not
   expect(projectDeviceName({ id: "p1", name: "Build", deviceId: "d2" }, devices)).toBe("Mac mini");
 });
 
-test("a rename shows, and an unnamed device falls back to its id", () => {
+test("a rename shows, and an unnamed device falls back to its id, and an unlisted one says nothing", () => {
   expect(projectDeviceName(build, [{ ...goblin, name: "Ogre" }, mini])).toBe("Ogre");
   expect(projectDeviceName(build, [{ ...goblin, name: "  " }, mini])).toBe("d1");
+  expect(projectDeviceName({ ...build, deviceId: "gone" }, [goblin, mini])).toBe("");
   expect(projectDeviceName({ id: "p", deviceId: "" }, [goblin, mini])).toBe("");
   expect(projectDeviceName(null, [goblin, mini])).toBe("");
 });

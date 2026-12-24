@@ -4,13 +4,13 @@
 // a name: with more than one, every project says where it lives; with one there
 // is nothing to tell apart. An offline device still counts, since its projects
 // are still listed. Callers pass the cached device list, never a connection.
-import { deviceNameOf } from "./devicePolicy.js";
 
-/** The device to show after this project's name, or "" for nothing. */
+/** The device to show after this project's name, or "" for nothing. A device
+ *  the list does not hold says nothing: a raw id would tell nobody where. */
 export function projectDeviceName(project, devices) {
-  const deviceId = project?.deviceId;
-  if (!deviceId || !((devices?.length || 0) > 1)) return "";
-  return deviceNameOf(devices, deviceId)?.trim() || deviceId;
+  if (!((devices?.length || 0) > 1)) return "";
+  const device = devices.find(({ id }) => id === project?.deviceId);
+  return device ? device.name?.trim() || device.id : "";
 }
 
 /** The same identity where only text fits: an option, a title, an aria-label. */

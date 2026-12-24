@@ -317,7 +317,10 @@ notified that there's a new comment that isn't directed to them."
 4. When the task's assignee is the user, nobody, or a pending
    `project_agent`, every tracker gets the full notice as today: there is no
    holder to answer.
-5. Agent-authored comments are unchanged.
+5. Agent-authored comments go to every tracker in full. The notice adds who
+   else was told: "user notified" (mentioned or watching), the other agents
+   notified, or both, and asks the reader not to announce or forward the
+   comment to them (#408).
 
 Implementation: the existing `post_from_build_and_wake` path
 (`notices.rs:247`) with the template chosen per recipient. Delivery keeps the

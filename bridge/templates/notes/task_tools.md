@@ -160,7 +160,13 @@ notification and nothing more: it names the comment or the change, who did it,
 and which task. Do not acknowledge a notification just because it arrived;
 reply only when you have a decision or finding that changes the plan, a question,
 a handoff, or the final result with its evidence to share.
-It does not carry the comment. Read the words with
+A task comment notice says who else was told of the comment: user notified,
+agents notified, or both. Never post a thread message or message another agent
+only to announce or forward that comment to anyone notified. Still read it
+with `read_comment` when it matters to you, act on the task, reply there when
+an answer is needed, and share meaningful new information. If you have none,
+end the turn without posting.
+A notice does not carry the comment. Read the words with
 `read_comment` when you care, or the whole timeline with `get_task`; ignore
 the line entirely when it is not about what you are waiting for. A comment on
 a task YOU hold is a question: the line says so, and it is answered on the

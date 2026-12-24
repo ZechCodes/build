@@ -176,10 +176,15 @@ impl AppState {
             holder: holder.as_deref(),
             addressee: addressee.as_ref(),
         };
+        let audience = self.comment_audience(write, &notice, &told);
         let recipients = told
             .into_iter()
             .map(|agent_id| {
                 let line = recipient_line(&notice, &write.task, &who, &agent_id, addressing);
+                let line = match &audience {
+                    Some(audience) => audience.said_after(line, &agent_id),
+                    None => line,
+                };
                 let recordings = if addressing.is_for(&agent_id) {
                     comment_recordings(write)
                 } else {

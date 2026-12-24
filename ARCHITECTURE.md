@@ -6814,7 +6814,14 @@ gets the full notice and every other tracker gets the not-for-you words
 naming the holder (`comment_addressee`, `recipient_line`). A `reply_to` naming
 a current tracker's comment makes it that tracker's instead; a reply to the
 user's own comment stays the holder's. With the task user-held or unassigned,
-every tracker gets the full notice. Each recipient still gets one notice per
+every tracker gets the full notice. An agent's comment also says who else was
+told of it (`app/tracker/comment_audience.rs`): "user notified" when it
+mentions the user or they watch the task (a `notify_user` that starts that
+watch counts), and "agents notified" with the other agents this write's notice
+goes to, each by the name conversations use, plus its id when two share one.
+The line asks the reader not to announce or forward the comment to anyone
+notified. It is worked out when the comment is written and adds no notices.
+Each recipient still gets one notice per
 write through `post_from_build_and_wake`, with its session-generation check.
 `create_task` tracks by default, assignment tracks the assignee, and every
 other write tracks with `track: true` (`also_track` in

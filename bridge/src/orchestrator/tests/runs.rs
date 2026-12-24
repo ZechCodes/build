@@ -535,6 +535,7 @@ fn conversation_prompt_says_where_the_user_is_talked_to() {
         REPLY_THERE,
         ASKED_IN_THREAD,
         RESULT_ON_TASK,
+        ALREADY_NOTIFIED,
         BUILD_ON,
         WHOLE_REPORT_UNLESS,
         "Put every task request for the user in a comment_task comment addressed to them with mention_user: true.",

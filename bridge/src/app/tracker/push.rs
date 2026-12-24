@@ -136,7 +136,12 @@ impl TaskWrite {
     /// Whether anything this write put on the timeline is unread news to a
     /// user watching the task.
     fn adds_to_the_unread_counter(&self) -> bool {
-        self.task.watched && !self.task.is_finished() && self.carries_news_from_somebody_else()
+        self.reaches_a_watching_user() && self.carries_news_from_somebody_else()
+    }
+
+    /// Whether the user is watching the task while it can still have news.
+    pub(super) fn reaches_a_watching_user(&self) -> bool {
+        self.task.watched && !self.task.is_finished()
     }
 
     fn carries_news_from_somebody_else(&self) -> bool {

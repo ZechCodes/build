@@ -15,6 +15,8 @@ pub const ASKED_IN_THREAD: &str =
 /// A result that is on a task is not reported twice.
 pub const RESULT_ON_TASK: &str =
     "When the result is on a task the user is on, the Complete in your thread is one line that points to it.";
+/// A comment is not passed on to anyone Build already told of it (#408).
+pub const ALREADY_NOTIFIED: &str = "A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting.";
 /// The whole-report rule's one exception, where the report rule is stated.
 pub const WHOLE_REPORT_UNLESS: &str =
     "the body carries the whole of it unless the result is on a task the user is on.";

@@ -10073,7 +10073,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 | Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
-| Answers | `alertActions.js`, `alertDrafts.js` |
+| Answers | `alertActions.js`, `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
 | Levels | `attentionLevel.js` (names, bells and menu), `levelChanges.js` (sending), `taskLevelControl.js` (a task's menu on its page and in its chat), `levelField.js` (the choice on create forms) |
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
@@ -10086,14 +10086,21 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   HTML and to a row as plain words. The bridge cuts a line it takes from the
   message at 200 characters, so this file also ends a cut line at a whole word
   with "…" and closes or drops the markdown left open.
-- **Answers.** The alert leaves every surface at once. A refusal brings it back
-  with the draft and the reason, and a retry of the same answer reuses its
-  operation id. If someone settled it first, the panel says how. Half-written
+- **Answers.** The alert leaves every surface at once. A failure brings it back
+  with the draft and says it was not sent, and a retry of the same answer reuses
+  its operation id. If someone settled it first, the panel says how. Half-written
   answers are kept per alert in this browser. `alerts.changed` can end the alert
   before the reply arrives, and does not say whose operation did it, so the
   panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
   same operation id again after the next greeting, or the next push that ends an
   alert, and takes `applied` from that.
+- **Unsent answers.** When an answer or a clear fails or loses, its draft holds
+  `unsent` and the panel returns to that alert. A reader who has begun another
+  answer, has focus in its field, or came to that alert from Needs you is left
+  there: a notice in the panel leads back (`standOnUnsent` in
+  `alertPanelModel.js`). The words are in `alertUnsent.js` and never carry the
+  error's own text. `announcer.js` tells a screen reader once, from
+  `alertActions.js`; the panel's own copies are not live regions.
 - **Bubbles.** Orange "?" for an ask, else "!" for an update, else the unread
   number. The accessible name always says the kind and count. Reading clears
   only the number.

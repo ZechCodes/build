@@ -114,13 +114,13 @@ describe("answering", () => {
     expect(await openIds()).toEqual([]);
   });
 
-  it("comes back with the draft and the reason, and repeats the same operation", async () => {
+  it("comes back with the draft, marked unsent, and repeats the same operation", async () => {
     let fails = true;
     const call = await connected(() => { if (fails) throw new Error("The connection dropped."); return reply(); });
     await drafts.editAlertDraft(deviceId, "al-41", { optionIds: ["option-1"], text: "half" });
     expect(await actions.answerAlert(deviceId, "al-41", chosen)).toBe(false);
     await vi.waitFor(async () => expect(await openIds()).toEqual(["al-41"]));
-    expect(drafts.alertDraft(deviceId, "al-41")).toMatchObject({ text: "half", error: "The connection dropped." });
+    expect(drafts.alertDraft(deviceId, "al-41")).toMatchObject({ text: "half", unsent: { verb: "answer" } });
     fails = false;
     expect(await actions.answerAlert(deviceId, "al-41", chosen)).toBe(true);
     const sent = call.mock.calls.filter(([method]) => method === "alerts.answer").map(([, params]) => params.operation_id);

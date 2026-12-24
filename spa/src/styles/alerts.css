@@ -38,6 +38,14 @@
 .alert-panel-steps .btn { display:grid; place-items:center; width:30px; height:30px; padding:0; }
 .alert-panel-steps svg { width:16px; height:16px; }
 .alert-panel-position { min-width:44px; text-align:center; font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* Another alert's answer did not go through; the press leads back to it. */
+.alert-panel-notice {
+  flex:none; display:flex; align-items:center; gap:10px; margin:0 var(--alert-side) 8px; min-height:32px; padding:5px 10px;
+  border:1px solid var(--line3); border-radius:10px; background:none; color:var(--ink); font:inherit; font-size:13px; line-height:1.35;
+  text-align:start; cursor:pointer;
+}
+.alert-panel-notice:hover { background:var(--row-hover); }
+.alert-panel-notice-go { flex:none; margin-inline-start:auto; color:var(--accent); font-weight:600; }
 .alert-mark {
   flex:none; display:inline-grid; place-items:center; width:18px; height:18px; border-radius:999px;
   font-size:12px; line-height:1; font-weight:700;
@@ -72,7 +80,7 @@
 .alert-option:has(input[type="checkbox"]:not(:checked)) .alert-option-mark svg { visibility:hidden; }
 .alert-option:has(:checked) { border-color:var(--accent); background:var(--accent-soft); }
 .alert-option:has(:checked) .alert-option-mark { display:grid; border-color:transparent; color:var(--accent); }
-.alert-option:has(:focus-visible), .alert-panel-fold:focus-visible, .alert-panel-source:focus-visible {
+.alert-option:has(:focus-visible), .alert-panel-fold:focus-visible, .alert-panel-source:focus-visible, .alert-panel-notice:focus-visible {
   outline:2px solid var(--accent); outline-offset:1px;
 }
 .alert-card-words {
@@ -82,11 +90,13 @@
 .alert-card-words.is-set-aside { color:var(--dim); }
 .alert-card-ending p { margin:0 0 4px; font-size:13px; overflow-wrap:anywhere; }
 .alert-card-ended { font-weight:600; }
-.alert-card-error { margin:0; font-size:13px; color:var(--red, var(--amber)); overflow-wrap:anywhere; }
+.alert-card-unsent { flex:none; margin:0; padding:0 var(--alert-side) 6px; font-weight:600; }
+.alert-card-error { margin:0; }
+.alert-card-unsent, .alert-card-error { font-size:13px; line-height:1.4; color:var(--red, var(--amber)); overflow-wrap:anywhere; }
 .alert-card-actions { flex:none; display:flex; justify-content:flex-end; gap:6px; padding:8px var(--alert-side) 10px; }
 
 @media (any-pointer: coarse) {
-  .alert-panel-fold, .alert-panel-steps .btn, .alert-panel-source, .alert-option, .alert-card-actions .btn { min-height:40px; }
+  .alert-panel-fold, .alert-panel-steps .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:40px; }
   .alert-panel-steps .btn { width:40px; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }

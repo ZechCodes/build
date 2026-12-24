@@ -398,7 +398,8 @@ const sourceFingerprintParts = {
   // #425: alerts.list, by its literal name.
   "core/alertSync.js": ["e81fea8a", "db8c9e97", "2659f7a5", "43f902b3", "489cca54", "b8d3b013", "16992df8", "ad3f94c4"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
-  "core/alertActions.js": ["5eeaa068", "89e3fe89", "d616a94d", "43333917", "516b1520", "c4f3c677", "e9bc682b", "18dec976"],
+  // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
+  "core/alertActions.js": ["3fb2a065", "45009f5b", "bfa97fd0", "744ee58b", "dbaf266a", "c01e3092", "c68c516a", "bcefc67f"],
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
   "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],

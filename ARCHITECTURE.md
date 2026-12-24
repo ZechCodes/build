@@ -8253,7 +8253,10 @@ notices, the agent's task actions, tool calls and lifecycle events. Only a
 message from the user, from this agent or from another agent ends a group. The
 bridge cuts a digest at every stored message and lifecycle event, so one group
 can span several digests, and opening it loads each one. The group's line names
-its newest status line or tool call. A detail level that hides activity also
+its newest status line or tool call, after a red count of the blockers and
+failures inside ("1 blocked, 2 failed"): `trouble` in `EVENT_META`, and notices
+of a failed delivery or agent. A failed tool call is not counted. On a narrow
+line the preview text goes first, then the date. A detail level that hides activity also
 drops the digests, so a group counts and loads only what that level shows. The
 conversation reads the trailing run from the thread and activity caches. It
 shows all actions through six. A longer run shows its newest five rows and a disclosure counting the hidden actions. A mixed run
@@ -9883,7 +9886,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
-| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
@@ -10066,8 +10069,14 @@ which side the reader is on: the one last clicked, typed in or tabbed into, or
 the one they last asked for by opening a chat or moving the page. Hovering,
 scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
 lays a shade over the other side and makes everything under it inert without
-unmounting it. The shade's buttons bring the two sides back in line; its note,
-and a press anywhere else on it, turn to the greyed side as it is. A change of
+unmounting it. The shade blurs what it covers, and its tint alone keeps its words
+readable where blur is unsupported. Under "Jump To", its buttons bring the two
+sides back in line. Over the page they are the chat's project, its workspace and
+a list of its agent's unfinished tasks (`anchoredMenu.js`), or the task itself
+when the open chat is a task's discussion. Over the chat they are the page's
+project agent, its workspace's agent and the Agents menu. "Move back to …", and a
+press anywhere else on the shade, turn to the greyed side as it is; a press that
+shuts an open list does only that. A change of
 page, chat and side is answered once, after the turn that made it. A phone, and a
 floating panel under 740 px, show one side at a time and are never greyed.
 
@@ -10242,17 +10251,22 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 
 | Part | Files in `spa/src/core/` |
 | --- | --- |
-| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertWanted.js`) |
+| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
 | Answers | `alertActions.js`, `alertDrafts.js` |
-| Levels | `attentionLevel.js` (names and menu), `levelChanges.js` (sending), `levelField.js` (the choice on create forms) |
+| Levels | `attentionLevel.js` (names, bells and menu), `levelChanges.js` (sending), `taskLevelControl.js` (a task's menu on its page and in its chat), `levelField.js` (the choice on create forms) |
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
   pages, finished tasks included. It shows one alert at a time with its place in
   the list, folds to one line and scrolls inside a height limit, so many or long
   alerts leave the conversation in view. A chat message with an alert shows no
-  options of its own.
+  options of its own. The card is raised and tinted, orange for an ask and green
+  for an update; one with its owner stays plain.
+- **Words.** An alert's line is markdown. `alertText.js` gives it to the card as
+  HTML and to a row as plain words. The bridge cuts a line it takes from the
+  message at 200 characters, so this file also ends a cut line at a whole word
+  with "…" and closes or drops the markdown left open.
 - **Answers.** The alert leaves every surface at once. A refusal brings it back
   with the draft and the reason, and a retry of the same answer reuses its
   operation id. If someone settled it first, the panel says how. Half-written
@@ -10273,7 +10287,10 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   stands on that alert. A `detached` alert is read and answered in its row, and
   one that ends while open there stays until Done.
 - **Levels.** The menu is in the task header (finished tasks too), the chat menu
-  and the Inbox row's menu. Every choice is sent, even the level already shown,
+  and the Inbox row's menu. Each level has its own bell wherever it is shown or
+  picked; the eye is for things that show or hide. On a task page, neither the
+  menu nor the older Watch button shows until the cache has said which one the
+  device needs. Every choice is sent, even the level already shown,
   because it makes that level the user's own. Create forms start on `messages`.
   The device setting for watching tasks agents file is replaced by a note.
 - **App icon.** The number is unread items plus open alerts. The app cannot see

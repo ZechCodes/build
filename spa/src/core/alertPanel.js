@@ -88,6 +88,8 @@ function mountAlertPanel(host, { deviceId, place, nameOf }) {
     }
     setProps(parts.steps, { hidden: state.folded || alerts.length < 2 });
     setProps(parts.position, { textContent: `${state.index + 1} of ${alerts.length}` });
+    host.classList.toggle("is-ask", isAsk(alert));
+    host.classList.toggle("is-update", !isAsk(alert));
     host.classList.toggle("is-with-owner", Boolean(holder));
   }
 

@@ -47,12 +47,13 @@ const unavailableButton = (option) => (option.disabled ? " disabled data-unavail
  *  `danger` marks a destructive verb where it is READ, in the list beside the
  *  ones it is chosen over. `selected` marks the one in use — a menu that is a
  *  selection rather than a verb (the composer's model menu) has to say which
- *  answer is standing. */
+ *  answer is standing. `iconHtml` is trusted icon markup (core/icons.js) drawn
+ *  before the name. */
 function menuItemsHtml(options) {
   return options
     .map(
       (o) =>
-        `<div class="mi${o.danger ? " danger" : ""}${o.selected ? " on" : ""}" data-action="${esc(o.id)}"${roleAttributes(o)}${unavailableRow(o)} tabindex="-1"><span class="mt">${esc(o.menuLabel ?? o.label)}</span><span class="md">${esc(o.description)}</span></div>`,
+        `<div class="mi${o.danger ? " danger" : ""}${o.selected ? " on" : ""}" data-action="${esc(o.id)}"${roleAttributes(o)}${unavailableRow(o)} tabindex="-1"><span class="mt">${o.iconHtml || ""}${esc(o.menuLabel ?? o.label)}</span><span class="md">${esc(o.description)}</span></div>`,
     )
     .join("");
 }

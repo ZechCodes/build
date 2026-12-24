@@ -21,9 +21,6 @@ import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 
 import { messageOf } from "./text.js";
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
-import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
-import { levelOfOptionId } from "./attentionLevel.js";
-import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
 import { tasksPushKinds } from "./trackerPush.js";
 import { notifyError } from "./notify.js";
 import {
@@ -84,6 +81,7 @@ import { createTaskHeaderScroll } from "./taskHeaderScroll.js";
 import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
 import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { createTaskMetadataActions } from "./taskMetadataActions.js";
+import { createTaskLevelControl } from "./taskLevelControl.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
 import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
@@ -300,6 +298,7 @@ export function mountTaskPage(host, options) {
     busy: bodyWrites.busy,
     save: bodyWrites.save,
   });
+  const level = createTaskLevelControl(state, () => paint());
   const header = createTaskHeader({
     scope: { ...secretFormScope, onEdgesChanged: () => void refresh() },
     catalog: state.catalog, refreshCatalog: state.refreshCatalog,
@@ -307,7 +306,7 @@ export function mountTaskPage(host, options) {
     actions: {
       ...createTaskMetadataActions({ state, readOnly: () => archiveView.readOnly(), dispatch: dispatchMetadata }),
       subtasks: subtasks.open,
-      level: (optionId) => void pickLevel(levelPlace(), levelOfOptionId(optionId)),
+      level: level.pick,
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
   });
@@ -324,18 +323,6 @@ export function mountTaskPage(host, options) {
   // Comments on their way. It listens after the draft, so the box has let go
   // of its words when their row is drawn.
   const outgoing = watchTaskCommentOutbox(state, () => paint());
-
-  const levelPlace = () => ({
-    deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId, number: state.task?.number,
-  });
-  const repaintLevel = ({ deviceId, taskId }) => {
-    if (!state.disposed && deviceId === state.deviceId && taskId === state.taskId) paint();
-  };
-  const stopFollowingLevels = onLevelPicked(repaintLevel);
-  // The stored record says whether this device keeps levels at all.
-  const stopFollowingLevelSupport = onAlertsChanged((deviceId) => {
-    if (!state.disposed && deviceId === state.deviceId) paint();
-  });
 
   const groups = () => assignableAgents(state.feed(), state.projectKey);
   const projectWorkspaces = () => (state.feed()?.workspaces || [])
@@ -496,7 +483,7 @@ export function mountTaskPage(host, options) {
     forTask: state.reviewForTaskSupported,
     unreadFrom: visit.boundary(),
     links: taskLinkRows(state.task, place(), state.feed()),
-    level: keepsAlerts(state.deviceId) ? shownLevel(levelPlace(), state.task) : null,
+    level: level.shown(),
     watch: {}, // The held head button paints its current cached attributes in place.
     readOnly: archiveView.readOnly(),
     dismissingAsks,
@@ -1750,8 +1737,7 @@ export function mountTaskPage(host, options) {
       editsWatcher();
       columnsWatcher();
       contentHeaderWatcher();
-      stopFollowingLevels();
-      stopFollowingLevelSupport();
+      level.dispose();
       stopWatchControl();
       stopWatchControlLifetime();
       stopOrdinaryMutations();

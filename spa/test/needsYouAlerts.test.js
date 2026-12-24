@@ -64,6 +64,11 @@ describe("Needs you", () => {
     expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count').textContent).toBe("3");
   });
 
+  it("previews an alert's words without their markdown marks", async () => {
+    await open([onTask(8, { text: "**Zech: a check.** See [the page](https://example.com/a)" })]);
+    await settled(() => expect(host.querySelector(".task-dashboard-detail").textContent).toBe("Zech: a check. See the page"));
+  });
+
   it("holds nothing but alerts", async () => {
     await open([], { tasks: [task(1, { has_unread_mentions: true, has_pending_asks: true, watched: true, assignee: { kind: "user" } })] });
     await settled(() => expect(host.textContent).toContain("Nothing needs your look right now."));

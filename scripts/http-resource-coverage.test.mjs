@@ -794,7 +794,8 @@ const sourceFingerprintParts = {
   // #425: mounts the alert panel; level picks go through levelChanges.js.
   // #467: status, priority and label writes moved to taskMetadataActions.js, shared with the task chat. They still go through dispatchMetadata
   // and taskActionDispatch.js as tasks.update, tasks.close or tasks.reopen.
-  "core/trackerTaskPage.js": ["ebb1a6d5", "ea5da2b6", "71856aa4", "49457830", "4cc6600f", "a7691ce8", "b07057c2", "6474439c"],
+  // #506: the level menu wiring moved to taskLevelControl.js, shared with the task chat. Picks still go through levelChanges.js.
+  "core/trackerTaskPage.js": ["a456b90d", "97b6e38c", "a67b2de5", "ebdcabd1", "8db1ceae", "d49469bf", "c1e158ff", "21b39684"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

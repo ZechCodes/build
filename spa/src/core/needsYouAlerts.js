@@ -8,6 +8,7 @@ import { inAlertOrder, isDetached, isOpen } from "./alertModel.js";
 import { endedUnseen, kindLabel } from "./alertPanelModel.js";
 import { alertLink } from "./alertSource.js";
 import { attentionAlertsOn, heldAlert, isResolving } from "./alertStore.js";
+import { alertPlain } from "./alertText.js";
 import { bubbleHtml, countAlerts } from "./attentionBubble.js";
 import { KEYED_LIST_ATTRIBUTE } from "./domPatch.js";
 import { patchList } from "./patchList.js";
@@ -25,20 +26,20 @@ export function needsYouAlerts(deviceId, scope) {
   return inAlertOrder([...attentionAlertsOn(deviceId), ...ended].filter((alert) => inScope(alert, scope)));
 }
 
-const titleHtml = (alert) => {
+const titleHtml = (deviceId, alert) => {
   const number = alert.source?.kind === "task" && alert.source.number ? `#${alert.source.number} ` : "";
   return `${bubbleHtml(countAlerts([alert]), { className: "alert-mark", describe: () => kindLabel(alert) })}
     <span class="task-dashboard-title">${esc(number + (alert.title || ""))}</span>
-    <span class="task-dashboard-detail">${esc(alert.text)}</span>`;
+    <span class="task-dashboard-detail">${esc(alertPlain(deviceId, alert))}</span>`;
 };
 
 const linkedRowHtml = (deviceId, alert) => {
   const { href, attributes } = alertLink(deviceId, alert);
-  return `<li class="task-dashboard-row"><a class="task-dashboard-link" href="${esc(href)}"${attributes}>${titleHtml(alert)}</a></li>`;
+  return `<li class="task-dashboard-row"><a class="task-dashboard-link" href="${esc(href)}"${attributes}>${titleHtml(deviceId, alert)}</a></li>`;
 };
 
-const detachedRowHtml = (alert, expanded) => `<li class="task-dashboard-row is-detached">
-    <button type="button" class="task-dashboard-link" data-alert-expand aria-expanded="${expanded}">${titleHtml(alert)}</button>
+const detachedRowHtml = (deviceId, alert, expanded) => `<li class="task-dashboard-row is-detached">
+    <button type="button" class="task-dashboard-link" data-alert-expand aria-expanded="${expanded}">${titleHtml(deviceId, alert)}</button>
     <div class="alert-card" data-alert-card ${KEYED_LIST_ATTRIBUTE}${expanded ? "" : " hidden"}></div>
   </li>`;
 
@@ -67,7 +68,7 @@ export function createNeedsYouRows({ deviceId, nameOf }) {
     paint(list, alerts) {
       const rows = patchList(list, alerts, {
         keyOf: (alert) => alert.id,
-        render: (alert) => (isDetached(alert) ? detachedRowHtml(alert, expandedHere(alert)) : linkedRowHtml(deviceId, alert)),
+        render: (alert) => (isDetached(alert) ? detachedRowHtml(deviceId, alert, expandedHere(alert)) : linkedRowHtml(deviceId, alert)),
         wire,
       });
       rows.forEach((row, index) => cards.get(row)?.show(alerts[index]));

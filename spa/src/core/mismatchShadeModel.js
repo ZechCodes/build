@@ -17,9 +17,11 @@ import { projectNameOf } from "./inboxProjects.js";
 import { navigationDestinationOf } from "./navigationRoutes.js";
 import { projectRoute, workspaceRoute } from "./projectModel.js";
 import { assignedTo, byRecency, isFinished } from "./trackerAgentTasks.js";
+import { columnName, taskStatus } from "./trackerModel.js";
 import { workspaceDisplayName } from "./workspaceModel.js";
 
 export const TASK_CHOICE = "task";
+export const TASKS_CHOICE = "tasks";
 export const PROJECT_CHOICE = "project";
 export const WORKSPACE_CHOICE = "workspace";
 export const AGENT_CHOICE = "agent";
@@ -53,7 +55,7 @@ const agentWorkspaceKey = (row) => (row.workspaceId ? workspaceKey(row.deviceId,
 /** `local` is a chat the panel keeps to itself: the page's address never names it. */
 export const agentChat = (row, { local = false } = {}) => ({
   name: row.name, projectKey: row.projectKey, workspaceKey: agentWorkspaceKey(row),
-  ofWholeProject: !row.workspaceId, agentId: row.agentId, ownRoute: local ? null : row.route,
+  ofWholeProject: !row.workspaceId, isProjectAgent: Boolean(row.pinned && !row.workspaceId), agentId: row.agentId, ownRoute: local ? null : row.route,
 });
 
 /** A chat no cached roster lists, such as a new agent's composer. */
@@ -96,17 +98,31 @@ export function belongs(chat, place) {
 const inProgressFirst = (left, right) =>
   Number(right.status === "in_progress") - Number(left.status === "in_progress") || byRecency(left, right);
 
-/** The task a chat is about: the open one, or the one its agent is on. */
-const chatTask = (chat, record) => chat.task
-  || (record?.tasks || []).filter((task) => assignedTo(task, chat.agentId) && !isFinished(task)).sort(inProgressFirst)[0];
+/** Whether the chat's agent holds a task. The project's own agent is also
+ *  assigned work by its role, which names no agent. */
+const holds = (chat, task) => assignedTo(task, chat.agentId)
+  || (Boolean(chat.isProjectAgent) && task.assignee?.kind === "project_agent");
 
-function taskChoice({ chat, record, feed }) {
-  const task = chatTask(chat, record);
-  const project = projectAt(feed, chat.projectKey);
-  return task && project && {
-    act: TASK_CHOICE, kind: "Task", name: taskName(task),
-    route: { name: "trackerTask", deviceId: project.deviceId, projectId: project.id, taskId: task.id },
+const taskRoute = (project, task) =>
+  ({ name: "trackerTask", deviceId: project.deviceId, projectId: project.id, taskId: task.id });
+
+/** The unfinished tasks of the chat's agent, to pick one from. */
+function tasksChoice(chat, record, project) {
+  const tasks = (record?.tasks || []).filter((task) => holds(chat, task) && !isFinished(task)).sort(inProgressFirst);
+  return tasks.length > 0 && {
+    act: TASKS_CHOICE, kind: "Task", name: "",
+    tasks: tasks.map((task) => ({
+      id: task.id, name: taskName(task), status: columnName(record.columns, taskStatus(task)), route: taskRoute(project, task),
+    })),
   };
+}
+
+/** An open task's discussion is about that task; an agent's chat, about any it holds. */
+function taskChoice({ chat, record, feed }) {
+  const project = projectAt(feed, chat.projectKey);
+  if (!project) return null;
+  if (!chat.task) return tasksChoice(chat, record, project);
+  return { act: TASK_CHOICE, kind: "Task", name: taskName(chat.task), route: taskRoute(project, chat.task) };
 }
 
 function projectChoice({ chat, feed }) {
@@ -143,15 +159,17 @@ function workspaceAgentChoice({ place, rows }) {
   return agentChoice("Workspace agent", rows.filter((row) => agentWorkspaceKey(row) === place.key).sort(liveThenRecent)[0]);
 }
 
-const pickChoice = () => ({ act: PICK_CHOICE, kind: "Another agent", name: "" });
+const pickChoice = () => ({ act: PICK_CHOICE, kind: "Agent", name: "" });
+
+const HEADING = "Jump To";
 
 const SHADES = {
   [CHAT_SIDE]: {
-    covers: PAGE_SIDE, heading: "This page isn’t where the open chat belongs",
-    names: ({ place }) => place.name, choices: [taskChoice, projectChoice, workspaceChoice],
+    covers: PAGE_SIDE,
+    names: ({ place }) => place.name, choices: [projectChoice, workspaceChoice, taskChoice],
   },
   [PAGE_SIDE]: {
-    covers: CHAT_SIDE, heading: "This chat doesn’t belong to the open page",
+    covers: CHAT_SIDE,
     names: ({ chat }) => chat.name, choices: [projectAgentChoice, workspaceAgentChoice, pickChoice],
   },
 };
@@ -159,7 +177,10 @@ const SHADES = {
 /** The shade over the side the reader is not on, or null when nothing is greyed. */
 export function shadeModel({ place, chat, side, feed, rows, record }) {
   if (!place || !chat || belongs(chat, place)) return null;
-  const { covers, heading, names, choices } = SHADES[side];
+  const { covers, names, choices } = SHADES[side];
   const facts = { place, chat, feed, rows, record };
-  return { covers, heading, note: `Switch to ${names(facts)}`, choices: choices.map((choice) => choice(facts)).filter(Boolean) };
+  return {
+    covers, heading: HEADING, note: `Move back to ${names(facts)}`,
+    choices: choices.map((choice) => choice(facts)).filter(Boolean),
+  };
 }

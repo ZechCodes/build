@@ -98,11 +98,34 @@ describe("the shade", () => {
       task("z", 3, { ...held("builder"), status: "in_progress", state: "closed" })] };
     const model = shade({ record });
     expect(model.covers).toBe("page");
-    expect(model.note).toBe("Switch to Landing");
-    expect(kinds(model)).toEqual(["Task", "Project", "Workspace"]);
-    expect(named(model, "Task")).toMatchObject({ name: "#2 Task 2", route: { name: "trackerTask", deviceId: DEVICE, projectId: "build", taskId: "b" } });
+    expect(model.heading).toBe("Jump To");
+    expect(model.note).toBe("Move back to Landing");
+    expect(kinds(model)).toEqual(["Project", "Workspace", "Task"]);
+    expect(named(model, "Task")).toMatchObject({ act: "tasks", name: "" });
     expect(named(model, "Project")).toMatchObject({ name: "Build", route: { name: "project", projectId: "build" } });
     expect(named(model, "Workspace")).toMatchObject({ name: "Payment work", route: { name: "workspace", workspaceId: "pay" } });
+  });
+  it("lists the agent's unfinished tasks, in progress first and then the last moved", () => {
+    const at = (day) => ({ updated_at: `2026-12-${day}T00:00:00Z` });
+    const record = { tasks: [
+      task("old", 1, { ...held("builder"), ...at("01"), status: "ready" }), task("review", 2, { ...held("builder"), ...at("22"), status: "in_review" }),
+      task("doing", 3, { ...held("builder"), ...at("02"), status: "in_progress" }), task("done", 4, { ...held("builder"), status: "done" }),
+      task("closed", 5, { ...held("builder"), status: "in_progress", state: "closed" }), task("other", 6, held("writer")), task("nobody", 7)] };
+    const { tasks } = named(shade({ record }), "Task");
+    expect(tasks.map(({ id, name, status }) => [id, name, status])).toEqual([
+      ["doing", "#3 Task 3", "In progress"], ["review", "#2 Task 2", "In review"], ["old", "#1 Task 1", "Ready"]]);
+    expect(tasks[0].route).toEqual({ name: "trackerTask", deviceId: DEVICE, projectId: "build", taskId: "doing" });
+  });
+  it("leaves the task list out when every task is finished or the list is unread", () => {
+    expect(kinds(shade({ record: { tasks: [task("a", 1, { ...held("builder"), status: "done" })] } }))).toEqual(["Project", "Workspace"]);
+    expect(kinds(shade({ record: null }))).toEqual(["Project", "Workspace"]);
+  });
+  it("counts what is assigned to the project agent by role as that agent's, and nobody else's", () => {
+    const record = { tasks: [task("role", 1, { assignee: { kind: "project_agent" } }), task("id", 2, held("coordinator"))] };
+    const listed = (row) => named(shade({ place: SITE, chat: agentChat(row), record }), "Task")?.tasks.map(({ id }) => id);
+    expect(listed(coordinator)).toEqual(["id", "role"]);
+    expect(listed(planner)).toBeUndefined();
+    expect(listed(builder)).toBeUndefined();
   });
   it("offers only what exists", () => {
     expect(kinds(shade())).toEqual(["Project", "Workspace"]);
@@ -119,24 +142,24 @@ describe("the shade", () => {
   it("offers an open task itself, its project and its agent's workspace", () => {
     const tasks = [task("a", 1, held("builder"))];
     const model = shade({ chat: openTask(tasks, "a"), record: { tasks } });
-    expect(kinds(model)).toEqual(["Task", "Project", "Workspace"]);
-    expect(named(model, "Task").route.taskId).toBe("a");
+    expect(kinds(model)).toEqual(["Project", "Workspace", "Task"]);
+    expect(named(model, "Task")).toMatchObject({ act: "task", name: "#1 Task 1", route: { taskId: "a" } });
   });
   it("covers the chat while the reader is on the page, and offers chats that match", () => {
     const model = shade({ side: "page", place: PAY, chat: agentChat(writer) });
     expect(model.covers).toBe("chat");
-    expect(model.note).toBe("Switch to writer");
-    expect(kinds(model)).toEqual(["Project agent", "Workspace agent", "Another agent"]);
+    expect(model.note).toBe("Move back to writer");
+    expect(kinds(model)).toEqual(["Project agent", "Workspace agent", "Agent"]);
     expect(named(model, "Project agent").row).toBe(coordinator);
     // The one most recently heard from, never a finished one ahead of it.
     expect(named(model, "Workspace agent").row).toBe(checker);
   });
   it("offers a workspace agent only on a workspace, and a project agent only where one is known", () => {
-    expect(kinds(shade({ side: "page", place: BUILD, chat: agentChat(editor) }))).toEqual(["Project agent", "Another agent"]);
-    expect(kinds(shade({ side: "page", place: SITE, chat: agentChat(builder) }))).toEqual(["Another agent"]);
+    expect(kinds(shade({ side: "page", place: BUILD, chat: agentChat(editor) }))).toEqual(["Project agent", "Agent"]);
+    expect(kinds(shade({ side: "page", place: SITE, chat: agentChat(builder) }))).toEqual(["Agent"]);
   });
   it("names an open task by its number and title", () => {
     const tasks = [task("a", 1, held("builder"))];
-    expect(shade({ side: "page", chat: openTask(tasks, "a") }).note).toBe("Switch to #1 Task 1");
+    expect(shade({ side: "page", chat: openTask(tasks, "a") }).note).toBe("Move back to #1 Task 1");
   });
 });

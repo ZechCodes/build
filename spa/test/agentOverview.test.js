@@ -232,6 +232,22 @@ describe("expanded agent overview", () => {
     reader.close();
   });
 
+  it("marks a muted agent with the level's crossed-out bell (#506)", async () => {
+    await cache.writeCached(rosterAddress, { kind: "branch", run_id: "run-overview", agents: [agent("A", { watched: false, level: "muted" })] });
+    const paints = [];
+    const reader = overview.createAgentOverview({ scope,
+      sources: () => [{ slot: "current", kind: "branch", entityId: "run-overview", address: rosterAddress }],
+      onRows: (rows) => paints.push(rows),
+    });
+    reader.open();
+    await vi.waitFor(() => expect(paints.at(-1)?.[0]?.watching).toBe(false));
+    const html = overview.overviewHtml(paints.at(-1));
+    expect(html).toContain('aria-label="Muted"');
+    expect(html).toContain("lucide-bell-off");
+    expect(html).not.toContain("lucide-eye-off");
+    reader.close();
+  });
+
   it("draws no + on a workspace that takes no new agent, and keeps its heading", () => {
     const workspaces = [{ workspaceId: "ws-held", name: "Held" }, { workspaceId: "ws-ready", name: "Ready" }];
     const html = overview.overviewHtml([], { workspaces, takesNewAgent: (workspaceId) => workspaceId !== "ws-held" });

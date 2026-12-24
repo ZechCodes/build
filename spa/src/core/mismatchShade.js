@@ -16,14 +16,15 @@ import { $ } from "../dom.js";
 import {
   focusConversation, openConversation, openConversationPage, selectedConversationKey, selectedTask, subscribeConversation,
 } from "./conversationHost.js";
+import { createAnchoredMenu } from "./anchoredMenu.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { CHAT_SIDE, PAGE_SIDE, focusedSide, setFocusedSide, subscribeFocusedSide, watchFocusedSide } from "./focusedSide.js";
 import { everyAgentRow } from "./inboxConversations.js";
 import { layoutFloats, layoutState, paneShown, subscribeLayout } from "./layoutController.js";
 import { pageBesidePanel, paneVisibility } from "./layoutModel.js";
 import { subscribeCache } from "./localCache.js";
-import { AGENT_CHOICE, PICK_CHOICE, agentChat, belongs, placeOf, routeChat, shadeModel, taskChat } from "./mismatchShadeModel.js";
-import { shadeHtml } from "./mismatchShadeRender.js";
+import { AGENT_CHOICE, PICK_CHOICE, TASKS_CHOICE, agentChat, belongs, placeOf, routeChat, shadeModel, taskChat } from "./mismatchShadeModel.js";
+import { TASKS_BUTTON, shadeHtml } from "./mismatchShadeRender.js";
 import { hide, reveal, settleHidden } from "./motion.js";
 import { createShadeCover } from "./shadeCover.js";
 import { chosenChat, keepPanelOverPage, subscribeChat } from "./shell.js";
@@ -45,8 +46,11 @@ function focusPage() {
 const FOCUS_SIDE = { [PAGE_SIDE]: focusPage, [CHAT_SIDE]: focusConversation };
 const otherSide = (side) => (side === PAGE_SIDE ? CHAT_SIDE : PAGE_SIDE);
 
-/** One side's shade: a sibling laid over everything else in its host. */
-function createShade(side, onPress) {
+const OPEN_LIST = '[aria-expanded="true"]';
+
+/** One side's shade: a sibling laid over everything else in its host.
+ *  `onRedraw()` hears its buttons change or go. */
+function createShade(side, { onPress, onKey, onRedraw }) {
   const host = $(HOSTS[side]);
   const element = document.createElement("div");
   element.className = "mismatch-shade";
@@ -55,8 +59,21 @@ function createShade(side, onPress) {
   element.toggleAttribute("data-keeps-panel", true);
   element.setAttribute("role", "group");
   element.setAttribute("aria-label", LABELS[side]);
+  // A press on the bare shade focuses it, not the greyed side it stands in,
+  // which would count as turning there before the press is over.
+  element.tabIndex = -1;
   element.hidden = true;
-  element.addEventListener("click", onPress);
+  // A press that shuts a list opened from here is spent on that. Heard on the
+  // window, before the list's own watch on the document shuts it.
+  let shutsList = false;
+  const onPointerDown = () => { shutsList = Boolean(element.querySelector(OPEN_LIST)); };
+  window.addEventListener("pointerdown", onPointerDown, true);
+  element.addEventListener("click", (event) => {
+    const spent = shutsList;
+    shutsList = false;
+    onPress(event, { spent });
+  });
+  element.addEventListener("keydown", onKey);
   host?.append(element);
   let html = "";
   let covering = false;
@@ -68,6 +85,7 @@ function createShade(side, onPress) {
     const next = shadeHtml(model);
     if (next === html) return;
     html = next;
+    onRedraw();
     patchInnerHtml(element, next);
   }
 
@@ -84,6 +102,7 @@ function createShade(side, onPress) {
   function lift() {
     if (!covering) return;
     covering = false;
+    onRedraw();
     const held = element.contains(document.activeElement);
     if (held) document.activeElement.blur();
     under?.lift();
@@ -96,6 +115,7 @@ function createShade(side, onPress) {
     cover, lift,
     dispose() {
       under?.lift();
+      window.removeEventListener("pointerdown", onPointerDown, true);
       settleHidden(element);
       element.remove();
     },
@@ -148,7 +168,23 @@ export function mountMismatchShade() {
   let queued = false;
   let disposed = false;
   const tasks = followTasks(schedule);
-  const shades = Object.fromEntries([PAGE_SIDE, CHAT_SIDE].map((side) => [side, createShade(side, onPress)]));
+  const tasksMenu = createAnchoredMenu(document, {
+    title: "Tasks",
+    className: "shade-tasks",
+    ownerSelector: TASKS_BUTTON,
+    align: "start",
+    itemsFor: () => listedTasks().map(({ id, name, status }) => ({ id, label: name, description: status })),
+    onChoose: (id) => {
+      const chosen = listedTasks().find((task) => task.id === id);
+      if (chosen) void openPage(chosen);
+    },
+  });
+  const heard = { onPress, onKey: tasksMenu.onKey, onRedraw: tasksMenu.close };
+  const shades = Object.fromEntries([PAGE_SIDE, CHAT_SIDE].map((side) => [side, createShade(side, heard)]));
+
+  function listedTasks() {
+    return model?.choices.find((choice) => choice.act === TASKS_CHOICE)?.tasks || [];
+  }
 
   function openAgentChat(rows) {
     const chosen = chosenChat();
@@ -216,15 +252,16 @@ export function mountMismatchShade() {
 
   const ACTS = {
     [AGENT_CHOICE]: ({ row }) => openChat(row),
+    [TASKS_CHOICE]: (_choice, button) => tasksMenu.toggle(button),
     [PICK_CHOICE]: (_choice, button) => openAgentsMenu(button, { pick: pickAgent }),
   };
 
-  function onPress(event) {
+  function onPress(event, { spent }) {
     if (!model) return;
     const button = event.target.closest("[data-shade-choice]");
     const choice = button && model.choices[Number(button.dataset.shadeChoice)];
-    if (!choice) switchTo(model.covers);
-    else (ACTS[choice.act] || openPage)(choice, button);
+    if (choice) (ACTS[choice.act] || openPage)(choice, button);
+    else if (!spent) switchTo(model.covers);
   }
 
   /** Opening the floating panel on a conversation is turning to it. */
@@ -239,7 +276,7 @@ export function mountMismatchShade() {
   gate.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   const stops = [
     watchFocusedSide(), subscribeFocusedSide(schedule), subscribeChat(schedule), subscribeConversation(schedule),
-    subscribeLayout(onLayout), () => gate.disconnect(), tasks.dispose,
+    subscribeLayout(onLayout), () => gate.disconnect(), tasks.dispose, tasksMenu.dispose,
     subscribeFeed((next) => {
       feed = next;
       schedule();

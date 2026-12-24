@@ -1320,6 +1320,8 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 .splitmenu .mi[aria-disabled="true"] { opacity:.5; cursor:default; }
 .splitmenu .mi .mt { color:var(--ink); font-weight:550; }
 .splitmenu .mi .md { color:var(--dim); font-size:11px; }
+.splitmenu .mi .mt:has(> svg) { display:flex; align-items:center; gap:6px; }
+.splitmenu .mi .mt > svg { flex:none; width:14px; height:14px; }
 /* A destructive option (force push) is named in red where it is READ — in the
    list, next to the ones it is being chosen over — never on the button chrome. */
 .splitmenu .mi.danger .mt { color:var(--red); }
@@ -2226,6 +2228,21 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-activity-group-head { position:relative; display:flex; align-items:baseline; gap:7px; min-block-size:18px; }
 .thread-activity-group-head > .thread-activity-preview { flex-basis:0; }
 .thread-activity-group-head time { flex:none; margin-inline-start:auto; }
+/* What went wrong inside the group, beside its count. On a narrow line the
+   preview goes, whole, and then the date, so the count is never cut. Two kinds
+   of trouble need the room sooner. */
+.thread-activity-group-head { container-type:inline-size; }
+.thread-activity-trouble { flex:none; color:var(--red); font-weight:600; white-space:nowrap; }
+.thread-activity-trouble > [aria-hidden] { margin-inline-end:4px; }
+@container (max-width: 420px) {
+  .thread-activity-trouble + .thread-activity-preview { display:none; }
+}
+@container (max-width: 330px) {
+  .thread-activity-trouble[data-kinds="2"] ~ time { display:none; }
+}
+@container (max-width: 280px) {
+  .thread-activity-trouble ~ time { display:none; }
+}
 .thread-activity-group:has(> .thread-activity-group-meta:not(:empty)) {
   display:grid; grid-template-columns:minmax(0, 1fr) auto; column-gap:7px;
 }

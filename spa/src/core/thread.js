@@ -29,7 +29,7 @@ import { mountComposerExpansion } from "./composerExpansion.js";
 import { mountVoiceMessage } from "./voiceMessage.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { mountSplitMenu } from "./splitButton.js";
-import { outcomeMarkHtml } from "./outcomeMark.js";
+import { outcomeMarkHtml, troubleMarkHtml } from "./outcomeMark.js";
 import { providerLabel } from "./modelPicker.js";
 import { viewingContextChipsHtml } from "./viewingContext.js";
 import { contextGateHtml } from "./chatContextGate.js";
@@ -45,7 +45,7 @@ import { setMotionRowHtml } from "./motion.js";
 import { setAttr } from "../dom.js";
 import { taskCardHtml } from "./trackerMessageCard.js";
 import { taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
-import { chatTaskNoticeOf, noticeLineText, taskNoticeLineHtml } from "./trackerNotice.js";
+import { chatTaskNoticeOf, noticeLineText, noticeTrouble, taskNoticeLineHtml } from "./trackerNotice.js";
 import { threadTaskEvents } from "./threadTaskEvents.js";
 import { scrollWithin } from "./scrollWithin.js";
 import { buildNoticeSummary, noticeHasMore } from "./buildNoticeLine.js";
@@ -1584,12 +1584,22 @@ function activityToggleLabel(count, open) {
   return `See ${count} past ${count === 1 ? "action" : "actions"}`;
 }
 
-function activityRunHeaderHtml(summary, hiddenCount, open, rows) {
+/// Events print their own time, and task lines and Build's notices print none.
+const printsTime = (row) => row.item?.type !== "message" && Boolean(row.item?.data?.created_at);
+
+/// A group with every row in view needs no line of its own. It says only the
+/// time, and only for rows that say none themselves.
+const shownGroupMetaHtml = (summary, rows) =>
+  `<div class="thread-activity-group-meta">${rows.some(printsTime) ? "" : timeHtml(summary.createdAt)}</div>`;
+
+const troubleOfRun = (run) => run.flatMap((row) => row.activity.troubles);
+
+function activityRunHeaderHtml(summary, hiddenCount, open, rows, troubles) {
+  if (hiddenCount === 0) return shownGroupMetaHtml(summary, rows);
   const metadata = `${toolOutcomeHtml(summary.outcome)}${timeHtml(summary.createdAt)}`;
-  if (hiddenCount === 0) return `<div class="thread-activity-group-meta">${metadata}</div>`;
   const preview = !open && !rows.length ? `<span class="thread-activity-preview">${esc(summary.meat)}</span>` : "";
   return `<div class="thread-activity-group-head">
-    <button type="button" class="thread-activity-group-toggle" aria-expanded="${open}">${activityToggleLabel(hiddenCount, open)}</button>${preview}${metadata}
+    <button type="button" class="thread-activity-group-toggle" aria-expanded="${open}">${activityToggleLabel(hiddenCount, open)}</button>${troubleMarkHtml(troubles)}${preview}${metadata}
   </div>`;
 }
 
@@ -1679,7 +1689,7 @@ function runEntry(run, digests, view, trailing) {
     const preview = open ? collapsedRows() : runRows();
     const hiddenCount = summary.count - actionRowCount(preview);
     const hasDisclosure = trailing ? !showAll && hiddenCount > 1 : hiddenCount > 0;
-    const head = activityRunHeaderHtml(summary, hasDisclosure ? hiddenCount : 0, open, preview);
+    const head = activityRunHeaderHtml(summary, hasDisclosure ? hiddenCount : 0, open, preview, troubleOfRun(run));
     return activityRunHtml(span, head, runRows(), open);
   });
   return Object.defineProperty(entry, "runRows", { value: runRows });
@@ -1816,6 +1826,8 @@ function threadFolding(items, agentLabel, place) {
     };
   };
   const rowsUnder = (item) => standingFor(item, new Set()).map((held) => ({ sequence: sequenceOf(held) }));
+  const troublesUnder = (item) => standingFor(item, new Set())
+    .map((held) => EVENT_META[held.data?.event]?.trouble).filter(Boolean);
   const toolCallsUnder = (item) =>
     standingFor(item, new Set())
       .filter((held) => (held.data || {}).event === TOOL_CALL_KIND)
@@ -1834,7 +1846,7 @@ function threadFolding(items, agentLabel, place) {
     }
     return at;
   };
-  return { foldedItems, foldedChildrenHtmlOf, rowsUnder, toolCallsUnder, ownerSequenceOf, place };
+  return { foldedItems, foldedChildrenHtmlOf, rowsUnder, troublesUnder, toolCallsUnder, ownerSequenceOf, place };
 }
 
 export function revealThreadSequence(scroller, sequence) {
@@ -1904,6 +1916,7 @@ function activityRow(item, index, agentLabel, folding) {
       // calls among them are what the head's line is drawn from.
       rows: folding.rowsUnder(item),
       toolCalls: folding.toolCallsUnder(item),
+      troubles: folding.troublesUnder(item),
     },
   });
 }
@@ -1942,6 +1955,7 @@ function statusLineActivity(message, { place, agentLabels, notice }) {
     createdAt: message.created_at,
     rows: [{ sequence }],
     toolCalls: [],
+    troubles: [noticeTrouble(notice)].filter(Boolean),
   };
 }
 

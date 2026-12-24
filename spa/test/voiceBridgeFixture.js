@@ -69,11 +69,17 @@ async function connectWebrtc({ greeting }, answer) {
   return { context };
 }
 
+/** The same bridge from before it had the named capabilities. */
+function repliesWithout({ opening, greeting }, names) {
+  const older = (offer) => ({ ...offer, capabilities: offer.capabilities.filter((name) => !names.includes(name)) });
+  return { opening: { ...opening, greeting: older(opening.greeting) }, greeting: { ...greeting, result: older(greeting.result) } };
+}
+
 const connectors = { https: connectHttps, webrtc: connectWebrtc };
 
 /** Read one bridge's replies for the file, and connect the app on them.
  *  `answer(method, params)` stands for the bridge; without one, every request
- *  after the greeting is refused. */
+ *  after the greeting is refused. `without` names capabilities it lacks. */
 export function useVoiceBridge() {
   let replies;
   beforeAll(async () => { replies = await printedReplies(); }, BRIDGE_FIXTURE_TEST_MS);
@@ -102,6 +108,7 @@ export function useVoiceBridge() {
 
   return {
     replies: () => replies,
-    connect: ({ transport = "https", answer = refuse } = {}) => connectors[transport](replies, answer),
+    connect: ({ transport = "https", answer = refuse, without = [] } = {}) =>
+      connectors[transport](repliesWithout(replies, without), answer),
   };
 }

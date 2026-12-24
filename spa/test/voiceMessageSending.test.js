@@ -40,9 +40,9 @@ function threadLog() {
   };
 }
 
-async function voiceOn(transport, { post, lookup, permission = "ask", preview = vi.fn(async () => true) }) {
+async function voiceOn(transport, { post, lookup, permission = "ask", preview = vi.fn(async () => true), without = [] }) {
   const posts = [];
-  const { context } = await bridge.connect({ transport, answer: async (method, params) => {
+  const { context } = await bridge.connect({ transport, without, answer: async (method, params) => {
     if (method === "thread.post") { posts.push({ ...params }); return post(params, posts.length); }
     if (method === "thread.operation") return lookup(params);
     throw refusal("unavailable");
@@ -122,6 +122,25 @@ it.each([
   expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }), { status: "unknown" });
 });
 
+it.each(TRANSPORTS.flatMap((transport) => ["conflict", "invalid_params", "unavailable", "not_found"].map((code) => [code, transport])))(
+  "says a message the bridge refused at once with %s over %s was not sent", async (code, transport) => {
+    const { posts, report, send } = await voiceOn(transport, { post: () => { throw refusal(code); } });
+    await expect(send()).resolves.toEqual({ error: "message_not_sent" });
+    expect(posts).toHaveLength(1);
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }), { error: "message_not_sent" });
+  });
+
+it.each(TRANSPORTS)("says the outcome is unknown when the chat is cleared while the bridge takes the message over %s", async (transport) => {
+  const log = threadLog();
+  const { context, posts, send } = await voiceOn(transport, { post: (params) => {
+    context.chatRepository.observeThreadGeneration("conversation-3", "thread-4", 2);
+    return log.accept(params);
+  } });
+  await expect(send()).resolves.toEqual({ status: "unknown" });
+  expect(posts).toHaveLength(1);
+  expect(log.taken.size).toBe(1);
+});
+
 it("says a message the bridge refused on its second try was not sent", async () => {
   const { send } = await voiceOn("https", {
     post: (_, attempt) => { throw attempt === 1 ? lostReply() : refusal("conflict"); },
@@ -144,6 +163,36 @@ it.each([
   change(context);
   question.continue();
   await expect(sending).resolves.toEqual(outcome);
+  expect(posts).toEqual([]);
+});
+
+it.each(TRANSPORTS)("drops a waiting message over %s when the agent's model changes before its turn", async (transport) => {
+  const log = threadLog();
+  const firstPosted = Promise.withResolvers();
+  const firstReply = Promise.withResolvers();
+  const { context, posts, send } = await voiceOn(transport, {
+    post: async (params, attempt) => {
+      if (attempt === 1) { firstPosted.resolve(); await firstReply.promise; }
+      return log.accept(params);
+    },
+  });
+  const chat = context.chatRepository.controller({ ...row.target, threadGenerationRevision: 1 });
+  const queued = vi.spyOn(chat, "sendInOrder");
+  const first = send();
+  await firstPosted.promise;
+  const waiting = send();
+  await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(2));
+  chat.absorbAgent({ id: "agent-1", choice_revision: 3, model: "other" });
+  firstReply.resolve();
+  await expect(first).resolves.toEqual({ status: "queued" });
+  await expect(waiting).resolves.toEqual({ error: "stale" });
+  expect(posts).toHaveLength(1);
+});
+
+it.each(TRANSPORTS)("refuses over %s before asking when the bridge can't look a message up again", async (transport) => {
+  const { posts, preview, send } = await voiceOn(transport, { post: threadLog().accept, without: ["threads.postOperations"] });
+  await expect(send()).resolves.toEqual({ error: "agent_cannot_receive_voice_instruction" });
+  expect(preview).not.toHaveBeenCalled();
   expect(posts).toEqual([]);
 });
 

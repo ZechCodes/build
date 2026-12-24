@@ -44,6 +44,13 @@ function postState(receipt) {
   return OUTCOMES[standing(receipt)] || accepted;
 }
 
+/** A send that threw was refused only if the chat recorded a refusal. Anything
+ * else, such as an error after the bridge replied, leaves the outcome open. */
+function thrownState(controller, { operationId }) {
+  const kept = controller.recoveries().find((recovery) => recovery.operationId === operationId);
+  return kept?.status === "rejected" ? OUTCOMES.failed : OUTCOMES.unknown;
+}
+
 function instructionPlan(row, args, directory) {
   const target = chatTarget(row);
   if (!target) return blocked("agent_cannot_receive_voice_instruction");
@@ -70,7 +77,7 @@ function instructionPlan(row, args, directory) {
         });
         return outcome;
       } catch {
-        return { status: "unknown" };
+        return thrownState(controller, submission);
       }
     },
   };

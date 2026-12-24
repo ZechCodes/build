@@ -262,13 +262,20 @@ const olderThanHeld = (arrived, held) => !!held && latestItemSequence(arrived) <
  * arrive in.
  */
 export function mergeThreadItems(held = [], arriving = []) {
-  const byKey = new Map(held.map((item) => [threadItemKey(item), item]));
+  const byKey = new Map();
+  // The stand-ins alone, so an arrival is not looked for among everything held.
+  const standIns = new Map();
+  const put = (item) => {
+    const key = threadItemKey(item);
+    byKey.set(key, item);
+    if (isProvisionalItem(item)) standIns.set(key, item);
+  };
+  held.forEach(put);
   for (const arrived of arriving) {
-    for (const [key, item] of [...byKey]) {
-      if (isProvisionalItem(item) && standsInFor(item, arrived)) byKey.delete(key);
+    for (const [key, item] of standIns) {
+      if (standsInFor(item, arrived) && standIns.delete(key)) byKey.delete(key);
     }
-    const key = threadItemKey(arrived);
-    if (!olderThanHeld(arrived, byKey.get(key))) byKey.set(key, arrived);
+    if (!olderThanHeld(arrived, byKey.get(threadItemKey(arrived)))) put(arrived);
   }
   return [...byKey.values()].sort((one, other) => orderingSequence(one) - orderingSequence(other));
 }

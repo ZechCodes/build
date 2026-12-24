@@ -6,6 +6,7 @@ use super::project_coordinator::{a_repo, a_state_root, add_worker, booted, ensur
 use super::*;
 use crate::mcp::BridgeAction;
 use crate::project_library::wire::{AssetParams, Library};
+use crate::project_library::NewVersion;
 
 struct Fixture {
     _home: tempfile::TempDir,
@@ -178,6 +179,64 @@ async fn a_link_is_never_followed_into_the_library() {
     assert!(fx.library().assets.is_empty());
 }
 
+/// A page folder is read file by file, and each is checked by itself.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_folder_that_links_to_a_file_is_refused() {
+    let whole: [(&str, &[u8]); 4] = [
+        (
+            "page.json",
+            br#"{"api":1,"id":"plan","title":"Plan","styles":["style.css"],"scripts":["page.js"]}"#,
+        ),
+        ("index.html", b"<h1>Plan</h1>"),
+        ("style.css", b"h1{}"),
+        ("page.js", b"go()"),
+    ];
+    let mut fx = Fixture::new();
+    for (name, content) in whole {
+        fx.file(&format!("plan/{name}"), content);
+    }
+    let folder = fx.files.path().join("plan");
+    let path = folder.to_str().unwrap().to_owned();
+    for (name, _) in whole {
+        let kept = fx.files.path().join(name);
+        std::fs::rename(folder.join(name), &kept).unwrap();
+        std::os::unix::fs::symlink(&kept, folder.join(name)).unwrap();
+        let refused = fx.act(BridgeAction::PublishPage { path: path.clone() });
+        assert!(refused.is_err(), "{name}");
+        assert!(fx.library().pages.is_empty(), "{name}");
+        std::fs::rename(&kept, folder.join(name)).unwrap();
+    }
+    fx.act(BridgeAction::PublishPage { path }).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deleting_the_project_follows_no_link_out_of_its_library() {
+    for part in ["", "assets", "pages"] {
+        let mut fx = Fixture::new();
+        fx.publish(b"one", None);
+        let home = fx.state.project_library.project_home(&fx.project_id);
+        let inside = if part.is_empty() {
+            home.clone()
+        } else {
+            home.join(part)
+        };
+        let outside = fx.files.path().join("outside");
+        std::fs::rename(&inside, &outside).unwrap();
+        std::fs::write(outside.join("kept"), "kept").unwrap();
+        std::os::unix::fs::symlink(&outside, &inside).unwrap();
+
+        let deleted = fx.state.handle(req(
+            "project.delete",
+            json!({ "project_id": fx.project_id, "confirm": true }),
+        ));
+        assert_eq!(deleted["ok"], true, "{part:?}: {deleted}");
+        assert!(std::fs::symlink_metadata(&home).is_err(), "{part:?}");
+        assert!(outside.join("kept").exists(), "{part:?}");
+    }
+}
+
 #[tokio::test]
 async fn deleting_the_project_removes_its_library_and_no_other() {
     let mut fx = Fixture::new();
@@ -185,8 +244,20 @@ async fn deleting_the_project_removes_its_library_and_no_other() {
     let home = fx.state.project_library.project_home(&fx.project_id);
     let (_other_home, other_repo) = a_repo();
     let other = added_project(&mut fx.state, &other_repo);
-    let others = fx.state.project_library.project_home(&other);
-    std::fs::create_dir_all(&others).unwrap();
+    let content = b"another project's";
+    let others = NewVersion {
+        asset_id: None,
+        name: None,
+        file_name: "brief.md".into(),
+        mime: "text/markdown".into(),
+        content: content.to_vec(),
+        agent_id: "agent-1".into(),
+        task: None,
+        note: None,
+        created_at: "2026-12-23T00:00:00Z".into(),
+    };
+    let library = fx.state.project_library.clone();
+    let kept = library.publish_asset(&other, others).unwrap();
     assert!(home.exists());
 
     let deleted = fx.state.handle(req(
@@ -195,7 +266,19 @@ async fn deleting_the_project_removes_its_library_and_no_other() {
     ));
     assert_eq!(deleted["ok"], true, "{deleted}");
     assert!(!home.exists());
-    assert!(others.exists());
+    let piece = library
+        .asset_piece(&AssetParams {
+            project_id: other,
+            asset_id: kept.id,
+            version: 1,
+            offset: 0,
+            length: None,
+        })
+        .unwrap();
+    assert_eq!(
+        crate::encoding::b64decode(&piece.content_b64).unwrap(),
+        content
+    );
 }
 
 /// Everything the wire answers of the library as it stands: what a browser

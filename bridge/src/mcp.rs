@@ -5390,6 +5390,19 @@ mod tests {
         ));
     }
 
+    /// Nor does one say where a workspace is stored: that is the operator's to
+    /// set, with `buildctl`.
+    #[test]
+    fn a_path_in_a_create_workspace_call_goes_no_further_than_the_parser() {
+        for field in ["path", "root", "location"] {
+            let arguments = json!({ "name": "one", field: "/elsewhere" }).to_string();
+            assert!(matches!(
+                project_call("create_workspace", &arguments).action,
+                Some(BridgeAction::CreateWorkspace { ref name, isolation: None }) if name == "one"
+            ));
+        }
+    }
+
     #[test]
     fn every_agent_creation_tool_requires_a_name() {
         let tools = project().tools();

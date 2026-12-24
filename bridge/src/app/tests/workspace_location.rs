@@ -179,6 +179,35 @@ fn creating_without_the_drive_is_refused_with_no_fallback() {
     fixture.placed();
 }
 
+/// A location is the operator's to set, with `buildctl`. A client that names
+/// one gets the workspace where the setting puts it.
+#[test]
+fn a_client_cannot_choose_where_a_workspace_goes() {
+    let (mut fixture, _old) = Fixture::new();
+    let registry = fixture.base().join("worktrees/workspaces");
+    let settings = || {
+        [
+            ".workspace-locations.json",
+            ".workspace-locations.active.json",
+        ]
+        .map(|name| std::fs::read(registry.join(name)).unwrap())
+    };
+    let before = settings();
+    let chosen = fixture.base().join("chosen");
+    std::fs::create_dir(&chosen).unwrap();
+    std::fs::write(chosen.join(".build-workspace-location"), "drive-id\n").unwrap();
+    for field in ["path", "root", "location", "active", "locations"] {
+        let mut params = json!({"project_id":fixture.project,"name":field,"isolation":"worktree"});
+        params[field] = json!(chosen);
+        let created = call(&mut fixture.app, "workspace.create", params);
+        let id = created["workspace_id"].as_str().unwrap();
+        let root = &fixture.app.workspaces.get(id).unwrap().root;
+        assert!(root.starts_with(fixture.base().join("drive")), "{root:?}");
+    }
+    assert_eq!(std::fs::read_dir(&chosen).unwrap().count(), 1);
+    assert!(settings() == before, "a client changed the settings");
+}
+
 #[test]
 fn losing_the_drive_while_running_archives_nothing() {
     let (mut fixture, _old) = Fixture::new();

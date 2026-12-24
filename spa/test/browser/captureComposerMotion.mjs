@@ -3,10 +3,10 @@
 // composer's bottom edge travels, when a reversed change jumps, or when
 // anything moves under reduced motion.
 // Run from spa/: node test/browser/captureComposerMotion.mjs <directory>
-import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { recordScreencast } from "./screencast.mjs";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Name the directory the captures go to");
@@ -60,26 +60,6 @@ const CHANGES = [
   ["panel closes again", "panel", 1, toggle],
 ];
 
-async function record(page, name, run) {
-  const client = await page.context().newCDPSession(page);
-  const shots = [];
-  client.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
-    shots.push({ data, at: metadata.timestamp });
-    client.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-  });
-  await client.send("Page.startScreencast", { format: "jpeg", quality: 85, everyNthFrame: 1 });
-  await run();
-  await client.send("Page.stopScreencast");
-  const folder = join(directory, name);
-  await mkdir(folder, { recursive: true });
-  const list = await Promise.all(shots.map(async ({ data, at }, index) => {
-    const file = `${String(index).padStart(4, "0")}.jpg`;
-    await writeFile(join(folder, file), Buffer.from(data, "base64"));
-    return `file '${file}'\nduration ${Math.max(0.001, (shots[index + 1]?.at ?? at + 0.5) - at).toFixed(4)}`;
-  }));
-  await writeFile(join(folder, "frames.txt"), `${list.join("\n")}\n`);
-}
-
 const session = await openLayoutSession({ moduleGroups: chatMenuModuleGroups.map(Object.values) });
 try {
   const cases = [["390", 390, 844, "no-preference"], ["1320", 1320, 850, "no-preference"], ["390-reduced", 390, 844, "reduce"]];
@@ -88,7 +68,7 @@ try {
     page.setDefaultTimeout(8000);
     await page.emulateMedia({ reducedMotion });
     await mountChatMenu(page, basePath, name, seed);
-    await record(page, name, async () => {
+    await recordScreencast(page, join(directory, name), async () => {
       for (const [change, key, presses, act] of CHANGES) {
         const frames = await sampled(page, () => act(page));
         const read = movement(frames, key);

@@ -218,8 +218,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await vi.waitFor(() => expect(sent()).toHaveLength(1));
     await writeUiRecord(draftAddress, { body: "good morning everyone" });
     result.resolve({});
-    await vi.waitFor(() => expect(field().readOnly).toBe(false));
-    expect(field().value).toBe("good morning everyone");
+    await vi.waitFor(() => expect(field().value).toBe("good morning everyone"));
     expect((await storedDraft()).body).toBe("good morning everyone");
   });
 
@@ -403,8 +402,10 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await canSend();
       send().click();
       await entered.promise;
+      // The file on its way has left both trays, and the new one is in both.
+      await waitForChips(0, otherHost);
       drop(unsentFile.name, otherHost);
-      await waitForChips(2);
+      await waitForChips(1);
       pauseDraftFlush = null;
       resume.resolve();
       await vi.waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
@@ -440,15 +441,19 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     close();
     await standInRecorder();
     await mount();
-    await waitForChips(1);
+    await waitForChips(0);
+    expect(field().value).toBe("");
     type("New unsent words");
     try {
-      await vi.waitFor(async () => expect((await storedDraft()).body).toBe("New unsent words"));
+      // The saved draft keeps what was sent until the send is admitted.
+      await vi.waitFor(async () => expect((await storedDraft()).body).toContain("New unsent words"));
       pauseDraftFlush = null;
       resume.resolve();
       await vi.waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
         { task_id: "task-1", body: "Earlier words", attachments: [FILE] },
       ]));
+      await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent words" }));
+      expect((await storedDraft()).files || []).toEqual([]);
       await waitForChips(0);
       expect(field().value).toBe("New unsent words");
     } finally {
@@ -468,9 +473,11 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     connection.session = {};
     await standInRecorder();
     await mount();
-    await vi.waitFor(() => expect(field().value).toBe("Already sent on the prior session"));
+    await vi.waitFor(() => expect(find("[data-pending-task-comment]").textContent).toContain("Already sent on the prior session"));
+    expect(field().value).toBe("");
     result.resolve({});
-    await vi.waitFor(() => expect(field().value).toBe(""));
+    await vi.waitFor(async () => expect((await storedDraft()).body).toBe(""));
+    expect(field().value).toBe("");
     expect(sent()).toHaveLength(1);
   });
 
@@ -552,8 +559,9 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await mount();
       find("[data-task-composer]").requestSubmit();
       type("New unsent draft");
-      await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent draft" }));
+      await vi.waitFor(async () => expect((await storedDraft()).body).toContain("New unsent draft"));
       result.resolve({});
+      await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent draft" }));
       expect(field().value).toBe("New unsent draft");
       await vi.waitFor(() => {
         find("[data-task-composer]").requestSubmit();
@@ -577,10 +585,12 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await vi.waitFor(() => expect(sent()).toHaveLength(1));
       await standInRecorder();
       await mount();
-      await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+      await vi.waitFor(() => expect(find("[data-pending-task-comment]")).not.toBeNull());
+      expect(find(".composer-chip.ready")).toBeNull();
       find("[data-task-composer]").requestSubmit();
       result.resolve({});
-      await vi.waitFor(() => expect(find(".composer-chip.ready")).toBeNull());
+      await vi.waitFor(async () => expect((await storedDraft()).files || []).toEqual([]));
+      expect(find(".composer-chip.ready")).toBeNull();
       expect(sent().map(([, params]) => params.attachments)).toEqual([[FILE]]);
       expect(await storedDraft()).toMatchObject({ body: "" });
       expect(closed.mutations).not.toHaveBeenCalled();

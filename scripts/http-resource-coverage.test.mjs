@@ -452,7 +452,9 @@ const sourceFingerprintParts = {
   // #1884: The toolbar and the agent rail share the device chip renderer.
   // #324: the rail reads the page's own hash under an open Device dialog; no RPC edge changed.
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
-  "core/agentRail.js": ["2a2bc70d", "13ad1959", "c1a71271", "296ba213", "4eaedd05", "54e9f628", "97b09555", "e6288d33"],
+  // #418: a send notes where the composer stood and its painted row moves from there. The submission and thread.post keep
+  // their arguments; no RPC, alias or producer edge changes.
+  "core/agentRail.js": ["ac6eb97a", "f28605a8", "b0620ac9", "8f6f7d79", "ca7d0af3", "ad09c308", "1260a0d9", "beffba4a"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
@@ -692,11 +694,13 @@ const sourceFingerprintParts = {
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
-  "core/taskChatComposer.js": ["6f5a5e67", "00983e83", "756c8205", "2c4c36ba", "e8fdd789", "a804b4c8", "66614fad", "71514598"],
+  // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
+  "core/taskChatComposer.js": ["087d1b18", "661ab819", "e83e63a9", "dd990ca9", "392769b3", "73e2b951", "1ed5fa21", "5b48a6ca"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
-  "core/taskChatTranscript.js": ["8b76e59b", "ac7d2ff0", "a7d2a0e8", "1a104eb9", "c4741505", "acf858cb", "a75bd0e8", "cdca4912"],
+  // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
+  "core/taskChatTranscript.js": ["aceeef50", "b39dfb5e", "3ea1baa7", "e955ab47", "8d774f1a", "b97bfb3d", "e76bd7cd", "edef1d33"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
@@ -743,7 +747,8 @@ const sourceFingerprintParts = {
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: comment secret controls moved to taskCommentSecrets.js, which gets the same archive-fenced callRpc.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
-  "core/trackerTaskPage.js": ["45dfa496", "2c0635c4", "84bed10f", "2a49c0a4", "de3aa47d", "1636d468", "15db99cb", "1144b9cd"],
+  // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
+  "core/trackerTaskPage.js": ["d62d846c", "b12ac0de", "2933bfdb", "4d935019", "e9806db7", "60d8635b", "0e6d5022", "74023c92"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

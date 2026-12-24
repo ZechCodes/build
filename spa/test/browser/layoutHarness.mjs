@@ -246,15 +246,18 @@ export async function mountLayout(page, markup, { styles = "", basePath = "/app/
   await page.evaluate(() => document.fonts.ready);
 }
 
-/** Optional review artifacts; normal gates do not rewrite tracked images. */
 /** Press a face of the header navigation, opening its menu first where the
- *  header is too narrow to show the faces themselves. */
+ *  header is too narrow to show the faces themselves. Which of the two it shows
+ *  is known only once it is painted. */
 export async function pressFace(page, tab) {
   const trigger = page.locator("#dir-rail [data-rail-menu]");
+  const face = page.locator(`#dir-rail [data-tab="${tab}"]`);
+  await trigger.or(face).filter({ visible: true }).first().waitFor();
   if (await trigger.isVisible()) await trigger.click();
-  await page.locator(`#dir-rail [data-tab="${tab}"]`).click();
+  await face.click();
 }
 
+/** Optional review artifacts; normal gates do not rewrite tracked images. */
 export async function captureLayout(page, name) {
   const directory = process.env.BUILD_LAYOUT_SCREENSHOTS;
   if (!directory) return;

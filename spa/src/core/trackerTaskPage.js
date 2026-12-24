@@ -56,7 +56,7 @@ import {
   taskPageParts,
 } from "./trackerTaskRender.js";
 import { patchParts } from "./partPatch.js";
-import { patchList } from "./patchList.js";
+import { patchList, rekeyEntry } from "./patchList.js";
 import { anchorTop, followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
@@ -82,8 +82,11 @@ import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadat
 import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
-import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
+import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
+import { taskCommentOutbox, watchTaskCommentOutbox } from "./taskCommentOutbox.js";
+import { sendTaskWords } from "./taskCommentSend.js";
+import { takeDraftInto } from "./takeDraftInto.js";
 import { trackDraftInput } from "./draftEdits.js";
 import { createTaskTimelineVisit, createTaskViewportRead, unreadJumpBelow, taskReadingViewport, taskTimelineLandingTop, taskTimelineLandingSpace, clearTaskTimelineLanding } from "./taskTimelineReading.js";
 import { mountTaskCommentBar } from "./taskCommentBar.js";
@@ -316,6 +319,9 @@ export function mountTaskPage(host, options) {
     state.draftOperationId = saved.submittedOperationId || null;
     paint();
   });
+  // Comments on their way. It listens after the draft, so the box has let go
+  // of its words when their row is drawn.
+  const outgoing = watchTaskCommentOutbox(state, () => paint());
 
   const groups = () => assignableAgents(state.feed(), state.projectKey);
   const projectWorkspaces = () => (state.feed()?.workspaces || [])
@@ -460,7 +466,7 @@ export function mountTaskPage(host, options) {
     deviceId: state.deviceId,
     projectId: state.projectId,
     projectName: projectName(state.feed(), state.projectKey),
-    rows: [...state.rows, ...secretComment.pendingRows()],
+    rows: [...state.rows, ...outgoing.read().rows, ...secretComment.pendingRows()],
     pendingBody: bodySecrets.pending(),
     taskSecrets: taskSecrets.model(),
     anchorRows: state.anchorRows,
@@ -722,6 +728,8 @@ export function mountTaskPage(host, options) {
     const list = host.querySelector(".task-timeline");
     if (!list) return false;
     const changed = held.timeline.size !== rows.length || rows.some((row) => held.timeline.get(row.name) !== row.html);
+    // A comment that landed keeps the element it was sent as.
+    for (const [pendingKey, commentId] of outgoing.read().replaced) rekeyEntry(list, pendingKey, commentId);
     patchList(list, rows, { keyOf: (row) => row.name, render: (row) => row.html, signatureOf: (row) => row.html });
     if (changed) {
       held.timeline.clear();
@@ -772,20 +780,6 @@ export function mountTaskPage(host, options) {
     else field.removeAttribute("aria-describedby");
     field.form.querySelector(".composer-attach").hidden = terminal;
     return terminal;
-  }
-
-  /** Put a draft that came from elsewhere — another tab writing the same
-   *  record, a restore, a send clearing it — into the box without moving the
-   *  reader: assigning a value throws the caret to its end and the field's
-   *  own scroll to wherever that is, so both are put back, the selection
-   *  clamped to what the new text holds. */
-  function takeDraftInto(field, draft) {
-    const { selectionStart: start, selectionEnd: end, scrollTop } = field;
-    field.value = draft;
-    if (document.activeElement === field && typeof start === "number") {
-      field.setSelectionRange(Math.min(start, draft.length), Math.min(end, draft.length));
-    }
-    field.scrollTop = scrollTop;
   }
 
   /** The comment a link routed to: marked on every paint that stood its row
@@ -1264,27 +1258,31 @@ export function mountTaskPage(host, options) {
     return recording.send(commentDraft.recording(send));
   }
 
-  async function sendWords(send, params, draft, previousOperation, expectsSecrets, clearUnstored) {
-    const available = await availableCommentDraft(send, draft);
-    const outgoing = withCommentFiles(params, available);
-    if (await secretComment.submit(send, outgoing, available, expectsSecrets)) return false;
-    if (!outgoing.body && !outgoing.attachments?.length) return false;
-    const submission = await prepareTaskCommentPost(send, available, previousOperation);
-    const result = await postComment(outgoing, commentRecoveryDraft(outgoing, available), submission);
-    await submission.clear(clearUnstored);
-    await commentDraft.sync();
-    return result;
+  /** What holds the box until it is on its way: a recording, or secrets. */
+  function heldDelivery(params) {
+    const recording = voice;
+    if (recording?.active()) return send => sendRecording(recording, send);
+    const draft = commentDraft.capture();
+    return async (send) => {
+      const available = await availableCommentDraft(send, draft);
+      await secretComment.submit(send, withCommentFiles(params, available), available, true);
+      return false;
+    };
   }
 
-  function commentDelivery() {
-    const recording = voice;
-    if (recording?.active()) return recording.ready() && !commentUnavailable() ? send => sendRecording(recording, send) : null;
+  function sendHeld(params) {
+    return sendTaskComment(state, {
+      flush: commentDraft.flush, deliver: heldDelivery(params), refresh, refused: reportCommentFailure,
+      sending(value) { state.sending = value; if (!state.disposed) paint(); },
+    });
+  }
+
+  function sendWords() {
     const params = commentToSend();
-    if (!params) return null;
-    const files = state.files, draft = commentDraft.capture();
-    const operationId = state.draftOperationId, expectsSecrets = secretComment.hasContent();
-    return (send) => sendWords(send, params, draft, operationId, expectsSecrets, () => {
-      if (!state.disposed && state.files === files && state.draft === draft.body) return clearCommentDraft();
+    if (!params) return;
+    if (secretComment.hasContent()) return sendHeld(params);
+    return sendTaskWords(state, { params, draft: commentDraft.capture(), previousOperationId: state.draftOperationId }, {
+      host, saved: commentDraft, secrets: secretComment, post: postComment, refresh, refused: reportCommentFailure,
     });
   }
 
@@ -1294,12 +1292,8 @@ export function mountTaskPage(host, options) {
       notifyError("Remove the failed attachment before sending this comment.");
       return;
     }
-    const deliver = commentDelivery();
-    if (!deliver) return;
-    return sendTaskComment(state, {
-      flush: commentDraft.flush, deliver, refresh, refused: reportCommentFailure,
-      sending(value) { state.sending = value; if (!state.disposed) paint(); },
-    });
+    if (voice?.active()) return voice.ready() && !commentUnavailable() ? sendHeld() : undefined;
+    return sendWords();
   }
 
   function reportCommentFailure(error) {
@@ -1402,11 +1396,12 @@ export function mountTaskPage(host, options) {
     }).finally(() => { consumingCommentDraft = null; }).catch(() => {});
   }
 
+  const commentBoxOccupied = () => Boolean(state.draft) || state.files.length > 0;
+
   async function restoreCommentDraft(saved) {
     await commentDraft.ready;
-    if (state.sending) return false;
-    const occupied = Boolean(state.draft) || state.files.length > 0;
-    if (state.disposed || !saved || occupied || voice.holds(saved.attachments)) return true;
+    if (state.sending || taskCommentOutbox(state).holding()) return false; // it is asked again once the box is free
+    if (state.disposed || !saved || commentBoxOccupied() || voice.holds(saved.attachments)) return true;
     state.files = saved.files || [];
     comments?.restoreDraft();
     await commentDraft.write(taskCommentDraftValue(saved.body || "", state.files));
@@ -1682,6 +1677,7 @@ export function mountTaskPage(host, options) {
     const show = () => { waitingForLayout = false; paint(); };
     void options.layoutReady.then(show, show);
   }
+  outgoing.observe();
   paint();
   const stopPreview = watchTaskOpeningPreview(state, {
     needed: () => !state.task,
@@ -1734,6 +1730,7 @@ export function mountTaskPage(host, options) {
       subtasks.dispose();
       reviewPage?.dispose();
       commentDraft.dispose();
+      outgoing.dispose();
       commentRecovery.dispose();
       host.removeEventListener("scroll", scheduleRead);
       view.cancelAnimationFrame(readFrame);

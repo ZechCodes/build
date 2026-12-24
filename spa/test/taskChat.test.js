@@ -474,11 +474,12 @@ describe("replying", () => {
     let completion;
     call = vi.fn(async (method) => (method === "tasks.get" ? record(completion) : {}));
     const operations = [];
-    let update;
+    const listeners = new Set();
+    const update = () => listeners.forEach((notify) => notify());
     const checkAgain = vi.fn();
     await mounted({ writeOperations: {
       readOperations: () => operations,
-      subscribe: (notify) => { update = notify; return () => {}; },
+      subscribe: (notify) => { listeners.add(notify); return () => listeners.delete(notify); },
       checkAgain, dismiss: vi.fn(),
     } });
     const owner = { kind: "task-comment", taskId: "task-1", projectId: "proj-1" };

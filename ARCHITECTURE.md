@@ -8987,6 +8987,19 @@ Words written beside a staged secret are never sent without it.
   omitted history. An unavailable history read preserves the cursor.
 - **Optimistic writes** also go into the cache first, and the push that follows
   confirms them.
+  A task comment (#417) is drawn sooner still. `taskCommentOutbox.js` holds one
+  in-memory entry per operation, shared by the task page and the task chat, and
+  both draw it as a pending row and empty their reply boxes in the same turn as
+  Send. The saved draft keeps the words until the write queue has admitted the
+  operation, and sends leave in the order they were made. Rows are matched to
+  comments by the comment ID the operation reserved. A push that arrives before
+  the answer is matched to a comment that was not there at Send with the same
+  words and number of files. The row keeps its element when the comment lands.
+  The task chat keeps a reader who is at its end there while the reply box or a
+  phone keyboard takes height from it (`keepEndInView.js`), so their send shows.
+  After a reload the write queue's journal restores the entries. A send that
+  never reached the queue returns its words to the box; one the queue could not
+  land goes to the recovery notice.
   Edit body and checklist ticks share `spa/src/core/taskBodyWrites.js`. Ticks
   rewrite only the checked character of a marker identified by the markdown
   renderer. Both save through `tasks.update` with the original cached body's
@@ -9685,7 +9698,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
-| Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
+| Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |

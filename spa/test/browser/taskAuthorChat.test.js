@@ -253,6 +253,8 @@ it("sends a comment from the focused composer at 390px once the Inbox is closed"
     await captureLayout(page, "task-composer-focused-390.png");
     await page.keyboard.press("Control+Enter");
     await expect.poll(() => field.inputValue()).toBe("");
+    // The box empties before the comment goes out.
+    await page.waitForFunction(() => window.__commentCalls?.length);
     expect(await page.evaluate(() => window.__commentCalls)).toMatchObject([
       { deviceId: "task-device", task_id: "task-author-chat", body: "First line\nsecond line" },
     ]);

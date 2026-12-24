@@ -115,6 +115,31 @@ function trimGaps(parts) {
   return parts;
 }
 
+// Every draft an older tab saves is one "legacy" part from 0, so its range alone
+// does not say it holds the words a send took. The words have to agree too. An
+// edit splits that part, so the pieces a send took are compared together.
+const isLegacy = part => part.id === "legacy";
+const sharedText = (part, other) =>
+  range(part, Math.max(part.start, other.start), Math.min(end(part), end(other))).text;
+const agrees = (part, cut) => !overlaps(part, cut) || sharedText(part, cut) === sharedText(cut, part);
+
+function cutsThatApply(parts, taken) {
+  const older = parts.filter(isLegacy);
+  const cuts = taken.filter(cut => !isLegacy(cut) || older.every(part => agrees(part, cut)));
+  return without(older, cuts).length ? cuts.filter(cut => !isLegacy(cut)) : cuts;
+}
+
+/** What a draft shows once the parts a send took are set aside. */
+export const withoutDraftParts = (parts, taken) => {
+  const cuts = cutsThatApply(parts, taken);
+  return cuts.length ? compact(trimGaps(without(parts, cuts))) : parts;
+};
+
+/** A draft given back what a send took, ahead of what was typed since. The gap
+ *  is the one the saved draft has between them. */
+export const withDraftParts = (parts, taken) => (parts.length
+  ? appendDraftBody(taken, parts, `${parts[0].id}:${parts[0].start}`) : taken);
+
 export function appendDraftBody(held, incoming, gapId) {
   const added = without(incoming, held);
   if (!held.length || !added.length) return [...held, ...added];

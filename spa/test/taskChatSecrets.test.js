@@ -354,8 +354,8 @@ it("never sends the words alone when the chat closes before its saved secret was
       await writer.flush();
     } };
   });
-  const drafts = await import("../src/core/taskCommentDraft.js");
-  const dispatch = vi.spyOn(drafts, "sendTaskComment");
+  const sends = await import("../src/core/taskCommentSend.js");
+  const dispatch = vi.spyOn(sends, "sendTaskWords");
   try {
     open();
     await vi.waitFor(() => expect(field().readOnly).toBe(false));

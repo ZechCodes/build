@@ -7,7 +7,8 @@ import { captureTaskAction } from "./taskActionDispatch.js";
 import { uploadedTaskFiles } from "./taskAttachments.js";
 import { isFinished } from "./trackerModel.js";
 import { applyDraftEdit, applyDraftFileEdit, combineDraftEdits, createDraftStore, draftBodyParts,
-  editConversationDraft, editDraftBody, editDraftFiles } from "./draftEdits.js";
+  editConversationDraft, editDraftBody, editDraftFiles, withDraftParts, withoutDraftParts } from "./draftEdits.js";
+import { taskCommentOutbox } from "./taskCommentOutbox.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
 
 export const taskCommentDraftAddress = ({ deviceId, taskId, projectId }) => uiAddress({
@@ -23,6 +24,8 @@ export function taskCommentDraftValue(body, files) {
 export const commentRecoveryDraft = (params, draft) => ({
   body: params.body, attachments: params.attachments || [], files: draft.files || [],
 });
+
+const draftText = parts => parts.map(part => part.text).join("");
 
 const localFileIds = new WeakMap();
 function localFileId(file) {
@@ -148,6 +151,7 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
   const address = taskCommentDraftAddress(state);
   const active = taskCommentScope(state);
   const recordings = recordingOutcomes(state, address, () => active() && !state.disposed);
+  const outbox = taskCommentOutbox(state);
   const owner = crypto.randomUUID();
   let known = [], fileEdits = [], parts = [], sequence = 0, offset = 0;
   let claims = {};
@@ -159,20 +163,41 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
     recordings.observe(draft);
     const applied = draft.appliedDraftEdits?.[owner] || 0;
     fileEdits = fileEdits.filter(entry => entry.sequence > applied);
-    known = fileEdits.reduce((files, entry) => applyDraftFileEdit(files, entry.edit), draft.files || []);
-    const cached = readyFiles(known), local = readyFiles(draftState.files);
-    if (JSON.stringify([...local.keys()]) !== JSON.stringify([...cached.keys()])) {
-      draftState.files = [...[...cached].map(([id, file]) => local.get(id) || file),
-        ...draftState.files.filter(file => file.status !== "ready")];
-      tray()?.replaceDraft(draftState.files);
-    } else if (changedClaims) tray()?.refresh();
+    const saved = fileEdits.reduce((files, entry) => applyDraftFileEdit(files, entry.edit), draft.files || []);
+    known = [...remainingFiles(saved, outbox.held().files).values()];
+    if (!showFiles() && changedClaims) tray()?.refresh();
   };
+
+  /** Bring the tray to the known files. Answers whether it had to change. */
+  function showFiles() {
+    const cached = readyFiles(known), local = readyFiles(draftState.files);
+    if (JSON.stringify([...local.keys()]) === JSON.stringify([...cached.keys()])) return false;
+    draftState.files = [...[...cached].map(([id, file]) => local.get(id) || file),
+      ...draftState.files.filter(file => file.status !== "ready")];
+    tray()?.replaceDraft(draftState.files);
+    return true;
+  }
+
+  // What a send took is still in the saved draft until its write is admitted.
+  // No box shows it meanwhile, and what is typed there is edited around it.
+  const show = (draft) => paint({ ...draft, body: draftText(parts),
+    submittedOperationId: outbox.holds(draft.submittedOperationId) ? null : draft.submittedOperationId });
 
   const writer = watchUiState(address, (draft) => {
     if (typeof draft?.body !== "string") return;
-    parts = draftBodyParts(draft);
-    paint(draft);
+    parts = withoutDraftParts(draftBodyParts(draft), outbox.held().parts);
+    show(draft);
   }, { debounceMs: 180, active, combine: combineDraftEdits, store: commentDraftStore, observe: syncFiles });
+  const takeHolds = (returned) => {
+    if (state.disposed) return;
+    const { parts: sentParts, files: sentFiles } = outbox.held();
+    const shownText = draftText(parts);
+    parts = withoutDraftParts(returned ? withDraftParts(parts, returned.parts) : parts, sentParts);
+    known = [...remainingFiles([...(returned?.files || []), ...known], sentFiles).values()];
+    if (showFiles() || draftText(parts) !== shownText) show({});
+    if (returned) void writer.refresh();
+  };
+  const stopHolds = outbox.subscribe(takeHolds);
   const batch = edit => ({ edits: [{ owner, sequence: ++sequence, edit }] });
   const schedule = edit => writer.schedule(batch(edit));
   const sync = () => state.disposed ? undefined : writer.refresh();
@@ -185,7 +210,7 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
 
   return {
     ...writer, sync,
-    dispose() { recordings.dispose(); writer.dispose(); },
+    dispose() { stopHolds(); recordings.dispose(); writer.dispose(); },
     availableFiles,
     capture,
     async settle(draft, accept = active) {
@@ -197,6 +222,9 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
       return updateUiState(address, (held = { body: "" }) => held.body === draft.body
         ? { ...held, submittedOperationId: operationId, submittedClaim: { operationId, body: draft.body, parts: draft.parts } } : held, active);
     },
+    /** Take a send out of a draft this browser could not save. */
+    discard: draft => state.disposed ? undefined : writer.write(
+      batch(editConversationDraft({ attachments: draft.files }, {}, draft.parts, [])), { includePending: true }),
     release: operationId => settleDraft(address, active, operationId, [], false).catch(() => {}),
     write(value) {
       const nextParts = editBody(value.body, { replace: true });
@@ -237,23 +265,29 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
   };
 }
 
+/** Who is sending: the account, device and task a send began under. */
+export function taskCommentSender(state) {
+  const owner = captureTaskAction(state), scopeCurrent = taskCommentScope(state);
+  const accept = () => scopeCurrent() && owner.accept();
+  return {
+    address: taskCommentDraftAddress(state), accept, scopeCurrent, service: state.writeOperations,
+    assertCurrent() { if (!accept()) throw new Error("This task's session changed before sending the comment."); },
+  };
+}
+
 const sending = new Set();
+const sendingKey = state => JSON.stringify([App.accountEpoch, taskCommentDraftAddress(state)]);
+
+/** A recording or a comment with secrets is out, and holds the draft still. */
+export const taskCommentLocked = state => sending.has(sendingKey(state));
 
 // The two task composers share the draft. Keep a second press or a remount
 // from sending it while its first send is still flushing or settling.
 function beginTaskCommentSend(state) {
-  const address = taskCommentDraftAddress(state);
-  const owner = captureTaskAction(state);
-  const scopeCurrent = taskCommentScope(state);
-  const key = JSON.stringify([App.accountEpoch, address]);
+  const key = sendingKey(state);
   if (sending.has(key)) return null;
   sending.add(key);
-  const accept = () => scopeCurrent() && owner.accept();
-  return {
-    address, accept, scopeCurrent, service: state.writeOperations,
-    assertCurrent() { if (!accept()) throw new Error("This task's session changed before sending the comment."); },
-    release: () => sending.delete(key),
-  };
+  return { ...taskCommentSender(state), release: () => sending.delete(key) };
 }
 
 export async function sendTaskComment(state, { flush, deliver, sending, refresh, refused }) {
@@ -268,6 +302,7 @@ export async function sendTaskComment(state, { flush, deliver, sending, refresh,
   };
   try {
     sending(true);
+    await taskCommentOutbox(state).idle(); // the words sent just before leave first
     await flush();
     if (!send.accept() || isFinished(state.task)) return;
     const result = await deliver({ ...send, unlock });
@@ -346,8 +381,7 @@ export async function consumeTaskCommentDraft(state, operation, active) {
     operation.draft?.parts ? operation.draft : { body: operation.draft?.body });
 }
 
-export async function prepareTaskCommentPost(send, draft, previousOperationId) {
-  const operationId = crypto.randomUUID();
+export async function prepareTaskCommentPost(send, draft, previousOperationId, operationId) {
   await claimWords(send, draft, previousOperationId, operationId);
   return {
     operationId, assertCurrent: send.assertCurrent,
@@ -381,7 +415,8 @@ async function withRecordingAdmission(address, operationId, admit) {
   }
 }
 
-function watchRecordingAdmission(service, operationId, onAdmitted) {
+/** Tell `onAdmitted` once the write queue has taken this operation. */
+export function watchCommentAdmission(service, operationId, onAdmitted) {
   let admitted = false;
   const observe = () => {
     if (admitted) return;
@@ -417,7 +452,7 @@ async function submitRecording(send, params, draft, post, operationId) {
     operationId, assertCurrent: send.assertCurrent,
     release: () => files.length ? settleDraft(address, scopeCurrent, operationId, [], false).catch(() => {}) : undefined,
   };
-  const stop = watchRecordingAdmission(service, operationId, send.onAdmitted);
+  const stop = watchCommentAdmission(service, operationId, send.onAdmitted);
   try {
     const answer = await post({ ...params, attachments }, { ...draft, attachments, files: [...files, voice] }, submission);
     // An ack can still be followed by a refusal. The queue observer settles

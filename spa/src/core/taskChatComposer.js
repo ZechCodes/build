@@ -10,9 +10,9 @@
 //     text instead of saving over it (core/localUiState.js);
 //   - a send is `tasks.comment` with the page's owner, so the write queue's
 //     record of it (sent, refused, outcome unknown) is the same on both;
-//   - while a reply is out, the draft record names its operation, and a box
-//     that finds a submitted draft waits for the outcome instead of sending
-//     the same words again.
+//   - the words leave the box as they are sent (core/taskCommentSend.js). A
+//     box that finds a submitted draft from before a reload, or from another
+//     tab, waits for the outcome instead of sending the same words again.
 //
 // Files go up through `tasks.attach` and ride on the comment, as on the page.
 // So do secrets, by reference: their values stay in the secret form
@@ -21,8 +21,11 @@
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
-import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
+import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
+import { sendTaskWords } from "./taskCommentSend.js";
+import { taskCommentOutbox } from "./taskCommentOutbox.js";
+import { takeDraftInto } from "./takeDraftInto.js";
 import { trackDraftInput } from "./draftEdits.js";
 import { autoGrow, keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
@@ -35,17 +38,6 @@ import { mountTaskChatMentions } from "./taskChatMentions.js";
 import { createTaskChatSelection } from "./taskChatSelection.js";
 
 const SEND_FAILED = "Could not send this reply";
-
-/** Put text that came from elsewhere into the box without moving the reader:
- *  the caret and the field's own scroll stay where they were. */
-function takeDraftInto(field, draft) {
-  const { selectionStart: start, selectionEnd: end, scrollTop } = field;
-  field.value = draft;
-  if (field.ownerDocument.activeElement === field && typeof start === "number") {
-    field.setSelectionRange(Math.min(start, draft.length), Math.min(end, draft.length));
-  }
-  field.scrollTop = scrollTop;
-}
 
 const unapplied = (operation) => provenExpiredFailure(operation)
   || (operation.state === "failed" && (operation.effect || operation.confirmation?.effect) === "unapplied");
@@ -111,6 +103,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const terminal = () => isFinished(state.task);
   const canReply = () => Boolean(state.task) && !terminal();
   const reply = { draft: "", operationId: null, files: [], sending: false };
+  const outbox = taskCommentOutbox(state);
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
   const fit = autoGrow(field);
@@ -272,25 +265,22 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     return voice.send(saved.recording(send));
   }
 
-  function delivery() {
-    if (voice.active()) return voice.ready() && !busy() ? sendRecording : null;
-    const params = toSend();
-    if (!params) return null;
-    const files = reply.files, draft = saved.capture(), operationId = reply.operationId;
-    const expectsSecrets = secrets.hasContent();
+  /** What holds the box until it is on its way: a recording, or secrets. */
+  function heldDelivery(params) {
+    if (voice.active()) return sendRecording;
+    const draft = saved.capture();
     return async (send) => {
       const available = await availableCommentDraft(send, draft);
-      const outgoing = withCommentFiles(params, available);
-      if (await secrets.submit(send, outgoing, available, expectsSecrets)) return false;
-      if (!outgoing.body && !outgoing.attachments?.length) return false;
-      const submission = await prepareTaskCommentPost(send, available, operationId);
-      const result = await post(outgoing, commentRecoveryDraft(outgoing, available), submission);
-      await submission.clear(() => {
-        if (!state.disposed && reply.files === files && reply.draft === draft.body) return clearDraft();
-      });
-      await saved.sync();
-      return result;
+      await secrets.submit(send, withCommentFiles(params, available), available, true);
+      return false;
     };
+  }
+
+  function sendHeld(params) {
+    return sendTaskComment(state, {
+      flush: saved.flush, deliver: heldDelivery(params), refresh, refused: reportReplyFailure,
+      sending(value) { reply.sending = value; if (!state.disposed) sync(); },
+    });
   }
 
   function sendReply() {
@@ -299,17 +289,18 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
       notifyError("Remove the failed attachment before sending this reply.");
       return;
     }
-    const deliver = delivery();
-    if (!deliver) return;
-    return sendTaskComment(state, {
-      flush: saved.flush, deliver, refresh, refused: reportReplyFailure,
-      sending(value) { reply.sending = value; if (!state.disposed) sync(); },
+    if (voice.active()) return voice.ready() && !busy() ? sendHeld() : undefined;
+    const params = toSend();
+    if (!params) return;
+    if (secrets.hasContent()) return sendHeld(params);
+    return sendTaskWords(state, { params, draft: saved.capture(), previousOperationId: reply.operationId }, {
+      host, saved, secrets, post, refresh, refused: reportReplyFailure,
     });
   }
 
   async function restoreDraft(draft) {
     await saved.ready;
-    if (reply.sending) return false;
+    if (reply.sending || outbox.holding()) return false; // it is asked again once the box is free
     if (state.disposed || !draft || hasContent() || voice.holds(draft.attachments)) return true;
     reply.files = draft.files || [];
     attachments?.restoreDraft();

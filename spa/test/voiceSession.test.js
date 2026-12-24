@@ -68,7 +68,7 @@ it("does not open voice if Stop wins while the tool schema is being read", async
 });
 
 it("does not request a microphone without current provider authority", () => {
-  expect(() => fixture({ current: () => false })).toThrow("voice_unavailable");
+  expect(() => fixture({ current: () => false })).toThrow("scope_ended");
 });
 
 it("releases a late stream after authority ends during admission", async () => {

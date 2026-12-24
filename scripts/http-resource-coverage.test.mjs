@@ -786,7 +786,8 @@ const sourceFingerprintParts = {
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
   // #1950: request pages come from one held list; RPC call sites are unchanged.
   // #1950: gives a request whole when it is read; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["ff705bca", "af35e922", "91f845fb", "9ae2b060", "95f5cea7", "81c18cf3", "d78eb701", "ccc2060f"],
+  // #1970: a search that finds nothing gives the closest names; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["4a57e691", "2f17fccc", "5a6aa16e", "f26b78d1", "9ab5b662", "8adecd42", "033e3a5e", "17e29264"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.

@@ -1910,7 +1910,9 @@ account until its user turns it on and selects an inference device and model in
 App settings → Voice agent. Chromium then has voice controls at the desktop
 header and in the phone tray. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
-its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate
+its [WebRTC peer](#voice-over-webrtc-1909). The cache can offer Start before the
+device has answered. Pressing it then says so (`voice_unanswered`); only a
+greeting that shows an old bridge asks for an update. The Opening advertises a separate
 Voice WSS descriptor only to an interactive owner with read and write scopes.
 
 A dedicated one-use ticket binds the credential, Opening, and initiating
@@ -1964,7 +1966,13 @@ target accepts it. `targetIds.js` draws them at random, never reuses one and
 keeps them for the whole voice session, so names and messages cannot contain a
 working one except by copying it from a result. Using one still checks that
 the target exists, is in scope and is permitted, and an ID whose target is gone
-says so. A full name works when exactly one thing has it. `send_instruction`
+says so. A full name works when exactly one thing has it. For a name that nothing
+has, `nearNames` in `resolve.js` picks at most five of the closest, which a
+refusal gives as `choices` and an empty search as `closest`, apart from its
+`rows`. They are only offered: voice never acts on one or opens it. That takes
+the user's press, or another call with its ID or exact name. `get_context` counts
+the tasks waiting on the user and names as many of them as fit, as
+`waiting_tasks`. `send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user
 was speaking. If the open chat changed between then and the call, nothing is sent
 and the model is told to ask which of the two is meant (`open_chat_changed`). The

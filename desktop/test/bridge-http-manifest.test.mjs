@@ -25,7 +25,7 @@ const alertOperations = ["alerts_answer", "alerts_clear", "alerts_list", "conver
 // Since 3.70.0: where the user's own messages are.
 const userMessagesOperation = "thread_user_messages";
 const expectedHash =
-  "07d9234ca481f587f2bf6c82a0702bcb4afb786e5e1a8e160825d7419a865120";
+  "c0a819cb7d3b6f1a92e0fe2b12317bf5bb3e42feb245d95748def238d87ca2ac";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -41,12 +41,12 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 410,
-    sourceCommit: "ee82d81c6328bb1863a8b3ea7a31b86f739f360b",
-    sha256: "a10261353dcb3f2d47b42645ed3260b979c082fac1fce050ae1368bc0c3f76e7",
+    sourceTask: 423,
+    sourceCommit: "538f2f51692faf5ec186e6854e76ed67a77ce0d4",
+    sha256: "07d9234ca481f587f2bf6c82a0702bcb4afb786e5e1a8e160825d7419a865120",
   });
-  assert.equal(provenance.sourceTask, 423);
-  assert.equal(provenance.sourceCommit, "538f2f51692faf5ec186e6854e76ed67a77ce0d4");
+  assert.equal(provenance.sourceTask, 462);
+  assert.equal(provenance.sourceCommit, "c0ca107ccdff4e264d26f4e7ae51c8adac224f3e");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });

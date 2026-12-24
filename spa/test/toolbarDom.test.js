@@ -463,6 +463,7 @@ describe("the workspace toolbar", () => {
     const manage = workspaces.querySelector("[data-manage-workspaces]");
     expect(manage.hidden).toBe(false);
     expect([manage.getAttribute("aria-label"), manage.title, manage.textContent.trim()]).toEqual(["Manage workspaces", "Manage workspaces", ""]);
+    expect(manage.querySelector("svg").classList).toContain("lucide-monitor-cog");
     expect(manage.parentElement).toBe(workspaces.querySelector("[data-background-agents]").closest(".tbmenu-foot"));
   });
 

@@ -7583,7 +7583,7 @@ Workspaces (`spa/src/views/projectWorkspaces.js`, mounted by
 `projectSettingsPage.js`), which lists named child workspaces only; its
 lifecycle, size, filtering, Done and Reclaim controls do not describe the
 original sources. `projectWorkspacesRoute` in `projectSettingsRoute.js` names
-that section for every caller, including the settings cog in the Agents menu, and
+that section for every caller, including Manage workspaces in the Agents menu, and
 `router.js` reads an old `/project/<id>/workspaces` link as the same place.
 Moving between workspaces stays in the Agents menu. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and

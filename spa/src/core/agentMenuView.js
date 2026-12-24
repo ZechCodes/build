@@ -4,7 +4,7 @@
 
 import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS } from "./icons.js";
+import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH } from "./icons.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
@@ -24,7 +24,7 @@ export function agentMenuShellHtml(group, query) {
     <div class="tbmenu-list"></div>
     <div class="tbmenu-foot">
       <label class="tb-background"><input type="checkbox" data-background-agents /> Show background agents</label>
-      <button class="tb-row-icon" data-manage-workspaces type="button" aria-label="Manage workspaces" title="Manage workspaces">${ICON_SETTINGS}</button>
+      <button class="tb-row-icon" data-manage-workspaces type="button" aria-label="Manage workspaces" title="Manage workspaces">${ICON_MANAGE_WORKSPACES}</button>
     </div>`;
 }
 

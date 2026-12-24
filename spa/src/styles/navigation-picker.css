@@ -136,7 +136,9 @@
   flex:none; display:flex; align-items:center; gap:4px;
   padding:4px 8px; border-top:1px solid var(--line);
 }
-.tbmenu-foot > .tb-row-icon { color:var(--ink2); }
+.tbmenu-foot > .tb-row-icon { color:var(--ink); }
+/* A size up from the rows' icons, so the cog on the monitor can be made out. */
+.tbmenu-foot > .tb-row-icon > svg { width:22px; height:22px; }
 @media (max-width:760px) {
   .tb-picker { left:8px !important; }
 }

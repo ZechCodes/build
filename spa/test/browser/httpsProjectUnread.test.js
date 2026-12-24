@@ -158,6 +158,13 @@ async function mountProject({ page, basePath }, fixture) {
   }, { origin: fixture.origin, manifest });
 }
 
+// Polled from the test: page.waitForFunction takes an async predicate's promise
+// as a truthy answer, and so never waits for what it resolves to.
+const cachedUnreadCount = (page) => page.evaluate(async () => {
+  const roster = await window.__layoutModules.cache.readCached({ deviceId: "https-device", entityId: "project-owner", kind: "project-agents" });
+  return roster?.value.agents[0].unread_count;
+});
+
 it("clears the HTTPS project tile from a viewed thread and a fresh pull without application pushes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "build-https-project-unread-"));
   let fixture;
@@ -181,14 +188,15 @@ it("clears the HTTPS project tile from a viewed thread and a fresh pull without 
       expect(fixture.seen).toEqual([]);
       await page.locator(row).click({ timeout: 5000 });
       await page.getByText("Ready for review", { exact: true }).waitFor({ timeout: 5000 });
-      await page.waitForFunction(async () => {
-        const roster = await window.__layoutModules.cache.readCached({ deviceId: "https-device", entityId: "project-owner", kind: "project-agents" });
-        return roster?.value.agents[0].unread_count === 0;
-      }, null, { timeout: 5000 });
-      await page.locator(badge).waitFor({ state: "detached", timeout: 5000 });
-      expect(fixture.seen).toEqual([{ session: "session-1", body: {
+      const reported = [{ session: "session-1", body: {
         agent_id: "pin", thread_id: "thread", read_from_sequence: 1, read_through_sequence: 1,
-      } }]);
+      } }];
+      // An open conversation hides its badge before its read is saved, so the
+      // badge cannot stand in for the server's record or the refreshed roster.
+      await expect.poll(() => fixture.seen, { timeout: 5000 }).toEqual(reported);
+      await expect.poll(() => cachedUnreadCount(page), { timeout: 5000 }).toBe(0);
+      await page.locator(badge).waitFor({ state: "detached", timeout: 5000 });
+      expect(fixture.seen).toEqual(reported);
     }, { ignoreHTTPSErrors: true });
     await layout.withPage(async (view) => {
       await mountProject(view, fixture);

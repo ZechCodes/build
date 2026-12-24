@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountWaitingOnFixture } from "./taskWaitingOnHarness.mjs";
@@ -45,7 +46,7 @@ it("refuses the real picker when channel evidence arrives during its pending his
       channel.postMessage({ key: "device-waiting||task-waiting-on-support", evidence: { waitingOnSeen: true } });
       channel.close();
     });
-    await page.waitForFunction(async () => await window.__layoutModules.history.readTaskWaitingOnEverSupported("device-waiting") === true);
+    await waitForAsync(page, async () => await window.__layoutModules.history.readTaskWaitingOnEverSupported("device-waiting") === true);
     expect(await page.evaluate(() => window.__waiting.calls.filter(({ method }) => method === "tasks.assign"))).toEqual([]);
     await page.evaluate(() => { window.__waiting.releaseHistoryRead = true; });
     await page.waitForFunction(() => document.querySelector(".create-error")?.textContent
@@ -81,7 +82,7 @@ it("shares refused-history evidence over the existing channel and refuses the ot
         await window.__waiting.greet(false);
       });
       await page.waitForFunction(() => window.__waiting.historyRefused);
-      await other.waitForFunction(async () => await window.__layoutModules.history.readTaskWaitingOnEverSupported("device-waiting") === true);
+      await waitForAsync(other, async () => await window.__layoutModules.history.readTaskWaitingOnEverSupported("device-waiting") === true);
       expect(await other.evaluate(() => window.__layoutModules.history.readTaskWaitingOnSupport("device-waiting"))).toBe(false);
       await page.evaluate(() => window.__waiting.restorePut());
       await other.evaluate(() => window.__waiting.greet(true));

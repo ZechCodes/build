@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { failure, holdProjectCache, mountNewProject, remote, resolveProject } from "./newProjectProgressSeed.mjs";
@@ -100,7 +101,7 @@ it("keeps successful source states when the created project cannot be cached", a
     expect(await page.locator("[data-source-state='done']").count()).toBe(1);
     expect(await page.locator("[data-source-state='failed'], #nrback, #nrdo").count()).toBe(0);
     expect(await page.locator("#nrprogress").textContent()).toContain("Project created. Could not open it.");
-    await page.waitForFunction(async () =>
+    await waitForAsync(page, async () =>
       (await window.__layoutModules.store.readUiRecord(window.__projectDraftAddress)).value.sources.length === 0);
     await page.locator("#nrcancel").click();
     expect(await page.locator("#scrim").getAttribute("class")).not.toContain("show");
@@ -122,7 +123,7 @@ it("does not navigate or hide a replacement sheet when dismissed during the draf
       document.querySelector("#scrim").classList.add("show");
       window.__releaseDraftClear();
     });
-    await page.waitForFunction(async () =>
+    await waitForAsync(page, async () =>
       (await window.__layoutModules.store.readUiRecord(window.__projectDraftAddress)).value.sources.length === 0);
     // The cache read is the last await before navigation; flush that same store.
     await page.evaluate(() => window.__layoutModules.cache.readCached(window.__layoutModules.settings.projectSettingsAddress("beast", "zimmerman")));
@@ -145,7 +146,7 @@ for (const [route, dismiss] of Object.entries(dismissalRoutes)) {
         expect(await page.locator("#scrim").getAttribute("class")).not.toContain("show");
         await page.evaluate(() => window.__releaseProjectCache());
         // Await the real cache write; a dismissed success must not navigate later.
-        if (success) await page.waitForFunction(async () =>
+        if (success) await waitForAsync(page, async () =>
           Boolean(await window.__layoutModules.cache.readCached(window.__layoutModules.settings.projectSettingsAddress("beast", "zimmerman"))));
         expect(await page.evaluate(() => window.__openedProject)).toBeUndefined();
         if (success) expect(await page.evaluate(async () =>

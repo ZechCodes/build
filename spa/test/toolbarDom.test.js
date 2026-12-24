@@ -95,7 +95,7 @@ const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
 const { rememberDeviceFilter } = await import("../src/core/deviceFilter.js");
 const { stampWorkspace } = await import("../src/core/feedMerge.js");
 const { DEVICES_ADDRESS, writeCached, wipeCache } = await import("../src/core/localCache.js");
-const { cacheRenamedDevice, readCachedDevices } = await import("../src/devices.js");
+const { cacheRenamedDevice, onDevicesChanged, readCachedDevices } = await import("../src/devices.js");
 const { writeUiRecord, wipeUiRecords } = await import("../src/core/localUiStore.js");
 const { uiAddress } = await import("../src/core/localUiState.js");
 const { rememberProjectRailRoute } = await import("../src/core/projectRailState.js");
@@ -1173,6 +1173,32 @@ it("keeps the open search node, focus and caret across a cached environment chan
   expect([input.selectionStart, input.selectionEnd]).toEqual([1, 2]);
   feed = savedFeed;
   await refreshFeed();
+});
+
+describe("a device read still out when the toolbar stops", () => {
+  const address = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const unhandled = [];
+  const noteUnhandled = (reason) => unhandled.push(reason);
+
+  it("draws nothing, even with the document gone", async () => {
+    // The toolbar hears the change first, so its read has begun by the time
+    // this listener stops it and takes the document away.
+    const stopListening = onDevicesChanged(() => {
+      void stopToolbar();
+      delete globalThis.document;
+    });
+    process.on("unhandledRejection", noteUnhandled);
+    try {
+      await cacheRenamedDevice("dev-1", "renamed");
+      await vi.waitFor(() => expect(globalThis.document).toBeUndefined());
+      await new Promise((done) => setTimeout(done, 50));
+    } finally {
+      Object.defineProperty(globalThis, "document", address);
+      stopListening();
+      process.off("unhandledRejection", noteUnhandled);
+    }
+    expect(unhandled).toEqual([]);
+  });
 });
 
 describe("review regressions", () => {

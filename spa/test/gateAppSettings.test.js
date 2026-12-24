@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { trackAppListeners } from "./appListeners.js";
 import { downloadsPayload } from "./downloadsFixture.js";
+import { expectToolbarStopped } from "./stoppedToolbar.js";
 
 const account = vi.hoisted(() => ({ devices: [], open: null }));
 vi.mock("../src/api.js", async (original) => ({
@@ -62,8 +63,10 @@ afterEach(async () => {
   clearInterval(App._watch);
   App._watch = null;
   App.viewDispose?.();
+  await (await import("../src/core/toolbar.js")).stopToolbar();
   (await import("../src/core/taskFeed.js")).stopFeed();
   (await import("../src/core/inboxView.js")).unmountInboxList();
+  await expectToolbarStopped();
   vi.unstubAllGlobals();
 });
 
@@ -93,10 +96,15 @@ describe("App settings with no devices", () => {
     const field = find("#app-settings-search");
     field.value = "pair";
     account.devices = [{ ...studio, status: "online" }];
-    account.open = () => Promise.resolve({ deviceId: "studio" });
+    account.open = vi.fn(async () => ({ deviceId: "studio" }));
     await writeDevices(account.devices);
     App.devices = account.devices;
-    await vi.waitFor(() => expect(App.gated).toBe(false));
+    // The cached page opens first, and again once the device has answered.
+    await vi.waitFor(() => {
+      expect(account.open).toHaveBeenCalled();
+      expect(App._connecting).toBe(false);
+    });
+    expect(App.gated).toBe(false);
     expect(find("#app-settings-search")).toBe(field);
     expect(field.value).toBe("pair");
     expect(document.body.classList.contains("gated")).toBe(false);

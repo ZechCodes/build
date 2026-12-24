@@ -478,6 +478,7 @@ fn a_comment_only_one_agent_hears_lists_no_other_agents() {
         let mut held = held(&state_root);
         set_level(&mut held.state, &held.id, level);
         untrack(&mut held.state, &held.id, &held.coordinator);
+        let before = notice_count(&mut held.state, &held.coordinator);
 
         agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
 
@@ -486,6 +487,10 @@ fn a_comment_only_one_agent_hears_lists_no_other_agents() {
         let others: Vec<_> = others.into_iter().collect();
         let end = format!(" — {FULL_TAIL}{}", notified(user, &others));
         assert!(body.ends_with(&end), "{level}: {body}");
+        let state = held.state.shared();
+        AlertSender::new(&state).unwrap().step(&state);
+        let told = notice_count(&mut state.lock().unwrap(), &held.coordinator);
+        assert_eq!(told, before + usize::from(owner), "{level}");
     }
 }
 
@@ -528,12 +533,13 @@ fn agents_that_go_by_the_same_name_are_told_apart() {
 }
 
 /// A tracker that no longer exists is told nothing, so nobody is told it was.
+/// The muted task's owner is, and is named once.
 #[test]
 fn an_agent_the_notice_cannot_reach_is_not_listed() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let mut held = held(&state_root);
-    set_level(&mut held.state, &held.id, "alerts");
+    set_level(&mut held.state, &held.id, "muted");
     untrack(&mut held.state, &held.id, &held.coordinator);
     let store = held.state.tracker_store().unwrap().clone();
     let mut task = store.load_tracker_task(&held.id).unwrap().unwrap();
@@ -554,7 +560,10 @@ fn an_agent_the_notice_cannot_reach_is_not_listed() {
     agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
 
     let body = last_notice(&mut held.state, &held.holder).unwrap();
-    assert!(body.ends_with(FULL_TAIL), "{body}");
+    let owner = called(&held.state, &held.coordinator);
+    let told = notified(false, &[owner]);
+    assert!(body.ends_with(&format!("{FULL_TAIL}{told}")), "{body}");
+    assert!(!body.contains("agent-gone"), "{body}");
 }
 
 /// Who was notified is decided when the comment is made: watching the task

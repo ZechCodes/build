@@ -253,6 +253,50 @@ fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
     );
 }
 
+/// An open ask holds custody back only while it waits for the user. On a muted
+/// task it is the owner's, so the owner is also told its holder went quiet.
+#[test]
+fn only_an_ask_that_waits_for_the_user_holds_custody_back() {
+    use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
+    use crate::mcp::BridgeAction;
+    use crate::tracker::Assignee;
+
+    for (level, chased) in [(AttentionLevel::Alerts, 0), (AttentionLevel::Muted, 1)] {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(temp.path());
+        let (owner, coordinator) = project_agent(&mut app, &project);
+        let holder = super::tracker_tools::coding_agent(&mut app, &project, "holder");
+        let mut held = task(&app, &project, "Pick a region");
+        held.set_level(level, LevelSetBy::User);
+        held.assignee = Some(Assignee::Agent {
+            agent_id: holder.1.clone(),
+        });
+        let store = app.store.clone().unwrap();
+        store.save_tracker_task_activity(&held, &[], &[]).unwrap();
+        app.on_agent_mcp_action(
+            &holder.0,
+            &holder.1,
+            BridgeAction::TrackerCommentTask {
+                task_id: held.id.clone(),
+                body: "Which region?".into(),
+                refs: Vec::new(),
+                track: Some(false),
+                attachments: Vec::new(),
+                alert: Some(AlertDraft::ask()),
+            },
+        )
+        .unwrap();
+
+        let asked = crate::store::now_rfc3339();
+        let asked = crate::session_summary::message_millis(&asked).unwrap();
+        app.scan_task_custody_at(asked + 6 * MINUTE);
+
+        let told = notices(&app, &owner, &coordinator);
+        assert_eq!(told.len(), chased, "{level:?}: {told:?}");
+        assert!(told.iter().all(|told| told.contains("#1 Pick a region")));
+    }
+}
+
 #[test]
 fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
     use super::project_workers::WorkerProject;

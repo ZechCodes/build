@@ -4,8 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::wire::Protocol;
+use super::{plain_json::plain_json, wire::Protocol};
 
+/// As the model reads it.
 const MAP_BYTES: usize = 2048;
 const NAME_BYTES: usize = 64;
 
@@ -61,7 +62,9 @@ impl StartingMap {
         self.complete
     }
 
+    /// The names as the model reads them.
     pub(super) fn json(&self) -> Result<String, Protocol> {
-        serde_json::to_string(self).map_err(|_| Protocol)
+        let json = serde_json::to_string(self).map_err(|_| Protocol)?;
+        Ok(plain_json(&json))
     }
 }

@@ -2,7 +2,9 @@
 export const ANSWER_BYTES = 4096;
 
 const encoder = new TextEncoder();
-const size = (value) => encoder.encode(JSON.stringify(value)).length;
+/** The bridge writes each `<` as \u003c, so that no name forges a model marker. */
+const asTheModelReads = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
+const size = (value) => encoder.encode(asTheModelReads(value)).length;
 
 /** The answer `wrap` makes of the most rows, in order, that fit in it. */
 export function mostThatFit(rows, wrap, limit = ANSWER_BYTES) {

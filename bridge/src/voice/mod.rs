@@ -5,6 +5,7 @@ mod config;
 mod controls;
 mod edgeinstant;
 mod output;
+mod plain_json;
 mod slot;
 mod starting_map;
 mod tools;

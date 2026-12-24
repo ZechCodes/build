@@ -1,8 +1,8 @@
 const REMEMBERED = 64;
 
-/** Which chat was open when. Tells "this agent", said just before the user
- * switched chats, apart from the chat that is open once the call arrives. */
-export function createOpenChats(openKey, now = () => performance.now()) {
+/** Which chat or project was open when. Tells "this agent", said just before the
+ * user switched chats, apart from the chat that is open once the call arrives. */
+export function createOpenHistory(openKey, now = () => performance.now()) {
   let history = [];
 
   function note() {
@@ -13,8 +13,8 @@ export function createOpenChats(openKey, now = () => performance.now()) {
 
   return {
     note,
-    /** Every chat open at some moment since `time`, when that is more than one
-     * answer to "this one"; otherwise only the chat open now, if there is one. */
+    /** Every key open at some moment since `time`, and whether that is more than
+     * one answer to "this one". */
     since(time) {
       note();
       const first = Math.max(0, history.findLastIndex(({ at }) => at <= time));
@@ -22,8 +22,8 @@ export function createOpenChats(openKey, now = () => performance.now()) {
       const seen = history.slice(first).map(({ key }) => key);
       const open = seen.at(-1);
       const stayed = before === open && seen.every((key) => key === null || key === open);
-      const chats = [...new Set(seen.filter((key) => key !== null))];
-      return { changed: !stayed, chats };
+      const keys = [...new Set(seen.filter((key) => key !== null))];
+      return { changed: !stayed, keys };
     },
   };
 }

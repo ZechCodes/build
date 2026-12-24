@@ -94,8 +94,13 @@ afterEach(() => {
 async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
-  return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, ...heard },
+  return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, spokenSince: performance.now(), ...heard },
     { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
+}
+async function openPage(route) {
+  App.route = route;
+  window.dispatchEvent(new Event("hashchange"));
+  await new Promise((done) => { setTimeout(done, 5); });
 }
 const names = ({ choices = [] }) => choices.map(({ name }) => name);
 const only = ({ rows }) => { expect(rows).toHaveLength(1); return rows[0]; };
@@ -148,7 +153,7 @@ it("drops the question when another project is opened before it is answered", as
 
 it("resolves the open project when the call arrives, not when voice started", async () => {
   const call = await voice();
-  App.route = { name: "project", deviceId: "goblin", projectId: "shed" };
+  await openPage({ name: "project", deviceId: "goblin", projectId: "shed" });
   await call("create_task", { title: "Sweep" });
   expect(world.filed).toEqual([{ project: "shed", device: "goblin", title: "Sweep" }]);
 });
@@ -159,7 +164,7 @@ it.each(["this project", "This Project", "the current project", "the open projec
     const call = await voice();
     expect(await call("create_task", { project: spoken, title: "Paint the fence" })).toEqual({ status: "filed", number: 1 });
     expect(world.filed[0].project).toBe("garden");
-    App.route = { name: "inbox" };
+    await openPage({ name: "inbox" });
     expect((await call("create_task", { project: spoken, title: "Paint" })).error).toBe("missing_target");
     expect(world.filed).toHaveLength(1);
   });
@@ -172,7 +177,7 @@ it("asks when a project is really called what sounds like the open one", async (
   expect(names(answer).sort()).toEqual(["Current", "Garden"]);
   expect((await call("create_task", { project: "this task", title: "Paint" })).error).toBe("no_exact_match");
   expect(world.filed).toEqual([]);
-  App.route = { name: "inbox" };
+  await openPage({ name: "inbox" });
   await call("create_task", { project: "Current", title: "Paint" });
   expect(world.filed.map((entry) => entry.project)).toEqual(["now"]);
 });

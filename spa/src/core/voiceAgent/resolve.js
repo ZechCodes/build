@@ -87,6 +87,7 @@ const nextStep = Object.freeze({
   stale: (noun) => `That ID's ${noun} is not available here any more. Look it up again to get a current ID.`,
   wrong_kind: (noun) => `That ID is for something else. Look up the ${noun} and use its ID.`,
   open_chat_changed: () => "The open chat changed after the user began speaking, so nothing was done. Ask which agent they mean, naming each choice, then use the ID of that choice.",
+  open_project_changed: () => "The open project changed after the user began speaking, so nothing was done. Ask which project they mean, naming each choice, then use the ID of that choice.",
 });
 
 /** What the model hears instead of a row: why, what to do next, and names to offer. */

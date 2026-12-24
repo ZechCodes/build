@@ -35,6 +35,8 @@ const TARGET_KINDS = Object.freeze(["projects", "workspaces", "tasks", "agents"]
 /** Kinds whose whole list has a place in the refusal when no name matches. */
 const PLACE_KINDS = Object.freeze(["projects", "environments", "devices"]);
 const MOST_BUTTONS = 8;
+/** Why "this one" is unsure, for each kind it can point at. */
+const OPEN_CHANGED = Object.freeze({ agents: "open_chat_changed", projects: "open_project_changed" });
 
 const cover = (kind, info) => info.unloaded[kind].length === 0 && (kind !== "tasks" || info.projectsWithoutTasks === 0);
 
@@ -53,7 +55,7 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
   let allRequests;
   const requests = () => allRequests ??= cachedRequestRows(info.sources.tasks, info.taskLists);
   const describe = (row) => publicRow(row, ids);
-  const { open: onScreen, agentsWhileSpeaking } = openWhileSpeaking(info.sources, context.chatsSince(lifetime.spokenSince));
+  const { open: onScreen, unsure } = openWhileSpeaking(info.sources, context.openSince(lifetime.spokenSince));
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
   /** `orOpen` lets a request that names nothing, or says "this project", mean
@@ -62,10 +64,11 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
   function resolve(value, kinds, { within = () => true, orOpen = false, live = false } = {}) {
     const usable = (row) => within(row) && !(live && row.target.archived);
     const pointed = value ? pointedKinds(value, kinds) : kinds;
-    if (orOpen && agentsWhileSpeaking && String(pointed) === "agents") return { code: "open_chat_changed", kinds, choices: agentsWhileSpeaking };
+    const rows = selectRows(info, kinds, remembered).filter(usable);
+    const possible = orOpen && pointed.length === 1 && unsure[pointed[0]];
+    if (possible) return { code: OPEN_CHANGED[pointed[0]], kinds, rows, choices: possible.filter(usable) };
     const shown = orOpen ? onScreen : {};
     const open = pointed.map((kind) => shown[kind]).find((row) => row && usable(row));
-    const rows = selectRows(info, kinds, remembered).filter(usable);
     const complete = kinds.every((kind) => cover(kind, info));
     const found = resolveVoiceTarget(value, { rows, kinds, complete, ids, open, pointing: pointed.length > 0 });
     return { ...found, kinds, rows };
@@ -77,8 +80,7 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
 
   function refuse({ kinds, rows, ...found }) {
     const everyName = !found.choices.length && found.code !== "stale" && found.code !== "wrong_kind" && PLACE_KINDS.includes(kinds[0]);
-    const refusal = voiceTargetRefusal({ ...found, choices: (everyName ? rows : found.choices).map(describe) }, kinds);
-    return kinds[0] === "devices" && info.hidden ? { ...refusal, hint: `${refusal.hint} ${info.hidden}` } : refusal;
+    return voiceTargetRefusal({ ...found, choices: (everyName ? rows : found.choices).map(describe) }, kinds);
   }
 
   async function currentRow(expected) {
@@ -105,7 +107,7 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
     return { code: asked.length ? "ambiguous" : "request_unavailable", kinds: ["requests"], choices: asked };
   }
 
-  return { ...info, onScreen, agentsWhileSpeaking, scopeLabel, describe, resolve, addressee, refuse, currentRow, requests, request, confirm,
+  return { ...info, onScreen, unsure, scopeLabel, describe, resolve, addressee, refuse, currentRow, requests, request, confirm,
     remember: (row) => remembered.set(row.key, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,

@@ -83,6 +83,8 @@ the bottom of the screen on a phone. Use headphones if you can, so the model doe
   Recipes?" Names that repeat are told apart by project and device.
 - **Say "this agent"** for the chat you have open: "Send this agent: run the tests." If you open another
   chat before the message goes, voice asks which one you meant.
+- **Create a task** without naming a project and it goes in the one you have open. If you open another
+  project while asking, voice asks which one you meant. It then says where it filed the task.
 - **Interrupt** by talking over the answer.
 - **Confirm** a preview by pressing **Continue**. Speaking cancels it. So does opening another
   page or chat, or a change to the selected code or the file list in **Changes**. A notice says so.

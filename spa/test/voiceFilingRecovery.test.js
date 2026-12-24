@@ -15,7 +15,7 @@ vi.mock("../src/core/voiceAgent/dataReads.js", () => ({
 
 const target = { deviceId: "fixture-device", projectId: "fixture-project" };
 const row = { target, qualified: "Fixture project · Fixture machine" };
-const directory = { currentRow: async () => row };
+const directory = { currentRow: async () => row, describe: () => ({ id: "project-1", name: "Fixture project", device: "Fixture machine" }) };
 const lifetime = { current: () => true };
 const commit = async (effect) => effect();
 const receipt = { receipt_incarnation: "original-store", task: null };
@@ -43,7 +43,8 @@ it("files a fresh task after sixteen unsent or uncertain voice filings", async (
   rpc.mockResolvedValueOnce(receipt).mockResolvedValueOnce(filed);
   const plan = filing.taskFilingPlan({ title: "New task" }, row, directory, lifetime, scope);
 
-  await expect(plan.execute(commit)).resolves.toEqual({ status: "filed", number: 24 });
+  await expect(plan.execute(commit)).resolves.toEqual({ status: "filed", number: 24,
+    filed_in: { project: "Fixture project", device: "Fixture machine" } });
   expect(rpc).toHaveBeenLastCalledWith(target.deviceId, "tasks.file", expect.objectContaining({
     project_id: target.projectId, receipt_incarnation: "original-store", title: "New task",
   }));

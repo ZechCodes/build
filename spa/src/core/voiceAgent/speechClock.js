@@ -6,35 +6,35 @@ const LONGEST_LOOKBACK_MS = 60_000;
 
 /** When the user began saying what a call answers. It errs early: a start that
  * is too early only makes Build ask, one that is too late could miss that the
- * user switched chats while speaking. */
+ * user switched pages while speaking. So a new start needs real speech, and a
+ * noise leaves the older one. */
 export function createSpeechClock(now = () => performance.now()) {
   let started = null;
-  let last = null;
+  let last = -Infinity;
   let answered = true;
-  let certain = false;
+  let stretch;
 
-  function begin(time, sure) {
+  function begin(time) {
     started = time;
     answered = false;
-    certain = sure;
   }
 
   return {
     /** A moment of sound loud enough to be the user. */
     heard() {
       const time = now();
-      const strayNoise = !certain && time - last > NOISE_GAP_MS;
-      if (answered || strayNoise) begin(time, false);
-      certain ||= time - started >= REAL_SPEECH_MS;
+      const silence = time - last;
+      if (silence > NOISE_GAP_MS) stretch = { began: time, speech: 0 };
+      else if (silence < STILL_SPEAKING_MS) stretch.speech += silence;
+      if (answered && stretch.speech >= REAL_SPEECH_MS) begin(stretch.began);
       last = time;
     },
     pressed() {
-      if (answered) begin(now(), true);
+      if (answered) begin(now());
     },
     /** The model answered, by speaking or with a call. */
     replied() {
-      const stillSpeaking = last !== null && now() - last < STILL_SPEAKING_MS;
-      if (!stillSpeaking) answered = true;
+      if (now() - last >= STILL_SPEAKING_MS) answered = true;
     },
     began() {
       const time = now();

@@ -33,6 +33,14 @@ it("keeps devices and environments before projects when all of it does not fit, 
   expect(map.devices[0].environments).toHaveLength(20);
 });
 
+it("counts a name as long as it is once the bridge has escaped it for the model", () => {
+  const projects = Array.from({ length: 60 }, (_, index) => project("beast", undefined, "<".repeat(40) + index));
+  const map = mapOf({ projects });
+  expect(size(map) + 5 * JSON.stringify(map).split("<").length - 5).toBeLessThanOrEqual(2048);
+  expect(map.complete).toBe(false);
+  expect(map.devices[0].projects.length).toBeGreaterThan(5);
+});
+
 it.each(["projects", "environments"])("is not complete while a device's %s are unknown", (kind) => {
   expect(mapOf({ unloaded: { ...loaded, [kind]: ["Goblin"] } }).complete).toBe(false);
 });

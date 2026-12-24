@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
+import { notifyNavigationCommitted } from "../src/core/navigationLifetime.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
@@ -30,7 +31,10 @@ vi.mock("../src/core/voiceAgent/controller.js", () => ({ voiceController: {
 } }));
 vi.mock("../src/core/voiceAgent/filing.js", () => ({
   createVoiceFilingRecovery: () => ({ reconcile: async () => {}, dispose() {} }),
-  taskFilingPlan: (args, row) => ({ title: "File", target: row.qualified, execute: async () => { world.filed.push(args); return { status: "filed", number: 1 }; } }),
+  taskFilingPlan: (args, row) => ({ title: "File", target: row.qualified, execute: async () => {
+    world.filed.push({ title: args.title, projectId: row.target.projectId });
+    return { status: "filed", number: 1 };
+  } }),
 }));
 vi.mock("../src/core/deviceContexts.js", async (original) => ({
   ...await original(),
@@ -59,6 +63,25 @@ function openChat(projectId) {
   world.selected = projectId && everyAgentRow(world.account.feed).find((row) => row.projectId === projectId).key;
   for (const listener of world.chatListeners) listener();
 }
+
+function projectPage(projectId) {
+  const { deviceId } = world.account.feed.projects.find(({ id }) => id === projectId);
+  return { name: "project", deviceId, projectId };
+}
+
+function openProject(projectId) {
+  App.route = projectPage(projectId);
+  window.dispatchEvent(new Event("hashchange"));
+}
+
+/** How the app takes up a page it was not sent to by the address bar, or only
+ * after asking about unsaved work: no hashchange tells of it. */
+function openProjectQuietly(projectId) {
+  notifyNavigationCommitted();
+  App.route = projectPage(projectId);
+}
+
+const moment = () => new Promise((done) => { setTimeout(done, 5); });
 
 async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
@@ -175,6 +198,50 @@ it("sends nothing and names both when the chat changed after the user began spea
   expect(world.sent).toEqual([]);
 });
 
+it.each([{}, { project: "this project" }, { project: "the current one" }])("files nothing and asks when the project changed after the user began speaking: %o", async (place) => {
+  openProject("harbor");
+  const call = await voice();
+  await moment();
+  const spokenSince = performance.now();
+  await moment();
+  openProject("relay");
+  const answer = await call("create_task", { title: "Fix the lights", ...place }, { spokenSince });
+  expect(answer.error).toBe("open_project_changed");
+  expect(answer.choices.map(({ name }) => name).sort()).toEqual(["Harbor Site", "Relay Tools"]);
+  expect(world.filed).toEqual([]);
+  const context = await call("get_context", {}, { spokenSince });
+  expect(context.project).toBeNull();
+  expect(context.projects_open_while_user_spoke).toHaveLength(2);
+  const harbor = answer.choices.find(({ name }) => name === "Harbor Site");
+  await call("create_task", { title: "Fix the lights", project: harbor.id }, { spokenSince });
+  await call("create_task", { title: "Paint the door", project: "Relay Tools" }, { spokenSince });
+  expect(world.filed).toEqual([{ title: "Fix the lights", projectId: "harbor" }, { title: "Paint the door", projectId: "relay" }]);
+});
+
+it("files in the project on screen when the user spoke after opening it, or only changed page inside it", async () => {
+  openProject("harbor");
+  const call = await voice();
+  await moment();
+  openProject("relay");
+  await moment();
+  const spokenSince = performance.now();
+  await moment();
+  App.route = { ...App.route, taskId: "r1" };
+  window.dispatchEvent(new Event("hashchange"));
+  expect(await call("create_task", { title: "Fix the lights" }, { spokenSince })).toMatchObject({ status: "filed" });
+  expect(world.filed).toEqual([{ title: "Fix the lights", projectId: "relay" }]);
+});
+
+it("knows when a project was opened without the address bar saying so", async () => {
+  openProject("harbor");
+  const call = await voice();
+  await moment();
+  openProjectQuietly("relay");
+  await moment();
+  expect(await call("create_task", { title: "Fix the lights" })).toMatchObject({ status: "filed" });
+  expect(world.filed).toEqual([{ title: "Fix the lights", projectId: "relay" }]);
+});
+
 it("needs an agent that is open for this agent", async () => {
   const call = await voice();
   expect((await call("send_instruction", { agent: "this agent", text: "Stop" })).error).toBe("missing_target");
@@ -201,7 +268,7 @@ it("keeps an ID from reaching a device voice may no longer see", async () => {
   const devices = await call("list_devices");
   expect(devices).toMatchObject({ total: 1, note: expect.stringMatching(/only The Beast/u) });
   const refused = await call("list_environments", { device: "Goblin" });
-  expect(refused).toMatchObject({ error: "no_exact_match", hint: expect.stringMatching(/only The Beast/u) });
+  expect(refused).toMatchObject({ error: "no_exact_match", choices: [{ name: "The Beast" }] });
   expect(JSON.stringify([devices, refused])).not.toContain("Goblin");
   expect(world.sent).toEqual([]);
 });
@@ -215,6 +282,14 @@ it("treats a name that reads like a command as a name", async () => {
   expect(JSON.stringify(await call("list_projects"))).toContain(command);
   expect(world.sent).toEqual([]);
   expect(world.filed).toEqual([]);
+});
+
+it.each(["ask", "never"])("names no device to a page request when looking things up is set to %s", async (lookup) => {
+  world.settings = { ...world.settings, shareAcrossDevices: false, permissions: { ...world.settings.permissions, lookup } };
+  const call = await voice();
+  const refused = await call("navigate", { name: "Harbor Site", device: "Boat Shed" });
+  expect(refused.error).toBe("no_exact_match");
+  expect(JSON.stringify(refused)).not.toMatch(/Beast|Goblin/u);
 });
 
 const startingMap = () => {

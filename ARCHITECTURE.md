@@ -1917,7 +1917,8 @@ instructions, so they also say how to speak.
 `voice.context.v1` lets the browser add the names that belong to this user. It
 sends one `build.context` frame straight after `session.created`:
 `{devices: [{name, environments: [{name, projects}], projects?}], complete}`, at
-most 2,048 bytes, each name at most 64 bytes with no control characters. The
+most 2,048 bytes as the model gets it, with each `<` counted as the six bytes it
+is escaped to, and each name at most 64 bytes with no control characters. The
 bridge refuses anything else in it, a second one, and one sent after audio or a
 spoken update. It adds the map to the instructions as JSON, headed as names only.
 `voiceAgent/startingMap.js` builds it from the cache, from devices voice may
@@ -1946,8 +1947,18 @@ the target exists, is in scope and is permitted, and an ID whose target is gone
 says so. A full name works when exactly one thing has it. `send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user
 was speaking. If the open chat changed between then and the call, nothing is sent
-and the model is told to ask which of the two is meant. The preview names the
-agent, project and device, and a sent message reports where it went.
+and the model is told to ask which of the two is meant (`open_chat_changed`). The
+preview names the agent, project and device, and a sent message reports where it
+went. The open project follows the same rule: a call that names no project, or
+says `this project`, does nothing once the project on screen has changed since the
+user began speaking (`open_project_changed`). `create_task` always reports the
+project and device it filed in, as `filed_in`.
+
+`speechClock.js` says when the user began speaking. After an answer or a lookup,
+the start moves only once 500 ms of new speech has been heard, counting pauses
+shorter than 500 ms as part of it. Until then the older start stands, so a single
+noise after a page change cannot make the new page look like the one that was
+meant. `openHistory.js` remembers which chat and project were open when.
 
 `voice.announcements.v1` lets the browser send one line of typed text, at most
 512 bytes, for the model to say aloud. The bridge drops the line while Hold is

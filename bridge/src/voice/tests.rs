@@ -788,6 +788,16 @@ fn a_starting_map_is_a_short_nest_of_names() {
         .map(|_| json!({"name":"a".repeat(64), "environments":[]}))
         .collect();
     assert!(!taken(json!({"devices":long, "complete":true})));
+
+    // Each `<` is six characters by the time the model is told.
+    let marked = |count: usize| {
+        let devices: Vec<_> = (0..count)
+            .map(|_| json!({"name":"<".repeat(64), "environments":[]}))
+            .collect();
+        json!({"devices":devices, "complete":true})
+    };
+    assert!(taken(marked(4)));
+    assert!(!taken(marked(5)));
 }
 
 /// What the provider was sent after its setup, up to the audio marked 91, and

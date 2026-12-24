@@ -20,12 +20,13 @@ use tokio_tungstenite::{
 };
 
 use super::announcement::{Announcement, Prompting};
+use super::plain_json::plain_json;
 use super::starting_map::StartingMap;
 use super::tools::{
     call_id, ToolCall, ToolDefinitions, ToolResult, ARGUMENT_BYTES, EDGEIN_RESULT_TIMEOUT_SECS,
     EDGEIN_RESULT_TOKENS, MAX_OPEN_CALLS,
 };
-use instructions::{instructions, plain_json};
+use instructions::instructions;
 
 mod instructions;
 

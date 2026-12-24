@@ -78,3 +78,34 @@ it("looks back a little when nothing was heard, and never further than a minute"
   wait(300_000);
   expect(speech.began()).toBe(now() - 60_000);
 });
+
+it("keeps the start through a noise after the model answered", () => {
+  const { speech, say, wait, now } = clock();
+  const began = now();
+  say(2_000);
+  wait(1_000);
+  speech.replied();
+  wait(5_000);
+  say(40);
+  expect(speech.began()).toBe(began);
+});
+
+it("keeps looking back past a short request when only a noise follows it", () => {
+  const { speech, say, wait, now } = clock();
+  const began = now();
+  say(400);
+  wait(2_000);
+  say(40);
+  expect(speech.began()).toBeLessThanOrEqual(began);
+});
+
+it("does not take noises apart from each other for speech", () => {
+  const { speech, say, wait, now } = clock();
+  const began = now();
+  say(1_000);
+  wait(1_000);
+  speech.replied();
+  wait(5_000);
+  for (let noise = 0; noise < 4; noise += 1) { say(40); wait(1_000); }
+  expect(speech.began()).toBe(began);
+});

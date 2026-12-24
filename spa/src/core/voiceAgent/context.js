@@ -1,18 +1,30 @@
 import { App } from "../../appState.js";
 import { selectedConversationKey, subscribeConversation } from "../conversationHost.js";
 import { shownDeviceName } from "../devicePolicy.js";
+import { deviceKey } from "../deviceKey.js";
 import { projectIsArchived } from "../archivedProjectModel.js";
 import { environmentsAddress } from "../environmentCache.js";
 import { globalSearchSources } from "../globalSearchSources.js";
 import { readCached } from "../localCache.js";
+import { onNavigationCommitted } from "../navigationLifetime.js";
 import { navigationCatalog } from "../navigationModel.js";
 import { subscribeFeed } from "../taskFeed.js";
 import { readTasksRecord } from "../trackerCache.js";
-import { createOpenChats } from "./openChats.js";
+import { createOpenHistory } from "./openHistory.js";
 import { livesIn, placedRows } from "./voiceRows.js";
 
 const PROJECT_LIMIT = 120;
-const CHAT_CHANGED = "The open chat changed after the user began speaking. If they said \"this agent\", ask which one they mean.";
+
+/** What "this agent" and "this project" point at. What the user meant is the one
+ * that was open while they spoke. */
+const POINTED_AT = Object.freeze({
+  agents: { openKey: () => selectedConversationKey() ?? null, keyOf: ({ key }) => key, field: "agents_open_while_user_spoke",
+    note: "The open chat changed after the user began speaking. If they said \"this agent\", ask which one they mean." },
+  projects: { openKey: () => projectKeyOf(App.route ?? {}), keyOf: ({ target }) => projectKeyOf(target), field: "projects_open_while_user_spoke",
+    note: "The open project changed after the user began speaking. If they meant the project on screen, ask which one." },
+});
+const pointedAt = Object.entries(POINTED_AT);
+const projectKeyOf = ({ deviceId, projectId }) => projectId ? deviceKey(deviceId, projectId) : null;
 
 const deviceOf = (row) => row.deviceId ?? row.target?.deviceId;
 
@@ -82,8 +94,8 @@ export function createVoiceContext() {
   let feed = {};
   let revision = 1;
   let route = App.route;
-  const openChats = createOpenChats(() => selectedConversationKey() ?? null);
-  const moved = () => { revision += 1; route = App.route; openChats.note(); };
+  const histories = pointedAt.map(([kind, { openKey }]) => [kind, createOpenHistory(openKey)]);
+  const moved = () => { revision += 1; route = App.route; histories.forEach(([, history]) => history.note()); };
   const stopFeed = subscribeFeed((value) => { feed = value; });
   const stopView = App.viewingContext.subscribe(moved);
   const stopChat = subscribeConversation(moved);
@@ -93,6 +105,9 @@ export function createVoiceContext() {
     if (App.route !== route) moved();
     return revision;
   };
+  // Some pages open with no hashchange, or long after it. The app takes up the
+  // new route as soon as it has said that it will.
+  const stopNavigation = onNavigationCommitted(() => queueMicrotask(currentRevision));
 
   async function directory(settings, { tasks = false } = {}) {
     const devices = voiceDevices(settings).map(({ id }) => ({ id, name: voiceDeviceName(id) }));
@@ -114,11 +129,14 @@ export function createVoiceContext() {
   }
 
   function dispose() {
-    stopFeed(); stopView(); stopChat();
+    stopFeed(); stopView(); stopChat(); stopNavigation();
     window.removeEventListener("hashchange", moved);
   }
 
-  return { revision: currentRevision, directory, dispose, chatsSince: openChats.since };
+  /** For each kind "this one" can point at, what was open since `time`. */
+  const openSince = (time) => Object.fromEntries(histories.map(([kind, history]) => [kind, history.since(time)]));
+
+  return { revision: currentRevision, directory, dispose, openSince };
 }
 
 /** What is open on screen, by kind. A place voice cannot see has no row here. */
@@ -137,15 +155,29 @@ function openVoiceRows(sources) {
   };
 }
 
-/** What is open, where "this agent" is the one whose chat was open while the
- * user spoke. Once that changed there is no such agent, only those it could be. */
-export function openWhileSpeaking(sources, { changed, chats }) {
+/** What is open, where "this agent" and "this project" are those open while the
+ * user spoke. Once one changed there is no such row, only those it could be. */
+export function openWhileSpeaking(sources, openSince) {
   const open = openVoiceRows(sources);
-  if (!changed) return { open };
-  return { open: { ...open, agents: undefined }, agentsWhileSpeaking: sources.agents.filter(({ key }) => chats.includes(key)) };
+  const unsure = {};
+  for (const [kind, { keyOf }] of pointedAt) {
+    const { changed, keys } = openSince[kind];
+    if (!changed) continue;
+    open[kind] = undefined;
+    unsure[kind] = sources[kind].filter((row) => keys.includes(keyOf(row)));
+  }
+  return { open, unsure };
 }
 
-export function currentBuildContext({ sources, onScreen, agentsWhileSpeaking, describe, sharedSelection }) {
+/** What the model hears when it cannot be told which one is meant. */
+function unsureContext(unsure, describe) {
+  const changed = pointedAt.filter(([kind]) => unsure[kind]);
+  if (!changed.length) return null;
+  return { ...Object.fromEntries(changed.map(([kind, { field }]) => [field, unsure[kind].slice(-4).map(describe)])),
+    note: changed.map(([, { note }]) => note).join(" ") };
+}
+
+export function currentBuildContext({ sources, onScreen, unsure, describe, sharedSelection }) {
   const { projects: project, workspaces: workspace, tasks, agents: agent } = onScreen;
   const task = tasks ?? sources.tasks.find((row) => row.key === selectedConversationKey());
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
@@ -153,7 +185,7 @@ export function currentBuildContext({ sources, onScreen, agentsWhileSpeaking, de
   return {
     project: describeCurrent(project), workspace: describeCurrent(workspace),
     task: describeCurrent(task), agent: describeCurrent(agent),
-    ...(agentsWhileSpeaking && { agents_open_while_user_spoke: agentsWhileSpeaking.slice(-4).map(describe), note: CHAT_CHANGED }),
+    ...unsureContext(unsure, describe),
     selection: selection ? { start: selection.line_start, end: selection.line_end, ...(sharedSelection && { text: sharedSelection }) } : null,
     tasks_waiting_on_user: sources.tasks.filter(({ waiting }) => waiting).length,
   };

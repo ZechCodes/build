@@ -808,7 +808,7 @@ describe("an account with more than one device", () => {
     await twoDevices();
     press("c");
     $("#compose-advanced").click();
-    await vi.waitFor(() => expect([...document.querySelectorAll("#compose-project option")].map((option) => option.textContent)).toEqual(["relaydb"]));
+    await vi.waitFor(() => expect([...document.querySelectorAll("#compose-project option")].map((option) => option.textContent)).toEqual(["relaydb · Laptop"]));
     $('[data-compose-kind="branch"]').click();
     expect([...document.querySelectorAll("#compose-branches option")].map((option) => option.value)).toEqual(["build/login"]);
   });

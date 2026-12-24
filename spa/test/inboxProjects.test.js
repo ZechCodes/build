@@ -307,7 +307,7 @@ describe("the project header actions", () => {
     };
     const html = projectHeadHtml(block, { folded: new Set([block.projectKey]) });
     expect(html).toContain('class="inbox-project-tools"');
-    expect(html).toMatch(/Relay<\/button>\s*<span class="chat-head-device" title="Device: workshop">workshop<\/span>/i);
+    expect(html).toMatch(/relaydb<\/button>\s*<span class="chat-head-device" title="Device: workshop">workshop<\/span>/i);
     expect(html).toContain('class="iconbtn inbox-project-hide"');
     expect(html).toContain('class="iconbtn inbox-project-create"');
     expect(html).not.toContain("data-project-settings");

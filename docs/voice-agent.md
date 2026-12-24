@@ -57,7 +57,11 @@ gives the model a private network instead, so nothing outside can reach the port
 connections through a socket file only your account can open. Your own programs, including coding
 agents, can still open it, and so can an administrator.
 
-1. Stop the model you started by hand with Ctrl-C. Install `socat` from your system's packages.
+**This service hasn't been run with the real model yet**, only with a stand-in server. The model may
+need changes to it, for example to find your GPU.
+
+1. Stop the model you started by hand with Ctrl-C. Install `bash` and `socat` from your system's
+   packages.
 2. Save this as `~/.config/systemd/user/build-voice.service`. Change `WorkingDirectory` if you put
    the model somewhere other than your home folder.
 
@@ -70,7 +74,12 @@ agents, can still open it, and so can an administrator.
    PrivateNetwork=yes
    RuntimeDirectory=build-voice
    RuntimeDirectoryMode=0700
-   ExecStart=/bin/sh -c 'socat UNIX-LISTEN:%t/build-voice/m.sock,fork,unlink-early,mode=600 TCP4:127.0.0.1:18611 & exec .venv/bin/edgeinstant-server --bundle ./model --host 127.0.0.1 --port 18611 --channels 1'
+   ExecStart=/bin/bash -c '\
+     if tail -n +3 /proc/net/dev | grep -qvE "^ *(lo|tunl0|gre0|gretap0|erspan0|ip_vti0|ip6_vti0|sit0|ip6tnl0|ip6gre0):"; then \
+       echo "No private network, so the model was not started." >&2; exit 1; fi; \
+     socat UNIX-LISTEN:%t/build-voice/m.sock,fork,unlink-early,mode=600 TCP4:127.0.0.1:18611 & \
+     .venv/bin/edgeinstant-server --bundle ./model --host 127.0.0.1 --port 18611 --channels 1 & \
+     wait -n; exit 1'
    Restart=on-failure
 
    [Install]
@@ -89,9 +98,12 @@ agents, can still open it, and so can an administrator.
    curl -fsS http://127.0.0.1:18611/readyz
    ```
 
-   If it prints `ok`, the model is still open to everyone. Either the one you started by hand is still
-   running, or this machine doesn't let your services have a private network. systemd then starts the
-   model without one and only says so in `journalctl --user -u build-voice.service`.
+   If it prints `ok`, the model you started by hand is still running and open to everyone.
+5. Restart the machine, log in, and repeat both checks. **Nobody has tried this with the real model.**
+   After a restart it may not find the GPU, because this service can't set up the NVIDIA devices itself.
+
+If the service stops, read `journalctl --user -u build-voice.service`. "No private network, so the
+model was not started" means this machine doesn't let your services have one. You can use the port instead, which every account can reach.
 
 The service doesn't read your shell's startup files. If the log says it can't find `nvcc` or CUDA, add
 a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Service]`.
@@ -120,7 +132,8 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
    and `700`). Build checks this on every connection, and refuses to connect if it isn't so.
 
    `model` is the name Build shows. The file must belong to the user the bridge runs as and be
-   private to them (mode `600`). The bridge ignores a file with a mistake in it, and voice stays off.
+   private to them (mode `600`). If the file has a mistake in it, voice stays off and the bridge's
+   log says the file was refused.
 2. Restart the bridge, which reads the file only when it starts. **A restart ends every agent session
    and terminal on that machine**, so pick a quiet moment, and run this outside Build:
 
@@ -154,7 +167,7 @@ Click the red alert button in the toolbar to see what happened and try again.
 | Message | What to do |
 | --- | --- |
 | The voice model is still starting. | Wait until the `readyz` check prints `ok`, then press **Retry voice**. |
-| The voice model is unavailable on the selected device. | The model is not running or not answering. Start it again. With a private socket, also check that the socket and its folder are [closed to everyone else](#connect-it-to-build). |
+| The voice model is unavailable on the selected device. | The model is not running or not answering. Start it again. With a private socket, also check that the socket and its folder are [closed to everyone else](#connect-it-to-build). The bridge's log says if Build refused the socket. |
 | The voice model is already in use. | Another program or account is using it, or you pressed Start many times in a row. Wait a few seconds and try again. |
 | Your other device or tab is using this voice model. | Choose **End the other session and start here**, or stop it there. |
 | Voice ended because you started it on another device or tab. | Nothing is wrong. Start again to bring it back here. |

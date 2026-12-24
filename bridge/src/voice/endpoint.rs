@@ -4,13 +4,20 @@
 use hyper::{client::conn::http1, header, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use std::fs::Metadata;
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, UnixStream};
 
 use super::edgeinstant::ProviderError;
+
+const REFUSED: &str =
+    "Voice model refused: its socket failed the privacy checks. See the voice guide.";
+const REFUSED_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
@@ -106,29 +113,60 @@ async fn socket_readiness(
     status.map_err(|_| ProviderError::Unavailable)
 }
 
+/// Why a socket was not used. Only a refusal is worth a line in the log.
+#[derive(Debug, PartialEq, Eq)]
+enum Closed {
+    /// Missing, or nothing is listening.
+    Unreachable,
+    /// Another account could reach it, or could be the one listening.
+    Refused,
+}
+
+async fn open_private(path: &Path) -> Result<UnixStream, ProviderError> {
+    static LOGGED: Mutex<Option<Instant>> = Mutex::new(None);
+    connect_private(path, own_uid()).await.map_err(|closed| {
+        if closed == Closed::Refused && log_is_due(&LOGGED, Instant::now()) {
+            eprintln!("{REFUSED}");
+        }
+        ProviderError::Unavailable
+    })
+}
+
+/// At most one line per `REFUSED_EVERY`, however often a page tries again.
+fn log_is_due(logged: &Mutex<Option<Instant>>, now: Instant) -> bool {
+    let mut logged = logged.lock().unwrap_or_else(PoisonError::into_inner);
+    let due = logged.is_none_or(|last| now.saturating_duration_since(last) >= REFUSED_EVERY);
+    if due {
+        *logged = Some(now);
+    }
+    due
+}
+
 /// Connects only to a socket, in a folder, that belong to the bridge's account
 /// and are closed to every other. The account that listens is checked last, so
 /// swapping a parent folder gains another account nothing.
-async fn open_private(path: &Path) -> Result<UnixStream, ProviderError> {
-    let folder = path.parent().ok_or(ProviderError::Unavailable)?;
-    let folder = entry(folder)?;
+async fn connect_private(path: &Path, listener: u32) -> Result<UnixStream, Closed> {
+    let folder = entry(path.parent().ok_or(Closed::Refused)?)?;
     let socket = entry(path)?;
     if !(folder.is_dir() && private(&folder) && socket.file_type().is_socket() && private(&socket))
     {
-        return Err(ProviderError::Unavailable);
+        return Err(Closed::Refused);
     }
     let stream = UnixStream::connect(path)
         .await
-        .map_err(|_| ProviderError::Unavailable)?;
+        .map_err(|_| Closed::Unreachable)?;
     match stream.peer_cred() {
-        Ok(peer) if peer.uid() == own_uid() => Ok(stream),
-        _ => Err(ProviderError::Unavailable),
+        Ok(peer) if peer.uid() == listener => Ok(stream),
+        _ => Err(Closed::Refused),
     }
 }
 
 /// The entry itself, never what a link points to.
-fn entry(path: &Path) -> Result<Metadata, ProviderError> {
-    std::fs::symlink_metadata(path).map_err(|_| ProviderError::Unavailable)
+fn entry(path: &Path) -> Result<Metadata, Closed> {
+    std::fs::symlink_metadata(path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => Closed::Unreachable,
+        _ => Closed::Refused,
+    })
 }
 
 fn private(metadata: &Metadata) -> bool {

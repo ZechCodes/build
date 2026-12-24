@@ -74,6 +74,8 @@ account, be closed to every other and not be links, then checks which account is
 | An administrator | Can. | **Still can.** |
 
 The control asks for a private socket that same-user agents cannot open, or authenticated access.
-This is neither. The first three rows also depend on the service's private network, which systemd can
-skip without failing, so the [guide](../../docs/voice-agent.md#keep-other-accounts-out) checks that
-the old port no longer answers. Its service was tried with a stand-in server, **not the real model**.
+This is neither. The first three rows also depend on the service's private network. systemd can skip
+that without failing, so the [guide's service](../../docs/voice-agent.md#keep-other-accounts-out)
+won't start the model without one. It was tried with a stand-in server, **not the real model**.
+Checking it with the real model must include a reboot, which is **untested**: the service can't set up
+the NVIDIA devices itself, so the model may not find the GPU.

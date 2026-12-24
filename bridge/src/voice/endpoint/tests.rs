@@ -65,6 +65,10 @@ fn chmod(path: &Path, mode: u32) {
     fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
 }
 
+async fn closed(path: &Path) -> Option<Closed> {
+    connect_private(path, own_uid()).await.err()
+}
+
 const READY: &str = "GET /readyz HTTP/1.1\r\n";
 const UPGRADE: &str = "GET /v1/realtime HTTP/1.1\r\n";
 
@@ -143,6 +147,7 @@ async fn never_dials_a_socket_other_accounts_could_reach() {
         chmod(path, mode);
         let error = Private::dial(&model.path).await;
         assert_eq!(error, Some(ProviderError::Unavailable), "{mode:o}");
+        assert_eq!(closed(&model.path).await, Some(Closed::Refused));
         assert!(model.untouched(), "{mode:o}");
         fs::set_permissions(path, before).unwrap();
     }
@@ -154,16 +159,57 @@ async fn never_dials_a_socket_other_accounts_could_reach() {
     for path in [linked_folder.join("m.sock"), linked_socket] {
         let error = Private::dial(&path).await;
         assert_eq!(error, Some(ProviderError::Unavailable));
+        assert_eq!(closed(&path).await, Some(Closed::Refused));
         assert!(model.untouched());
     }
 
     let file = model.folder.join("file");
     fs::write(&file, "").unwrap();
     chmod(&file, 0o600);
-    for path in [file, model.folder.join("missing.sock")] {
+    let missing = model.folder.join("missing.sock");
+    for (path, why) in [(file, Closed::Refused), (missing, Closed::Unreachable)] {
         let error = Private::dial(&path).await;
         assert_eq!(error, Some(ProviderError::Unavailable));
+        assert_eq!(closed(&path).await, Some(why));
     }
+}
+
+#[tokio::test]
+async fn sends_nothing_when_another_account_is_listening() {
+    let model = Private::new();
+    // The files are the bridge's own, so only the listener can be refused.
+    let refused = connect_private(&model.path, own_uid() + 1).await;
+    assert_eq!(refused.err(), Some(Closed::Refused));
+    let (mut stream, _) = model.listener.accept().await.unwrap();
+    assert_eq!(stream.read(&mut [0; 1]).await.unwrap(), 0);
+    assert_eq!(closed(&model.path).await, None);
+}
+
+#[tokio::test]
+async fn a_stopped_model_is_unreachable_rather_than_refused() {
+    let Private {
+        _root,
+        folder,
+        path,
+        listener,
+    } = Private::new();
+    drop(listener);
+    assert_eq!(closed(&path).await, Some(Closed::Unreachable));
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(closed(&path).await, Some(Closed::Unreachable));
+}
+
+#[test]
+fn repeated_refusals_log_one_line_an_hour() {
+    let logged = Mutex::new(None);
+    let start = Instant::now();
+    let lines = |from: u64, to: u64| {
+        (from..to)
+            .filter(|second| log_is_due(&logged, start + Duration::from_secs(*second)))
+            .count()
+    };
+    assert_eq!(lines(0, 3600), 1);
+    assert_eq!(lines(3600, 7200), 1);
 }
 
 #[tokio::test]

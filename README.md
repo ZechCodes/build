@@ -158,7 +158,7 @@ machine and surfaces) is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 - [Using Build](docs/using.md): devices, device project folders, projects and
   workspaces, work isolation (git worktrees or Rift).
-- [Voice agent](docs/voice-agent.md): experimental, dev channel only. Setup,
+- [Voice agent](docs/voice-agent.md): experimental and off by default. Setup,
   recovery and turning it off.
 - [Contributing](CONTRIBUTING.md): getting started, building locally, testing,
   and the working rules.

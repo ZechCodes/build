@@ -68,10 +68,10 @@ Keep Build credentials out of the runtime. For NVIDIA use `voicechat` and its co
 client example uses 8080). [EdgeIn INT8 weights](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8)
 are CC BY-NC-SA 4.0. Eligible local experiment only. Ship neither weights nor vendor runtime.
 
-**Two opt-ins.** Initially expose the setting only in local Vite development or `BUILD_CHANNEL === "dev"`
-(`spa/src/config.js`). The account-scoped preference in `localUiState.js` defaults false. An explicitly
-enabled test build can exercise packaged desktop later. Production stays off pending qualification. Off
-means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
+**Two opt-ins.** The user's setting and the bridge's `voice.json`, on every channel. The first builds
+showed the setting only on dev. On 2026-12-24 Zech chose to ship voice in production as experimental and
+off by default (#1962), before qualification was finished. The account-scoped preference in
+`localUiState.js` defaults false. Off means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
@@ -747,7 +747,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 - **Tests** — TURN, relay refusal, challenge replay, peer replacement, terminal isolation, main-frame
   permission, TLS pin, IPC bounds, renderer exit, rotation during audio and old clients.
 - **Built** — The desktop half (#1908). [ARCHITECTURE.md](../../ARCHITECTURE.md#experimental-voice-websocket)
-  records its limits. The packaged app loads the production channel, where voice is still off.
+  records its limits. The packaged app loads the production channel, which has voice since #1962.
 - **Parallel** — Both paths can run independently alongside V3 and V4.
 
 ### V6 · Qualification and setup

@@ -138,18 +138,31 @@ fn a_blocked_message_with_its_own_ask_is_one_notice_when_the_owner_has_the_ask()
 }
 
 #[test]
-fn a_blocked_agent_with_no_owner_asks_the_user() {
-    let scene = Scene::with_the_project_agent();
-    let owned = Owned {
-        owner: scene.who.clone(),
-        scene,
-    };
-    owned.reroute();
-    owned.posts("The disk is full.", true, None);
+fn a_blocked_message_with_an_update_reaches_the_user_and_the_owner() {
+    let mut owned = Owned::at("messages");
+    owned.posts("The disk is full.", true, Some(AlertDraft::update()));
+    assert_eq!(owned.owner_hears("The disk is full.").len(), 1);
     let open = owned.scene.open();
     assert_eq!(open.len(), 1, "{open:?}");
-    assert_eq!(open[0]["kind"], "ask");
+    assert_eq!(open[0]["kind"], "update");
     assert_eq!(open[0]["holder"]["kind"], "user");
+}
+
+#[test]
+fn a_blocked_agent_with_no_owner_asks_the_user() {
+    for alert in [None, Some(AlertDraft::update())] {
+        let scene = Scene::with_the_project_agent();
+        let owned = Owned {
+            owner: scene.who.clone(),
+            scene,
+        };
+        owned.reroute();
+        owned.posts("The disk is full.", true, alert);
+        let open = owned.scene.open();
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!(open[0]["kind"], "ask");
+        assert_eq!(open[0]["holder"]["kind"], "user");
+    }
 }
 
 #[test]

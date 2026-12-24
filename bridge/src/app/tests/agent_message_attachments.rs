@@ -422,7 +422,7 @@ fn forwarding_a_stored_chat_attachment_keeps_shared_bytes_when_sender_is_cleared
 #[test]
 fn chat_attachment_actions_still_decode_older_text_only_messages() {
     for value in [
-        json!({"action":"post_thread_message", "still_working":true, "body":"Working", "options":[]}),
+        json!({"action":"post_thread_message", "still_working":true, "body":"Working"}),
         json!({"action":"message_agent", "agent_id":"other", "body":"Hello"}),
     ] {
         let action: crate::mcp::BridgeAction = serde_json::from_value(value).unwrap();

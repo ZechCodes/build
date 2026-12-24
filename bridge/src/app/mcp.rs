@@ -1503,7 +1503,7 @@ mod scope_tests {
                 let mut requests = [
                     json!({"discover": crate::mcp::TASK_APPROVAL_EDGES}),
                     json!({"request":{"action": "set_topic", "topic":"testing"}}),
-                    json!({"request":{"action": "post_thread_message", "still_working":true, "options":[], "body":"progress"}}),
+                    json!({"request":{"action": "post_thread_message", "still_working":true, "body":"progress"}}),
                 ];
                 for frame in &mut requests {
                     frame["task_id"] = json!(caller.agent_id);

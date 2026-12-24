@@ -261,8 +261,8 @@ fn assert_capable_inventory(reply: &Value, agent: &str) {
     .unwrap();
     let legacy = ordinary["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), legacy.len() + 1);
-    // The attach tool follows the task tools, ahead of any webhook tools and
-    // the library's.
+    // The attach tool follows the task tools, ahead of the library's, the
+    // alert tools and any webhook tools.
     let attach = tools
         .iter()
         .position(|tool| tool["name"] == "attach_task_secrets")
@@ -298,6 +298,9 @@ fn later_tool_count(tools: &[Value]) -> usize {
                         | "publish_page"
                         | "list_project_library"
                         | "remove_page"
+                        | "list_alerts"
+                        | "answer_alert"
+                        | "clear_alert"
                 )
             )
         })

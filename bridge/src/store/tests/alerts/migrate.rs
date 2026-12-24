@@ -344,8 +344,9 @@ fn pages_logged(wal: &[u8], start: usize) -> Vec<u32> {
     (start..wal.len()).step_by(frame).map(number).collect()
 }
 
-/// A save always writes the rows of its run and agents again. With nothing new
-/// in them, alerts add no page to that.
+/// A save always writes its run and agents again. With nothing new in them,
+/// SQLite leaves the rows' pages alone and logs only pages of the indexes those
+/// two tables had before alerts: 3 pages here, 12,360 bytes. Alerts add none.
 #[test]
 fn a_save_or_an_open_that_changes_nothing_adds_no_alert_pages() {
     let (world, _) = before_alerts();
@@ -358,7 +359,7 @@ fn a_save_or_an_open_that_changes_nothing_adds_no_alert_pages() {
     let written = pages_logged(&log, settled);
     assert!(!written.is_empty(), "the log was started over");
 
-    let owners: std::collections::BTreeSet<String> = {
+    let written_to: std::collections::BTreeSet<String> = {
         let connection = world.store.connection();
         let mut owner = connection
             .prepare("SELECT name FROM dbstat WHERE pageno=?1")
@@ -366,10 +367,18 @@ fn a_save_or_an_open_that_changes_nothing_adds_no_alert_pages() {
         let named = |page: &u32| owner.query_row([page], |row| row.get(0)).unwrap();
         written.iter().map(named).collect()
     };
-    let known = ["agents", "implementations"];
+    let before_alerts = [
+        "agents",
+        "agents_by_conversation",
+        "agents_by_owner",
+        "implementations",
+        "implementations_by_task",
+    ];
     assert!(
-        owners.iter().all(|name| known.contains(&name.as_str())),
-        "{owners:?}"
+        written_to
+            .iter()
+            .all(|name| before_alerts.contains(&name.as_str())),
+        "{written_to:?}"
     );
     world.store.catch_up_alerts().unwrap();
     let after = std::fs::read(&wal).unwrap().len();

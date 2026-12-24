@@ -438,7 +438,8 @@ mod tests {
         let wal_bytes = std::fs::metadata(directory.path().join("build.db-wal"))
             .map(|metadata| metadata.len())
             .unwrap_or(0);
-        // Migrations after the checkpoint leave a little; the payload is 1 MiB.
+        // Migrations after the checkpoint leave a little: 74,192 bytes with the
+        // alert tables. The payload is 1 MiB.
         assert!(
             wal_bytes < 131_072,
             "startup WAL retained {wal_bytes} bytes"

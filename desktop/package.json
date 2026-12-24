@@ -62,7 +62,7 @@
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Build uses the microphone when you record a voice message."
+        "NSMicrophoneUsageDescription": "Build uses the microphone when you record a voice message or talk to your agents."
       },
       "icon": "assets/icon.icns",
       "target": [

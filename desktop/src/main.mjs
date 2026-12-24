@@ -6,10 +6,10 @@ import { app, BaseWindow, BrowserWindow, dialog, Menu, safeStorage, session, she
 import {
   APP_URL,
   classifyNavigation,
-  createPermissionPolicy,
   createWindowOptions,
   installAuthorizationHeader,
   installNavigationPolicy,
+  installPermissionPolicy,
   installUnauthorizedResponsePolicy,
   isAuthenticationDocument,
 } from "./security-policy.mjs";
@@ -76,19 +76,6 @@ function loadInsideElectron(window, url) {
     if (load.generation === credentialGeneration && failRecoveryLoad(window, recovery, load)) return;
     console.error("could not load the Build web client", error);
   });
-}
-
-function installPermissionPolicy() {
-  const permissionAllowed = createPermissionPolicy();
-
-  session.defaultSession.setPermissionCheckHandler(
-    (_webContents, permission, requestingOrigin, details) =>
-      permissionAllowed(permission, requestingOrigin, details),
-  );
-  session.defaultSession.setPermissionRequestHandler(
-    (_webContents, permission, callback, details) =>
-      callback(permissionAllowed(permission, details.requestingUrl, details)),
-  );
 }
 
 function authorizationCallbackFromArguments(arguments_) {
@@ -617,7 +604,7 @@ if (!hasSingleInstanceLock) {
     });
     tokenSession = session.fromPartition("build-oauth", { cache: false });
     tokenStore = createTokenStore({ userData: app.getPath("userData"), safeStorage });
-    installPermissionPolicy();
+    installPermissionPolicy(session.defaultSession, getMainWindowContents);
     installAuthorizationHeader(session.defaultSession.webRequest, () => accessToken);
     installUnauthorizedResponsePolicy(
       session.defaultSession.webRequest,

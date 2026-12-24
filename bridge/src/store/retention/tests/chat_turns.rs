@@ -448,13 +448,10 @@ fn a_recent_report_of_unclear_origin_is_kept_without_being_counted() {
     for newer in [51, 99] {
         let (store, _dir, report, turns) = unmarked_complete_then(newer, within);
         assert_eq!(floor(&store), report, "{newer} newer turns");
-        let before = store.thread_item_count("a").unwrap() as u64;
+        let before = store.thread_item_count("a").unwrap();
         // Everything older goes; the report and the activity after it stay.
         assert_eq!(prune_all(&store) as u64, report - 1);
-        assert_eq!(
-            store.thread_item_count("a").unwrap() as u64,
-            before - (report - 1)
-        );
+        assert_eq!(store.thread_item_count("a").unwrap(), before - (report - 1));
         assert_eq!(prune_all(&store), 0);
         assert_eq!(
             counted(&store).len(),

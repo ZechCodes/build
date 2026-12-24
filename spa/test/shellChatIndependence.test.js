@@ -93,6 +93,17 @@ describe("opening a conversation", () => {
     expect(face()).toBe("detail");
   });
 
+  it("returns to the open agent when the rail stands on something else", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    const mounts = mountAgentRail.mock.calls.length;
+    // The new agent form leaves the last agent selected underneath it.
+    lastHandle().setAgentView.mockReturnValue(false);
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    expect(mountAgentRail).toHaveBeenCalledTimes(mounts + 1);
+    expect(lastRail()).toMatchObject({ workspaceId: "w-2", openAgentId: "agent-2" });
+  });
+
   it("moves to another agent of the same workspace", () => {
     standOn(workspace("w-1"));
     shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));

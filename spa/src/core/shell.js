@@ -502,8 +502,9 @@ const namesOpenAgent = (route) => Boolean(route.agent) && !route.agentView && !r
   && route.agent === (chat.selection.get() || stoodAgent);
 
 function showStandingChat(route, parts, context) {
-  if (namesOpenAgent(route)) chat.rail?.setAgentView?.();
-  else reconcileStandingRail(parts, context, Boolean(route.agent), true);
+  // The new agent form keeps the last agent selected, so the rail has the say.
+  if (namesOpenAgent(route) && chat.rail?.setAgentView?.(parts.rail) !== false) return;
+  reconcileStandingRail(parts, context, Boolean(route.agent));
 }
 
 function writeChatPlace(route) {

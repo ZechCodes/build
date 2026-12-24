@@ -250,6 +250,23 @@ test("a takeover offer reaches the page as an opaque one-use id", async (t) => {
 });
 
 for (const [name, change] of [
+  ["has expired", { expires_at: new Date(0).toISOString() }],
+  ["has no expiry", { expires_at: undefined }],
+  ["has a malformed token", { takeover: "secret detail" }],
+  ["belongs to another opening", { opening_generation: secondAttempt }],
+]) test("a takeover offer that " + name + " ends that attempt, and voice can start again", async (t) => {
+  const answers = [refuseVoice(409, {
+    error: "takeover_available", error_code: "takeover_available",
+    takeover, expires_at: soon(), opening_generation: generation, ...change,
+  }), answerTickets];
+  const remote = await peer(t, { respond: (response, request) => answers.shift()(response, request) });
+  const h = await desktop(t, remote);
+  assert.deepEqual((await h.open()).error, { code: "protocol", message: "Bridge HTTP protocol." });
+  const retried = await h.open(secondAttempt);
+  assert.equal(retried.ok, true, JSON.stringify(retried));
+});
+
+for (const [name, change] of [
   ["predates voice", (value) => { delete value.transport.voice_websocket; delete value.greeting.voice; value.greeting.capabilities.splice(2); }],
   ["has no voice model", (value) => { delete value.greeting.voice; }],
   ["speaks another voice version", (value) => { value.transport.voice_websocket.version = 2; }],

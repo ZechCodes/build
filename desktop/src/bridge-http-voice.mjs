@@ -234,8 +234,9 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
       await dial(voice, ticket);
     } catch (error) {
       if (error.offer && !voice.done) error.takeover = holdOffer(voice, error.offer);
-      end(voice, "scope_ended", { notify: false });
       throw error;
+    } finally {
+      if (!voice.opened) end(voice, "scope_ended", { notify: false });
     }
   }
 

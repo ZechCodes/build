@@ -91,7 +91,9 @@ it.each(["light", "dark"])("draws the Agents control as its icon and chevron alo
       const { content, backgroundColor, borderTopWidth, boxShadow } = getComputedStyle(button, pseudo);
       return pseudo && content === "none" ? [] : [{ backgroundColor, borderTopWidth, boxShadow }];
     }));
-    const bare = [{ backgroundColor: "rgba(0, 0, 0, 0)", borderTopWidth: "0px", boxShadow: "none" }];
+    // The button and its ::after, which only widens where presses land.
+    const nothing = { backgroundColor: "rgba(0, 0, 0, 0)", borderTopWidth: "0px", boxShadow: "none" };
+    const bare = [nothing, nothing];
     expect(await drawn()).toEqual(bare);
     await agents.hover();
     expect(await drawn()).toEqual(bare);

@@ -1957,6 +1957,10 @@ positions without adding a provider queue. The forwarding rate accommodates a
 capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
 of control headroom.
 
+Stop releases the microphone and disconnects both worklets at once, tells them
+to end, and closes the audio context 100 ms later. Chromium never frees a
+context that closes while a worklet is still running.
+
 The bridge paces provider output, and the browser can retain eleven 40 ms
 playback blocks (440 ms) to play a delayed delivery burst in order. Excess
 output is dropped and interruption clears pending playback. The rendered prefix

@@ -209,3 +209,49 @@ it.each([
     }
   });
 }, 20_000);
+
+it("lets Chromium free the audio of finished voice sessions", async () => {
+  await browser.withPage(async ({ page, basePath }) => {
+    await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
+    await page.evaluate(() => {
+      const button = document.createElement("button");
+      button.textContent = "Cycle";
+      button.onclick = () => { globalThis.cycle = startAndStop(); };
+      document.body.append(button);
+      async function startAndStop() {
+        let context;
+        class SilentMicContext extends AudioContext { constructor(options) { super(options); context = this; } }
+        const audio = window.__layoutModules.voiceAudio.startVoiceAudio({
+          Context: SilentMicContext,
+          mediaDevices: { getUserMedia: async () => context.createMediaStreamDestination().stream },
+        });
+        await audio.ready;
+        audio.startCapture();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const closed = new Promise((resolve) => {
+          context.onstatechange = () => { if (context.state === "closed") resolve(); };
+        });
+        audio.stop();
+        await closed;
+      }
+    });
+    const cycles = 5;
+    for (let i = 0; i < cycles; i++) {
+      await page.click("button");
+      await page.evaluate(() => globalThis.cycle);
+    }
+    const devtools = await page.context().newCDPSession(page);
+    const liveContexts = async () => {
+      await devtools.send("HeapProfiler.collectGarbage");
+      const { result } = await devtools.send("Runtime.evaluate", { expression: "AudioContext.prototype", objectGroup: "count" });
+      const { objects } = await devtools.send("Runtime.queryObjects", { prototypeObjectId: result.objectId, objectGroup: "count" });
+      const count = await devtools.send("Runtime.callFunctionOn", {
+        objectId: objects.objectId, functionDeclaration: "function () { return this.filter((found) => !Object.hasOwn(found, 'constructor')).length; }", returnByValue: true,
+      });
+      await devtools.send("Runtime.releaseObjectGroup", { objectGroup: "count" });
+      return count.result.value;
+    };
+    // Chromium can keep the latest one. Without the end message it keeps them all.
+    await expect.poll(liveContexts, { timeout: 5000 }).toBeLessThanOrEqual(1);
+  });
+});

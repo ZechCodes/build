@@ -61,6 +61,7 @@ class CaptureResampler {
 }
 
 class VoiceCapture extends AudioWorkletProcessor {
+  ended = false;
   active = false;
   generation = 0;
   cursor = 0;
@@ -75,6 +76,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       if (data.kind === "gate") this.gate(data.enabled, data.generation);
       if (data.kind === "recycle") this.free.push(data.buffer);
+      if (data.kind === "end") this.ended = true;
     };
   }
 
@@ -126,6 +128,7 @@ class VoiceCapture extends AudioWorkletProcessor {
   }
 
   process([channels]) {
+    if (this.ended) return false;
     if (!this.active || !channels?.length || !this.captureHasCredit()) return true;
     for (let frame = 0; this.active && frame < channels[0].length; frame++) {
       let mono = 0;
@@ -138,6 +141,7 @@ class VoiceCapture extends AudioWorkletProcessor {
 }
 
 class VoicePlayback extends AudioWorkletProcessor {
+  ended = false;
   queued = [];
   phase = 0;
   generation = 0;
@@ -151,6 +155,7 @@ class VoicePlayback extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       if (data.kind === "cut") this.cut(data.generation);
       if (data.kind === "play" && data.generation === this.generation) this.enqueue(data);
+      if (data.kind === "end") this.ended = true;
     };
   }
 
@@ -222,6 +227,7 @@ class VoicePlayback extends AudioWorkletProcessor {
   }
 
   process(_inputs, [[output]]) {
+    if (this.ended) return false;
     let frame = 0;
     while (this.queued.length && frame < output.length) frame = this.render(this.queued[0], output, frame);
     this.measuredFrames += frame;

@@ -8,6 +8,7 @@
 @supports not ((-webkit-backdrop-filter:blur(5px)) or (backdrop-filter:blur(5px))) {
   .mismatch-shade { background:color-mix(in srgb, var(--app) 93%, transparent); }
 }
+.mismatch-shade:focus { outline:none; }
 .mismatch-shade[hidden] { display:none; }
 /* Over the bar and the console, under the floating panel and every menu. */
 #view > .mismatch-shade { position:absolute; inset:0; z-index:40; }

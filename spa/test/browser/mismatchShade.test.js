@@ -150,11 +150,19 @@ async function expectInWindow(page, locator) {
 
 /** Dense text and a bright picture over what a side holds, the worst to read across. */
 const crowd = (page, selector) => page.evaluate((at) => {
+  document.querySelector(".test-crowd")?.remove();
   const crowded = document.createElement("div");
-  crowded.style.cssText = "position:absolute;inset:0;overflow:hidden;padding:12px;font-size:14px;line-height:1.45;color:var(--ink);background:var(--panel)";
+  crowded.className = "test-crowd";
+  crowded.style.cssText = "inset:0 auto auto 0;overflow:hidden;padding:12px;font-size:14px;line-height:1.45;color:var(--ink);background:var(--panel)";
   const words = "The bridge writes each review to the project’s own files, so a second window reads the same diff and the same comments. ";
   crowded.innerHTML = `<div style="float:right;width:55%;height:46%;background:linear-gradient(120deg,#fff 20%,#ffe600 45%,#ff2d75 70%,#fff)"></div>${words.repeat(140)}`;
-  document.querySelector(`${at} > .mismatch-shade`).before(crowded);
+  const shade = document.querySelector(`${at} > .mismatch-shade`);
+  // Exactly under the shade, whichever way its host lays it out.
+  const { top, left, width, height } = shade.getBoundingClientRect();
+  Object.assign(crowded.style, { position: "fixed", boxSizing: "border-box", width: `${width}px`, height: `${height}px` });
+  shade.before(crowded);
+  const placed = crowded.getBoundingClientRect();
+  crowded.style.translate = `${left - placed.left}px ${top - placed.top}px`;
 }, selector);
 
 const FORMS = [["laptop", LAPTOP], ["ipad", IPAD], ["ipad-upright", IPAD_UPRIGHT]];

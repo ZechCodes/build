@@ -58,6 +58,9 @@ function createShade(side, { onPress, onKey, onRedraw }) {
   element.toggleAttribute("data-keeps-panel", true);
   element.setAttribute("role", "group");
   element.setAttribute("aria-label", LABELS[side]);
+  // A press on the bare shade focuses it, not the greyed side it stands in,
+  // which would count as turning there before the press is over.
+  element.tabIndex = -1;
   element.hidden = true;
   // A press that shuts a list opened from here is spent on that. Heard on the
   // window, before the list's own watch on the document shuts it.

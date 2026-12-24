@@ -56,7 +56,8 @@ beforeEach(async () => {
   agent = { provider: "codex", model: "astra" };
   draft = "";
   attachments = [];
-  onSubmit = vi.fn(async () => {});
+  // The sender owns the draft: it takes the words it sends, and leaves them for a recording.
+  onSubmit = vi.fn(async (_body, _files, { standalone = false } = {}) => { if (!standalone) draft = ""; });
   onInterrupt = vi.fn(async () => {});
   onError = vi.fn();
   await mount();
@@ -105,6 +106,19 @@ describe("the chat composer's primary button", () => {
     await settle();
     expect(onSubmit).toHaveBeenCalledWith("hello", []);
     expect(field().value).toBe("");
+  });
+
+  it("keeps the words typed while the message before them is being saved", async () => {
+    let saved;
+    onSubmit.mockImplementationOnce(() => new Promise((resolve) => { saved = resolve; }));
+    type("first");
+    send().click();
+    type("first and more");
+    draft = " and more";
+    saved();
+    await settle();
+    expect(field().value).toBe(" and more");
+    expect(action()).toEqual(["send", false]);
   });
 });
 

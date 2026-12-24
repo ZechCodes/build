@@ -567,7 +567,8 @@ skip intermediate states. Announce the latest actionable fact.
 **As built (#1893).** Settings → Voice agent has a Spoken or Off choice for each category. There is no
 device, project or quiet-mode filter. Only watched tasks, and agents that are not muted or dismissed,
 count, and only while unread, so the user's own changes are not news. Start with a silent baseline per
-source and rebuild it after a full cache replay. Deduplicate by entity, category and version. Gather for
+source and rebuild it after a full cache replay. After that announce only what last changed after voice
+started, on the reporting device's clock. Deduplicate by entity, category and version. Gather for
 3 s and speak at most one summary per 15 s, in the order decisions, blockers, reviews, then completions.
 Waiting items have no expiry or cap. Each is checked again just before speaking and dropped if it no
 longer holds.
@@ -577,11 +578,14 @@ provider's speech markers. Mute and PTT-rest still allow updates. A press or new
 announcement. During Hold and PTT nothing is spoken or shown, and release gives one fresh summary.
 Never pass titles, names or message bodies to the model. Use fixed templates with counts and task
 numbers, e.g. “Tasks 31 and 40 are ready for review.” Show the exact words in a Build notice with the
-titles below them, whether or not the bridge can speak. Never use an unapproved remote speech service.
+titles below them, whether or not the bridge can speak. On a phone the notice sits at the top, clear of
+the voice controls. Never use an unapproved remote speech service.
 
 The turn that speaks an update must not change anything. The bridge marks its tool calls as
 `unprompted` until the user speaks, and Build's dispatcher refuses marked calls outside Look things up,
-whatever the saved permission.
+whatever the saved permission. A noise can lift that mark, so the app also asks on screen for any change
+until its own echo-aware microphone check or a press has heard the user since the update, even under
+Always. Loud background speech is an accepted limit.
 
 ## Shared controls
 

@@ -178,3 +178,36 @@ it("clears the previous account's voice intent and tool registration on reset", 
   await expect(attempt().onToolCall({ id: "one", name: "read" })).resolves.toEqual({ error: "unavailable" });
   expect(run).not.toHaveBeenCalled();
 });
+
+it("marks calls that arrive after an update until this app hears the user or a press", async () => {
+  const { voice, ready, announce, attempt } = fixture();
+  const run = vi.fn(async () => ({ ok: true }));
+  voice.setToolCallHandler(run);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  let id = 0;
+  const unheard = async () => {
+    await attempt().onToolCall({ id: String(id += 1), name: "test", arguments: {} });
+    return run.mock.lastCall[0].unheard;
+  };
+  expect(await unheard()).toBeUndefined();
+
+  voice.announce("Task 7 is finished.");
+  expect(await unheard()).toBe(true);
+  expect(await unheard()).toBe(true);
+  attempt().onHeard();
+  expect(await unheard()).toBeUndefined();
+
+  announce.mockReturnValueOnce(false);
+  voice.announce("Not sent.");
+  expect(await unheard()).toBeUndefined();
+
+  voice.setMode("ptt");
+  voice.announce("Task 8 is finished.");
+  attempt().onHeard();
+  expect(await unheard()).toBe(true);
+  voice.press("button");
+  expect(await unheard()).toBeUndefined();
+  voice.stop();
+});

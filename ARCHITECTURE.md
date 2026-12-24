@@ -1914,11 +1914,21 @@ the provider reports that the user has started speaking. Whatever the saved
 permissions say, `buildDispatch.js` refuses a marked call with `user_must_ask`
 before parsing it, unless its tool is in the Look things up row.
 
+A noise can look like speech to the provider and lift that mark. So the SPA
+keeps its own flag: `controller.js` sets it when a line is sent and clears it
+when `audio.js` hears a voice above this device's own playback and its fading
+echo, or on a push to talk press. A call that changes something while the flag
+is set is confirmed on screen, even when its permission is Always. Loud speech
+in the background still counts as the user.
+
 `voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
 connected and reads the same cached tasks and agents as the Inbox
 (`updateSources.js`). `updateModel.js` holds what counts as an update. The first
 read of each source is silent, and after that a watched, unread, unsnoozed
-task or agent is news once per version. Updates gather for 3 s, then wait for
+task or agent is news once per version, if it last changed after voice started.
+A list that catches up late is therefore silent. `bridgeClock.js` holds the
+offset of each device's clock, so both times are read on the clock of the
+device that reported the change. Updates gather for 3 s, then wait for
 1.5 s of quiet and at least 15 s since the last summary. Nothing is spoken or
 shown during Hold or push to talk. What is waiting is checked again just before
 speaking, so releasing Hold gives one summary of what is still true. The spoken

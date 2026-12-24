@@ -4,16 +4,16 @@ import { parseVoiceArguments } from "./toolDefinitions.js";
 const refusal = (error) => ({ error });
 const allowed = (check) => check.choice === "ask" || check.choice === "always";
 
-async function approve({ plan, permission, preview, lifetime }) {
-  if (permission.choice === "always") return true;
+async function approve({ plan, permission, asks, preview, lifetime }) {
+  if (!asks) return true;
   return preview(plan, { ...lifetime, policyRevision: permission.revision });
 }
 
-async function selectExecution({ call, gate, plan, permission, preview, owned, commit }) {
+async function selectExecution({ call, gate, plan, permission, asks, preview, owned, commit }) {
   let execute = plan.execute;
   if (plan.confirm) execute = await plan.confirm(commit, permission.revision);
   else {
-    const approved = await approve({ plan, permission, preview, lifetime: owned });
+    const approved = await approve({ plan, permission, asks, preview, lifetime: owned });
     if (approved !== true) execute = refusal(approved === false ? "declined" : "stale");
   }
   if (execute?.error !== "declined") return execute;
@@ -32,6 +32,11 @@ async function runExecution(execute, commit) {
 /** The model made an unprompted call while speaking an update. Nobody asked for
  * it, so no saved permission covers a change. */
 const nobodyAsked = (call) => call.unprompted && !voiceToolOnlyReads(call.name);
+
+/** This app has not heard the user since the last spoken update, so a change is
+ * confirmed on screen even when its permission is Always. */
+const needsScreen = (call, permission) =>
+  permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, revision, definitions }) {
   return async (call, lifetime) => {
@@ -60,9 +65,10 @@ async function executePlan({ call, gate, plan, initial, preview, report, owned }
       settings.revision === permission.revision && owned.current() ? effect() : refusal("stale"), approval);
     return decision.status === "ran" ? decision.value : refusal(decision.status);
   };
-  const execute = await selectExecution({ call, gate, plan, permission, preview, owned, commit });
+  const asks = needsScreen(call, permission);
+  const execute = await selectExecution({ call, gate, plan, permission, asks, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
   const outcome = await runExecution(execute, commit);
-  if (outcome.status || (outcome.error && (plan.confirm || permission.choice === "ask"))) report(plan, outcome);
+  if (outcome.status || (outcome.error && (plan.confirm || asks))) report(plan, outcome);
   return outcome;
 }

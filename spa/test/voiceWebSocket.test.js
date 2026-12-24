@@ -297,6 +297,18 @@ describe("Voice announcements", () => {
     stream.close();
   });
 
+  it("cuts an announcement the moment the user starts to talk, before any more of it arrives", async () => {
+    const onCut = vi.fn(() => 48);
+    const f = fixture({ controls: true, announcements: true, onCut });
+    const stream = await handshake(f);
+    stream.announce("Task 7 is finished.");
+    f.socket.receive(output(1, 0, 1));
+    stream.setTalking(true);
+    expect(onCut).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.socket.sent.at(-1)).toMatchObject({ kind: "playback.interrupt", turn: 1, samples: 48 });
+    stream.close();
+  });
+
   it("cuts an announcement that would start while the user is talking", async () => {
     const f = fixture({ controls: true, announcements: true, onCut: () => 0 });
     const stream = await handshake(f);

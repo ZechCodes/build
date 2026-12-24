@@ -1277,6 +1277,15 @@ export function mountTaskPage(host, options) {
     });
   }
 
+  function sendWords() {
+    const params = commentToSend();
+    if (!params) return;
+    if (secretComment.hasContent()) return sendHeld(params);
+    return sendTaskWords(state, { params, draft: commentDraft.capture(), previousOperationId: state.draftOperationId }, {
+      saved: commentDraft, secrets: secretComment, post: postComment, refresh, refused: reportCommentFailure,
+    });
+  }
+
   function sendComment() {
     if (state.disposed || isFinished(state.task)) return;
     if (comments?.hasFailed()) {
@@ -1284,12 +1293,7 @@ export function mountTaskPage(host, options) {
       return;
     }
     if (voice?.active()) return voice.ready() && !commentUnavailable() ? sendHeld() : undefined;
-    const params = commentToSend();
-    if (!params) return;
-    if (secretComment.hasContent()) return sendHeld(params);
-    return sendTaskWords(state, { params, draft: commentDraft.capture(), previousOperationId: state.draftOperationId }, {
-      saved: commentDraft, secrets: secretComment, post: postComment, refresh, refused: reportCommentFailure,
-    });
+    return sendWords();
   }
 
   function reportCommentFailure(error) {
@@ -1392,11 +1396,12 @@ export function mountTaskPage(host, options) {
     }).finally(() => { consumingCommentDraft = null; }).catch(() => {});
   }
 
+  const commentBoxOccupied = () => Boolean(state.draft) || state.files.length > 0;
+
   async function restoreCommentDraft(saved) {
     await commentDraft.ready;
     if (state.sending || taskCommentOutbox(state).holding()) return false; // it is asked again once the box is free
-    const occupied = Boolean(state.draft) || state.files.length > 0;
-    if (state.disposed || !saved || occupied || voice.holds(saved.attachments)) return true;
+    if (state.disposed || !saved || commentBoxOccupied() || voice.holds(saved.attachments)) return true;
     state.files = saved.files || [];
     comments?.restoreDraft();
     await commentDraft.write(taskCommentDraftValue(saved.body || "", state.files));

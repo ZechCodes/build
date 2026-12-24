@@ -7808,8 +7808,10 @@ its generation checks until the bridge supplies ordered evidence.
 
 When repair advances a conversation, the open composer carries its unsent
 words to the current generation. Files retain their names and need upload to
-the new thread before Send. A deliberate clear discards the draft in the
-initiating tab. Unacknowledged posts from the old generation stay visible as
+the new thread before Send. A deliberate clear discards the draft in every tab
+of that browser: a marker saved before the request stops any tab carrying it,
+and only a refused clear removes the marker. Another device cannot tell a clear
+from a repair, so words typed there stay in its own composer. Unacknowledged posts from the old generation stay visible as
 failed or uncertain, with Edit and Dismiss and no transport retry.
 
 An uncertain or failed post is headed by an alert icon and its delivery issue

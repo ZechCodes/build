@@ -265,9 +265,18 @@ export async function deleteUiDraftsIfUnwritten(entries, active) {
   if (wrote) for (const key of removed) announce(partsOfKey(key));
 }
 
+/** Continue with the values held at `addresses`, read in this transaction. */
+function withValues(store, addresses, next, values = []) {
+  if (values.length === addresses.length) { next(values); return; }
+  const request = store.get(recordKey(addresses[values.length]));
+  request.onsuccess = () => withValues(store, addresses, next, [...values, request.result?.value]);
+}
+
 /** Write one record, stamped with when — and, for a UI writer, its owner and
- *  edit sequence, which order the page-exit journal's replay. */
-export function writeUiRecord(address, value, { source, sequence, active = () => true, merge } = {}) {
+ *  edit sequence, which order the page-exit journal's replay. `merge` also
+ *  gets the values held at `related`, so what another tab committed there
+ *  cannot be missed between a check and this write. */
+export function writeUiRecord(address, value, { source, sequence, active = () => true, merge, related = [] } = {}) {
   watchReplica();
   const key = recordKey(address);
   const record = { ...writeStamp(), value, ...(source ? { source, sequence } : {}) };
@@ -277,10 +286,9 @@ export function writeUiRecord(address, value, { source, sequence, active = () =>
         if (active()) store.put(record, key);
         return;
       }
-      const current = store.get(key);
-      current.onsuccess = () => {
-        if (active()) store.put({ ...record, value: merge(current.result?.value, value) }, key);
-      };
+      withValues(store, [address, ...related], ([held, ...relatedValues]) => {
+        if (active()) store.put({ ...record, value: merge(held, value, relatedValues) }, key);
+      });
     });
     return null;
   }).then((wrote) => {

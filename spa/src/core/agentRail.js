@@ -4309,9 +4309,9 @@ function mountRailOnContext(host, context, swap) {
     const reset = resettingConversation;
     if (!reset || button.disabled) return;
     button.disabled = true;
-    const finishClearingDraft = chatRepository.clearingConversationDraft(reset.identity);
     try {
-      const answer = await chatRepository.currentCall()("conversation.reset", conversationResetParams(reset, context, entity));
+      const answer = await chatRepository.clearConversation(reset.identity, reset.threadId,
+        (call) => call("conversation.reset", conversationResetParams(reset, context, entity)));
       await applyConversationReset({ deviceId: context.deviceId, active: cacheScope?.active || standing }, answer);
       if (!standing()) return;
       chatRepository.observeThreadGeneration(reset.identity.conversationId, answer.thread_id, answer.thread_generation_revision);
@@ -4321,7 +4321,6 @@ function mountRailOnContext(host, context, swap) {
     } catch (error) {
       if (standing()) notifyCommandFailure(error, "Could not clear the conversation", "Update this computer's Build bridge to clear conversations.");
     } finally {
-      finishClearingDraft();
       if (button.isConnected) button.disabled = false;
     }
   };

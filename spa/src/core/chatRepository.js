@@ -2,13 +2,13 @@ import { mergeCachedAtomically, readCached, readCanonicalCached, subscribeCache 
 import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
 import { createThreadCache, createThreadState, isDismissedPost, isRecoverableRecording, isUndeliveredPost } from "./thread.js";
-import { createOptimisticStore } from "./optimistic.js";
+import { createOptimisticStore, uncertainWriteError } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
 import { normalizeViewingContext } from "./viewingContext.js";
 import { joinBodies } from "./draftJoin.js";
 import { applyDraftEdit, appendDraftBody, combineDraftEdits, conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody, rejectedDraftJoin } from "./draftEdits.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
-import { deleteUiDraftsIfUnwritten, readUiRecord } from "./localUiStore.js";
+import { deleteUiDraftsIfUnwritten, readUiRecord, writeUiRecord } from "./localUiStore.js";
 import { selectAdapter } from "./bridgeApi/index.js";
 import { secretFeaturesAvailable, secretMetadataOf } from "./secretMetadataCache.js";
 import { readSecretSupport, rememberSecretSupport } from "./secretSupport.js";
@@ -631,9 +631,8 @@ class ChatController {
   }
 
   carryDraftTo(successor) {
-    const key = storedControllerKey(this.#identity);
     this.#draftSuccessor = successor;
-    const carried = successor.#receiveGenerationDraft(key, this.#draft,
+    const carried = successor.#receiveGenerationDraft(this.#identity, this.#draft,
       this.#bodyParts.length ? this.#bodyParts : draftBodyParts(this.#draft));
     if (!this.#cacheDraft) return;
     if (!this.#draftRead) {
@@ -654,20 +653,21 @@ class ChatController {
     const record = await readUiRecord(address);
     if (!record || !this.#repository.active) return;
     const saved = record.value;
-    const moved = await this.#receiveGenerationDraft(storedControllerKey(previous), saved, draftBodyParts(saved), true);
+    const moved = await this.#receiveGenerationDraft(previous, saved, draftBodyParts(saved), true);
     await this.#deleteCarriedDraft(address, record, moved);
   }
 
-  #receiveGenerationDraft(key, source, parts, stored = false) {
+  #receiveGenerationDraft(previous, source, parts, stored = false) {
     if (this.#draftSuccessor) {
-      return this.#draftSuccessor.#receiveGenerationDraft(key, source, parts, stored);
+      return this.#draftSuccessor.#receiveGenerationDraft(previous, source, parts, stored);
     }
     if (this.#draftRetired) return;
+    const key = storedControllerKey(previous);
     const attachments = (source.attachments || []).map((attachment, index) => attachAgain({
       ...attachment, draftAttachmentId: attachment.draftAttachmentId || JSON.stringify([key, index]),
     }));
     if (!parts.length && !attachments.length) return true;
-    const join = { id: key, generation: true, parts: generationDraftParts(parts, key),
+    const join = { id: key, generation: true, clearMarker: this.#repository.clearMarkerAddress(previous), parts: generationDraftParts(parts, key),
       draft: { attachments: storedAttachments(attachments), secrets: [], viewing_context: draftContext(source) } };
     if (this.#cacheDraft) return this.#commitCarriedDraft(join, attachments);
     if (!stored) this.#paintCarriedDraft(join, attachments);
@@ -1781,6 +1781,11 @@ export function createChatRepository({
         sub: storedControllerKey(identity),
       });
     },
+    /** Where every tab learns that the reader cleared this thread. */
+    clearMarkerAddress(identity) {
+      return uiAddress({ deviceId: scope?.deviceId || "", entityId: identity.conversationId, view: "chat",
+        kind: "cleared-thread", sub: identity.threadId || storedControllerKey(identity) });
+    },
     get epoch() {
       return epoch;
     },
@@ -1950,10 +1955,25 @@ export function createChatRepository({
       return controller;
     },
 
-    clearingConversationDraft(identity) {
+    /** Ask for a clear the reader confirmed. The marker is saved before the
+     *  request, so no tab can hear of the new thread first and carry the old
+     *  draft into it. Only a refused clear gives the draft back: when the
+     *  answer is lost, the bridge may have cleared the conversation. */
+    async clearConversation(identity, threadId, request) {
       const key = storedControllerKey(identity);
+      const mark = (cleared) => repository.cacheDrafts
+        && writeUiRecord(repository.clearMarkerAddress({ ...identity, threadId }), cleared);
       localClears.add(key);
-      return () => localClears.delete(key);
+      try {
+        await mark(true);
+        return await request(repository.currentCall());
+      } catch (error) {
+        if (!uncertainWriteError(error)) {
+          localClears.delete(key);
+          await mark(false);
+        }
+        throw error;
+      }
     },
 
     observeThreadGeneration(conversationId, threadId, revision = 0) {

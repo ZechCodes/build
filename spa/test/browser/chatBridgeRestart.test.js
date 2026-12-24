@@ -386,6 +386,29 @@ it.each(["a missed reset", "a deliberate clear"])("shows an in-flight and a queu
   });
 }, 90_000);
 
+it("keeps a deliberately cleared draft out of the new thread when another tab holds it too", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const scratch = "Scratch text the user chose to clear";
+    const url = page.url();
+    await mountChat(page, basePath, "3.61.0", false);
+    await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
+    await draft(page).fill(scratch);
+    const other = await page.context().newPage();
+    await other.goto(url);
+    await mountChat(other, basePath, "3.61.0", false, false, false);
+    await expect.poll(() => draft(other).inputValue()).toBe(scratch);
+    await clearConversation(page);
+    await expect.poll(() => draft(other).inputValue()).toBe("");
+    expect(await draft(page).inputValue()).toBe("");
+    // Words typed after the clear belong to the new thread, in both tabs.
+    await draft(other).fill("New words");
+    await expect.poll(() => draft(page).inputValue()).toBe("New words");
+    await page.reload();
+    await mountChat(page, basePath, "3.61.0", true);
+    await expect.poll(() => draft(page).inputValue()).toBe("New words");
+  });
+}, 90_000);
+
 it("keeps a send with uncertain delivery recoverable and inert after the transcript moves", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath, "3.61.0", false);

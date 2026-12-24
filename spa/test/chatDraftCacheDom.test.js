@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 const localUiStateModule = "../src/core/localUiState.js";
@@ -148,4 +148,52 @@ it("stays silent after a rejected flush and announces after a later committed ed
   await vi.waitFor(() => expect(observed).toContain("committed retry"));
   expect(writer.persisted().body).toBe("committed retry");
   controller.dispose();
+});
+
+describe("a draft another view still holds when the reader clears the conversation", () => {
+  const previous = { entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1",
+    threadId: "old-thread", threadGenerationRevision: 1 };
+  const current = { ...previous, threadId: "new-thread", threadGenerationRevision: 2 };
+
+  /** Clear in one view, let the other hear of the new thread first, and answer
+   *  with what the new thread's composer then holds. */
+  async function draftAfterClear(request) {
+    vi.resetModules();
+    globalThis.indexedDB = new IDBFactory();
+    globalThis.IDBKeyRange = IDBKeyRange;
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const { readUiRecord } = await import("../src/core/localUiStore.js");
+    const view = () => createChatRepository({ scope: { deviceId: "device-1" }, call: vi.fn() });
+    const clearing = view();
+    const other = view();
+    other.controller(previous).writeDraft({ body: "old words" });
+    await vi.waitFor(async () => expect((await readUiRecord(other.draftAddress(previous)))?.value.body).toBe("old words"));
+
+    await clearing.clearConversation(previous, previous.threadId, request).catch(() => {});
+    other.observeThreadGeneration(current.conversationId, current.threadId, current.threadGenerationRevision);
+    other.controller(current).writeDraft({ body: "new words" });
+
+    let saved;
+    await vi.waitFor(async () => {
+      saved = (await readUiRecord(other.draftAddress(current)))?.value.body;
+      expect(saved).toContain("new words");
+      expect((await readUiRecord(other.draftAddress(previous)))?.value.body).toBeUndefined();
+    });
+    clearing.dispose();
+    other.dispose();
+    return saved;
+  }
+
+  it("is dropped once the bridge clears it", async () => {
+    expect(await draftAfterClear(async () => ({}))).toBe("new words");
+  });
+
+  it("is dropped when the answer to the clear is lost", async () => {
+    const lost = Object.assign(new Error("Connection lost"), { uncertain: true });
+    expect(await draftAfterClear(async () => { throw lost; })).toBe("new words");
+  });
+
+  it("is kept when the bridge refuses the clear", async () => {
+    expect(await draftAfterClear(async () => { throw new Error("Agent is busy"); })).toContain("old words");
+  });
 });

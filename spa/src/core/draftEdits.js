@@ -243,7 +243,7 @@ export function rejectedDraftJoin(operationId, draft) {
   };
 }
 
-function mergeDraft(held = {}, value) {
+function mergeDraft(held = {}, value, clearedJoins) {
   if (!value.edits) return value;
   let draft = held;
   const applied = { ...held.appliedDraftEdits };
@@ -253,7 +253,7 @@ function mergeDraft(held = {}, value) {
     if ((applied[owner] || 0) >= sequence) continue;
     if (join) {
       if (!join.once || !applied[join.id]) {
-        draft = { ...draft, ...mergeDraftJoin(draft, join), owner };
+        draft = { ...draft, ...mergeDraftJoin(draft, join, clearedJoins), owner };
       }
       if (join.once) applied[join.id] = 1;
     } else draft = { ...draft, ...applyDraftEdit(draft, edit), owner };
@@ -262,7 +262,23 @@ function mergeDraft(held = {}, value) {
   return { ...draft, appliedDraftEdits: applied };
 }
 
-const mergeDraftJoin = (draft, join) => join.generation ? applyGenerationJoin(draft, join) : applyJoin(draft, join);
+/** A join from a cleared conversation counts as applied, so its source can go,
+ *  and adds nothing. */
+function mergeDraftJoin(draft, join, clearedJoins) {
+  if (clearedJoins?.has(join.id)) return draft;
+  return join.generation ? applyGenerationJoin(draft, join) : applyJoin(draft, join);
+}
+
+/** The options a write needs to see whether the reader cleared a conversation
+ *  its joins come from, in the transaction that would add their words. */
+function clearedJoinCheck({ edits = [] }, merge) {
+  const joins = edits.flatMap(({ join }) => (join?.clearMarker ? [join] : []));
+  return {
+    related: joins.map((join) => join.clearMarker),
+    merge: (held, value, cleared) => merge(held, value,
+      new Set(joins.filter((_, index) => cleared[index]).map((join) => join.id))),
+  };
+}
 
 export function combineDraftEdits(previous, value) {
   return { edits: [...(previous?.edits || []), ...value.edits] };
@@ -272,15 +288,15 @@ export const editDraftFiles = collectionEdit;
 export const applyDraftFileEdit = applyCollectionEdit;
 
 export function createDraftStore(normalize = (draft, write) => write(draft)) {
-  const merge = (held, value) => normalize(held, draft => mergeDraft(draft, value));
-  const write = (address, value, options) => writeUiRecord(address, value, { ...options, merge });
+  const merge = (held, value, clearedJoins) => normalize(held, draft => mergeDraft(draft, value, clearedJoins));
+  const write = (address, value, options) => writeUiRecord(address, value, { ...options, ...clearedJoinCheck(value, merge) });
   return {
     write, retryEdits: true,
     replay(address, value, options) {
       if (value.edits) return write(address, value, options);
       return writeUiRecordIfNewer(address, value, options);
     },
-    unstored: merge,
+    unstored: (held, value) => merge(held, value),
   };
 }
 

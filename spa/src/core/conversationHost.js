@@ -13,6 +13,7 @@ import { $ } from "../dom.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { followBackBadges } from "./backBadge.js";
+import { CHAT_SIDE, setFocusedSide } from "./focusedSide.js";
 import { CHAT_HEAD_LINK } from "./chatHeader.js";
 import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
 import { panelEndHtml } from "./hostedChatHead.js";
@@ -61,6 +62,9 @@ export function selectedConversationKey() {
   const projectKey = chosen?.agentId ? routeProjectKey(chosen.route) : null;
   return projectKey ? chatRowKey(projectKey, chosen.agentId) : null;
 }
+
+/** The row of the task whose discussion is open, or null. */
+export const selectedTask = () => task?.row ?? null;
 
 /** The scoped Projects control that opened the chosen conversation. */
 export function selectedProjectsOrigin() {
@@ -172,6 +176,9 @@ function focusDetail() {
   }, () => inside() && !parked);
 }
 
+/** Put the reader in the open conversation. */
+export const focusConversation = () => { if (host) focusDetail(); };
+
 function park() {
   if (parked) return;
   parked = new MutationObserver(promoteParkedFocus);
@@ -271,6 +278,7 @@ function openTask(row, projectOrigin) {
   if (!context) return projectOrigin ? false : host.navigate(row.route);
   if (task?.key === row.key && task.row.projectKey === row.projectKey) task.projectOrigin = projectOrigin;
   else mountTask(row, context, projectOrigin);
+  setFocusedSide(CHAT_SIDE);
   revealFace("detail");
   return true;
 }

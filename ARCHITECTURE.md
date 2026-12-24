@@ -9574,7 +9574,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Surface | Files |
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
-| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css` |
+| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
@@ -9748,6 +9748,24 @@ settles both faces immediately.
 Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
+
+When the open chat is not of the open project or workspace, the side the reader
+is not on is greyed (#470). `mismatchShadeModel.js` says what belongs with what,
+from the cached feed and task lists:
+
+- a project agent, with its project's pages and every workspace in it;
+- a workspace agent, with its own workspace and its own project's pages;
+- a task, with its project's pages and the workspace of the agent assigned to it.
+
+Anything the records do not say yet counts as belonging. `focusedSide.js` holds
+which side the reader is on: the one last clicked, typed in or tabbed into, or
+the one they last asked for by opening a chat or moving the page. Hovering,
+scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
+lays a shade over the other side and makes everything under it inert without
+unmounting it. The shade's buttons bring the two sides back in line; its note,
+and a press anywhere else on it, turn to the greyed side as it is. A change of
+page, chat and side is answered once, after the turn that made it. A phone shows
+one side at a time and is never greyed.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and

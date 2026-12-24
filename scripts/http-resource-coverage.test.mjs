@@ -454,7 +454,7 @@ const sourceFingerprintParts = {
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
   // #418: a send notes where the composer stood and its painted row moves from there. The submission and thread.post keep
   // their arguments; no RPC, alias or producer edge changes.
-  "core/agentRail.js": ["ac6eb97a", "f28605a8", "b0620ac9", "8f6f7d79", "ca7d0af3", "ad09c308", "1260a0d9", "beffba4a"],
+  "core/agentRail.js": ["00056b60", "f5af3c6b", "50746914", "ff788a90", "acb28d42", "c5a31b99", "d17dffcc", "42ddc983"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
@@ -670,7 +670,7 @@ const sourceFingerprintParts = {
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
-  "core/shell.js": ["26d4f2b1", "d5fecdb3", "95aa376e", "f83b852f", "4f76d535", "97eb7549", "7d047789", "137e181c"],
+  "core/shell.js": ["642ae58d", "e3cf23de", "556e4b8d", "e7d14df0", "5e94be8b", "52573b59", "fcc187b4", "b61e046b"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],
@@ -688,7 +688,7 @@ const sourceFingerprintParts = {
   // #367: passes the archive lock's readOnly to the task chat; context.rpc is still its only caller.
   // #405: openConversationPage passes the app's navigate a beforeCommit that arms showChatWhenStood. Its callback restores the
   // list return, syncs the host and moves focus; context.rpc still reaches only the task chat, and the ask sites are focus retries.
-  "core/conversationHost.js": ["44a65167", "15858652", "08e4e245", "dc47878a", "5a8e6354", "d4c28b20", "d4a717c6", "fce71747"],
+  "core/conversationHost.js": ["b75aadc1", "29862590", "dc3e434c", "9af460cc", "935cd584", "822bb0cc", "b6a3838e", "3f372ca1"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],

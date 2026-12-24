@@ -105,7 +105,8 @@ export const READ_TOOL_PLANS = {
     const project = args.project && directory.resolve({ handle: args.project }, ["projects"]).row;
     if (args.project) {
       if (!project || !number) return { error: "expected_project_and_task_number" };
-      return lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit));
+      return { ...lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit)),
+        revalidate: () => directory.currentRow(project) };
     }
     return lookedUp("Find tasks", directory.scopeLabel, () => cachedResult({
       ...searchRows(directory, "tasks", args), ...coverage(directory),
@@ -134,7 +135,7 @@ export const READ_TOOL_PLANS = {
 
 function withTarget(args, directory, kinds, plan) {
   const resolved = directory.resolve(args, kinds);
-  return resolved.row ? plan(resolved.row) : { error: resolved.code };
+  return resolved.row ? { ...plan(resolved.row), revalidate: () => directory.currentRow(resolved.row) } : { error: resolved.code };
 }
 
 export function sameOpenAsk(detail, request) {

@@ -11,7 +11,10 @@ async function approve({ plan, permission, preview, lifetime }) {
 async function selectExecution({ call, gate, plan, permission, preview, owned, commit }) {
   let execute = plan.execute;
   if (plan.confirm) execute = await plan.confirm(commit, permission.revision);
-  else if (!await approve({ plan, permission, preview, lifetime: owned })) execute = refusal("declined");
+  else {
+    const approved = await approve({ plan, permission, preview, lifetime: owned });
+    if (approved !== true) execute = refusal(approved === false ? "declined" : "stale");
+  }
   if (execute?.error !== "declined") return execute;
 
   // A confirmation closes when its target or permission changes too. Only a

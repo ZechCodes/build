@@ -40,7 +40,10 @@ beforeEach(() => {
 function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
   const account = {};
   const settings = { enabled: true, revision: 1, permissions };
-  const directory = { request: () => row, resolve: () => ({ row }) };
+  const directory = { request: () => row, resolve: () => ({ row }), confirm: async (lifetime, prepare) => {
+    const show = await prepare();
+    return typeof show === "function" ? show(lifetime.signal) : show;
+  } };
   const report = vi.fn();
   const run = createBuildVoiceDispatch({
     policy: (isCurrent) => createVoicePolicy({ isCurrent, read: () => settings }),

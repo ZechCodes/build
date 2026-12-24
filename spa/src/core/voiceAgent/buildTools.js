@@ -14,7 +14,7 @@ import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { resolveVoiceTarget, sameVoiceTarget, voiceHandles } from "./resolve.js";
-import { createVoicePreview } from "./toolPreview.js";
+import { createVoiceConfirmations } from "./toolPreview.js";
 import { VOICE_TOOLS } from "./toolDefinitions.js";
 
 const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL_PLANS,
@@ -48,7 +48,7 @@ function rememberRow(remembered, row) {
   if (remembered.size < 64) remembered.set(row.key, row);
 }
 
-async function directoryFor({ context, settings, handles, remembered, preview, lifetime, tasks }) {
+async function directoryFor({ context, settings, handles, remembered, preview, confirm, lifetime, tasks }) {
   const info = await context.directory(settings, { tasks });
   const { revision } = lifetime;
   let allRequests;
@@ -77,7 +77,7 @@ async function directoryFor({ context, settings, handles, remembered, preview, l
     return resolveVoiceTarget({ handle }, { handles, revision, rows: await requests() }).row;
   }
 
-  return { ...info, scopeLabel, describe, resolve, currentRow, requests, request,
+  return { ...info, scopeLabel, describe, resolve, currentRow, requests, request, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,
@@ -139,7 +139,7 @@ function bindSelection(account, context, liveSession) {
 
 export function mountBuildVoiceTools(account) {
   const context = createVoiceContext();
-  const preview = createVoicePreview(account);
+  const { preview, confirm } = createVoiceConfirmations(account);
   const filings = createVoiceFilingRecovery(account);
   const reconcile = (deviceId) => { void filings.reconcile(deviceId).catch(() => {}); };
   const stopReconciling = onBridgeGreeted(reconcile);
@@ -154,7 +154,7 @@ export function mountBuildVoiceTools(account) {
       held.remembered.clear();
       held.selection = null;
     }
-    const directory = await directoryFor({ context, settings, preview, lifetime, tasks: withTasks.has(name), ...held });
+    const directory = await directoryFor({ context, settings, preview, confirm, lifetime, tasks: withTasks.has(name), ...held });
     if (held.selection?.revision === lifetime.revision && held.selection.deviceId === App.route?.deviceId) {
       directory.sharedSelection = held.selection.text;
     }

@@ -7,7 +7,6 @@ import { postSubmission } from "../threadSend.js";
 import { sameOpenAsk } from "./readTools.js";
 import { reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
 import { watchVoiceSettings } from "./settings.js";
-import { waitForVoiceConfirmation } from "./toolPreview.js";
 
 const blocked = (error) => ({ error });
 const verdicts = new Set(["approve", "request_changes", "reject"]);
@@ -38,15 +37,15 @@ function postState(receipt) {
 function instructionPlan(row, args, directory) {
   const target = chatTarget(row);
   if (!target) return blocked("agent_cannot_receive_voice_instruction");
-  const { controller, choice, greeting } = target;
+  const { controller, choice } = target;
+  const revalidate = async () => await directory.currentRow(row) && chatStillCurrent(row, target);
   return {
     title: "Message an agent", target: row.qualified,
     detail: [`Model ${choice.requestedModel || "agent default"}`, args.text].join("\n\n"),
     warning: "This message can start work by the coding agent.",
+    revalidate,
     async execute(commit) {
-      if (!await directory.currentRow(row) || !greeting.current() || controller.choice().revision !== choice.revision) {
-        return blocked("agent_destination_changed");
-      }
+      if (!await revalidate()) return blocked("agent_destination_changed");
       const submission = await commit(() => controller.captureSubmission({ body: args.text }, {
         shareContext: false, standalone: true, preserveDraft: true,
       }));
@@ -95,11 +94,12 @@ async function findAcceptedReply(row, args, lifetime, commit) {
   return { status: matched ? "answered" : "unknown" };
 }
 
-function requestPlan(row, args, lifetime) {
+function requestPlan(row, args, lifetime, directory) {
   if (row.author !== "agent") return blocked("open_request_in_build");
   return {
     title: "Answer an approval request", target: row.qualified, detail: `${row.text}\n\nReply\n${args.text}`,
     warning: row.pendingSet.length > 1 ? `This reply also clears ${row.pendingSet.length - 1} earlier pending requests on this task.` : "",
+    revalidate: () => directory.currentRow(row),
     execute: (commit) => replyToRequest(row, args, lifetime, commit),
   };
 }
@@ -146,14 +146,21 @@ async function queueVerdict(binding, draft, verdict, summary, lifetime, account)
   }
 }
 
-async function confirmVerdict(row, args, lifetime, read, account) {
+async function prepareVerdictDialog(row, args, lifetime, read) {
   const { binding, draft, error } = await prepareVerdict(row, args, lifetime, read);
   if (error) return blocked(error);
-  const confirmed = await waitForVoiceConfirmation(account, lifetime, (signal) => confirmReviewVerdict({
+  return async (signal) => ({ binding, draft, confirmed: await confirmReviewVerdict({
     verdict: args.verdict, revision: binding.snapshot.number, count: draft.drafts.length,
     summary: args.summary ?? draft.summary, handoff: true, target: row.qualified,
     pending: draft.drafts.map(({ body }) => body), signal,
-  }));
+  }) });
+}
+
+async function confirmVerdict(row, args, lifetime, read, account, confirm) {
+  const decision = await confirm(lifetime, () => prepareVerdictDialog(row, args, lifetime, read));
+  if (!decision) return blocked("stale");
+  const { binding, draft, confirmed, error } = decision;
+  if (error) return blocked(error);
   if (!confirmed?.confirmed) return blocked("declined");
   const summary = confirmed.reason ?? args.summary ?? draft.summary;
   return async (commit) => {
@@ -171,7 +178,7 @@ export const ACTION_TOOL_PLANS = {
   },
   async answer_request(args, directory, lifetime) {
     const row = await directory.request(args.handle);
-    return row ? requestPlan(row, args, lifetime) : blocked("request_unavailable");
+    return row ? requestPlan(row, args, lifetime, directory) : blocked("request_unavailable");
   },
   submit_verdict(args, directory, lifetime, account) {
     if (!verdicts.has(args.verdict)) return blocked("invalid_verdict");
@@ -179,7 +186,7 @@ export const ACTION_TOOL_PLANS = {
     return row ? {
       title: `Submit review verdict · ${reviewVerdictLabel(args.verdict)}`, target: row.qualified,
       detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
-      confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account),
+      confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account, directory.confirm),
     } : blocked(code);
   },
 };

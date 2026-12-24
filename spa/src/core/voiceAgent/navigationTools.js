@@ -88,6 +88,7 @@ function navigationPlan(row, args, directory, lifetime) {
   return {
     title: args.kind === "review" ? "Open saved review" : "Open Build page",
     target: row.qualified,
+    revalidate: () => directory.currentRow(row),
     detail: args.kind === "review" ? [args.revision && `Revision ${args.revision}`, args.directory, args.range, args.path].filter(Boolean).join("\n") : "",
     async execute(commit) {
       if (!await directory.currentRow(row)) return noTarget("stale");

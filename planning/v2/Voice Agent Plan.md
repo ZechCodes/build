@@ -460,10 +460,11 @@ Build's normal authorization, scope, draft, approval and review checks under eve
 - **Never** omits the tool and refuses even a forged call. For fixed schemas gate disallowed calls
   immediately and refresh the tool set on a new model connection.
 
-The browser's 12-second work budget pauses while a preview or Build's verdict dialog is open.
+Ask previews and Build's verdict dialog share one confirmation queue. The browser's 12-second work
+budget pauses while a confirmation waits in the queue or is open.
 EdgeIn tool sessions allow 300 seconds for a result, with the bridge retiring a call after 295 seconds.
 Approval returns the actual outcome. Declining returns a refusal, and failures after approval also
-show a Build notice.
+show a Build notice. If a visible confirmation expires, Build shows "Voice request expired".
 
 ## Build context and tools
 

@@ -1,6 +1,7 @@
 import { modalDialogHtml, openModal } from "../modal.js";
+import { notifyError } from "../notify.js";
 import { esc } from "../text.js";
-import { watchVoiceSettings } from "./settings.js";
+import { readVoiceSettings, watchVoiceSettings } from "./settings.js";
 
 function actionMarkup({ title, target, detail, warning, choices }) {
   const buttons = choices
@@ -12,28 +13,47 @@ function actionMarkup({ title, target, detail, warning, choices }) {
     <div class="voice-action-buttons">${buttons}<button class="btn" data-voice-cancel>Cancel</button></div>`;
 }
 
-export function waitForVoiceConfirmation(account, lifetime, show) {
-  return lifetime.waitForUser(async () => {
-    const scope = new AbortController();
-    const cancel = () => scope.abort();
-    const reconsider = () => { if (!lifetime.current()) cancel(); };
-    const unsubscribe = watchVoiceSettings(account, (settings) => {
-      if (!settings?.enabled || settings.policyPending || settings.revision !== lifetime.policyRevision) cancel();
-    });
-    const timer = setInterval(reconsider, 120);
-    lifetime.signal.addEventListener("abort", cancel, { once: true });
+const samePolicy = (settings, revision) => settings?.enabled && !settings.policyPending && settings.revision === revision;
 
-    try {
-      reconsider();
-      if (scope.signal.aborted) return false;
-      const choice = await show(scope.signal);
-      return lifetime.current() && !scope.signal.aborted ? choice : false;
-    } finally {
-      unsubscribe();
-      clearInterval(timer);
-      lifetime.signal.removeEventListener("abort", cancel);
-    }
+async function waitForTurn(account, lifetime, prepare, previous) {
+  const scope = new AbortController();
+  const cancel = () => scope.abort();
+  const current = () => !scope.signal.aborted && lifetime.current();
+  const reconsider = () => { if (!current()) cancel(); };
+  const cancelled = Promise.withResolvers();
+  const untilCancelled = (operation) => Promise.race([operation, cancelled.promise]);
+  scope.signal.addEventListener("abort", cancelled.resolve, { once: true });
+  let visible = false;
+  const retire = () => {
+    if (visible && lifetime.signal.reason === "expired") notifyError("Voice request expired");
+    cancel();
+  };
+  const unsubscribe = watchVoiceSettings(account, (settings) => {
+    if (!samePolicy(settings, lifetime.policyRevision)) cancel();
   });
+  const timer = setInterval(reconsider, 120);
+  lifetime.signal.addEventListener("abort", retire, { once: true });
+
+  try {
+    await lifetime.waitForUser(() => untilCancelled(previous));
+    if (!current()) return null;
+    const show = await untilCancelled(prepare());
+    if (!current()) return null;
+    const settings = await untilCancelled(readVoiceSettings(account).catch(() => null));
+    if (!current() || !samePolicy(settings, lifetime.policyRevision)) return null;
+    if (typeof show !== "function") return show;
+    const choice = await lifetime.waitForUser(async () => {
+      visible = true;
+      try { return await show(scope.signal); }
+      finally { visible = false; }
+    });
+    return current() ? choice : null;
+  } finally {
+    unsubscribe();
+    clearInterval(timer);
+    lifetime.signal.removeEventListener("abort", retire);
+    scope.signal.removeEventListener("abort", cancelled.resolve);
+  }
 }
 
 function showVoicePreview(plan, signal) {
@@ -65,12 +85,23 @@ function showVoicePreview(plan, signal) {
   return answer.promise;
 }
 
-export function createVoicePreview(account) {
-  let active = false;
-  return async (plan, lifetime) => {
-    if (active || !lifetime.current()) return false;
-    active = true;
-    try { return await waitForVoiceConfirmation(account, lifetime, (signal) => showVoicePreview(plan, signal)); }
-    finally { active = false; }
+export function createVoiceConfirmations(account) {
+  let tail = Promise.resolve();
+  async function confirm(lifetime, prepare) {
+    if (!lifetime.current()) return null;
+    const previous = tail;
+    const done = Promise.withResolvers();
+    // A cancelled waiter releases its own place without overtaking the
+    // dialog ahead of it, which still owns the modal through its close.
+    tail = previous.then(() => done.promise);
+    try { return await waitForTurn(account, lifetime, prepare, previous); }
+    finally { done.resolve(); }
+  }
+  return {
+    confirm,
+    preview: (plan, lifetime) => confirm(lifetime, async () => {
+      if (plan.revalidate && !await plan.revalidate()) return null;
+      return (signal) => showVoicePreview(plan, signal);
+    }),
   };
 }

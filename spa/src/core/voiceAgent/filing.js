@@ -100,6 +100,7 @@ export function taskFilingPlan(args, row, directory, lifetime, account, recovery
   const detail = [args.title, args.body].filter(Boolean).join("\n\n");
   return {
     title: "Create a task", target: row.qualified, detail, reportUnknown: false,
+    revalidate: () => directory.currentRow(row),
     execute: (commit) => fileVoiceTask(args, row, directory, lifetime, account, recovery, commit),
   };
 }

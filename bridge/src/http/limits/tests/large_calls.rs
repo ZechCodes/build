@@ -310,7 +310,7 @@ async fn a_turn_that_ends_gives_its_opening_back_first() {
     });
     let waker = Waker::from(at_wake.clone());
     // Woken from inside the release of the opening's permit.
-    let mut on_opening = Box::pin(opening.large_calls.clone().acquire_owned());
+    let mut on_opening = std::pin::pin!(opening.large_calls.clone().acquire_owned());
     let polled = on_opening.as_mut().poll(&mut Context::from_waker(&waker));
     assert!(polled.is_pending());
     drop(running);

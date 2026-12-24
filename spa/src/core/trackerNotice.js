@@ -178,7 +178,7 @@ function deliveredVerdict(operation, body, line, task) {
   const status = /^Review #\d+, revision \d+: (\w+)\./.exec(line)?.[1];
   const action = VERDICT_LABELS.get(status) || "review verdict";
   const actor = verdictActor(body, task.task_id, comment_id);
-  return { ...task, action, actor, comment_id, verdict: VERDICT_LABELS.has(status), standalone: true };
+  return { ...task, action, actor, comment_id, verdict: VERDICT_LABELS.has(status) };
 }
 
 const hasAuthoredContent = (message) => Boolean(
@@ -191,12 +191,12 @@ function deliveredNotice(message, task) {
   const body = String(message.body || "");
   const line = body.split("\n", 1)[0];
   if (!message.from_agent && operation.startsWith("task-dependency-notice-")) {
-    return { ...task, action: dependencyLabel(line, task), standalone: true };
+    return { ...task, action: dependencyLabel(line, task) };
   }
   const verdict = !message.from_agent && deliveredVerdict(operation, body, line, task);
   if (verdict) return verdict;
   const action = assignmentAction(operation, task, line, body.slice(line.length).trim());
-  return action ? { ...task, action, actor: assignmentActor(message.from_agent), standalone: true } : null;
+  return action ? { ...task, action, actor: assignmentActor(message.from_agent) } : null;
 }
 
 /** Automatic task notices delivered as tracking updates or through task dispatch. */

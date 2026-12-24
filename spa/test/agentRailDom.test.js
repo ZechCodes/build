@@ -8428,6 +8428,20 @@ describe("a deep link to a call another run reaches across", () => {
     expect(railHost().querySelector('.thread-items > [data-key="1"] > .thread-activity-group-list [data-sequence="100"]')).not.toBeNull();
   });
 
+  it("opens the group around a status line to reach it, and one line stands for all of it", async () => {
+    const done = { type: "event", data: { sequence: 3, event: "done", summary: "Reported done" } };
+    const notice = { type: "message", data: { sequence: 4, id: "m-4", role: "user", from_build: true, body: "Approved review #459 is waiting to be merged." } };
+    pointingAt(3, [said(1), call(2), done, notice, call(5), said(6)]);
+    await mount();
+    expect([...railHost().querySelectorAll(".thread-items > [data-key]:not([data-key^='date'])")].map((row) => row.dataset.key))
+      .toEqual(["1", "2", "6"]);
+
+    await pressSurface();
+
+    expect(notifyError).not.toHaveBeenCalled();
+    expect(railHost().querySelector('.thread-items > [data-key="2"] > .thread-activity-group-list [data-sequence="3"]')).not.toBeNull();
+  });
+
   it("opens the run that owns a call, not an older drawn run whose span covers it", async () => {
     pointingAt(110, [call(1), said(2), call(90), said(91), call(110, 90), said(111), call(120, 1), said(121)]);
     await mount();

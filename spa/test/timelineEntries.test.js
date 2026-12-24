@@ -2,14 +2,14 @@
 // The timeline as keyed rows.
 //
 // One entry per top-level row — a message under its sequence, a folded run
-// under the sequence it starts at, a lifecycle event under its own — so the
+// under the sequence it starts at — so the
 // keyed reconciler leaves a row nobody changed exactly where it is. The line
 // ruled above the first entry of a day is a row too, under that day. A folded
 // run keeps its children out of the document until it is opened. The tail
 // can show five rows below its head.
 
 import { describe, expect, it } from "vitest";
-import { activityRunDrawn, cutRunKeyAt, pressedActivityRun, revealThreadSequence, timelineEntries } from "../src/core/thread.js";
+import { activityRunDigestsAt, activityRunDrawn, cutRunKeyAt, pressedActivityRun, revealThreadSequence, timelineEntries } from "../src/core/thread.js";
 
 const toolCall = (sequence, summary, extra = {}) => ({
   type: "event",
@@ -33,12 +33,12 @@ const drawn = (built) => {
 };
 
 describe("the timeline's keyed rows", () => {
-  it("keys a message by its sequence, a run by its first, and an event by its own", () => {
+  it("keys a message by its sequence, and everything between two messages by its first", () => {
     const built = build([message(1, "start"), toolCall(2, "Read a.js"), toolCall(3, "Read b.js"), lifecycle(4)]);
 
     // The message here carries no time, so the day is ruled above the first
     // entry that does.
-    expect(keysOf(built)).toEqual(["1", "date:2026-09-06", "2", "4"]);
+    expect(keysOf(built)).toEqual(["1", "date:2026-09-06", "2"]);
     expect(built.itemCount).toBe(4);
   });
 
@@ -78,6 +78,66 @@ describe("the timeline's keyed rows", () => {
     expect(run.dataset.activityFrom).toBe("5");
     expect(run.dataset.activityThrough).toBe("80");
     expect(run.querySelector(".thread-activity-group-toggle").textContent).toBe("See 57 past actions");
+  });
+
+  const said = (sequence, fields) => ({ type: "message", data: { sequence, role: "agent", body: "", ...fields } });
+  const taskNotice = (sequence, fields = {}) => said(sequence, {
+    role: "user", from_build: true, from_task: { task_id: "task-9", number: 459, title: "Fold" },
+    task_notice: { action: "commented", comment_id: `tc-${sequence}`, actor: { kind: "user" }, ...fields },
+  });
+  const STATUS_LINES = [
+    ["a notice that mentions the user", (sequence) => taskNotice(sequence, { mentions_user: true })],
+    ["a dependency notice", (sequence) => said(sequence, {
+      role: "user", from_task: { task_id: "task-9", number: 448, title: "Fold" },
+      operation_id: `task-dependency-notice-${sequence}`, body: "Task #448 — Fold (task-9) is unblocked.",
+    })],
+    ["a notice of Build's own", (sequence) => said(sequence, { role: "user", from_build: true, body: "Approved review #459 is waiting to be merged." })],
+    ["a task action", (sequence) => said(sequence, { task_action: { action: "moved", task_id: "task-1", number: 1, to: "done" } })],
+    ["a lifecycle event", lifecycle],
+    ["an unknown event", (sequence) => toolCall(sequence, "Something", { event: "some_new_kind" })],
+  ];
+
+  it.each(STATUS_LINES)("folds %s between two messages into one group", (_name, line) => {
+    const items = [message(1, "start"), toolCall(2, "Read a.js"), line(3), toolCall(4, "Read b.js"), message(5, "Done")];
+    const built = build(items);
+    expect(keysOf(built).filter((key) => /^\d+$/.test(key))).toEqual(["1", "2", "5"]);
+    expect(built.entryKeyOf(3)).toBe("2");
+    expect(drawn(built).querySelector(".thread-activity-group-toggle").textContent).toBe("See 3 past actions");
+    const opened = drawn(build(items, { openRuns: new Set(["2"]) }));
+    expect([...opened.querySelectorAll(".thread-activity-group-list > [data-sequence]")].map((row) => row.dataset.sequence))
+      .toEqual(["2", "3", "4"]);
+  });
+
+  it("folds every kind of status line together, under the newest one's words", () => {
+    const lines = STATUS_LINES.map(([, line], index) => line(index + 2));
+    const timeline = drawn(build([message(1, "start"), ...lines, said(8, { body: "Hello", role: "user" })]));
+    expect(timeline.querySelectorAll(".thread-activity-run")).toHaveLength(1);
+    expect(timeline.querySelector(".thread-activity-group-toggle").textContent).toBe("See 6 past actions");
+    expect(timeline.querySelector(".thread-activity-group-head .thread-activity-preview").textContent).toBe("some new kind: Something");
+  });
+
+  it.each([
+    ["the user", { role: "user" }],
+    ["this agent", {}],
+    ["another agent", { role: "user", from_agent: { id: "agent-2", name: "Reviewer" } }],
+    ["this agent to another", { sent_to: { id: "agent-2", name: "Reviewer" } }],
+  ])("ends a group at a message from %s", (_name, fields) => {
+    const built = build([toolCall(2, "Read a.js"), said(3, { body: "Words", ...fields }), toolCall(4, "Read b.js")]);
+    expect(keysOf(built).filter((key) => /^\d+$/.test(key))).toEqual(["2", "3", "4"]);
+  });
+
+  it("names every digest under a group, including one the page shipped no row of", () => {
+    const digests = [[2, 10], [12, 20], [22, 30]].map(([from_sequence, through_sequence]) => ({ from_sequence, through_sequence, rows: 9 }));
+    const built = build([toolCall(10, "First"), lifecycle(11), lifecycle(21), toolCall(30, "Last"), message(31, "Done")], { digests });
+    const run = drawn(built).querySelector("[data-activity-run]");
+    expect(activityRunDigestsAt(document, "10")).toEqual([2, 12, 22]);
+    expect(run.querySelector(".thread-activity-group-toggle").textContent).toBe("See 29 past actions");
+    expect(cutRunKeyAt(document, 15)).toBe("10");
+  });
+
+  it("reveals a lifecycle row inside an open group", () => {
+    const built = build([toolCall(2, "Read a.js"), lifecycle(3), message(4, "Done")], { openRuns: new Set(["2"]) });
+    expect(drawn(built).querySelector(".thread-activity-group-list > [data-sequence='3']").textContent).toContain("reported done");
   });
 
   it("draws an open run's children from the window, live on every delta", () => {

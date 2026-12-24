@@ -176,7 +176,7 @@ import {
 import { createActivityRuns } from "./activityRuns.js";
 import { createUnreadMarker } from "./unreadAnchor.js";
 import { wireExpansionReveal } from "./revealExpanded.js";
-import { digestCovering, runDigestToFetch } from "./activityDigest.js";
+import { digestCovering, lastRunBoundary, runDigestToFetch } from "./activityDigest.js";
 import { timedPaint } from "./paintTiming.js";
 import { mountAgentActivity } from "./agentActivity.js";
 import { openSurfaceOverlay } from "./agentSurfaces.js";
@@ -3811,9 +3811,9 @@ function mountRailOnContext(host, context, swap) {
     const body = host.querySelector("#rail-body");
     // Read the live span and all its bridge runs before toggling repaints it.
     const runThrough = activityRunThroughAt(body, runKey);
-    const latestMessage = paintedThreadItems.findLast((item) => item.type === "message")?.data?.sequence || 0;
+    const boundary = lastRunBoundary(paintedThreadItems);
     const digests = activityRunDigestsAt(body, runKey).map((start) =>
-      runDigestToFetch(digestsInHand(), start, paintedThreadItems, latestMessage > start ? 0 : runThrough));
+      runDigestToFetch(digestsInHand(), start, paintedThreadItems, boundary > start ? 0 : runThrough));
     const opened = runs.toggle(runKey, activityRunOpenKeysAt(body, runKey));
     const loading = opened ? digests.filter(Boolean).map((digest) => loadActivityRun(runs, digest)) : [];
     await Promise.all([runs.whenFoldPainted(), ...loading]);

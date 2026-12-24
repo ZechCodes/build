@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["5004c784", "ae5caaaa", "386a232b", "5b35d9bd", "879ccaa6", "2a071fea", "87c070b1", "9a2e0049"].join("");
-const baseCapabilitiesFingerprint = ["e32dd3bf", "63b903c9", "5b764381", "2fc6c57a", "08b704c4", "6d687941", "e893c23c", "3caa9b8b"].join("");
+const baseCapabilitiesFingerprint = ["510bafc6", "daa01ce9", "74a67edf", "bc5d6dbc", "74e852de", "57feb2e7", "7a0b6e20", "1e62f68a"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -406,7 +406,7 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
-  "connection.js": ["19775e1b", "ec5bb2df", "8230a50d", "797a9dba", "a5b00b2b", "58e6ef4c", "967ca2bb", "0c93d276"],
+  "connection.js": ["83720118", "64f962cc", "38e97215", "5ade6193", "c970a713", "2c001fa2", "746a61ca", "6ac303a2"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -444,7 +444,8 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
   // #205: compaction.harnessDefault is a capability passed to the local write check; adapter dispatch is unchanged.
-  "core/bridgeApi/v1/index.js": ["2eccf988", "a2d21b95", "093c3c77", "638c4344", "2640a24f", "b9357e1c", "3099e64a", "77b30b7a"],
+  // #1911: The unread voice.duplex capability is gone; adapter dispatch is unchanged.
+  "core/bridgeApi/v1/index.js": ["7edd73a5", "c49c0b84", "fc9f773b", "c5f311ba", "78dec832", "837f8d2d", "c929ba10", "b4e01e89"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -471,7 +472,8 @@ const sourceFingerprintParts = {
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
   // #205: The harness-default capability starts false; event dispatch is unchanged.
   // #275: Keeps the methods a greeting names for cached device reads; event dispatch is unchanged.
-  "core/changeEvents.js": ["7edfbbe4", "79ee8df9", "0e1b10ee", "bd738067", "1f244520", "d8744c7f", "deb5b009", "3a95721c"],
+  // #1911: The unread voice default is gone; event dispatch is unchanged.
+  "core/changeEvents.js": ["ff49e397", "60efab9b", "6d76531d", "d58a2233", "2fa2bf69", "021f8509", "159c58a5", "6aab3b24"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -708,7 +710,7 @@ const sourceFingerprintParts = {
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["78cf4991", "60fa1fcb", "b44ad322", "cd3f865f", "dbe3f5fa", "61d83b18", "0abb060a", "35523e6a"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
-  "core/voiceAgent/descriptor.js": ["68b8b8a4", "265596ad", "12b55e6e", "891435c4", "1d556604", "395dbd91", "688eaa18", "79d56330"],
+  "core/voiceAgent/descriptor.js": ["c2326b12", "ad9e8ee2", "da245de3", "4a034a85", "99f8fdb6", "2b39ae30", "78d2ba3c", "159b86ed"],
   "core/voiceAgent/actionTools.js": ["37553c00", "8de17c3f", "3a098b25", "6cc64329", "155a8bea", "dffc2c27", "fcc04e42", "bb745ad3"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],

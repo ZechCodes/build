@@ -102,10 +102,15 @@ const seenOnTop = (locator) => locator.evaluate((node) => {
   return Boolean(top && (node.contains(top) || top.contains(node)));
 });
 
-async function expectVisibleChat(page, name) {
+async function expectChatOnTop(page, name) {
   const words = page.locator("#agent-rail").getByText(`${name} reporting`);
   await words.waitFor({ state: "visible" });
   expect(await seenOnTop(words)).toBe(true);
+}
+
+/** A chat the reader opened from the page also takes the focus. */
+async function expectVisibleChat(page, name) {
+  await expectChatOnTop(page, name);
   expect(await page.locator("#conversation-host").evaluate((host) => host.contains(document.activeElement))).toBe(true);
 }
 
@@ -170,7 +175,7 @@ const oldOverview = (hash) => `${hash}?agentView=overview`;
 
 it.each(OLD_OVERVIEWS)("opens the usual chat of $page from an old overview link on a $screen", async ({ hash, name, viewport }) => {
   await onPage({ ...viewport, hash: oldOverview(hash) }, async (page) => {
-    await expectVisibleChat(page, name);
+    await expectChatOnTop(page, name);
     expect(await hashOf(page)).toBe(hash);
   });
 });

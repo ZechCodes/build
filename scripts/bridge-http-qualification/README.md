@@ -115,7 +115,11 @@ has no voice. The runner then restarts it with voice on, and the device must
 become available in App settings with nothing clicked. The run chooses the
 device, starts voice, talks over one reply, lets the provider cut a second, and
 hears a third to its end. It stays live through a session renewal, then stops
-and starts again. What reaches the speakers is measured in the page. Each run
+and starts again. In that second conversation an agent finishes: the app must
+have the update read out, refuse the change the model then tries, and consider
+the same change once the person has spoken. The finished agent is a row the run
+writes into the app's cache, so this covers the page, the bridge and the
+provider, but not how a bridge reports an agent. What reaches the speakers is measured in the page. Each run
 keeps its logs, screenshots, `voice-evidence.json` and `provider.jsonl` in a new
 `voice-*` folder in the scratch directory. That folder also holds the run's
 throwaway credentials, so don't attach all of it. Ports 18486 (issuer), 19486

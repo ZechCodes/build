@@ -41,12 +41,13 @@ struct Bridge {
 
 impl Bridge {
     async fn start() -> Self {
-        Self::with_voice(true).await
+        Self::offering(true, json!([])).await
     }
 
-    async fn with_voice(offered: bool) -> Self {
+    async fn offering(voice_offered: bool, tools: Value) -> Self {
         let state = tempfile::tempdir().unwrap();
-        let (port, providers) = synthetic_provider_sequence().await;
+        let tools = serde_json::from_value(tools).unwrap();
+        let (port, providers) = synthetic_provider_sequence(tools).await;
         let voice = Arc::new(VoiceService::for_test(port));
         let context =
             HarnessContext::resolved(state.path().join("mcp.sock"), state.path().to_path_buf())
@@ -67,7 +68,7 @@ impl Bridge {
             .set_peer_factory(WebrtcPeerFactory::with_voice(
                 intake.clone(),
                 IcePolicy::default(),
-                offered.then(|| voice.clone()),
+                voice_offered.then(|| voice.clone()),
             ));
         Self {
             intake,
@@ -256,9 +257,17 @@ impl Talker {
 
     /// Prove one attempt and read to the voice protocol's own opening frame.
     async fn conversing(&mut self) -> Conversation {
+        self.conversing_with(None).await
+    }
+
+    async fn conversing_with(&mut self, tools: Option<Value>) -> Conversation {
         let attempt = fresh_token();
         let challenge = self.challenged(&attempt).await;
-        self.voice.send_payload(self.proof(&challenge)).await;
+        let mut proof = self.proof(&challenge);
+        if let Some(tools) = tools {
+            proof["tools"] = tools;
+        }
+        self.voice.send_payload(proof).await;
         let created = self.frame(&attempt).await;
         assert_eq!(created["kind"], "session.created", "{created}");
         Conversation {
@@ -294,6 +303,18 @@ impl Talker {
             "kind": "input_audio_buffer.append", "start": seq * 960,
             "audio": STANDARD.encode([marker; 1920]),
         });
+        self.send_frame(conversation, frame).await;
+    }
+
+    async fn add_item(&self, conversation: &Conversation, seq: u64, item: Value) {
+        let frame = json!({
+            "v": 1, "stream": conversation.stream, "seq": seq,
+            "kind": "conversation.item.create", "item": item,
+        });
+        self.send_frame(conversation, frame).await;
+    }
+
+    async fn send_frame(&self, conversation: &Conversation, frame: Value) {
         self.voice
             .send_payload(json!({
                 "domain": "voice_frame_v1",
@@ -417,6 +438,39 @@ async fn talks_again_after(stall: Duration) {
     talker.app_and_terminal_still_answer().await;
 }
 
+async fn next_event(provider: &mut Provider, kind: &str) -> Value {
+    loop {
+        let message = within_patience(provider.next()).await.unwrap();
+        let event: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        if event["type"] == kind {
+            return event;
+        }
+    }
+}
+
+/// The model calls `create_task` in one reply, and the app answers it. Returns
+/// what the bridge marked the call with.
+async fn mark_of_call(
+    talker: &mut Talker,
+    conversation: &Conversation,
+    provider: &mut Provider,
+    turn: u64,
+) -> Option<Value> {
+    let arguments = json!({"title": "Nobody asked for this"});
+    crate::voice::send_synthetic_call(provider, turn, "create_task", &arguments).await;
+    let call = loop {
+        let frame = talker.frame(&conversation.attempt).await;
+        if frame["kind"] == "response.function_call_arguments.done" {
+            break frame;
+        }
+    };
+    assert_eq!(call["arguments"], arguments);
+    let output =
+        json!({"type": "function_call_output", "call_id": call["call_id"], "output": "{}"});
+    talker.add_item(conversation, turn, output).await;
+    call.get("unprompted").cloned()
+}
+
 /// What a greeting says about voice.
 fn voice_part(greeting: &Value) -> Value {
     let capabilities: Vec<&Value> = greeting["capabilities"]
@@ -448,7 +502,7 @@ async fn a_browser_on_a_peer_is_offered_the_voice_channel() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bridge_without_a_voice_model_offers_none() {
-    let greeting = Bridge::with_voice(false).await.greeting().await;
+    let greeting = Bridge::offering(false, json!([])).await.greeting().await;
 
     assert_eq!(
         voice_part(&greeting),
@@ -464,6 +518,38 @@ async fn a_proven_session_carries_speech_both_ways_and_the_channel_serves_anothe
         holds_a_conversation(&mut bridge, &mut talker, marker).await;
     }
     talker.app_and_terminal_still_answer().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_is_spoken_and_calls_after_it_are_marked_until_the_user_speaks() {
+    let tools = json!([{
+        "name": "create_task", "description": "File a task",
+        "parameters": {"type": "object", "properties": {"title": {"type": "string"}},
+            "required": ["title"], "additionalProperties": false}
+    }]);
+    let mut bridge = Bridge::offering(true, tools.clone()).await;
+    let mut talker = bridge.talker("s-update").await;
+    let conversation = talker.conversing_with(Some(tools)).await;
+    let mut provider = within_patience(bridge.providers.recv()).await;
+
+    let update = json!({"type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": "Task 7 is finished."}]});
+    talker.add_item(&conversation, 0, update.clone()).await;
+    let asked = next_event(&mut provider, "conversation.item.create").await;
+    assert_eq!(asked["item"]["content"], update["content"], "{asked}");
+    next_event(&mut provider, "response.create").await;
+
+    let mut marks = Vec::new();
+    for turn in 1..=4 {
+        if turn == 3 {
+            for kind in ["speech_started", "speech_stopped"] {
+                let event = json!({"type": format!("input_audio_buffer.{kind}")});
+                provider.send(event.to_string().into()).await.unwrap();
+            }
+        }
+        marks.push(mark_of_call(&mut talker, &conversation, &mut provider, turn).await);
+    }
+    assert_eq!(marks, [Some(json!(true)), Some(json!(true)), None, None]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

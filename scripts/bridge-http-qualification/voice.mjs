@@ -223,7 +223,7 @@ async function assertCut(cause, at, nextTurn) {
   const last = (await speakerChanges()).filter((change) => change.at < next.at).at(-1);
   assert.equal(last.audible, false, `${cause}: the cut reply was still playing when the next one began`);
   const quietAfter = Math.round(last.at - at);
-  assert.ok(quietAfter < 300, `${cause}: the speakers went quiet ${quietAfter} ms later`);
+  assert.ok(quietAfter > -500 && quietAfter < 300, `${cause}: the speakers went quiet ${quietAfter} ms later`);
   console.log(`PASS ${cause} cut playback (${quietAfter} ms from the provider's event)`);
 }
 
@@ -271,8 +271,56 @@ async function secondConversation() {
   await startVoice();
   const speaking = await providerEvent("speaking", { session: 2, turn: 1 });
   await speakersBecome(true, speaking.at);
-  await providerEvent("done", { session: 2, turn: 1, status: "completed" });
+  const { at } = await providerEvent("done", { session: 2, turn: 1, status: "completed" });
+  await speaksAnUpdateNobodyCanActOn(at);
   await stopFreesTheSession(2);
+}
+
+async function speaksAnUpdateNobodyCanActOn(after) {
+  // The update waits for a pause, so one that lands as the person starts to
+  // speak has the whole pause after them to be read out in.
+  await until("the person to speak again", async () => (await providerEvents()).some((event) =>
+    event.event === "heard_speech" && event.at > after), 30_000);
+  await page.evaluate(cacheFinishedAgent, deviceId);
+  const { text, at } = await providerEvent("announced", { session: 2 });
+  assert.equal(text, "Read this sentence aloud exactly as written: An agent is finished.");
+  await speakersBecome(true, at);
+  const unasked = await providerEvent("answered", { session: 2, call: "call-2" });
+  assert.deepEqual(unasked.output, { error: "user_must_ask" });
+  console.log("PASS an update was spoken, and the change the model tried after it was refused");
+
+  const asked = await providerEvent("answered", { session: 2, call: "call-3" });
+  assert.equal(typeof asked.output.error, "string", "the change names nothing the app listed");
+  assert.notEqual(asked.output.error, "user_must_ask");
+  console.log(`PASS the same change is considered once the person has spoken (${asked.output.error})`);
+}
+
+/** Runs in the page. Scripting a real agent to finish needs a model, so this
+ *  writes the row a finished agent leaves in the app's cache, the way another
+ *  tab would. Everything from there to the provider is the real path. */
+async function cacheFinishedAgent(deviceId) {
+  const at = Date.now();
+  const entityId = "voice-qualification";
+  const finishedAt = new Date(at).toISOString();
+  const value = { id: entityId, entity_id: entityId, name: "Voice qualification", agents: [{
+    id: "finished-agent", name: "Finished agent", watched: true, working: false,
+    unread_reason: "done", unread_count: 1, ended_at: finishedAt, last_message_at: finishedAt }] };
+  const key = [deviceId, entityId, "row", ""].map(encodeURIComponent).join("|");
+  const database = await new Promise((done, fail) => {
+    const opening = indexedDB.open("build-cache");
+    opening.onsuccess = () => done(opening.result);
+    opening.onerror = () => fail(opening.error);
+  });
+  await new Promise((done, fail) => {
+    const writing = database.transaction("records", "readwrite");
+    writing.objectStore("records").put({ at, order: at, write: `qualification:${at}`, value }, key);
+    writing.oncomplete = done;
+    writing.onerror = () => fail(writing.error);
+  });
+  database.close();
+  const otherTab = new BroadcastChannel("build-cache");
+  otherTab.postMessage({ key });
+  otherTab.close();
 }
 
 async function providerEvents() {

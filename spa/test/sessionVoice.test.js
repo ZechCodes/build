@@ -6,11 +6,22 @@ import offered from "../../fixtures/api/voice/peer-greeting.json";
 import { definitions as tools } from "../../fixtures/api/voice/tools.json";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
 import * as deviceContexts from "../src/core/deviceContexts.js";
+import { notifyUpdate } from "../src/core/notify.js";
 import { captureVoiceAuthority } from "../src/core/voiceAgent/authority.js";
+import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
+import { createVoiceController } from "../src/core/voiceAgent/controller.js";
+import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
+import { mountSpokenUpdates } from "../src/core/voiceAgent/spokenUpdates.js";
+import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
+import { taskUpdates } from "../src/core/voiceAgent/updateModel.js";
+import { spokenUpdateChoices } from "../src/core/voiceAgent/updateRows.js";
 import { voiceErrorMessage } from "../src/core/voiceAgent/status.js";
 import { createSessionVoice } from "../src/core/voiceAgent/sessionVoice.js";
 import { openSession } from "../src/core/session.js";
 import { BRIDGE_EPOCH, CHALLENGE, voiceFrame, voicePeer } from "./voicePeerFixture.js";
+
+// The session under test needs no page; the notice does.
+vi.mock("../src/core/notify.js", async (original) => ({ ...await original(), notifyUpdate: vi.fn(() => () => {}) }));
 
 const DEVICE = "dev-a";
 const greeting = {
@@ -77,7 +88,7 @@ async function talking() {
 describe("what a peer session offers", () => {
   it("takes the bridge's own greeting for voice, and makes no channel for it", async () => {
     const { session, peer } = await greeted();
-    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true });
+    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true });
     expect(session.voiceSupport()).toBe(session.voiceSupport());
     expect(peer.link.voiceChannel).not.toHaveBeenCalled();
   });
@@ -245,6 +256,103 @@ describe("a voice session on a peer", () => {
   });
 });
 
+/** What the browser has sent in the shared voice protocol. */
+const spokenFrames = async (peer) => (await peer.heard())
+  .filter(({ payload }) => payload.domain === "voice_frame_v1").map(({ payload }) => JSON.parse(payload.frame));
+
+const asksFor = (text) => ({ kind: "conversation.item.create",
+  item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+
+describe("spoken updates on a peer", () => {
+  const FINISHED = "Read this sentence aloud exactly as written: Task 7 is finished.";
+  const createTask = { name: "create_task", arguments: { handle: "v1", title: "Nobody asked for this" } };
+  const running = [];
+  afterEach(() => { for (const stop of running.splice(0)) stop(); });
+
+  it("asks the bridge to say one", async () => {
+    const { stream, peer } = await talking();
+    expect(stream.announce("Task 7 is finished.")).toBe(true);
+    await vi.waitFor(async () => expect((await spokenFrames(peer)).at(-1)).toMatchObject(asksFor("Task 7 is finished.")));
+  });
+
+  it("sends nothing to a bridge that did not offer them", async () => {
+    const { session, peer } = await greeted({ ...greeting,
+      capabilities: greeting.capabilities.filter((name) => name !== "voice.announcements.v1") });
+    const { ready } = start(session);
+    peer.channel().open();
+    await admit(peer);
+    const stream = await ready;
+    expect(session.voiceSupport()).not.toHaveProperty("announcements");
+    expect(stream.announce("Task 7 is finished.")).toBe(false);
+    stream.setInputGate(true);
+    await vi.waitFor(async () => expect((await spokenFrames(peer)).map(({ kind }) => kind)).toEqual(["build.input_gate"]));
+  });
+
+  /** Voice as the app runs it, with `create_task` set to Always and a finished
+   * task arriving after Start. Only the microphone and the task list are fakes. */
+  async function withAnUpdateSpoken() {
+    const { session, peer } = await greeted();
+    const effect = vi.fn(() => ({ status: "filed" }));
+    const preview = vi.fn(async () => false);
+    const policy = { check: async () => ({ choice: "always", revision: 1, settings: {} }),
+      dispatch: async (_name, run) => ({ status: "ran", value: await run({ revision: 1 }) }) };
+    let microphone;
+    const voice = createVoiceController({ connect: (options) => connectVoiceSession({ ...options,
+      authority: { current: () => true, open: (opening) => session.openVoice({ ...opening, deviceId: DEVICE }) },
+      startAudio: (audio) => {
+        microphone = audio;
+        return { ready: Promise.resolve(), setCapture() {}, stop() {}, cut() {}, heardPrefix: () => 0, play: () => true };
+      } }) });
+    voice.setToolCallHandler(createBuildVoiceDispatch({ policy: () => policy, preview, report: vi.fn(), revision: () => 1,
+      prepare: async () => ({ title: "Create a task", execute: (commit) => commit(effect) }) }), { tools: VOICE_TOOLS });
+    voice.configure({ enabled: true, providerDeviceId: DEVICE });
+    let ledger;
+    running.push(mountSpokenUpdates({ voice, choices: () => spokenUpdateChoices({}),
+      follow: (following) => { ledger = following; ledger.record("build", []); return () => {}; } }), () => voice.stop());
+    void voice.start();
+    await vi.waitFor(() => expect(peer.channels).toHaveLength(1));
+    peer.channel().open();
+    const { attempt } = await admit(peer);
+    await vi.waitFor(() => expect(voice.state().connection).toBe("live"));
+    ledger.record("build", taskUpdates({ deviceId: DEVICE, id: "build" }, [{ id: "task-7", number: 7, watched: true,
+      unread_count: 1, status: "done", state: "closed", done_at: new Date(Date.now() + 1000).toISOString() }]));
+    await vi.waitFor(async () => expect(await spokenFrames(peer)).toContainEqual(expect.objectContaining(asksFor(FINISHED))),
+      { timeout: 6000 });
+
+    let made = 0;
+    /** The model calls `create_task`; what the app tells it back. */
+    const called = async (marks = {}) => {
+      made += 1;
+      const call_id = `call_${made}`;
+      await peer.say({ domain: "voice_frame_v1", attempt, frame: JSON.stringify(voiceFrame(made, {
+        kind: "response.function_call_arguments.done", response_id: `resp_${made}`, call_id, remaining_ms: 12_000,
+        ...createTask, ...marks })) });
+      return vi.waitFor(async () => {
+        const answer = (await spokenFrames(peer)).find(({ item }) => item?.call_id === call_id);
+        expect(answer).toBeDefined();
+        return JSON.parse(answer.item.output);
+      });
+    };
+    return { called, effect, preview, hears: () => microphone.onHeard() };
+  }
+
+  it("speaks a finished task, and lets no tool change anything until the user speaks", async () => {
+    const { called, effect, preview, hears } = await withAnUpdateSpoken();
+    expect(notifyUpdate).toHaveBeenCalledOnce();
+    expect(await called({ unprompted: true })).toEqual({ error: "user_must_ask" });
+    expect(preview).not.toHaveBeenCalled();
+    // A call the bridge no longer marks still needs the screen, even on Always.
+    expect(await called()).toEqual({ error: "declined" });
+    expect(preview).toHaveBeenCalledOnce();
+    expect(effect).not.toHaveBeenCalled();
+
+    hears();
+    expect(await called()).toEqual({ status: "filed" });
+    expect(preview).toHaveBeenCalledOnce();
+    expect(effect).toHaveBeenCalledOnce();
+  }, 15_000);
+});
+
 describe("what ends voice, and nothing else", () => {
   const ended = async ({ session, onEnd, app, lost }, code) => {
     await vi.waitFor(() => expect(onEnd).toHaveBeenCalledExactlyOnceWith(code));
@@ -279,7 +387,7 @@ describe("what ends voice, and nothing else", () => {
     await ended(stood, "scope_ended");
     expect(stood.session.voiceSupport()).toBeNull();
     stood.peer.recover(false);
-    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true });
+    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true });
     const from = (await stood.peer.heard()).length;
     const next = start(stood.session);
     await admit(stood.peer, from);

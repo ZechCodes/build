@@ -35,6 +35,7 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
           line, deviceId, sessionId, bridgeEpoch: bridgeEpoch.current()?.bridge_epoch,
           signal: session.signal, isCurrent: session.isCurrent,
           tools: support.tools ? session.tools : undefined, controls: support.controls === 2,
+          announcements: support.announcements === true,
           onAudio: session.onAudio, onCut: session.onCut, onEnd: session.onEnd,
           onToolCall: session.onToolCall, onToolRetired: session.onToolRetired,
         });

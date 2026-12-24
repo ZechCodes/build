@@ -5,7 +5,9 @@ appends what it saw to a JSON-lines file, one event per line with a wall-clock
 `at` in milliseconds. The browser driver reads that file as its evidence.
 
 The first session plays three replies: one the person talks over, one the
-provider cuts itself, and one that finishes. Later sessions play one short reply.
+provider cuts itself, and one that finishes. Later sessions play one short reply,
+read out the update the app asks for, and try the same change twice: while
+reading, and again once the person has spoken.
 """
 
 import argparse
@@ -34,6 +36,7 @@ TRUNCATE_TIMEOUT = 5
 TALKED_OVER_SECONDS = 15
 PROVIDER_CUT_SECONDS = 1.6
 FINISHED_SECONDS = 1.2
+CHANGE = {"name": "create_task", "arguments": {"handle": "not-listed", "title": "Nobody asked for this"}}
 
 RECORDING_RATE = 48_000
 RECORDING_SECONDS = 20
@@ -85,6 +88,7 @@ class Session:
         self.socket = socket
         self.evidence = evidence
         self.asked = asyncio.Event()
+        self.announced = asyncio.Event()
         self.truncated = asyncio.Queue()
         self.frames = 0
         self.quiet = None
@@ -99,7 +103,7 @@ class Session:
             async for message in self.socket:
                 if message.type != WSMsgType.TEXT:
                     break
-                self.receive(json.loads(message.data))
+                await self.receive(json.loads(message.data))
         finally:
             script.cancel()
             result, = await asyncio.gather(script, return_exceptions=True)
@@ -114,36 +118,55 @@ class Session:
         await self.socket.send_json({"type": "session.updated", "session": {**requested, "audio": AUDIO}})
         self.record("opened", tools=len(requested["tools"]))
 
-    def receive(self, event):
+    async def receive(self, event):
         match event["type"]:
             case "input_audio_buffer.append":
-                self.listen(base64.b64decode(event["audio"]))
+                await self.listen(base64.b64decode(event["audio"]))
+            case "conversation.item.create":
+                self.receive_item(event["item"])
             case "conversation.item.truncate":
                 self.record("truncated", item=event["item_id"], audio_end_ms=event["audio_end_ms"])
                 self.truncated.put_nowait(event["item_id"])
 
-    def listen(self, pcm):
+    def receive_item(self, item):
+        if item["type"] == "message":
+            self.record("announced", text=item["content"][0]["text"])
+            self.announced.set()
+        else:
+            self.record("answered", call=item["call_id"], output=json.loads(item["output"]))
+
+    async def listen(self, pcm):
         self.frames += 1
         if level(pcm) > SPEECH_LEVEL:
-            if self.quiet != 0:
+            if self.quiet is None:
                 self.record("heard_speech")
+                await self.socket.send_json({"type": "input_audio_buffer.speech_started"})
             self.quiet = 0
         elif self.quiet is not None:
             self.quiet += 1
             if self.quiet == QUIET_FRAMES:
                 self.quiet = None
+                await self.socket.send_json({"type": "input_audio_buffer.speech_stopped"})
                 self.asked.set()
 
     async def replies(self):
         await self.asked.wait()
         if self.number > 1:
-            return await self.finish(1, FINISHED_SECONDS)
+            return await self.read_out_update()
         await self.reply_until_talked_over(1)
         self.asked.clear()
         await self.asked.wait()
         await self.cut_reply(2)
         await asyncio.sleep(0.5)
         await self.finish(3, FINISHED_SECONDS)
+
+    async def read_out_update(self):
+        await self.finish(1, FINISHED_SECONDS)
+        await self.announced.wait()
+        await self.finish(2, FINISHED_SECONDS, call=CHANGE)
+        self.asked.clear()
+        await self.asked.wait()
+        await self.finish(3, FINISHED_SECONDS, call=CHANGE)
 
     async def reply_until_talked_over(self, turn):
         speaking = asyncio.create_task(self.speak(turn, TALKED_OVER_SECONDS))
@@ -162,10 +185,19 @@ class Session:
         await self.await_truncate(turn, TRUNCATE_TIMEOUT)
         await self.done(turn, "cancelled")
 
-    async def finish(self, turn, seconds):
+    async def finish(self, turn, seconds, call=None):
         await self.speak(turn, seconds)
+        if call:
+            await self.call_tool(turn, **call)
         await self.send(turn, "response.output_audio.done", item_id=f"item-{turn}", output_index=0, content_index=0)
         await self.done(turn, "completed")
+
+    async def call_tool(self, turn, name, arguments):
+        call = {"name": name, "call_id": f"call-{turn}"}
+        await self.send(turn, "response.output_item.added", output_index=1,
+                        item={"type": "function_call", "id": f"call-item-{turn}", **call})
+        await self.send(turn, "response.function_call_arguments.done", output_index=1,
+                        item_id=f"call-item-{turn}", **call, arguments=json.dumps(arguments))
 
     async def await_truncate(self, turn, seconds):
         item = await asyncio.wait_for(self.truncated.get(), seconds)

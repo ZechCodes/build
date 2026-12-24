@@ -1963,7 +1963,7 @@ while audio is queued, or progress on a blocked send ends voice.
 
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
-`voice.tools.v1`, the `voice` description and
+`voice.tools.v1`, `voice.announcements.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
@@ -1987,6 +1987,8 @@ device, session, bridge epoch, attempt, challenge and peer. Any proof spends the
 challenge. The bridge then reserves the same single model slot HTTPS uses and
 runs the same voice service. `voice_frame_v1` carries each `build.voice.v1`
 message unchanged, so a message added to that protocol works on both paths.
+Spoken updates are one: the greeting offers them, and a call made after one
+is marked and refused here as it is over HTTPS.
 `voice_ping_v1` and `voice_pong_v1` replace the WebSocket ping, and
 `voice_end_v1` ends a session and leaves the channel ready for another. A
 network stall ends the session, not the channel: a session's audio waits for

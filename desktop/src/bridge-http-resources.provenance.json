@@ -1,6 +1,6 @@
 {
   "sourceTask": 423,
-  "sourceCommit": "COMMIT",
+  "sourceCommit": "538f2f51692faf5ec186e6854e76ed67a77ce0d4",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
   "sha256": "07d9234ca481f587f2bf6c82a0702bcb4afb786e5e1a8e160825d7419a865120",
   "predecessor": {

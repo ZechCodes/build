@@ -468,7 +468,7 @@ const sourceFingerprintParts = {
   // #425: the rail mounts the alert panel, counts alerts in its bubbles and adds level to agent.add; level picks go through levelChanges.js.
   // #463: a press gathers every digest its folded group covers, and hidden activity is not counted. Each read is the same
   // thread.activity call with the same arguments; no RPC, alias or producer edge changes.
-  "core/agentRail.js": ["3125f566", "f8b63a8a", "a5cea55d", "b00a6a87", "6f0178b4", "ff0cddcb", "aaf7a903", "fa1dcbd8"],
+  "core/agentRail.js": ["00328c9e", "f56082bf", "a84cc01d", "30fdeb50", "b7e7e77f", "3f0711ad", "e9f5d2ea", "6d1c2a62"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],

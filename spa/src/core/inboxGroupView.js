@@ -238,7 +238,7 @@ function paintSection(section, model) {
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
-  paintGroupHeading(section, heading, { name: project?.label || GROUP_LABELS[id], device: project?.device }, rows, model.headingAlerts?.get(id));
+  paintGroupHeading(section, heading, project ? { name: project.label, device: project.device } : { name: GROUP_LABELS[id] }, rows, model.headingAlerts?.get(id));
   paintProjectTile(section, project?.tile);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;

@@ -39,12 +39,16 @@ function statusOf(row) {
 const inOrder = (...parts) => parts.filter(Boolean).join(" · ");
 const placeText = ({ lead, deviceName, rest }) => inOrder(projectNameText(lead, deviceName), rest);
 
+/** Whether the row stands in a group its status no longer names. */
+const isHeld = (row, group, status) => group !== "snoozed" && row.unreadCount === 0
+  && !hasAlerts(row.alerts) && status !== GROUP_LABELS[group];
+
 /** Where the row lives. A snooze says its end first. A row held in a group its
  *  status no longer names says so first, and a task's column does not repeat
  *  that status. `lead` ends with the project, which `deviceName` follows. */
 function placeOf(row, { group, showProject, now }, status) {
   const kind = kindOf(row.kind);
-  const held = showProject && group !== "snoozed" && row.unreadCount === 0 && !hasAlerts(row.alerts) && status !== GROUP_LABELS[group];
+  const held = showProject && isHeld(row, group, status);
   return {
     lead: inOrder(snoozeLabel(row, now), held && status, showProject && row.project),
     deviceName: (showProject && row.project && row.deviceName) || "",

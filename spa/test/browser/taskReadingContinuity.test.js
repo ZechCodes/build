@@ -651,7 +651,7 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
     await session.withPage(async ({ page, basePath }) => {
       await mountReadingPage(page, basePath);
       await updateMetadata(page, "metadata-remove");
-      await page.addStyleTag({ content: `#${READING_ROW} .thread-attachment-image { height:1200px; max-height:none; }` });
+      await page.addStyleTag({ content: `#${READING_ROW} .thread-attachment-image { box-sizing:border-box; height:1200px; max-height:none; }` });
       await page.locator("#task-comment").evaluate((field) => field.focus({ preventScroll: true }));
       const before = await parkReader(page, 0.5, true);
       expect(await page.evaluate(() => window.__reading.saved.body.getBoundingClientRect().bottom < document.querySelector("#task-pane").getBoundingClientRect().top)).toBe(true);

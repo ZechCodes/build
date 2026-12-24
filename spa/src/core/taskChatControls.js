@@ -1,5 +1,5 @@
 // The task's own controls in the chat's header (#467): status, priority,
-// labels, assignee and the More menu.
+// labels, assignee, notification level (#506) and the More menu.
 //
 // They are the full page's, markup and pickers (core/trackerTaskHeader.js,
 // core/trackerTaskInfo.js), standing in one row. This module gives them what
@@ -13,6 +13,7 @@ import { taskLinkRows } from "./trackerLinks.js";
 import { reviewAddress } from "./taskReviewCache.js";
 import { readReviewSupport, reviewSupportAddress } from "./taskReviewSupport.js";
 import { createTaskMetadataActions } from "./taskMetadataActions.js";
+import { createTaskLevelControl } from "./taskLevelControl.js";
 import { dispatchTaskAction } from "./taskActionDispatch.js";
 import { createTaskHeader, taskHeaderActionsHtml, taskMetaHtml } from "./trackerTaskHeader.js";
 import { UNASKED_CATALOG } from "./modelCatalog.js";
@@ -52,6 +53,7 @@ function watchReview(state, changed) {
 export function createTaskChatControls(host, state, { reads, body, readOnly, catalog, refreshCatalog, navigate, onChange }) {
   const details = host.querySelector("[data-task-chat-details]");
   const review = watchReview(state, onChange);
+  const level = createTaskLevelControl(state, onChange);
   let mounted = false;
 
   async function dispatch(owner, method, params) {
@@ -65,7 +67,7 @@ export function createTaskChatControls(host, state, { reads, body, readOnly, cat
       onEdgesChanged: () => void reads.refresh(),
     },
     catalog: catalog || (() => UNASKED_CATALOG), refreshCatalog, navigate,
-    actions: { ...createTaskMetadataActions({ state, readOnly, dispatch }), editBody: body.edit },
+    actions: { ...createTaskMetadataActions({ state, readOnly, dispatch }), level: level.pick, editBody: body.edit },
   });
 
   function contextFor(task, drawn) {
@@ -78,6 +80,7 @@ export function createTaskChatControls(host, state, { reads, body, readOnly, cat
       links: taskLinkRows(task, place, feed),
       reviewAssignee: task.assignee,
       keepPriority: true,
+      level: level.shown(),
       readOnly: readOnly(),
       canEditBody: body.canEdit() && !readOnly(),
     };
@@ -99,6 +102,7 @@ export function createTaskChatControls(host, state, { reads, body, readOnly, cat
     },
     dispose() {
       review.dispose();
+      level.dispose();
       header.dispose();
     },
   };

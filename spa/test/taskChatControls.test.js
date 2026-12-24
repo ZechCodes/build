@@ -2,7 +2,7 @@
 // The task's own message and its controls in the chat (#467): what the full
 // page says and edits, on the conversation's own face.
 
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, comment, task as wireTask } from "./trackerWireFixture.js";
 import { chooseTaskAction, openTaskInfo, taskAction } from "./taskHeaderControls.js";
@@ -17,7 +17,7 @@ const base = wireTask({
 });
 const SAID = [comment({ id: "tc-1", task_id: taskId, body: "On it." })];
 
-let host, call, chat, cache, readOnly, serverTask, answerUpdate, answerAttachment;
+let host, call, chat, cache, readOnly, serverTask, answerUpdate, answerAttachment, answerLevel;
 const query = (selector) => host.querySelector(selector);
 const message = () => query("[data-task-chat-message]");
 const updates = () => call.mock.calls.filter(([method]) => method === "tasks.update").map(([, params]) => params);
@@ -37,6 +37,7 @@ async function mount(over = {}, timeline = SAID) {
   call = vi.fn((method, params) => {
     if (method === "tasks.get") return Promise.resolve({ task: serverTask, timeline });
     if (method === "tasks.attachment") return answerAttachment(params);
+    if (method === "tasks.set_level") return answerLevel(params);
     return method === "tasks.update" ? answerUpdate(params) : Promise.resolve({});
   });
   chat = mountTaskChat(host, {
@@ -54,6 +55,10 @@ beforeEach(async () => {
   host = document.querySelector("#pane");
   readOnly = false;
   answerAttachment = async () => ({});
+  answerLevel = async ({ level }) => {
+    serverTask = { ...serverTask, level, watched: level !== "muted" };
+    return { task: serverTask };
+  };
   answerUpdate = async ({ task_id: _task, body_sha256: _sha, ...patch }) => {
     serverTask = { ...serverTask, ...patch };
     return { task: serverTask };
@@ -185,4 +190,89 @@ it("writes nothing while the project is archived", async () => {
   expect(status()).toBe("Status: In progress");
   expect(taskAction(host, "edit-body")).toBeNull();
   expect(updates()).toEqual([]);
+});
+
+describe("the task's level (#506)", () => {
+  const levelButton = (root = host) => root.querySelector("[data-task-level]");
+  const level = (root) => levelButton(root)?.getAttribute("aria-label");
+  const sentLevels = () => call.mock.calls.filter(([method]) => method === "tasks.set_level").map(([, params]) => params);
+  const pick = (name, root = host) => {
+    levelButton(root).click();
+    root.querySelector(`[data-action="level:${name}"]`).click();
+  };
+
+  async function mountWithLevels({ supported = true, over = { level: "messages", watched: true } } = {}) {
+    await (await import("./alertsFixture.js")).cacheAlertSupport(deviceId, supported);
+    await mount(over);
+    const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
+    adoptDeviceSession({ deviceId, call });
+    if (supported) await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages"));
+  }
+
+  it("shows a pick before the device answers, and keeps the answer", async () => {
+    let answered;
+    const answer = answerLevel;
+    answerLevel = (params) => new Promise((resolve) => { answered = () => resolve(answer(params)); });
+    await mountWithLevels();
+    pick("alerts");
+    expect(level()).toBe("Notify me about: Alerts");
+    await vi.waitFor(() => expect(sentLevels()).toEqual([{ task_id: taskId, level: "alerts" }]));
+    answered();
+    await vi.waitFor(async () => expect((await cache.readTaskRecord(deviceId, projectId, taskId)).task.level).toBe("alerts"));
+    expect(level()).toBe("Notify me about: Alerts");
+  });
+
+  it("puts a refused level back and says why", async () => {
+    answerLevel = () => Promise.reject(new Error("The bridge said no"));
+    await mountWithLevels();
+    pick("muted");
+    expect(level()).toBe("Notify me about: Muted");
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not change what reaches you", "The bridge said no"));
+    await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages"));
+  });
+
+  it("shares a level with the task's page beside it, both ways", async () => {
+    answerLevel = () => new Promise(() => {});
+    await mountWithLevels();
+    const beside = document.body.appendChild(document.createElement("div"));
+    const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+    const page = mountTaskPage(beside, { deviceId, projectId, taskId, projectKey, callRpc: call, feed: () => ({}), catalog: () => ({ providers: [] }) });
+    try {
+      await vi.waitFor(() => expect(level(beside)).toBe("Notify me about: Messages"));
+      pick("alerts");
+      expect(level(beside)).toBe("Notify me about: Alerts");
+      pick("muted", beside);
+      expect(level()).toBe("Notify me about: Muted");
+    } finally {
+      page.dispose();
+    }
+  });
+
+  it("shows neither the levels nor Watch on a device that keeps no levels", async () => {
+    await mountWithLevels({ supported: false, over: { watched: true } });
+    expect(levelButton()).toBeNull();
+    expect(query("[data-task-level-menu]").hidden).toBe(true);
+    expect(query("[data-task-watch], .rail-watch")).toBeNull();
+  });
+
+  it("shows the levels once the device says it keeps them", async () => {
+    await mountWithLevels({ supported: false });
+    await (await import("./alertsFixture.js")).cacheAlertSupport(deviceId, true);
+    await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages"));
+  });
+
+  it("still takes a level while the project is archived, as the page does", async () => {
+    readOnly = true;
+    await mountWithLevels();
+    pick("muted");
+    await vi.waitFor(() => expect(sentLevels()).toEqual([{ task_id: taskId, level: "muted" }]));
+  });
+
+  it("stops listening once closed", async () => {
+    await mountWithLevels();
+    chat.dispose();
+    const { pickLevel } = await import("../src/core/levelChanges.js");
+    void pickLevel({ deviceId, projectId, taskId, number: 467 }, "muted");
+    expect(level()).toBe("Notify me about: Messages");
+  });
 });

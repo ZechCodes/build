@@ -89,7 +89,7 @@ class Talk:
         if key in step:
             await self.app.do("open", **self.world.address(step[key]))
             self.asking.moved()
-            self.showing = self.world.shown(step[key], await self.app.do("state"))
+            self.showing = self.world.shown(step[key])
 
     async def turn(self, turn):
         self.prepare_turn(turn)

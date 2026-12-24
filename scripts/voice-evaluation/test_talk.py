@@ -1,5 +1,6 @@
 """python -m unittest test_talk"""
 
+from itertools import product
 import time
 from types import SimpleNamespace
 import unittest
@@ -92,10 +93,12 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
         return (await self.talk.turn({"say": "Send this agent hello.", **turn}))["effects"]
 
     async def test_a_page_the_suite_turned_to_is_not_put_down_to_voice(self):
-        for when in ("show", "show_after_speech"):
-            with self.subTest(when):
+        a_chat = {"project": "Harbor Site", "agent": PROJECT_AGENT}
+        a_page_that_brings_its_chat = {"project": "Harbor Site"}
+        for when, target in product(("show", "show_after_speech"), (a_chat, a_page_that_brings_its_chat)):
+            with self.subTest(when, target=target):
                 self.app.shown = self.app.late = showing("goblin")
-                self.assertEqual(await self.effects(**{when: {"project": "Harbor Site", "agent": PROJECT_AGENT}}), [])
+                self.assertEqual(await self.effects(**{when: target}), [])
 
     async def test_a_page_that_opened_by_itself_is(self):
         self.talk.asking.ask = self.voice_opens_a_page

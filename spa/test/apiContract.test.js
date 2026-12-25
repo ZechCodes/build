@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.71.0");
+    expect(versions.current).toBe("3.72.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -480,12 +480,19 @@ const current = parse(versions.current);
 const manifestNames = readdirSync(apiDirectory).filter((name) => /^verbs-.*\.json$/.test(name));
 const manifest = manifestNames.length === 1 ? readJson(apiDirectory + manifestNames[0]) : null;
 
+/** Minors given to a change that has not landed. Take one off once it has its
+ *  manifest. `api_contract.rs` has the same list. */
+const HELD_MINORS = [];
+const onlyHeldBetween = (was, now) => Array.from({ length: now.minor - was.minor - 1 }, (_, index) => `${now.major}.${was.minor + 1 + index}`)
+  .every((minor) => HELD_MINORS.includes(minor));
+
 /** Whether `previous` is the release right before `current`: the minor before
  *  it, or for a new major's first minor, any release of the major before — or,
- *  for a later patch of that first minor, its own first release. */
+ *  for a later patch of that first minor, its own first release. A held minor
+ *  is stepped over. */
 function directlyPrecedes(previous, current_) {
   const [was, now] = [parse(previous), parse(current_)];
-  if (now.minor !== 0) return was.major === now.major && was.minor + 1 === now.minor;
+  if (now.minor !== 0) return was.major === now.major && was.minor < now.minor && onlyHeldBetween(was, now);
   const firstRelease = was.major === now.major && was.minor === 0 && was.patch < now.patch;
   return was.major + 1 === now.major || firstRelease;
 }
@@ -540,11 +547,17 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(alerting.verbs).toEqual([...pages.verbs, ...alerts.filter((name) => name !== "alerts.v1")].sort());
     expect(alerting.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
     // 3.70.0 says where the user's own messages are.
-    expect(manifest.api_version).toBe("3.70.0");
-    expect(manifest.verbs).toEqual([...alerting.verbs, "thread.user_messages"].sort());
-    expect(manifest.capabilities).toEqual([...alerting.capabilities, "thread.user_messages"].sort());
+    const marks = readJson(`${apiDirectory}history/verbs-3.70.json`);
+    expect(marks.api_version).toBe("3.70.0");
+    expect(marks.verbs).toEqual([...alerting.verbs, "thread.user_messages"].sort());
+    expect(marks.capabilities).toEqual([...alerting.capabilities, "thread.user_messages"].sort());
     // 3.71.0 adds only Voice names, which the static greeting leaves out.
-    expect(hello.result.capabilities).toEqual(manifest.capabilities);
+    expect(manifest.api_version).toBe("3.71.0");
+    expect(manifest.verbs).toEqual(marks.verbs);
+    expect(manifest.capabilities).toEqual(marks.capabilities);
+    // 3.72.0 turns recordings into text on the device.
+    const transcription = ["transcription", ...["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`)];
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...transcription].sort());
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

@@ -76,6 +76,39 @@ describe("the composer of an agent not read yet", () => {
     expect(document.activeElement).not.toBe(box());
   });
 
+  const selection = () => [box().selectionStart, box().selectionEnd, box().selectionDirection];
+
+  it("keeps the direction of a selection made while the words were awaited", () => {
+    const held = mountAwaitedComposer(panelWithComposer(), { ids, agentKey: "scope:run-1" });
+    write("hello");
+    box().focus();
+    box().setSelectionRange(1, 4, "backward");
+    const caret = held.caret();
+    held.dispose();
+    panelWithComposer();
+    handOver(controllerWithSaved(""), { caret });
+    expect(selection()).toEqual([1, 4, "backward"]);
+  });
+
+  it("keeps the direction of a selection when no words were held", () => {
+    panelWithComposer();
+    box().value = "saved words";
+    handOver(controllerWithSaved(""), { caret: { start: 2, end: 7, direction: "backward" } });
+    expect(selection()).toEqual([2, 7, "backward"]);
+  });
+
+  it("keeps the direction of a selection made before the saved draft is read", () => {
+    panelWithComposer();
+    const controller = controllerWithSaved("earlier");
+    handOver(controller);
+    controller.type("hello there");
+    box().focus();
+    box().setSelectionRange(2, 7, "backward");
+    controller.loaded();
+    const joined = "earlier\n\n".length;
+    expect(selection()).toEqual([joined + 2, joined + 7, "backward"]);
+  });
+
   it("says that files were attached on both sides, and only then", () => {
     const heard = [false, true].map((bothHeldFiles) => {
       const onFilesJoined = vi.fn();

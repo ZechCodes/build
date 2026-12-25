@@ -46,6 +46,7 @@ mod rtc;
 mod runs;
 mod runtime;
 pub(crate) mod scopes;
+mod transcription;
 pub use scopes::gate::AppMutex;
 pub(crate) type AppGuard<'a> = crate::timing::AppGuard<'a, AppState>;
 mod secret_edit;
@@ -429,6 +430,8 @@ pub struct AppState {
     updates: Option<Arc<crate::update::UpdateService>>,
     /// The device's one Rift install, outside the app mutex like `updates`.
     rift_install: Option<Arc<crate::rift_install::RiftInstallService>>,
+    /// Recordings being turned into text, outside the app mutex too.
+    transcription: Option<Arc<crate::transcription::TranscriptionService>>,
     /// What the installed agent CLIs said, for the `models.changed` push.
     cli_readings: Arc<crate::harness::installed::Readings>,
     /// The harness inventory service, for the `harnesses.changed` push.
@@ -960,6 +963,7 @@ impl AppState {
             router_sessions: HashMap::new(),
             updates: None,
             rift_install: None,
+            transcription: None,
             cli_readings: Arc::clone(crate::harness::installed::readings()),
             harness_inventory: Arc::clone(crate::harness::inventory::shared()),
             session_pushes: Default::default(),

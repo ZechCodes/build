@@ -10,6 +10,10 @@ protocol versions; see
 
 ### Added
 
+- Recordings can become text. In a device's settings, Transcription picks when
+  (off, when the model can't take audio, or always) and what does it: a server
+  with OpenAI's `/v1/audio/transcriptions`, or a program on the machine. After
+  Stop the text joins the draft to edit and send (#556, wire 3.72.0).
 - Experimental: talk to Build. A voice agent in the browser and desktop app
   answers questions about your work, moves around the app and acts through the
   same permissions and approvals as the screen. It is off until a machine runs a

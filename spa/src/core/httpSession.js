@@ -18,6 +18,7 @@ const legacyOptionalOperations = [
   "device_metrics_history", "project_activity", "project_activity_commits", "project_disk", "project_measure_disk",
   "conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze",
   "project_asset_read", "project_library", "project_page", "thread_user_messages",
+  "transcription_cancel", "transcription_configure", "transcription_settings", "transcription_start", "transcription_status",
 ];
 // A 3.54.0 bridge withholds the webhook operations; a 3.69.0 one withholds the
 // alert and level operations until it keeps alerts.

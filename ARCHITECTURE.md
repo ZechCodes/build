@@ -10825,8 +10825,9 @@ Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
 `voiceAvailability.js` is the one rule for a recipient a recording cannot reach:
 the microphone is hidden, and a finished recording can be played or
 discarded but not sent, with the reason naming the model and the connection. The
-microphone also stays hidden until the cache can say, and stays in place through
-a recording under way or waiting to be sent. It goes by `audio_input` on the running model, as the
+microphone also stays hidden until the cache can say, unless the machine turns
+recordings into text (below), and stays in place through a recording under way
+or waiting to be sent. It goes by `audio_input` on the running model, as the
 machine's cached catalog lists it; on a task, the recipient is the agent that
 holds it. `voiceMessage.js` holds what every composer shares: the microphone, the
 recording's delivery and the primary button. `taskVoice.js` adapts it to both
@@ -10851,7 +10852,18 @@ reason, Retry and Discard. Such a recording stops itself at 2:30, which the
 timer shows. An older bridge has no `transcription` capability and changes
 nothing. The microphone is hidden only when the recipient can neither hear a
 recording nor have it made into text, and never while one is being transcribed
-or has failed; the composer stays open over both. `transcriptionPanel.js` is the
+or has failed; the composer stays open over both. It is also offered before the
+machine has listed its models, because a recording is then usable either way:
+once the list arrives it is sent as sound or turned into text.
+
+The new task form (`taskComposer.js`) has nobody to listen, so it mounts
+`voiceMessage.js` without a `deliver`: there is a microphone only where the
+machine the task is filed on turns recordings into text, and the text joins the
+description. The recording is never one of the task's files, and the task cannot
+be filed while one is under way, being transcribed or failed. Closing the form
+stops the microphone and keeps the recording in this page's memory, so its text
+joins the draft's description when the form is opened again. Cancel asks first, then throws
+both away. `transcriptionPanel.js` is the
 settings category, and `transcriptionEngine.js` its part for the built-in
 engine: what it costs, then downloading, cancelling and removing it. Its cached
 status is asked for again each second while an install runs.

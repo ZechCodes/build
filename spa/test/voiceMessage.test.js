@@ -254,6 +254,19 @@ describe("a recording that becomes text", () => {
     await reads("Run the tests again.");
   });
 
+  it("offers the microphone before the machine has listed its models, when either answer can take the recording", () => {
+    settings.paint(null);
+    expect(mic().hidden).toBe(true);
+    settings.transcription(NEEDED);
+    expect([mic().hidden, mic().title]).toEqual([false, "Record a voice message"]);
+    mic().click();
+    expect(recorder.start).toHaveBeenCalledWith({ maxMs: 150_000 });
+    recorder.move(READY);
+    expect(paint()[2]).toBe(true);
+    settings.paint(CATALOG);
+    expect(paint()[2]).toBe(false);
+  });
+
   it("keeps a recording that failed, says why, and tries it again", async () => {
     settings.transcription(ALWAYS);
     answer(FAILED, DONE);
@@ -297,6 +310,53 @@ describe("a recording that becomes text", () => {
     await failed();
     settings.transcription({ mode: "off", ready: true });
     await vi.waitFor(() => expect(voice.ready()).toBe(true));
+  });
+
+  describe("in a form with nobody to hear it", () => {
+    beforeEach(() => {
+      voice.dispose();
+      voice = mountVoiceMessage(root, {
+        key: "form-1", deviceId: "dev-1", inputId: "chat", onChange: vi.fn(), recorder,
+        words: { dictate: "Dictate the description", ready: "Recording stopped.", added: "The text was added to the description." },
+      });
+      settings.paint(CATALOG);
+    });
+
+    it.each([[NEEDED], [ALWAYS]])("makes every recording text: %j", async (held) => {
+      expect(mic().hidden).toBe(true);
+      settings.transcription(held);
+      expect([mic().hidden, mic().title]).toEqual([false, "Dictate the description"]);
+      answer(DONE);
+      recorder.move(READY);
+      await reads("Run the tests again.");
+      expect(root.querySelector(`#${composerPartIds("chat").voiceStatus}`).textContent).toBe("The text was added to the description.");
+    });
+
+    it("keeps Retry on a failed one after transcription is turned off", async () => {
+      settings.transcription(ALWAYS);
+      answer(FAILED);
+      recorder.move(READY);
+      await failed();
+      settings.transcription({ mode: "off", ready: true });
+      await settled();
+      expect(panel().querySelector("[data-voice=retry]")).not.toBeNull();
+    });
+
+    it("hides the microphone while the form takes nothing, and holds the text until it does", async () => {
+      settings.transcription(ALWAYS);
+      voice.offer(false);
+      expect(mic().hidden).toBe(true);
+      field().disabled = true;
+      answer(DONE);
+      recorder.move(READY);
+      await started();
+      await settled();
+      expect(field().value).toBe("");
+      field().disabled = false;
+      voice.offer(true);
+      await reads("Run the tests again.");
+      expect(mic().hidden).toBe(false);
+    });
   });
 
   it("puts text that came while nobody looked into the next view, once", async () => {

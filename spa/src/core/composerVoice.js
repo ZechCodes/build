@@ -42,7 +42,6 @@ const NEXT_CONTROL = "[data-voice=stop], [data-voice=play], [data-voice=retry]";
 const SPOKEN = {
   requesting: "Waiting for microphone access",
   recording: "Recording",
-  ready: "Recording stopped. Play, discard or send it.",
 };
 
 const NO_TEXT = { state: () => ({ phase: "none" }), start: () => {}, subscribe: () => () => {} };
@@ -87,6 +86,7 @@ function playback(panel, recording, createUrl, revokeUrl) {
 
 const DEFAULTS = {
   offered: () => true,
+  readyWords: "Recording stopped. Play or discard it.",
   availability: () => ({ enabled: true, reason: "" }),
   text: NO_TEXT,
   startOptions: () => undefined,
@@ -103,13 +103,14 @@ const DEFAULTS = {
  * `upload(file, base64)` is the attachment upload the composer already uses.
  * `availability()` answers `{ enabled, reason }` for the current recipient.
  * `offered()` is false where nothing can be sent at all.
+ * `readyWords` is read out for a recording that stopped.
  * `onChange()` hears every phase change, so the primary button can repaint.
  * `text` is the recording's text on its way, `retry()` asks for it again, and
  * `startOptions()` is what the recorder is started with.
  */
 export function mountComposerVoice(root, options) {
   const {
-    ids, recorder, expansion, upload, availability, offered, text, startOptions, retry,
+    ids, recorder, expansion, upload, availability, offered, readyWords, text, startOptions, retry,
     onChange, onError, now, watch, createUrl, revokeUrl,
   } = { ...DEFAULTS, ...options };
   const parts = composerPartIds(ids.input);
@@ -120,6 +121,7 @@ export function mountComposerVoice(root, options) {
   const box = input?.closest(".composer");
   if (!mic || !panel || !box) return null;
 
+  const said = { ...SPOKEN, ready: readyWords };
   const phaseOf = (state) => (state.phase === "ready" && TEXT_PHASES[text.state().phase]) || state.phase;
   let leave = () => {};
   let uploaded = null;
@@ -217,7 +219,7 @@ export function mountComposerVoice(root, options) {
     box.classList.toggle(SHOWN, Boolean(html));
     // Covered text must not be typed into or read out behind the recording.
     input.inert = Boolean(html);
-    spoken.textContent = SPOKEN[phase] || "";
+    spoken.textContent = said[phase] || "";
     paintMic(state);
     if (html) {
       expansion.expand();

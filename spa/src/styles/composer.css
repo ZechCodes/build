@@ -59,22 +59,22 @@
   white-space:pre-wrap; overflow-y:auto;
 }
 
-/* Controls. */
-.composer-row :is(.composer-attach, .composer-attach .caret, .composer-mic, .composer-send) {
+/* Controls. The paperclip and the microphone are the new task form's too. */
+:is(.composer-row, .task-compose-body) :is(.composer-attach, .composer-attach .caret, .composer-mic, .composer-send) {
   box-sizing:border-box; flex:none; width:var(--composer-control-size); height:var(--composer-control-size);
 }
-.composer-row :is(.composer-attach .caret, .composer-mic) {
+:is(.composer-row, .task-compose-body) :is(.composer-attach .caret, .composer-mic) {
   display:grid; place-items:center; padding:0; border:0; border-radius:50%; background:none;
   color:var(--secondary, var(--dim)); cursor:pointer; transition:background-color var(--motion-fast), color var(--motion-fast);
 }
-.composer-row :is(.composer-attach .caret, .composer-mic) svg { width:17px; height:17px; }
-.composer-row :is(.composer-attach .caret, .composer-mic):is(:hover, [aria-expanded="true"]) {
+:is(.composer-row, .task-compose-body) :is(.composer-attach .caret, .composer-mic) svg { width:17px; height:17px; }
+:is(.composer-row, .task-compose-body) :is(.composer-attach .caret, .composer-mic):is(:hover, [aria-expanded="true"]) {
   background:var(--hover, var(--row-hover)); color:var(--text, var(--ink));
 }
-.composer-row .composer-attach[hidden], .composer-row .composer-mic[hidden] { display:none; }
-.composer-row .composer-mic[aria-disabled="true"] { opacity:.45; cursor:default; }
+:is(.composer-row, .task-compose-body) :is(.composer-attach, .composer-mic)[hidden] { display:none; }
+:is(.composer-row, .task-compose-body) .composer-mic[aria-disabled="true"] { opacity:.45; cursor:default; }
 /* Also under the pointer: a phone keeps :hover on the button it last tapped. */
-.composer-row .composer-mic.is-recording:is(*, :hover) { opacity:1; color:var(--red); background:color-mix(in srgb, var(--red) 14%, transparent); }
+:is(.composer-row, .task-compose-body) .composer-mic.is-recording:is(*, :hover) { opacity:1; color:var(--red); background:color-mix(in srgb, var(--red) 14%, transparent); }
 /* Send stands in the panel's corner, so its own corner is the panel's inner
    curve less the inset: a circle on the capsule, a rounded rectangle on the
    open field. It changes with the box's own motion (core/composerExpansion.js),
@@ -86,7 +86,7 @@
 .composer-row .composer-send svg { grid-area:1 / 1; width:16px; height:16px; }
 .composer-row :is([data-swapped] .composer-send, .composer-send[data-swapped]) svg { animation:composer-icon-in var(--motion-fast) var(--motion-ease); }
 @keyframes composer-icon-in { from { opacity:0; transform:scale(.7); } }
-.composer-row :is(.composer-attach .caret, .composer-mic, .composer-send, .composer-model-button):focus-visible {
+:is(.composer-row, .task-compose-body) :is(.composer-attach .caret, .composer-mic, .composer-send, .composer-model-button):focus-visible {
   outline:2px solid var(--accent); outline-offset:1px;
 }
 /* A text button among the round ones shows only while there is room for it. */
@@ -123,7 +123,7 @@
 .composer-voice[hidden] { display:none; }
 .composer-voice:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:12px; }
 @keyframes composer-voice-in { from { opacity:0; transform:translateY(4px); } }
-.composer.composer-row.has-voice > textarea { visibility:hidden; height:52px !important; min-height:0; overflow:hidden; }
+.composer:is(.composer-row, .task-compose-body).has-voice > textarea { visibility:hidden; height:52px !important; min-height:0; overflow:hidden; }
 .composer-voice-time { flex:none; min-width:4ch; font-size:13px; font-variant-numeric:tabular-nums; color:var(--text, var(--ink)); }
 .composer-voice-wave { flex:1 1 0; min-width:0; width:0; height:32px; color:var(--accent); }
 .composer-voice-words { flex:1 1 0; min-width:0; font-size:13px; line-height:1.35; overflow-wrap:anywhere; color:var(--secondary, var(--ink2)); }

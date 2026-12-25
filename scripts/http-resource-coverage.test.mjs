@@ -778,7 +778,8 @@ const sourceFingerprintParts = {
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
   // #425: adds level to the filing parameters; dispatch is unchanged.
-  "core/taskComposer.js": ["fe7b5a6b", "f659eca0", "f58ca9c2", "01cf94af", "5f658612", "56550ccb", "b18f081c", "eb8de572"],
+  // #638: the description can be dictated through core/voiceMessage.js; tasks.create and tasks.attach are unchanged.
+  "core/taskComposer.js": ["4fd8e9b4", "0a6ac70d", "ba25a1b4", "7a75cc65", "58bc714a", "36f95645", "a72c2e08", "35029b0d"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],

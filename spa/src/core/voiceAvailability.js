@@ -11,6 +11,8 @@ import { matchCatalogModel } from "./modelPicker.js";
 
 const CAN_LISTEN = Object.freeze({ enabled: true, reason: "" });
 const off = (reason) => ({ enabled: false, reason });
+/** `unknown` until the machine lists its models: it may yet be able to listen. */
+const UNKNOWN = Object.freeze({ ...off("This machine has not said which models accept recordings."), unknown: true });
 
 /** The provider and model as this machine's own catalog lists them. The
  *  provider is matched exactly: another one offering the same name is another
@@ -21,7 +23,7 @@ function offeredRoute({ providers = [] }, { provider }, modelId) {
 }
 
 export function voiceAvailability(catalog, agent) {
-  if (!catalog) return off("This machine has not said which models accept recordings.");
+  if (!catalog) return UNKNOWN;
   const { connection, model } = offeredRoute(catalog, agent, agent.active_model || agent.model);
   if (model.audio_input === true) return CAN_LISTEN;
   const through = connection ? ` through ${connection}` : "";

@@ -46,7 +46,7 @@ const SURFACES = [
 ];
 
 describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own) => {
-  let host, call, view, recorder, model, comments, pauseDraftFlush, draftWatch, mountSurface;
+  let host, call, view, recorder, model, comments, pauseDraftFlush, draftWatch, mountSurface, taskOver;
   const find = (selector) => host.querySelector(selector);
   const field = () => find("[data-task-composer] textarea");
   const send = () => find('[data-task-composer] button[type="submit"]');
@@ -54,7 +54,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   const sent = () => call.mock.calls.filter(([method]) => method === "tasks.comment");
   const record = () => ({ task: wireTask({
     id: "task-1", project_id: "proj-1", number: 7, title: "Hear this", status: "in_progress",
-    assignee: { kind: "agent", agent_id: "agent-1" },
+    assignee: { kind: "agent", agent_id: "agent-1" }, ...taskOver,
   }), timeline: [] });
   const type = (value) => { field().value = value; field().dispatchEvent(new Event("input", { bubbles: true })); };
   const drop = (name, root = host) => {
@@ -63,15 +63,17 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     root.querySelector("[data-task-composer]").dispatchEvent(event);
   };
 
+  const mountOn = (root, mounter, options) => mounter(root, {
+    deviceId: "dev-1", projectId: "proj-1", projectKey: PROJECT_KEY, taskId: "task-1", callRpc: call,
+    feed: () => ({
+      projects: [{ projectKey: PROJECT_KEY, projectRoster: { pinned_agent_id: "agent-1", agents: [{ id: "agent-1", ordinal: 1, provider: "codex", model }] } }],
+      workspaces: [{ id: "ws-1", workspace_id: "ws-1", name: "voice", projectKey: PROJECT_KEY, entity_id: "run-1" }],
+      items: [{ kind: "branch", projectKey: PROJECT_KEY, run_id: "run-1", agents: [{ id: "agent-1", ordinal: 1, provider: "codex", model }] }],
+    }),
+    ...options,
+  });
   async function mountIn(root, mounter, options) {
-    const mounted = mounter(root, {
-      deviceId: "dev-1", projectId: "proj-1", projectKey: PROJECT_KEY, taskId: "task-1", callRpc: call,
-      feed: () => ({
-        workspaces: [{ id: "ws-1", workspace_id: "ws-1", name: "voice", projectKey: PROJECT_KEY, entity_id: "run-1" }],
-        items: [{ kind: "branch", projectKey: PROJECT_KEY, run_id: "run-1", agents: [{ id: "agent-1", ordinal: 1, provider: "codex", model }] }],
-      }),
-      ...options,
-    });
+    const mounted = mountOn(root, mounter, options);
     // The paperclip stands from the task's first paint, the microphone only where it can be used.
     await vi.waitFor(() => {
       expect(root.querySelector(".composer-attach")?.hidden).toBe(false);
@@ -92,6 +94,14 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   async function storedDraft() {
     const { readUiRecord } = await import("../src/core/localUiStore.js");
     return (await readUiRecord({ deviceId: "dev-1", entityId: "task-1", kind: "ui-draft", sub: "tracker-task:proj-1" }))?.value;
+  }
+
+  /** The task as the cache has it, `over` its usual self. */
+  async function holdTask(over = {}) {
+    taskOver = over;
+    const tracker = await import("../src/core/trackerCache.js");
+    await tracker.writeTasksRecord("dev-1", "proj-1", tracker.tasksRecord([record().task], columns()));
+    await tracker.writeTaskRecord("dev-1", "proj-1", "task-1", record());
   }
 
   beforeEach(async () => {
@@ -121,9 +131,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       if (method === "tasks.attach") return [FILE, SECOND_FILE].find(file => file.name === params.filename) || VOICE;
       return method === "tasks.comment" ? comments(params, options) : {};
     });
-    const tracker = await import("../src/core/trackerCache.js");
-    await tracker.writeTasksRecord("dev-1", "proj-1", tracker.tasksRecord([record().task], columns()));
-    await tracker.writeTaskRecord("dev-1", "proj-1", "task-1", record());
+    await holdTask();
     const { writeCached } = await import("../src/core/localCache.js");
     const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
     await writeCached(deviceModelsAddress("dev-1"), MODELS);
@@ -707,5 +715,50 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await vi.waitFor(() => expect(service.dismiss).toHaveBeenCalled());
     expect(sent().map(([, params]) => params.attachments)).toEqual([[VOICE], [VOICE]]);
     expect(recorder.state().phase).toBe("idle");
+  });
+
+  describe("while this machine turns recordings into text", () => {
+    /** The settings and the method list as a greeting leaves them. */
+    async function transcribes(mode) {
+      const { rememberDeviceMethodSupport } = await import("../src/core/deviceMethodSupport.js");
+      const { writeCached } = await import("../src/core/localCache.js");
+      const { transcriptionAddress } = await import("../src/core/transcriptionSettings.js");
+      await writeCached(transcriptionAddress("dev-1"), { mode, ready: true });
+      await rememberDeviceMethodSupport("dev-1", ["transcription.settings", "transcription.start"]);
+    }
+    const forgetModels = async () => {
+      const { writeCached } = await import("../src/core/localCache.js");
+      const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
+      await writeCached(deviceModelsAddress("dev-1"), null);
+    };
+    const AGENT = { kind: "agent", agent_id: "agent-1" };
+    const HOLDERS = [
+      ["an agent that takes no audio", AGENT, "sol"], ["an agent that takes audio", AGENT, "astra"],
+      ["the project agent", { kind: "project_agent" }, "sol"], ["the user", { kind: "user" }, "sol"], ["nobody", null, "sol"],
+    ];
+    const CASES = HOLDERS.flatMap(([holder, assignee, held]) => ["when_needed", "always"]
+      .flatMap((mode) => [true, false].map((listed) => ({ holder, assignee, held, mode, listed }))));
+
+    it.each(CASES)("offers the microphone on a task held by $holder ($mode, models listed: $listed)", async ({ assignee, held, mode, listed }) => {
+      await holdTask({ assignee });
+      model = held;
+      await transcribes(mode);
+      if (!listed) await forgetModels();
+      view = mountOn(host, mountSurface, own);
+      await vi.waitFor(() => expect(mic()?.hidden).toBe(false));
+      await canListen();
+      // And it stays, once the task and the models have been read again.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect([mic().hidden, mic().getAttribute("aria-disabled")]).toEqual([false, "false"]);
+    });
+
+    it("offers none on a finished task", async () => {
+      await holdTask({ status: "done", state: "done" });
+      await transcribes("always");
+      view = mountOn(host, mountSurface, own);
+      await vi.waitFor(() => expect(host.textContent).toContain("Hear this"));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(host.querySelector(".composer-mic:not([hidden])")).toBeNull();
+    });
   });
 });

@@ -91,7 +91,7 @@ const MODES = {
  *
  * Answers HTML for `block`, `inline` and `numbers`, and plain text for `plain`.
  */
-export function markdownHtml(text, { place = null, identities = null, mode = "block", limit, taskItems = false, taskMarkers, taskLabelScope, legacyHeadingKeys = false, ownTask = null } = {}) {
+export function markdownHtml(text, { place = null, identities = null, mode = "block", limit, taskItems = false, taskMarkers, taskLabelScope, legacyHeadingKeys = false, ownTask } = {}) {
   const links = referenceResolver({ place, identities: identities || {} });
   return (MODES[mode] || MODES.block)(String(text || ""), links, limit, { taskItems, taskMarkers, taskLabelScope, legacyHeadingKeys, task: ownTaskFound(ownTask, place) });
 }

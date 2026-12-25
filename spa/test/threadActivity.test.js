@@ -41,7 +41,8 @@ describe("activity in the timeline", () => {
       items: [{ type: "event", data: { event: "compaction", summary: "Compacting", created_at: "2026-08-23T12:00:00Z" } }],
     });
     expect(document.querySelector(".thread-event .thread-activity-text").textContent).toBe("Compacting");
-    expect(document.querySelector(".thread-event-detail")).toBe(null);
+    // Any row can be cut off, so every row opens on the whole of what it says.
+    expect(document.querySelector(".thread-event-detail").textContent.trim()).toBe("Compacting");
 
     document.body.innerHTML = threadHtml({
       items: [{ type: "event", data: { event: "compaction", summary: "Compacted", created_at: "2026-08-23T12:00:00Z" } }],
@@ -449,7 +450,7 @@ describe("a run of activity between messages", () => {
 
     const group = groups()[0];
     expect(group.querySelector(".thread-activity-group-toggle").textContent).toBe("See 1 past action");
-    expect(group.querySelector(".thread-activity-text").textContent).toBe("Read bridge/src/app.rs");
+    expect(group.querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
   });
 
   // The last call's outcome remains on the same line as the toggle and time.

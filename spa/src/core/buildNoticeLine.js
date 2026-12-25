@@ -39,9 +39,10 @@ const numbersIn = (text, pattern) => [...text.matchAll(pattern)].map(([, number]
 
 /** The list is the news; the instructions under it are for the agent. */
 function stillOpen({ count, noun }, { body }) {
-  const numbers = numbersIn(body, /^-\s*#(\d+)/gm);
-  const rest = numbers.length - 3;
-  const listed = `${numbers.slice(0, 3).join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
+  const numbers = numbersIn(body, /^-\s*#(\d+)/gm).slice(0, 3);
+  // Out of the count, not the list: the bridge lists only the first few.
+  const rest = Number(count) - numbers.length;
+  const listed = `${numbers.join(", ")}${numbers.length && rest > 0 ? ` and ${rest} more` : ""}`;
   return `${count} ${noun} still open${listed ? `: ${listed}` : ""}`;
 }
 

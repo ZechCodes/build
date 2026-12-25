@@ -19,6 +19,8 @@ mod endings;
 mod listing;
 #[path = "alerts/migrate.rs"]
 mod migrate;
+#[path = "alerts/notice_wakes.rs"]
+mod notice_wakes;
 #[path = "alerts/outgoing.rs"]
 mod outgoing;
 #[path = "alerts/posts.rs"]

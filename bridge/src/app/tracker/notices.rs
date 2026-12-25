@@ -32,7 +32,7 @@ use crate::templates::{
     fill, MESSAGE_TASK_CHANGED, MESSAGE_TASK_COMMENT, MESSAGE_TASK_COMMENT_NOT_FOR_YOU,
     MESSAGE_TASK_COMMENT_ON_YOURS,
 };
-use crate::thread::{MessageAttachment, TaskEnvelope, TaskNotice};
+use crate::thread::{MessageAttachment, NoticeWake, TaskEnvelope, TaskNotice};
 use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
 
 pub(super) struct TrackerNotices {
@@ -362,15 +362,42 @@ impl AgentWrite<'_> {
         (phase, kind): (&'static str, Option<crate::agent_message::MessageKind>),
         write: impl FnOnce(&mut crate::thread::Thread, &str),
     ) -> Result<(), String> {
+        let addressed = self.store_build_notice(entity_id, agent_id, NoticeWake::settled, write)?;
+        self.enqueue_build_notice(addressed, phase, kind);
+        Ok(())
+    }
+
+    /// [`Self::write_build_notice`] for what the agent is waiting to hear: its
+    /// turn starts now, and takes the notices still settling with it.
+    pub(in crate::app) fn write_awaited_notice(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        (phase, kind): (&'static str, Option<crate::agent_message::MessageKind>),
+        write: impl FnOnce(&mut crate::thread::Thread, &str),
+    ) -> Result<(), String> {
+        let addressed = self.store_build_notice(entity_id, agent_id, NoticeWake::at_once, write)?;
+        self.enqueue_awaited_notice(addressed, phase, kind);
+        Ok(())
+    }
+
+    /// Put a notice on the thread, with the wake it is owed stored beside it.
+    fn store_build_notice(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        wake: fn(&str) -> NoticeWake,
+        write: impl FnOnce(&mut crate::thread::Thread, &str),
+    ) -> Result<AddressedAgent, String> {
         self.refuse_run_recovery(entity_id)?;
         let addressed = self.current_service_agent(entity_id, agent_id)?;
         let now = crate::store::now_rfc3339();
         self.edit_agent_conversation(entity_id, agent_id, |thread, _| {
             write(thread, &now);
+            thread.wake_for_last_message(wake(&addressed.agent_id));
             Ok(serde_json::Value::Null)
         })?;
-        self.enqueue_build_notice(addressed, phase, kind);
-        Ok(())
+        Ok(addressed)
     }
 }
 
@@ -405,32 +432,51 @@ impl AppState {
         AgentWrite::inline(self).write_build_notice(entity_id, agent_id, (phase, kind), write)
     }
 
-    pub(super) fn enqueue_build_notice(
+    pub(in crate::app) fn enqueue_build_notice(
         &mut self,
         addressed: AddressedAgent,
         phase: &'static str,
         kind: Option<crate::agent_message::MessageKind>,
     ) {
         self.delivery_queue
-            .enqueue_after_settle_window(PendingAgentTurn {
-                operation_id: None,
-                root: addressed.root.clone(),
-                owner: addressed.entity_id.clone(),
-                agent_id: addressed.agent_id.clone(),
-                conversation_id: addressed.conversation_id.clone(),
-                model_choice: addressed.model_choice.clone(),
-                choice_revision: addressed.choice_revision,
-                interrupt: false,
-                // The message is already on the thread, so the turn says what
-                // every other unread message says: go and read it.
-                say: Some(TurnText {
-                    kind,
-                    ..TurnText::reading_unread(addressed.model_choice.provider)
-                }),
-                phase,
-                wants_catch_up: true,
-                survives_refusal: false,
-            });
+            .enqueue_after_settle_window(build_notice_turn(addressed, phase, kind));
+    }
+
+    pub(in crate::app) fn enqueue_awaited_notice(
+        &mut self,
+        addressed: AddressedAgent,
+        phase: &'static str,
+        kind: Option<crate::agent_message::MessageKind>,
+    ) {
+        self.delivery_queue
+            .enqueue_with_what_waits(build_notice_turn(addressed, phase, kind));
+    }
+}
+
+fn build_notice_turn(
+    addressed: AddressedAgent,
+    phase: &'static str,
+    kind: Option<crate::agent_message::MessageKind>,
+) -> PendingAgentTurn {
+    // The message is already on the thread, so the turn says what every other
+    // unread message says: go and read it.
+    let say = TurnText {
+        kind,
+        ..TurnText::reading_unread(addressed.model_choice.provider)
+    };
+    PendingAgentTurn {
+        operation_id: None,
+        root: addressed.root,
+        owner: addressed.entity_id,
+        agent_id: addressed.agent_id,
+        conversation_id: addressed.conversation_id,
+        model_choice: addressed.model_choice,
+        choice_revision: addressed.choice_revision,
+        interrupt: false,
+        say: Some(say),
+        phase,
+        wants_catch_up: true,
+        survives_refusal: false,
     }
 }
 

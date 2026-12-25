@@ -9,6 +9,8 @@
 //! notice from Build on each agent's conversation, and queues the same turn the
 //! `agent.start` button queues — so the relaunch is the spawn path that already
 //! works, resume session id and all, rather than a second one to keep in step.
+//! The agents with a notice they were never woken for are then woken from what
+//! is stored ([`waiting_notices`]).
 
 use crate::app::scopes::{owners::record_id, ScopeKey};
 use crate::app::{AppMutex, AppState, DeliveryRunner, PendingAgentTurn, TabKey, TurnText};
@@ -19,6 +21,8 @@ use crate::store::now_rfc3339;
 use crate::timing::LoggedAppLock;
 use std::path::Path;
 use std::sync::Arc;
+
+mod waiting_notices;
 
 /// What a resume is timed under. It is not a relay method and not a tool call,
 /// so it gets a name of its own rather than borrowing one.
@@ -94,10 +98,14 @@ impl AppState {
             roster.agents.clear();
         }
         Self::drop_agents_whose_workspace_is_gone(state, &mut roster);
+        let gone = wanted.then(|| waiting_notices::missing_checkouts(state));
         let resumed = {
             // Restart reconciles working clocks across every roster.
             let mut app = timer.lock(state);
             let resumed = app.resume_recorded_agents(&roster, version);
+            if let Some(gone) = &gone {
+                app.wake_for_waiting_notices(&resumed, gone);
+            }
             app.reconcile_working_clocks();
             resumed
         };

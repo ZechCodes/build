@@ -63,7 +63,7 @@ class Bridge:
         run.stop_process(self.process)
 
     def api(self):
-        return BridgeApi(self.servers.issuer, self.origin, self.servers.account["accessToken"], self.servers.ca)
+        return BridgeApi(self.servers.checkout, self.servers.issuer, self.origin, self.servers.account["accessToken"], self.servers.ca)
 
 
 class Servers:

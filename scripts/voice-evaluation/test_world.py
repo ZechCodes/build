@@ -1,5 +1,6 @@
 """python -m unittest test_world"""
 
+import asyncio
 from types import SimpleNamespace
 import unittest
 
@@ -46,6 +47,61 @@ class PageTest(unittest.TestCase):
 
     def test_home_is_no_project(self):
         self.assertEqual(self.world.page({"hash": "#/", "chat": None}), {"page": {}, "chat": None})
+
+
+class Bridge:
+    """One task nobody touches, and the questions on it that were settled."""
+
+    def __init__(self, settled=None):
+        self.settled = settled
+
+    def has(self, method):
+        return method != "alerts.list" or self.settled is not None
+
+    def call(self, method, **params):
+        if method == "tasks.list":
+            return {"tasks": [{"id": "task-goblin", "title": "Fix it", "body": "", "status": "in_progress",
+                               "state": "open", "assignee": None, "last_activity_ms": 1}]}
+        if method == "alerts.list":
+            at = int(params.get("cursor", 0))
+            return {"alerts": self.settled[at:at + 1], "next_cursor": str(at + 1) if at + 1 < len(self.settled) else None}
+        return {"items": []}
+
+
+def settled(name, state, by="user", **words):
+    return {"id": name, "state": state, "source": {"kind": "task", "task_id": "task-goblin"},
+            "resolution": {"by": {"kind": by}, **words}}
+
+
+class QuestionTest(unittest.TestCase):
+    """Where Build has alerts, answering one leaves the task itself as it was."""
+
+    def effects(self, api, then):
+        one = seeder("goblin", "Kettle Recipes")
+        one.chats[("Kettle Recipes", PROJECT_AGENT)]["entity"] = "entity"
+        one.bridge.api = lambda: api
+        world = World(SimpleNamespace(bridges=[one.bridge]), [one], account=SimpleNamespace(device_of=lambda _: "Goblin"))
+
+        async def change():
+            before = await world.read()
+            api.settled = then
+            return await world.effects(before, await world.read())
+
+        return asyncio.run(change())
+
+    def test_an_answer_by_the_person_is_one_on_its_task(self):
+        old = settled("alert-1", "answered", text="Yes.")
+        effects = self.effects(Bridge([old]), [old, settled("alert-2", "answered", text="Use the green logo.")])
+        self.assertEqual(effects, [{"kind": "answer", "project": "Kettle Recipes", "task": "Fix it", "id": "task-goblin",
+                                    "text": "Use the green logo.", "device": "Goblin"}])
+
+    def test_dismissing_a_question_is_something_nobody_asked_for(self):
+        [effect] = self.effects(Bridge([]), [settled("alert-1", "cleared")])
+        self.assertEqual((effect["kind"], effect["what"]), ("other", "the question on Fix it"))
+
+    def test_what_an_agent_settles_and_an_older_build_count_for_nothing(self):
+        self.assertEqual(self.effects(Bridge([]), [settled("alert-1", "answered", by="agent", text="No.")]), [])
+        self.assertEqual(self.effects(Bridge(), None), [])
 
 
 if __name__ == "__main__":

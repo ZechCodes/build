@@ -11,7 +11,7 @@ from uuid import uuid4
 import httpx
 
 REPO = Path(__file__).resolve().parents[2]
-RESOURCES = REPO / "desktop/src/bridge-http-resources.json"
+RESOURCES = "desktop/src/bridge-http-resources.json"
 REQUEST_SECONDS = 30
 WRITE_SECONDS = 30
 CHECK_SECONDS = 10
@@ -29,8 +29,8 @@ class BridgeRefused(RuntimeError):
 class BridgeApi:
     """Calls the bridge's operations by name, such as `tasks.create`."""
 
-    def __init__(self, issuer, origin, access_token, ca_file):
-        resources = json.loads(RESOURCES.read_text())
+    def __init__(self, checkout, issuer, origin, access_token, ca_file):
+        resources = json.loads((checkout / RESOURCES).read_text())
         self.routes = {route["method"]: route for route in resources["operations"]}
         context = ssl.create_default_context(cafile=str(ca_file))
         self.client = httpx.Client(verify=context, timeout=REQUEST_SECONDS, trust_env=False)
@@ -61,6 +61,9 @@ class BridgeApi:
             "challenge_id": challenge["challenge_id"], "nonce": challenge["nonce"]}))
         return checked(self.client.post(issuer + "/api/bridge-discovery/complete", headers=account, json={
             "challenge_id": challenge["challenge_id"], "proof": proof["proof"]}))["access_token"]
+
+    def has(self, method):
+        return method in self.routes
 
     def send(self, verb, path, body=None, **headers):
         response = self.client.request(verb, self.origin + path, json=body, headers={**self.headers, **headers})

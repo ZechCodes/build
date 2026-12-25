@@ -87,7 +87,7 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
         self.talk = Talk(self.app, line, self.world, Asking(), lambda: False, lambda _turn: None)
 
     async def nothing_happened(self):
-        return {"tasks": {}, "messages": {}}
+        return {"tasks": {}, "messages": {}, "settled": {}}
 
     async def effects(self, **turn):
         await self.talk.run({"turns": []})

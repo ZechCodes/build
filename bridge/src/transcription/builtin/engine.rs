@@ -199,7 +199,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_engine_gets_its_model_and_a_low_priority() {
-        let body = "printf '{\"text\": \"%s %s\", \"tokens\": []}' \"$(nice)\" \"$(echo $* | grep -o -- '--[a-z-]*' | tr '\\n' ' ')\"";
+        // Perl, since macOS's `nice` prints no number and its `ps` is setuid.
+        let body = "printf '{\"text\": \"%s %s\", \"tokens\": []}' \"$(perl -e 'print getpriority(0, 0)')\" \"$(echo $* | grep -o -- '--[a-z-]*' | tr '\\n' ' ')\"";
         let text = transcribed(body, &sound(1)).await.unwrap();
         let (nice, options) = text.split_once(' ').unwrap();
         assert!(nice.parse::<i32>().unwrap() >= 10, "{nice}");

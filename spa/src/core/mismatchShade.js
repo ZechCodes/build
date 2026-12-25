@@ -14,7 +14,7 @@
 import { App, go } from "../app.js";
 import { $ } from "../dom.js";
 import {
-  focusConversation, openConversation, openConversationPage, selectedConversationKey, selectedTask, subscribeConversation,
+  focusConversation, openConversation, selectedConversationKey, selectedTask, subscribeConversation,
 } from "./conversationHost.js";
 import { createAnchoredMenu } from "./anchoredMenu.js";
 import { patchInnerHtml } from "./domPatch.js";
@@ -242,18 +242,10 @@ export function mountMismatchShade() {
     if (openConversation(row) === true) switchTo(CHAT_SIDE);
   }
 
-  /** An agent of the open page only changes the chat; one of another place
-   *  brings its page along, so a pick never leaves the sides apart. */
-  function pickAgent(row) {
-    const place = placeOf(App.route, feed);
-    if (place && belongs(agentChat(row), place)) openChat(row);
-    else void openConversationPage(row.route, go);
-  }
-
   const ACTS = {
     [AGENT_CHOICE]: ({ row }) => openChat(row),
     [TASKS_CHOICE]: (_choice, button) => tasksMenu.toggle(button),
-    [PICK_CHOICE]: (_choice, button) => openAgentsMenu(button, { pick: pickAgent }),
+    [PICK_CHOICE]: (_choice, button) => openAgentsMenu(button),
   };
 
   function onPress(event, { spent }) {

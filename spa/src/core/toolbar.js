@@ -50,6 +50,7 @@ import { everyAgentRow } from "./inboxConversations.js";
 import { createGlobalSearch } from "./globalSearch.js";
 import { globalSearchSources } from "./globalSearchSources.js";
 import { isSearchShortcut } from "./searchShortcut.js";
+import { pickAgent } from "./agentPick.js";
 import { openConversation, openConversationPage } from "./conversationHost.js";
 import { mountNavigationVisits } from "./navigationVisits.js";
 import { followNavigationTaskUnread } from "./navigationTaskUnread.js";
@@ -370,7 +371,7 @@ function wireToolbar(host) {
 }
 
 function wireAgentsControl(control) {
-  if (open && !open.pick) {
+  if (open && !open.borrowed) {
     open.trigger = control;
     control.setAttribute("aria-expanded", "true");
   }
@@ -391,13 +392,13 @@ const panelOpener = () => visibleElement($("#inbox-open"));
 const pickerAnchor = () => visibleElement(open?.trigger) || $("#toolbar");
 
 /**
- * The Agents menu of the standing project, opened from another control. `pick(row)`
- * takes the agent chosen in it. It belongs to that control while it is open, so
- * it is never saved to be restored under the bar.
+ * The Agents menu of the standing project, opened from another control. It
+ * belongs to that control while it is open, so it is never saved to be restored
+ * under the bar.
  */
-export const openAgentsMenu = (trigger, { pick }) => togglePicker(trigger, { pick });
+export const openAgentsMenu = (trigger) => togglePicker(trigger, { borrowed: true });
 
-function togglePicker(trigger, { pick = null } = {}) {
+function togglePicker(trigger, { borrowed = false } = {}) {
   closeWorkspaceActions();
   if (trigger && open?.trigger === trigger) {
     closeMenu({ restoreFocus: true });
@@ -405,7 +406,7 @@ function togglePicker(trigger, { pick = null } = {}) {
   }
   removeMenu(false);
   // Focus precedes IndexedDB and animation to summon the touch keyboard.
-  openPicker(trigger, { focus: true, pick });
+  openPicker(trigger, { focus: true, borrowed });
   saveOpenMenu();
 }
 
@@ -527,9 +528,9 @@ function restorePickerFocus(trigger, previousFocus) {
 
 const localScopeKey = () => routeProjectKey(App.route) || scopedProject()?.projectKey || null;
 
-function openPicker(trigger, { query = "", projectKey = localScopeKey(), focus = false, pick = null }) {
+function openPicker(trigger, { query = "", projectKey = localScopeKey(), focus = false, borrowed = false }) {
   const element = menuShell();
-  open = { element, trigger, query, projectKey, pick, previousFocus: document.activeElement,
+  open = { element, trigger, query, projectKey, borrowed, previousFocus: document.activeElement,
     order: createHeldOrder(), showBackground: false };
   open.dismiss = watchToolbarPopup(element, pickerAnchor,
     (restoreFocus) => closeMenu({ restoreFocus }), { trigger: () => open?.trigger });
@@ -560,7 +561,7 @@ function applyMenuRecord(saved) {
 }
 
 function saveOpenMenu() {
-  if (open.pick) return;
+  if (open.borrowed) return;
   const { query, projectKey } = open;
   persistMenu({ open: true, select: "agents", query, projectKey });
 }
@@ -643,17 +644,15 @@ async function navigateToSelection(selected) {
   if (App.route === route && !target.current) await navigateDestination(target.route, selected);
 }
 
-/** Show the agent's chat over its owner's page, or hand it to the control
- *  that opened the menu. */
-function pickAgent(element) {
+/** Take the chosen row, unless its agent has gone since it was listed. */
+function chooseAgent(element) {
   const row = menuAgents().find((agent) => agent.key === element.dataset.agent);
-  const pick = open.pick || ((agent) => void openConversationPage(agent.route, go));
   closeMenu({ restoreFocus: true });
   if (!row) {
     notifyError("Agent is no longer available.", "Open Agents again to see who is working.");
     return;
   }
-  pick(row);
+  pickAgent(row);
 }
 
 /** Open a new agent's composer on its workspace's page, wherever the reader is. */
@@ -774,7 +773,7 @@ const MENU_ACTIONS = [
   ["[data-finished-fold]", () => { open.finishedOpen = !open.finishedOpen; paintMenu(); }],
   ["[data-create]", () => openCreate()],
   ["[data-start-agent]", openNewAgentForm],
-  ["[data-agent]", pickAgent],
+  ["[data-agent]", chooseAgent],
   [NEW_AGENT, pickNewAgent],
   ["[data-workspace]", pickWorkspace],
 ];

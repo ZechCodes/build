@@ -909,11 +909,13 @@ const sourceFingerprintParts = {
   "views/deviceProjects.js": ["94e7edff", "2121b615", "67039d2a", "588cc9f3", "c3dfb683", "7b88a836", "dd94744a", "daac6139"],
   // #179: passes the device's name for the install confirmation; calls are unchanged.
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
-  "views/deviceSettings.js": ["92a33fd1", "16c462f0", "4aedd2ce", "6d47bdda", "4d5a6cac", "637c9549", "fecac147", "8c5d4dd3"],
+  // #1960: Says it is connecting while the page waits for its machine; methods are unchanged.
+  "views/deviceSettings.js": ["1dbaf97e", "f4c41d06", "2789bc29", "30897aec", "6c10ba7d", "78a73cad", "be21e63e", "789fd7e6"],
   // #275: The existing settings.set projects_dir write, moved from views/deviceSettings.js.
   "views/deviceSettings/projectsFolder.js": ["d122c316", "abe5b36c", "93c60350", "12cdbdd0", "b48749a6", "05b08c62", "79933f31", "4d4ea18d"],
   // #275: Forwards the page's existing calls to its own opening, moved from views/deviceSettings.js.
-  "views/deviceSettings/settingsConnection.js": ["bb2f5cdc", "9b3f6b8a", "c3509f69", "dcdaac7c", "04d8fcc7", "5591e4d9", "46ff4f3c", "532489a9"],
+  // #1960: The opening waits for a machine that cannot answer yet; what is forwarded is unchanged.
+  "views/deviceSettings/settingsConnection.js": ["5400b24e", "bad63a36", "4115748a", "64461276", "046e716f", "18f3e2ee", "1aa0f07c", "9fef064f"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["a68e1beb", "34a29539", "69a70ebe", "cd55eaa2", "a8a331b0", "b1665a67", "7d40a7f8", "ca420a4c"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.

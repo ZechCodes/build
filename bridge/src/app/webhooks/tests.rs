@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use super::*;
+use crate::app::tests::session_control::{HttpClient, PROMPT};
 use crate::http::hosted::webhook_device::{OneTimeSecret, RotationMode};
 use crate::store::webhook_hooks::WebhookCredentialMeta;
 use crate::store::webhook_inbox::WebhookTarget;
@@ -12,7 +13,8 @@ use crate::webhook_controls::{
     WebhookChanges,
 };
 
-const DEVICE: &str = "dev-1";
+/// The device the HTTPS client of the other app tests is verified for.
+const DEVICE: &str = "device";
 
 #[derive(Default)]
 struct FakeSettings {
@@ -173,6 +175,29 @@ fn a_list_echoes_its_scope_and_pages_fifty_by_default() {
     assert_eq!(
         *settings.asked.lock().unwrap(),
         [json!({"list": ["project-1", null, 50]})]
+    );
+}
+
+/// Sent as a client sends them: the ordinary route knows the caller.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_reads_reach_their_settings_from_a_client() {
+    let settings = Arc::new(FakeSettings::default());
+    let (_dir, app) = app(settings.clone());
+    let handler = AppState::handler(app.shared());
+    let service = crate::execution::ExecutionService::with_capacity(handler, 1, 1);
+    let client = HttpClient::open(&service);
+    let params = json!({"project_id": "project-1"});
+    let listed = client.answer("webhooks.list", params, PROMPT).await;
+    assert_eq!(listed["result"]["next_cursor"], "next-hooks", "{listed}");
+    let params = json!({"hook_id": "hook-1"});
+    let calls = client.answer("webhooks.calls", params, PROMPT).await;
+    assert_eq!(calls["result"]["hook_id"], "hook-1", "{calls}");
+    assert_eq!(
+        *settings.asked.lock().unwrap(),
+        [
+            json!({"list": ["project-1", null, 50]}),
+            json!({"calls": ["hook-1", null, 50]}),
+        ]
     );
 }
 

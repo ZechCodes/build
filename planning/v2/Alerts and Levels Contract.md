@@ -244,7 +244,9 @@ does, and the agent is added to `surfaced`. `place` is that of `source`.
 - **It shows only where it was asked.** The bubble, Inbox row, panel, push link and Needs
   you row belong to `source`. The agents that passed it up show nothing for it.
 - **`note`** is one optional line of at most 200 characters. The panel shows it under the
-  question, with the name of the agent that wrote it. It is never part of `text`.
+  question, with the name of the agent that wrote it. It is never part of `text`. An agent handed
+  the alert reads it quoted and escaped, as that agent's note and not an answer from the
+  user.
 - **The answer goes straight to the agent that asked.** So do a dismissal and a
   withdrawal. Each agent that passed it up [is told](#telling-the-agent-that-holds-it).
 - **Refused** for an agent that does not hold the alert, and when `source` can no longer be

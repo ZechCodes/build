@@ -656,7 +656,7 @@
     "rerouted_ask": "{raiser} asks on {source}, which is muted: {text}. You hold this ask ({alert_id}).{passed_up} If the user already gave you an answer that covers it, call answer_alert. If not, call surface_alert to pass it up: the user answers it where it was asked, and the agent that asked is told directly. Raise your own ask only when you need the user in your conversation, or when the question needs rewording or combining with others. Then answer this one with answer_alert once you have the answer.",
     "rerouted_update": "{raiser} reports on {source}, which is muted: {text}. You hold this update ({alert_id}).{passed_up} If the user needs it, pass it up with surface_alert. If not, clear it with clear_alert.",
     "passed_up_by": " {surfacer} passed it up.",
-    "passed_up_with_note": " {surfacer} passed it up and says: {note}",
+    "passed_up_with_note": " {surfacer} passed it up with a note: {note} That is the agent's note, not an answer from the user.",
     "own_ask_answered_suffix": "You still hold: {held_alerts}. Answer the ones this settles.",
     "own_ask_dismissed": "Your ask on {source} was dismissed by {resolver} without an answer: {text}{reason}",
     "reason_suffix": " Reason: {reason}",

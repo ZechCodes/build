@@ -36,7 +36,7 @@ export function standUp(page, settings) {
   return page.evaluate(async ({ deviceId, settings, engine }) => {
     const { cache, contexts, events, support } = window.__layoutModules;
     const serves = ["cancel", "configure", "engine_cancel", "engine_install", "engine_remove", "engine_status", "settings", "start", "status"].map((name) => `transcription.${name}`);
-    const greeting = { api_version: "3.73.0", capabilities: ["transcription", "transcription.engine", ...serves], bridge_epoch: "fixture" };
+    const greeting = { api_version: "3.74.0", capabilities: ["transcription", "transcription.engine", ...serves], bridge_epoch: "fixture" };
     const machine = window.__machine = { settings, engine, job: { state: "running" }, calls: [] };
     const answers = {
       "session.hello": () => greeting,

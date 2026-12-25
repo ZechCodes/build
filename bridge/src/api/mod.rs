@@ -113,7 +113,8 @@ use std::collections::BTreeSet;
 /// and answers speech the model ignored when the user asks for it, `voice.notices.v1` (#1969).
 /// 3.72.0 adds transcription: a recording turned into text on the device (#556).
 /// 3.73.0 adds Build's own transcription engine, installed on request (#557).
-pub const API_VERSION: &str = "3.73.0";
+/// 3.74.0 lets Voice carry on after a network stall, `voice.clock.v1` (#2002).
+pub const API_VERSION: &str = "3.74.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

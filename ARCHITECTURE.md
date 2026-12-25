@@ -2362,7 +2362,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.73.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.74.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.74.0 adds `voice.clock.v1` to authorized Voice Openings and a verified peer's
+  greeting (#2002): the app's and the bridge's `build.clock` frames, `at` on sound
+  and on `build.input_gate`, `incomplete` on a call that may come from a half-heard
+  request, `build.speech_missed`, and the end reason `slow_connection`. All of it
+  is only used with an app that sends `build.clock`.
   3.73.0 adds `transcription.engine_status`, `.engine_install`,
   `.engine_cancel` and `.engine_remove` behind the `transcription.engine`
   capability (#557), each an optional operation; the opening lists all 214.

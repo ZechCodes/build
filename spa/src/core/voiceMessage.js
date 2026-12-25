@@ -135,8 +135,6 @@ export function mountVoiceMessage(root, {
     ready: () => voice.phase() === "ready",
     holds,
     landed: settle,
-    recording: () => voice.phase() === "recording",
-    stop: () => voice.stop(),
     /** Paint the primary button. `label` and `busy` are the composer's own:
      *  what its Send is called, and whether it can send at all right now.
      *  `offered` is false where nothing can be sent. */

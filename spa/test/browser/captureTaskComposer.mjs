@@ -53,7 +53,7 @@ try {
       await page.locator("[data-task-composer] .composer-mic").click();
       await page.waitForTimeout(1200);
       await say("recording");
-      await page.locator("[data-task-chat-send]").click();
+      await page.locator("[data-task-composer] [data-voice=stop]").click();
       await page.waitForSelector("[data-task-composer] [data-voice=play]");
       await say("review");
     }, { width, height })));

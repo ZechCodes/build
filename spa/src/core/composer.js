@@ -288,7 +288,7 @@ export function paintPrimaryButton(send, { action, label, disabled }) {
 const voiceControlHtml = (parts) =>
   `<button type="button" class="composer-mic" id="${esc(parts.mic)}" hidden>${ICON_MIC}</button>`;
 
-const voicePanelHtml = (parts) => `<div class="composer-voice" id="${esc(parts.voice)}" role="group" aria-label="Voice message" hidden></div>
+const voicePanelHtml = (parts) => `<div class="composer-voice" id="${esc(parts.voice)}" role="group" aria-label="Voice message" tabindex="-1" hidden></div>
     <span class="sr-only" id="${esc(parts.voiceStatus)}" role="status"></span>`;
 
 /// The field and its controls, also used by the task comment forms. One line

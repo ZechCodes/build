@@ -61,10 +61,10 @@ it("asks the task's own machine which models can listen, with no chat open", () 
 });
 
 describe("the primary button beside a recording", () => {
-  it("stops a recording, whatever else the box holds", () => {
+  it("sends nothing while recording, whatever else the box holds", () => {
     recorder.move(RECORDING);
-    expect(paint({ hasText: true, hasAttachments: true, busy: true }))
-      .toEqual({ action: "stop-recording", label: "Stop recording", disabled: false });
+    expect(paint({ hasText: true, hasAttachments: true }))
+      .toEqual({ action: "send", label: "Send reply", disabled: true });
   });
 
   it("sends a finished recording under the box's own label", () => {

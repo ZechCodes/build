@@ -53,6 +53,7 @@ try {
     { width: 1280, layout: "two", kind: "workspace", name: "compact-workspace" },
     { width: 1280, layout: "one", kind: "workspace", name: "single-workspace" },
     { width: 390, layout: "one", kind: "project", name: "single-phone" },
+    { width: 390, layout: "one", kind: "workspace", name: "single-phone-workspace" },
     { width: 1280, layout: "workspace", kind: "workspace", name: "floating-workspace" },
   ]) {
     await session.withPage(async ({ page, basePath }) => {
@@ -61,7 +62,7 @@ try {
       await page.evaluate(() => { window.__headerNavigation = window.__layoutModules; });
       await loadBrowserModules(page, agentHeaderModules, basePath);
       await page.evaluate(seedConversation, kind);
-      await page.waitForSelector('.rail-head [data-harness-icon="claude_adk"]');
+      await page.waitForSelector(`.rail-head [data-harness-icon="${kind === "workspace" ? "claude_adk" : "project"}"]`);
       await page.waitForFunction(() => document.querySelector(".rail-who-work")?.textContent === "Care reconciliation rules");
       await page.evaluate(() => document.fonts.ready);
       for (const theme of ["light", "dark"]) {

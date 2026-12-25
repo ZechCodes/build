@@ -1385,15 +1385,26 @@ describe("the agents in the menu", () => {
     expect(checkbox().checked).toBe(false);
   });
 
-  it.each([
-    ["Tester", { name: "workspace", workspaceId: "busy", agent: "tester" }],
-    ["Coordinator", { name: "project", projectId: "p1", agent: "lead" }],
-  ])("opens %s and its owning page", async (name, target) => {
+  it("opens another workspace's agent and its owning page", async () => {
+    const target = { name: "workspace", workspaceId: "busy", agent: "tester" };
     openPicker();
-    expect(routeFromHash(agentRow(name).getAttribute("href"))).toMatchObject(target);
-    agentRow(name).click();
+    expect(routeFromHash(agentRow("Tester").getAttribute("href"))).toMatchObject(target);
+    agentRow("Tester").click();
     expect(menu()).toBeNull();
     await vi.waitFor(() => expect(App.route).toMatchObject(target));
+  });
+
+  it("opens the project agent over the workspace on screen, which stays", async () => {
+    const target = { name: "project", projectId: "p1", agent: "lead" };
+    const { hash } = location;
+    openConversation.mockClear();
+    openPicker();
+    expect(routeFromHash(agentRow("Coordinator").getAttribute("href"))).toMatchObject(target);
+    agentRow("Coordinator").click();
+    expect(menu()).toBeNull();
+    expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ route: expect.objectContaining(target) }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(location.hash).toBe(hash);
   });
 
   it("keeps the current chat when leaving the page is cancelled", async () => {
@@ -1507,12 +1518,14 @@ describe("the agents in the menu", () => {
     expect([...row.children].map((part) => part.className)).toEqual(["tb-agent-icon", "mt", "tb-agent-unread"]);
   });
 
-  it("draws the agent icon on every agent, and with a + over it on every new-agent button", () => {
+  it("draws the project's icon on its own agent, the agent icon on every other, and that with a + on every new-agent button", () => {
     openPicker();
     checkbox().click();
     const agents = groupedRows(".tb-agent-row");
     expect(agents).toHaveLength(7);
-    for (const row of agents) expect(row.querySelector('[aria-hidden="true"] > svg.lucide-bot'), row.title).not.toBeNull();
+    const drawing = (icon) => agents.filter((row) => row.querySelector(`[aria-hidden="true"] > svg.lucide-${icon}`));
+    expect(drawing("folders").map((row) => row.title)).toEqual(["Coordinator, idle"]);
+    expect(drawing("bot")).toHaveLength(6);
     const adders = [newAgent(), ...groupedRows("[data-new-agent]")];
     expect(adders).toHaveLength(4);
     for (const control of adders) {

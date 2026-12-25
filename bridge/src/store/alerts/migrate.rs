@@ -91,6 +91,7 @@ fn reconcile(tx: &Transaction<'_>, rerouting: bool) -> Result<(), StoreError> {
     close_answered_offers(tx)?;
     raise_missing_asks(tx)?;
     raise_missing_offers(tx)?;
+    conditions::retire_assignment_asks(tx)?;
     conditions::catch_up(tx)?;
     settle::catch_up(tx, rerouting)
 }

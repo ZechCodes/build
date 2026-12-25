@@ -66,7 +66,7 @@ impl World {
 }
 
 /// An open offer on a muted agent, a pending ask on a muted task beside an
-/// answered one, and a task assigned to the user.
+/// answered one, and a task assigned to the user, which is no question.
 fn before_alerts() -> (World, Vec<String>) {
     let mut world = World::new();
     world.agent("agent-1", Some("project-1"), AttentionLevel::Muted);
@@ -81,15 +81,11 @@ fn before_alerts() -> (World, Vec<String>) {
     let asked = world.task(by("agent-1"), AttentionLevel::Muted, LevelSetBy::Build);
     let mut mine = Task::drafted(PROJECT, "Try it", Actor::User, NOW);
     mine.assignee = Some(Assignee::User);
-    let mine = world.store.create_tracker_task(mine, &[]).unwrap();
+    world.store.create_tracker_task(mine, &[]).unwrap();
     world.forget_alerts();
     world.comment(&asked, "tc-1", true);
     world.comment(&asked, "tc-2", false);
-    let mut expected = vec![
-        format!("al-agent-1-{offer}"),
-        format!("al-hands-on-{}-1", mine.id),
-        "al-tc-1".to_string(),
-    ];
+    let mut expected = vec![format!("al-agent-1-{offer}"), "al-tc-1".to_string()];
     expected.sort();
     (world, expected)
 }
@@ -282,30 +278,44 @@ fn a_crash_the_agent_came_back_from_under_an_older_bridge_ends() {
     assert_eq!(world.state_of(crash), AlertState::Withdrawn);
 }
 
+/// Older bridges raised these beside every assignment to the user (#533).
 #[test]
-fn work_given_to_the_user_under_an_older_bridge_is_followed_both_ways() {
+fn an_older_bridges_asks_about_assigned_work_are_taken_back_and_nobody_is_told() {
     let world = already_upgraded();
-    let mut task = Task::drafted(PROJECT, "Try it", Actor::User, NOW);
-    task.assignee = Some(Assignee::User);
-    let task = world.store.create_tracker_task(task, &[]).unwrap();
-    let first = format!("al-hands-on-{}-1", task.id);
-    assert_eq!(world.state_of(&first), AlertState::Open);
-    let assign = |world: &World, assignee: Option<Assignee>| {
-        let mut task = world.store.load_tracker_task(&task.id).unwrap().unwrap();
-        task.assignee = assignee;
+    let task = world.task(by("agent-1"), AttentionLevel::Messages, LevelSetBy::Agent);
+    let own = world.raise(on_task(&task, by("agent-1"), ask()));
+    let ids = ["hands-on", "review-waits"].map(|kind| format!("al-{kind}-{}-1", task.id));
+
+    for (kind, id) in ["hands-on", "review-waits"].iter().zip(&ids) {
+        let mut raised = on_task(&task, Actor::Build, ask());
+        raised.id = id.clone();
+        world.raise(raised);
         world
             .store
-            .save_tracker_task_activity(&task, &[], &[])
+            .connection()
+            .execute(
+                "INSERT INTO alert_conditions VALUES(?1,?2,1,1,?3,NULL)",
+                [task.id.as_str(), kind, NOW],
+            )
             .unwrap();
-    };
+    }
+    let world = world.reopened();
 
-    let world = world.through_an_older_bridge(|world| assign(world, None));
-    assert_eq!(world.state_of(&first), AlertState::Withdrawn);
-
-    let world = world.through_an_older_bridge(|world| assign(world, Some(Assignee::User)));
-    let second = format!("al-hands-on-{}-2", task.id);
-    assert_eq!(world.open_ids(), [second]);
-    world.silent_and_the_users();
+    for id in &ids {
+        let taken_back = world.alert(id);
+        assert_eq!(taken_back.state, AlertState::Withdrawn);
+        assert_eq!(taken_back.resolution.unwrap().by, Actor::Build);
+    }
+    assert_eq!(world.state_of(&own.id), AlertState::Open, "an agent's own");
+    assert_eq!(world.told(AlertNoticeKind::Resolved), [""; 0]);
+    let left: i64 = world
+        .store
+        .connection()
+        .query_row("SELECT COUNT(*) FROM alert_conditions", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
 }
 
 #[test]

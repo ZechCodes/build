@@ -144,7 +144,9 @@ and do not reply unless the user replied to their comment.
 
 **What starts muted.** A task you file, and an agent you create, starts muted:
 its messages and alerts come to you, and you decide what the user needs. Pass
-`level` when you create it only if the user asked to hear from it directly. A
+`level` when you create it only if the user asked to hear from it directly.
+Assigning a task or review to the user switches it to messages, unless they
+picked its level. A
 task filed from something the user reported is not one they asked to follow.
 
 When a task came from outside this conversation, ask ON the task. A question

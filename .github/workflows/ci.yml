@@ -154,13 +154,15 @@ jobs:
           version: "0.13.4"
 
       - name: Test
-        run: cargo test --all
+        # One failing test program must not hide the programs after it.
+        run: cargo test --all --no-fail-fast
 
       # The patched webrtc and rtc the bridge builds from bridge/vendor/ (#166,
       # #179). The steps above stop at the bridge's own package, so webrtc's
       # unit tests, the driver tests among them, run on the patched rtc from
       # the vendored crates' own workspace (bridge/vendor/README.md).
       - name: Vendored webrtc
+        if: ${{ !cancelled() }}
         run: cargo test --locked --manifest-path vendor/Cargo.toml --lib
 
   # This independent workspace is not discovered by the bridge's test command.

@@ -32,12 +32,13 @@ import { conversationIsWatched, conversationUnreadCount, rosterUnreadCount } fro
 // the same harness.
 export { projectPin, providerLabel };
 
-/** Only the cached badge values can change model attribution in the timeline.
+/** Only the cached badge values, and which agent is the project's own, can
+ *  change how the timeline draws a sender.
  *  Roster activity and ordering must not make it rebuild Markdown. */
 export const agentModelsSignature = (models) => JSON.stringify(
   Object.entries(models)
     .sort(([left], [right]) => (left < right ? -1 : 1))
-    .map(([id, agent]) => [id, agentModelBadge(agent)]),
+    .map(([id, agent]) => [id, agentModelBadge(agent), agent?.project_role === "coordinator"]),
 );
 
 /** What the header over the conversation says: the topic the agent named its
@@ -243,9 +244,8 @@ export const RAIL_SEPARATOR_ENTRY = Object.freeze({
   working: false,
 });
 
-/** The project's mark: its initial, because the project agent is the project's
- *  and a face off the same five tilings would read as one more agent on this
- *  work item. */
+/** The project's initial, for an agent of the project that the cached roster
+ *  does not say is the project's own. */
 export const projectInitial = (name) => (String(name || "").trim().slice(0, 1) || "?").toUpperCase();
 
 const projectBubbleTooltip = (pin, unwatched) => {
@@ -269,12 +269,13 @@ const projectBubbleTooltip = (pin, unwatched) => {
  * none open, while they watch none of them; `projectAgentOnTheStrip` says when
  * the strip carries it at all.
  */
-export function projectAgentBubble({ name = "", entityId = null, agents = [], active = false, openAgentId = null, pinnedAgentId } = {}) {
+export function projectAgentBubble({ entityId = null, agents = [], active = false, openAgentId = null, pinnedAgentId } = {}) {
   const unwatched = projectAgentMarked(agents, active, openAgentId);
   return {
     type: "project",
     id: entityId || "",
-    label: projectInitial(name),
+    label: "",
+    isProjectAgent: true,
     pattern: null,
     title: "Project agent",
     tooltip: projectBubbleTooltip(projectPin(agents, pinnedAgentId), unwatched),
@@ -293,7 +294,7 @@ export function projectAgentBubble({ name = "", entityId = null, agents = [], ac
  * An agent's bubble carries a PATTERN, not a number: `label` is empty for it and
  * `pattern` says which face it wears. The `+` is a control rather than an agent,
  * so it keeps its glyph and wears no pattern, and the project's agent wears the
- * project's initial — it belongs to the project, not to this work item, and the
+ * project's icon — it belongs to the project, not to this work item, and the
  * strip has to say so at a glance.
  *
  * The half below the line answers for its own `+`: `agents`, `kind` and
@@ -313,7 +314,7 @@ export function projectAgentBubble({ name = "", entityId = null, agents = [], ac
  *
  * On the project's OWN page the rail stands on the project's conversation with
  * nothing above the line, and its agents are the project's agent: they wear the
- * project's initial and the squared-off bubble, the same face that conversation
+ * project's icon and the squared-off bubble, the same face that conversation
  * has on every workspace's strip, so the page and the strip agree about whose
  * agent this is. `projectName` is what that initial is cut from.
  */
@@ -345,9 +346,11 @@ const addBubble = (kind, selectedKind) => ({
   active: selectedKind === "add", unread: 0, working: false,
 });
 
-/** The face a bubble on the project's own conversation wears: the project's
- *  initial in place of a pattern, flagged so the strip squares it off. */
-const projectFace = (projectName) => ({ label: projectInitial(projectName), pattern: null, project: true });
+/** The face a bubble on the project's own conversation wears, flagged so the
+ *  strip squares it off: the project's icon on its own agent, and the project's
+ *  initial on one the cached roster does not say is. */
+const projectFace = (projectName, isProjectAgent) =>
+  ({ label: isProjectAgent ? "" : projectInitial(projectName), pattern: null, project: true, isProjectAgent });
 
 /** The work item's half of the strip, with the project's above it: the
  *  project's bubble, the line, and the work item's own below. The panel holds
@@ -389,7 +392,7 @@ const onTheStrip = (agent, selectedId, selectedKind) =>
 function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAdd, projectName, alwaysVisible = false, pinnedAgentId }) {
   const onProjectPage = kind === "project";
   const projectPinId = projectPin(agents, pinnedAgentId)?.id;
-  const face = (pattern) => (onProjectPage ? projectFace(projectName) : { label: "", pattern });
+  const face = (pattern, isProjectAgent) => (onProjectPage ? projectFace(projectName, isProjectAgent) : { label: "", pattern });
   if (!agents.length) {
     const description = onProjectPage ? "Project agent" : chatCapable
       ? "Send a message to start an agent here" : "No agent conversation is attached to this workspace";
@@ -397,7 +400,7 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
       {
         type: "ghost",
         id: "",
-        ...face(agentPattern(1)),
+        ...face(agentPattern(1), true),
         title: description,
         tooltip: { name: onProjectPage ? "Project agent" : "New agent", work: "", purpose: onProjectPage ? "Project agent" : "",
           description, provider: "", model: "", status: "idle", workingTime: null, news: "" },
@@ -410,7 +413,7 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
   const bubbles = agents.filter((agent) => alwaysVisible || onTheStrip(agent, selectedId, selectedKind)).map((agent) => ({
     type: "agent",
     id: agent.id,
-    ...face(agentPattern(agent.ordinal)),
+    ...face(agentPattern(agent.ordinal), agent.id === projectPinId),
     // A named agent wears its initials; an unnamed one keeps the painted
     // pattern, which says as much as a letter cut from an ordinal would.
     initials: agentInitials(agent),

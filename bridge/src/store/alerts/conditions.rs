@@ -27,8 +27,6 @@ enum Condition {
     StartFailed,
     UsageExhausted,
     ReviewUndelivered,
-    ReviewWaits,
-    HandsOn,
 }
 
 impl Condition {
@@ -38,24 +36,12 @@ impl Condition {
             Self::StartFailed => "start-failed",
             Self::UsageExhausted => "usage-exhausted",
             Self::ReviewUndelivered => "review-undelivered",
-            Self::ReviewWaits => "review-waits",
-            Self::HandsOn => "hands-on",
         }
     }
 
-    /// The work itself is the user's, so they hold it whatever the level.
-    fn assigned_to_user(self) -> bool {
-        matches!(self, Self::ReviewWaits | Self::HandsOn)
-    }
-
-    fn draft(self, said: &str) -> Option<CheckedAlertDraft> {
-        let kind = if self.assigned_to_user() {
-            AlertKind::Ask
-        } else {
-            AlertKind::Update
-        };
+    fn draft(said: &str) -> Option<CheckedAlertDraft> {
         AlertDraft {
-            kind,
+            kind: AlertKind::Update,
             text: None,
             options: Vec::new(),
             multi_select: None,
@@ -74,8 +60,12 @@ impl Condition {
     }
 
     fn alert_id(self, subject: &str, episode: i64) -> String {
-        format!("al-{}-{subject}-{episode}", self.as_str())
+        alert_id(self.as_str(), subject, episode)
     }
+}
+
+fn alert_id(kind: &str, subject: &str, episode: i64) -> String {
+    format!("al-{kind}-{subject}-{episode}")
 }
 
 /// What a condition is about, and where its alert goes.
@@ -121,14 +111,14 @@ fn begin(
     if last.as_ref().is_some_and(|last| last.active) {
         return Ok(());
     }
-    let Some(draft) = condition.draft(said) else {
+    let Some(draft) = Condition::draft(said) else {
         return Ok(());
     };
     let number = last.map_or(1, |last| last.number + 1);
     tx.prepare_cached("INSERT OR REPLACE INTO alert_conditions VALUES(?1,?2,?3,1,?4,NULL)")?
         .execute(params![subject.id, condition.as_str(), number, now])?;
     // A failure from before alerts is on its row already and is not news.
-    if !condition.assigned_to_user() && migrate::migrating(tx)? {
+    if migrate::migrating(tx)? {
         return Ok(());
     }
     raise(
@@ -141,7 +131,6 @@ fn begin(
             raised_by: Actor::Build,
             draft,
             body: Some(said.into()),
-            assigned_to_user: condition.assigned_to_user(),
             created_at: now.into(),
         },
     )
@@ -158,8 +147,31 @@ fn end(
     };
     tx.prepare_cached("UPDATE alert_conditions SET active=0 WHERE subject=?1 AND kind=?2")?
         .execute([subject, condition.as_str()])?;
-    let row = load(tx, &condition.alert_id(subject, last.number))?;
-    match row.filter(|row| row.is_open()) {
+    take_back(tx, &condition.alert_id(subject, last.number), now)
+}
+
+/// Older bridges asked the user about every task and review assigned to them.
+/// The assignment says that itself, so what is left of those asks is taken back.
+pub(super) fn retire_assignment_asks(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    let asked = tx
+        .prepare_cached(
+            "SELECT kind,subject,episode FROM alert_conditions
+             WHERE kind IN('hands-on','review-waits')",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<(String, String, i64)>, _>>()?;
+    let now = super::super::now_rfc3339();
+    for (kind, subject, episode) in &asked {
+        take_back(tx, &alert_id(kind, subject, *episode), &now)?;
+        tx.prepare_cached("DELETE FROM alert_conditions WHERE subject=?1 AND kind=?2")?
+            .execute([subject, kind])?;
+    }
+    Ok(())
+}
+
+/// Withdraw what a condition raised, now that it is over.
+fn take_back(tx: &Transaction<'_>, id: &str, now: &str) -> Result<(), StoreError> {
+    match load(tx, id)?.filter(|row| row.is_open()) {
         Some(mut row) => {
             let ended = WithdrawReason::ConditionEnded;
             withdraw(tx, &mut row, Actor::Build, now, ended)
@@ -382,7 +394,6 @@ struct TaskFacts {
     project_path: String,
     number: i64,
     unfinished: bool,
-    users: bool,
     /// The review's status. `None` when the task is not a review.
     review: Option<String>,
 }
@@ -390,7 +401,6 @@ struct TaskFacts {
 const TASK_FACTS: &str = "
 SELECT task.project_key, task.number,
  task.status NOT IN (?2,?3) AND task.state<>'closed',
- COALESCE(json_extract(task.record,'$.assignee.kind'),'')='user',
  CASE WHEN review.task_id IS NOT NULL THEN COALESCE(
   json_extract(review.record,'$.pull_request.status'),json_extract(review.record,'$.state'),'') END
 FROM tracker_tasks AS task LEFT JOIN reviews AS review ON review.task_id=task.id
@@ -404,29 +414,13 @@ fn task_facts(tx: &Transaction<'_>, task_id: &str) -> Result<Option<TaskFacts>, 
                 project_path: row.get(0)?,
                 number: row.get(1)?,
                 unfinished: row.get(2)?,
-                users: row.get(3)?,
-                review: row.get(4)?,
+                review: row.get(3)?,
             })
         })
         .optional()?)
 }
 
 impl TaskFacts {
-    fn review_waits(&self) -> Standing {
-        let waits = self.review.as_deref() == Some("open");
-        Standing::when(
-            self.unfinished && self.users && waits,
-            "This review is waiting for you.",
-        )
-    }
-
-    fn hands_on(&self) -> Standing {
-        Standing::when(
-            self.unfinished && self.users && self.review.is_none(),
-            "This task is assigned to you.",
-        )
-    }
-
     fn review_is_active(&self) -> bool {
         let status = self.review.as_deref();
         self.unfinished && matches!(status, Some("open" | "changes_requested" | "approved"))
@@ -453,17 +447,6 @@ enum Standing {
 }
 
 impl Standing {
-    fn when(holds: bool, said: &str) -> Self {
-        if holds {
-            Self::Holds {
-                said: said.into(),
-                cause: None,
-            }
-        } else {
-            Self::Over
-        }
-    }
-
     /// The first hand-off that failed is the one to tell the user about.
     fn of(handoffs: Vec<Handoff>, fallback: &str) -> Self {
         if let Some(failed) = handoffs.iter().find(|it| it.failed) {
@@ -557,18 +540,14 @@ pub(super) fn settle_task(tx: &Transaction<'_>, task_id: &str) -> Result<(), Sto
     let Some(facts) = task_facts(tx, task_id)? else {
         return forget(tx, task_id);
     };
-    for (condition, standing) in [
-        (Condition::ReviewWaits, facts.review_waits()),
-        (Condition::HandsOn, facts.hands_on()),
-        (
-            Condition::ReviewUndelivered,
-            undelivered(tx, task_id, &facts)?,
-        ),
-    ] {
-        settle(tx, task_id, condition, standing, || {
-            Ok((facts.source(task_id), facts.project_path.clone()))
-        })?;
-    }
+    let undelivered = undelivered(tx, task_id, &facts)?;
+    settle(
+        tx,
+        task_id,
+        Condition::ReviewUndelivered,
+        undelivered,
+        || Ok((facts.source(task_id), facts.project_path.clone())),
+    )?;
     settle_start(tx, task_id, &facts)
 }
 

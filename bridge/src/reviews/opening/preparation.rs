@@ -87,15 +87,8 @@ pub(super) fn prepare(
     );
     let events: Vec<TaskEvent> = std::iter::once(event)
         .chain(placed_under_the_work_task(opening))
-        .chain(hooks.watch_on_create().then(|| {
-            TaskEvent::new(
-                &opening.task.id,
-                opening.request.creator.clone(),
-                TaskEventKind::Watched,
-                serde_json::json!({}),
-                &crate::store::now_rfc3339(),
-            )
-        }))
+        .chain(followed(opening, hooks.watch_on_create()))
+        .chain(given_to_the_user(opening))
         .collect();
     publication::with_initial_receivers_locked(
         &opening.bindings,
@@ -115,6 +108,33 @@ pub(super) fn prepare(
             Ok(review)
         },
     )
+}
+
+/// The review starts followed when its creator's filings are, or when it is the
+/// user's to do (#533).
+fn followed(opening: &ReviewOpening, watch_on_create: bool) -> Option<TaskEvent> {
+    let now = crate::store::now_rfc3339();
+    if !watch_on_create {
+        return opening.task.clone().follow_work_for_the_user(&now);
+    }
+    Some(TaskEvent::new(
+        &opening.task.id,
+        opening.request.creator.clone(),
+        TaskEventKind::Watched,
+        serde_json::json!({}),
+        &now,
+    ))
+}
+
+/// An agent opening a review for the user assigns it to them, which is what
+/// shows it as unread. Any other reviewer hears through the dispatch.
+fn given_to_the_user(opening: &ReviewOpening) -> Option<TaskEvent> {
+    let request = &opening.request;
+    let reviewer = request.reviewer.as_ref()?;
+    (*reviewer == Assignee::User && request.creator != Actor::User).then(|| {
+        let now = crate::store::now_rfc3339();
+        TaskEvent::assigned(&opening.task.id, &request.creator, reviewer, &now)
+    })
 }
 
 /// A review opened `for_task_id` sits under that task from its first entry:

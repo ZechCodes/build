@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { columns, comment, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { copyIconInsets, misplacedCopyIcons } from "./copyButtonsFixture.mjs";
 
 const modules = { chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", support: "src/core/taskChecklistSupport.js",
   alerts: "src/core/alertCache.js" };
@@ -199,4 +200,21 @@ it("keeps a reader on the message when it grows under them", async () => {
     await page.locator("[data-task-chat-message] [data-task-body-toggle]").waitFor();
     expect((await scroller(page)).top).toBe(0);
   }, PHONE);
+}, 60_000);
+
+// A finger's button is wider than the card's own margin leaves room for, and a
+// folded brief cuts off whatever passes its edge (#545).
+it.each([["390", { ...PHONE, hasTouch: true }, 0], ["1280", DESKTOP, 560]])("sets the copy icon as far in as the sender's icon, folded or not, at %s", async (name, viewport, width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const body = `> A quote at the head of a long brief.\n\n\`\`\`js\nsave();\n\`\`\`\n\n${LONG}`;
+    await openChat(page, basePath, { width, record: { task: task({ body, read_through: null }), timeline: said(4) } });
+    await page.locator("[data-task-body-clip][data-collapsed]").waitFor();
+    await page.locator(".task-comment-card:has(.message-copy)").last().hover();
+    await captureLayout(page, `task-chat-copy-${name}.png`);
+    const insets = await copyIconInsets(page);
+    expect(insets.map(({ button }) => button)).toEqual(expect.arrayContaining(["Copy quote in md-quote", "Copy code in md-code-block"]));
+    expect(insets.filter(({ avatar }) => avatar).length).toBeGreaterThan(1);
+    expect(misplacedCopyIcons(insets)).toEqual([]);
+    expect(new Set(insets.map(({ size }) => size))).toEqual(new Set([viewport.hasTouch ? 44 : 24]));
+  }, viewport);
 }, 60_000);

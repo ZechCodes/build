@@ -91,6 +91,9 @@
 .task-chat-brief .task-page-body > :first-child { margin-top: 0; }
 .task-chat-brief .task-page-body > :last-child { margin-bottom: 0; }
 .task-chat-brief .task-body-disclosure { margin-block-end: 0; }
+/* Folded, it cuts off what passes its edge: out to the card's, so a copy button
+   that reaches into the card's margin stays whole. */
+.task-chat-brief [data-task-body-clip] { margin-inline-end: -12px; padding-inline-end: 12px; }
 
 /* ── Transcript ────────────────────────────────────────────────────────── */
 .task-chat-scroll {

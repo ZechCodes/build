@@ -246,7 +246,6 @@ fn new_alert(
         raised_by,
         draft: draft.checked("The whole message.").unwrap(),
         body: Some("The whole message.".into()),
-        assigned_to_user: false,
         created_at: NOW.into(),
     }
 }

@@ -229,7 +229,7 @@ import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
-import { ICON_AGENT, ICON_ELLIPSIS } from "./icons.js";
+import { ICON_AGENT, ICON_ELLIPSIS, ICON_PROJECT } from "./icons.js";
 import { newIcon } from "./newIcon.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
@@ -671,13 +671,13 @@ const bubbleFaceHtml = (bubble) => {
   if (bubble.type === "add") return newIcon(ICON_AGENT);
   const count = bubbleCountHtml(bubble);
   if (bubble.pattern) return `<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
-  return `<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
+  return `<span class="rail-bubble-label">${bubble.isProjectAgent ? ICON_PROJECT : esc(bubble.label)}</span>${count}`;
 };
 
 const bubbleClasses = (bubble) => {
   const classes = ["rail-bubble", `rail-bubble-${bubble.type}`];
   // The project's own agent, on the project's own page: squared off and
-  // wearing the initial, the way it is above the line on a workspace's strip.
+  // wearing the project's icon, the way it is above the line on a workspace's strip.
   if (bubble.project && bubble.type !== "project") classes.push("rail-bubble-project");
   if (bubble.active) classes.push("active");
   if (bubble.working) classes.push("working");
@@ -841,6 +841,7 @@ const chipMark = (chip) => chip?.name || "";
 /// complexity cap by carrying them.
 const HEAD_DEFAULTS = Object.freeze({
   provider: "",
+  isProjectAgent: false,
   removable: false,
   hasTerminal: true,
   menuGroups: [],
@@ -870,6 +871,7 @@ export function panelHeadHtml(who, mode, given = {}) {
     name: who,
     heading: head.heading,
     provider: head.provider,
+    isProjectAgent: head.isProjectAgent,
     controlsHtml,
   });
 }
@@ -2526,10 +2528,14 @@ function mountRailOnContext(host, context, swap) {
     return rememberedConversationIsLoading() ? `awaited:${awaitedKey(selectedId)}` : conversationKey();
   };
 
+  /** Whether this is the project's own agent, on the project's conversation. */
+  const isProjectPin = (agent) => entity.kind === "project" && Boolean(agent)
+    && agent.id === projectPin(visibleAgents(), entity.pinnedAgentId)?.id;
+
   /** Whose conversation the panel says it is: "New agent" only where one would
    *  be made, never over an agent the rail has yet to read. */
   const headWho = (agent) => {
-    if (agent) return railHeaderName(agent, entity.kind === "project" && agent.id === projectPin(visibleAgents(), entity.pinnedAgentId)?.id);
+    if (agent) return railHeaderName(agent, isProjectPin(agent));
     if (entity.kind === "task") return "Task agent";
     return rememberedConversationIsLoading() ? "Agent" : "New agent";
   };
@@ -2673,6 +2679,7 @@ function mountRailOnContext(host, context, swap) {
     const removalWho = agent ? agentRemovalWho(agent) : who;
     const heading = agent ? agentHeading(agent) : null;
     const provider = agent?.provider || "";
+    const isProjectAgent = isProjectPin(agent);
     const settled = settledAgentInFocus();
     const removable = canRemoveAgent({
       agents: visibleAgents(),
@@ -2698,7 +2705,7 @@ function mountRailOnContext(host, context, swap) {
     const layout = chatHeaderLayout(context);
     const place = headPlace(agent);
     const headerPlace = { ...place, layout };
-    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, removable, hasTerminal, chipMark(chip), place]);
+    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, isProjectAgent, removable, hasTerminal, chipMark(chip), place]);
     const wantedTitle = JSON.stringify([who, heading?.text, heading?.starting]);
     // The body is rebuilt only when what it is showing changed — which face of
     // the agent, and which agent. Same reason as the panel itself.
@@ -2709,7 +2716,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, isProjectAgent, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${offersComposer() ? composerRowHtml() : ""}`
@@ -2735,6 +2742,7 @@ function mountRailOnContext(host, context, swap) {
       // landed mid-repaint.
       rebuildHead(panel, agent, panelHeadHtml(who, shownMode, {
         provider,
+        isProjectAgent,
         removable,
         hasTerminal,
         menuGroups: surfaceMenuGroupsInFocus(),
@@ -3494,7 +3502,7 @@ function mountRailOnContext(host, context, swap) {
       agentLabel,
       unreadFrom,
       detailLevel: detailLevel(),
-      agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}`,
+      agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}:${isProjectPin(agentOf(selectedId))}`,
       secretMetadata: secretMetadataSignature(),
       slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}:${userMarksSignature(thread)}`,
       ...threadOfferState(controller.threadState),
@@ -3566,7 +3574,7 @@ function mountRailOnContext(host, context, swap) {
       threadState: controller.threadState,
       canDismissFailed: controller.canDismissFailed(),
       unreadFrom,
-      speakers: { agent: { name: providerShortName(provider), provider } },
+      speakers: { agent: { name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
       place: conversationPlace(),
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),

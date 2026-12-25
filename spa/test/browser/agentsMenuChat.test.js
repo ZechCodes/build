@@ -11,7 +11,7 @@ import { sidePanelModules } from "./sidePanelSeed.mjs";
 
 const body = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
-const modules = { ...sidePanelModules, toolbar: "src/core/toolbar.js", voice: "src/core/voiceAgent/controls.js" };
+const modules = { ...sidePanelModules, conversation: "src/core/conversationHost.js", toolbar: "src/core/toolbar.js", voice: "src/core/voiceAgent/controls.js" };
 const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 
 const PROJECT = "#/device/dev/project/build";
@@ -20,6 +20,8 @@ const LANDING = `${PROJECT}/workspace/landing/changes`;
 const LONG_NAME = "Landing page copy, pricing table and sign-up form rewrite for the spring release";
 const PHONE = { width: 390, height: 760 };
 const DESKTOP = { width: 1440, height: 840 };
+const IPAD = { width: 1180, height: 820 };
+const IPAD_UPRIGHT = { width: 820, height: 1180 };
 
 /** Runs in the page: a project and three workspaces, each agent with a cached
  *  thread that names it. */
@@ -48,6 +50,8 @@ async function seed({ hash, longName }) {
   await write("projects", projects);
   await write("workspaces", workspaces);
   await write("feed", { items: rosters, runs: rosters, projects, workspaces });
+  await write("tracker-tasks", { columns: [], tasks: Array.from({ length: 60 }, (_, at) => ({ id: `t-${at}`, number: at + 1,
+    title: `Tidy receipt ${at + 1}`, status: "ready", state: "open", body: "", created_at: now, updated_at: now })) }, "build");
   await write("project-agents-support", { projectWorkers: true });
   for (const row of rosters) {
     await write("row", row, row.entity_id);
@@ -120,9 +124,10 @@ const rerender = async (page) => {
 };
 
 const CHOICES = [
-  { choice: "a workspace agent from the project", from: PROJECT, name: "Builder", lands: `${PAYMENTS}?agent=builder` },
+  { choice: "a workspace agent from the project's task list", from: PROJECT, name: "Builder", lands: PROJECT },
+  { choice: "a workspace agent from the project's files", from: `${PROJECT}/files`, name: "Builder", lands: `${PAYMENTS}?agent=builder` },
   { choice: "an agent in another workspace", from: LANDING, name: "Builder", lands: `${PAYMENTS}?agent=builder` },
-  { choice: "a project agent from a workspace", from: PAYMENTS, name: "Planner", lands: `${PROJECT}?agent=planner` },
+  { choice: "a project agent from a workspace", from: PAYMENTS, name: "Planner", lands: PAYMENTS },
   { choice: "an agent of the workspace on screen", from: PAYMENTS, name: "Checker", lands: `${PAYMENTS}?agent=checker` },
   { choice: "an agent of the project on screen", from: PROJECT, name: "Coordinator", lands: `${PROJECT}?agent=coordinator` },
 ];
@@ -163,6 +168,91 @@ it.each(CHOICES)("shows the chat beside its page on a desktop after choosing $ch
     expect(await hashOf(page)).toBe(lands);
     await expectVisibleChat(page, name);
   });
+}, 60_000);
+
+// An agent of the open page only changes the chat (#550): the page is not left,
+// so nothing on it is lost and Back has no new step to undo.
+const TASK = `${PROJECT}/tasks/t-7`;
+const SCREENS = [["phone", PHONE], ["iPad", IPAD], ["upright iPad", IPAD_UPRIGHT], ["desktop", DESKTOP]];
+const KEEPS = [
+  { choice: "a workspace agent over a task", from: TASK, name: "Builder" },
+  { choice: "a workspace agent over the task list", from: PROJECT, name: "Builder" },
+  { choice: "a workspace agent over its workspace", from: PAYMENTS, name: "Checker", names: "?agent=checker" },
+  { choice: "the project agent over a workspace", from: PAYMENTS, name: "Coordinator" },
+  { choice: "a project worker over a task", from: TASK, name: "Planner", names: "?agent=planner" },
+];
+
+/** Runs in the page: what the reader would lose if the page were drawn again. */
+function markPage() {
+  const root = document.querySelector("#root");
+  const draft = document.createElement("textarea");
+  draft.id = "test-draft";
+  draft.value = "half a thought";
+  const scroller = Object.assign(document.createElement("div"), { style: "height:80px;overflow:auto", innerHTML: "<div style='height:900px'></div>" });
+  root.append(draft, scroller);
+  // The page's own scrollers, where it is long enough to have any, and one it always has.
+  const scrollers = [...document.querySelectorAll("#view, #view *")].filter((node) => (node === scroller || node.contains(root) || root.contains(node))
+    && node.scrollHeight > node.clientHeight + 90 && /auto|scroll/.test(getComputedStyle(node).overflowY));
+  for (const node of scrollers) node.scrollTop = 90;
+  window.__marked = { first: root.firstElementChild, scrollers, draft, history: history.length };
+}
+
+const pageHeld = (page) => page.evaluate(() => {
+  const { first, scrollers, draft, history: steps } = window.__marked;
+  return { first: first.isConnected, scrollTops: [...new Set(scrollers.map((node) => node.scrollTop))], draft: draft.isConnected && draft.value, newSteps: history.length - steps };
+});
+
+it.each(KEEPS.flatMap((keep) => SCREENS.map(([screen, viewport]) => ({ ...keep, screen, viewport }))))(
+  "changes only the chat when choosing $choice on $screen", async ({ from, name, names = "", viewport }) => {
+    await onPage({ ...viewport, hash: from }, async (page) => {
+      await page.evaluate(markPage);
+      await chooseAgent(page, name);
+      await expectVisibleChat(page, name);
+      expect(await hashOf(page)).toBe(`${from}${names}`);
+      expect(await pageHeld(page)).toEqual({ first: true, scrollTops: [90], draft: "half a thought", newSteps: 0 });
+      expect(await page.locator(".mismatch-shade:visible").count()).toBe(0);
+      if (viewport !== PHONE) return;
+      await page.locator("[data-panel-close]:visible").first().click();
+      await settled(page);
+      expect(await hashOf(page)).toBe(`${from}${names}`);
+      expect(await page.locator("#test-draft").isVisible()).toBe(true);
+    });
+  }, 60_000);
+
+it("goes back to the page before, and comes back to the same page on a reload", async () => {
+  await onPage({ ...DESKTOP, hash: LANDING }, async (page) => {
+    await page.evaluate((hash) => { location.hash = hash; }, TASK);
+    await settled(page);
+    await chooseAgent(page, "Planner");
+    expect(await hashOf(page)).toBe(`${TASK}?agent=planner`);
+    await page.goBack();
+    await settled(page);
+    expect(await hashOf(page)).toBe(LANDING);
+    await page.goForward();
+    await settled(page);
+    expect(await hashOf(page)).toBe(`${TASK}?agent=planner`);
+  });
+  // A reload starts from the address alone.
+  await onPage({ ...DESKTOP, hash: `${TASK}?agent=planner` }, async (page) => {
+    expect(await hashOf(page)).toBe(`${TASK}?agent=planner`);
+    await expectChatOnTop(page, "Planner");
+  });
+}, 60_000);
+
+it("puts the agent's chat in place of an open task discussion", async () => {
+  for (const viewport of [PHONE, DESKTOP]) {
+    await onPage({ ...viewport, hash: TASK }, async (page) => {
+      await page.evaluate(() => window.__layoutModules.conversation.openConversation({ kind: "task", key: "task:t-3", taskId: "t-3",
+        deviceId: "dev", projectId: "build", projectKey: "dev/build", route: { name: "trackerTask", deviceId: "dev", projectId: "build", taskId: "t-3" } }));
+      await settled(page);
+      expect(await page.locator("#conversation-host").getAttribute("data-conversation")).toBe("task");
+      if (viewport === PHONE) await page.locator("[data-panel-close]:visible").first().click();
+      await chooseAgent(page, "Builder");
+      expect(await page.locator("#conversation-host").getAttribute("data-conversation")).toBe("agent");
+      await expectVisibleChat(page, "Builder");
+      expect(await hashOf(page)).toBe(TASK);
+    });
+  }
 }, 60_000);
 
 // The agents overview had an address of its own until the menu replaced it

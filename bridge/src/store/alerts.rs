@@ -137,8 +137,6 @@ pub(super) struct AlertContext {
     /// when the raiser itself is gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     raiser_owners: Vec<String>,
-    #[serde(default)]
-    assigned_to_user: bool,
     /// From before there were alerts. The user had it already, so it stays
     /// with them and makes no sound.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -173,7 +171,6 @@ pub(crate) struct NewAlert {
     pub raised_by: Actor,
     pub draft: CheckedAlertDraft,
     pub body: Option<String>,
-    pub assigned_to_user: bool,
     pub created_at: String,
 }
 
@@ -394,7 +391,6 @@ pub(super) fn raise(tx: &Transaction<'_>, new: NewAlert) -> Result<(), StoreErro
                 project_path: new.project_path,
                 thread_id: new.thread_id,
                 body: new.body,
-                assigned_to_user: new.assigned_to_user,
                 migrated: migrate::migrating(tx)?,
                 ..AlertContext::default()
             },

@@ -2829,8 +2829,11 @@ store tests both run.
   picked its level (`bridge/src/tracker/given_to_user.rs`). It then comes up
   unread and the phone hears of the assignment. Handing it on leaves the level
   alone. `Store::follow_work_for_the_user` does the same once, silently, for
-  unfinished work assigned before #533. A level picked for a conversation nobody is on yet waits on its roster (`first_agent_level`) for
-  the first agent.
+  unfinished work assigned before #533. Bridges before levels recorded an
+  unwatch only on the timeline, so that pass first writes `muted`, set by the
+  user, on every task whose latest watch entry is the user's own `unwatched`
+  (#559). A level picked for a conversation nobody is on yet waits on its
+  roster (`first_agent_level`) for the first agent.
 - **The table is the truth.** `bridge/src/store/alerts.rs` and its modules own
   the alert rows. A thread message or comment never stores its alert; reads add
   it. The alert is raised in the transaction that stores the message or comment,

@@ -76,26 +76,3 @@ fn muting_before_the_phone_heard_leaves_nothing_to_send() {
     assert_eq!(world.store.alert_push(&alert.id).unwrap(), None);
     assert_eq!(world.store.alerts_unsent().unwrap(), []);
 }
-
-#[test]
-fn muting_a_task_given_to_the_user_before_the_phone_heard_cancels_it() {
-    let world = World::new();
-    let mut task = Task::drafted(PROJECT, "Try the build", by("project-1"), NOW);
-    task.set_level(AttentionLevel::Muted, LevelSetBy::Build);
-    task.assignee = Some(crate::tracker::Assignee::User);
-    let mut task = world.store.create_tracker_task(task, &[]).unwrap();
-    let id = format!("al-hands-on-{}-1", task.id);
-    assert_eq!(
-        world.store.alert_push(&id).unwrap(),
-        Some(AlertPush::Raised)
-    );
-
-    task.set_level(AttentionLevel::Muted, LevelSetBy::User);
-    world
-        .store
-        .save_tracker_task_activity(&task, &[], &[])
-        .unwrap();
-
-    assert_eq!(world.alert(&id).state, AlertState::Open);
-    assert_eq!(world.store.alert_push(&id).unwrap(), None);
-}

@@ -133,8 +133,7 @@ impl Settling<'_> {
         let path = row.context.project_path.clone();
         let project = Project::read(self.tx, &path)?;
         let source = &row.alert.source;
-        let assigned = row.context.assigned_to_user;
-        match project.standing(source, &row.alert.raised_by, assigned)? {
+        match project.standing(source, &row.alert.raised_by)? {
             Some(standing) => {
                 self.follow(&mut row, &standing)?;
                 self.detach_from_reset_thread(&mut row)?;

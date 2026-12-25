@@ -177,9 +177,10 @@ fn raiser_and_owners(tx: &Transaction<'_>, row: &AlertRow) -> Result<Vec<String>
     let project = venue::Project::read(tx, &row.context.project_path)?;
     let mut candidates = match &alert.raised_by {
         Actor::User => return Ok(Vec::new()),
-        // Only words on Build's own asks are for anyone: the task's filer.
+        // Only words on an ask Build raised before #533 are for anyone: the
+        // task's filer.
         Actor::Build if said.is_none() => return Ok(Vec::new()),
-        Actor::Build => match project.standing(&alert.source, &alert.raised_by, false)? {
+        Actor::Build => match project.standing(&alert.source, &alert.raised_by)? {
             Some(standing) => standing.owners(),
             None => return Ok(Vec::new()),
         },

@@ -1424,7 +1424,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. Assigning a task or review to the user switches it to messages, unless they picked its level.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -4492,6 +4492,7 @@ mod tests {
                     &[
                         "For hands-on work the user must do, post a comment with an ask alert and assign the task to kind: user",
                         "assign a sub-task if only part is theirs",
+                        ASSIGNING_FOLLOWS,
                     ],
                 ),
                 (

@@ -34,8 +34,7 @@ fn listed(world: &World) -> Value {
 
 /// The agent whose thread it is raised in, when nothing says it is a task.
 fn thread_of(routing: &AlertRouting) -> Option<&str> {
-    let on_task = routing.assigned_to_user
-        || !routing.above_owner.is_empty()
+    let on_task = !routing.above_owner.is_empty()
         || routing
             .raiser_thread
             .as_ref()
@@ -64,7 +63,7 @@ fn raised(routing: &AlertRouting) -> (World, Alert) {
         world.agent(id, thread.owner.as_deref(), thread.level);
     }
     let raised_by = routing.raised_by.clone();
-    let mut new = match thread_of(routing) {
+    let new = match thread_of(routing) {
         Some(agent_id) => {
             world.agent(agent_id, owner.as_deref(), level);
             in_thread(agent_id, raised_by, ask())
@@ -74,7 +73,6 @@ fn raised(routing: &AlertRouting) -> (World, Alert) {
             on_task(&world.task(filer, level, level_set_by), raised_by, ask())
         }
     };
-    new.assigned_to_user = routing.assigned_to_user;
     let alert = world.raise(new);
     (world, alert)
 }

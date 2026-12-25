@@ -79,7 +79,6 @@ impl Post {
             },
             draft,
             body: Some(self.body),
-            assigned_to_user: false,
             created_at: self.created_at,
         })
     }

@@ -12,7 +12,8 @@ use super::{Store, StoreError};
 
 mod terminal_migration;
 use crate::store::ReadTransaction;
-use crate::tracker::{Task, TaskComment, TaskEvent, TaskRowVersion, TaskState, TimelineEntry};
+use crate::tracker::{Actor, Assignee, Task, TaskComment, TaskEvent};
+use crate::tracker::{TaskRowVersion, TaskState, TimelineEntry};
 use rusqlite::{OptionalExtension, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -47,6 +48,9 @@ const ENDED_TRACKING_KEY: &str = "tracker_tracking_ended_on_finished";
 
 /// Set once [`Store::triage_parentless_into_later`] has run (#1217 S8).
 const TRIAGED_KEY: &str = "tracker_triaged_parentless_into_later";
+
+/// Set once [`Store::follow_work_for_the_user`] has run (#533).
+const FOLLOWED_USER_WORK_KEY: &str = "tracker_followed_work_for_the_user";
 
 /// Where a list read starts and how much of it to read: the tasks numbered
 /// below `below`, at most `take` of them, out of at most `scan` rows read.
@@ -258,6 +262,36 @@ impl Store {
         })
     }
 
+    /// Follow the unfinished work the user was given before an assignment did
+    /// that itself (#533), with the same exception for a level they picked. An
+    /// assignment they have not read comes up unread, because the ask Build
+    /// used to raise about it is gone. Run at boot, once per store.
+    ///
+    /// `updated_at` stays where it was, as for the passes above.
+    pub fn follow_work_for_the_user(&self) -> Result<usize, StoreError> {
+        self.once_per_store(FOLLOWED_USER_WORK_KEY, |tx, now| {
+            let tasks = unfollowed_work_for_the_user(tx)?;
+            for mut task in tasks.iter().cloned() {
+                let mut events: Vec<_> = task.follow_work_for_the_user(now).into_iter().collect();
+                match last_assigned(tx, &task.id)? {
+                    Some(assigned) => {
+                        task.watch_started_after = entry_before(tx, &task.id, &assigned)?;
+                    }
+                    // A review opened for the user recorded no assignment.
+                    None => events.push(TaskEvent::assigned(
+                        &task.id,
+                        &Actor::Build,
+                        &Assignee::User,
+                        now,
+                    )),
+                }
+                write_tracker_task(tx, &task)?;
+                append_activity(tx, &[], &events)?;
+            }
+            Ok(tasks.len())
+        })
+    }
+
     /// Run `pass` once per store, in one transaction with the `meta` marker
     /// `key` that records it ran; every later call answers 0.
     fn once_per_store(
@@ -298,6 +332,14 @@ impl Store {
     pub fn forget_triage(&self) {
         self.connection()
             .execute("DELETE FROM meta WHERE key = ?1", [TRIAGED_KEY])
+            .expect("the marker is cleared");
+    }
+
+    /// Test-only: forget that work given to the user was followed, as above.
+    #[cfg(test)]
+    pub fn forget_followed_user_work(&self) {
+        self.connection()
+            .execute("DELETE FROM meta WHERE key = ?1", [FOLLOWED_USER_WORK_KEY])
             .expect("the marker is cleared");
     }
 
@@ -610,6 +652,55 @@ fn finished_tracked_tasks(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
         decode(&raw, "tracker_tasks", &id)
     })
     .collect()
+}
+
+/// The tasks [`Store::follow_work_for_the_user`] moves.
+fn unfollowed_work_for_the_user(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
+    let mut statement = tx.prepare(
+        "SELECT id, record FROM tracker_tasks \
+         WHERE state = 'open' AND status <> ?1 \
+         AND json_extract(record, '$.assignee.kind') = 'user'",
+    )?;
+    let rows = statement.query_map([crate::tracker::DONE_STATUS], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut tasks = Vec::new();
+    for row in rows {
+        let (id, raw) = row?;
+        let task: Task = decode(&raw, "tracker_tasks", &id)?;
+        if task.is_unfollowed_work_for_the_user() {
+            tasks.push(task);
+        }
+    }
+    Ok(tasks)
+}
+
+/// The newest `assigned` entry on a task's timeline.
+fn last_assigned(tx: &Transaction, task_id: &str) -> Result<Option<String>, StoreError> {
+    Ok(tx.query_row(
+        "SELECT MAX(id) FROM tracker_events \
+         WHERE task_id = ?1 AND json_extract(record, '$.kind') = 'assigned'",
+        [task_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The newest entry older than `entry_id`, compared as
+/// [`crate::tracker::summary::when`] does: without the kind in front.
+fn entry_before(
+    tx: &Transaction,
+    task_id: &str,
+    entry_id: &str,
+) -> Result<Option<String>, StoreError> {
+    let found = tx.query_row(
+        "SELECT id FROM (SELECT id FROM tracker_events WHERE task_id = ?1 \
+             UNION ALL SELECT id FROM tracker_comments WHERE task_id = ?1) \
+         WHERE substr(id, instr(id, '-') + 1) < ?2 \
+         ORDER BY substr(id, instr(id, '-') + 1) DESC LIMIT 1",
+        [task_id, crate::tracker::summary::when(entry_id)],
+        |row| row.get(0),
+    );
+    Ok(found.optional()?)
 }
 
 /// The tasks [`Store::triage_parentless_into_later`] moves: open ones with

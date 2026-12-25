@@ -23,7 +23,7 @@ use crate::app::rpc::missing_param;
 use crate::app::{AgentChoiceArgs, AppState, VerbReply};
 use crate::thread::TaskEnvelope;
 use crate::tracker::{
-    Actor, Assignee, Task, TaskEventKind, DISPATCH_MOVES_FROM, IN_PROGRESS_STATUS,
+    Actor, Assignee, Task, TaskEvent, TaskEventKind, DISPATCH_MOVES_FROM, IN_PROGRESS_STATUS,
 };
 use serde_json::{json, Value};
 
@@ -310,14 +310,15 @@ impl AppState {
         };
         let settled = self.resolved_review_assignee(&write.task, settled, delivery.as_ref())?;
         write.task.assignee = settled.clone();
+        write
+            .events
+            .extend(write.task.follow_work_for_the_user(now));
         match &settled {
             None => write.event(actor, TaskEventKind::Unassigned, json!({}), now),
-            Some(assignee) => write.event(
-                actor,
-                TaskEventKind::Assigned,
-                json!({ "assignee": assignee }),
-                now,
-            ),
+            Some(assignee) => {
+                let assigned = TaskEvent::assigned(&write.task.id, actor, assignee, now);
+                write.events.push(assigned);
+            }
         }
         let Some(delivered) = delivery else {
             return Ok(());

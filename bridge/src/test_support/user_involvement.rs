@@ -37,6 +37,10 @@ pub const BUILD_ON: &str = "When you answer what the user wrote, move it forward
 /// A report is not a request to follow.
 pub const REPORTED: &str =
     "A task filed from something the user reported is not one they asked to follow.";
+/// Assigning is the one way a level moves without the user (#533).
+pub const ASSIGNING_FOLLOWS: &str =
+    "Assigning a task or review to the user switches it to messages, unless they picked its level.";
+
 /// What an agent creates starts with the agent, not the user.
 pub const AGENT_STARTS_MUTED: &str = "The agent starts muted unless you pass level.";
 

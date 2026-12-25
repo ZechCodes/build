@@ -65,6 +65,7 @@ vi.mock("../src/core/deviceContexts.js", () => ({
 }));
 
 const { App } = await import("../src/app.js");
+const { rememberBridgeUpdateStatus } = await import("../src/core/bridgeUpdates.js");
 const { mountConnectionStatus, unmountConnectionStatus } = await import("../src/connectionStatus.js");
 
 const host = () => document.getElementById("connection-status");
@@ -273,6 +274,44 @@ describe("what the icon animates between", () => {
 
     expect(icon().dataset.state).toBe("watch");
     expect(written).toBe("connected");
+  });
+});
+
+describe("a bridge update waiting on a device", () => {
+  const mark = () => icon().querySelectorAll(":scope > .bridge-update-dot");
+  const update = (over = {}) => rememberBridgeUpdateStatus("a", { running_version: "0.2.0", update_available: true, development_build: false, ...over });
+  beforeEach(() => { App.devices = [{ id: "a", name: "Studio", status: "online" }, { id: "b", name: "Laptop", status: "online" }]; });
+  afterEach(() => rememberBridgeUpdateStatus("a", null));
+
+  it("marks the button and says so after the connection's own words", async () => {
+    mountConnectionStatus();
+    expect(mark()).toHaveLength(0);
+    await update();
+
+    expect(mark()).toHaveLength(1);
+    expect(mark()[0].getAttribute("aria-hidden")).toBe("true");
+    expect(icon().getAttribute("aria-label")).toBe("Connected to 2 devices; bridge update available");
+    expect(icon().getAttribute("title")).toBe("Connected to 2 devices; bridge update available");
+    expect(icon().dataset.state).toBe("connected");
+    expect(centre().textContent).toBe("2");
+    expect(announcement().textContent).toBe("Connected to 2 devices");
+    expect(icon().querySelector(".connection-build-channel")).not.toBeNull();
+
+    await update({ update_available: false });
+    expect(mark()).toHaveLength(0);
+    expect(icon().getAttribute("aria-label")).toBe("Connected to 2 devices");
+  });
+
+  it("keeps one mark through a reconnect and its countdown", async () => {
+    await update();
+    mountConnectionStatus();
+    const [dot] = mark();
+    recoveryMoved([{ deviceId: "b", status: "waiting", failedAttempts: 1, nextAttemptAt: Date.now() + 3000 }]);
+    vi.advanceTimersByTime(1000);
+
+    expect([...mark()]).toEqual([dot]);
+    expect(icon().getAttribute("aria-label")).toBe("Reconnecting to Laptop in 2 seconds; bridge update available");
+    expect(centre().textContent).toBe("2");
   });
 });
 

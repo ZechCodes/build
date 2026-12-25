@@ -2,9 +2,11 @@
 // Which bubble each row and roll-up wears (#425), and that reading never
 // takes an alert's bubble away.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { alertsAt, alertsAtPlaces, bubbleHtml, bubbleOf } from "../src/core/attentionBubble.js";
+import { alertsAt, alertsAtPlaces, alertsOnDevices, bubbleHtml, bubbleOf } from "../src/core/attentionBubble.js";
 import { rememberAlertSupport, writeAlerts } from "../src/core/alertCache.js";
-import { loadAlerts } from "../src/core/alertStore.js";
+import { loadAlerts, openAlertsOn } from "../src/core/alertStore.js";
+import { writeCached } from "../src/core/localCache.js";
+import { tasksAddress, tasksRecord } from "../src/core/trackerCache.js";
 import { conversationUnreadCount, rosterUnreadCount } from "../src/core/conversationUnread.js";
 import { createConversationInbox } from "../src/core/conversationInbox.js";
 import { liveFeedSnapshot } from "../src/core/feedMerge.js";
@@ -23,17 +25,20 @@ const NOW = Date.parse("2026-12-23T12:00:00Z");
 let deviceId;
 let devices = 0;
 
-const hold = async (...alerts) => {
+const put = async (...alerts) => {
   await rememberAlertSupport(deviceId, { alerts: { v1: true } });
   await writeAlerts(deviceId, alerts);
   await loadAlerts([deviceId]);
+};
+const hold = async (...alerts) => {
+  await put(...alerts);
   await vi.waitFor(() => expect(alertsAt(deviceId, "device").asks + alertsAt(deviceId, "device").updates)
     .toBe(alerts.filter(({ state, holder }) => state === "open" && holder.kind === "user").length));
 };
 
 const taskAlert = (fields = {}) => alertOf({
   source: { kind: "task", task_id: "task-2", number: 2, comment_id: "c-1" },
-  place: { project_id: "project-1", task_ids: ["task-1", "task-2"] }, ...fields,
+  place: { project_id: "project-1", task_ids: ["task-2", "task-1"] }, ...fields,
 });
 const agentAlert = (agentId, fields = {}) => alertOf({
   source: { kind: "agent", entity_id: "run-1", agent_id: agentId, message_id: "m-1" },
@@ -64,6 +69,62 @@ describe("the bubble", () => {
     expect(alertsAtPlaces([
       { deviceId, kind: "task", id: "task-1" }, { deviceId, kind: "task", id: "task-2" },
     ])).toEqual({ asks: 1, updates: 0 });
+  });
+
+  const NOTHING = { asks: 0, updates: 0 };
+  const ONE = { asks: 1, updates: 0 };
+  const everywhere = (kind, id) => [alertsAt(deviceId, kind, id), alertsAt(deviceId, "workspace", "workspace-1"),
+    alertsAt(deviceId, "project", "project-1"), alertsOnDevices([deviceId])];
+  const agentAt = (level) => writeCached({ deviceId, entityId: "run-1", kind: "row" },
+    { kind: "branch", run_id: "run-1", agents: [{ id: "a-1", level, watched: level === "messages" }] });
+  const tasksAt = (levels) => writeCached(tasksAddress(deviceId, "project-1"),
+    tasksRecord(Object.entries(levels).map(([id, level]) => ({ id, level, watched: level === "messages" })), []));
+
+  it.each([["messages", ONE], ["alerts", ONE], ["muted", NOTHING]])("counts an agent's alert nowhere or everywhere by its level: %s", async (level, counts) => {
+    await agentAt(level);
+    await put(agentAlert("a-1"));
+    await vi.waitFor(() => expect(everywhere("agent", "a-1")).toEqual([counts, counts, counts, counts]));
+    expect(openAlertsOn(deviceId)).toHaveLength(1);
+  });
+
+  it("follows the level as it changes", async () => {
+    await agentAt("alerts");
+    await put(agentAlert("a-1"));
+    expect(alertsAt(deviceId, "agent", "a-1")).toEqual(ONE);
+    await agentAt("muted");
+    await vi.waitFor(() => expect(alertsAt(deviceId, "agent", "a-1")).toEqual(NOTHING));
+    await agentAt("messages");
+    await vi.waitFor(() => expect(alertsAt(deviceId, "agent", "a-1")).toEqual(ONE));
+  });
+
+  it("goes by the task that asks, not the parent it shows on", async () => {
+    await tasksAt({ "task-1": "messages", "task-2": "muted" });
+    await put(taskAlert());
+    await vi.waitFor(() => expect(alertsAt(deviceId, "task", "task-1")).toEqual(NOTHING));
+    expect(alertsBeneath(deviceId, "task-1")).toEqual([]);
+    await tasksAt({ "task-1": "muted", "task-2": "alerts" });
+    await vi.waitFor(() => expect(alertsAt(deviceId, "task", "task-1")).toEqual(ONE));
+  });
+
+  it("goes by the agent an alert is placed on, whatever its task's level", async () => {
+    await agentAt("messages");
+    await tasksAt({ "task-2": "muted" });
+    await put(taskAlert({ place: { project_id: "project-1", workspace_id: "workspace-1", agent_id: "a-1" } }));
+    await vi.waitFor(() => expect(everywhere("agent", "a-1")).toEqual([ONE, ONE, ONE, ONE]));
+  });
+
+  it("leaves out an alert whose thread is gone, which no row can explain", async () => {
+    await put(agentAlert("a-1", { place: { project_id: "project-1" }, detached: { body: "Which one?" } }));
+    expect(alertsOnDevices([deviceId])).toEqual(NOTHING);
+    expect(openAlertsOn(deviceId)).toHaveLength(1);
+  });
+
+  it("counts an agent's alert once it moves to the user", async () => {
+    const alert = agentAlert("a-1", { holder: { kind: "agent", agent_id: "owner" } });
+    await put(alert);
+    expect(alertsOnDevices([deviceId])).toEqual(NOTHING);
+    await put({ ...alert, revision: alert.revision + 100, holder: { kind: "user" } });
+    await vi.waitFor(() => expect(alertsOnDevices([deviceId])).toEqual(ONE));
   });
 
   it("leaves out what an owner holds", async () => {
@@ -124,9 +185,9 @@ describe("the Inbox", () => {
     expect(list.querySelector("#group-unread .conversation-context").textContent).not.toContain("Idle");
   });
 
-  it("shows a project's alerts on its heading, listed row or not", async () => {
-    await hold(agentAlert("Muted one"));
-    update([agent("Muted one", { watched: false, level: "muted" }), agent("Quiet")], { face: "projects", folds: new Map([[`${deviceId}/project-1`, true]]) });
+  it("shows a project's alerts on its heading, each with its row", async () => {
+    await hold(agentAlert("Asks"));
+    update([agent("Asks", { level: "alerts" })], { face: "projects", folds: new Map([[`${deviceId}/project-1`, true]]) });
     const heading = list.querySelector(".conversation-heading");
     expect(heading.querySelector(".conversation-heading-bubble").textContent).toBe("?");
     expect(heading.getAttribute("aria-label")).toBe("Build, 1 conversation, 1 question");

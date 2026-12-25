@@ -1,6 +1,6 @@
 // Feeds the update ledger from the same cached task lists, rosters and alerts
 // every page paints from. It asks no device for anything.
-import { attentionAlertsOn, keepsAlerts, loadAlerts } from "../alertStore.js";
+import { bubbleAlertsOn, keepsAlerts, loadAlerts } from "../alertStore.js";
 import { subscribeCache } from "../localCache.js";
 import { subscribeFeed } from "../taskFeed.js";
 import { readTasksRecord, tasksAddress } from "../trackerCache.js";
@@ -31,7 +31,7 @@ function followTasks(project, ledger) {
 /** The asks a device's bubbles count, and nothing where it keeps no alerts. */
 function followAsks(deviceId, ledger) {
   const source = `asks:${deviceId}`;
-  if (keepsAlerts(deviceId)) ledger.record(source, askUpdates(deviceId, attentionAlertsOn(deviceId)));
+  if (keepsAlerts(deviceId)) ledger.record(source, askUpdates(deviceId, bubbleAlertsOn(deviceId)));
   else ledger.forget(source);
 }
 

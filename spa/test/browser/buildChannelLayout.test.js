@@ -38,7 +38,7 @@ async function assertBubbleGeometry(page, width) {
   const geometry = await page.evaluate(() => {
     const box = (node) => node.getBoundingClientRect().toJSON();
     const controls = [...document.querySelectorAll("button, input, textarea, .connection-centre")]
-      .filter((node) => node.checkVisibility() && !node.matches(".connection-status"))
+      .filter((node) => node.checkVisibility({ visibilityProperty: true }) && !node.matches(".connection-status"))
       .map((node) => ({ name: node.className, box: box(node) }));
     return { ring: box(document.querySelector(".connection-status")),
       bubble: box(document.querySelector(".connection-build-channel")), controls };

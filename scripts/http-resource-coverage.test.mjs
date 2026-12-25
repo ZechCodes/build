@@ -407,7 +407,7 @@ const sourceFingerprintParts = {
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
   // #425: alerts.list, by its literal name.
-  "core/alertSync.js": ["e81fea8a", "db8c9e97", "2659f7a5", "43f902b3", "489cca54", "b8d3b013", "16992df8", "ad3f94c4"],
+  "core/alertSync.js": ["f53f5f3c", "f3b315a3", "abd6a822", "f34cac0f", "f700873e", "dd04cdaa", "2dfea143", "b795ba02"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
   // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
@@ -833,7 +833,8 @@ const sourceFingerprintParts = {
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
-  "core/trackerTasksPane.js": ["7221291a", "05fd24ad", "c137b6b2", "5b13c5e3", "d301b822", "a475dc61", "36f0f911", "b9798fc7"],
+  // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
+  "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
   // #556: literal transcription.start, status and cancel on the caller it is given.
   "core/transcriptionJob.js": ["72b43e1a", "9a7248d4", "7aabfe9a", "144ff87b", "71d16fc9", "680cf6f5", "9de93396", "168d071a"],
   // #556: literal transcription.configure for the mounted device; its Test goes through transcriptionJob.js.
@@ -884,7 +885,7 @@ const sourceFingerprintParts = {
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
   // #1976: passes that on; the ticket resource is unchanged.
   "core/voiceAgent/wss.js": ["0a35eef6", "150c20ba", "8ec8bc25", "d123567b", "709b6d0c", "f07890f1", "59d9fbb0", "9c53d22a"],
-  "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
+  "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.
   "core/watchSetting.js": ["8a330c5f", "5fed6ffb", "31f0a36a", "5639fdc5", "83c851e7", "03ee20b8", "3c5ea624", "aa26f5fe"],

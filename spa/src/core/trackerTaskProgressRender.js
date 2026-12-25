@@ -1,51 +1,64 @@
+import { ICON_FLAG_CHECKERED, ICON_STOP_SIGN, ICON_TASK } from "./icons.js";
+
 // Progress rows use the bounded state lists and uncapped counts held on a
 // cached task. Older rows can still report the counts they carry.
 const DASH_LIMIT = 50; // Matches the bridge's relationship progress state limit.
 const count = (value) => Number.isSafeInteger(value) && value > 0 ? value : 0;
 
-const rowNames = {
-  subtasks: "Sub-tasks",
-  dependents: "Dependent tasks",
-  blockers: "Prerequisites",
+// In the order they are drawn. The labels are these rows' own short names: the
+// rest of the app says Prerequisites and Sub-tasks.
+const progressRows = {
+  blockers: { label: "Waiting on", icon: ICON_STOP_SIGN },
+  subtasks: { label: "Tasks", icon: ICON_TASK },
+  dependents: { label: "Blocking", icon: ICON_FLAG_CHECKERED },
 };
 
-const dashLabels = {
-  done: "Done",
-  "in-progress": "In progress",
-  "blocked-here": "Waiting on this task",
-  "blocked-elsewhere": "Waiting on other prerequisites",
-  incomplete: "Incomplete",
-  unknown: "Status unavailable",
+// What a dash can say, in the order a row shows them. `state` is its colour:
+// several things to say share one.
+const dashes = {
+  done: { state: "done", label: "Done" },
+  inProgress: { state: "under-way", label: "In progress" },
+  inReview: { state: "under-way", label: "In review" },
+  waitingHere: { state: "not-started", label: "Waiting on this task" },
+  waitingElsewhere: { state: "not-started", label: "Waiting on other prerequisites" },
+  notStarted: { state: "not-started", label: "Not started" },
+  unknown: { state: "unknown", label: "Status unavailable" },
 };
+const dashOrder = Object.values(dashes);
 
-const dashRank = Object.fromEntries(Object.keys(dashLabels).map((state, rank) => [state, rank]));
+const statusDashes = new Map([
+  ["done", dashes.done], ["in_progress", dashes.inProgress], ["in_review", dashes.inReview], ["open", dashes.notStarted],
+]);
+const blockedDashes = new Map([["this", dashes.waitingHere], ["other", dashes.waitingElsewhere]]);
 
-function dashState(state) {
-  if (!state) return "unknown";
-  if (state.status === "done") return "done";
-  if (state.blocked === "other") return "blocked-elsewhere";
-  if (state.blocked === "this") return "blocked-here";
-  return state.status === "in_progress" ? "in-progress" : "incomplete";
+const dashOf = (state) => (state?.status !== "done" && blockedDashes.get(state?.blocked))
+  || statusDashes.get(state?.status) || dashes.unknown;
+
+function dashesHtml(states, visible) {
+  const known = (Array.isArray(states) ? states : []).slice(0, visible).map(dashOf);
+  const unavailable = Array(visible - known.length).fill(dashes.unknown);
+  return [...known, ...unavailable]
+    .sort((a, b) => dashOrder.indexOf(a) - dashOrder.indexOf(b))
+    .map(({ state, label }) => `<span class="task-progress-dash" data-progress-state="${state}" title="${label}"></span>`)
+    .join("");
 }
 
+/** The dashes that fit are the stylesheet's choice (styles/taskProgress.css),
+ *  which also counts the rest into the overflow mark from `--progress-total`. */
 function progressRowHtml(kind, row) {
   const total = count(row?.total);
   if (!total) return "";
   const done = Math.min(count(row.done), total);
-  const states = Array.isArray(row.states) ? row.states : [];
-  const name = rowNames[kind];
+  const { label, icon } = progressRows[kind];
+  const words = `${label}: ${done} of ${total} done`;
   const visible = Math.min(total, DASH_LIMIT);
-  const orderedStates = states.slice(0, visible).map(dashState).sort((a, b) => dashRank[a] - dashRank[b]);
-  const dashes = Array.from({ length: visible }, (_value, index) => {
-    const state = orderedStates[index] ?? "unknown";
-    return `<span class="task-progress-dash" data-progress-state="${state}" title="${dashLabels[state]}"></span>`;
-  }).join("");
-  const overflow = total - visible;
-  const overflowMark = overflow ? `<span class="task-progress-overflow">+${overflow}</span>` : "";
-  return `<div class="task-progress" data-progress-kind="${kind}">
-    <span class="task-progress-count" title="${name}" aria-hidden="true">${done}/${total}</span><span
-      class="task-progress-dashes" role="progressbar" aria-label="${name}" aria-valuemin="0" aria-valuemax="${total}"
-      aria-valuenow="${done}" aria-valuetext="${done} of ${total} ${name.toLowerCase()} done">${dashes}${overflowMark}</span></div>`;
+  return `<div class="task-progress" data-progress-kind="${kind}" title="${words}">
+    <span class="task-progress-icon" aria-hidden="true">${icon}</span>
+    <span class="task-progress-count" aria-hidden="true">${done}/${total}</span>
+    <span class="task-progress-dashes" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="${total}"
+      aria-valuenow="${done}" aria-valuetext="${words}" style="--progress-total:${total}">${dashesHtml(row.states, visible)}<span
+      class="task-progress-overflow"${total > visible ? " data-past-limit" : ""}></span></span>
+    <span class="task-progress-label" aria-hidden="true">${label}</span></div>`;
 }
 
 function legacyDependencyRow(total, entries) {
@@ -64,5 +77,6 @@ function legacyProgress(task, subtaskCounts) {
 
 export function taskProgressRowsHtml(task, subtaskCounts) {
   const progress = task?.progress ?? legacyProgress(task, subtaskCounts);
-  return Object.keys(rowNames).map((kind) => progressRowHtml(kind, progress[kind])).join("");
+  const rows = Object.keys(progressRows).map((kind) => progressRowHtml(kind, progress[kind])).join("");
+  return rows && `<div class="task-progress-rows">${rows}</div>`;
 }

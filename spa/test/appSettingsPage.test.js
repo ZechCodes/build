@@ -203,7 +203,7 @@ describe("App settings search", () => {
 
 describe("leaving App settings", () => {
   it("steps back to the page that was left", async () => {
-    const opener = document.querySelector("#nav-account");
+    const opener = document.querySelector("#inbox-open");
     opener.focus();
     await visit(settings());
     await visit(settings("diagnostics"));

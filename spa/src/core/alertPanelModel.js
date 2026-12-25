@@ -2,7 +2,7 @@
 //
 // No DOM, no app imports.
 
-import { draftHasAnswer, heldByUser, inAlertOrder, isAsk, isOpen, showsInPanel } from "./alertModel.js";
+import { draftHasAnswer, inAlertOrder, isAsk, isOpen, showsInPanel } from "./alertModel.js";
 
 /** The reader has begun an answer here, or has yet to deal with one that did not go. */
 export const hasSomethingToSay = (draft = {}) => draftHasAnswer(draft) || Boolean(draft.unsent);
@@ -69,7 +69,3 @@ export function panelSummary(alerts) {
 }
 
 export const kindLabel = (alert) => (isAsk(alert) ? "Question" : "Update");
-
-/** Whose it is to answer, when not the user's. */
-export const holderLabel = (alert, nameOf) =>
-  (isOpen(alert) && !heldByUser(alert) ? `With ${nameOf(alert.holder?.agent_id) || "its owner"}` : "");

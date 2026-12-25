@@ -60,7 +60,7 @@ fn row(source: &str, order: &str, fields: &str) -> String {
              json((SELECT json_group_array(json_patch('{{}}',json_object({fields})))
                    FROM (SELECT c.id,c.project_key,c.state='open' open,
                             CASE WHEN c.status='done' THEN 'done'
-                                 WHEN c.state='open' AND c.status='in_progress' THEN 'in_progress'
+                                 WHEN c.state='open' AND c.status IN ('in_progress','in_review') THEN 'in_progress'
                                  ELSE 'open' END state
                          {source} ORDER BY {order} LIMIT {STATE_LIMIT}) related)))
          END FROM (SELECT COUNT(*) total,COALESCE(SUM(c.status='done'),0) done {source}))",

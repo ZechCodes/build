@@ -1,5 +1,5 @@
-// The watched inbox's rows (#1610): one per watched agent conversation and one
-// per watched task, never a workspace or project aggregate. A snoozed
+// The inbox's rows (#1610): one per agent conversation and one per task at
+// Messages or Alerts (#578), never a workspace or project aggregate. A snoozed
 // conversation keeps its row after the reader stops watching it (#345).
 //
 // Chat rows come from the cached rosters the rail already holds: each
@@ -150,9 +150,9 @@ const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK
 const listsAgent = (agent) => conversationIsWatched(agent) || snoozeActive(agent);
 
 /**
- * Every watched or snoozed conversation and task as one row each: chats, then tasks.
+ * Every unmuted or snoozed conversation and task as one row each: chats, then tasks.
  * `items`, `runs`, `projects` and `workspaces` are the inbox's cached feed;
- * `tasks` are the caller's watched task rows, finished ones included.
+ * `tasks` are the caller's task rows, finished ones included.
  */
 export function inboxConversations({ projects = [], workspaces = [], items = [], runs = [], tasks = [] } = {}) {
   return [...chatRows({ projects, workspaces, items, runs }, listsAgent), ...tasks.map(taskRow)];

@@ -154,6 +154,17 @@ describe("asks, on a device that keeps alerts", () => {
     expect(await heard()).toEqual([]);
   });
 
+  it("leaves out one from a muted agent, as the bubbles do", async () => {
+    const fromBuilder = { source: { kind: "agent", agent_id: "agent-1" }, place: { agent_id: "agent-1", project_id: "build", task_ids: [] } };
+    await writeRow({ unread_count: 0, level: "muted" });
+    await settled();
+    await writeAlerts(deviceId, [ask(fromBuilder)]);
+    expect(await heard()).toEqual([]);
+    await writeRow({ unread_count: 0, level: "alerts" });
+    await writeAlerts(deviceId, [ask({ ...fromBuilder, title: "Builder" })]);
+    expect(await heard()).toContain("decision Builder");
+  });
+
   it("stays silent about old ones when their list arrives late", async () => {
     await writeOpenAlerts(deviceId, { revision: 9000, alerts: [ask({ created_at: LONG_AGO }), ask({ created_at: LONG_AGO, title: "Two" })] });
     expect(await heard()).toEqual([]);

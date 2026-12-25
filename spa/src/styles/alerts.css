@@ -56,10 +56,6 @@
   flex:none; display:inline-grid; place-items:center; width:18px; height:18px; border-radius:999px;
   font-size:12px; line-height:1; font-weight:700;
 }
-/* An alert with its owner is theirs to answer; the user still can. */
-.alert-panel.is-with-owner { --alert-edge:var(--line); background:var(--chat); box-shadow:none; }
-.alert-panel.is-with-owner .alert-mark { opacity:.55; }
-.alert-panel.is-with-owner .alert-panel-title, .alert-panel.is-with-owner .alert-card-text { color:var(--dim); }
 
 .alert-card { min-height:0; min-width:0; display:flex; flex-direction:column; }
 .alert-card-body {

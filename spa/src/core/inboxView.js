@@ -18,15 +18,12 @@ import { contextFor, whenGreeted } from "./deviceContexts.js";
 import { filterByDevice, rememberDeviceFilter } from "./deviceFilter.js";
 import { accepts, onlyChosen } from "./inboxFilters.js";
 import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
-import { CHAT_ROW, taskConversationKey } from "./inboxConversations.js";
-import { conversationRoute } from "./router.js";
+import { taskConversationKey } from "./inboxConversations.js";
 import { mountInboxSearch } from "./toolbar.js";
 import { awayRefusal, creationCall, verbCall } from "./inboxDevices.js";
 import { projectRoute } from "./projectModel.js";
 import { projectWorkspacesRoute } from "./projectSettingsRoute.js";
-import { hideProject } from "./projectHide.js";
-import { PROJECT_ACTION_EVENT } from "./inboxProjectMenu.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { followInboxFolds } from "./inboxFolds.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { openInboxProject } from "./inboxCreateProject.js";
 import { openNewRepo } from "../sheets/newRepo.js";
@@ -53,8 +50,6 @@ let view = "inbox";
 // device.
 let folds = new Map();
 let foldRecord = null;
-const foldAddress = uiAddress({ view: "inbox", kind: "fold", sub: "projects" });
-const writeFolds = () => foldRecord?.write({ entries: [...folds] });
 // The watched tasks, followed through the cache
 // while the rail is mounted.
 let watchedTasks = null;
@@ -116,63 +111,11 @@ function draw() {
 
 const projectOf = (projectKey) => projects.find(project => (project.projectKey || deviceKey(project.deviceId, project.id)) === projectKey) || splitDeviceKey(projectKey);
 
-/** What a project's tools do, by name, to the project with this key. */
-const PROJECT_ACTIONS = Object.freeze({
-  workspaces: openProjectWorkspaces, chat: chatInBlock, create: createInBlock, hide: hideBlock,
-});
-
-/** Project tools act on the project key stamped on each button. */
-const BLOCK_CONTROLS = [
-  ["data-project-workspaces", (control) => PROJECT_ACTIONS.workspaces(control.dataset.projectWorkspaces)],
-  ["data-project-chat", (control) => PROJECT_ACTIONS.chat(control.dataset.projectChat)],
-  ["data-project-create", (control) => PROJECT_ACTIONS.create(control.dataset.projectCreate)],
-  ["data-project-hide", (control) => PROJECT_ACTIONS.hide(control.dataset.projectHide)],
-  ["data-new-project", () => openNewProject()],
-];
-
-/** A project group's ⋯ menu hands its choice back here (core/inboxProjectMenu.js). */
-const onProjectAction = ({ detail: { action, projectKey } }) => PROJECT_ACTIONS[action]?.(projectKey);
-
-function onListClick(event) {
-  const button = event.target.closest("button");
-  if (!button) return;
-  for (const [attribute, act] of BLOCK_CONTROLS) {
-    if (!button.hasAttribute(attribute)) continue;
-    act(button);
-    return;
-  }
-}
-
 function openProjectWorkspaces(projectKey) {
   const project = projectOf(projectKey);
   if (!project) return;
   const { deviceId, projectId } = projectRoute(project);
   goFromInbox(projectWorkspacesRoute(deviceId, projectId));
-}
-
-function chatInBlock(projectKey) {
-  const project = projectOf(projectKey);
-  if (!project) return;
-  const { deviceId, projectId } = projectRoute(project);
-  const route = conversationRoute({ kind: "project", deviceId, projectId });
-  return openConversation({ kind: CHAT_ROW, route }, {
-    projectOrigin: { projectKey, heading: true },
-  });
-}
-
-function createInBlock(projectKey) {
-  const project = projectOf(projectKey);
-  if (!project) return;
-  const { projectId, deviceId } = projectRoute(project);
-  openCreateWorkspaceWizard({ projectId, deviceId, projectName: project.name, fixedProject: true, navigate: goFromInbox });
-}
-
-function hideBlock(projectKey) {
-  const project = projectOf(projectKey);
-  if (!project) return;
-  folds.delete(projectKey);
-  void writeFolds();
-  void hideProject({ deviceId: project.deviceId, projectKey });
 }
 
 function offersNewWorkspace() {
@@ -209,7 +152,7 @@ export function openNewProject() {
 
 function toggleFold(projectKey) {
   folds.set(projectKey, !folds.get(projectKey));
-  if (foldRecord) void writeFolds();
+  void foldRecord?.write(folds);
   draw();
 }
 
@@ -302,8 +245,6 @@ let stopSubscriptions = [];
 export function unmountInboxList() {
   if (!mounted) return;
   mounted = false;
-  const list = $("#inbox-list");
-  if (list) list.onclick = null;
   stopSubscriptions.forEach((stop) => stop());
   stopSubscriptions = [];
   foldRecord?.dispose();
@@ -369,11 +310,6 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
     return;
   }
   mounted = true;
-  const list = $("#inbox-list");
-  if (list) {
-    list.onclick = onListClick;
-    list.addEventListener(PROJECT_ACTION_EVENT, onProjectAction);
-  }
   environmentWatcher = followEnvironmentNavigation(() => App.devices, context => {
     environmentNavigation = context;
     draw();
@@ -382,6 +318,7 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
   conversations = createConversationInbox({
     redraw: draw,
     open: openRow,
+    openProject: openProjectWorkspaces,
     create: openHeaderCreation,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
     mountSearch: mountInboxSearch, onGrouping, onProjectToggle: toggleFold,
@@ -390,8 +327,8 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
   });
   clock = createInboxClock(draw);
   folds = new Map();
-  foldRecord = watchUiState(foldAddress, (saved) => {
-    folds = new Map(saved?.entries || []);
+  foldRecord = followInboxFolds((saved) => {
+    folds = saved;
     draw();
   });
   watchedTasks = followWatchedTasks({ onChange: draw });

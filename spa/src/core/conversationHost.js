@@ -210,25 +210,12 @@ function listTarget(key) {
   return (row && rowControl(row)) || $("#inbox-rail")?.querySelector(FOCUSABLE);
 }
 
-function groupReturnTarget(group, key, heading) {
-  if (heading) return group.querySelector("[data-project-tools]");
+function projectsTarget({ projectKey, key }) {
+  const group = [...document.querySelectorAll("#inbox-list [data-inbox-group]")]
+    .find(node => node.dataset.inboxGroup === `project:${projectKey}`);
+  if (!group) return null;
   const row = [...group.querySelectorAll("[data-conversation-key]")].find(node => rowKeyOf(node) === key);
   return row || group.querySelector(".conversation-heading");
-}
-
-function projectsTarget({ projectKey, key, heading }) {
-  const list = $("#inbox-list");
-  if (!list) return null;
-  const group = [...list.querySelectorAll("[data-inbox-group]")]
-    .find(node => node.dataset.inboxGroup === `project:${projectKey}`);
-  if (group) return groupReturnTarget(group, key, heading);
-  const block = [...list.querySelectorAll(".inbox-project")].find((node) => node.dataset.project === projectKey);
-  const chat = block?.querySelector("[data-project-chat]");
-  if (heading) return chat;
-  const rows = (block || list).querySelectorAll(".inbox-entry");
-  const row = [...rows].find((node) => node.dataset.key === key && node.getClientRects().length);
-  const control = row && rowControl(row);
-  return control || block?.querySelector("[data-project-fold]:enabled") || chat;
 }
 
 function focusList(origin) {

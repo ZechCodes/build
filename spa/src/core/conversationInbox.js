@@ -4,13 +4,12 @@
 // the rows a filter hides.
 import { appIconCount, paintAppIcon } from "./appIconBadge.js";
 import { visibleProjectRows } from "./archivedProjectModel.js";
-import { alertsAt, alertsAtPlaces, alertsOnDevices, hasAlerts } from "./attentionBubble.js";
-import { rowIdentityBadgeHtml } from "./environmentIdentity.js";
+import { alertsAt, alertsAtPlaces, alertsOnDevices } from "./attentionBubble.js";
 import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { accepts, activeFilterCount, deviceChoices, keptFilters, noFilters, onlyChosen, sameFilters, withFilter } from "./inboxFilters.js";
-import { createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
-import { closeInboxRowMenu, renderInboxGroups } from "./inboxGroupView.js";
+import { countsAsUnread, createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
+import { closeInboxRowActions, engagedInboxRow, renderInboxGroups } from "./inboxGroupView.js";
 import { createInboxHeader } from "./inboxHeader.js";
 import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
 import { isBulkReadTarget } from "./inboxReadBounds.js";
@@ -65,10 +64,11 @@ function nextChange(result, notice) {
  * every `update`; without it the Inbox keeps the choice itself.
  * `refreshTaskDetail(row)` may warm a task whose read bound the cache has not
  * proven; `readPass` replaces the Mark all read pass whole. `rowActions` is
- * what the rows' menus offer and do (core/inboxRowActions.js).
+ * what the rows offer and do (core/inboxRowActions.js); `openProject(projectKey)`
+ * goes to a project's page.
  */
 export function createConversationInbox({ redraw, open, create, renderTask, mountSearch = null, onDeviceFilter = null,
-  refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, rowActions = null }) {
+  refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, openProject, rowActions = null }) {
   const grouping = createInboxGroups();
   const expanded = new Set(["unread"]);
   const bulk = readPass || createInboxMarkAllRead({ io: cachedReadSources({ refreshTask: refreshTaskDetail }) });
@@ -138,8 +138,10 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     if (Number.isFinite(notice?.until) && notice.until <= (shell.now ?? Date.now())) notice = null;
   }
 
-  /** The menu of the row a button names, while that row is still listed. */
-  const rowMenuFor = (openRows) => ({
+  const projectActions = { agent: (projectKey, anchor) => create("agent", projectKey, anchor), open: (projectKey) => openProject(projectKey) };
+
+  /** The actions of the row a button names, while that row is still listed. */
+  const rowActionsFor = (openRows) => ({
     optionsFor: (key, now) => (openRows.has(key) ? rowActions.optionsFor(openRows.get(key), now) : []),
     onChoose: (key, action) => openRows.has(key) && rowActions.act(openRows.get(key), action),
   });
@@ -148,7 +150,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     targets = Object.values(result.groups).flat().filter(isBulkReadTarget);
     bulk.prepare(targets);
     renderInboxGroups(list, { ...options, ...result, metadata, notice, onClear, onToggle, onMarkRead, renderTask,
-      rowMenu: rowActions && rowMenuFor(openRows), markRead: { count: targets.length, busy: bulk.isRunning() },
+      projectActions, rowActions: rowActions && rowActionsFor(openRows), markRead: { count: targets.length, busy: bulk.isRunning() },
       onOpen: (key) => open(openRows.get(key)) });
     return nextChange(result, notice);
   }
@@ -160,7 +162,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     settleFilters(shell, projects);
     const rows = namedRows(feed, projects);
     const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
-    const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey,
+    const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey, engagedKey: engagedInboxRow(list),
       unlisted: nothingListed(feed, devices, filters.deviceIds) };
     const status = grouping.project(rows, options);
     const projection = face === "projects"
@@ -182,7 +184,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
 
   function closeMenus() {
     header.closeMenus();
-    closeInboxRowMenu(shownList);
+    closeInboxRowActions(shownList);
   }
 
   return { update, closeMenus, dispose: closeMenus };
@@ -192,21 +194,13 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
 const foldedAlerts = (groups, expanded) => new Map(Object.entries(groups)
   .filter(([id]) => !expanded.has(id)).map(([id, rows]) => [id, alertsAtPlaces(rows.map(alertPlace))]));
 
-/** Whether the project's heading says an alert that no row listed in it does (#541). */
-function alertsBeyondRows(all, rows) {
-  if (!hasAlerts(all)) return false;
-  const listed = alertsAtPlaces(rows.map(alertPlace));
-  return all.asks > listed.asks || all.updates > listed.updates;
-}
-
-/** A project's heading counts everything in it, listed here or not. */
-const projectAlerts = (projects) => new Map(projects.map((project) =>
-  [`project:${project.projectKey}`, alertsAt(project.deviceId, "project", project.id)]));
+/** A folded project shows every alert in it, listed here or not, and what its rows have unread. */
+const foldedProjectAlerts = (project, rows) => ({
+  ...(project && alertsAt(project.deviceId, "project", project.id)),
+  unread: rows.filter(countsAsUnread).reduce((sum, row) => sum + row.unreadCount, 0),
+});
 
 const projectGroupLabel = (project, rows) => project?.name || rows[0]?.project || "Unassigned";
-
-/** The project header's own tile, from the cached row that carries its environment. */
-const projectTile = (row, project) => (row && project ? rowIdentityBadgeHtml({ ...row, name: project.name }, "project") : "");
 
 function projectProjection(status, catalog, projects, shell, options) {
   const listed = catalog.filter(project => project.archived_at == null);
@@ -214,15 +208,14 @@ function projectProjection(status, catalog, projects, shell, options) {
   const names = new Map(projects.map(project => [project.key, project]));
   const cached = new Map(listed.map(project => [project.projectKey, project]));
   const metadata = new Map();
-  const headingAlerts = projectAlerts(listed);
+  const headingAlerts = new Map();
   const expanded = new Set();
   for (const [id, groupRows] of Object.entries(result.groups)) {
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
-    const label = projectGroupLabel(project, groupRows);
-    metadata.set(id, { projectKey, label, device: project?.shownDevice || "", tile: projectTile(cached.get(projectKey), project), actions: Boolean(project),
-      headingCounts: alertsBeyondRows(headingAlerts.get(id), groupRows) });
-    if (!shell.folds?.get(projectKey)) expanded.add(id);
+    metadata.set(id, { projectKey, label: projectGroupLabel(project, groupRows), device: project?.shownDevice || "", actions: Boolean(project) });
+    if (shell.folds?.get(projectKey)) headingAlerts.set(id, foldedProjectAlerts(cached.get(projectKey), groupRows));
+    else expanded.add(id);
   }
   return { result, metadata, headingAlerts, options: { ...options, expanded } };
 }

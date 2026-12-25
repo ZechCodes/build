@@ -10,7 +10,8 @@
 // the list, stays in that group while it is the active row and for HOLD_MS
 // after the user navigates away, so the conversation being read does not jump
 // away under them. A change first arriving within those HOLD_MS is held the
-// same way. Completion ends any Unread hold immediately. The caller schedules
+// same way. So is a change to the row whose action buttons are open
+// (`engagedKey`), so they are not taken from under the reader. Completion ends any Unread hold immediately. The caller schedules
 // a redraw at `nextAt`.
 
 import { hasAlerts } from "./attentionBubble.js";
@@ -100,23 +101,31 @@ export function createInboxGroups() {
     for (const [key, until] of graceUntil) if (until <= now) graceUntil.delete(key);
   }
 
-  const holdEnds = (key, { activeKey }) => (key === activeKey ? null : graceUntil.get(key));
-  const mayHold = (key, options) => key === options.activeKey || graceUntil.has(key);
+  const wasRead = (key, { activeKey }) => key === activeKey || graceUntil.has(key);
+  const mayHold = (key, options) => key === options.engagedKey || wasRead(key, options);
+  function holdEnds(key, { activeKey, engagedKey, now }) {
+    if (key === activeKey) return null;
+    return graceUntil.get(key) ?? (key === engagedKey ? now + HOLD_MS : null);
+  }
 
   /** An existing hold lasts until the row returns, its grace ends, the group
    * is collapsed or unread promotes it. Returns undefined when none. */
   function placeByExistingHold(row, natural, options) {
     const group = heldIn.get(row.key);
     if (group === undefined) return undefined;
-    const keeps = natural !== "unread" && natural !== group && mayHold(row.key, options) && options.expanded.has(group);
+    const keeps = !promotes(row, natural, options) && natural !== group && mayHold(row.key, options) && options.expanded.has(group);
     if (keeps) return group;
     heldIn.delete(row.key);
     return natural;
   }
 
+  /** Something new for the user moves a row to Unread at once, unless Unread
+   *  is collapsed and would hide the buttons the reader has open. */
+  const promotes = (row, natural, options) => natural === "unread" && (row.key !== options.engagedKey || wasRead(row.key, options));
+
   function leavesExpandedView(row, natural, options) {
     const previous = shownIn.get(row.key);
-    if (!previous || previous === natural || natural === "unread" || !mayHold(row.key, options)) return false;
+    if (!previous || previous === natural || promotes(row, natural, options) || !mayHold(row.key, options)) return false;
     return options.expanded.has(previous) && (natural === null || !options.expanded.has(natural));
   }
 
@@ -157,7 +166,7 @@ export function createInboxGroups() {
     // Reveal Unread once when promotion would hide a
     // selected row or one still within its navigation grace period.
     const revealUnread = !options.expanded.has("unread") && groups.unread.some(row =>
-      mayHold(row.key, options) && options.expanded.has(shownIn.get(row.key)));
+      wasRead(row.key, options) && options.expanded.has(shownIn.get(row.key)));
     shownIn = placed;
     for (const name of GROUP_NAMES) groups[name].sort(byLastMessageDescending);
     const finishExpiries = visible.filter(finished).map(finishExpiry).filter((at) => at > options.now);

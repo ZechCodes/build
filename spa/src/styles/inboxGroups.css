@@ -66,16 +66,14 @@
   padding-inline:calc(var(--bar-start) + 4px) 9px; }
 .conversation-heading b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
 .conversation-heading-label > .chat-head-device { flex:0 0 auto; max-inline-size:12em; }
-.conversation-heading-label:has(> .conversation-project-unread) { position:relative; }
-.conversation-heading-label > .conversation-project-unread { position:absolute; inset-inline-start:calc(var(--bar-start) - 6px); inset-block-start:50%; translate:0 -50%;
-  width:6px; height:6px; }
+/* A project's bubble ends where the bubbles of its rows end. */
+[data-inbox-project] .conversation-heading-label { grid-column:1 / -1; padding-inline-end:calc(var(--bar-end) + 9px); }
+[data-inbox-project] .conversation-heading-bubble { margin-inline-start:auto; }
+.inbox-open > [data-inbox-project]:not([hidden]) ~ [data-inbox-project] { margin-block-start:14px; }
 .conversation-group-count { grid-area:1 / 3; justify-self:end; width:calc(3ch + 2px); margin-inline-end:var(--bar-end);
   text-align:end; pointer-events:none;
   font-size:11px; font-weight:500; color:var(--dim); font-variant-numeric:tabular-nums; }
-.conversation-project-tools, .conversation-mark-read { grid-area:1 / 2; margin-inline-end:4px; }
-.conversation-project-tools { display:grid; width:28px; height:28px; padding:0; place-items:center; }
-.conversation-project-tools svg { width:16px; height:16px; }
-.conversation-project-tile:not([hidden]) { display:flex; flex:none; }
+.conversation-mark-read { grid-area:1 / 2; margin-inline-end:4px; }
 .conversation-heading-label > svg { flex:none; height:14px; width:14px; color:var(--dim); }
 .conversation-heading[aria-expanded=true] .conversation-heading-label > svg { transform:rotate(90deg); }
 .conversation-mark-read { display:flex; align-items:center; gap:5px; height:26px; padding:0 8px; border:0;
@@ -88,14 +86,10 @@
 [data-inbox-group]::before { content:""; grid-area:1 / 1 / 2 / -1; align-self:stretch; pointer-events:none;
   margin:2px calc(var(--bar-end) - 6px) 2px calc(var(--bar-start) - 6px); border-radius:8px; }
 @media (hover:hover) {
-  [data-inbox-group]:has(> :is(.conversation-heading, .conversation-project-tools, .conversation-mark-read):hover)::before {
+  [data-inbox-group]:has(> :is(.conversation-heading, .row-actions, .conversation-mark-read):hover)::before {
     background-color:var(--inbox-hover-shade, var(--hover)); }
-  #inbox-list :is(.conversation-project-tools, .conversation-mark-read):hover:not([aria-disabled=true]) {
+  #inbox-list :is(.row-action, .row-answer, .conversation-mark-read):hover:not([aria-disabled=true]) {
     color:var(--text, var(--ink)); background:color-mix(in srgb, currentColor 12%, transparent); box-shadow:none; }
-}
-/* A tap leaves :hover standing where nothing hovers. */
-@media (hover:none) {
-  #inbox-list .conversation-project-tools:hover:not(:active) { color:var(--dim); background:none; box-shadow:none; }
 }
 /* The shared press feedback would fill the square bar, and its filter lifts the bar over the buttons and the count. */
 #inbox-list .conversation-heading:is(:hover, :active) { box-shadow:none; filter:none; }
@@ -109,7 +103,7 @@
 .conversation-row [data-conversation-key] { display:grid; grid-template-columns:16px minmax(0,1fr) auto;
   grid-template-rows:auto auto; gap:3px 8px; align-items:center; padding:7px 8px; border:1px solid transparent; }
 /* One hover paint: the shared pointer feedback's light inset shade would otherwise sit over this one. */
-.conversation-row:hover [data-conversation-key]:not([aria-current]) {
+.conversation-row:is(:hover, [data-actions-shown]) [data-conversation-key]:not([aria-current]) {
   background-color:var(--inbox-hover-shade, var(--hover)); box-shadow:none; }
 .conversation-row [data-conversation-key][aria-current] { background-color:var(--selected, var(--accent-soft));
   border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
@@ -126,12 +120,35 @@
 /* Without a badge or working mark the name takes the whole first line (#201). */
 .conversation-row [data-conversation-key]:not(:has(.conversation-meta)) .conversation-name { grid-column:2 / -1; }
 .conversation-context { grid-area:2 / 2 / auto / -1; }
-/* The menu button stands over the end of the second line, beside the row's own button rather than inside it. */
+
+/* The icon buttons of a row or a project's heading (#639). They lie over its end, so showing them moves nothing, and
+   stand there unseen for Tab and screen readers. core/inboxRowReveal.js says which one shows them. */
 .conversation-row { position:relative; }
-.conversation-row:has(.conversation-menu) .conversation-context { margin-right:26px; }
-.conversation-row .conversation-menu { position:absolute; right:3px; bottom:6px; display:grid; place-items:center;
-  width:26px; height:22px; padding:0; border-radius:6px; }
-.conversation-menu svg { width:15px; height:15px; }
+.conversation-row [data-conversation-key], [data-inbox-project] > .conversation-heading {
+  -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; touch-action:manipulation; }
+.row-actions { --row-action:28px; --row-shade:var(--inbox-hover-shade, var(--hover)); box-sizing:border-box;
+  display:flex; align-items:center; justify-content:flex-end; max-width:100%; padding-inline:16px 4px;
+  border-radius:0 7px 7px 0; opacity:0; pointer-events:none;
+  background:linear-gradient(var(--row-shade), var(--row-shade)) var(--inbox, var(--panel));
+  -webkit-mask-image:linear-gradient(to right, transparent, #000 14px); mask-image:linear-gradient(to right, transparent, #000 14px); }
+[data-actions-shown] > .row-actions { opacity:1; pointer-events:auto; }
+[data-actions-shown=hold] > .row-actions { --row-action:40px; }
+.conversation-row > .row-actions { position:absolute; inset:1px 1px 1px auto; }
+.conversation-row > [aria-current] ~ .row-actions { --row-shade:var(--selected, var(--accent-soft)); }
+[data-inbox-project] > .row-actions { grid-area:1 / 1 / 2 / -1; place-self:stretch end; margin:2px calc(var(--bar-end) - 6px) 2px 0; }
+[data-inbox-project][data-actions-shown]::before { background-color:var(--inbox-hover-shade, var(--hover)); }
+.row-action, .row-answer { flex:none; box-sizing:border-box; height:var(--row-action); border:0; border-radius:6px;
+  background:none; color:var(--secondary, var(--ink2)); cursor:pointer; }
+.row-action { display:grid; place-items:center; width:var(--row-action); padding:0; }
+.row-action svg { width:16px; height:16px; }
+.row-action[data-row-action=unsnooze] { color:var(--accent); }
+.row-action[aria-disabled=true] { opacity:.45; }
+.row-action[aria-expanded=true] { color:var(--text, var(--ink)); background:color-mix(in srgb, currentColor 12%, transparent); }
+.row-action:focus-visible, .row-answer:focus-visible { outline-offset:-2px; }
+/* Cancel covers the last two icons, wherever Done and Close stand. */
+.row-answer { min-width:calc(2 * var(--row-action)); padding:0 8px; font:inherit; font-size:12px; font-weight:600; white-space:nowrap; }
+.row-answer-act { color:var(--accent); }
+.row-actions-reason { min-width:0; font-size:11.5px; line-height:1.25; color:var(--secondary, var(--ink2)); }
 .conversation-meta { grid-area:1 / 3; display:flex; align-items:center; gap:6px; }
 .conversation-count, .conversation-working { box-sizing:border-box; }
 .conversation-count { min-width:17px; height:17px; padding:0 5px; border-radius:9px; font-size:10.5px; font-weight:700;
@@ -165,13 +182,12 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
       color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 }
 @media (pointer:coarse) {
-  .conversation-heading, .conversation-mark-read, .conversation-project-tools, #inbox-add .caret, .inbox-tool,
+  .conversation-heading, .conversation-mark-read, #inbox-add .caret, .inbox-tool,
   [data-inbox-filter-reset] { min-height:40px; }
   .inbox-jump { height:44px; min-width:64px; padding-inline:13px; }
-  #inbox-add .caret, .inbox-tool, .conversation-project-tools { min-width:40px; }
+  #inbox-add .caret, .inbox-tool { min-width:40px; }
+  .row-actions { --row-action:40px; }
   .conversation-row [data-conversation-key] { padding-block:10px; }
-  .conversation-row .conversation-menu { right:0; bottom:0; width:44px; height:32px; padding-bottom:8px; }
-  .conversation-row:has(.conversation-menu) .conversation-context { margin-right:38px; }
 }
 
 @media (pointer:coarse) and (max-width:350px) {

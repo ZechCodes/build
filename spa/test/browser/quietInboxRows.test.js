@@ -1,0 +1,257 @@
+// The Inbox's row and project buttons as a reader meets them (#639): hover,
+// a held finger and the keyboard, at each width the Inbox is used at.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openLayoutSession } from "./layoutHarness.mjs";
+import { mountQuietInbox, projectNamed, pushAgent, QUIET_VIEWPORTS, quietInboxModules, rowNamed, verbsSent } from "./quietInboxSeed.mjs";
+
+const TASK = "Admin financial dashboard";
+const AGENT = "Quieter Inbox rows";
+const WORKING = "File previews";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(quietInboxModules)] }); }, 60_000);
+afterAll(async () => { await session?.close(); });
+
+const TOUCH = QUIET_VIEWPORTS.filter(({ hasTouch }) => hasTouch);
+const DESKTOP = QUIET_VIEWPORTS.find(({ hasTouch }) => !hasTouch);
+
+const inInbox = (viewport, run, options = {}) => session.withPage(async ({ page, basePath }) => {
+  await mountQuietInbox(page, basePath, { ...viewport, ...options });
+  await run(page);
+}, viewport);
+
+async function touchAt(page, target, { move = 0, held = 700, at = 0.3 } = {}) {
+  const { x, y, width, height } = await target.boundingBox();
+  const from = { x: x + width * at, y: y + height / 2 };
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+  if (move) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y - move }] });
+  await page.waitForTimeout(held);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+const reveal = (page, target, { hasTouch }) => (hasTouch ? touchAt(page, target) : target.hover({ position: { x: 60, y: 12 } }));
+const heading = (page, name) => projectNamed(page, name).locator(".conversation-heading");
+const action = (page, id) => page.locator(`[data-actions-shown] [data-row-action="${id}"]`);
+const shownNames = (page) => page.evaluate(() => [...document.querySelectorAll("#inbox-list [data-actions-shown] > .row-actions")]
+  .map((strip) => strip.getAttribute("aria-label")));
+const names = (host) => host.locator(":scope > .row-actions button").evaluateAll((buttons) => buttons.map((one) => one.getAttribute("aria-label")));
+const opened = (page) => page.evaluate(() => document.querySelector("#inbox-list [data-conversation-key][aria-current]")?.dataset.conversationKey ?? null);
+const boxes = (page) => page.evaluate(() => [...document.querySelectorAll(
+  "#inbox-list :is(.conversation-row, .conversation-heading, .conversation-name, .conversation-count, .conversation-context, .conversation-heading-bubble)")]
+  .map((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [node.className, x, y, width, height]; }));
+
+describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
+  it("shows a row's own buttons, moves nothing and opens nothing", () => inInbox(viewport, async (page) => {
+    const before = await boxes(page);
+    const current = await opened(page);
+    expect(await shownNames(page)).toEqual([]);
+
+    await reveal(page, rowNamed(page, AGENT), viewport);
+    expect(await shownNames(page)).toEqual([`Actions for ${AGENT}`]);
+    expect(await names(rowNamed(page, AGENT))).toEqual([`Notifications for ${AGENT}`, `Snooze ${AGENT}`, `Mark ${AGENT} done`]);
+
+    await reveal(page, rowNamed(page, TASK), viewport);
+    expect(await shownNames(page)).toEqual([`Actions for ${TASK}`]);
+    expect(await names(rowNamed(page, TASK))).toEqual([`Notifications for ${TASK}`, `Snooze ${TASK}`, `Mark ${TASK} done`, `Close ${TASK}`]);
+
+    expect(await boxes(page)).toEqual(before);
+    expect(await opened(page)).toBe(current);
+    expect(await page.evaluate(() => String(getSelection()))).toBe("");
+  }));
+
+  it("keeps the buttons inside their row, large enough to press, with some of the name in view", () => inInbox(viewport, async (page) => {
+    await reveal(page, rowNamed(page, TASK), viewport);
+    const measured = await rowNamed(page, TASK).evaluate((row) => {
+      const box = (node) => node.getBoundingClientRect();
+      const buttons = [...row.querySelectorAll(".row-action")].map(box);
+      return { row: box(row).toJSON(), left: box(row.querySelector(".conversation-name")).left,
+        buttons: buttons.map((one) => one.toJSON()) };
+    });
+    const size = viewport.hasTouch ? 40 : 28;
+    for (const button of measured.buttons) {
+      expect(button.width).toBeGreaterThanOrEqual(size);
+      expect(button.height).toBeGreaterThanOrEqual(size);
+      expect(button.top).toBeGreaterThanOrEqual(measured.row.top);
+      expect(button.bottom).toBeLessThanOrEqual(measured.row.bottom);
+      expect(button.right).toBeLessThanOrEqual(measured.row.right);
+    }
+    expect(measured.buttons[0].left - measured.left).toBeGreaterThan(70);
+  }));
+
+  it("asks on the row before Done and Close, and a double press does nothing", () => inInbox(viewport, async (page) => {
+    for (const [id, answer] of [["done", "Mark done"], ["close", "Close task"]]) {
+      await reveal(page, rowNamed(page, TASK), viewport);
+      const { x, y, width, height } = await action(page, id).boundingBox();
+      await action(page, id).click();
+      expect(await action(page, "confirm").textContent()).toBe(answer);
+      const cancel = await action(page, "cancel").boundingBox();
+      expect(x + width / 2).toBeGreaterThanOrEqual(cancel.x);
+      expect(x + width / 2).toBeLessThanOrEqual(cancel.x + cancel.width);
+      await page.mouse.click(x + width / 2, y + height / 2);
+      await action(page, id).waitFor();
+      expect(await action(page, "confirm").count()).toBe(0);
+    }
+    expect(await verbsSent(page, "inbox.completeChat")).toEqual([]);
+    expect(await page.evaluate(() => window.__verbs.filter(({ method }) => method.startsWith("tasks.")))).toEqual([]);
+    expect(await page.locator("dialog[open], [role=dialog]:not([hidden]) >> visible=true").count()).toBe(0);
+
+    await action(page, "done").click();
+    await action(page, "confirm").click();
+    await expect.poll(() => page.evaluate(() => window.__verbs.some(({ params }) => params?.task_id === "task-21"))).toBe(true);
+  }));
+
+  it("lists only the choices of the pressed button", () => inInbox(viewport, async (page) => {
+    await reveal(page, rowNamed(page, AGENT), viewport);
+    await action(page, "notifications").click();
+    const menu = page.locator(".inbox-row-menu");
+    await menu.waitFor();
+    expect(await menu.locator(".mi").count()).toBe(3);
+    await action(page, "snooze").click({ force: true });
+    await expect.poll(() => menu.textContent()).toMatch(/hour|tomorrow/i);
+    const box = await menu.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    await menu.locator(".mi").first().click();
+    await expect.poll(async () => (await verbsSent(page, "conversation.snooze")).length).toBe(1);
+    expect((await verbsSent(page, "conversation.snooze"))[0].params.agent_id).toBe("build-inbox");
+  }));
+
+  it("gives a project New agent and Open project, and one bubble only while folded", () => inInbox(viewport, async (page) => {
+    const bubble = (name) => heading(page, name).locator(".conversation-heading-bubble");
+    expect(await bubble("Finance").isVisible()).toBe(false);
+    for (const name of ["Finance", "Build", "Home media"]) await heading(page, name).click();
+    await page.mouse.move(0, 0);
+    for (const [name, says] of [["Finance", "?"], ["Build", "!"], ["Home media", "4"]]) {
+      expect(await bubble(name).isVisible()).toBe(true);
+      expect((await bubble(name).textContent()).trim() || await bubble(name).innerHTML()).toContain(says);
+    }
+    expect(await bubble("Notes").isVisible()).toBe(false);
+    expect(await projectNamed(page, "Finance").locator(".conversation-group-count, .inbox-status-dot, .conversation-project-tile").count()).toBe(0);
+
+    await reveal(page, heading(page, "Finance"), viewport);
+    expect(await shownNames(page)).toEqual(["Actions for Finance"]);
+    expect(await names(projectNamed(page, "Finance"))).toEqual(["New agent in Finance", "Open project Finance"]);
+    expect(await heading(page, "Finance").getAttribute("aria-expanded")).toBe("false");
+    await projectNamed(page, "Finance").locator('[data-project-action="open"]').click();
+    await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/Finance.*workspaces|workspaces.*Finance/i);
+  }));
+
+  it("lines a folded project's bubble up with its rows' bubbles", () => inInbox(viewport, async (page) => {
+    await heading(page, "Home media").click();
+    const right = (node) => node.getBoundingClientRect().right;
+    const row = await page.locator("#inbox-list .conversation-row .conversation-count:visible").first().evaluate(right);
+    const project = await heading(page, "Home media").locator(".conversation-heading-bubble").evaluate(right);
+    expect(Math.abs(row - project)).toBeLessThanOrEqual(1);
+  }));
+
+  it("offers rows the same buttons under status headings, which keep their counts", () => inInbox(viewport, async (page) => {
+    await reveal(page, rowNamed(page, TASK), viewport);
+    expect(await names(rowNamed(page, TASK))).toHaveLength(4);
+    const unread = page.locator('#inbox-list [data-inbox-group="unread"]');
+    expect(await unread.locator(".conversation-group-count").textContent()).toMatch(/^\d+$/);
+    expect(await unread.locator(".conversation-mark-read").count()).toBe(1);
+    expect(await unread.locator(":scope > .row-actions").count()).toBe(0);
+  }, { grouping: "inbox" }));
+});
+
+describe.each(TOUCH)("a finger at $label", (viewport) => {
+  it("neither a tap nor a scroll shows the buttons", () => inInbox(viewport, async (page) => {
+    await touchAt(page, rowNamed(page, AGENT), { move: 30 });
+    expect(await shownNames(page)).toEqual([]);
+    await touchAt(page, rowNamed(page, AGENT), { held: 60 });
+    expect(await shownNames(page)).toEqual([]);
+  }));
+
+  it("puts them away on a press elsewhere, which leaves that row closed to view", () => inInbox(viewport, async (page) => {
+    await touchAt(page, rowNamed(page, AGENT));
+    expect(await shownNames(page)).toHaveLength(1);
+    await page.locator("#inbox-header").tap({ position: { x: 20, y: 5 } });
+    expect(await shownNames(page)).toEqual([]);
+    await touchAt(page, rowNamed(page, AGENT));
+    await page.keyboard.press("Escape");
+    expect(await shownNames(page)).toEqual([]);
+  }));
+
+  it("keeps the browser's own menu and text selection off the rows", () => inInbox(viewport, async (page) => {
+    const styles = await rowNamed(page, AGENT).locator("[data-conversation-key]").evaluate((row) => getComputedStyle(row).userSelect);
+    expect(styles).toBe("none");
+    const prevented = await rowNamed(page, AGENT).locator("[data-conversation-key]").evaluate(async (row) => {
+      const box = row.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch", isPrimary: true, clientX: box.x + 40, clientY: box.y + 10 };
+      row.dispatchEvent(new PointerEvent("pointerdown", at));
+      return !row.dispatchEvent(new PointerEvent("contextmenu", at));
+    });
+    expect(prevented).toBe(true);
+  }));
+});
+
+describe("a mouse and the keyboard", () => {
+  const desktop = (run, options) => inInbox(DESKTOP, run, options);
+
+  it("hides the buttons when the mouse leaves", () => desktop(async (page) => {
+    await rowNamed(page, AGENT).hover();
+    expect(await shownNames(page)).toHaveLength(1);
+    await page.mouse.move(900, 500);
+    expect(await shownNames(page)).toEqual([]);
+  }));
+
+  it("reaches every button with Tab, and Escape steps back out", () => desktop(async (page) => {
+    const row = rowNamed(page, AGENT);
+    await heading(page, "Build").focus();
+    const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+    const walked = [];
+    for (let step = 0; step < 14 && walked.at(-1) !== `Mark ${AGENT} done`; step += 1) {
+      await page.keyboard.press("Tab");
+      walked.push(await focused());
+      expect((await shownNames(page)).length).toBeLessThanOrEqual(1);
+    }
+    expect(walked).toEqual(expect.arrayContaining([
+      "New agent in Build", "Open project Build", `Notifications for ${AGENT}`, `Snooze ${AGENT}`, `Mark ${AGENT} done`]));
+    expect(await shownNames(page)).toEqual([`Actions for ${AGENT}`]);
+    await page.keyboard.press("Enter");
+    expect(await action(page, "confirm").count()).toBe(1);
+    await page.keyboard.press("Escape");
+    expect(await focused()).toBe(`Mark ${AGENT} done`);
+    await page.keyboard.press("Escape");
+    expect(await shownNames(page)).toEqual([]);
+    expect(await row.locator("[data-conversation-key]").evaluate((node) => node === document.activeElement)).toBe(true);
+  }));
+
+  it("says why a working agent cannot be marked done", () => desktop(async (page) => {
+    await rowNamed(page, WORKING).hover();
+    expect(await action(page, "done").getAttribute("aria-disabled")).toBe("true");
+    expect(await action(page, "done").getAttribute("title")).toContain("when the agent stops working");
+    await action(page, "done").click();
+    expect(await rowNamed(page, WORKING).locator("[role=status]").textContent()).toContain("when the agent stops working");
+    expect(await action(page, "confirm").count()).toBe(0);
+    await action(page, "cancel").click();
+    expect(await verbsSent(page, "inbox.completeChat")).toEqual([]);
+  }));
+
+  it("keeps a question and a list on their row through feed updates that move it", async () => {
+    for (const open of ["done", "notifications"]) {
+      await desktop(async (page) => {
+        await rowNamed(page, AGENT).hover();
+        await action(page, open).click();
+        await pushAgent(page, "Build", "build-inbox", { unread: 3, last_message_at: "2030-01-01T00:00:00Z" });
+        await pushAgent(page, "Build", "build-busy", { name: "File previews renamed" });
+        await rowNamed(page, "File previews renamed").waitFor();
+        if (open === "done") expect(await rowNamed(page, AGENT).locator('[data-row-action="confirm"]').isVisible()).toBe(true);
+        else {
+          expect(await page.locator(".inbox-row-menu").isVisible()).toBe(true);
+          expect(await rowNamed(page, AGENT).locator('[aria-expanded="true"]').count()).toBe(1);
+        }
+        expect(await shownNames(page)).toEqual([`Actions for ${AGENT}`]);
+      }, { grouping: open === "done" ? "inbox" : "projects" });
+    }
+  });
+
+  it("opens the new agent form for the project", () => desktop(async (page) => {
+    await heading(page, "Finance").hover();
+    await projectNamed(page, "Finance").locator('[data-project-action="agent"]').click();
+    const dialog = page.locator("[role=dialog]:visible").last();
+    await dialog.waitFor();
+    expect(await dialog.evaluate((node) => `${node.textContent} ${[...node.querySelectorAll("input,select")].map((one) => one.value).join(" ")}`)).toContain("Finance");
+  }));
+});

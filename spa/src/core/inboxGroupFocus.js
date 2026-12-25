@@ -14,8 +14,9 @@ const STEPS = Object.freeze({
 
 const headingOf = (scroll, group) => [...scroll.querySelectorAll("[data-inbox-group]")]
   .find(section => section.dataset.inboxGroup === group)?.querySelector(".conversation-heading");
-const rowButton = (scroll, key) => [...scroll.querySelectorAll(".conversation-row")]
-  .find((row) => row.dataset.key === key)?.querySelector("button");
+const rowNamed = (scroll, key) => [...scroll.querySelectorAll(".conversation-row")].find((row) => row.dataset.key === key);
+/** The same action of the row, wherever the paint put it, else the row itself. */
+const rowControl = (row, action) => (action && row?.querySelector(`[data-row-action="${action}"]`)) || row?.querySelector("button");
 const visibleControl = (control) => control.isConnected && !control.closest("[hidden]") && control;
 const groupHolding = (groups, key) => Object.keys(groups).find((id) => groups[id].some((row) => row.key === key));
 
@@ -26,9 +27,10 @@ export function holdInboxFocus(scroll, groups) {
   if (!focused || !scroll.contains(focused)) return () => {};
   const key = focused.closest(".conversation-row")?.dataset.key;
   const group = focused.closest("[data-inbox-group]")?.dataset.inboxGroup;
+  const action = focused.dataset.rowAction;
   return () => {
     if (page.activeElement === focused && !focused.closest("[hidden]")) return;
-    const row = key ? rowButton(scroll, key) : visibleControl(focused);
+    const row = key ? rowControl(rowNamed(scroll, key), action) : visibleControl(focused);
     const target = row || headingOf(scroll, (key && groupHolding(groups, key)) || group);
     const visible = target?.closest("[hidden]") ? headingOf(scroll, "done") : target;
     visible?.focus({ preventScroll: true });

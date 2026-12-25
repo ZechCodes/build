@@ -1,10 +1,11 @@
 // One Inbox row (#1666): two compact lines. The first names the conversation,
-// beside its bubble (core/attentionBubble.js) or a working mark; the second says where it lives,
-// with the row's menu at its end. Rows are ordered by their last message, but
+// beside its bubble (core/attentionBubble.js) or a working mark; the second says where it lives.
+// The row's actions (core/inboxRowActionStrip.js) lie over its end until they are asked for. Rows are ordered by their last message, but
 // say no time: the name takes the space a clock would (#201).
 
 import { bubbleHtml, hasAlerts } from "./attentionBubble.js";
-import { ICON_ELLIPSIS, ICON_TASK } from "./icons.js";
+import { ICON_TASK } from "./icons.js";
+import { rowActionsHtml, stripPresentation } from "./inboxRowActionStrip.js";
 import { agentIconHtml } from "./harnessIcon.js";
 import { snoozeLabel } from "./snooze.js";
 import { deviceLineHtml } from "./deviceChip.js";
@@ -65,8 +66,9 @@ function markHtml({ alerts, unread, working }) {
 const noOptions = () => [];
 
 /** All values used by the template. Keep destinations and read bounds on the live row.
- *  `optionsFor(key, now)` lists what the row's menu offers. */
-export function inboxRowPresentation(row, { group, activeKey, showProject = true, now = Date.now(), optionsFor = noOptions }) {
+ *  `optionsFor(key, now)` lists what the row offers; `askingOf(key)` names the
+ *  action it asks the reader to confirm. */
+export function inboxRowPresentation(row, { group, activeKey, showProject = true, now = Date.now(), optionsFor = noOptions, askingOf = () => null }) {
   const status = statusOf(row);
   return {
     key: row.key,
@@ -81,7 +83,8 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
     alerts: row.alerts,
     unread: row.unreadCount > 0 ? row.unreadCount : 0,
     working: Boolean(row.working),
-    menu: optionsFor(row.key, now).length > 0,
+    actions: stripPresentation(optionsFor(row.key, now)),
+    asking: askingOf(row.key),
   };
 }
 
@@ -100,8 +103,5 @@ export function inboxRowHtml(row) {
       <span class="conversation-name">${esc(row.name)}</span>
       ${metaHtml(row)}
       <span class="conversation-context">${deviceLineHtml(row.place)}</span>
-    </button>${row.menu ? menuButtonHtml(row) : ""}</div>`;
+    </button>${rowActionsHtml(row)}</div>`;
 }
-
-const menuButtonHtml = (row) => `<button type="button" class="iconbtn conversation-menu" data-row-menu="${esc(row.key)}"
-  aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(row.name)}" title="Actions">${ICON_ELLIPSIS}</button>`;

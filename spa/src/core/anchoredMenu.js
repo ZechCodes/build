@@ -45,12 +45,17 @@ export function createAnchoredMenu(document, { title, className, ownerSelector, 
       event.preventDefault();
       open(button);
     },
-    /** A repaint writes the button shut again, or takes it away. */
-    settle() {
+    contains: menu.contains,
+    owner: menu.owner,
+    /** A repaint writes the button shut again, moves it, or takes it away.
+     *  `successorOf(button)` finds the one that stands for it now. */
+    settle(successorOf = (button) => button) {
       const button = menu.owner();
       if (!button) return;
-      if (button.isConnected) button.setAttribute("aria-expanded", "true");
-      else menu.close();
+      const next = successorOf(button);
+      if (!next?.isConnected) return menu.close();
+      next.setAttribute("aria-expanded", "true");
+      menu.adopt(next, besideOwner(next, align));
     },
     close: () => menu.close(),
     dispose: menu.dispose,

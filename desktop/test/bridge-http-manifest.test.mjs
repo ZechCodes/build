@@ -142,7 +142,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 37);
+  assert.equal(accepted.length, 42);
 });
 
 test("management operations are optional when admitting desktop transport", () => {

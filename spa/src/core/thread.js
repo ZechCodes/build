@@ -11,7 +11,6 @@ import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
 import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
-import { isProjectActor } from "./projectActor.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
@@ -807,35 +806,29 @@ function agentChipLabel(id) {
 /// A caller that knows who they are says so — the panel knows the agent's
 /// harness and the reader's own name. One that does not gets "You", and the
 /// agent under whatever the conversation already calls it.
-function speakersOf(speakers, agentLabel) {
+function speakersOf(speakers, agentLabel, projectBadge) {
   const user = { name: "You", ...speakers?.user };
   const agent = { name: agentLabel || "Agent", ...speakers?.agent };
   return {
     user: { name: user.name, avatarHtml: chatAvatarHtml({ kind: "user" }) },
     agent: {
       name: agent.name,
-      avatarHtml: chatAvatarHtml({ kind: "harness", provider: agent.provider, isProjectAgent: agent.isProjectAgent, initial: agent.name }),
+      avatarHtml: chatAvatarHtml({ kind: "harness", provider: agent.provider, isProjectAgent: agent.isProjectAgent, projectBadge, initial: agent.name }),
     },
   };
 }
 
 /// Who speaks in a timeline and the moment its times are read against, the two
-/// facts every message head is drawn from.
-const speakingAt = (speakers, agentLabel, now) => ({
-  speakers: speakersOf(speakers, agentLabel),
+/// facts every message head is drawn from. The place's badge is its project's.
+const speakingAt = (speakers, agentLabel, place, now) => ({
+  speakers: speakersOf(speakers, agentLabel, place?.projectBadge),
   now: now ?? Date.now(),
 });
 
-/// The face of an agent that wrote in from elsewhere: the project's icon when
-/// the cached roster says it is the project's own agent, else its name's
-/// initial, squared off when it stands in the project.
-function senderAvatarHtml(sender, agentModels) {
-  const identity = agentModels?.[sender.id];
-  if (identity && isProjectActor({ agent_id: sender.id, identity })) {
-    return chatAvatarHtml({ kind: "harness", provider: identity.provider, isProjectAgent: true });
-  }
-  return chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender) });
-}
+/// The face of an agent that wrote in from elsewhere: its name's initial,
+/// squared off when it stands in the project.
+const senderAvatarHtml = (sender) =>
+  chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender) });
 
 /// What a conversation nobody has named is called, so the second half of a
 /// reference is always something a reader can aim at.
@@ -1013,7 +1006,7 @@ function arrivedMessageHtml(message, agentLabel, context) {
   const long = arrivalRunsLong(message);
   const open = !long || context.threadState.arrivalIsOpen(key);
   return `<article class="thread-message thread-comment from-agent chat-msg"${sequenceAttribute(message)}>
-    ${senderAvatarHtml(message.from_agent, context.agentModels)}
+    ${senderAvatarHtml(message.from_agent)}
     <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>
     <div class="thread-comment-card${open ? "" : " thread-arrival-folded"}" id="${cardId}">${messageCardHtml(message, agentLabel, context)}</div>
     ${long ? arrivalPressHtml(key, cardId, open) : ""}
@@ -1085,6 +1078,7 @@ function noticeMessageHtml(message, context) {
       agentLabels: context.agentLabels,
       agentModels: context.agentModels,
       projectName: context.place?.projectName || "",
+      projectBadge: context.place?.projectBadge,
     }));
   }
 
@@ -2258,7 +2252,7 @@ export function timelineEntries(
     taskEvents: threadTaskEvents(sourceItems),
     sourceItems,
     agentLabel,
-    ...speakingAt(speakers, agentLabel, now),
+    ...speakingAt(speakers, agentLabel, place, now),
     unreadFrom,
     agentLabels,
     agentModels,

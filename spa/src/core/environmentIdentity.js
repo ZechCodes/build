@@ -52,8 +52,20 @@ export function identityBadgeHtml({ key, name }, kind = "project") {
 
 /** Rows without an environment (legacy projects or unsubmitted drafts) use
  * their device-qualified row id until a persisted environment exists. */
-export const rowIdentityBadgeHtml = (row, kind = row.kind) => identityBadgeHtml({
+const rowBadgeIdentity = (row) => ({
   key: deviceKey(row.deviceId, row.environment_id || row.id || row.project_id), name: row.name,
-}, kind);
+});
+export const rowIdentityBadgeHtml = (row, kind = row.kind) => identityBadgeHtml(rowBadgeIdentity(row), kind);
+
+/** The badge a cached project wears everywhere: in the toolbar, on its Inbox
+ * heading and as its own agent's icon. Null until the cache holds its name. */
+export const projectBadgeIdentity = (project) => (project?.name ? rowBadgeIdentity(project) : null);
+
+/** The same badge for the project a feed holds under `projectKey`. */
+export const projectBadgeAt = (feed, projectKey) =>
+  projectBadgeIdentity(feed?.projects?.find((project) => project.projectKey === projectKey));
+
+/** What changes when that badge does, for a painter that compares before drawing. */
+export const projectBadgeSignature = (badge) => (badge ? `${badge.key}:${badge.name}` : "");
 
 export const projectIdentityHtml = (identity) => `${identityBadgeHtml({ key: identity.key, name: identity.projectName })}${esc(projectIdentityText(identity))}`;

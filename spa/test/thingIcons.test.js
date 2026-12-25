@@ -14,9 +14,11 @@ import { chatAvatarHtml } from "../src/core/chatPresentation.js";
 import { consoleNewTerminalHtml } from "../src/core/console.js";
 import { defaultHarnessPanelHtml } from "../src/core/defaultHarness.js";
 import { WORKSPACE_TABS } from "../src/core/directoryRail.js";
+import { identityBadgeHtml } from "../src/core/environmentIdentity.js";
 import { entryHtml } from "../src/core/globalSearchRows.js";
+import { globalSearchSources } from "../src/core/globalSearchSources.js";
 import { harnessDefaultsPanelHtml } from "../src/core/harnessDefaults.js";
-import { agentGlyph, agentIconHtml, harnessIcon } from "../src/core/harnessIcon.js";
+import { agentIconHtml, harnessIcon } from "../src/core/harnessIcon.js";
 import * as icons from "../src/core/icons.js";
 import { inboxConversations } from "../src/core/inboxConversations.js";
 import { inboxRowHtml, inboxRowPresentation } from "../src/core/inboxRowView.js";
@@ -55,6 +57,12 @@ const THINGS = {
 
 const glyphsIn = (html) => [...html.matchAll(/class="lucide lucide-([\w-]+)"/g)].map((match) => match[1]);
 const importedGlyphs = (source) => [...source.matchAll(/lucide-static\/icons\/([\w-]+)\.svg/g)].map((match) => match[1]);
+
+const fragment = (html) => {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return template.content;
+};
 
 describe("the set", () => {
   it.each(Object.entries(THINGS))("%s is the %s glyph", (name, glyph) => {
@@ -106,7 +114,7 @@ describe("a surface", () => {
     ["Agent modes", () => agentModesPanelHtml(), "bot"],
     ["Models and roles", () => agentRolesPanelHtml(), "bot"],
     ["Fallback agent", () => defaultHarnessPanelHtml(), "bot"],
-    ["Project agent", () => projectAgentPanelHtml(), "folders"],
+    ["Project agent", () => projectAgentPanelHtml(), "bot"],
     ["Agent defaults", () => harnessDefaultsPanelHtml(), "bot"],
     ["Quiet workspaces", () => workspaceLifecyclePanelHtml(), "monitor"],
     ["Work isolation", () => isolationPanelHtml(), "monitor"],
@@ -123,8 +131,8 @@ describe("a surface", () => {
   });
 });
 
-// A project's own agent wears the project's icon wherever an agent is drawn
-// (#546). `agent` draws one through each surface, as the project's or not.
+// A project's own agent wears its project's badge where other agents wear their
+// provider's logo, and looks like them everywhere else (#568).
 
 const PIN = "project-pin";
 const WORKER = "project-worker";
@@ -133,69 +141,95 @@ const roster = [
   { id: WORKER, project_role: "worker", provider: "codex", name: "Astra" },
 ];
 const agentModels = Object.fromEntries(roster.map((agent) => [agent.id, agent]));
-const context = { projectName: "Build", identities: agentModels };
-const place = { deviceId: "d", projectId: "p" };
+const BADGE = Object.freeze({ key: "d/env-1", name: "Build" });
+const contextWith = (projectBadge) => ({ projectName: "Build", projectBadge, identities: agentModels });
+const placeWith = (projectBadge) => ({ deviceId: "d", projectId: "p", projectName: "Build", projectBadge });
 
-const chatRows = (agents, pinned) => inboxConversations({
-  projects: [{ id: "p", name: "Build", projectKey: "d/p", deviceId: "d", entity_id: "e",
+const feedOf = (agents, pinned, name = "Build") => ({
+  projects: [{ id: "p", name, projectKey: "d/p", deviceId: "d", entity_id: "e", environment_id: "env-1",
     projectRoster: { agents, ...(pinned === undefined ? {} : { pinned_agent_id: pinned }) } }],
 });
+const chatRows = (agents, pinned, name) => inboxConversations(feedOf(agents, pinned, name));
 const inboxRow = (row) => inboxRowHtml(inboxRowPresentation(row, { group: "idle" }));
-const chatRowOf = (id) => chatRows(roster, PIN).find((row) => row.agentId === id);
-const menuRow = (id) => {
-  const row = { ...chatRowOf(id), agentId: id, unreadCount: 0 };
+/** The project is named exactly when the case says its badge is known. */
+const chatRowOf = (id, badge = BADGE) => chatRows(roster, PIN, badge ? "Build" : "").find((row) => row.agentId === id);
+const menuRow = (id, badge) => {
+  const row = { ...chatRowOf(id, badge), agentId: id, unreadCount: 0 };
   return agentMenuEntries({ projectAgents: [row], active: [], finished: [], hiddenMatches: 0 },
     { project: { name: "Build" }, listed: true })[0].html;
 };
-const head = (id) => panelHeadHtml("Lead", "chat", { provider: agentModels[id].provider, isProjectAgent: id === PIN });
-const timeline = (data, options) => threadHtml(
-  { id: "c", items: [{ type: "message", data: { sequence: 1, id: "m", body: "Hello.", ...data } }] }, { place, agentModels, ...options });
-const spoken = (id) => timeline({ role: "agent" },
-  { speakers: { agent: { name: "Lead", provider: agentModels[id].provider, isProjectAgent: id === PIN } } });
-const arrived = (id) => timeline({ role: "user",
-  from_agent: { id, name: agentModels[id].name, owner: { kind: "project", id: "p", name: "Build" } } });
-const noticed = (id) => taskNoticeLineHtml(
-  { number: 4, title: "Fix", task_id: "t", action: "commented", actor: id }, { place, agentModels, projectName: "Build" });
+const foundAgent = (id, badge) => {
+  const { agents } = globalSearchSources({ feed: feedOf(roster, PIN, badge ? "Build" : ""), catalog: { projects: [], destinations: [] }, taskLists: [] });
+  return entryHtml({ type: "row", key: "a", row: agents.find((row) => row.target.agentId === id) });
+};
+const head = (id, projectBadge = BADGE) =>
+  panelHeadHtml("Lead", "chat", { provider: agentModels[id].provider, isProjectAgent: id === PIN, projectBadge });
+const timeline = (data, options, badge = BADGE) => threadHtml(
+  { id: "c", items: [{ type: "message", data: { sequence: 1, id: "m", body: "Hello.", ...data } }] },
+  { place: placeWith(badge), agentModels, ...options });
+const spoken = (id, badge) => timeline({ role: "agent" },
+  { speakers: { agent: { name: "Lead", provider: agentModels[id].provider, isProjectAgent: id === PIN } } }, badge);
+const arrived = (id, badge) => timeline({ role: "user",
+  from_agent: { id, name: agentModels[id].name, owner: { kind: "project", id: "p", name: "Build" } } }, {}, badge);
+const noticed = (id, projectBadge = BADGE) => taskNoticeLineHtml(
+  { number: 4, title: "Fix", task_id: "t", action: "commented", actor: id },
+  { place: placeWith(null), agentModels, projectName: "Build", projectBadge });
 const actor = (id) => ({ kind: "agent", agent_id: id });
 
+/** Each surface that shows a provider's logo, drawing one agent with this badge known. */
+const LOGO_SURFACES = [
+  ["the shared icon", (id, projectBadge) => agentIconHtml({ provider: agentModels[id].provider, isProjectAgent: id === PIN, projectBadge })],
+  ["an Inbox row", (id, badge) => inboxRow(chatRowOf(id, badge))],
+  ["a chat's head", head],
+  ["a message it says", spoken],
+  ["a task notice", noticed],
+  ["a task comment", (id, badge) => taskAvatarHtml(actor(id), contextWith(badge))],
+  ["a task's links", (id, badge) => actorIdentityHtml(actor(id), contextWith(badge), { icon: true })],
+];
+/** Each surface that shows the robot for every agent. */
+const ROBOT_SURFACES = [
+  ["the Agents menu", menuRow],
+  ["search", foundAgent],
+];
+const badgesIn = (html) => [...fragment(html).querySelectorAll(".identity-badge")].map((badge) => badge.outerHTML);
+const logoIn = (html) => fragment(html).querySelector("[data-harness-icon]")?.dataset.harnessIcon;
+
 describe("a project's own agent", () => {
-  it.each([
-    ["the shared icon", () => agentIconHtml({ provider: "claude", isProjectAgent: true })],
-    ["the shared glyph", () => agentGlyph(true)],
-    ["an Inbox row", () => inboxRow(chatRowOf(PIN))],
-    ["the Agents menu", () => menuRow(PIN)],
-    ["search", () => entryHtml({ type: "row", key: "a", row: { kind: "agent", isProjectAgent: true, name: "x", hash: "#/", context: "", status: "" } })],
-    ["the shade", () => shadeHtml({ heading: "", choices: [{ act: AGENT_CHOICE, kind: "x", name: "", isProjectAgent: true }], note: "" })],
-    ["a chat's head", () => head(PIN)],
-    ["a message it says", () => spoken(PIN)],
-    ["a message it sends to another agent", () => arrived(PIN)],
-    ["a task notice", () => noticed(PIN)],
-    ["a task comment", () => taskAvatarHtml(actor(PIN), context)],
-    ["a task's links", () => actorIdentityHtml(actor(PIN), context, { icon: true })],
-    ["a workspace's strip", () => bubbleHtml(projectAgentBubble({ name: "Build", agents: roster, pinnedAgentId: PIN }))],
-    ["its own strip", () => bubbleHtml(railBubbles({ kind: "project", projectName: "Build", agents: roster, pinnedAgentId: PIN })[0])],
-    ["its own strip before it starts", () => bubbleHtml(railBubbles({ kind: "project", projectName: "Build" })[0])],
-  ])("wears the project's icon in %s", (_, html) => {
-    expect(glyphsIn(html())[0]).toBe("folders");
-    expect(html()).not.toContain('data-harness-icon="claude');
+  it.each(LOGO_SURFACES)("wears the project's badge in %s", (_, html) => {
+    expect(badgesIn(html(PIN, BADGE))).toEqual([fragment(identityBadgeHtml(BADGE)).firstElementChild.outerHTML]);
+    expect(logoIn(html(PIN, BADGE))).toBe("project");
+  });
+
+  it.each(LOGO_SURFACES)("keeps its provider's logo in %s until the cache names the project", (_, html) => {
+    expect(badgesIn(html(PIN, null))).toEqual([]);
+    expect(logoIn(html(PIN, null))).toBe("claude_adk");
+  });
+
+  it.each(LOGO_SURFACES)("leaves another agent of the project its provider's logo in %s", (_, html) => {
+    expect(badgesIn(html(WORKER, BADGE))).toEqual([]);
+    expect(logoIn(html(WORKER, BADGE))).toBe("codex");
+  });
+
+  it.each(ROBOT_SURFACES)("wears the robot like the others in %s", (_, html) => {
+    for (const id of [PIN, WORKER]) {
+      expect(glyphsIn(html(id, BADGE))[0]).toBe("bot");
+      expect(badgesIn(html(id, BADGE))).toEqual([]);
+    }
   });
 
   it.each([
-    ["an Inbox row", () => inboxRow(chatRowOf(WORKER))],
-    ["a chat's head", () => head(WORKER)],
-    ["a message it says", () => spoken(WORKER)],
-    ["a task notice", () => noticed(WORKER)],
-    ["a task comment", () => taskAvatarHtml(actor(WORKER), context)],
-    ["a task's links", () => actorIdentityHtml(actor(WORKER), context, { icon: true })],
-  ])("leaves another agent of the project its provider's logo in %s", (_, html) => {
-    expect(html()).toContain('data-harness-icon="codex"');
-    expect(html()).not.toContain('data-harness-icon="project"');
+    ["a workspace's strip", () => projectAgentBubble({ name: "Build", agents: roster, pinnedAgentId: PIN })],
+    ["its own strip", () => railBubbles({ kind: "project", projectName: "Build", agents: roster, pinnedAgentId: PIN })[0]],
+    ["its own strip before it starts", () => railBubbles({ kind: "project", projectName: "Build" })[0]],
+  ])("wears the project's initial on %s, which shows neither logo nor robot", (_, bubble) => {
+    expect(fragment(bubbleHtml(bubble())).querySelector(".rail-bubble-label").innerHTML).toBe("B");
   });
 
-  it("leaves other agents the robot where no provider is shown", () => {
-    expect(glyphsIn(agentGlyph(false))).toEqual(["bot"]);
-    expect(glyphsIn(menuRow(WORKER))[0]).toBe("bot");
-    expect(glyphsIn(arrived(WORKER))[0]).not.toBe("folders");
+  it("wears the initial over a message it sends to another agent, as that agent's other senders do", () => {
+    for (const id of [PIN, WORKER]) {
+      const face = fragment(arrived(id)).querySelector(".chat-avatar");
+      expect([face.className, face.innerHTML]).toEqual(["thread-avatar chat-avatar is-project", agentModels[id].name[0]]);
+    }
   });
 
   it("keeps the provider's logo while the cached list cannot say which agent it is", () => {
@@ -204,9 +238,9 @@ describe("a project's own agent", () => {
     expect(inboxRow(chatRows(unsaid)[0])).toContain('data-harness-icon="claude_adk"');
   });
 
-  it("names the provider in the icon's tooltip, which the logo used to show", () => {
-    expect(agentIconHtml({ provider: "claude", isProjectAgent: true })).toMatch(/title="Project agent · Claude[^"]*"/);
-    expect(agentIconHtml({ isProjectAgent: true })).not.toContain("title=");
+  it("names the provider in the badge's tooltip, which the logo used to show", () => {
+    expect(agentIconHtml({ provider: "claude", isProjectAgent: true, projectBadge: BADGE })).toMatch(/title="Project agent · Claude[^"]*"/);
+    expect(agentIconHtml({ isProjectAgent: true, projectBadge: BADGE })).not.toContain("title=");
   });
 
   it("is told from the others by one helper", () => {

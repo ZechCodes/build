@@ -10,7 +10,7 @@
 // the one thing about an author that carries no information.
 //
 // So the mark resolves from the author: the user keeps their own, the
-// project's agent wears the project's icon, and a
+// project's agent wears its project's badge, and a
 // workspace agent wears the icon of the harness it runs on — the same bundled
 // artwork the rail's header draws, through the same function, because a second
 // copy of a provider table is a copy that goes stale.
@@ -32,6 +32,7 @@ const context = {
   agentLabels: { "agent-01M2A": "tasks-spa · Agent 1", "agent-01M2B": "transport · Agent 1" },
   agentProviders: AGENTS,
   projectName: "Build",
+  projectBadge: { key: "dev-1/env-1", name: "Build" },
 };
 
 const drawn = (actor) => {
@@ -48,10 +49,10 @@ describe("the picture beside a comment", () => {
     expect(mark.querySelector(".rail-harness-icon")).toBeNull();
   });
 
-  // The project's icon, as on the strip and everywhere else (#546).
-  it("is the project's own face for the project's agent", () => {
+  // The project's badge, as in the toolbar and everywhere a logo stands (#568).
+  it("is the project's badge for the project's agent", () => {
     const mark = drawn({ kind: "agent", agent_id: "project-01M2SCB" });
-    expect(mark.querySelector('[data-harness-icon="project"] svg.lucide-folders')).not.toBeNull();
+    expect(mark.querySelector('[data-harness-icon="project"] .identity-badge')).not.toBeNull();
     expect(mark.textContent.trim()).toBe("");
   });
 

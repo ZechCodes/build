@@ -1,5 +1,5 @@
-// The icon an agent wears: the project's own agent wears the project's, every
-// other one its provider's logo. Harness artwork is trusted, bundled source;
+// The icon an agent wears: the project's own agent wears its project's badge,
+// every other one its provider's logo. Harness artwork is trusted, bundled source;
 // unknown provider ids receive the app's neutral agent mark rather than
 // borrowing a known provider's identity.
 
@@ -8,7 +8,8 @@ import claudeIcon from "../assets/harnesses/claude.svg?raw";
 import opencodeIcon from "../assets/harnesses/opencode.svg?raw";
 import opencodeDarkIcon from "../assets/harnesses/opencode-dark.svg?raw";
 import piIcon from "../assets/harnesses/pi.svg?raw";
-import { ICON_AGENT, ICON_PROJECT } from "./icons.js";
+import { identityBadgeHtml } from "./environmentIdentity.js";
+import { ICON_AGENT } from "./icons.js";
 import { providerLabel } from "./providerCatalog.js";
 import { esc } from "./text.js";
 
@@ -38,16 +39,15 @@ export function harnessIconHtml(providerId) {
 }
 
 /**
- * The mark of one agent, and the one place that chooses between the project's
- * icon and a provider's logo. `isProjectAgent` is what the cached roster says
- * (core/projectPin.js); a caller that cannot tell leaves it out, and the logo
- * stands. The tooltip names the provider the logo would have shown.
+ * The mark of one agent wherever agents are told apart by provider, and the one
+ * place that chooses between the project's badge and a provider's logo.
+ * `isProjectAgent` is what the cached roster says (core/projectPin.js) and
+ * `projectBadge` that project's `projectBadgeIdentity`: a caller that cannot
+ * tell one of them leaves it out, and the logo stands. The badge's tooltip
+ * names the provider the logo would have shown.
  */
-export function agentIconHtml({ provider = "", isProjectAgent = false } = {}) {
-  if (!isProjectAgent) return harnessIconHtml(provider);
+export function agentIconHtml({ provider = "", isProjectAgent = false, projectBadge = null } = {}) {
+  if (!isProjectAgent || !projectBadge) return harnessIconHtml(provider);
   const title = provider ? ` title="Project agent · ${esc(providerLabel(provider))}"` : "";
-  return `<span class="rail-harness-icon" data-harness-icon="project"${title} aria-hidden="true">${ICON_PROJECT}</span>`;
+  return `<span class="rail-harness-icon" data-harness-icon="project"${title} aria-hidden="true">${identityBadgeHtml(projectBadge)}</span>`;
 }
-
-/** The same choice where agents wear the robot, not their provider's logo. */
-export const agentGlyph = (isProjectAgent) => (isProjectAgent ? ICON_PROJECT : ICON_AGENT);

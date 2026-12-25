@@ -1,12 +1,11 @@
 // The markup of the shade over the side that does not match (#470).
-import { agentGlyph } from "./harnessIcon.js";
-import { ICON_CHEVRON_DOWN, ICON_PROJECT, ICON_TASK, ICON_WORKSPACE } from "./icons.js";
+import { ICON_AGENT, ICON_CHEVRON_DOWN, ICON_PROJECT, ICON_TASK, ICON_WORKSPACE } from "./icons.js";
 import { AGENT_CHOICE, PICK_CHOICE, PROJECT_CHOICE, TASK_CHOICE, TASKS_CHOICE, WORKSPACE_CHOICE } from "./mismatchShadeModel.js";
 import { esc } from "./text.js";
 
 const ICONS = {
   [TASK_CHOICE]: ICON_TASK, [TASKS_CHOICE]: ICON_TASK, [PROJECT_CHOICE]: ICON_PROJECT,
-  [WORKSPACE_CHOICE]: ICON_WORKSPACE,
+  [WORKSPACE_CHOICE]: ICON_WORKSPACE, [AGENT_CHOICE]: ICON_AGENT, [PICK_CHOICE]: ICON_AGENT,
 };
 /** What the choices that open a list open, as `aria-haspopup` names it. */
 const OPENS = { [TASKS_CHOICE]: "menu", [PICK_CHOICE]: "dialog" };
@@ -21,7 +20,7 @@ const wordsHtml = ({ kind, name }) => (name ? `<span class="sr-only">${esc(kind)
 function choiceHtml(choice, index) {
   const opens = OPENS[choice.act];
   return `<button type="button" class="btn shade-choice" data-shade-choice="${index}"${opens ? ` aria-haspopup="${opens}" aria-expanded="false"` : ""}>
-    ${icon(ICONS[choice.act] || agentGlyph(choice.isProjectAgent), "shade-icon")}
+    ${icon(ICONS[choice.act], "shade-icon")}
     <span class="shade-words">${wordsHtml(choice)}</span>
     ${opens ? icon(ICON_CHEVRON_DOWN, "shade-more") : ""}</button>`;
 }

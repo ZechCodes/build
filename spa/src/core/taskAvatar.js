@@ -9,7 +9,7 @@
 // the project's own agent or one standing in a workspace.
 //
 // So the mark resolves from the author. The user keeps their own. The
-// project's agent wears the project's icon and a workspace agent the logo of
+// project's agent wears its project's badge and a workspace agent the logo of
 // the harness it runs on, both through `agentIconHtml` (core/harnessIcon.js),
 // which every other surface draws an agent with.
 //
@@ -49,13 +49,15 @@ export function taskAvatarHtml(actor, context = {}) {
 }
 
 /** An agent author's icon, or nothing where this client knows none. The mark
- *  around it carries the tooltip, so the project's icon needs no second one. */
+ *  around it carries the tooltip, so the project's badge needs no second one. */
 function authorIconHtml(actor, context) {
-  if (isProjectActor(actor, context)) return agentIconHtml({ isProjectAgent: true });
   const provider = harnessOf(actor, context.agentProviders || {}, context.identities || {});
-  return provider ? agentIconHtml({ provider }) : "";
+  const isProjectAgent = isProjectActor(actor, context);
+  return isProjectAgent || provider ? agentIconHtml({ provider, isProjectAgent, projectBadge: context.projectBadge }) : "";
 }
+
+const isAgent = (actor) => actor?.kind === "agent" || actor?.kind === "project_agent";
 
 /** The harness an agent author runs on, as far as this client knows. */
 const harnessOf = (actor, agentProviders, identities) =>
-  (actor?.kind === "agent" ? actor.identity?.provider || identities[actor.agent_id]?.provider || agentProviders[actor.agent_id] || "" : "");
+  (isAgent(actor) ? actor.identity?.provider || identities[actor.agent_id]?.provider || agentProviders[actor.agent_id] || "" : "");

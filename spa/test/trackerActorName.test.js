@@ -25,6 +25,7 @@ const PROJECT = { kind: "agent", agent_id: "project-01M2SCB" };
 const reading = {
   agentLabels: { "agent-01M2A": "tasks-spa · Agent 1" },
   projectName: "Build",
+  projectBadge: { key: "dev-1/env-1", name: "Build" },
 };
 const columns = [{ id: "in_progress", name: "In progress" }];
 

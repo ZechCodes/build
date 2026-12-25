@@ -12,7 +12,7 @@ async function seedConversationExamples(page, theme) {
     const feedAddress = { deviceId, entityId: "", kind: "feed" };
     const feed = (await cache.readCached(feedAddress)).value;
     const [projectAgentRow] = feed.items;
-    // None of them is the project's own agent, which would wear the project's icon.
+    // None of them is the project's own agent, which would wear its badge.
     const codex = { ...projectAgentRow.agents[0], project_role: "worker" };
     const claude = { ...codex, id: "claude-reviewer", ordinal: 2, provider: undefined, name: "Claude Code review" };
     const openCode = { ...codex, id: "opencode-agent", ordinal: 3, provider: "opencode", name: "OpenCode review" };

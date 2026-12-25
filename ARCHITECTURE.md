@@ -2087,8 +2087,8 @@ On a device that keeps alerts, a **request** is an open ask the user holds.
 `alertRequests.js` takes them from the alert cache (`alertStore.js`), as the
 alerts panel does, so the two always agree: asks in an agent's own chat and on
 finished tasks are there, and those that went to an owner because their source
-is muted are not. A snoozed source's ask is listed, as in the panel. Updates are
-only counted, in a note that they need no answer. `requestAnswers.js` answers
+is muted are not. An ask the user holds on a muted agent or task, or from a
+snoozed source, is listed, as in the panel. Updates are only counted, in a note that they need no answer. `requestAnswers.js` answers
 through the panel's own `alertActions.js` `answerAlertAloud`, with the spoken words
 or the options chosen, and that ends the one ask it names. If somebody settled
 it first, voice gets `request_already_ended` and how it ended. A refusal gives
@@ -2128,8 +2128,8 @@ device that reported the change.
 
 On a device that keeps alerts, each open ask the user holds is news once, by its
 alert ID, if it was raised after voice started. The asks come from the same
-cached alerts the bubbles count, so an ask from a muted or snoozed source isn't
-spoken, and `update` alerts never are. One that is cleared or answered before
+cached alerts the bubbles count (`bubbleAlertsOn`), so an ask placed on a muted
+agent or task, or from a snoozed source, isn't spoken, only listed, and `update` alerts never are. One that is cleared or answered before
 voice gets to it is dropped. An ask speaks for the message or review it came
 with, which isn't announced as well. More than three new asks, or several from
 one task or agent, are given as a count. A device without alerts reports a

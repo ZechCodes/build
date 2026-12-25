@@ -10,6 +10,7 @@ import { feedOf } from "./voiceAccount.js";
 import { App } from "../src/appState.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { DEVICES_ADDRESS, writeCached } from "../src/core/localCache.js";
+import { dismissAllNotices } from "../src/core/notify.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { readCachedDevices } from "../src/devices.js";
 import { ownRequests } from "./voiceRequest.js";
@@ -48,7 +49,7 @@ beforeEach(async () => {
   world.selected = null;
   world.message = "always";
 });
-afterEach(() => { unmount(); document.body.replaceChildren(); });
+afterEach(() => { unmount(); dismissAllNotices(); document.body.replaceChildren(); });
 
 const agentIn = (project) => everyAgentRow(world.feed).find((row) => row.project === project);
 

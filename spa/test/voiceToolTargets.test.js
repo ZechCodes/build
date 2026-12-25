@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { deviceKey } from "../src/core/deviceKey.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
+import { dismissAllNotices } from "../src/core/notify.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
 import { ownRequests } from "./voiceRequest.js";
@@ -89,6 +90,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   unmount?.();
+  dismissAllNotices();
   document.body.replaceChildren();
 });
 

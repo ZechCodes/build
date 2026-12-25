@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { notifyNavigationCommitted } from "../src/core/navigationLifetime.js";
+import { dismissAllNotices } from "../src/core/notify.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
@@ -60,7 +61,7 @@ beforeEach(() => {
     settings: { enabled: true, revision: 1, provider: { deviceId: "beast" }, shareAcrossDevices: true,
       permissions: { lookup: "always", create: "always", navigate: "always", answer: "always", message: "always" } } });
 });
-afterEach(() => { unmount?.(); vi.restoreAllMocks(); document.body.replaceChildren(); });
+afterEach(() => { unmount?.(); dismissAllNotices(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 function openChat(projectId) {
   world.selected = projectId && everyAgentRow(world.account.feed).find((row) => row.projectId === projectId).key;

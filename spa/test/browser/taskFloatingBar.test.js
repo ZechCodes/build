@@ -24,6 +24,13 @@ function measure(page) {
 const settleMotion = (locator) => locator.evaluate((node) =>
   Promise.all(node.getAnimations().map((animation) => animation.finished.catch(() => {}))));
 
+/** The height of a field that holds exactly one line of its text. */
+const oneLine = (locator) => locator.evaluate((node) => {
+  const style = getComputedStyle(node);
+  return ["lineHeight", "paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
+    .reduce((height, part) => height + parseFloat(style[part]), 0);
+});
+
 async function parkAtTail(page) {
   await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
   await page.getByRole("button", { name: "Jump to bottom" }).click();
@@ -76,9 +83,9 @@ for (const width of [390, 1280]) {
       await passCollapseDelay(page);
       // Out of use the draft keeps one line, above the row of controls.
       const kept = await measure(page);
-      expect(kept.field.height).toBeCloseTo(resting.field.height, 0);
+      expect(kept.field.height).toBeCloseTo(await oneLine(text), 0);
       expect(kept.field.width).toBeCloseTo(open.field.width, 0);
-      expect(kept.bar.height).toBeCloseTo(resting.bar.height + 40, 0);
+      expect(kept.bar.height - kept.field.height).toBeCloseTo(open.bar.height - open.field.height, 0);
       expect(kept.bar.height).toBeLessThan(open.bar.height);
       expect(await text.inputValue()).toBe(message);
       await text.fill("");

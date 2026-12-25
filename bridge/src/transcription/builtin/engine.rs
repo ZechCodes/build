@@ -1,7 +1,7 @@
 //! Runs the installed engine on one recording.
 
 use super::release::{DECODER, ENCODER, PROGRAM, TOKENS};
-use super::split::{pieces, Ear};
+use super::split::{after_clear_quiet, at_likely_starts, pieces, Ear};
 use crate::transcription::process::{self, Program};
 use crate::transcription::scratch::{Scratch, ScratchRoot};
 use crate::transcription::{text, TranscribeError, Transcriber, WavAudio, SAMPLE_RATE};
@@ -42,7 +42,28 @@ impl EngineTranscriber {
         Self { folder, scratch }
     }
 
-    /// One process for the whole recording, so the model loads once.
+    /// The words of each piece, which the model hears in the parts `split` makes.
+    async fn words(
+        &self,
+        pieces: &[&[i16]],
+        split: fn(&[i16]) -> Vec<&[i16]>,
+    ) -> Result<Vec<String>, TranscribeError> {
+        let parts: Vec<Vec<&[i16]>> = pieces.iter().map(|piece| split(piece)).collect();
+        let flat = parts.concat();
+        let heard = self.listen(&flat).await?;
+        if flat
+            .iter()
+            .zip(&heard)
+            .any(|(part, heard)| repeats_itself(part, heard))
+        {
+            return Err(TranscribeError::LostTrack);
+        }
+        let mut texts = heard.iter().map(|part| part.text.as_str());
+        let words = |parts: &Vec<&[i16]>| joined(texts.by_ref().take(parts.len()));
+        Ok(parts.iter().map(words).collect())
+    }
+
+    /// One process for all the pieces, so the model loads once.
     async fn listen(&self, pieces: &[&[i16]]) -> Result<Vec<Heard>, TranscribeError> {
         let scratch = self.scratch.cut()?;
         let engine = self.folder.join(PROGRAM);
@@ -95,15 +116,40 @@ impl Transcriber for EngineTranscriber {
     async fn transcribe(&self, audio: &WavAudio) -> Result<String, TranscribeError> {
         let samples = audio.samples();
         let pieces = pieces(&samples);
-        let heard = self.listen(&pieces).await?;
-        check_all_heard(&samples, &pieces, &heard)?;
-        let said: Vec<&str> = heard
-            .iter()
-            .map(|piece| piece.text.trim())
-            .filter(|text| !text.is_empty())
+        let mut said = self.words(&pieces, after_clear_quiet).await?;
+
+        let ear = Ear::tuned_to(&samples);
+        let nothing_heard = said.iter().all(String::is_empty);
+        let missed = |piece: &[i16], said: &str| said.is_empty() && ear.hears_speech(piece);
+        let again: Vec<usize> = (0..pieces.len())
+            .filter(|at| nothing_heard || missed(pieces[*at], &said[*at]))
+            .filter(|at| at_likely_starts(pieces[*at]).len() > 1)
             .collect();
-        text::words(said.join(" ").as_bytes())
+        if !again.is_empty() {
+            let retried: Vec<&[i16]> = again.iter().map(|at| pieces[*at]).collect();
+            let words = self.words(&retried, at_likely_starts).await?;
+            for (at, words) in again.into_iter().zip(words) {
+                said[at] = words;
+            }
+        }
+
+        // Text with a piece missing reads as if it were whole, so one missed
+        // piece fails the recording.
+        if pieces
+            .iter()
+            .zip(&said)
+            .any(|(piece, said)| missed(piece, said))
+        {
+            return Err(TranscribeError::SpeechMissed);
+        }
+        text::words(joined(said.iter().map(String::as_str)).as_bytes())
     }
+}
+
+/// The texts that hold words, in order.
+fn joined<'a>(texts: impl Iterator<Item = &'a str>) -> String {
+    let said: Vec<&str> = texts.map(str::trim).filter(|it| !it.is_empty()).collect();
+    said.join(" ")
 }
 
 fn recordings(pieces: &[&[i16]], scratch: &Scratch) -> Result<Vec<OsString>, TranscribeError> {
@@ -113,25 +159,6 @@ fn recordings(pieces: &[&[i16]], scratch: &Scratch) -> Result<Vec<OsString>, Tra
         Ok(scratch.write(&format!("{at}.wav"), &audio)?.into())
     };
     pieces.iter().enumerate().map(write).collect()
-}
-
-/// Text with a piece missing reads as if it were whole, so one bad piece
-/// fails the recording.
-fn check_all_heard(
-    recording: &[i16],
-    pieces: &[&[i16]],
-    heard: &[Heard],
-) -> Result<(), TranscribeError> {
-    let ear = Ear::tuned_to(recording);
-    for (piece, heard) in pieces.iter().zip(heard) {
-        if repeats_itself(piece, heard) {
-            return Err(TranscribeError::LostTrack);
-        }
-        if heard.text.trim().is_empty() && ear.hears_speech(piece) {
-            return Err(TranscribeError::SpeechMissed);
-        }
-    }
-    Ok(())
 }
 
 fn repeats_itself(piece: &[i16], heard: &Heard) -> bool {
@@ -234,6 +261,76 @@ mod tests {
         );
         let silence = transcribed(&line("", 0), &[0; SECOND]).await;
         assert_eq!(silence.unwrap(), "");
+    }
+
+    /// An engine that hears "word" in a part only when the part opens with less
+    /// than three quarters of a second of silence.
+    const DEAF_AFTER_QUIET: &str = r#"
+        export LC_ALL=C
+        for it in "$@"; do case $it in *.wav)
+            opening=$(head -c 25000 "$it" | tail -c 24000 | tr -d '\000' | wc -c)
+            if [ "$opening" -gt 0 ]
+            then echo '{"text": "word", "tokens": ["a"]}'
+            else echo '{"text": "", "tokens": []}'; fi;;
+        esac; done"#;
+
+    #[tokio::test]
+    async fn speech_after_a_quiet_opening_is_heard() {
+        let quiet = |seconds: usize| vec![0; seconds * SECOND];
+        let recording = [quiet(2), sound(3), quiet(3)].concat();
+        assert_eq!(
+            transcribed(DEAF_AFTER_QUIET, &recording).await.unwrap(),
+            "word"
+        );
+        // A piece of a long recording can open with quiet too.
+        let long = [sound(19), quiet(4), sound(10)].concat();
+        assert_eq!(
+            transcribed(DEAF_AFTER_QUIET, &long).await.unwrap(),
+            "word word"
+        );
+    }
+
+    /// An engine that answers `first`, and `then` when run again.
+    fn on_second_thought(first: &str, then: &str) -> String {
+        format!("if mkdir \"$(dirname \"$0\")/ran\" 2>/dev/null; then {first}; else {then}; fi")
+    }
+
+    /// A click, a pause and speech: no clearly quiet opening.
+    fn clicked() -> Vec<i16> {
+        [
+            sound(1)[..SECOND / 10].to_vec(),
+            vec![0; 2 * SECOND],
+            sound(3),
+        ]
+        .concat()
+    }
+
+    #[tokio::test]
+    async fn speech_the_engine_missed_is_tried_again_from_its_likely_start() {
+        let parts = [line("", 0), line("Second try.", 3)].join("; ");
+        let body = on_second_thought(&line("", 0), &parts);
+        assert_eq!(transcribed(&body, &clicked()).await.unwrap(), "Second try.");
+        // Speech too faint to be sure of is tried again as well.
+        let faint: Vec<i16> = clicked().iter().map(|it| it / 50).collect();
+        assert_eq!(transcribed(&body, &faint).await.unwrap(), "Second try.");
+    }
+
+    #[tokio::test]
+    async fn only_the_missed_piece_of_a_recording_is_tried_again() {
+        let recording = [sound(19), vec![0; SECOND], clicked()].concat();
+        let first = [line("Kept.", 2), line("", 0)].join("; ");
+        let then = [line("", 0), line("Found.", 2)].join("; ");
+        let text = transcribed(&on_second_thought(&first, &then), &recording).await;
+        assert_eq!(text.unwrap(), "Kept. Found.");
+    }
+
+    #[tokio::test]
+    async fn speech_missed_twice_fails_the_recording() {
+        let body = on_second_thought(&line("", 0), &[line("", 0), line("", 0)].join("; "));
+        assert_eq!(
+            transcribed(&body, &clicked()).await,
+            Err(TranscribeError::SpeechMissed)
+        );
     }
 
     /// 15 tokens a second is where the engine cuts off a model that never

@@ -33,8 +33,12 @@ Using functions:
 const HANDING_ON: &str = "\
 Using do_in_build:
 - It is your only way to see or change anything in Build. It looks things up and does them for you.
-- For anything about Build, call it once with the whole request. Keep the user's own words, names and numbers. \
-If they say \"it\" or \"that one\", add what they mean. Do not answer from memory or guess.
+- All you know yourself is the names you were given and what is on the user's screen. \
+You do not know what anyone is doing, how far a task is, or what was said.
+- For anything else about Build, and to do anything at all, call it before you say anything. \
+Never guess, and never say that you did something or will do it unless you called it.
+- Call it once with the whole request. Keep the user's own words, names and numbers. \
+If they say \"it\" or \"that one\", add what they mean.
 - Read the answer it returns to the user, and add nothing to it. If it is a question, ask it. \
 Then call it again with what the user replies and what that is about.
 - If it returns unfinished, say that it did not finish. The calls it lists may still have done something, so say what they did.
@@ -44,8 +48,10 @@ Then call it again with what the user replies and what that is about.
 const ON_SCREEN: &str = "\
 What is on the user's screen:
 - After what the user says, there may be Build's note of what is open on their screen. The user did not say it, so never mention the note.
-- It tells you what \"this\" and \"here\" are. If it answers the question, such as \"What project is this?\", answer from it and call nothing.
-- It has only names. For anything else about Build, call a function, and never guess what the note does not say.
+- It tells you what \"this\" and \"here\" are. If the user only asks the name of what is open, such as \"What project is this?\", \
+answer from it and call nothing.
+- It has only names. For anything else about Build, even about what is open, call a function. \
+If nothing is open, that says nothing about the rest of Build.
 - The last note is the current one.";
 
 pub(super) fn instructions(

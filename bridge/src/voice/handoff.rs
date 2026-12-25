@@ -69,7 +69,7 @@ pub(super) fn offer(tools: &ToolDefinitions) -> Result<ToolDefinitions, Protocol
     }
     serde_json::from_value(json!([{
         "name": "do_in_build",
-        "description": "Have Build look something up or do something. Pass on the whole request at once.",
+        "description": "Look anything up in Build, or do anything there, such as open, send, file or change something. Pass on the whole request at once.",
         "parameters": {
             "type": "object",
             "properties": {"request": {

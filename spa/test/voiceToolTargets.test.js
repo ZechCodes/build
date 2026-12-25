@@ -219,6 +219,25 @@ it("finds an agent by its full name and its own project or device, never another
   expect(await call("send_instruction", { agent: "Gardener on Goblin", text: "Stop" })).toMatchObject({ error: "ambiguous" });
 });
 
+it("takes no agent for a project, an unnamed agent or a longer name", async () => {
+  const named = { 0: ["Shed", "Gardener"], 2: ["Agent"] };
+  for (const [at, names] of Object.entries(named)) Object.assign(world.feed.projects[at], { entity_id: `chat-${at}`, projectRoster: {
+    agents: names.map((name) => ({ id: `${name}-${at}`, name, provider: "claude", state: "idle", watched: true })) } });
+  const call = await voice();
+  for (const agent of ["the Shed project", "the Shed project's agent", "Device gardener", "Gardener 2 in Garden"]) {
+    const { error } = await call("send_instruction", { agent, text: "Stop" });
+    expect([agent, error]).toEqual([agent, "no_exact_match"]);
+  }
+});
+
+it("never files into a project for another with a longer name, archived or not", async () => {
+  const call = await voice();
+  expect(await call("create_task", { project: "Garden Goblin", title: "Water the plants" })).toMatchObject({ status: "filed" });
+  world.feed.projects.push({ ...project("old", "Garden Goblin"), archived_at: "2026-12-01T00:00:00Z" });
+  expect(await call("create_task", { project: "Garden Goblin", title: "Water the plants" })).toMatchObject({ error: "no_exact_match" });
+  expect(world.filed.map((entry) => entry.project)).toEqual(["garden"]);
+});
+
 it("never takes a project with no agents or tasks for part of another's name", async () => {
   world.feed.projects.push(project("tools", "Shed Tools"));
   world.tasks.tools = [task("t9", 9, "Sharpen the saw")];
@@ -226,6 +245,17 @@ it("never takes a project with no agents or tasks for part of another's name", a
   expect((await call("read_task", { task: "Sharpen the saw in Shed" })).error).toBe("no_exact_match");
   world.details = { t9: { task: world.tasks.tools[0], timeline: [] } };
   expect(await call("read_task", { task: "Sharpen the saw in Shed Tools" })).toMatchObject({ number: 9 });
+});
+
+it("never takes a workspace's name for part of a project's", async () => {
+  world.feed.projects.push(project("tools", "Shed Tools"));
+  world.tasks.tools = [task("t9", 9, "Sharpen the saw")];
+  world.details = { t9: { task: world.tasks.tools[0], timeline: [] } };
+  const call = await voice();
+  expect(await call("read_task", { task: "Sharpen the saw in Tools" })).toMatchObject({ number: 9 });
+  world.feed.workspaces.push({ id: "w1", name: "Tools", project_id: "garden", projectKey: deviceKey("goblin", "garden"),
+    deviceId: "goblin", entity_id: "w1-chat", status: "ready" });
+  expect((await call("read_task", { task: "Sharpen the saw in Tools" })).error).toBe("no_exact_match");
 });
 
 it.each(["garden", "Garden", "the garden project", "project Garden"])("takes a project the way a person says it: %s", async (spoken) => {

@@ -28,56 +28,142 @@ function spokenForms(value, kind) {
 
 const ownNames = ({ name, number, aliases = [] }) => [name, number, ...aliases].filter(Boolean);
 
-function sameName(row, value) {
+/** Whether `value` is a name of the row, or its name and all its places as Build
+ * writes them. When those words are also the whole name of a place, they mean that. */
+function sameName(row, value, isPlace) {
   const spoken = spokenForms(value, row.kind);
-  return [...ownNames(row), row.qualified].filter(Boolean)
+  return [...ownNames(row), !isPlace && row.qualified].filter(Boolean)
     .some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
 }
 
-/** Words that join a name to its place and say nothing about either. The "s" is
- * what is left of "Garden's". */
-const JOINING = new Set(["in", "on", "from", "at", "of", "for", "the", "s", "project", "device"]);
+const NOUNS = Object.freeze({ devices: "device", environments: "environment", projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
 
-const bareName = (name) => joined(withoutArticle(wordsOf(name)), name);
+/** Words that join a name to its place and say nothing about either. */
+const JOINING = new Set(["in", "on", "from", "at", "of", "for", "the"]);
+const COMMON = new Set([...JOINING, ...Object.values(NOUNS)]);
+const ONE_LETTER = /^\p{L}\p{M}*$/u;
+const TWO_LETTERS = /\p{L}.*\p{L}/u;
+/** Stands where words were taken out, so what was around them never reads as one name. */
+const GAP = " ";
 
-/** `words` without the first run of them that reads as `name`, or null when none does. */
-function without(words, name) {
-  for (const start of words.keys()) {
-    let end = start;
-    let run = "";
-    while (run.length < name.length && end < words.length) run += words[end++];
-    if (run === name) return [...words.slice(0, start), ...words.slice(end)];
+function withName(rows, value, places = []) {
+  const isPlace = places.some((place) => bareName(place) === bareName(value));
+  return rows.filter((row) => sameName(row, value, isPlace));
+}
+
+/** The end of "Garden's", which is no part of a name that begins with an S. */
+const POSSESSIVE = "'s";
+
+/** The words of what was said, with each possessive ending told from the letter S. */
+function saidWords(value) {
+  const [first, ...rest] = value.split(/['’](?=s(?![\p{L}\p{M}\p{N}]))/u).map(wordsOf);
+  return [...first, ...rest.flatMap(([, ...words]) => [POSSESSIVE, ...words])];
+}
+
+/** One more word on a run of them. Two numbers stay apart: "3 #12" is not 312. */
+const withWord = (run, word) => run + (/\p{N}$/u.test(run) && /^\p{N}/u.test(word) ? "." : "") + (word === POSSESSIVE ? "s" : word);
+const bareName = (name) => withoutArticle(wordsOf(name)).reduce(withWord, "") || folded(name);
+
+/** Where `words` read as `name`, as the start and end of each run. "Build's" is
+ * never the name "Build S". */
+function runsOf(words, name) {
+  const wanted = bareName(name);
+  const endsInS = wordsOf(name).at(-1) === "s" && saidWords(name).at(-1) !== POSSESSIVE;
+  return words.flatMap((first, start) => {
+    let end = start + 1;
+    let run = first;
+    while (run.length < wanted.length && wanted.startsWith(run) && end < words.length) run = withWord(run, words[end++]);
+    return run === wanted && !(endsInS && words[end - 1] === POSSESSIVE) ? [[start, end]] : [];
+  });
+}
+const says = (words, name) => runsOf(words, name).length > 0;
+
+const without = (words, [start, end]) => [...words.slice(0, start), GAP, ...words.slice(end)];
+
+/** A run and its `noun`, where that is right beside it: "the Garden project". */
+function withNoun(words, [start, end], noun) {
+  if (words[end] === noun) return [start, end + 1];
+  return [words[start - 1] === noun ? start - 1 : start, end];
+}
+
+const withPossessive = (words, [start, end]) => [start, words[end] === POSSESSIVE ? end + 1 : end];
+
+/** The words left around what was taken out, in the pieces that joining words make of them. */
+function piecesOf(words) {
+  const pieces = [[]];
+  for (const word of words) {
+    if (word === GAP || JOINING.has(word)) pieces.push([]);
+    else pieces.at(-1).push(word);
   }
-  return null;
+  return pieces.filter(({ length }) => length).map((piece) => (piece.length > 1 && piece.at(-1) === POSSESSIVE ? piece.slice(0, -1) : piece));
 }
 
-/** Whether every word belongs to the row's own places. Part of a place's name
- * will do, unless that part is the whole name of another place in `places`. */
-function fromOwnPlaces(words, said, own, places) {
-  const whole = own.filter((place) => without(said, bareName(place)));
-  const unplaced = whole.reduce((left, place) => without(left, bareName(place)) ?? left, words);
-  const belongs = new Set(whole.flatMap(wordsOf));
-  const partial = unplaced.filter((word) => !belongs.has(word));
-  const known = new Set(own.flatMap(wordsOf));
-  return partial.every((word) => known.has(word)) && !places.some((place) => without(partial, bareName(place)));
-}
+/** Whether a piece is enough of a place's name to mean it. A number, a single
+ * letter or a word like "project" is not. */
+const isPartOf = (place, piece) => piece.every((word) => TWO_LETTERS.test(word)) && piece.some((word) => !COMMON.has(word))
+  && ` ${wordsOf(place).join(" ")} `.includes(` ${piece.join(" ")} `);
 
-/** Whether a full name of the row was said along with words of its own project
- * or device and no others: "Garden Tool finder", "Tool finder on Goblin". A name
- * heard only inside its place's longer name was not said. */
-function sameNameAndPlace(row, said, places) {
-  const own = ["project", "device"].filter((place) => place !== row.kind && row[place]).map((place) => row[place]);
-  return ownNames(row).map(bareName).some((name) => {
-    const longer = own.filter((place) => without(wordsOf(place), name) && bareName(place) !== name);
-    const apart = longer.reduce((left, place) => without(left, bareName(place)) ?? left, said);
-    const rest = without(apart, name) && without(said, name).filter((word) => !JOINING.has(word) && word !== row.kind);
-    return Boolean(rest) && fromOwnPlaces(rest, said, own, places);
+/** Whether the words around a name are its own places and nothing else, each
+ * said once, in full or in part. Part of a place's name is not enough when
+ * something else has that whole name. `whole` are the places said in full, which
+ * may share words with the name: "Garden Tool finder". */
+function sayOnlyPlaces(words, own, { whole, heard }) {
+  let rest = words;
+  const unsaid = own.filter(({ noun, place }) => {
+    const [run] = runsOf(rest, place);
+    if (run) rest = without(rest, withPossessive(rest, withNoun(rest, run, noun)));
+    return !run;
+  });
+  const pieces = piecesOf(rest);
+  return pieces.length + own.length > unsaid.length && pieces.every((piece) => {
+    const taken = heard.some((name) => says(piece, name));
+    const at = unsaid.findIndex(({ place }) => isPartOf(place, piece) && (!taken || whole.includes(place)));
+    return at >= 0 && unsaid.splice(at, 1);
   });
 }
 
-function namedWithPlace(rows, value, places = []) {
-  const said = wordsOf(value);
-  return rows.filter((row) => sameNameAndPlace(row, said, places));
+/** Whether a full name of the row was said along with words of its own project
+ * or device and no others: "Garden Tool finder", "Tool finder on Goblin". When
+ * in doubt it was not, as asking again is better than taking the wrong one.
+ * `heard` are the places and rooms that were named in full, and `allowOther` lets
+ * those belong to something else. */
+function sameNameAndPlace(row, said, heard, allowOther) {
+  const names = ownNames(row).filter((name) => says(said, name));
+  if (!names.length) return false;
+  const own = ["project", "device"].filter((noun) => noun !== row.kind && row[noun]).map((noun) => ({ noun, place: row[noun] }));
+  const whole = own.map(({ place }) => place).filter((place) => says(said, place));
+  const isOther = (name) => !allowOther && !whole.some((place) => says(wordsOf(place), name));
+  const [otherPlaces, others] = [heard.places, heard.all].map((all) => all.filter(isOther));
+  const longer = whole.flatMap((place) => runsOf(said, place));
+  const isPlace = ([start, end]) => JOINING.has(said.slice(0, start).findLast((word) => word !== "the"))
+    || longer.some(([from, to]) => from <= start && end <= to && to - from > end - start);
+  const onlyPlaces = (words) => !others.some((name) => says(words, name))
+    && [own, own.toReversed()].some((order) => sayOnlyPlaces(words, order, { whole, heard: heard.all }));
+  return names.some((name) => otherPlaces.every((place) => says(wordsOf(name), place))
+    && runsOf(said, name).some((run) => !isPlace(run) && onlyPlaces(without(said, withNoun(said, run, row.kind)))));
+}
+
+/** A name such as "Agent" or "S" can be said without meaning anything by it. */
+const isTelling = (name) => !COMMON.has(bareName(name)) && !ONE_LETTER.test(bareName(name));
+
+/** Rows with a longer name that was said too, as "Tool finder" is longer than "finder". */
+function saidLonger(rows, fitting, said) {
+  const names = fitting.flatMap(ownNames).map(bareName);
+  return rows.filter((row) => !fitting.includes(row) && ownNames(row).some((name) => !names.includes(bareName(name))
+    && says(said, name) && names.some((short) => says(wordsOf(name), short))));
+}
+
+/** The rows that a name with its place could mean. The words may also be a target
+ * in another place: "Build Relay fixer" may be Relay fixer in Build Relay or in
+ * Build. That is no match of its own, but leaves it uncertain which was meant. */
+function namedWithPlace(rows, value, { places = [], rooms = [] }) {
+  const said = saidWords(value);
+  const heard = (names) => names.filter((name) => says(said, name));
+  const named = { places: heard(places), all: heard([...places, ...rooms]) };
+  const fitting = rows.filter((row) => sameNameAndPlace(row, said, named));
+  if (!fitting.some((row) => ownNames(row).some((name) => isTelling(name) && says(said, name)))) return [];
+  const alsoMeant = rows.filter((row) => sameNameAndPlace(row, said, named, true));
+  return [...new Set([...fitting, ...alsoMeant, ...saidLonger(rows, fitting, said)])];
 }
 
 /** The most names offered for one that nothing has. */
@@ -112,7 +198,6 @@ export function nearNames(rows, value) {
     .slice(0, MOST_NEAR).map(({ row }) => row);
 }
 
-const NOUNS = Object.freeze({ devices: "device", environments: "environment", projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
 const POINTING = /^(?:the )?(?:this|current|open|currently open)(?: (\p{L}+))?$/u;
 
 /** The kinds that "this project" or "the current one" can mean, and none for a name. */
@@ -125,20 +210,20 @@ export function pointedKinds(value, kinds) {
 
 /** `value` is whatever the model called the target: an ID from an earlier
  * answer, a name or a #number. Only a single certain match becomes a row.
- * `places` are the names of every project and device, so that one of them is
- * never taken for another. `open` is the row on screen, when the value may point
- * at it. */
-export function resolveVoiceTarget(value, { rows, places, kinds, complete = true, ids, open, pointing }) {
+ * `places` are the names of every project and device, and `rooms` those of what
+ * is in them, so that one is never taken for another. `open` is the row on
+ * screen, when the value may point at it. */
+export function resolveVoiceTarget(value, { rows, places, rooms, kinds, complete = true, ids, open, pointing }) {
   const name = folded(value);
-  const named = name ? rows.filter((row) => sameName(row, name)) : [];
+  const named = name ? withName(rows, name, places) : [];
   const pointed = pointing && (open || !named.length);
   if (!name || name === "it" || pointed) return resolveOpen(open, named);
   if (ids.issued(name)) return resolveId(name, { rows, kinds, named, ids });
-  return resolveNamed(name, { rows, named, places, complete });
+  return resolveNamed(name, { rows, named, places, rooms, complete });
 }
 
-function resolveNamed(name, { rows, named, places, complete }) {
-  const fitting = named.length ? named : namedWithPlace(rows, name, places);
+function resolveNamed(name, { rows, named, places, rooms, complete }) {
+  const fitting = named.length ? named : namedWithPlace(rows, name, { places, rooms });
   if (fitting.length === 1 && complete) return { row: fitting[0] };
   if (fitting.length) return { code: complete ? "ambiguous" : "incomplete", named: true, choices: fitting };
   return { code: complete ? "no_exact_match" : "incomplete", choices: nearNames(rows, name) };

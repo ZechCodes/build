@@ -396,7 +396,7 @@ const sourceFingerprintParts = {
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
   // #425: alerts.list, by its literal name.
-  "core/alertSync.js": ["e81fea8a", "db8c9e97", "2659f7a5", "43f902b3", "489cca54", "b8d3b013", "16992df8", "ad3f94c4"],
+  "core/alertSync.js": ["f53f5f3c", "f3b315a3", "abd6a822", "f34cac0f", "f700873e", "dd04cdaa", "2dfea143", "b795ba02"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
   // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
   "core/alertActions.js": ["3fb2a065", "45009f5b", "bfa97fd0", "744ee58b", "dbaf266a", "c01e3092", "c68c516a", "bcefc67f"],
@@ -827,7 +827,7 @@ const sourceFingerprintParts = {
   "core/voiceAgent/toolFrames.js": ["478c8c62", "ae6ffa6c", "9f6e6782", "11836f6d", "a7b10f14", "0219003e", "665ad3d5", "59433a6e"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   "core/voiceAgent/wss.js": ["07302426", "35b0bd80", "cd174cce", "28763d87", "d27249da", "9d9a5652", "073cc491", "f9bd6844"],
-  "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
+  "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   "core/watchSetting.js": ["c5ca38d9", "c5fafe39", "bb71399f", "8e2bda84", "6890fc9d", "ab3c0888", "3b6b0024", "4f4138dd"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

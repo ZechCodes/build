@@ -10,7 +10,7 @@ vi.mock("../src/app.js", async () => ({ ...await import("../src/appState.js"), g
 it("distinguishes duplicate task names in choices and the navigation preview", async () => {
   App.devices = [{ id: "machine", name: "Workstation" }];
   const makeRow = (number, project) => context.qualifyVoiceRow({
-    kind: "task", number, name: "Fix layout", badge: { name: project },
+    kind: "task", number, name: "Fix layout", projectName: project,
     target: { kind: "task", deviceId: "machine" },
   });
   const choices = [makeRow(8, "Atlas"), makeRow(21, "Mercury")];

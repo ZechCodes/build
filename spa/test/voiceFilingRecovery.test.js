@@ -15,7 +15,7 @@ vi.mock("../src/core/voiceAgent/dataReads.js", () => ({
 
 const target = { deviceId: "fixture-device", projectId: "fixture-project" };
 const row = { target, qualified: "Fixture project · Fixture machine" };
-const directory = { currentRow: async () => row };
+const directory = { currentRow: async () => row, describe: () => ({ id: "project-1", name: "Fixture project", device: "Fixture machine" }) };
 const lifetime = { current: () => true };
 const commit = async (effect) => effect();
 const receipt = { receipt_incarnation: "original-store", task: null };
@@ -43,11 +43,26 @@ it("files a fresh task after sixteen unsent or uncertain voice filings", async (
   rpc.mockResolvedValueOnce(receipt).mockResolvedValueOnce(filed);
   const plan = filing.taskFilingPlan({ title: "New task" }, row, directory, lifetime, scope);
 
-  await expect(plan.execute(commit)).resolves.toEqual({ status: "filed", number: 24 });
+  const place = { filed_in: { project: "Fixture project", device: "Fixture machine" } };
+  await expect(plan.execute(commit)).resolves.toEqual({ status: "filed", number: 24, ...place,
+    note: "Filed with a title only. It has no description." });
   expect(rpc).toHaveBeenLastCalledWith(target.deviceId, "tasks.file", expect.objectContaining({
     project_id: target.projectId, receipt_incarnation: "original-store", title: "New task",
   }));
   expect(Object.keys(await saved(scope))).toHaveLength(16);
+
+  rpc.mockResolvedValueOnce(receipt).mockResolvedValueOnce(filed);
+  const described = filing.taskFilingPlan({ title: "New task", body: "What it needs" }, row, directory, lifetime, scope);
+  await expect(described.execute(commit)).resolves.toEqual({ status: "filed", number: 24, ...place });
+});
+
+it.each([
+  ["draft_saved", "nothing could be filed there", [{}]],
+  ["unknown", "the bridge never answered", [receipt, null, null]],
+])("does not call it filed when the task is %s because %s", async (status, _, replies) => {
+  replies.forEach((reply) => rpc.mockResolvedValueOnce(reply));
+  const plan = filing.taskFilingPlan({ title: "New task" }, row, directory, lifetime, account(`not-filed-${status}`));
+  await expect(plan.execute(commit)).resolves.toEqual({ status, project: "Fixture project", device: "Fixture machine" });
 });
 
 it("offers one notice across reconnects and only files an unsent draft after Retry", async () => {

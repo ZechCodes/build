@@ -1,8 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { resolveVoiceTarget, voiceHandles } from "../src/core/voiceAgent/resolve.js";
+import { resolveVoiceTarget } from "../src/core/voiceAgent/resolve.js";
+import { voiceTargetIds } from "../src/core/voiceAgent/targetIds.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
+import { createRequestLimits, REQUEST_LIMITS } from "../src/core/voiceAgent/requestLimits.js";
 import { settleVoiceTaskFiling } from "../src/core/voiceAgent/filing.js";
-import { parseVoiceArguments, VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
+import { parseVoiceArguments, voiceToolUsage, VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
 
 const target = (key, name, deviceId, threadId = undefined) => ({
   key, name, kind: "workspace", target: { deviceId, projectId: "p", workspaceId: key, threadId },
@@ -11,30 +13,57 @@ const goblin = target("w1", "Build", "goblin");
 const beast = target("w2", "Build", "beast");
 
 it("never opens an ambiguous or fuzzy name and requires complete coverage for an exact match", () => {
-  const handles = voiceHandles();
-  const resolve = (name, rows, complete = true) => resolveVoiceTarget(name, { rows, complete, handles, revision: 1 });
+  const ids = voiceTargetIds();
+  const resolve = (name, rows, complete = true) => resolveVoiceTarget(name, { rows, kinds: ["workspaces"], complete, ids });
   expect(resolve("Build", [goblin, beast]).choices).toEqual([goblin, beast]);
   expect(resolve("Buil", [goblin]).choices).toEqual([goblin]);
   expect(resolve("Build", [goblin], false)).toMatchObject({ code: "incomplete" });
   expect(resolve("Build", [goblin]).row).toBe(goblin);
 });
 
-it("refuses a handle after its thread or view changes", () => {
-  const handles = voiceHandles();
+it("refuses an ID once its thread is another one, or where another kind of thing is wanted", () => {
+  const ids = voiceTargetIds();
   const chat = target("a1", "Agent", "goblin", "thread-1");
-  const handle = handles.hold(chat, 1);
-  expect(resolveVoiceTarget(handle, { handles, rows: [chat], revision: 1 }).row).toBe(chat);
-  expect(resolveVoiceTarget(handle, { handles, rows: [chat], revision: 2 }).code).toBe("stale");
-  const replacement = target("a1", "Agent", "goblin", "thread-2");
-  expect(resolveVoiceTarget(handle, { handles, rows: [replacement], revision: 1 }).code).toBe("stale");
+  const id = ids.of(chat);
+  const resolve = (rows, kinds = ["workspaces"]) => resolveVoiceTarget(id, { ids, rows, kinds });
+  expect(resolve([chat]).row).toBe(chat);
+  expect(resolve([target("a1", "Agent", "goblin", "thread-2")]).code).toBe("stale");
+  expect(resolve([chat], ["tasks"]).code).toBe("wrong_kind");
 });
 
 it("accepts exactly the declared data and never takes an RPC name, URL or operation ID", () => {
   expect(VOICE_TOOLS.map(({ name }) => name)).toContain("submit_verdict");
   expect(parseVoiceArguments("navigate", { name: "Build", url: "https://example.com" })).toBeNull();
-  expect(parseVoiceArguments("send_instruction", { agent: "v1", text: "Review #1", operation_id: "forged" })).toBeNull();
+  expect(parseVoiceArguments("send_instruction", { agent: "agent-k7p2", text: "Review #1", operation_id: "forged" })).toBeNull();
   expect(parseVoiceArguments("navigate", { name: "Build" })).toEqual({ name: "Build" });
   expect(parseVoiceArguments("set_settings", {})).toBeNull();
+});
+
+it.each([
+  ["navigate", { name: "Harbor", planet: "Mars" }, /planet is not accepted/u],
+  ["send_instruction", { agent: "agent-k7p2" }, /text is missing/u],
+  ["send_instruction", { agent: "agent-k7p2", text: "  " }, /text is missing/u],
+  ["navigate", { name: "Harbor", revision: "two" }, /revision has to be a whole number/u],
+  ["navigate", { name: "Harbor", revision: -1 }, /revision has to be a whole number/u],
+  ["navigate", { name: 7 }, /name has to be text/u],
+  ["create_task", { title: "Mars".repeat(60) }, /title is too long.*192 bytes/u],
+  ["create_task", { title: "Mars", body: "Mars".repeat(700) }, /body is too long.*2400 bytes/u],
+  ["navigate", { name: "Mars\0" }, /name has a character/u],
+  ["get_context", { place: "Mars" }, /place is not accepted.*takes no arguments/u],
+  ["navigate", "Mars", /arguments have to be an object/u],
+  ["fly", {}, /no such tool/u],
+])("says which argument of %s was wrong and why, never what was in it", (name, given, reason) => {
+  expect(parseVoiceArguments(name, given)).toBeNull();
+  const usage = voiceToolUsage(name, given);
+  expect(usage).toMatch(reason);
+  expect(usage).not.toMatch(/Mars|needs nothing|two\b/u);
+});
+
+it("names every wrong argument at once, and stays short whatever was sent", () => {
+  expect(voiceToolUsage("submit_verdict", { task: "#1", revision: "2", note: "hi" }))
+    .toMatch(/note is not accepted.*verdict is missing.*revision has to be a whole number/u);
+  const flood = Object.fromEntries(Array.from({ length: 200 }, (_, at) => [`made_up_${at}_${"x".repeat(200)}`, 1]));
+  expect(voiceToolUsage("navigate", flood).length).toBeLessThan(1000);
 });
 
 it("runs Always without offering a preview and refuses a stale Ask before applying an effect", async () => {
@@ -90,6 +119,28 @@ it("changes nothing for a call made while speaking an update, whatever the permi
   effect.mockClear();
   expect(await handle({ ...createTask, unprompted: false }, life())).toEqual({ status: "filed" });
   expect(effect).toHaveBeenCalledOnce();
+});
+
+it("makes each change of a request once, and no more of them than the limit", async () => {
+  const effect = vi.fn(() => ({ status: "filed" }));
+  const handle = createBuildVoiceDispatch({ preview: vi.fn(), report: vi.fn(), revision: () => 1,
+    prepare: async (_, { title }) => ({ title: "Create a task", change: ["garden", title], execute: (commit) => commit(effect) }),
+    policy: () => ({ check: async () => ({ choice: "always", revision: 1, settings: { enabled: true } }),
+      dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
+  });
+  const onStop = vi.fn();
+  const limits = createRequestLimits({ onStop });
+  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {} };
+  const file = (title, id = title) => limits.run({ id }, (request) =>
+    handle({ name: "create_task", arguments: { title }, request }, life));
+
+  expect(await file("Task 1")).toEqual({ status: "filed" });
+  expect(await file("task  1", "again")).toMatchObject({ status: "already_done" });
+  for (let at = 2; at <= REQUEST_LIMITS.changes; at += 1) expect(await file(`Task ${at}`)).toEqual({ status: "filed" });
+  expect(effect).toHaveBeenCalledTimes(REQUEST_LIMITS.changes);
+  expect(await file("One more")).toBeUndefined();
+  expect(effect).toHaveBeenCalledTimes(REQUEST_LIMITS.changes);
+  expect(onStop).toHaveBeenCalledExactlyOnceWith(expect.anything(), { limit: "changes", done: Array(REQUEST_LIMITS.changes).fill("filed") });
 });
 
 it("asks on screen for a change that arrives before this app has heard the user since an update", async () => {

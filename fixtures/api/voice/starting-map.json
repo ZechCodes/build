@@ -1,0 +1,26 @@
+{
+  "devices": [
+    {
+      "name": "The Beast",
+      "environments": [
+        {"name": "Harbor", "projects": ["Harbor Site"]},
+        {"name": "Lantern", "projects": ["Lantern Notes"]},
+        {"name": "Kettle", "projects": ["Kettle Recipes"]},
+        {"name": "Orchard", "projects": []},
+        {"name": "Quarry", "projects": []},
+        {"name": "Meadow", "projects": []},
+        {"name": "Foundry", "projects": []},
+        {"name": "Attic", "projects": []}
+      ]
+    },
+    {
+      "name": "Goblin",
+      "environments": [
+        {"name": "Kitchen", "projects": ["Kettle Recipes"]},
+        {"name": "Build", "projects": ["Icon Set", "Relay Tools"]},
+        {"name": "Studio", "projects": []}
+      ]
+    }
+  ],
+  "complete": true
+}

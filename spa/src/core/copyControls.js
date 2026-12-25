@@ -4,7 +4,7 @@
 
 import { copyText } from "./clipboard.js";
 import { chooseCodeWrap, codeWraps, restoreCodeWrap } from "./codeWrap.js";
-import { COPY_TEXT_ATTRIBUTE } from "./copyButton.js";
+import { COPY_TEXT_ATTRIBUTE, providedCopyText } from "./copyButton.js";
 import { COPIED_ATTRIBUTE } from "./domPatch.js";
 import { notifyError } from "./notify.js";
 import { writeScrollTop } from "./paintKeepingPlace.js";
@@ -17,6 +17,7 @@ const sayRefused = () =>
 /// What a press copies. The last newline of a block is the renderer's, ending
 /// its last line; pasted into a terminal it would run the command.
 const textFor = (button) => button.getAttribute(COPY_TEXT_ATTRIBUTE)
+  ?? providedCopyText(button)
   ?? button.closest(".md-code-block")?.querySelector(":scope > pre > code")?.textContent.replace(/\n$/, "");
 
 const scrolls = (element) => element.scrollHeight > element.clientHeight

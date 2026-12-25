@@ -8,7 +8,7 @@ const call = vi.hoisted(() => vi.fn());
 vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), deviceCall: () => call }));
 
 const { rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
-const { answerAlert } = await import("../src/core/alertActions.js");
+const { answerAlert, answerAlertAloud, resumeAlertWrites } = await import("../src/core/alertActions.js");
 const { editAlertDraft } = await import("../src/core/alertDrafts.js");
 const { createAlertPanelSlot } = await import("../src/core/alertPanel.js");
 const { wantAlert } = await import("../src/core/alertWanted.js");
@@ -330,5 +330,73 @@ describe("what a screen reader is told", () => {
       await quiet();
     }
     expect(heard).toEqual([UNSENT, UNSENT]);
+  });
+});
+
+describe("an answer the user spoke", () => {
+  const ALPHA = { optionIds: [], text: "Alpha" };
+  const announced = () => new Promise((resolve) => setTimeout(resolve, 150)).then(() => heard);
+  const applied = { applied: true, alert: { ...name, revision: name.revision + 100, state: "answered",
+    resolution: { by: { kind: "user" }, at: minute(50), text: "Alpha" } } };
+  /** Say "Alpha", and end the send with `finish(request)`. */
+  async function speak(finish) {
+    const answering = answerAlertAloud(deviceId, name, ALPHA);
+    await finishNext(finish);
+    return answering;
+  }
+  async function finishNext(finish) {
+    await vi.waitFor(() => expect(held["al-name"]).toBeDefined());
+    const request = held["al-name"];
+    delete held["al-name"];
+    finish(request);
+  }
+  /** The bridge is asked again about a lost reply, once a push has ended the alert. */
+  async function askAgain(reply) {
+    await writeAlerts(deviceId, [reply.alert]);
+    const resumed = resumeAlertWrites(deviceId);
+    await finishNext((request) => request.resolve(reply));
+    await resumed;
+  }
+
+  it("is left to voice to tell when it fails, and the panel shows it", async () => {
+    await open([name]);
+    expect(await speak((request) => request.reject(dropped()))).toMatchObject({ state: "unheard" });
+    await vi.waitFor(() => expect(said()).toBe(UNSENT));
+    expect(part("words").value).toBe("Alpha");
+    expect(await announced()).toEqual([]);
+  });
+
+  it("is left to voice to tell when another answer stands", async () => {
+    await open([name]);
+    expect(await speak((request) => request.resolve(beaten(name)))).toMatchObject({ state: "standing" });
+    await vi.waitFor(() => expect(said()).toBe(LOST));
+    expect(await announced()).toEqual([]);
+  });
+
+  it("leaves a half-written answer as a draft when it goes through", async () => {
+    await open([name]);
+    write("Beta, or");
+    expect(await speak((request) => request.resolve(applied))).toMatchObject({ state: "applied" });
+    await vi.waitFor(() => expect(part("ending").hidden).toBe(false));
+    expect(part("ending").textContent).toContain("Beta, or");
+    expect(said()).toBe("");
+    expect(await announced()).not.toContain(LOST);
+  });
+
+  it("does the same when its reply was lost and it is asked about again", async () => {
+    await open([name]);
+    write("Beta, or");
+    await speak((request) => request.reject(dropped()));
+    await askAgain(applied);
+    await vi.waitFor(() => expect(said()).toBe(""));
+    expect(part("ending").textContent).toContain("Beta, or");
+    expect(await announced()).not.toContain(LOST);
+  });
+
+  it("is told to a screen reader when a page opened later learns it lost", async () => {
+    await open([name]);
+    await speak((request) => request.reject(dropped()));
+    await askAgain(beaten(name));
+    await vi.waitFor(() => expect(heard).toEqual([LOST]));
   });
 });

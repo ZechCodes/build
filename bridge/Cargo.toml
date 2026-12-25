@@ -46,7 +46,7 @@ semver = "1"
 toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
-hyper = { version = "=1.10.1", features = ["server", "http1"] }
+hyper = { version = "=1.10.1", features = ["client", "server", "http1"] }
 hyper-util = { version = "=0.1.20", features = ["server", "http1", "tokio", "service"] }
 tower-http = { version = "=0.6.11", default-features = false, features = ["cors", "limit"] }
 tokio-rustls = { version = "=0.26.4", default-features = false, features = ["aws-lc-rs", "tls12"] }
@@ -82,6 +82,9 @@ socket2 = { version = "0.6", features = ["all"] }
 jiff = { version = "0.2.37", features = ["tzdb-bundle-always"] }
 flate2 = "1"
 tar = "0.4"
+# The transcription engine's upstream archives are .tar.bz2 (#557). Built from
+# the crate's own Rust port, so no C library is linked.
+bzip2 = "0.6.1"
 # Sealed push content (#200, `notify/seal.rs`): ECDH P-256, HKDF-SHA256 and
 # AES-256-GCM, the scheme in `planning/v2/Push Content Security Checklist.md`.
 # Pinned to the versions webrtc already resolves, so the lock gains no

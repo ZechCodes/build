@@ -13,6 +13,10 @@ pub(super) const ARGUMENT_BYTES: usize = 4096;
 pub(crate) const TOOL_REQUEST_BYTES: usize = 12 * 1024;
 pub(super) const TOOL_WORK_BUDGET_MS: u64 = 12_000;
 pub(super) const EDGEIN_RESULT_TIMEOUT_SECS: u64 = 300;
+/// The model's room for all the results of one turn together. Text takes no more
+/// tokens than bytes, so any one result fits. The app shares it out when a turn
+/// makes several calls, spa/src/core/voiceAgent/replyRoom.js.
+pub(super) const EDGEIN_RESULT_TOKENS: u64 = ARGUMENT_BYTES as u64;
 // EdgeIn starts its timer before emitting the call. Retire at the bridge
 // first to leave time for the call and result to cross the provider socket.
 const RESULT_LIFETIME: Duration = Duration::from_secs(EDGEIN_RESULT_TIMEOUT_SECS - 5);
@@ -217,6 +221,11 @@ impl PendingCalls {
         }
         self.pending.remove(&result.call_id);
         Ok(())
+    }
+
+    /// The turn that is waiting for a call's result.
+    pub(super) fn turn_of(&self, call_id: &str) -> Option<u64> {
+        self.pending.get(call_id).map(|call| call.turn)
     }
 
     pub(super) fn next_deadline(&self) -> Option<Instant> {

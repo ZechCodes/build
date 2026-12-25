@@ -1,0 +1,59 @@
+{
+  "about": "Synthetic. Written from the published protocol, never recorded from a model. {\"samples\":n} stands for n samples of base64 PCM16.",
+  "source": [
+    "https://github.com/NVIDIA/NeMo-Speech.cpp/blob/0ebf18b708e45a699177cb90814f81217eb0e598/docs/api.md#voicechat-websocket-v1realtime-and-realtime",
+    "https://github.com/NVIDIA/NeMo-Speech.cpp/blob/0ebf18b708e45a699177cb90814f81217eb0e598/docs/s2s/clients.md"
+  ],
+  "readiness": "/v1/realtime/health",
+  "socket": "/v1/realtime",
+  "input_step_ms": 160,
+  "output": { "rate": 24000, "packet_samples": 1920 },
+  "session": [
+    { "server": { "type": "session.created", "event_id": "event_1" } },
+    {
+      "client": {
+        "type": "session.update",
+        "session": {
+          "audio": {
+            "input": { "format": { "type": "audio/pcm", "rate": 24000 } },
+            "output": { "format": "pcm16" }
+          },
+          "instructions": "You are the Build voice agent.",
+          "tools": [
+            {
+              "name": "find_task",
+              "description": "Find a task by its title.",
+              "parameters": {
+                "type": "object",
+                "properties": { "title": { "type": "string" } },
+                "required": ["title"]
+              }
+            }
+          ]
+        }
+      }
+    },
+    { "server": { "type": "session.updated", "event_id": "event_2" } },
+    { "client": { "type": "input_audio_buffer.append", "audio": { "samples": 960 } } },
+    { "server": { "type": "input_audio_buffer.speech_started", "event_id": "event_3" } },
+    { "server": { "type": "conversation.item.input_audio_transcription.completed", "event_id": "event_4", "transcript": "Where is the garden task?" } },
+    { "server": { "type": "input_audio_buffer.speech_stopped", "event_id": "event_5" } },
+    { "server": { "type": "response.created", "event_id": "event_6" } },
+    { "server": { "type": "response.function_call_arguments.done", "event_id": "event_7", "call_id": "call_123", "name": "find_task", "arguments": "{\"title\":\"garden\"}" } },
+    { "server": { "type": "response.done", "event_id": "event_8" } },
+    {
+      "client": {
+        "type": "conversation.item.create",
+        "item": { "type": "function_call_output", "status": "completed", "call_id": "call_123", "output": "{\"status\":\"open\"}" }
+      }
+    },
+    { "server": { "type": "response.created", "event_id": "event_9" } },
+    { "server": { "type": "response.output_audio.delta", "event_id": "event_10", "delta": { "samples": 1920 } } },
+    { "server": { "type": "response.output_audio.delta", "event_id": "event_11", "delta": { "samples": 1920 } } },
+    { "server": { "type": "response.output_audio.done", "event_id": "event_12" } },
+    { "server": { "type": "response.output_audio_transcript.done", "event_id": "event_13", "transcript": "It is open." } },
+    { "server": { "type": "response.done", "event_id": "event_14" } },
+    { "client": { "type": "session.close" } },
+    { "server": { "type": "session.end", "event_id": "event_15" } }
+  ]
+}

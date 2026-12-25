@@ -127,15 +127,16 @@ function loadedMedia(body) {
  *  each page a base64 string the shared Blob helper decodes independently. */
 export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
   const answered = new Map();
+  const readRange = (path, offset) => call("tasks.attachment", {
+    task_id: taskId, path, ...(offset ? { offset } : {}), length: WIRE_RANGE_BYTES,
+  }, { priority: "background" });
   const bodies = createCachedBodies({
     addressOf: (path) => deviceId && taskId
       ? { deviceId, entityId: taskId, kind: ATTACHMENT_RECORD_KIND, sub: path }
       : null,
     fetchMissing: (paths) => Promise.all(paths.map(async (path) => ({
       path,
-      body: await readAttachmentPages((offset) => call("tasks.attachment", {
-        task_id: taskId, path, ...(offset ? { offset } : {}), length: WIRE_RANGE_BYTES,
-      }, { priority: "background" })),
+      body: await readAttachmentPages((offset) => readRange(path, offset)),
     }))),
     valueOf: ({ path, body }) => {
       const value = { mime: body.mime, size: body.size, content_b64: body.pages };
@@ -165,10 +166,25 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
     return body;
   }
 
+  /** The start of a file, for a preview that shows no more: the copy already
+   *  held if there is one, and otherwise one range that is not kept. */
+  async function firstPartOf(path, fresh) {
+    if (!fresh) {
+      await bodies.hydrate([path]);
+      if (hasAllBytes(bodyOf(path))) return loadedMedia(bodyOf(path));
+    }
+    const answer = await readRange(path, 0);
+    const size = Number(answer?.size) || 0;
+    const { content, length } = partAt(answer, 0, size);
+    return { mime: answer?.mime, size, pages: [content], partial: length < size };
+  }
+
   let swept;
   return {
-    /** `fresh` asks the wire again past a copy already kept, for a Retry. */
-    async load(path, { fresh = false } = {}) {
+    /** `fresh` asks the wire again past a copy already kept, for a Retry.
+     *  `firstPart` is enough of a large file to start reading it. */
+    async load(path, { fresh = false, firstPart = false } = {}) {
+      if (firstPart) return firstPartOf(path, fresh);
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;
       const body = await completeBody(path, fresh);

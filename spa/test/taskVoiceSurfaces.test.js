@@ -72,7 +72,11 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       }),
       ...options,
     });
-    await vi.waitFor(() => expect(root.querySelector(".composer-mic")?.hidden).toBe(false));
+    // The paperclip stands from the task's first paint, the microphone only where it can be used.
+    await vi.waitFor(() => {
+      expect(root.querySelector(".composer-attach")?.hidden).toBe(false);
+      expect(root.querySelector(".composer-mic").hidden).toBe(model !== "astra" && recorder.state().phase === "idle");
+    });
     return mounted;
   }
   async function mount(over = {}) {
@@ -604,14 +608,15 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     model = "sol";
     await mount();
     await vi.waitFor(() => expect(mic().title).toBe("Recordings can’t reach Sol through Codex."));
+    expect(mic().hidden).toBe(true);
     mic().click();
     expect(recorder.start).not.toHaveBeenCalled();
-    expect(notifyError).toHaveBeenCalledWith("Recordings can’t reach Sol through Codex.");
     view.dispose();
     model = "astra";
     await standInRecorder();
     await mount();
     await canListen();
+    expect(mic().hidden).toBe(false);
     expect(recorder.start).not.toHaveBeenCalled();
     mic().click();
     expect(recorder.start).toHaveBeenCalledOnce();

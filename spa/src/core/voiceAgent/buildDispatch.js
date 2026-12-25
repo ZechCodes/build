@@ -1,13 +1,15 @@
+import { onItsOwn } from "./listAnswers.js";
 import { voiceToolOnlyReads } from "./permissionRows.js";
-import { parseVoiceArguments } from "./toolDefinitions.js";
+import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
-/** Names go to the model only where it may look things up without asking. */
-async function refusalOf(plan, gate) {
+/** Names go to the model only where it may look things up without asking. A
+ * plan's `packed` refuses with as many of them as there is room for. */
+async function refusalOf(plan, gate, fit = onItsOwn) {
   if (!plan?.choices) return plan || refusal("unavailable");
-  const { choices, ...answer } = plan;
+  const { choices, onShared, ...answer } = plan.packed ? await fit(plan.packed) : plan;
   if (!choices.length) return answer;
-  const shared = await gate.dispatch("get_context", () => choices);
+  const shared = await gate.dispatch("get_context", () => { onShared?.(); return choices; });
   return shared.status === "ran" ? { ...answer, choices: shared.value } : answer;
 }
 
@@ -33,8 +35,8 @@ async function selectExecution({ call, gate, permission, asks, owned, ...rest })
   return owned.current() && latest.revision === permission.revision ? execute : refusal("stale");
 }
 
-async function runExecution(execute, commit) {
-  try { return await execute(commit) ?? refusal("failed"); }
+async function runExecution(execute, commit, fit) {
+  try { return await execute(commit, fit) ?? refusal("failed"); }
   catch { return refusal("failed"); }
 }
 
@@ -47,21 +49,24 @@ const nobodyAsked = (call) => call.unprompted && !voiceToolOnlyReads(call.name);
 const needsScreen = (call, permission) =>
   permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 
+/** A plan's `change` lists what it acts on and its content. One request makes the
+ * same change once, so a repeat is answered before anything is shown or sent. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, revision, definitions }) {
   return async (call, lifetime) => {
     if (nobodyAsked(call)) return refusal("user_must_ask");
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
-    if (!args) return refusal("invalid_arguments");
+    if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
     const held = revision();
     const current = () => lifetime.isCurrent() && revision() === held;
-    const owned = { ...lifetime, current, revision: held };
+    const owned = { ...lifetime, current, revision: held, spokenSince: call.spokenSince, heardAt: call.heardAt };
     const gate = policy(current);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");
     const plan = await prepare(call.name, args, initial.settings, owned);
     if (!current()) return refusal("stale");
-    if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate);
-    return executePlan({ call, gate, plan, initial, preview, report, owned });
+    if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate, owned.fit);
+    const execute = () => executePlan({ call, gate, plan, initial, preview, report, owned });
+    return plan.change ? call.request.change([call.name, ...plan.change], execute) : execute();
   };
 }
 
@@ -77,7 +82,7 @@ async function executePlan({ call, gate, plan, initial, preview, report, owned }
   const asks = needsScreen(call, permission);
   const execute = await selectExecution({ call, gate, plan, permission, asks, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
-  const outcome = await runExecution(execute, commit);
+  const outcome = await runExecution(execute, commit, owned.fit);
   if (outcome.status || (outcome.error && (plan.confirm || asks))) report(plan, outcome);
   return outcome;
 }

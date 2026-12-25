@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{archive, PinnedArchive, RIFT_VERSION};
+use crate::staged_install::{remove_abandoned_staging, InstallLock, LockError, Staging};
 
 const MAX_ARCHIVE: usize = 32 * 1024 * 1024;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(120);
 const BUSY_RETRIES: u32 = 10;
 const BUSY_PAUSE: Duration = Duration::from_millis(20);
-const STAGING_PREFIX: &str = ".staging-";
 
 /// What an attempt is doing, for the progress line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -144,10 +144,10 @@ impl Installer {
 
     fn place(&self, binary: &[u8], destination: &Path) -> Result<(), InstallError> {
         crate::private_dir::create_all(&self.bin_dir).map_err(storage)?;
-        let _lock = InstallLock::take(&self.bin_dir)?;
+        let _lock = InstallLock::take(&self.bin_dir).map_err(locked)?;
         remove_abandoned_staging(&self.bin_dir).map_err(storage)?;
         let staging = Staging::create(&self.bin_dir).map_err(storage)?;
-        let staged = staging.0.join("rift");
+        let staged = staging.path().join("rift");
         write_executable(&staged, binary).map_err(storage)?;
         self.check_once_closed(&staged)?;
         publish(&staged, destination)
@@ -172,6 +172,13 @@ impl Installer {
 
 fn storage(error: std::io::Error) -> InstallError {
     InstallError::Storage(error.to_string())
+}
+
+fn locked(error: LockError) -> InstallError {
+    match error {
+        LockError::Busy => InstallError::Busy,
+        LockError::Storage(error) => storage(error),
+    }
 }
 
 /// A dangling link is a file somebody put there too, so links are not followed.
@@ -202,87 +209,4 @@ fn write_executable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
-}
-
-/// Held for the whole placement, across bridges sharing this home.
-struct InstallLock(fs::File);
-
-impl InstallLock {
-    fn take(bin_dir: &Path) -> Result<Self, InstallError> {
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(bin_dir.join(".install.lock"))
-            .map_err(storage)?;
-        rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-            .map_err(|_| InstallError::Busy)?;
-        Ok(Self(file))
-    }
-}
-
-impl Drop for InstallLock {
-    fn drop(&mut self) {
-        // A forked child can retain the file description until it execs.
-        // Explicitly release the flock when this attempt finishes placement.
-        while rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock)
-            == Err(rustix::io::Errno::INTR)
-        {}
-    }
-}
-
-/// A private folder beside the destination, removed however the attempt ends.
-struct Staging(PathBuf);
-
-impl Staging {
-    fn create(bin_dir: &Path) -> std::io::Result<Self> {
-        let path = bin_dir.join(format!("{STAGING_PREFIX}{}", uuid::Uuid::new_v4()));
-        crate::private_dir::create_all(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// What a bridge that died mid-install left. Called under the install lock,
-/// so no live attempt owns any of it.
-fn remove_abandoned_staging(bin_dir: &Path) -> std::io::Result<()> {
-    for entry in fs::read_dir(bin_dir)? {
-        let entry = entry?;
-        let staged = entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(STAGING_PREFIX);
-        if staged && entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod lock_tests {
-    use super::{InstallError, InstallLock};
-
-    #[test]
-    fn releasing_the_install_lock_allows_retry_with_a_retained_descriptor() {
-        let bin = tempfile::tempdir().unwrap();
-        let held = InstallLock::take(bin.path()).unwrap();
-        // Like a child suspended before exec, the duplicate retains the open
-        // file description even after the owning attempt closes its handle.
-        let retained = held.0.try_clone().unwrap();
-        assert!(matches!(
-            InstallLock::take(bin.path()),
-            Err(InstallError::Busy)
-        ));
-        drop(held);
-        let next = InstallLock::take(bin.path());
-        drop(retained);
-        next.expect("the previous install has finished");
-    }
 }

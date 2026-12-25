@@ -14,6 +14,12 @@ protocol versions; see
   (off, when the model can't take audio, or always) and what does it: a server
   with OpenAI's `/v1/audio/transcriptions`, or a program on the machine. After
   Stop the text joins the draft to edit and send (#556, wire 3.72.0).
+- Experimental: talk to Build. A voice agent in the browser and desktop app
+  answers questions about your work, moves around the app and acts through the
+  same permissions and approvals as the screen. It is off until a machine runs a
+  supported voice model and names it in `~/.build/voice.json`, and each user
+  turns it on in App settings. Build ships no model. See the
+  [setup guide](docs/voice-agent.md) (#1883, wire 3.71.0).
 - `thread.user_messages` lists where the user's own messages are in a
   conversation, without their text. The app marks every one of them at the
   chat's right edge before loading the history around it, and pressing a mark

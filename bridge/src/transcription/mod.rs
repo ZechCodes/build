@@ -9,6 +9,7 @@
 //! Nothing here logs audio, text or the server key.
 
 mod audio;
+pub mod builtin;
 mod command;
 mod config;
 mod error;

@@ -4,6 +4,7 @@
 //! answers a job to ask about. A finished job is kept for a while, because
 //! the answer that carried its text may be lost on the way.
 
+use super::builtin::EngineService;
 use super::command::CommandTranscriber;
 use super::scratch::ScratchRoot;
 use super::server::ServerTranscriber;
@@ -54,26 +55,36 @@ struct Job {
 pub struct TranscriptionService {
     store: SettingsStore,
     scratch: ScratchRoot,
+    engine: Arc<EngineService>,
     jobs: Mutex<HashMap<String, Job>>,
     running: Arc<Semaphore>,
 }
 
 impl TranscriptionService {
     pub fn open(state_root: &Path) -> Arc<Self> {
+        let scratch = ScratchRoot::open(state_root);
         Arc::new(Self {
             store: SettingsStore::open(state_root),
-            scratch: ScratchRoot::open(state_root),
+            engine: EngineService::open(state_root, scratch.clone()),
+            scratch,
             jobs: Mutex::default(),
             running: Arc::new(Semaphore::new(MAX_RUNNING)),
         })
     }
 
     pub fn settings(&self) -> SettingsView {
-        self.store.settings().view()
+        self.store.settings().view(self.engine.is_installed())
     }
 
     pub fn configure(&self, update: SettingsUpdate) -> Result<SettingsView, SettingsError> {
-        self.store.update(update).map(|settings| settings.view())
+        let installed = self.engine.is_installed();
+        let settings = self.store.update(update, installed)?;
+        Ok(settings.view(installed))
+    }
+
+    /// Build's own engine: its install, and removing it.
+    pub fn engine(&self) -> &Arc<EngineService> {
+        &self.engine
     }
 
     /// Start transcribing with the settings as they are now, and answer the
@@ -102,7 +113,7 @@ impl TranscriptionService {
     }
 
     fn transcriber(&self, settings: Settings) -> Result<Box<dyn Transcriber>, TranscribeError> {
-        if !settings.ready() {
+        if !settings.ready(self.engine.is_installed()) {
             return Err(TranscribeError::NotConfigured);
         }
         Ok(match settings.transcriber {
@@ -111,6 +122,11 @@ impl TranscriptionService {
                 settings.command,
                 self.scratch.clone(),
             )),
+            TranscriberKind::BuiltIn => Box::new(
+                self.engine
+                    .transcriber()
+                    .ok_or(TranscribeError::NotConfigured)?,
+            ),
         })
     }
 

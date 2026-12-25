@@ -11,7 +11,7 @@ const modules = {
   voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
   controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js",
   http: "src/core/httpConnections.js", tasks: "src/core/trackerCache.js",
-  notify: "src/core/notify.js",
+  notify: "src/core/notify.js", toolFrames: "src/core/voiceAgent/toolFrames.js",
 };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 
@@ -22,7 +22,7 @@ function mountVoiceFixture() {
   let state = {
     enabled: true, canStart: true, canTakeOver: false, connection: "off", mic: "released",
     playback: "idle", mode: "open", hold: false, muted: false, pressed: false, inputLevel: 0,
-    outputLevel: 0, error: null, shortcut: null, destination: null,
+    outputLevel: 0, error: null, shortcut: null, destination: null, ignored: false,
   };
   const update = (patch) => {
     state = { ...state, ...patch };
@@ -39,6 +39,7 @@ function mountVoiceFixture() {
     setMode(mode) { update({ mode, mic: mode === "ptt" ? "muted" : "ready" }); },
     setShortcut(shortcut) { update({ shortcut }); },
     setMuted(muted) { update({ muted, mic: muted || state.mode === "ptt" ? "muted" : "ready" }); },
+    answerIgnored() { events.push(["answer"]); update({ ignored: false }); },
     setHold(hold) { update({ hold, playback: "idle", outputLevel: 0 }); },
     press(owner) { events.push(["press", owner]); update({ pressed: true, mic: "ready" }); return true; },
     release(owner) {
@@ -164,6 +165,119 @@ it("keeps desktop voice beside cache-backed navigation and keeps a held press th
   }, { width: 1280, height: 800 });
 }, 40_000);
 
+const notice = "Was that for voice?";
+const spokenStatus = (page) => page.locator('.sr-only[role="status"]').filter({ hasText: "Answer" }).textContent();
+
+it("asks beside the desktop controls whether ignored speech was for voice", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const header = page.locator("#toolbar .toolbar");
+    const controls = header.locator("[data-voice-toolbar]");
+    await action(controls, "start").click();
+    const answer = action(controls, "answer");
+    expect(await answer.isVisible()).toBe(false);
+    for (const width of [1280, 1024, 901]) {
+      await page.setViewportSize({ width, height: 800 });
+      await update(page, { ignored: false });
+      const before = await action(controls, "stop").boundingBox();
+      await update(page, { ignored: true });
+      expect(await controls.getByText(notice).isVisible()).toBe(true);
+      await expect.poll(() => header.evaluate(coveredControls,
+        ['[data-voice-action="answer"]', '[data-voice-action="mute"]', '[data-voice-action="stop"]']), { message: `${width}px` }).toEqual([]);
+      expect(await action(controls, "stop").boundingBox(), `${width}px`).toEqual(before);
+      expect(await header.evaluate((bar) => bar.scrollWidth - bar.clientWidth), `${width}px`).toBeLessThanOrEqual(0);
+      const cut = await controls.getByText(notice).evaluate((words) => words.scrollWidth - words.clientWidth);
+      if (width !== 901) expect(cut, `${width}px`).toBeLessThanOrEqual(0);
+      await captureLayout(page, `voice-ignored-desktop-${width}.png`);
+    }
+    expect(await spokenStatus(page)).toBe("Was that for voice? Press Answer to get a reply.");
+    expect(await page.evaluate(() => document.activeElement?.dataset.voiceAction)).not.toBe("answer");
+    await answer.click();
+    expect(await events(page)).toEqual(["start", "answer"]);
+    expect(await answer.isVisible()).toBe(false);
+    expect(await page.locator('.sr-only[role="status"]').filter({ hasText: "Answer" }).count()).toBe(0);
+  }, { width: 1280, height: 800 });
+}, 40_000);
+
+const focusedAction = (page) => page.evaluate(() => document.activeElement?.dataset.voiceAction);
+
+/** Presses Answer, or lets its question go away, and then presses Enter again. */
+async function pressesEnterOnAnswer(page, controls, withdrawn) {
+  await update(page, { ignored: true });
+  await action(controls, "answer").focus();
+  if (withdrawn) await update(page, { ignored: false });
+  else await page.keyboard.press("Enter");
+  expect(await focusedAction(page)).toBe("mute");
+  await page.keyboard.press("Enter");
+  expect(await action(controls, "mute").getAttribute("aria-pressed")).toBe("true");
+  await page.keyboard.press("Enter");
+  expect(await action(controls, "stop").isVisible()).toBe(true);
+}
+
+it("never ends voice when Enter is pressed again after Answer", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const controls = page.locator("#toolbar [data-voice-toolbar]");
+    await action(controls, "start").click();
+    for (const withdrawn of [false, true]) await pressesEnterOnAnswer(page, controls, withdrawn);
+    await update(page, { ignored: true });
+    await action(controls, "answer").focus();
+    await update(page, { ignored: false, mode: "ptt" });
+    expect(await focusedAction(page)).toBe("settings");
+    expect(await events(page)).toEqual(["start", "answer"]);
+
+    // The focus stays where the user put it.
+    await update(page, { ignored: true, mode: "open" });
+    await action(controls, "hold").focus();
+    await update(page, { ignored: false });
+    expect(await focusedAction(page)).toBe("hold");
+  }, { width: 1280, height: 800 });
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    await update(page, { connection: "live", mic: "ready" });
+    await page.locator("#voice-mobile .voice-strip").tap();
+    const tray = page.locator("#voice-mobile").getByRole("dialog", { name: "Voice controls" });
+    for (const withdrawn of [false, true]) await pressesEnterOnAnswer(page, tray, withdrawn);
+    expect(await events(page)).toEqual(["answer"]);
+  }, { width: 375, height: 812, hasTouch: true, isMobile: true });
+}, 40_000);
+
+it("asks on a phone with the tray closed and open", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const phone = page.locator("#voice-mobile");
+    const strip = phone.locator(".voice-strip");
+    const tray = phone.getByRole("dialog", { name: "Voice controls" });
+    await strip.waitFor();
+    await update(page, { connection: "live", mic: "ready" });
+    const closed = phone.locator(".voice-strip + .voice-ignored");
+    const strips = [await strip.boundingBox(), await page.locator("#console-region").boundingBox()];
+    await update(page, { ignored: true });
+    expect(await closed.isVisible()).toBe(true);
+    expect([await strip.boundingBox(), await page.locator("#console-region").boundingBox()]).toEqual(strips);
+    const button = await action(closed, "answer").boundingBox();
+    expect(button.height).toBeGreaterThanOrEqual(38);
+    await captureLayout(page, "voice-ignored-phone-strip.png");
+    await closed.getByText(notice).evaluate((words) => {
+      const { left, top, height } = words.getBoundingClientRect();
+      document.elementFromPoint(left + 4, top + height / 2).click();
+    });
+    expect(await tray.isVisible()).toBe(true);
+    expect(await closed.isVisible()).toBe(false);
+    expect(await tray.getByText(notice).isVisible()).toBe(true);
+    await captureLayout(page, "voice-ignored-phone-tray.png");
+    await action(tray, "answer").tap();
+    expect(await events(page)).toEqual(["answer"]);
+    expect(await tray.getByText(notice).isVisible()).toBe(false);
+    await swipe(page, ".voice-tray-grip", 44);
+    await update(page, { ignored: true });
+    await action(closed, "answer").tap();
+    expect(await events(page)).toEqual(["answer", "answer"]);
+    expect(await tray.isVisible()).toBe(false);
+    expect(await closed.isVisible()).toBe(false);
+  }, { width: 375, height: 812, hasTouch: true, isMobile: true });
+}, 40_000);
+
 it("shares one phone tray between Workspace and the full-screen Inbox", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
@@ -218,6 +332,26 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     await strip.tap();
     await action(controls, "stop").tap();
     expect(await events(page)).toEqual(["start", "press", "release", "stop"]);
+  }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
+it("keeps every notice off the phone voice strip", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const strip = page.locator(".voice-strip");
+    await strip.waitFor();
+    for (const kind of ["success", "error"]) {
+      await page.evaluate((kind) => {
+        window.__layoutModules.notify[kind === "error" ? "notifyError" : "notifySuccess"]("Task 7 was filed");
+      }, kind);
+      const notice = page.locator(`#notices .notice.${kind}`);
+      await notice.waitFor();
+      const box = await notice.boundingBox();
+      expect(box.y + box.height, kind).toBeLessThan((await strip.boundingBox()).y);
+    }
+    await captureLayout(page, "voice-phone-notices.png");
+    await strip.tap();
+    expect(await page.getByRole("dialog", { name: "Voice controls" }).isVisible()).toBe(true);
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
 
@@ -392,8 +526,8 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture({ kind = "http", hello } = {}) {
-  const { app, cache, controller, contexts, events, http, preference, runtime, toolbar, voice } = window.__layoutModules;
+async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting } = {}) {
+  const { app, cache, controller, contexts, events, http, preference, runtime, toolbar, toolFrames, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = kind === "http"
     ? { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false }
@@ -410,7 +544,9 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
   let track;
   let gateOpen = false;
   let providerTools;
+  let frames;
   const announced = [];
+  const called = [];
   navigator.mediaDevices.getUserMedia = async () => {
     stats.grants++;
     syntheticAudio = new AudioContext();
@@ -421,15 +557,20 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
     [track] = destination.stream.getAudioTracks();
     return destination.stream;
   };
-  const epoch = { bridge_epoch: "voice-fixture-epoch" };
+  const epoch = { bridge_epoch: greeting?.bridge_epoch ?? "voice-fixture-epoch" };
   const reached = () => kind === "http"
     ? { transport: kind, transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test" }
     : {};
   const makeSession = () => ({
-    deviceId, ...reached(), call: async () => ({}), close() {},
+    deviceId, ...reached(), close() {},
+    async call(method, params) {
+      called.push({ method, params });
+      return method === "tasks.file" ? { receipt_incarnation: "voice-fixture-store", task: null } : {};
+    },
     voiceSupport: () => offered, bridgeEpoch: { current: () => epoch },
     async openVoice(options) {
       providerTools = options;
+      frames = toolFrames.createToolFrames({ ...options, live: () => true });
       stats.openings++;
       return {
         setInputGate(open) { gateOpen = open; return true; },
@@ -444,17 +585,19 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
       };
     },
   });
-  const context = contexts.adoptDeviceSession(makeSession());
+  const session = makeSession();
+  const context = contexts.adoptDeviceSession(session);
   const authority = contexts.greetingInFlight(context);
-  contexts.adoptBridgeSelection(context, { version: "3.67.0" }, { capabilities: {
-    writes: { epoch: true },
+  if (greeting) await context.writeOperations.bind({ session, greeting, active: () => true });
+  contexts.adoptBridgeSelection(context, { version: "3.71.0" }, { capabilities: {
+    writes: { epoch: true }, ...capabilities,
   } }, authority);
   toolbar.initToolbar();
   voice.mountVoiceControls(controller.voiceController);
   runtime.mountVoiceRuntime();
   const account = preference.captureVoiceSettingsAccount();
   await preference.saveVoiceSettings(account, {
-    enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never" },
+    enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never", ...permissions },
   });
   window.__voiceRuntimeEvidence = {
     async reconnect({ voice: hasVoice }) {
@@ -471,11 +614,12 @@ async function mountRuntimeFixture({ kind = "http", hello } = {}) {
       } });
       return Boolean(contexts.captureDeviceGreeting(context));
     },
-    stats, announced, trackState: () => track?.readyState, state: controller.voiceController.state,
+    stats, announced, called, trackState: () => track?.readyState, state: controller.voiceController.state,
     disable: () => preference.saveVoiceSettings(account, { enabled: false }),
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
     offered: () => providerTools.tools.map(({ name }) => name),
     call: (id, name) => providerTools.onToolCall({ id, name, arguments: {}, remainingMs: 12000 }),
+    receive: (frame) => frames.receive(frame, () => {}, () => {}),
     hide() {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -646,4 +790,93 @@ it.each([1280, 375])("speaks one summary after Hold and once the user stops talk
     await captureLayout(page, `voice-spoken-update-${width}.png`);
     await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
   }, { width, height: 812, hasTouch: width === 375 });
+}, 40_000);
+
+const WRITES = ["tasks.file", "thread.post"];
+/** What a bridge offers for these writes. Its two-step confirmation covers
+ * creation only, never `thread.post` (`ACK_CONFIRM_METHODS` in the bridge). */
+const writable = {
+  capabilities: { tasks: { file: true }, threads: { postOperations: true } },
+  greeting: { ...epochGreeting.result, ack_confirm_methods: ["environment.create", "environment.create_project", "workspace.create"],
+    capabilities: [...epochGreeting.result.capabilities, "threads.postOperations"] },
+};
+const askedFor = {
+  create_task: { title: "Water the plants" },
+  send_instruction: { agent: "Build coordinator", text: "Tidy the guide" },
+};
+const cancellations = [
+  ["create_task", "the user speaks", "Build heard you speak", "spoke", (page) => page.evaluate(() =>
+    window.__voiceRuntimeEvidence.receive({ kind: "build.call_retired", call_id: "first", reason: "cancelled" }))],
+  ["send_instruction", "another page opens", "the page changed", "moved", (page) => page.evaluate(async () => {
+    await window.__flowNavigate({ name: "project", projectId: "p", deviceId: "other-device", tab: "changes", sourceId: "code" });
+    window.__layoutModules.toolbar.toolbarRouteChanged();
+  })],
+];
+
+it.each([1280, 375].flatMap((width) => cancellations.map((row) => [...row.slice(0, 2), width, ...row.slice(2)])))(
+  "says a waiting %s was cancelled when %s at %i px", async (tool, _, width, why, picture, cancel) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT,
+        agentIdentities: { "project-pin": { thread_id: "thread-project-pin" } } });
+      await clearFlowPage(page);
+      await page.evaluate(mountRuntimeFixture, { permissions: { create: "ask", message: "ask" }, ...writable });
+      const phone = width === 375;
+      if (phone) await page.locator(".voice-strip").click();
+      const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+      await controls.getByRole("button", { name: "Start voice" }).click();
+      await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+      await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
+      const ask = (id) => page.evaluate(([id, name, args]) => window.__voiceRuntimeEvidence.receive({
+        kind: "response.function_call_arguments.done", response_id: "response", call_id: id, name, arguments: args, remaining_ms: 12_000,
+      }), [id, tool, askedFor[tool]]);
+      const dialog = page.locator("#voice-action-scrim");
+      const written = () => page.evaluate((writes) =>
+        window.__voiceRuntimeEvidence.called.filter(({ method }) => writes.includes(method)).length, WRITES);
+
+      await ask("first");
+      await dialog.waitFor();
+      const late = await dialog.getByRole("button", { name: "Continue" }).elementHandle();
+      await cancel(page);
+      const notice = page.locator(".notice.update");
+      await notice.waitFor();
+      await dialog.waitFor({ state: "detached" });
+      await late.evaluate((button) => button.click());
+      await page.waitForTimeout(500);
+      expect(await written()).toBe(0);
+      const summary = notice.locator(".notice-summary");
+      expect(await summary.allTextContents())
+        .toEqual([`Cancelled because ${why}. Nothing was done, so ask again if you still want it.`]);
+      expect(await summary.evaluate((text) => text.scrollWidth > text.clientWidth)).toBe(false);
+      await captureLayout(page, `voice-confirmation-${picture}-${width}.png`);
+
+      // Asking again works, which also proves this test would see a write.
+      await ask("second");
+      await dialog.getByRole("button", { name: "Continue" }).click();
+      await expect.poll(written, { timeout: 7000 }).toBeGreaterThan(0);
+      await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+    }, { width, height: 812, hasTouch: width === 375 });
+  }, 40_000);
+
+it("lets the keyboard scroll the whole text that voice asks about", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT,
+      agentIdentities: { "project-pin": { thread_id: "thread-project-pin" } } });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { permissions: { create: "ask" }, ...writable });
+    await page.locator("[data-voice-toolbar]").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
+    await page.evaluate((body) => window.__voiceRuntimeEvidence.receive({
+      kind: "response.function_call_arguments.done", response_id: "response", call_id: "long", name: "create_task",
+      arguments: { title: "Water the plants", body }, remaining_ms: 12_000,
+    }), "Give every plant half a litre of water.\n".repeat(60));
+    const text = page.locator("#voice-action-scrim .voice-action-text");
+    await text.waitFor();
+    await page.keyboard.press("Tab");
+    expect(await text.evaluate((node) => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("End");
+    await expect.poll(() => text.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);
+    await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+  }, { width: 1280, height: 812 });
 }, 40_000);

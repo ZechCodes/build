@@ -9,6 +9,10 @@ const PROTOCOL = "build.voice.v1";
 const VOICE = "voice.duplex.v1";
 const TOOLS = "voice.tools.v1";
 const ANNOUNCEMENTS = "voice.announcements.v1";
+const CONTEXT = "voice.context.v1";
+const NOTICES = "voice.notices.v1";
+// The bridge's close code when another device takes the session over.
+const TAKEN_OVER_CLOSE = 4001;
 const FRAME_BYTES = 16 * 1024;
 const REQUEST_BYTES = 12 * 1024;
 const RESPONSE_BYTES = 1024;
@@ -45,7 +49,7 @@ function voiceBinding({ transport, greeting }) {
       typeof adapter === "string" && typeof model === "string",
     identity: JSON.stringify([
       greeting.bridge_epoch, version, protocol, adapter, model, controls,
-      ...[VOICE, TOOLS, ANNOUNCEMENTS].map((capability) => capabilities.includes(capability)),
+      ...[VOICE, TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES].map((capability) => capabilities.includes(capability)),
     ]),
   };
 }
@@ -172,7 +176,7 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
     });
     socket.on("message", (data, binary) => onMessage(voice, data, binary));
     socket.on("error", (error) => onError(voice, error));
-    socket.once("close", () => end(voice, "connection_lost"));
+    socket.once("close", (status) => end(voice, status === TAKEN_OVER_CLOSE ? "taken_over" : "connection_lost"));
     return voice.connected.promise;
   }
 
@@ -273,8 +277,13 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
       voice.writes.delete(timer);
       voice.unsent -= bytes.length;
       if (!error) return flushed.resolve();
-      end(voice, "connection_lost");
-      flushed.reject(transportError("connection_lost"));
+      const lose = () => {
+        end(voice, "connection_lost");
+        flushed.reject(transportError("connection_lost"));
+      };
+      // A closing socket reports its reason next; the first end wins.
+      if (voice.socket.readyState === WebSocket.CLOSING) voice.socket.once("close", lose);
+      else lose();
     });
     await flushed.promise;
   }

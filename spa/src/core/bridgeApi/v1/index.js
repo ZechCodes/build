@@ -131,6 +131,10 @@ export function normalizeError(thrown) {
   });
 }
 
+/** The bridge read this call and said no, whether or not an adapter has wrapped
+ *  its refusal. Any other failure leaves open whether the call arrived. */
+export const refusedByBridge = (thrown) => Boolean(thrown?.bridgeRefusal || thrown?.cause?.bridgeRefusal);
+
 /** A result off the wire. Unknown fields are kept, not stripped: forward
  *  compatibility is the rule on both ends, and a caller reads what it knows. */
 export function parseResult(method, result) {

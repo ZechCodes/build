@@ -38,6 +38,8 @@ pub enum TranscriberKind {
     Server,
     /// A program on this machine.
     Command,
+    /// Build's own engine, once it is installed.
+    BuiltIn,
 }
 
 /// A server key. Its `Debug` never prints it.
@@ -163,18 +165,19 @@ pub enum SettingsError {
 
 impl Settings {
     /// Whether the chosen transcriber has all it needs.
-    pub fn ready(&self) -> bool {
+    pub fn ready(&self, engine_installed: bool) -> bool {
         match self.transcriber {
             TranscriberKind::Server => !self.server.url.is_empty(),
             TranscriberKind::Command => !self.command.program.is_empty(),
+            TranscriberKind::BuiltIn => engine_installed,
         }
     }
 
-    pub fn view(&self) -> SettingsView {
+    pub fn view(&self, engine_installed: bool) -> SettingsView {
         SettingsView {
             mode: self.mode,
             transcriber: self.transcriber,
-            ready: self.ready(),
+            ready: self.ready(engine_installed),
             server: ServerView {
                 url: self.server.url.clone(),
                 model: self.server.model.clone(),
@@ -184,7 +187,11 @@ impl Settings {
         }
     }
 
-    fn updated(&self, update: SettingsUpdate) -> Result<Self, SettingsError> {
+    fn updated(
+        &self,
+        update: SettingsUpdate,
+        engine_installed: bool,
+    ) -> Result<Self, SettingsError> {
         let next = Self {
             mode: update.mode.unwrap_or(self.mode),
             transcriber: update.transcriber.unwrap_or(self.transcriber),
@@ -197,7 +204,7 @@ impl Settings {
                 None => self.command.clone(),
             },
         };
-        if next.mode != Mode::Off && !next.ready() {
+        if next.mode != Mode::Off && !next.ready(engine_installed) {
             return Err(SettingsError::NotReady);
         }
         Ok(next)
@@ -313,9 +320,13 @@ impl SettingsStore {
 
     /// Check and save a change, then use it. A refused or unsaved change
     /// leaves the settings as they were.
-    pub fn update(&self, update: SettingsUpdate) -> Result<Settings, SettingsError> {
+    pub fn update(
+        &self,
+        update: SettingsUpdate,
+        engine_installed: bool,
+    ) -> Result<Settings, SettingsError> {
         let mut current = self.current.lock().unwrap();
-        let next = current.updated(update)?;
+        let next = current.updated(update, engine_installed)?;
         save(&self.path, &next).map_err(|_| SettingsError::NotSaved)?;
         current.clone_from(&next);
         Ok(next)

@@ -78,6 +78,9 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "bridge.install_rift",
     "transcription.cancel",
     "transcription.configure",
+    "transcription.engine_cancel",
+    "transcription.engine_install",
+    "transcription.engine_remove",
     "transcription.start",
     "capture.answer",
     "capture.cancel",
@@ -822,6 +825,8 @@ pub(in crate::app) fn allowed_during_project_deletion(method: &str) -> bool {
             | "transcription.settings"
             | "transcription.status"
             | "transcription.cancel"
+            | "transcription.engine_status"
+            | "transcription.engine_cancel"
             | "device.metrics"
             | "device.metrics_history"
             | "changes.subscribe"

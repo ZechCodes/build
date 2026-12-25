@@ -15,11 +15,16 @@ import { isTransientTransportError } from "./transientRead.js";
 export const LOADING = Object.freeze({ phase: "loading" });
 export const WAITING = Object.freeze({ phase: "waiting" });
 export const NOT_LOADED = Object.freeze({ phase: "failed", reason: "Could not be loaded" });
-const GONE = Object.freeze({ phase: "failed", reason: "This file no longer exists", retry: false });
+
+/** A file that fails for a reason asking again would not change. */
+export const failedMedia = (reason) => Object.freeze({ phase: "failed", reason, retry: false });
+
+const GONE = failedMedia("This file no longer exists");
 
 const UNDECODABLE = Object.freeze({
   image: Object.freeze({ phase: "failed", reason: "This picture can’t be opened" }),
   video: Object.freeze({ phase: "failed", reason: "This video can’t be played here" }),
+  document: failedMedia("This file can’t be previewed"),
 });
 
 /** The bytes came and the browser could not read them as what they claim. */
@@ -50,13 +55,13 @@ const offersRetry = ({ phase, retry }) => phase === "failed" && retry !== false;
  * The card. `state` is one of the phases above, `size` is already formatted
  * and may be empty. `tag` fits the card into its surroundings (a `figcaption`,
  * or a `span` inside a paragraph), and `classes` adds the names a surface finds
- * its own parts by.
+ * its own parts by. `icon` is the mark of what is missing, a picture's by default.
  */
-export function mediaCardHtml(state, { name, size = "", tag = "div", classes = {} }) {
+export function mediaCardHtml(state, { name, size = "", tag = "div", classes = {}, icon = ICON_IMAGE }) {
   const also = (part) => (classes[part] ? ` ${classes[part]}` : "");
   const sizeHtml = size ? `<span class="media-card-size${also("size")}">${esc(size)}</span>` : "";
   return `<${tag} class="media-card" data-media-phase="${state.phase}">
-    <span class="media-card-icon" aria-hidden="true">${ICON_IMAGE}</span>
+    <span class="media-card-icon" aria-hidden="true">${icon}</span>
     <span class="media-card-name${also("name")}" title="${esc(name)}">${esc(name)}</span>
     <span class="media-card-note">${sizeHtml}<span class="media-card-state">${esc(WORDS[state.phase](state))}</span></span>
     ${offersRetry(state) ? retryHtml(name) : ""}

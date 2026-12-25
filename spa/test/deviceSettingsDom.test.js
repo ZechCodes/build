@@ -7,7 +7,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
-const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, contextFor, knownDeviceContext, refreshFeed, fetchDevices, renameDevice, revokeDevice, retireDevice, confirmAction } =
+const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, contextFor, knownDeviceContext, refreshFeed, fetchDevices, renameDevice, revokeDevice, retireDevice, confirmAction, canAnswer, stateListeners } =
   vi.hoisted(() => ({
     App: { devices: [], viewDispose: null },
     openSession: vi.fn(),
@@ -22,6 +22,8 @@ const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, context
     revokeDevice: vi.fn(),
     retireDevice: vi.fn(),
     confirmAction: vi.fn(),
+    canAnswer: vi.fn(() => false),
+    stateListeners: new Set(),
   }));
 vi.mock("../src/app.js", () => ({ App, render: () => {} }));
 // The connection menu reads the devices from the state itself.
@@ -57,13 +59,16 @@ vi.mock("../src/core/deviceContexts.js", () => ({
   contextFor,
   // The webhook panel asks through the account's context for this machine.
   knownDeviceContext,
-  canAnswer: () => false,
+  canAnswer,
   liveContexts: () => [],
   // Every context this suite hands out is a machine that has answered: it
   // carries a greeting's verdict or a catalog.
   awaitingFirstAnswer: () => false,
   openedContext: (deviceId) => contextFor(deviceId),
-  onDeviceStateChanged: () => () => {},
+  onDeviceStateChanged: (listener) => {
+    stateListeners.add(listener);
+    return () => stateListeners.delete(listener);
+  },
   routeContext: () => null,
 }));
 vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed }));
@@ -717,6 +722,104 @@ it("disables folder selection after disconnect and ignores old connection callba
   await vi.waitFor(() => expect(document.querySelector("#device-projects-change").disabled).toBe(false));
   onLost();
   expect(document.querySelector("#device-projects-change").disabled).toBe(false);
+});
+describe("a page drawn before its machine's session is up", () => {
+  const refuse = () => openSession.mockRejectedValueOnce(new Error("Other machine isn't connected."));
+  const machineState = (answers) => {
+    canAnswer.mockReturnValue(answers);
+    for (const listener of [...stateListeners]) listener();
+  };
+  const status = () => document.querySelector("#device-settings-status").textContent;
+  const retry = () => document.querySelector("#device-settings-retry");
+  const change = () => document.querySelector("#device-projects-change");
+  const connected = async () => {
+    await vi.waitFor(() => expect(change().disabled).toBe(false));
+    await vi.waitFor(() => expect(status()).toBe(""));
+    expect(retry().hidden).toBe(true);
+  };
+  afterEach(() => {
+    App.viewDispose();
+    canAnswer.mockReturnValue(false);
+  });
+
+  it("says it is connecting, and asks once the machine can answer", async () => {
+    refuse();
+    await renderDeviceSettings();
+    expect(status()).toBe("Connecting…");
+    expect(retry().hidden).toBe(true);
+    machineState(false);
+    expect(openSession).toHaveBeenCalledTimes(1);
+
+    machineState(true);
+    await connected();
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps what is typed, and the focus, when the machine comes", async () => {
+    refuse();
+    await renderDeviceSettings();
+    const field = await vi.waitFor(() => {
+      const found = document.querySelector('[data-settings-category="models"] input, [data-settings-category="workspaces"] input[type=number]');
+      expect(found).toBeTruthy();
+      return found;
+    });
+    field.disabled = false;
+    field.value = "7";
+    field.focus();
+    machineState(true);
+    await connected();
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("7");
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("offers Retry after a while, and clears it by itself when the machine comes", async () => {
+    refuse();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await renderDeviceSettings();
+    timers.mock.calls.find(([, after]) => after === 10_000)[0]();
+    timers.mockRestore();
+    expect(status()).toContain("isn't connected");
+    expect(retry().hidden).toBe(false);
+    machineState(true);
+    await connected();
+  });
+
+  it("says at once that a machine is blocked", async () => {
+    refuse();
+    contextFor.mockReturnValue({ blocked: "timeout" });
+    await renderDeviceSettings();
+    await vi.waitFor(() => expect(retry().hidden).toBe(false));
+  });
+
+  it("refuses a machine that turns out to speak a version it cannot read", async () => {
+    refuse();
+    await renderDeviceSettings();
+    openSession.mockRejectedValueOnce(new Error("Update the bridge."));
+    contextFor.mockReturnValue({ unsupported: true });
+    machineState(false);
+    await vi.waitFor(() => expect(status()).toBe("Update the bridge."));
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks nothing after the page is left", async () => {
+    refuse();
+    await renderDeviceSettings();
+    App.viewDispose();
+    expect(stateListeners.size).toBe(0);
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a machine it had reached and lost to Retry", async () => {
+    await renderDeviceSettings();
+    openSession.mock.calls[0][1].onLost();
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(1);
+    expect(status()).toContain("then retry");
+  });
 });
 it("closes the connection when loading settings fails", async () => {
   session.call.mockImplementation(async (method) => {

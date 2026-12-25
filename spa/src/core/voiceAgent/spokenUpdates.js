@@ -1,6 +1,7 @@
 // Speaks one short summary of new work while voice is running, at a moment when
 // nobody is talking, and shows the same words on the page.
 import { notifyUpdate } from "../notify.js";
+import { readAloud } from "./announcement.js";
 import { createUpdateLedger, updateSummary } from "./updateModel.js";
 import { followWorkUpdates } from "./updateSources.js";
 
@@ -10,9 +11,6 @@ const QUIET_MS = 1500;
 const BETWEEN_MS = 15_000;
 // The level at which the microphone counts as someone talking (audio.js).
 const TALKING_LEVEL = 0.045;
-// Plain facts after a fixed instruction. Anything phrased as if to the user is
-// answered by the model instead of read out.
-const READ_ALOUD = "Read this sentence aloud exactly as written: ";
 
 /** `voice` is the voice controller and `choices` reads which kinds are on. */
 export function mountSpokenUpdates({ voice, choices, follow = followWorkUpdates }) {
@@ -26,7 +24,7 @@ export function mountSpokenUpdates({ voice, choices, follow = followWorkUpdates 
 
   function speak(updates) {
     const { text, detail } = updateSummary(updates);
-    voice.announce(READ_ALOUD + text);
+    voice.announce(readAloud(text));
     dismissShown();
     dismissShown = notifyUpdate(text, detail);
   }

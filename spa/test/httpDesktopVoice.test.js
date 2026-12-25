@@ -1,3 +1,4 @@
+import map from "../../fixtures/api/voice/starting-map.json";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDesktopHttpEndpoint } from "../src/core/httpDesktopEndpoint.js";
 import voiceTools from "../../fixtures/api/voice/tools.json";
@@ -88,10 +89,44 @@ describe("voice in the desktop app", () => {
     expect(f.api.close).not.toHaveBeenCalled();
   });
 
+  it("carries ignored speech and the answer to it", async () => {
+    const f = await setup();
+    const onIgnored = vi.fn();
+    const onSpeechResumed = vi.fn();
+    const session = await f.talk({ onIgnored, onSpeechResumed });
+    f.frame({ kind: "build.speech_ignored", id: 1, spoken: true });
+    expect(onIgnored).toHaveBeenCalledExactlyOnceWith({ id: 1, spoken: true });
+    expect(session.answer(1)).toBe(true);
+    expect(JSON.parse(new TextDecoder().decode(f.api.voiceSend.mock.lastCall[1]))).toMatchObject({ kind: "build.answer", id: 1 });
+    f.frame({ kind: "build.speech_resumed" });
+    expect(onSpeechResumed).toHaveBeenCalledOnce();
+  });
+
+  it("reports results that were too long for the model", async () => {
+    const f = await setup();
+    const onResultsTooLong = vi.fn();
+    await f.talk({ onResultsTooLong });
+    f.frame({ kind: "build.results_too_long" });
+    expect(onResultsTooLong).toHaveBeenCalledOnce();
+  });
+
   it("offers tools only to a bridge that takes them", async () => {
     const f = await setup(opening({ capabilities: ["voice.tools.v1"], controls: 2 }));
     await f.talk({ tools: voiceTools.definitions });
     expect(f.api.voiceOpen.mock.lastCall[2]).toEqual({ opening_generation: "generation", tools: voiceTools.definitions });
+  });
+
+  it.each([
+    ["one that takes it", ["voice.tools.v1", "voice.context.v1"], ["build.context"]],
+    ["an older one", ["voice.tools.v1"], []],
+    ["one without tools", ["voice.context.v1"], []],
+    ["one that sends notices", ["voice.notices.v1"], ["build.notices"]],
+    ["one that takes both", ["voice.tools.v1", "voice.context.v1", "voice.notices.v1"], ["build.notices", "build.context"]],
+  ])("sends the starting map, and takes notices, only when the bridge offers it: %s", async (_name, capabilities, kinds) => {
+    const f = await setup(opening({ capabilities, controls: 2 }));
+    await f.talk({ tools: voiceTools.definitions, startingMap: map });
+    const sent = f.api.voiceSend.mock.calls.map(([, bytes]) => JSON.parse(new TextDecoder().decode(bytes)).kind);
+    expect(sent).toEqual(kinds);
   });
 
   it("speaks an update through the app, and passes on the mark on the calls that follow", async () => {
@@ -162,7 +197,7 @@ describe("voice in the desktop app", () => {
     expect(f.endpoint.voiceCurrent(f.held)).toBe(false);
   });
 
-  it.each(["slow_peer", "scope_ended", "connection_lost"])("reports why the app ended voice: %s", async (code) => {
+  it.each(["slow_peer", "scope_ended", "connection_lost", "taken_over"])("reports why the app ended voice: %s", async (code) => {
     const f = await setup();
     await f.talk();
     f.emit({ type: "close", code });

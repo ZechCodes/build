@@ -106,7 +106,7 @@ afterEach(() => {
 });
 
 describe("attachment thumbnails on a task", () => {
-  it("draws the body's and each comment's pictures and videos as thumbnails, and other files as download chips", async () => {
+  it("draws the body's and each comment's pictures and videos as thumbnails, and other files as chips", async () => {
     mount();
     await vi.waitFor(() => expect(commentList()).toBeTruthy());
 
@@ -118,7 +118,7 @@ describe("attachment thumbnails on a task", () => {
     expect(bodyList().querySelector(".thread-attachment-play svg")).toBeTruthy();
     const chip = bodyList().querySelector("button.thread-attachment");
     expect(chip.dataset.attachmentPath).toBe(LOG.path);
-    expect(chip.getAttribute("title")).toBe("Download vitest.log");
+    expect(chip.getAttribute("title")).toBe("Open vitest.log");
 
     expect(commentList().closest(".task-comment-card")).toBeTruthy();
     expect(commentList().querySelectorAll("button.thread-attachment-preview")).toHaveLength(2);
@@ -141,17 +141,22 @@ describe("the lightbox on a task", () => {
 
     await openedOn(shot);
     expect(lightbox().querySelector(".thread-lightbox-stage img").getAttribute("src")).toMatch(/^blob:/);
-    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 2");
+    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 3");
     expect(lightbox().getAttribute("aria-label")).toBe("Image preview: before.png");
 
     press("ArrowRight");
     await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-stage video")).toBeTruthy());
-    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("2 of 2");
+    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("2 of 3");
 
-    // The body's list is two long: the comment's files are not in it, and
-    // the log is a download, not a slide.
+    // The body's list is three long: the comment's files are not in it, and
+    // the log is read here like the rest.
     press("ArrowRight");
-    await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 2"));
+    await vi.waitFor(() => expect(lightbox().querySelector(".attachment-text")?.textContent).toBe("CCCCC"));
+    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("3 of 3");
+    expect(lightbox().getAttribute("aria-label")).toBe("Text preview: vitest.log");
+    press("ArrowRight");
+    await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 3"));
+    press("ArrowLeft");
     press("ArrowLeft");
     await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-stage video")).toBeTruthy());
 
@@ -195,14 +200,22 @@ describe("the lightbox on a task", () => {
     await vi.waitFor(() => expect(commentList()).toBeTruthy());
     await openedOn(commentList().querySelector("button.thread-attachment-preview"));
     const stage = lightbox().querySelector(".thread-lightbox-stage");
-    const touch = (type, x, y) => {
+    const touch = (type, x, y, fingers = 1) => {
       const touchEvent = new Event(type, { bubbles: true });
+      Object.defineProperty(touchEvent, "touches", { value: Array(fingers).fill({}) });
       Object.defineProperty(touchEvent, "changedTouches", { value: [{ clientX: x, clientY: y }] });
       stage.dispatchEvent(touchEvent);
     };
 
     touch("touchstart", 300, 200);
     touch("touchend", 290, 40);
+    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 2");
+
+    // Two fingers pinch: neither of them swipes.
+    touch("touchstart", 300, 200);
+    touch("touchstart", 200, 200, 2);
+    touch("touchend", 120, 210, 1);
+    touch("touchend", 120, 210, 0);
     expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 2");
 
     touch("touchstart", 300, 200);

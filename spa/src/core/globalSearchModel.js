@@ -69,15 +69,24 @@ const byScore = (left, right) => right.score - left.score || byStanding(left.row
 
 /** With nothing typed, what was used last; archived and ended rows wait to be
  *  searched for. */
-const recentRows = (rows) => rows.filter((row) => !row.finished).sort(byStanding).map((row) => ({ row, score: 0 }));
+const recentRows = (rows, finished) => rows.filter((row) => finished || !row.finished).sort(byStanding)
+  .map((row) => ({ row, score: 0 }));
 
 function readQuery(text) {
   const query = plain(text).trim();
   return { query, words: wordsOf(query), digits: /^#?(\d+)$/.exec(query)?.[1] ?? null };
 }
 
+const ranked = (rows, asked, finished = false) => asked.query
+  ? matchesIn(rows, asked).sort(byScore) : recentRows(rows, finished);
+
+/** Every row of one kind that the query finds, best first. `finished` lists
+ *  ended and archived rows too when nothing is typed. */
+export const rankedRows = (rows, { query, finished } = {}) =>
+  ranked(rows, readQuery(query), finished).map(({ row }) => row);
+
 function sectionOf({ id, label }, sources, asked) {
-  const found = asked.query ? matchesIn(sources[id], asked).sort(byScore) : recentRows(sources[id]);
+  const found = ranked(sources[id], asked);
   return { id, label, score: found[0]?.score ?? 0, rows: found.map(({ row }) => row) };
 }
 

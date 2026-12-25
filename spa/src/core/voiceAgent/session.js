@@ -2,13 +2,13 @@ import { startVoiceAudio } from "./audio.js";
 
 function requireCurrent(signal, authority) {
   signal.throwIfAborted();
-  if (!authority?.current()) throw new Error("voice_unavailable");
+  if (!authority?.current()) throw new Error("scope_ended");
 }
 
 /** The browser controls mic and playback before payloads reach the carrier. */
 export function connectVoiceSession({
   authority, signal, canSend, canPlay, onFailure, onMicLevel, onPlaybackLevel, onHeard,
-  takeover, schema, onToolCall, onToolRetired, stopWhenHidden, startAudio = startVoiceAudio,
+  takeover, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, stopWhenHidden, startAudio = startVoiceAudio,
 }) {
   requireCurrent(signal, authority);
   let stream;
@@ -25,12 +25,12 @@ export function connectVoiceSession({
   });
 
   async function open() {
-    const definitions = schema();
+    const prepared = Promise.all([schema(), startingMap()]);
     await audio.ready;
-    const tools = await definitions;
+    const [tools, map] = await prepared;
     requireCurrent(signal, authority);
     const opened = await authority.open({
-      signal, takeover, tools, onToolCall, onToolRetired, isCurrent: current,
+      signal, takeover, tools, startingMap: map, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, isCurrent: current,
       onAudio: (pcm, id, span) => current() && canPlay()
         ? audio.play(pcm, id, span) : (stream?.consumed(id, false, 0) ?? false),
       onCut: (turn) => { audio.cut(); return audio.heardPrefix(turn); },
@@ -53,6 +53,8 @@ export function connectVoiceSession({
     ready: open(), capture,
     hold: (held) => stream?.setHold(held),
     announce: (text) => current() && canPlay() && stream?.announce(text) === true,
+    answer: (id) => current() && stream?.answer(id) === true,
+    endTurn: (callId) => stream?.endTurn(callId),
     setTalking: (talking) => stream?.setTalking(talking),
     close: () => {
       closed = true;

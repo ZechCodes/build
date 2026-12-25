@@ -9,8 +9,7 @@ class FakeContext extends EventTarget {
   state = "suspended";
   currentTime = 1;
   audioWorklet = { addModule: vi.fn(async () => {}) };
-  source = { connect: vi.fn(), disconnect: vi.fn() };
-  createMediaStreamSource = vi.fn(() => this.source);
+  createMediaStreamSource = vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() }));
   resume = vi.fn(async () => { this.state = "running"; });
   close = vi.fn(async () => { this.state = "closed"; });
 
@@ -118,6 +117,63 @@ it("closes the renderer capture gate synchronously and ignores worklet messages 
   expect(current()).toBe(false);
   captured({ generation: 3 });
   expect(onCapture).toHaveBeenCalledTimes(2);
+});
+
+it("keeps one microphone source and silences its track whenever capture is closed", async () => {
+  track.enabled = true;
+  await start().ready;
+  const { createMediaStreamSource } = FakeContext.instance;
+  expect(createMediaStreamSource).toHaveBeenCalledExactlyOnceWith(stream);
+  const [{ value: source }] = createMediaStreamSource.mock.results;
+  expect(source.connect).toHaveBeenCalledExactlyOnceWith(captureNode());
+  expect(track.enabled).toBe(false);
+
+  for (let i = 0; i < 3; i++) {
+    audio.setCapture(true);
+    expect(track.enabled).toBe(true);
+    audio.setCapture(false);
+    expect(track.enabled).toBe(false);
+  }
+  expect(createMediaStreamSource).toHaveBeenCalledOnce();
+  expect(source.disconnect).not.toHaveBeenCalled();
+  audio.stop();
+  expect(source.disconnect).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it("releases the microphone when it cannot be connected", async () => {
+  class RefusingContext extends FakeContext {
+    createMediaStreamSource = () => { throw new Error("refused"); };
+  }
+  await expect(start({ Context: RefusingContext }).ready).rejects.toThrow("audio_unavailable");
+  expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it("goes quiet at once on Stop, and closes the context after its worklets have ended", async () => {
+  vi.useFakeTimers();
+  try {
+    await start().ready;
+    const { instance } = FakeContext;
+    audio.stop();
+    expect(track.stop).toHaveBeenCalledOnce();
+    for (const node of [captureNode(), playbackNode()]) {
+      expect(node.port.postMessage).toHaveBeenLastCalledWith({ kind: "end" });
+      expect(node.disconnect).toHaveBeenCalledOnce();
+    }
+    expect(instance.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    expect(instance.close).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("closes the context at once when Stop comes before the worklets exist", async () => {
+  media.getUserMedia = vi.fn(() => new Promise(() => {}));
+  const { ready } = start();
+  audio.stop();
+  await expect(ready).rejects.toThrow("audio_stopped");
+  expect(FakeContext.instance.close).toHaveBeenCalledOnce();
 });
 
 it("stops phone audio when hidden and fences old worklet output", async () => {

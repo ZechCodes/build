@@ -4,15 +4,15 @@
 
 use super::courier::{Due, Outcome};
 use crate::agent_message::MessageKind;
-use crate::alert::{Alert, AlertKind, AlertState, WithdrawReason};
+use crate::alert::{Alert, AlertKind, AlertState, AlertSurfacer, WithdrawReason};
 use crate::app::tracker::notice_envelope;
 use crate::app::transactions::AgentWrite;
 use crate::store::{AlertNotice, AlertNoticeKind, Store, StoreError};
 use crate::templates::{
-    fill, ALERT_NO_LONGER_HELD, ALERT_REASON_SUFFIX, ALERT_TAKEN_AGENT_REMOVED,
-    ALERT_TAKEN_ANSWERED, ALERT_TAKEN_BY_RAISER, ALERT_TAKEN_CLEARED, ALERT_TAKEN_CONDITION_ENDED,
-    ALERT_TAKEN_RETURNED, MESSAGE_ALERTS_NO_LONGER_HELD, MESSAGE_ALERT_REROUTED_ASK,
-    MESSAGE_ALERT_REROUTED_UPDATE,
+    fill, ALERT_NO_LONGER_HELD, ALERT_PASSED_UP_BY, ALERT_PASSED_UP_WITH_NOTE, ALERT_REASON_SUFFIX,
+    ALERT_TAKEN_AGENT_REMOVED, ALERT_TAKEN_ANSWERED, ALERT_TAKEN_BY_RAISER, ALERT_TAKEN_CLEARED,
+    ALERT_TAKEN_CONDITION_ENDED, ALERT_TAKEN_RETURNED, MESSAGE_ALERTS_NO_LONGER_HELD,
+    MESSAGE_ALERTS_PASSED_UP_ENDED, MESSAGE_ALERT_REROUTED_ASK, MESSAGE_ALERT_REROUTED_UPDATE,
 };
 
 /// Alerts of one kind due to one agent, never empty.
@@ -44,11 +44,17 @@ impl HolderNews {
             let given: Vec<_> = alerts.map(|(alert, names)| given(alert, names)).collect();
             return given.join("\n\n");
         }
-        let taken: Vec<_> = alerts.map(|(alert, names)| taken(alert, names)).collect();
-        fill(
-            MESSAGE_ALERTS_NO_LONGER_HELD,
-            &[("alerts", &taken.join("; "))],
-        )
+        let (passed_up, held): (Vec<_>, Vec<_>) =
+            alerts.partition(|(alert, _)| alert.was_passed_up_by(self.agent_id()));
+        let told = [
+            (MESSAGE_ALERTS_NO_LONGER_HELD, held),
+            (MESSAGE_ALERTS_PASSED_UP_ENDED, passed_up),
+        ];
+        let told = told.iter().filter(|(_, alerts)| !alerts.is_empty());
+        let told: Vec<_> = told
+            .map(|(template, alerts)| gone(template, alerts))
+            .collect();
+        told.join("\n\n")
     }
 }
 
@@ -99,6 +105,8 @@ impl Due for HolderNews {
 pub(super) struct AlertNames {
     pub raiser: String,
     pub source: String,
+    /// Who ended it, or nothing while it is open.
+    pub resolver: String,
 }
 
 impl AlertNames {
@@ -108,6 +116,7 @@ impl AlertNames {
             ("alert_id", alert.id.as_str()),
             ("raiser", self.raiser.as_str()),
             ("source", self.source.as_str()),
+            ("resolver", self.resolver.as_str()),
         ];
         values.extend(more);
         fill(template, &values)
@@ -119,7 +128,29 @@ fn given(alert: &Alert, names: &AlertNames) -> String {
         AlertKind::Ask => MESSAGE_ALERT_REROUTED_ASK,
         AlertKind::Update => MESSAGE_ALERT_REROUTED_UPDATE,
     };
-    names.fill(template, alert, &[("text", &alert.text)])
+    let passed_up: String = alert.surfaced.iter().map(passed_up_by).collect();
+    names.fill(
+        template,
+        alert,
+        &[("text", &alert.text), ("passed_up", &passed_up)],
+    )
+}
+
+fn passed_up_by(surfacer: &AlertSurfacer) -> String {
+    let name = ("surfacer", surfacer.name.as_str());
+    match &surfacer.note {
+        Some(note) => fill(ALERT_PASSED_UP_WITH_NOTE, &[name, ("note", note)]),
+        None => fill(ALERT_PASSED_UP_BY, &[name]),
+    }
+}
+
+/// One message about alerts the reader has no more to do with.
+fn gone(template: &str, alerts: &[(&Alert, &AlertNames)]) -> String {
+    let alerts: Vec<_> = alerts
+        .iter()
+        .map(|(alert, names)| taken(alert, names))
+        .collect();
+    fill(template, &[("alerts", &alerts.join("; "))])
 }
 
 fn taken(alert: &Alert, names: &AlertNames) -> String {
@@ -153,6 +184,60 @@ mod tests {
     use crate::templates::{ALERT_STILL_HELD, NOTE_ALERTS_STILL_HELD};
     use serde_json::Value;
 
+    fn names() -> AlertNames {
+        AlertNames {
+            raiser: "Parser".into(),
+            source: "Parser's thread".into(),
+            resolver: "Release lead".into(),
+        }
+    }
+
+    fn shared_alert(tool: &str) -> Alert {
+        let tools: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/api/alerts/agent-tools.json"
+        ))
+        .unwrap();
+        let mut tools = tools["tools"].as_array().unwrap().iter();
+        let tool = tools.find(|it| it["name"] == tool).unwrap();
+        serde_json::from_value(tool["result"]["alert"].clone()).unwrap()
+    }
+
+    #[test]
+    fn an_agent_handed_a_passed_up_ask_reads_who_passed_it_and_their_words() {
+        let mut alert = shared_alert("surface_alert");
+        let words = given(&alert, &names());
+        let said = "Release lead passed it up and says: The release waits for this. If the user";
+        assert!(words.contains(said), "{words}");
+        alert.surfaced[0].note = None;
+        let words = given(&alert, &names());
+        assert!(
+            words.contains(" Release lead passed it up. If the user"),
+            "{words}"
+        );
+        alert.surfaced.clear();
+        assert!(!given(&alert, &names()).contains("passed it up."));
+    }
+
+    #[test]
+    fn alerts_held_and_alerts_passed_up_end_in_their_own_paragraphs() {
+        let held = shared_alert("answer_alert");
+        let mut passed_up = held.clone();
+        passed_up.surfaced = shared_alert("surface_alert").surfaced;
+        let agent_id = passed_up.surfaced[0].agent_id.clone();
+        let notice = |alert: &Alert| AlertNotice {
+            seq: 1,
+            agent_id: agent_id.clone(),
+            kind: AlertNoticeKind::Taken,
+            alert: alert.clone(),
+        };
+        let news = HolderNews(vec![notice(&held), notice(&passed_up)]);
+        let body = news.body(&[names(), names()]);
+        let (first, second) = body.split_once("\n\n").unwrap();
+        assert!(first.starts_with("No longer with you: "), "{first}");
+        assert!(second.ends_with("You have nothing to relay."), "{second}");
+        assert!(second.contains("Release lead answered: "), "{second}");
+    }
+
     #[test]
     fn the_words_are_the_ones_the_contract_shares() {
         let tools: Value = serde_json::from_str(include_str!(
@@ -168,6 +253,9 @@ mod tests {
             (ALERT_REASON_SUFFIX, &shared["reason_suffix"]),
             (MESSAGE_ALERTS_NO_LONGER_HELD, &shared["no_longer_held"]),
             (ALERT_NO_LONGER_HELD, &shared["no_longer_held_alert"]),
+            (ALERT_PASSED_UP_BY, &shared["passed_up_by"]),
+            (ALERT_PASSED_UP_WITH_NOTE, &shared["passed_up_with_note"]),
+            (MESSAGE_ALERTS_PASSED_UP_ENDED, &shared["passed_up_ended"]),
             (ALERT_TAKEN_ANSWERED, &because["answered"]),
             (ALERT_TAKEN_CLEARED, &because["cleared"]),
             (ALERT_TAKEN_BY_RAISER, &because["by_raiser"]),

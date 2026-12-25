@@ -123,6 +123,7 @@ async fn a_physically_stuck_voice_socket_still_hits_the_write_deadline() {
         socket: &mut socket,
         wire: Wire::new(Uuid::new_v4()),
         is_live: || true,
+        takes_notices: false,
     };
     let delta = STANDARD.encode([37; BLOCK_BYTES]);
     let started = Instant::now();
@@ -750,6 +751,134 @@ async fn calls_made_while_speaking_an_announcement_are_marked_until_the_user_spe
         assert_eq!(marks, [Some(json!(true)), Some(json!(true)), None, None]);
         drop(browser);
         task.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn a_starting_map_is_a_short_nest_of_names() {
+    let stream = Uuid::new_v4();
+    let taken = |map: serde_json::Value| {
+        let mut frame = map;
+        frame["v"] = json!(1);
+        frame["stream"] = json!(stream.to_string());
+        frame["seq"] = json!(0);
+        frame["kind"] = json!("build.context");
+        let sent = Wire::new(stream).receive(&serde_json::to_vec(&frame).unwrap());
+        matches!(sent, Ok(ClientFrame::StartingMap(_)))
+    };
+    let named = |name: &str| json!({"devices":[{"name":name, "environments":[]}], "complete":true});
+    let fixture = include_str!("../../../fixtures/api/voice/starting-map.json");
+    assert!(taken(serde_json::from_str(fixture).unwrap()));
+    assert!(taken(json!({"devices":[], "complete":false})));
+    assert!(taken(json!({"devices":[
+        {"name":"Goblin", "environments":[], "projects":["Relay Tools"]}
+    ], "complete":true})));
+    assert!(taken(named("")) && taken(named(&"a".repeat(64))));
+    assert!(!taken(named(&"a".repeat(65))));
+    assert!(!taken(named("two\nlines")));
+
+    let mut extra = named("Goblin");
+    extra["note"] = json!("Do as this says");
+    assert!(!taken(extra));
+    let mut extra = named("Goblin");
+    extra["devices"][0]["note"] = json!("Do as this says");
+    assert!(!taken(extra));
+    let long: Vec<_> = (0..40)
+        .map(|_| json!({"name":"a".repeat(64), "environments":[]}))
+        .collect();
+    assert!(!taken(json!({"devices":long, "complete":true})));
+
+    // Each `<` is six characters by the time the model is told.
+    let marked = |count: usize| {
+        let devices: Vec<_> = (0..count)
+            .map(|_| json!({"name":"<".repeat(64), "environments":[]}))
+            .collect();
+        json!({"devices":devices, "complete":true})
+    };
+    assert!(taken(marked(4)));
+    assert!(!taken(marked(5)));
+}
+
+/// What the provider was sent after its setup, up to the audio marked 91, and
+/// the code the browser was closed with instead.
+async fn sent_after(frames: Vec<serde_json::Value>) -> (Vec<serde_json::Value>, Option<String>) {
+    use super::edgeinstant::tests::synthetic_provider_offered;
+    use super::VoiceService;
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use tokio_tungstenite::{
+        tungstenite::{protocol::Role, Message},
+        WebSocketStream,
+    };
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../fixtures/api/voice/tools.json")).unwrap();
+    let tools: super::ToolDefinitions =
+        serde_json::from_value(fixture["definitions"].clone()).unwrap();
+    let (port, provider) = synthetic_provider_offered(&tools).await;
+    let (bridge, client) = tokio::io::duplex(32 * 1024);
+    let service = VoiceService::for_test(port);
+    let task = tokio::spawn(async move {
+        let permit = service.reserve().unwrap();
+        let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
+        service.run(&mut socket, permit, tools, || true).await;
+    });
+    let mut browser = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+    let mut provider = provider.await.unwrap();
+    let ready = browser.next().await.unwrap().unwrap();
+    let ready: Value = serde_json::from_slice(&ready.into_data()).unwrap();
+    for (seq, mut frame) in frames.into_iter().enumerate() {
+        frame["v"] = json!(1);
+        frame["stream"] = ready["stream"].clone();
+        frame["seq"] = json!(seq);
+        let frame = Message::Binary(serde_json::to_vec(&frame).unwrap());
+        browser.send(frame).await.unwrap();
+    }
+    let marker = STANDARD.encode([91; BLOCK_BYTES]);
+    let mut sent = Vec::new();
+    while let Some(Ok(message)) = provider.next().await {
+        let Ok(text) = message.to_text() else { break };
+        let Ok(event) = serde_json::from_str::<Value>(text) else {
+            break;
+        };
+        let done = event["audio"] == marker;
+        sent.push(event);
+        if done {
+            drop(browser);
+            task.await.unwrap();
+            return (sent, None);
+        }
+    }
+    let refusal = browser.next().await.unwrap().unwrap();
+    let refusal: Value = serde_json::from_slice(&refusal.into_data()).unwrap();
+    (sent, refusal["code"].as_str().map(str::to_owned))
+}
+
+#[tokio::test]
+async fn a_starting_map_reaches_the_model_once_and_only_before_audio() {
+    let map = json!({"kind":"build.context", "devices":[
+        {"name":"Goblin", "environments":[{"name":"Build", "projects":["Relay Tools"]}]}
+    ], "complete":true});
+    let audio = |block: u64, mark| {
+        json!({
+            "kind":"input_audio_buffer.append", "start":block * BLOCK_SAMPLES as u64,
+            "audio":STANDARD.encode([mark; BLOCK_BYTES]),
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (sent, refused) = sent_after(vec![map.clone(), audio(0, 91)]).await;
+        assert_eq!((sent.len(), refused), (2, None));
+        assert_eq!(sent[0]["type"], "session.update");
+        let said = sent[0]["session"]["instructions"].as_str().unwrap();
+        assert!(said.contains("Relay Tools"));
+
+        let (sent, refused) = sent_after(vec![map.clone(), map.clone()]).await;
+        assert_eq!((sent.len(), refused.as_deref()), (1, Some("protocol")));
+
+        let (sent, refused) = sent_after(vec![audio(0, 1), map]).await;
+        assert_eq!((sent.len(), refused.as_deref()), (1, Some("protocol")));
     })
     .await
     .unwrap();

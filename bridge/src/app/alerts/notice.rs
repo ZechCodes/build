@@ -50,11 +50,6 @@ impl AgentWrite<'_> {
             alert,
             recipient: agent_id,
             names: self.alert_names(alert, agent_id),
-            resolver: alert
-                .resolution
-                .as_ref()
-                .map(|it| self.actor_words(&it.by).to_agent)
-                .unwrap_or_default(),
             finished: task.as_ref().is_some_and(Task::is_finished),
             commented_since: self.user_commented_since(alert),
             still_held: self.still_held(alert, agent_id),
@@ -150,6 +145,11 @@ impl AgentWrite<'_> {
         AlertNames {
             raiser: self.raiser_name(alert),
             source,
+            resolver: alert
+                .resolution
+                .as_ref()
+                .map(|it| self.actor_words(&it.by).to_agent)
+                .unwrap_or_default(),
         }
     }
 
@@ -170,7 +170,6 @@ struct Words<'a> {
     alert: &'a Alert,
     recipient: &'a str,
     names: AlertNames,
-    resolver: String,
     finished: bool,
     commented_since: bool,
     still_held: Option<String>,
@@ -211,7 +210,7 @@ impl Words<'_> {
                 ("whose", &whose),
                 ("raiser", &self.names.raiser),
                 ("source", &self.names.source),
-                ("resolver", &self.resolver),
+                ("resolver", &self.names.resolver),
                 ("unanswered", self.unanswered()),
                 ("text", &self.alert.text),
                 ("answer", &self.alert.answer_words()),
@@ -300,8 +299,8 @@ mod tests {
             names: AlertNames {
                 raiser: "Parser".into(),
                 source: "#7 Pick a region".into(),
+                resolver: "the user".into(),
             },
-            resolver: "the user".into(),
             finished,
             commented_since: false,
             still_held: None,

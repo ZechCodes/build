@@ -109,11 +109,10 @@ const EXTERNAL_READ_METHODS: &[&str] = &[
     "project.library",
     "project.page",
     "project.asset_read",
-    "webhooks.list",
     "bridge.rift_install_status",
+    "transcription.engine_status",
     "transcription.settings",
     "transcription.status",
-    "webhooks.calls",
     "task.doc",
     "task.stage_doc",
     "tasks.review.get",
@@ -123,6 +122,10 @@ const EXTERNAL_READ_METHODS: &[&str] = &[
     "workspace.git_init_options",
     "term.list",
 ];
+
+/// External reads the ordinary route answers: they need the verified caller,
+/// and leave their network work to be done off the app's lock.
+const CALLER_READ_METHODS: &[&str] = &["webhooks.list", "webhooks.calls"];
 
 const LEGACY_READ_METHODS: &[&str] = &["archived.list"];
 
@@ -161,6 +164,9 @@ const WRITE_METHODS: &[&str] = &[
     "bridge.install_rift",
     "transcription.cancel",
     "transcription.configure",
+    "transcription.engine_cancel",
+    "transcription.engine_install",
+    "transcription.engine_remove",
     "transcription.start",
     "capture.answer",
     "capture.cancel",
@@ -280,6 +286,7 @@ pub(crate) fn effect(method: &str) -> Option<Effect> {
         (CONTROL_METHODS, Effect::Control),
         (SNAPSHOT_METHODS, Effect::SnapshotRead),
         (EXTERNAL_READ_METHODS, Effect::ExternalRead),
+        (CALLER_READ_METHODS, Effect::ExternalRead),
         (LEGACY_READ_METHODS, Effect::LegacyRead),
         (WRITE_METHODS, Effect::Write),
     ]
@@ -293,7 +300,8 @@ pub(crate) fn requires_write_scope(method: &str) -> Option<bool> {
     effect(method).map(|effect| effect == Effect::Write)
 }
 
-/// External observations use an independent bounded I/O lane. Archive reads
+/// External observations use an independent bounded I/O lane, which answers
+/// only what `app/observation_reads.rs` prepares. Archive reads
 /// also observe checkout existence despite their legacy classification.
 pub(crate) fn is_observation_read(payload: &Value) -> bool {
     payload
@@ -315,6 +323,20 @@ pub(crate) fn is_sql_read(payload: &Value) -> bool {
         .and_then(Value::as_str)
         .and_then(effect)
         == Some(Effect::SqlRead)
+}
+
+/// Every read answered outside the snapshot and SQL lanes, for the test that
+/// sends each one the way a client does.
+#[cfg(test)]
+pub(crate) fn external_reads() -> impl Iterator<Item = &'static str> {
+    [
+        EXTERNAL_READ_METHODS,
+        CALLER_READ_METHODS,
+        LEGACY_READ_METHODS,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
 }
 
 #[cfg(test)]
@@ -344,6 +366,7 @@ mod tests {
             CONTROL_METHODS,
             SNAPSHOT_METHODS,
             EXTERNAL_READ_METHODS,
+            CALLER_READ_METHODS,
             LEGACY_READ_METHODS,
             WRITE_METHODS,
         ]

@@ -14,7 +14,6 @@ const channel = vi.hoisted(() => ({ current: "dev" }));
 vi.mock("../src/config.js", async (original) => ({
   ...await original(),
   get BUILD_CHANNEL() { return channel.current; },
-  VOICE_PROOF_ENABLED: false,
   voiceProofBrowser: () => false,
 }));
 

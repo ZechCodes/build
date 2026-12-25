@@ -6,10 +6,13 @@ const MAX_PAYLOAD = 4096;
 const MAX_WORK_MS = 12_000;
 const callKind = "response.function_call_arguments.done";
 const retireKind = "build.call_retired";
+const tooLongKind = "build.results_too_long";
 const invalid = () => { throw new Error("protocol"); };
-const reasons = new Set(["cancelled", "expired"]);
+/** The bridge cancels a call only when it hears the user speak. The app's own
+ * "cancelled" means the session ended, so speech gets its own name here. */
+const reasons = new Map([["cancelled", "interrupted"], ["expired", "expired"]]);
 
-export const toolFrame = (frame) => frame.kind === callKind || frame.kind === retireKind;
+export const toolFrame = (frame) => frame.kind === callKind || frame.kind === retireKind || frame.kind === tooLongKind;
 const isId = (value) => typeof value === "string" && id.test(value);
 
 const validArgs = (args) => args && typeof args === "object" && !Array.isArray(args)
@@ -22,7 +25,7 @@ function callOf(frame, offered) {
   if (!isId(frame.response_id) || !isId(frame.call_id) || !offered.has(frame.name)) invalid();
   if (!validArgs(frame.arguments) || !validBudget(frame.remaining_ms)) invalid();
   if (!validUnprompted(frame.unprompted)) invalid();
-  return { id: frame.call_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms,
+  return { id: frame.call_id, responseId: frame.response_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms,
     ...(frame.unprompted ? { unprompted: true } : {}) };
 }
 
@@ -34,7 +37,7 @@ function outputOf(value) {
 
 /** The dispatcher budgets work. The bridge retires calls when their provider
  * lifetime ends. Keep the one wire reply available until the tool finishes. */
-export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
+export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live }) {
   const offered = new Set((tools ?? []).map(({ name }) => name));
   const seen = new Set();
   const pending = new Set();
@@ -43,6 +46,7 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
     if (pending.delete(callId)) onToolRetired?.(callId, reason);
   }
 
+  /** `onToolCall` returns undefined when it ended the turn instead of answering. */
   async function dispatch(call, send) {
     let value;
     try { value = await onToolCall?.(call); }
@@ -55,10 +59,14 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
   }
 
   function receive(frame, only, send) {
+    if (frame.kind === tooLongKind) {
+      only(frame, []);
+      return onResultsTooLong?.();
+    }
     if (frame.kind === retireKind) {
       only(frame, ["call_id", "reason"]);
       if (!seen.has(frame.call_id) || !reasons.has(frame.reason)) invalid();
-      return retire(frame.call_id, frame.reason);
+      return retire(frame.call_id, reasons.get(frame.reason));
     }
     only(frame, ["response_id", "call_id", "name", "arguments", "remaining_ms",
       ...(Object.hasOwn(frame, "unprompted") ? ["unprompted"] : [])]);

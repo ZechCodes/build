@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ACTION_TOOL_PLANS } from "../src/core/voiceAgent/actionTools.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const bridge = vi.hoisted(() => ({
   taskDetail: vi.fn(), reviewMetadata: vi.fn(), confirmVerdict: vi.fn(), submitVerdict: vi.fn(), writeComment: vi.fn(),
@@ -21,8 +22,8 @@ vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({ ...await or
 
 const row = {
   target: { deviceId: "fixture", projectId: "build", taskId: "12" },
-  qualified: "#12 Fix layout · Build · Fixture", requestId: "ask-1", author: "agent",
-  text: "Proceed with the layout?", pendingSet: ["ask-1"],
+  qualified: "#12 Fix layout · Build · Fixture", requestId: "ask-1", author: "agent", answeredBy: "comment",
+  text: "Proceed with the layout?", pendingSet: [["ask-1", "Proceed with the layout?"]],
 };
 const reviewAt = (number) => ({ value: {
   mode: "pull_request", pull_request: { status: "open", latest_published_snapshot_id: `rev-${number}` },
@@ -40,7 +41,7 @@ beforeEach(() => {
 function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
   const account = {};
   const settings = { enabled: true, revision: 1, permissions };
-  const directory = { request: () => ({ row }), resolve: () => ({ row }), confirm: async (lifetime, prepare) => {
+  const directory = { heardRequest: () => ({ row }), resolve: () => ({ row }), confirm: async (lifetime, prepare) => {
     const show = await prepare();
     return typeof show === "function" ? show(lifetime.signal) : show;
   } };
@@ -51,7 +52,7 @@ function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
     preview, report, revision: () => 1,
   });
   const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() };
-  return { preview, report, settings, run: (call) => run(call, life) };
+  return { preview, report, settings, run: (call) => ownRequests(run)(call, life) };
 }
 
 it("returns and reports the changed request when it disappears before approval", async () => {
@@ -62,8 +63,9 @@ it("returns and reports the changed request when it disappears before approval",
   await opened.promise;
   expect(bridge.taskDetail).not.toHaveBeenCalled();
   approved.resolve(true);
-  await expect(result).resolves.toEqual({ error: "request_changed" });
-  expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }), { error: "request_changed" });
+  const refusal = { error: "request_changed", hint: expect.stringContaining("no reply was sent") };
+  await expect(result).resolves.toEqual(refusal);
+  expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }), refusal);
   expect(bridge.writeComment).not.toHaveBeenCalled();
 });
 
@@ -76,9 +78,9 @@ it.each(["ask", "always"])("returns and reports a stale verdict after Build appr
   await opened.promise;
   bridge.reviewMetadata.mockResolvedValue(reviewAt(2));
   approved.resolve({ confirmed: true });
-  await expect(result).resolves.toEqual({ error: "review_changed_or_not_assigned_to_you" });
-  expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }),
-    { error: "review_changed_or_not_assigned_to_you" });
+  const refusal = { error: "review_changed", hint: expect.stringContaining("no verdict was submitted") };
+  await expect(result).resolves.toEqual(refusal);
+  expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }), refusal);
   expect(preview).not.toHaveBeenCalled();
   expect(bridge.submitVerdict).not.toHaveBeenCalled();
 });

@@ -2,7 +2,7 @@
 //! from the rows of the transaction that is about to commit.
 
 use super::super::{ReadTransaction, StoreError};
-use crate::alert::{AlertPlace, AlertRouting, AlertSource, AlertVenue, RecordedLevel};
+use crate::alert::{AlertHolder, AlertPlace, AlertRouting, AlertSource, AlertVenue, RecordedLevel};
 use crate::alert::{AttentionLevel, LevelSetBy};
 use crate::run::RunState;
 use crate::tracker::{Actor, Assignee, Task};
@@ -89,8 +89,13 @@ impl Standing {
         raised_in.owner.into_iter().chain(above_owner).collect()
     }
 
-    pub fn watches(&self) -> &BTreeSet<String> {
-        &self.watches
+    /// The rows the alert is worked out from, with its holder.
+    pub fn watches(&self, holder: &AlertHolder) -> BTreeSet<String> {
+        let mut watches = self.watches.clone();
+        if let AlertHolder::Agent { agent_id } = holder {
+            watches.insert(agent_id.clone());
+        }
+        watches
     }
 }
 
@@ -191,6 +196,18 @@ fn agent(conn: &Connection, agent_id: &str) -> Result<Option<AgentFacts>, StoreE
 /// The conversation an agent is in now.
 pub(super) fn thread_id(conn: &Connection, agent_id: &str) -> Result<Option<String>, StoreError> {
     Ok(agent(conn, agent_id)?.map(|facts| facts.record.thread.id))
+}
+
+/// What an agent is called, or its id once it is gone.
+pub(super) fn agent_name(conn: &Connection, agent_id: &str) -> Result<String, StoreError> {
+    Ok(agent(conn, agent_id)?.map_or_else(|| agent_id.to_owned(), |facts| facts.title()))
+}
+
+pub(super) fn agent_level(
+    conn: &Connection,
+    agent_id: &str,
+) -> Result<Option<AttentionLevel>, StoreError> {
+    Ok(agent(conn, agent_id)?.map(|facts| facts.level().0))
 }
 
 fn project_agent(conn: &Connection, path: &str) -> Result<Option<String>, StoreError> {

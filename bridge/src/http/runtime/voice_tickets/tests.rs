@@ -516,7 +516,9 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
         json!([
             "voice.duplex.v1",
             "voice.tools.v1",
-            "voice.announcements.v1"
+            "voice.announcements.v1",
+            "voice.context.v1",
+            "voice.notices.v1"
         ])
     );
     assert_eq!(
@@ -579,7 +581,9 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
         json!([
             "voice.duplex.v1",
             "voice.tools.v1",
-            "voice.announcements.v1"
+            "voice.announcements.v1",
+            "voice.context.v1",
+            "voice.notices.v1"
         ])
     );
 
@@ -597,8 +601,53 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     let end = tokio::time::timeout(Duration::from_secs(5), socket.next())
         .await
         .unwrap();
-    assert!(!matches!(end, Some(Ok(Message::Binary(_)))));
+    assert!(!matches!(
+        end,
+        Some(Ok(Message::Binary(_) | Message::Close(_)))
+    ));
     assert!(!bridge.voice.is_busy());
+    bridge.join().await;
+}
+
+/// `rtc/voice/tests.rs` has the same test over a peer connection.
+#[tokio::test]
+async fn a_page_is_told_of_ignored_speech_once_it_takes_notices() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (provider_port, provider) = crate::voice::synthetic_provider().await;
+    let bridge = MountedTls::start(provider_port).await;
+    let owner = bridge.open("write").await;
+    let ticket: serde_json::Value = bridge.ticket(&owner).await.json().await.unwrap();
+    let (_, socket) = bridge
+        .upgrade(ticket["ticket"].as_str().unwrap(), APP)
+        .await;
+    let mut socket = socket.unwrap();
+    let mut provider = provider.await.unwrap();
+    let ready = voice_packet(&mut socket).await;
+
+    crate::voice::send_ignored_speech(&mut provider).await;
+    crate::voice::send_synthetic_response(&mut provider, 97).await;
+    for _ in 0..2 {
+        let reply = voice_packet(&mut socket).await;
+        assert_eq!(reply["kind"], "response.output_audio.delta");
+    }
+
+    for (seq, kind) in ["build.notices", "heartbeat"].into_iter().enumerate() {
+        let frame = json!({"v":1, "stream":ready["stream"], "seq":seq, "kind":kind});
+        socket
+            .send(Message::Binary(serde_json::to_vec(&frame).unwrap()))
+            .await
+            .unwrap();
+    }
+    assert_eq!(voice_packet(&mut socket).await["kind"], "heartbeat");
+    crate::voice::send_ignored_speech(&mut provider).await;
+    let notice = voice_packet(&mut socket).await;
+    assert_eq!(
+        (&notice["kind"], &notice["spoken"]),
+        (&json!("build.speech_ignored"), &json!(true))
+    );
+    drop(socket);
     bridge.join().await;
 }
 
@@ -675,10 +724,11 @@ async fn confirmed_takeover_replaces_only_the_same_owners_exact_live_slot() {
     let end = tokio::time::timeout(Duration::from_secs(2), socket.next())
         .await
         .unwrap();
-    assert!(!matches!(
-        end,
-        Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(_)))
-    ));
+    let Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(reason)))) = end else {
+        panic!("the replaced socket was not told why: {end:?}");
+    };
+    assert_eq!(u16::from(reason.code), 4001);
+    assert_eq!(reason.reason, "taken_over");
     assert!(!bridge.voice.is_busy());
 
     let replay = bridge

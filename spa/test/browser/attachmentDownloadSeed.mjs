@@ -6,6 +6,7 @@ const MODULES = {
   bodies: "src/core/taskAttachmentBodies.js",
   taskRender: "src/core/trackerTaskRender.js",
   timeline: "src/core/trackerTimeline.js",
+  copy: "src/core/copyControls.js",
 };
 export const ATTACHMENT_DOWNLOAD_MODULES = Object.values(MODULES);
 
@@ -18,14 +19,15 @@ const styles = (basePath) => `@import url("${basePath}src/styles/tasks.css");
  * production modules over a stand-in bridge that answers in byte ranges.
  * `window.__reads` lists every read. A path in `window.__held` is not answered
  * until `window.__release(path)`, and one in `window.__failing` is refused, in
- * the words `window.__refusals[path]` gives.
+ * the words `window.__refusals[path]` gives. `preserveDocument` keeps the page
+ * as it was served, with its policy.
  */
-export async function mountPostedAttachments(page, basePath, surface, files) {
-  await mountLayout(page, '<main class="task-surface" id="surface"></main>', { basePath, styles: styles(basePath) });
-  await loadBrowserModules(page, MODULES, basePath);
-  await page.evaluate(({ surface, files }) => {
-    document.documentElement.dataset.theme = "dark";
-    const { thread, pages, bodies, taskRender, timeline } = window.__layoutModules;
+export async function mountPostedAttachments(page, basePath, surface, files, { theme = "dark", preserveDocument = false } = {}) {
+  await mountLayout(page, '<main class="task-surface" id="surface"></main>', { basePath, styles: styles(basePath), preserveDocument });
+  await loadBrowserModules(page, MODULES, basePath, { strictPolicy: preserveDocument });
+  await page.evaluate(({ surface, files, theme }) => {
+    document.documentElement.dataset.theme = theme;
+    const { thread, pages, bodies, taskRender, timeline, copy } = window.__layoutModules;
     const host = document.querySelector("#surface");
     const attachments = files.map(({ content, ...descriptor }) => descriptor);
     const waiting = new Map();
@@ -61,7 +63,7 @@ export async function mountPostedAttachments(page, basePath, surface, files) {
           type: "message",
           data: { role: "agent", sequence: 1, body: "Before, after and a voice note.", created_at: "2026-12-20T12:00:00Z", attachments },
         }] }, { threadState: state });
-        return (path) => pages.fetchThreadAttachment(call, "entity-1", path, true);
+        return (path, how) => pages.fetchThreadAttachment(call, "entity-1", path, true, {}, how);
       },
       "task comment"() {
         host.innerHTML = taskRender.taskPageHtml({
@@ -82,8 +84,9 @@ export async function mountPostedAttachments(page, basePath, surface, files) {
       },
     };
     const load = surfaces[surface]();
+    copy.installCopyControls();
     window.__wire = () => thread.wireThreadAttachments(host, load, state);
-  }, { surface, files });
+  }, { surface, files, theme });
 }
 
 /** Wire the tiles, which starts their thumbnails loading. */

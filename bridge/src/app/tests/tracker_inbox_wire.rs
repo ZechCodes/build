@@ -12,7 +12,6 @@
 use super::*;
 use crate::app::alerts::{AlertPushes, AlertSender};
 use crate::app::AppMutex;
-use crate::mcp::DoneServer;
 use futures_util::FutureExt;
 
 const INBOX_SUBSCRIPTION: &str = "s-inbox";
@@ -20,26 +19,9 @@ const INBOX_SUBSCRIPTION: &str = "s-inbox";
 /// One agent `tools/call` over the MCP stdio server, answered by the daemon
 /// the way a harness's call is.
 fn mcp_call(state: &Arc<AppMutex>, entity: &str, agent: &str, tool: &str, arguments: Value) {
-    let frame = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": tool, "arguments": arguments }
-    });
-    let mut output = Vec::new();
-    DoneServer::for_owner(agent)
-        .run_stdio(
-            std::io::Cursor::new(format!("{frame}\n")),
-            &mut output,
-            |_| {},
-            |action| {
-                state
-                    .lock()
-                    .unwrap()
-                    .on_agent_mcp_action(entity, agent, action)
-            },
-        )
-        .expect("the MCP stdio tool call replies");
-    let reply: Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(reply["result"]["isError"], false, "{tool}: {reply:?}");
+    if let Err(refused) = AppState::agent_tool_call(state, entity, agent, tool, arguments) {
+        panic!("{tool}: {refused:?}");
+    }
 }
 
 struct Reader {

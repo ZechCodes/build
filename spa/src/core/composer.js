@@ -158,7 +158,7 @@ const secretPlaceholderHtml = (entry, index) => {
 };
 
 /// The extension a name ends in, lower-case, or "" for none.
-function extensionOf(name) {
+export function extensionOf(name) {
   const dot = String(name || "").lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
@@ -284,8 +284,9 @@ export function paintPrimaryButton(send, { action, label, disabled }) {
   send.setAttribute("aria-label", label);
 }
 
+/// Hidden until `core/composerVoice.js` knows the recipient can listen.
 const voiceControlHtml = (parts) =>
-  `<button type="button" class="composer-mic" id="${esc(parts.mic)}">${ICON_MIC}</button>`;
+  `<button type="button" class="composer-mic" id="${esc(parts.mic)}" hidden>${ICON_MIC}</button>`;
 
 const voicePanelHtml = (parts) => `<div class="composer-voice" id="${esc(parts.voice)}" role="group" aria-label="Voice message" hidden></div>
     <span class="sr-only" id="${esc(parts.voiceStatus)}" role="status"></span>`;
@@ -327,9 +328,10 @@ export function composerPreviewsHtml(inputId, { attachable = true, context = fal
 
 /// The composer's markup. `attachable` adds the paperclip and the tray; a
 /// surface with no upload path renders the plain box. `modelMenu` opens the
-/// slot on the row's left for the model settings (`mountComposerModelMenu`
-/// fills it) and keeps the room beside it that the agent's runtime reads out
-/// over; the runtime itself is placed by the caller outside the box (#138).
+/// slot for the model settings, first among the controls
+/// (`mountComposerModelMenu` fills it), and keeps the room on the row's left
+/// that the agent's runtime reads out over; the runtime itself is placed by the
+/// caller outside the box (#138).
 /// `canInterrupt` is what the send control is showing right now — a poll moves
 /// it in place rather than rebuilding the box around it.
 export function composerHtml({
@@ -345,14 +347,13 @@ export function composerHtml({
   glassy,
 }) {
   const parts = composerPartIds(inputId);
-  const lead = modelMenu
-    ? `<span class="composer-runtime-room" aria-hidden="true"></span><div class="composer-model" id="${esc(parts.modelMenu)}"></div>`
-    : "";
+  const runtimeRoom = modelMenu ? '<span class="composer-runtime-room" aria-hidden="true"></span>' : "";
+  const model = modelMenu ? `<div class="composer-model" id="${esc(parts.modelMenu)}"></div>` : "";
   const send = `<div class="composer-send-control" id="${esc(parts.sendControl)}">${sendControlHtml({ sendId, canInterrupt })}</div>`;
   return `<div class="thread-composer">
     ${composerPreviewsHtml(inputId, { attachable, context: true })}
     <span class="hint" id="${esc(hintId)}" role="status"></span>
-    ${composerControlHtml({ inputId, placeholder, attachable, secretAttachable, glassy, voice, left: lead, right: send })}
+    ${composerControlHtml({ inputId, placeholder, attachable, secretAttachable, glassy, voice, left: runtimeRoom, beforeAttach: model, right: send })}
   </div>`;
 }
 
@@ -663,6 +664,15 @@ export function keepFieldFocusOnSend(send, field) {
   send.onmousedown = (event) => {
     if (field.ownerDocument.activeElement === field) event.preventDefault();
   };
+}
+
+/** The runtime lets a tap through to the room it is drawn over, and a tap there
+ *  focuses `field`. The listeners are on the room itself, because iOS gives a
+ *  click only to an element that handles it. */
+export function focusFieldFromRuntime(root, field) {
+  const room = root.querySelector(".composer-runtime-room");
+  room?.addEventListener("mousedown", (event) => event.preventDefault());
+  room?.addEventListener("click", () => field.focus({ preventScroll: true }));
 }
 
 /// Grow the box to the text in it. A one-line reply should not sit in a

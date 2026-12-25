@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{announcement::Announcement, tools::ToolResult};
+use super::{announcement::Announcement, starting_map::StartingMap, tools::ToolResult};
 
 pub(super) const FRAME_BYTES: usize = 16 * 1024;
 pub(super) const BLOCK_SAMPLES: usize = 960;
@@ -36,6 +36,17 @@ enum ClientBody {
     Heartbeat {},
     #[serde(rename = "conversation.item.create")]
     Item { item: ClientItem },
+    #[serde(rename = "build.context")]
+    StartingMap(StartingMap),
+    // The page takes the notices: `build.speech_ignored`, `build.speech_resumed`
+    // and `build.results_too_long`.
+    #[serde(rename = "build.notices")]
+    Notices {},
+    #[serde(rename = "build.answer")]
+    Answer { id: u64 },
+    // The app stops the turn a call belongs to, instead of answering the call.
+    #[serde(rename = "build.end_turn")]
+    EndTurn { call_id: String },
 }
 
 #[derive(Deserialize)]
@@ -79,6 +90,12 @@ pub(super) enum ClientFrame {
     Heartbeat,
     ToolResult(ToolResult),
     Announcement(Announcement),
+    StartingMap(StartingMap),
+    Notices,
+    Answer {
+        id: u64,
+    },
+    EndTurn(String),
 }
 
 #[derive(Serialize)]
@@ -110,8 +127,15 @@ pub(super) enum ServerFrame<'a> {
         call_id: &'a str,
         reason: &'static str,
     },
+    /// The results of a turn did not fit the model together, so nothing answers it.
+    #[serde(rename = "build.results_too_long")]
+    ResultsTooLong,
     #[serde(rename = "build.resumed")]
     Resumed { generation: u64, turn: u64 },
+    #[serde(rename = "build.speech_ignored")]
+    SpeechIgnored { id: u64, spoken: bool },
+    #[serde(rename = "build.speech_resumed")]
+    SpeechResumed,
     #[serde(rename = "heartbeat")]
     Heartbeat,
     #[serde(rename = "error")]
@@ -170,6 +194,13 @@ impl Wire {
             ClientBody::Interrupt { turn, samples } => ClientFrame::Interrupt { turn, samples },
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::Item { item } => item.validate()?,
+            ClientBody::StartingMap(map) => ClientFrame::StartingMap(map.validate()?),
+            ClientBody::Notices {} => ClientFrame::Notices,
+            ClientBody::Answer { id } => ClientFrame::Answer { id },
+            ClientBody::EndTurn { call_id } if super::tools::call_id(&call_id) => {
+                ClientFrame::EndTurn(call_id)
+            }
+            ClientBody::EndTurn { .. } => return Err(Protocol),
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

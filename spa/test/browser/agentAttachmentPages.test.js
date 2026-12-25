@@ -5,9 +5,12 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "../bridgeFixture.js";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { mountPagedAgentAttachments } from "./agentAttachmentPagesSeed.mjs";
+import { parts, settled } from "./attachmentPreviewSeed.mjs";
 
 const PAGE_BYTES = 1024 * 1024;
 const LARGE_BYTES = 5 * PAGE_BYTES + 123123;
+/** A bridge without ranges answers its first 5 MiB, and the rest when asked. */
+const CAPPED_READS = [undefined, 5 * PAGE_BYTES];
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 let session;
 beforeAll(async () => { session = await openLayoutSession(); });
@@ -38,15 +41,29 @@ async function syntheticFiles() {
   ];
 }
 
-async function verifyDownload(page, file) {
+const readOffsets = (page, path) => page.evaluate((path) => window.__attachmentReadCalls
+  .filter(({ params }) => params.path === path).map(({ params }) => params.offset), path);
+
+/** Open a file too large to preview whole, which reads its start only, then
+ *  save it from there, which reads all of it. */
+async function verifyDownload(page, file, { opened, saved }) {
+  const { dialog } = parts(page);
+  await page.getByTitle(`Open ${file.name}`).first().click();
+  await settled(page);
+  expect(await dialog.locator(".attachment-document-notice").innerText()).toContain("Showing the first 1.0 MB");
+  expect(await readOffsets(page, file.path)).toEqual(opened);
+  // The start is not kept as the file.
+  expect(await heldMedia(page, file.path)).toBeNull();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByTitle(`Download ${file.name}`).first().click(),
+    dialog.getByRole("button", { name: `Download ${file.name}` }).click(),
   ]);
   expect(download.suggestedFilename()).toBe(file.name);
   const bytes = await buffer(await download.createReadStream());
   expect(bytes.length).toBe(file.size);
   expect(sha256(bytes)).toBe(file.sha256);
+  expect(await heldMedia(page, file.path)).toMatchObject({ size: file.size, sha256: file.sha256 });
+  expect(await readOffsets(page, file.path)).toEqual([...opened, ...saved]);
 }
 
 async function heldMedia(page, path) {
@@ -83,13 +100,11 @@ it.each([true, false])("reconstructs full image, video and download bytes above 
     await captureLayout(page, `task696-agent-attachments-large-video-${canPage}.png`);
     await page.keyboard.press("Escape");
     await page.locator(".thread-lightbox").waitFor({ state: "detached" });
-    await verifyDownload(page, files[2]);
+    const wholeFile = canPage ? [0, 1, 2, 3, 4, 5].map((index) => index * PAGE_BYTES) : CAPPED_READS;
+    await verifyDownload(page, files[2], { opened: wholeFile.slice(0, 1), saved: wholeFile });
     const calls = await page.evaluate(() => window.__attachmentReadCalls);
-    for (const file of files) {
-      const reads = calls.filter(({ params }) => params.path === file.path);
-      expect(reads.map(({ params }) => params.offset)).toEqual(canPage ? [0, PAGE_BYTES, 2 * PAGE_BYTES, 3 * PAGE_BYTES, 4 * PAGE_BYTES, 5 * PAGE_BYTES] : [undefined, 5 * PAGE_BYTES]);
-      expect(reads.every(({ options }) => options.priority === "background")).toBe(true);
-    }
+    for (const { path } of files.slice(0, 2)) expect(await readOffsets(page, path)).toEqual(wholeFile);
+    expect(calls.every(({ options }) => options.priority === "background")).toBe(true);
   });
 }, 60_000);
 
@@ -108,9 +123,7 @@ it("downloads every byte posted by real Rust MCP through the capped and ranged R
     await mountPagedAgentAttachments(page, basePath, {
       entity_id: probe.entity_id, agent_id: probe.agent_id, thread: probe.thread, files: [file],
     }, false);
-    await verifyDownload(page, file);
-    const calls = await page.evaluate(() => window.__attachmentReadCalls);
-    expect(calls.map(({ params }) => params.offset)).toEqual([undefined, 5 * PAGE_BYTES]);
+    await verifyDownload(page, file, { opened: CAPPED_READS.slice(0, 1), saved: CAPPED_READS });
     await captureLayout(page, "task696-agent-attachments-rust-wire-download.png");
   });
 }, BRIDGE_FIXTURE_TEST_MS);

@@ -319,6 +319,7 @@ it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last project's sett
     await projectDrawn(page); // Back draws the page under the dialog too, in its own time
     await page.waitForFunction((wanted) => document.activeElement?.id === wanted, id);
     expect(await focusInView(page)).toMatchObject({ ...IN_VIEW, id });
+    await page.locator("#root .cdetail-host").waitFor({ state: "attached" }); // the page behind can land after the dialog
     expect(await pageScroll()).toBe(0); // drawn again at its start, and left there
     await captureLayout(page, `device-dialog-last-settings-${name}.png`);
   }, viewport);

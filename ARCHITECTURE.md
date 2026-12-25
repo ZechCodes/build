@@ -257,7 +257,7 @@ Modules are declared in `bridge/src/lib.rs`. The main groups (paths relative to 
 | --- | --- |
 | RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `checkout_counts`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
 | Wire contract | `api/` (`API_VERSION`, capabilities, `ApiError`), `api/v1/` (typed verbs, one file per family) |
-| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs` |
+| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs`, `device_authority.rs` |
 | Push | `changes.rs` (`ChangeBus`) |
 | Persistence | `store.rs` + `store/` (SQLite), `identity.rs`, `workspace.rs` (manifests) |
 | Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs` + `diff/`, `gitgui/`, `git_process.rs` |
@@ -391,9 +391,15 @@ Terminal listing's membership snapshot publishes independently of temporarily
 borrowed plan/run owners. Listing reads each terminal's coherent atomic size
 pair, updated after resize, so it does not wait on screen parsing or PTY output.
 
-The 23 observation reads (filesystem/Git, stage documents, review
-reads, attachments, archives, GitHub repositories, Git initialization options
-and `term.list`) enter an independent fair I/O lane before write admission.
+The observation reads (filesystem/Git, stage documents, review reads,
+attachments, archives, project details, GitHub repositories, device metrics,
+transcription settings and progress, what is installed on the machine, Git
+initialization options and `term.list`) enter an independent fair I/O lane
+before write admission. A method in `EXTERNAL_READ_METHODS` is answered there
+and nowhere else, so it needs a job in `app/observation_reads`.
+`webhooks.list` and `webhooks.calls` are reads too, but need the verified
+caller: they are in `CALLER_READ_METHODS`, and the ordinary route answers them
+with the network call left for after the app lock.
 It reuses the SQL lane's bounded per-opening queue and queued-only folding, with its own
 16-caller backlog and up to eight dedicated I/O threads. I/O threads start on
 demand and are reused; they are not all started before the first read. Excess
@@ -1647,10 +1653,24 @@ runtime that starts them.
 
 - **Presence** (`bridge/src/presence.rs`): a device-signed heartbeat to
   skriftapp's `/api/devices/heartbeat` every 30 s (`HEARTBEAT_INTERVAL`), sent
-  only while the relay socket is authenticated (`bridge/src/reachability.rs`).
+  while the relay socket is authenticated (`bridge/src/reachability.rs`) or a
+  WebRTC peer is held. Holding a peer never marks the device as reachable in
+  `Reachability`, but the api counts every accepted beat, so while only the
+  relay is down the account's device list still shows the device as Online.
   `Reachability` is a watch channel, and the beat also goes out the moment the
   socket becomes authenticated, so a just-started or reconnected bridge is
   online within a second rather than an interval (#321).
+- **Device authority** (`bridge/src/device_authority.rs`): one state shared by
+  the heartbeat, which reports each answer to it, and `SessionPeers`, which acts
+  on it (#1929). The api's exact refusal, a 401 whose detail is
+  `heartbeat not authorized` (`bridge/tests/fixtures/heartbeat_refusal.txt`,
+  read by both test suites), ends every peer at once: the device was revoked, or
+  its account disabled or removed. Every other failure, another 401 included,
+  ends nothing until an hour (`LONGEST_UNCONFIRMED`) has passed since the first
+  beat not accepted, on a timer that neither `Retry-After` nor a replaced beat
+  moves. Until a beat is accepted again, `rtc.offer` is refused. Closing a peer
+  is final, whoever closes it: an offer still waiting on it is refused too, and
+  never rebuilds the connection.
 - **Signaling**: the `rtc_offer`, `rtc_ice` and `rtc_close` handlers in
   `bridge/src/app/rtc.rs`. The ICE policy is `bridge/src/rtc/policy.rs`, set by
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
@@ -1886,18 +1906,27 @@ Recovery after restart requires fresh verification and a new Opening.
 
 ### Experimental Voice WebSocket
 
-The dev bridge mounts voice only when its state root contains an enabled,
-owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
-the desktop header and in the phone tray. The account opts in and selects its
-inference device and model in App settings → Voice agent. Start uses the
+A bridge on either channel mounts voice only when its state root contains an
+enabled, owner-only `voice.json` for EdgeInstant. Without that file it offers
+no voice and logs nothing. The file names either a loopback
+`port` or a `socket`. Before every connection to a socket the bridge checks that
+it and its folder belong to the bridge's account and are closed to all others.
+Programs under the same account can still open it. Voice is off for every
+account until its user turns it on and selects an inference device and model in
+App settings → Voice agent. Chromium then has voice controls at the desktop
+header and in the phone tray. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
-its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate
+its [WebRTC peer](#voice-over-webrtc-1909). The cache can offer Start before the
+device has answered. Pressing it then says so (`voice_unanswered`); only a
+greeting that shows an old bridge asks for an update. The Opening advertises a separate
 Voice WSS descriptor only to an interactive owner with read and write scopes.
 
 A dedicated one-use ticket binds the credential, Opening, and initiating
 Origin. The bridge reserves the voice socket and model slot before spending
 the ticket. The stream follows a freshly verified rotation of the same identity
 with both scopes. Revocation, Stop, and Opening retirement end the stream.
+When the owner moves voice to another device, the bridge closes the old socket
+with code 4001, `taken_over`, so that device can say why voice ended.
 Voice tool negotiation uses `voice.tools.v1`. The client can include a
 bounded tool schema in the ticket request. The provider confirms that exact
 schema before the bridge accepts audio. Tool calls carry complete arguments,
@@ -1906,6 +1935,141 @@ user reads or types in a confirmation. EdgeIn tool sessions request and verify
 a 300-second provider timeout. The bridge retires its call ID after 295 seconds
 or on cancellation, and forwards at most one final result for each live call.
 The SPA checks saved permissions before dispatch.
+
+The bridge tells the model what Build is before anyone speaks:
+`voice/edgeinstant/instructions.rs` says what a device, environment, project,
+workspace, task and agent are and how they nest, to act on IDs from results and
+to ask when it cannot tell what is meant. These replace the model's own
+instructions, so they also say how to speak.
+
+`voice.context.v1` lets the browser add the names that belong to this user. It
+sends one `build.context` frame straight after `session.created`:
+`{devices: [{name, environments: [{name, projects}], projects?}], complete}`, at
+most 2,048 bytes as the model gets it, with each `<` counted as the six bytes it
+is escaped to, and each name at most 64 bytes with no control characters. The
+bridge refuses anything else in it, a second one, and one sent after audio or a
+spoken update. It adds the map to the instructions as JSON, headed as names only.
+`voiceAgent/startingMap.js` builds it from the cache, from devices voice may
+use, and only when Look things up is Always. `complete` is false when a device's
+projects were not loaded or some did not fit; projects are dropped first. The map
+stays as it was at Start, and the tools give current details. A bridge without
+the capability gets no map, and an app that sends none still gets the explanation.
+
+`voice.notices.v1` lets the bridge send frames that an earlier page doesn't know:
+`build.speech_ignored`, `build.speech_resumed` and `build.results_too_long`. Such
+a page would end voice when it got one. So the page sends one `build.notices`
+frame straight after `session.created`, and only if the bridge offers this. Until
+that frame comes, the bridge leaves the notices out. An earlier page keeps voice,
+and speech the model ignored gets silence, as before. That is also so for hold to
+talk: the page sends the same frames for it as for an open microphone that is
+muted and unmuted, so the bridge could not answer one without answering the
+other. The capability also covers `build.answer` and `build.end_turn`, which an
+earlier bridge would end voice on, so the page never sends it either.
+
+The model's vocabulary has markers such as `<|im_end|>`, and its server reads them
+wherever they appear in text. Every one starts with `<`, so the bridge escapes `<`
+in the map and in tool results, which are both JSON.
+
+A tool result is at most 4,096 bytes. The bridge asks the provider for 4,096
+result tokens in a turn (its default is 1,024) and checks that it agreed. A list
+holds as many rows as fit, always with `total`, and says when some are left out
+(`listAnswers.js`). An empty list says what was searched, so that words looked for
+in titles are not taken for a status with nothing in it. `list_environments`,
+`list_projects`, `list_workspaces`, `list_agents`, `find_tasks`, `list_requests`
+and `navigate` can be narrowed by the device, environment or project they are in
+(`placeFilters.js`), and every row names the ones it lives in (`voiceRows.js`). A
+place that matches nothing is refused, never ignored. Arguments a tool cannot
+take are refused with the name of each one and what is wrong with it, without
+the value (`toolDefinitions.js`).
+
+Those 4,096 tokens are for all the results of one reply together, and a model can
+make eight calls in one. The answers of a reply therefore share 4,096 bytes, with
+32 for whatever marks one off from the next (`replyRoom.js`). A token is never
+less than a byte, so that fits in any script without counting tokens. What a
+change came to, refusals and other short answers (480 bytes, an eighth) are given
+whole and at once. Longer lookups wait until 150 ms after the reply's last call,
+and until its other calls are answered or ask the user something on screen. They
+then share what is left, and each says what it left out. A lookup on its own has
+all the room. Waiting loses no time: the provider uses no result before it has
+them all.
+
+If the provider still finds the results too long, for the reply or for the whole
+conversation, it drops the turn (`tool_result_too_large`) and keeps the session.
+So does the bridge. It sends an app that takes notices
+`{"kind": "build.results_too_long"}` without the provider's words, and the app shows and speaks the reason and that voice is
+still on. Any other provider error still ends the session.
+
+Rows and choices carry an `id` such as `agent-k7p2`, and every tool that takes a
+target accepts it. `targetIds.js` draws them at random, never reuses one and
+keeps them for the whole voice session, so names and messages cannot contain a
+working one except by copying it from a result. Using one still checks that
+the target exists, is in scope and is permitted, and an ID whose target is gone
+says so. A full name works when exactly one thing has it. If nothing has the whole
+name, a full name also works with its own project or device around it, such as
+"Garden Tool finder" or "Tool finder on Goblin". Every other word has to be the
+target's kind or a joining word, each place counts once, and any doubt means no
+match. Part of a place's name is enough unless it is a number, a single letter or
+the whole name of another project, device, environment or workspace. Another
+project's or device's whole name in what was said means no match, archived ones
+included, and several matches are ambiguous. For a name that nothing has,
+`nearNames` in `resolve.js` picks at most five of the closest, which a refusal
+gives as `choices` and an empty search as `closest`, apart from its `rows`. They are only offered: voice never acts on one or opens it. That takes
+the user's press, or another call with its ID or exact name. `get_context` counts
+the tasks waiting on the user and names as many of them as fit, as
+`waiting_tasks`. Where every device keeps alerts it also counts the requests
+(`requests_waiting_on_user`), and names the agents asking in their own chats, as
+`waiting_agents`. `send_instruction`
+needs `agent`; the value `this agent` means the chat that was open while the user
+was speaking. If the open chat changed between then and the call, nothing is sent
+and the model is told to ask which of the two is meant (`open_chat_changed`). The
+preview names the agent, project and device, and a sent message reports where it
+went. The open project follows the same rule: a call that names no project, or
+says `this project`, does nothing once the project on screen has changed since the
+user began speaking (`open_project_changed`). `create_task` reports the project
+and device a task was filed in as `filed_in`, and says when a task was filed
+without a description. A saved draft or an unknown result
+names them as `project` and `device`, because nothing is known to be filed.
+
+`speechClock.js` says when the user began speaking. After an answer or a lookup,
+the start moves only once 500 ms of new speech has been heard, counting pauses
+shorter than 500 ms as part of it. Until then the older start stands, so a single
+noise after a page change cannot make the new page look like the one that was
+meant. A push-to-talk press moves nothing by itself either: once real speech
+follows it, the start is the press. `openHistory.js` remembers which chat and
+project were open when.
+
+A model can repeat a call without end, so `requestLimits.js` bounds what one
+request may do (`REQUEST_LIMITS`). A request lasts from the user speaking (500 ms
+of new speech, as `speechClock.js` counts it), pressing to talk or pressing **Answer** until they next
+do. Once a request was stopped, 200 ms starts the next one (a reply of about 300 ms),
+because the user was just told to ask again and may only say "yes". A click is too short.
+A cough may start one, which then has the same limits. Such a short sound does
+not move the start of speech above, so a page opened since is still noticed. A
+spoken update, Mute, Hold or an approval on screen does not start a request. It
+allows:
+
+- Three refused tries in a row: the first and two corrections. Calls the model
+  makes together are one try, and one that works starts the count again.
+  Declining, Hold and an interruption don't count, nor does the first time the
+  user has to settle something, such as which of two names was meant.
+- Each change once. `create_task`, `send_instruction`, `answer_request` and
+  `submit_verdict` with the same target and content, ignoring case, blanks and
+  invisible characters, get `already_done` and the first result, or `unknown` if
+  the first outcome is unknown. A repeat counts as a refusal. A change that
+  failed can be tried again.
+- Ten changes, which leaves room to dictate a list of tasks.
+- Thirty calls, which is ten changes with two lookups each.
+
+A model carries on from any answer, so the call over a limit gets none. The
+request's other calls finish first, and the browser then sends
+`{"kind": "build.end_turn", "call_id": …}`. The bridge retires that turn's calls,
+drops what it still says and asks the provider to cut it short with
+`conversation.item.truncate`, which names the turn, so a newer one is never
+stopped. A bridge without `voice.notices.v1` isn't sent the frame, and the call
+stays unanswered until it expires. Speech the browser already has plays to its end. The session, the
+microphone and Mute stay as they were. A notice says that voice stopped and what
+it had done (`stopSummary.js`), and the model is asked to read that line aloud.
+Until the user speaks or presses, nothing more is run.
 
 `voice.announcements.v1` lets the browser send one line of typed text, at most
 512 bytes, for the model to say aloud. The bridge drops the line while Hold is
@@ -1925,22 +2089,109 @@ such a question also clears the flag until the next line is sent; declining,
 dismissing or ignoring it does not. Calls marked `unprompted` are still
 refused. Loud speech in the background still counts as the user.
 
+On a device that keeps alerts, a **request** is an open ask the user holds.
+`alertRequests.js` takes them from the alert cache (`alertStore.js`), as the
+alerts panel does, so the two always agree: asks in an agent's own chat and on
+finished tasks are there, and those that went to an owner because their source
+is muted are not. An ask the user holds on a muted agent or task, or from a
+snoozed source, is listed, as in the panel. Updates are only counted, in a note that they need no answer. `requestAnswers.js` answers
+through the panel's own `alertActions.js` `answerAlertAloud`, with the spoken words
+or the options chosen, and that ends the one ask it names. If somebody settled
+it first, voice gets `request_already_ended` and how it ended. A refusal gives
+the bridge's reason. A lost reply is `unknown`, and trying again sends the same
+operation id. An older bridge keeps requests as comments: `pendingRequests.js`
+reads them from its tasks, the answer is a `tasks.comment`, and that comment
+clears every request waiting on the task, which the confirmation says.
+`open_request` opens the task or chat the request is in, on that alert.
+
+Voice may answer a request only if the user can have heard it, on Always and Ask
+alike. `requestMemory.js` records each request a tool result gave the model in
+this session, and `controller.js` records when the user last spoke or pressed
+push to talk. The request must have been given before that moment, and on an
+older bridge so must every other one on its task. Otherwise
+`requestDirectory.js` sends nothing and returns what the user missed, as
+`request_not_heard` (`request_changed` on an older bridge). Only a whole request
+counts (`requestText.js`). A list gives the first 160 bytes and marks a longer
+one `request_cut`; `read_task`, by task or by the request's ID, and the refusal
+give it in full. An alert has only one line of the message it was raised with,
+or a line about it, so the line alone never counts as whole. Voice adds the
+original comment or message from the saved task or chat, or `read_task` reads it
+from the device. Until then the request is marked `request_cut`, and answering it
+is refused (`request_cut_short`). A request over 3,000 bytes is never given in
+full (`request_too_long`). The user answers in Build when the original can't be
+read or is too long. Opening a request on screen, a spoken update or approving a
+question does not count as hearing it. The model being given a request does not
+prove it was read aloud correctly.
+
 `voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
-connected and reads the same cached tasks and agents as the Inbox
+connected and reads the same cached tasks, agents and alerts as the Inbox
 (`updateSources.js`). `updateModel.js` holds what counts as an update. The first
 read of each source is silent, and after that a watched, unread, unsnoozed
 task or agent is news once per version, if it last changed after voice started.
 A list that catches up late is therefore silent. `bridgeClock.js` holds the
 offset of each device's clock, so both times are read on the clock of the
-device that reported the change. Updates gather for 3 s, then wait for
-1.5 s of quiet and at least 15 s since the last summary. Nothing is spoken or
-shown during Hold or push to talk. What is waiting is checked again just before
-speaking, so releasing Hold gives one summary of what is still true. The spoken
-line holds only counts and task numbers. Titles and agent names are other
-people's text, so they appear only in the notice, below the exact words. The
-notice appears even if the bridge can't speak the line. App settings → Voice
-agent has a Spoken or Off choice for each kind (`updateRows.js`). A kind with no
-saved choice is spoken, and an invalid saved choice counts as Off.
+device that reported the change.
+
+On a device that keeps alerts, each open ask the user holds is news once, by its
+alert ID, if it was raised or passed up after voice started. The asks come from the same
+cached alerts the bubbles count (`bubbleAlertsOn`), so one from a
+snoozed source isn't spoken, only listed. Nor is one placed on a muted agent or
+task, unless agents passed it up to the user. `update` alerts never are. One that is cleared or answered before
+voice gets to it is dropped. An ask speaks for the message or review it came
+with, which isn't announced as well. More than three new asks, or several from
+one task or agent, are given as a count. A device without alerts reports a
+task's decision from its cached task instead.
+
+Updates gather for 3 s, then wait for 1.5 s of quiet and at least 15 s since the
+last summary. Nothing is spoken or shown during Hold or push to talk. What is
+waiting is checked again just before speaking, so releasing Hold gives one
+summary of what is still true. The spoken line holds only counts and task
+numbers. Titles and agent names are other people's text, so they appear only in
+the notice, below the exact words. The notice appears even if the bridge can't
+speak the line. App settings → Voice agent has a Spoken or Off choice for each
+kind (`updateRows.js`). A kind with no saved choice is spoken, and an invalid
+saved choice counts as Off.
+
+The model judges what it hears and may ignore speech that was meant for it. The
+bridge then sends a page that takes notices `build.speech_ignored` with an `id`, and `spoken: false` if the
+provider's server reported no speech, only something the model ignored. The page
+decides (`ignoredSpeech.js`). After hold to talk it always sends `build.answer`
+with that `id`, once the button is released. With an open microphone the speech
+may have been for someone else in the room, so if it was `spoken` the voice
+controls ask "Was that for voice?" with an Answer button for 12 s. The question
+also goes when the user speaks again (`build.speech_resumed`), and on Mute, Hold
+or a mode change. Pressing Answer or the talk button counts as the user asking,
+and permissions and confirmations stay the same.
+
+Nothing said before Mute, Hold or a mode change may be answered after it, even if
+the provider reports it later. Its server names the frame in which speech began,
+so the bridge compares that with where the microphone's audio last ended before it
+opened again (`heard.rs`), and gives earlier speech `spoken: false`. Speech over a
+running function or a reply can be over before the server reports it. It then
+gives no start, and the frame that the model last judged is used instead. Speech
+that went on across the mute counts as earlier. An open microphone never offers
+a report without speech, and hold to talk leaves one out for 5 s, so a short word
+in that time may go unanswered. The provider keeps all it heard, so an answer may
+still take earlier words into account.
+
+The bridge answers only the latest ignored speech, once, and waits until nothing
+is playing, running or being said. A request sent during Hold is ignored, and
+later speech, a new reply or Hold ends one. The provider reports speech over a
+function or a reply a second time, and never that it ended, so for the bridge it
+ends when the model judges it.
+
+The text of a spoken update takes in what was heard before it, so it ends an
+earlier offer. Speech passed over before the update's reply begins is answered
+after that reply. The reply stays `unprompted`, and so does the answer, because
+the user spoke before they had heard the update. If the provider was too busy for
+the update, it adds it to the next answer, which is then `unprompted` too.
+
+The provider's server drops one `response.create` for each reply that called
+functions, so `passed_over.rs` counts those and sends that many more.
+The model's report is the same for speech and for noise, and the server's own
+speech report misses sounds shorter than about 0.3 s. A noise without one is
+passed on only while no reply has taken in what was heard since the microphone
+opened, because then it may be all the user said.
 
 The adapter connects to the configured IPv4 loopback port and keeps media
 in small queues off the app mutex, RPC, sync, and terminals. It does not log
@@ -1955,6 +2206,10 @@ bridge allows 26 arriving blocks/s with a 12-block burst but forwards at most
 positions without adding a provider queue. The forwarding rate accommodates a
 capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
 of control headroom.
+
+Stop releases the microphone and disconnects both worklets at once, tells them
+to end, and closes the audio context 100 ms later. Chromium never frees a
+context that closes while a worklet is still running.
 
 The bridge paces provider output, and the browser can retain eleven 40 ms
 playback blocks (440 ms) to play a delayed delivery burst in order. Excess
@@ -1976,14 +2231,15 @@ it, and ending voice leaves the Opening, events and terminals alone. A routine
 refresh of the account token keeps the native handles and voice too. Signing
 out, a new sign-in, or a token the server rejected ends them all. The
 page offers voice only when the preload has the voice methods, so an older app
-shows no controls. The controls are in the dev channel only, while the packaged
-app loads production.
+shows no controls. In a newer app, as in a browser, the controls stay away
+until the user turns voice on in App settings.
 
 #### Voice over WebRTC (#1909)
 
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
-`voice.tools.v1`, `voice.announcements.v1`, the `voice` description and
+`voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`,
+`voice.notices.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
@@ -2052,11 +2308,21 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.72.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.73.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.73.0 adds `transcription.engine_status`, `.engine_install`,
+  `.engine_cancel` and `.engine_remove` behind the `transcription.engine`
+  capability (#557), each an optional operation; the opening lists all 214.
   3.72.0 adds `transcription.start`, `.status`, `.cancel`, `.settings` and
   `.configure` behind the `transcription` capability (#556), each an optional
-  operation; the opening lists all 210. 3.71.0 is kept for voice (#475). See
+  operation; its opening listed 210. See
   [Transcription](#transcription).
+  3.71.0 adds `voice.context.v1` to authorized Voice Openings and a verified
+  peer's greeting, so voice can start with the names of the user's devices,
+  environments and projects (#1941). It also adds `voice.notices.v1`, for the
+  app's `build.end_turn` frame, which ends a turn that has reached a request
+  limit (#1968), `build.speech_ignored`, `build.speech_resumed` and
+  `build.answer`, for speech the model ignored (#1969), and
+  `build.results_too_long` (#1976).
   3.70.0 adds `thread.user_messages` (#462), its own capability and an optional
   operation; its opening listed 205. See
   [Where the user's messages are](#where-the-users-messages-are).
@@ -2082,7 +2348,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   tool calls (#1890).
   3.64.0 advertises `tasks.file` and its optional HTTP resource for
   retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
-  3.63.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
+  3.63.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in HTTPS Openings. Until
+  #1962 voice was limited to the dev channel.
   3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
   `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
   on task records, task summaries, Inbox rows and agent digests. It also adds
@@ -2884,6 +3151,14 @@ store tests both run.
 - **Unread.** At `messages` an item counts as before. At `alerts` it counts the
   open alerts the user holds. At `muted` it counts nothing. Needs you and the
   panel still show an ask on a muted task when the user holds it.
+- **Passed up.** `surface_alert` hands an alert from the agent holding it towards
+  the user (`store/alerts/surfacing.rs`). It stays the same alert, placed
+  where it was asked; the optional `surfaced` list says who passed it up, with their notes.
+  From then on `AlertSurfacing::next` chooses the holder instead of
+  `AlertRouting::route`: the user when the last agent to pass it up is above
+  `muted`, else the nearest owner that has not had it. Once the user holds it no
+  level change takes it back. When it ends, the agent that asked gets the answer
+  and each agent that passed it up gets one notice.
 - **Older apps.** `ask_pending`, `mentions_user` and `has_pending_asks` come from
   the open asks the user holds. `tasks.dismiss_ask` clears the alert, and the
   watch verbs set `messages` or `muted`.
@@ -2892,8 +3167,8 @@ store tests both run.
   asks `venue::available` whether that agent can still be told).
   `AlertRouting::route` decides who holds an alert. There is one owner, its own
   level does not matter, and mutual creators do not loop: everything an owner
-  hears is a notice from Build, and no notice is ever rerouted. Build never
-  passes an ask up or an answer down.
+  hears is a notice from Build, and no notice is ever rerouted. Build passes no
+  alert up by itself.
 - **What an owner is told.** `alert_notices` queues a `handed` or `taken` row
   when an alert changes hands, and one notice lists every alert that moved
   together. `alert_posts` (`alerts/posts.rs`) queues a plain message the level
@@ -2908,8 +3183,9 @@ store tests both run.
   turn at once and any notice still settling goes with it. Everything the
   courier tells an owner waits out the 30-second settle window.
 - **Agent tools.** `post_thread_message` and `comment_task` take an `alert`.
-  `list_alerts`, `answer_alert` and `clear_alert` (`mcp/alert_tools.rs`,
-  `app/alerts/agent_tools.rs`) work on alerts the caller raised or holds. The
+  `list_alerts`, `answer_alert`, `surface_alert` and `clear_alert`
+  (`mcp/alert_tools.rs`, `app/alerts/agent_tools.rs`) work on alerts the caller
+  raised or holds. Only the agent holding an alert can surface it. The
   first resolution wins and records who gave it. `Waiting` is refused without an
   ask attached or already open. An agent or task made by an agent starts
   `muted` unless its creator passes `level`; a project agent starts at
@@ -3969,8 +4245,12 @@ runs in the HTML preview shell: a sandboxed frame with an opaque origin and no
 network, storage or navigation. `frame.js` gives it one message port, and
 `methods.js` is everything it can ask: list and preview assets, and, only just
 after the reader presses something on it, open, download, go to the source task
-or open a request. A press on the app is not one on the page: the focus must be
-in the page's frame too. A page never files a task: it opens the ordinary New task
+or open a request. The browser cannot say which frame was pressed, and a page
+can take the focus for itself, so `pressReporter.js` runs in the page's window
+before the page does and reports real presses on a port the page never holds.
+`pagePresses.js` counts a click or tap there for five seconds, and a key only
+where the page was given the keyboard: by a press on it, by Tab into it, or by
+its own viewer or request as that closed. A page never files a task: it opens the ordinary New task
 draft, which the reader edits and sends. Each asset version has its own draft,
 apart from the project's. `PAGE_API` is the version of this contract; a page
 asking for another gets "Update Build to open this page". The rules are
@@ -5416,8 +5696,29 @@ the tray until terminal success, preserving recovery after an accepted write
 later fails. A failed predecessor holds unsent descendants; Edit pending
 comments cancels only never-attempted descendants and restores failed/unsent
 notes for correction, retaining successful-prefix and uncertain-outcome evidence.
-An outbox enqueue refusal keeps the prepared batch and offers Retry saved review
+An outbox storage failure keeps the prepared batch and offers Retry saved review
 with the same operation IDs; it never discards an ambiguously persisted intent.
+
+The outbox takes a method only when the bridge lists it in
+`ack_confirm_methods`, and no bridge lists `tasks.comment`, so reviews go as
+ordinary comments (#1949). `taskReviewDelivery.js` picks the route: the outbox
+when it accepts the method or its rows were already attempted, otherwise
+`taskReviewSend.js`. A review the outbox refused or declined moves to the
+ordinary route on retry, after its unsent rows are cancelled. A review submitted
+before the device connected moves without being asked again. The bridge keeps no
+operation ID for these comments, so the sender reads the task first, records
+each attempt on the saved submission before sending it, and sends one comment at
+a time under a Web Lock shared by every tab. A refusal other than `internal`
+means the comment was not stored. After any other failure it reads the task and
+looks for the comment among entries that were not there before. If it finds
+none, the outcome is shown as unknown; Retry looks again and sends only once
+`ANSWER_TIMEOUT_MS` has passed since the attempt. A retry continues after the
+last accepted comment, and drafts stay until every comment is accepted. Voice
+verdicts (`submitVoiceReviewBatch`) use the same delivery. Voice says a verdict
+was sent only when its own send finished: it reports unknown when the browser
+could not record an accepted comment or another tab took the review over, and
+`review_part_sent` when only some comments went out. Tests build the
+greeting from `fixtures/api/v1/session.hello.json`, never by hand.
 
 PR-style opening is a service in `bridge/src/reviews/opening.rs`, exposed by
 wire 3.15.0's typed RPC and MCP adapters (#405). `api/v1/reviews.rs` owns the
@@ -6434,13 +6735,14 @@ reads. Each harness's exact bytes for each scenario are pinned in
 A machine can turn a recording into text for the message field (#556). Its owner
 chooses when (`off`, the default, `when_needed` for a model that cannot take
 audio, or `always`) and by what. The code is `bridge/src/transcription/`; the
-wire is `bridge/src/api/v1/transcription.rs`.
+wire is `bridge/src/api/v1/transcription.rs`, and `transcription_engine.rs`
+beside it for the engine below.
 
 `Transcriber` in `mod.rs` is the plug-in point: a checked WAV recording in, text
 or a `TranscribeError` out. Dropping its future must end everything it started.
 To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
 `TranscriptionService::transcriber`, and its entry in `TRANSCRIBERS` in
-`spa/src/core/transcriptionPanel.js`. There are two:
+`spa/src/core/transcriptionPanel.js`. There are three:
 
 - **Server** (`server.rs`) posts to `<base>/v1/audio/transcriptions`, the shape
   OpenAI and most local servers share. It follows no redirect and uses no proxy,
@@ -6450,6 +6752,11 @@ To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
   prints the text. `process.rs` runs it in a process group of its own, with a
   short list of environment variables, and kills the whole group at the end, at
   a limit and on cancel. Its stderr is discarded, as it may hold a transcript.
+- **Built in** (`builtin/`) runs an engine Build downloads when asked (#557):
+  sherpa-onnx with the Moonshine Base model, which understands English only. It
+  is a program of its own, started for each recording through `process.rs` at a
+  low priority and gone afterwards. It opens no port, and nothing of it is linked
+  into the bridge.
 
 `audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
 header, up to an attachment's 5 MiB. The app makes it, so the bridge has no
@@ -6469,6 +6776,25 @@ and it is dropped when the address changes to another origin.
 `transcription.configure`, `.start` and `.cancel` are writes, so they need the
 `bridge:write` scope like `settings.set`. None of the five is an ack-confirmed
 method, so no audio or key enters the write journal.
+
+**The built-in engine.** `release.rs` fixes the addresses, sizes and SHA-256 of
+one engine and one model per platform. An install names only the release its
+person was shown. `install.rs` downloads over HTTPS into a staging folder,
+refuses anything that misses its digest before it is unpacked, takes only the
+program and its library out of the archive, transcribes a short clip, and then
+renames the folder into `transcription-engine/` in Build's state folder. The clip
+is the only check that the prebuilt program runs on this machine, so a failure
+there removes the install and says why. A download that has changed says so and
+points at the other two transcribers. To move to another engine or model, change
+`release.rs` with a new release id: the old folder stops counting as installed
+and the next install replaces it.
+
+The model takes at most 20 seconds at a time and drops or repeats words beyond
+that. `split.rs` therefore cuts a recording at its quietest points, and
+`engine.rs` ends each piece with half a second of silence, without which a piece
+cut mid-word can make the model repeat itself. All pieces go to one process. A
+piece that holds speech but gives no text, or that repeats itself, fails the
+whole recording, so text is never dropped silently.
 
 ### Conversation resets
 
@@ -7520,6 +7846,8 @@ relay contract.
 7. Relay→app calls to `/internal/*` carry `X-Internal-Secret:
    $INTERNAL_API_SECRET`.
 8. The bridge posts a device-signed `POST /api/devices/heartbeat` every 30 s.
+   Its refusal ends the bridge's WebRTC connections (Device authority, under
+   [Relay and direct connection](#relay-and-direct-connection)).
 
 ### Update and install
 
@@ -8282,11 +8610,57 @@ connection, and each surface keeps it (`attachmentStates.js`) so a repaint draws
 the same card; held bytes show no card. `threadAttachments.js` wires the tiles,
 and `taskAttachmentTiles.js` owns a task's. The lightbox, Files, reviews and
 Markdown web images use the same card through `mediaCover.js`, which lays it
-over an `<img>` or `<video>` as its next sibling. `attachmentDownload.js` saves attachments: a chip in one
-press, and a posted picture or video from the lightbox's Download, which always
+over an `<img>` or `<video>` as its next sibling. `attachmentDownload.js` saves attachments: a chip that
+opens nothing in one press, and a posted file from the lightbox's Download, which always
 means the item showing and drops a press the reader has moved on from. The
 lightbox offers Download only where its opener passes `downloadable`; a
 composer's draft preview passes `onRemove` instead.
+
+The lightbox (`threadAttachmentLightbox.js`) is the dialog round every kind of
+file: the steps, Download, focus, the placeholder card and Back, which closes it
+(`overlayHistory.js` gives it a history entry at the same address). Opening
+another chat closes it too (`conversationHost.js`), and since a chat writes over
+the current entry's address, the entry is then kept, not gone back past. What a kind
+looks like in it is a view in `attachmentViews.js`, which `open`s a body and
+answers an element and how to dispose of it. `attachmentPreviewKinds.js` chooses
+the kind. The bridge sends HTML and anything it cannot vouch for as
+`application/octet-stream`, so the name decides where the type says nothing, and
+null means the chip downloads. That covers `.env` files, an SVG not typed as a
+picture, and every binary format without a view.
+
+Markdown, HTML, code and text share `documentPreview.js` (#582). It decodes the
+bytes as strict UTF-8, and a file that is not text gets the failed card and
+Download, whatever its name says. Rendering is what Files and reviews use:
+`markdownHtml`, `sourceRowsHtml`, and for HTML the sandboxed shell through
+`htmlPreviewHtml` and `bindHtmlPreviews`. `documentFrame.js` is the header, the
+notice and the part that scrolls, for any document view. Source is drawn and
+highlighted a part at a time as the reader nears it (`progressiveSource.js`). A
+file over `PREVIEW_MAX_BYTES` (1 MiB) is asked for with `firstPart`, which reads
+one range; its start is shown as source with a notice, and is kept apart from
+the whole file, which only Download then reads. Markdown over
+`MARKDOWN_MAX_BYTES` (256 KiB) opens as source, because rendering it would hold
+a phone up.
+
+PDFs are drawn by PDF.js in `pdfPreview.js` (#583), which `attachmentViews.js`
+imports when one is opened; the library, its worker, fonts, character maps and
+picture decoders are files of our own build and no part of the first load
+(`planning/v2/PDF.js Dependency Review.md`). A PDF is untrusted, so
+`pdfLibrary.js` starts the worker itself: where PDF.js would fall back to reading
+the file on the page, the preview says the viewer could not be loaded and offers
+Retry. `loadChunk.js` makes Retry ask again for a script or stylesheet of the
+viewer that never arrived, which some browsers and the build's own loader
+otherwise refuse until the page is reloaded. It cannot do that for a file the
+viewer imports, so the viewer imports only files the app has already loaded.
+Pages are pictures only. Links, forms and text have no layer, so nothing
+in the file can be pressed, run or submitted, and nothing can be selected or
+searched either. `pdfPages.js` gives every page its place at once and a canvas
+only while it is near the view, one drawn at a time, at most 2^23 pixels each.
+`pdfZoom.js` zooms by button, pinch and Ctrl with the wheel; the lightbox leaves
+a touch with two fingers to it. A view can set `largest`, over which a file is
+not read at all, and can answer `{ refusal }`, the card that says why: too large
+(`PDF_MAX_BYTES`, 32 MiB), password-protected, or damaged. Past `PDF_MAX_PAGES`
+(1000) a notice says how many are shown. `signal` tells a view still opening
+that the reader has left.
 
 User thread posts are ordered per conversation. Existing conversations save
 the post and its captured destination in the thread cache before transport.
@@ -9545,11 +9919,13 @@ errors; late replies cannot release replacement credits. Cache rendering and
 read coordination remain independent of these admission waits.
 
 `bridgeEpoch.js` accepts epoch/incarnation authority only from a current
-greeting. Before the first greeting, authenticated `rtc.ice` pushes and
-correlated bootstrap replies can reach the peer negotiation: its channels must
-open before `session.hello` can run. Other pushes, including `rtc.diagnostics`,
-retain the epoch guard. Once a greeting establishes authority, signaling also
-uses that guard. Application calls await the greeting, and every later
+greeting. Before the first greeting, authenticated `rtc.ice` and
+`rtc.diagnostics` pushes and correlated bootstrap replies can reach the peer
+negotiation: its channels must open before `session.hello` can run, and the
+bridge reports resolving the browser's name only once per ICE generation,
+usually before that greeting. The later retry for a direct path depends on that
+report. Other pushes retain the epoch guard. Once a greeting establishes
+authority, signaling also uses that guard. Application calls await the greeting, and every later
 app/terminal frame is fenced before correlation or push delivery. An unexpected UUID asks
 for a fresh greeting; it does not establish a newer epoch. Replacing an epoch
 settles unsent calls as `scope_ended` and handed-off calls as
@@ -9876,7 +10252,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Surface | Files |
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
-| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
+| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `shadeCover.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
@@ -10086,6 +10462,11 @@ an open list does only that. A change of page, chat and side is answered once,
 after the turn that made it. A phone, and a floating panel under 740 px, show
 one side at a time and are never greyed.
 
+Using a control marked `data-over-shade` is not turning to its side
+(`focusedSide.js`). The toolbar's voice controls carry the mark from when voice
+starts until it is off, so Mute and Stop take the first press and leave the
+reader where they are (#1967).
+
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
 tasks have unread messages, up to 99; its accessible name gives the full number.
@@ -10196,8 +10577,9 @@ watch update and rollback. That menu and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
 scroll shuts it only when the row or button it opened from has moved or gone,
 because a scroll event can arrive after the menu opened over a settled list.
-Split button menus follow the same rule (`anchorWatch.js`): pressing a chat's ⋮
-folds the composer, which scrolls the messages under a header that stays put.
+Split button menus follow the same rule (`anchorWatch.js`): while a chat's ⋮ menu
+is open the composer can fold after its delay, which scrolls the messages under a
+header that stays put.
 Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
 workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
 menus hang from their button through `anchoredMenu.js`. Because the menu is
@@ -10261,7 +10643,10 @@ muted place's leave the bubbles only. Both stay in the panel. `countsInBubbles`
 in `alertModel.js` is the one check of whether an alert counts, and every bubble
 and the app icon go through `bubbleAlertsOn`. It asks the level of the alert's own
 place (its agent, else its first task), never the source's, and drops a `detached`
-alert, which no row can explain. An alert on a place with no cached level counts,
+alert, which no row can explain. An alert that agents passed up to the user
+(`wasPassedUp`: the user holds it and `surfaced` is not empty) counts at its
+source even when that is muted, and `alertCard.js` shows their notes under the
+question. An alert on a place with no cached level counts,
 and `alertLevelDemand.js` reads that task or agent into the cache once for each
 greeting, trying a failed read again with the next read of the alerts.
 
@@ -10270,7 +10655,7 @@ greeting, trying a failed read again with the next read of the alerts.
 | Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`, `alertTarget.js`, `messageJump.js`, `arrivalMark.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
-| Answers | `alertActions.js`, `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
+| Answers | `alertActions.js` (the voice agent's too), `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
 | Levels | `attentionLevel.js` (names, bells and menu), `levelChanges.js` (sending), `levelBell.js` (the bell in the head of a task's page, a task's chat and an agent's chat), `deviceLevels.js` (whether the device keeps levels), `taskLevelControl.js` (a task's side of the bell; an agent's is in `agentRail.js`), `levelField.js` (the choice on create forms) |
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
@@ -10295,8 +10680,9 @@ greeting, trying a failed read again with the next read of the alerts.
   message at 200 characters, so this file also ends a cut line at a whole word
   with "…" and closes or drops the markdown left open.
 - **Answers.** The alert leaves every surface at once. A failure brings it back
-  with the draft and says it was not sent, and a retry of the same answer reuses
-  its operation id. If someone settled it first, the panel says how. Half-written
+  with the draft and says it was not sent. After a refusal the next try is a new
+  operation; without a reply, a retry of the same answer reuses its operation
+  id. If someone settled it first, the panel says how. Half-written
   answers are kept per alert in this browser. `alerts.changed` can end the alert
   before the reply arrives, and does not say whose operation did it, so the
   panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
@@ -10308,7 +10694,9 @@ greeting, trying a failed read again with the next read of the alerts.
   there: a notice in the panel leads back (`standOnUnsent` in
   `alertPanelModel.js`). The words are in `alertUnsent.js` and never carry the
   error's own text. `announcer.js` tells a screen reader once, from
-  `alertActions.js`; the panel's own copies are not live regions.
+  `alertActions.js`; the panel's own copies are not live regions. An answer the
+  user spoke is told by voice instead, once. When it goes through, words they
+  had half-written in the panel stay as a draft, with no `unsent`.
 - **Bubbles.** Orange "?" for an ask, else "!" for an update, else the unread
   number. The accessible name always says the kind and count. Reading clears
   only the number.
@@ -10317,8 +10705,9 @@ greeting, trying a failed read again with the next read of the alerts.
   filter hides it. A row with an alert stands in Unread, finished or not, and in
   its project's group. A task at `alerts` never has an unread number. A project heading
   always shows its alerts; a status heading does so only while folded. Mark all
-  read touches unread messages only. A muted place has no row and no bubble; an
-  alert the user holds there is in its panel and Needs you.
+  read touches unread messages only. A muted place has a row and a bubble only
+  while an alert passed up from it is open (`isPassedUpOn`); any other alert the
+  user holds there is in its panel and Needs you.
 - **Needs you** lists every open alert the user holds, asks first, whatever the
   task's level or status. A row opens the message or comment, and the panel there
   stands on that alert. A `detached` alert is read and answered in its row, and
@@ -10360,14 +10749,33 @@ markup, draft and attachments, and `styles/composer.css` for the layout, which
 follows the composer's own width, never the window's. Each surface keeps its
 own submission rules.
 
-At rest it is one line. `composerExpansion.js` opens it while anything in it is
-in use: focus, a press on one of its controls, or a hold taken by a popover or
-a recording. Safari gives a pressed button's focus to its nearest focusable
-ancestor (the conversation host), which does not close it. Pressing Send leaves
+It has three shapes, which `composerExpansion.js` chooses. Focusing the field
+opens it (`is-expanded`): the text at its full height above a row of controls.
+Collapsed with text, the field keeps one full line above the same row, showing
+the start of the draft. Collapsed and empty, everything shares one row. Text
+that is only white space counts as none. `is-stacked` marks the two shapes with
+a row of controls, and follows the text at once however it changed: the field's
+`input` event, or the controller's `fit()` where a draft is set from code.
+
+The composer stays open while anything in it is in use: focus, a press on one of
+its controls, or a hold taken by a popover or a recording. It collapses
+`COLLAPSE_DELAY_MS` (15 seconds) after that ends; using it again starts the delay
+over, and `dispose()` drops it. A reader who is scrolling or selecting text then
+puts the collapse off until they are done (`readerActivity.js`). Safari gives a
+pressed button's focus to its nearest focusable ancestor (the conversation host),
+which counts as use. Pressing Send leaves
 the field its focus (`keepFieldFocusOnSend`), so the keyboard stays up and Send
-stays under the finger until the click. Opening changes one class. The same
-nodes are laid out differently, so focus, caret, undo and an IME composition
-carry on. Files and viewing context stand in a scrolling strip above the box. A file's tile shows
+stays under the finger until the click. A change of shape changes only those two
+classes. The same nodes are laid out differently, so focus, caret, undo and an
+IME composition carry on.
+
+The row reads runtime, message, model, paperclip, microphone, send. The runtime
+is drawn over an empty room inside the box and lets a tap through to it, which
+focuses the field (`focusFieldFromRuntime`); without a runtime the room has no
+width. When the row is too narrow the model's name shortens before the message
+goes under `--composer-field-min`.
+
+Files and viewing context stand in a scrolling strip above the box. A file's tile shows
 its picture or type, and `composerTip.js` its name. One press on a picture
 opens its preview, which holds its Remove across from Close; the preview of a
 posted picture has none. Any other file, and a picture whose upload failed, opens
@@ -10402,8 +10810,10 @@ Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
 `desktop/package.json`.
 
 `voiceAvailability.js` is the one rule for a recipient a recording cannot reach:
-the microphone is off and names the model and the connection, and a finished recording can be played or
-discarded but not sent. It goes by `audio_input` on the running model, as the
+the microphone is hidden, and a finished recording can be played or
+discarded but not sent, with the reason naming the model and the connection. The
+microphone also stays hidden until the cache can say, and stays in place through
+a recording under way or waiting to be sent. It goes by `audio_input` on the running model, as the
 machine's cached catalog lists it; on a task, the recipient is the agent that
 holds it. `voiceMessage.js` holds what every composer shares: the microphone, the
 recording's delivery and the primary button. `taskVoice.js` adapts it to both
@@ -10426,7 +10836,12 @@ the view loses neither. `voiceMessage.js` then puts the text after the draft, as
 if typed, and gives the recording up. A failed one keeps the recording, with the
 reason, Retry and Discard. Such a recording stops itself at 2:30, which the
 timer shows. An older bridge has no `transcription` capability and changes
-nothing. `transcriptionPanel.js` is the settings category.
+nothing. The microphone is hidden only when the recipient can neither hear a
+recording nor have it made into text, and never while one is being transcribed
+or has failed; the composer stays open over both. `transcriptionPanel.js` is the
+settings category, and `transcriptionEngine.js` its part for the built-in
+engine: what it costs, then downloading, cancelling and removing it. Its cached
+status is asked for again each second while an install runs.
 
 ### Copy buttons and code wrapping (#481)
 

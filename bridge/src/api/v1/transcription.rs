@@ -80,9 +80,14 @@ pub struct TranscriptionAnswer {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TranscriptionCancelled {}
 
-fn service(app: &AppState) -> Result<Arc<TranscriptionService>, ApiError> {
-    app.transcription_service()
-        .ok_or_else(|| ApiError::unavailable("this bridge cannot transcribe"))
+pub(super) fn service(app: &AppState) -> Result<Arc<TranscriptionService>, ApiError> {
+    offered(app.transcription_service())
+}
+
+pub(crate) fn offered(
+    service: Option<Arc<TranscriptionService>>,
+) -> Result<Arc<TranscriptionService>, ApiError> {
+    service.ok_or_else(|| ApiError::unavailable("this bridge cannot transcribe"))
 }
 
 fn settings(app: &mut AppState, _params: NoParams) -> Result<SettingsView, ApiError> {
@@ -125,7 +130,15 @@ fn status(
     app: &mut AppState,
     params: TranscriptionJobParams,
 ) -> Result<TranscriptionAnswer, ApiError> {
-    let job = service(app)?
+    let service = service(app)?;
+    job_status(&service, params)
+}
+
+pub(crate) fn job_status(
+    service: &TranscriptionService,
+    params: TranscriptionJobParams,
+) -> Result<TranscriptionAnswer, ApiError> {
+    let job = service
         .status(&params.job_id)
         .ok_or_else(|| ApiError::not_found("this transcription is no longer held"))?;
     Ok(TranscriptionAnswer {

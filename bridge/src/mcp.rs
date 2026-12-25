@@ -271,6 +271,12 @@ pub enum BridgeAction {
         alert_id: String,
         answer: crate::alert::AlertAnswer,
     },
+    /// Pass an alert the calling agent holds up toward the user.
+    SurfaceAlert {
+        alert_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// Take back an alert the calling agent raised, or dismiss one it holds.
     ClearAlert {
         alert_id: String,
@@ -685,6 +691,7 @@ impl BridgeAction {
             BridgeAction::RemovePage { .. } => library_tools::REMOVE_PAGE,
             BridgeAction::ListAlerts { .. } => alert_tools::LIST,
             BridgeAction::AnswerAlert { .. } => alert_tools::ANSWER,
+            BridgeAction::SurfaceAlert { .. } => alert_tools::SURFACE,
             BridgeAction::ClearAlert { .. } => alert_tools::CLEAR,
             BridgeAction::ListHarnesses => "list_harnesses",
             BridgeAction::ListProjects => "list_projects",
@@ -768,6 +775,7 @@ impl BridgeAction {
             | BridgeAction::ListHarnesses
             | BridgeAction::ListAlerts { .. }
             | BridgeAction::AnswerAlert { .. }
+            | BridgeAction::SurfaceAlert { .. }
             | BridgeAction::ClearAlert { .. }
             | BridgeAction::MessageAgent { .. } => &[McpSurface::Coding, McpSurface::Project],
             BridgeAction::ListProjects
@@ -3976,13 +3984,14 @@ mod tests {
 
     /// Offered after the board on both working surfaces: the project's library
     /// (#410), then webhooks since 3.55.0 (#1520).
-    const AFTER_THE_BOARD: [&str; 9] = [
+    const AFTER_THE_BOARD: [&str; 10] = [
         "publish_asset",
         "publish_page",
         "list_project_library",
         "remove_page",
         "list_alerts",
         "answer_alert",
+        "surface_alert",
         "clear_alert",
         "create_webhook",
         "delete_webhook",

@@ -4,6 +4,7 @@ import { build } from "vite";
 const bundleDirectory = "__layout-fixture";
 const contentTypes = {
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
   ".css": "text/css",
   ".json": "application/json",
   ".svg": "image/svg+xml",

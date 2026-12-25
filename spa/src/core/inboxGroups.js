@@ -37,11 +37,15 @@ export const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
  *  which neither reading nor finishing the work ends. */
 const waitsForUser = (row) => hasAlerts(row.alerts) || countsAsUnread(row);
 
+/** Whether the row's level keeps it out: a muted one is listed only for its
+ *  snooze, or for an alert that agents passed up to the user (#579). */
+const keptOut = (row) => isMuted(row) && !row.passedUp;
+
 /** The row's own group at `now`, or null once it has none: a finished row
- *  that aged out, or a muted one, which is listed only for its snooze. */
+ *  that aged out, or one its level keeps out. */
 function naturalGroup(row, now) {
   if (snoozeActive(row, now)) return "snoozed";
-  return isMuted(row) ? null : listedGroup(row, now);
+  return keptOut(row) ? null : listedGroup(row, now);
 }
 
 function listedGroup(row, now) {
@@ -183,9 +187,9 @@ const includesEmptyProject = (project, filters) => !filters.kinds?.length && mat
 /** The project grouping lists a task only while it is open (#201) or has an
  *  open alert (#578): a Done or Closed task has left the project's work. Agent
  *  rows stay whatever their state. No hold keeps a finished task, even a
- *  selected one. A muted row is listed only under Snoozed, and whatever is
- *  snoozed is listed only there (#420). */
-const activeInProject = (row) => !isMuted(row) && (row.kind !== "task" || !finished(row) || hasAlerts(row.alerts));
+ *  selected one. A snoozed row is listed only under Snoozed,
+ *  muted or not (#420). */
+const activeInProject = (row) => !keptOut(row) && (row.kind !== "task" || !finished(row) || hasAlerts(row.alerts));
 
 export function projectInboxGroups(status, catalog, filters) {
   const groups = new Map();

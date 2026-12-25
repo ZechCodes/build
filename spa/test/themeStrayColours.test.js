@@ -12,9 +12,11 @@ describe("colour outside the theme blocks", () => {
   const stylesheets = readdirSync(spaPath("src"), { recursive: true })
     .filter((path) => path.endsWith(".css")).map((path) => `src/${path}`).sort();
 
-  // Media always sits on black or white whatever the theme: an HTML preview is
-  // a page of its own, and video, lightbox and alpha masks are not chrome.
-  const FIXED = { "src/styles.css": ["#fff", "#111", "#000"], "src/styles/shell.css": ["#000"] };
+  // Media always sits on black or white whatever the theme: an HTML preview and
+  // a PDF are pages of their own, and video, lightbox and alpha masks are not chrome.
+  const FIXED = {
+    "src/styles.css": ["#fff", "#111", "#000"], "src/styles/shell.css": ["#000"], "src/styles/pdfPreview.css": ["#fff", "#111"],
+  };
 
   it("finds the stylesheets", () => {
     expect(stylesheets).toContain("src/styles.css");

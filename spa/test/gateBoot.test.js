@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBIndex, IDBKeyRange } from "fake-indexeddb";
 import { fakeSession } from "./deviceSessionFixture.js";
+import { expectToolbarStopped } from "./stoppedToolbar.js";
 
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
@@ -146,6 +147,7 @@ beforeEach(async () => {
 afterEach(async () => {
   clearInterval(App._watch);
   App._watch = null;
+  await (await import("../src/core/toolbar.js")).stopToolbar();
   stopFeed();
   (await import("../src/connectionStatus.js")).unmountConnectionStatus();
   // The rail a boot mounted outlives vi.resetModules, and still hears the next
@@ -154,6 +156,7 @@ afterEach(async () => {
   (await import("../src/core/inboxView.js")).unmountInboxList();
   document.querySelector('meta[name="build-account-id"]')?.remove();
   await (await import("../src/core/writeOperationRuntime.js")).resetWriteOperationRuntime();
+  await expectToolbarStopped();
   vi.unstubAllGlobals();
 });
 

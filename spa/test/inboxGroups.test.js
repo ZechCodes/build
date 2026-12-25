@@ -52,6 +52,16 @@ describe("levels and alerts (#578)", () => {
     expect(result.totalUnread).toBe(0);
   });
 
+  it("lists a muted row only for an alert passed up to the user, finished or not, and snoozed under Snoozed", () => {
+    const muted = { level: "muted", alerts: asks, passedUp: true };
+    const rows = [task("asks", muted), task("finished", { ...old, ...muted }), task("parent", { ...muted, passedUp: false }),
+      task("later", { ...muted, snooze: { until: new Date(NOW + 60_000).toISOString() } })];
+    const result = createInboxGroups().project(rows, opts());
+    expect(keys(result)).toMatchObject({ unread: ["asks", "finished"], snoozed: ["later"] });
+    expect(result.matchCount).toBe(3);
+    expect(projectInboxGroups(result, [], opts()).matchedRows.map((r) => r.key)).toEqual(["asks", "finished"]);
+  });
+
   it.each(["alerts", "messages"])("brings a finished task at %s up only while its alert is open", (level) => {
     const at = { level, watched: level === "messages" };
     const rows = [task("asks", { ...old, ...at, alerts: asks }), task("aged", { ...old, ...at }), task("recent", { ...at, done: true, doneAtMs: NOW })];

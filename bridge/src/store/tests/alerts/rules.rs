@@ -2,7 +2,7 @@
 //! verbs a client calls.
 
 use super::*;
-use crate::alert::{AlertRoute, AlertRouting, AlertVenue};
+use crate::alert::{AlertHandover, AlertRoute, AlertRouting, AlertSurfacing, AlertVenue};
 use crate::app::AppState;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -232,5 +232,92 @@ fn a_holder_is_told_when_somebody_else_takes_the_alert() {
         let told: Option<String> = read(&case["told"]);
         let expected: Vec<String> = told.into_iter().collect();
         assert_eq!(world.told(AlertNoticeKind::Taken), expected, "{name}");
+    }
+}
+
+/// `passed` asked and passed it up in turn, and `surfacer` holds it now.
+fn about_to_surface(surfacer: &str, surfacing: &AlertSurfacing) -> (World, Alert) {
+    let mut world = World::new();
+    let above = &surfacing.above;
+    for (index, id) in above.iter().enumerate() {
+        let owner = above.get(index + 1).map(String::as_str);
+        world.agent(id, owner, AttentionLevel::Messages);
+    }
+    let owner = above.first().map(String::as_str);
+    world.agent(surfacer, owner, surfacing.level);
+    let chain: Vec<&str> = surfacing.passed.iter().map(String::as_str).collect();
+    for (index, id) in chain.iter().enumerate().rev() {
+        let owner = chain.get(index + 1).copied().unwrap_or(surfacer);
+        world.agent(id, Some(owner), AttentionLevel::Muted);
+    }
+    let mut alert = world.ask(chain[0]);
+    for id in &chain[1..] {
+        alert = world.surface(&alert, id).unwrap().0;
+    }
+    world.deliver();
+    (world, alert)
+}
+
+#[test]
+fn an_alert_passed_up_goes_where_each_surfacing_case_says() {
+    for case in cases("surfacing") {
+        let name = &case["case"];
+        let surfacer: String = read(&case["surfacer"]);
+        let surfacing: AlertSurfacing = read(&case["surfacing"]);
+        let next: AlertHandover = read(&case["next"]);
+        let (world, held) = about_to_surface(&surfacer, &surfacing);
+        assert_eq!(held.holder, agent_holder(&surfacer), "{name}");
+
+        let (alert, applied) = world.surface(&held, &surfacer).unwrap();
+
+        assert!(applied, "{name}");
+        assert_eq!(alert.holder, next.holder, "{name}");
+        assert_eq!(listed(&world), json!(alert), "{name}");
+        let push = world.store.alert_push(&alert.id).unwrap();
+        assert_eq!(push, next.push.then_some(AlertPush::Raised), "{name}");
+        let handed: Vec<String> = match &next.holder {
+            AlertHolder::User => Vec::new(),
+            AlertHolder::Agent { agent_id } => vec![agent_id.clone()],
+        };
+        assert_eq!(world.told(AlertNoticeKind::Handed), handed, "{name}");
+        assert!(world.told(AlertNoticeKind::Taken).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn an_alert_passed_up_survives_each_later_change_as_the_contract_says() {
+    for case in cases("surfaced_later") {
+        let name = &case["case"];
+        let by_user = case["held_by"] == "user";
+        let mut world = World::new();
+        world.agent("agent-1", Some("project-1"), AttentionLevel::Messages);
+        let level = if by_user {
+            AttentionLevel::Messages
+        } else {
+            AttentionLevel::Muted
+        };
+        world.agent("agent-2", Some("agent-1"), level);
+        world.agent("agent-3", Some("agent-2"), AttentionLevel::Muted);
+        let alert = world.ask("agent-3");
+        world.surface(&alert, "agent-2").unwrap();
+
+        match case["change"].as_str().unwrap() {
+            "unmute the source" => world.set_level("agent-3", AttentionLevel::Messages),
+            "unmute the surfacer" => world.set_level("agent-2", AttentionLevel::Messages),
+            "mute the surfacer" => world.set_level("agent-2", AttentionLevel::Muted),
+            "remove the surfacer" => world.remove("agent-2"),
+            "remove the holder" => world.remove("agent-1"),
+            other => panic!("unknown change: {other}"),
+        }
+
+        let after = world.alert(&alert.id);
+        assert_eq!(after.holder, read(&case["holder"]), "{name}");
+        assert_eq!(after.surfaced.len(), 1, "{name}");
+        let push = match world.store.alert_push(&alert.id).unwrap() {
+            Some(AlertPush::Raised) => json!("raised"),
+            Some(AlertPush::Returned) => json!("returned"),
+            None => json!(null),
+        };
+        assert_eq!(push, case["push"], "{name}");
     }
 }

@@ -16,7 +16,7 @@ use crate::execution::{Call, ExecutionService, Invocation};
 use std::collections::BTreeMap;
 
 /// Far longer than the lane needs and far shorter than a held app mutex.
-pub(in crate::app::tests) const PROMPT: Duration = Duration::from_secs(3);
+pub(in crate::app) const PROMPT: Duration = Duration::from_secs(3);
 
 struct Sink(tokio::sync::mpsc::UnboundedSender<EncodedEvent>);
 
@@ -67,7 +67,7 @@ pub(in crate::app::tests) fn reconnect_state(root: &Path) -> Arc<AppMutex> {
 }
 
 /// One HTTP opening with an application event stream bound.
-pub(in crate::app::tests) struct HttpClient {
+pub(in crate::app) struct HttpClient {
     pub(in crate::app::tests) service: Arc<ExecutionService>,
     pub(in crate::app::tests) session: SessionLease,
     pub(in crate::app::tests) events: EventBinding,
@@ -75,7 +75,7 @@ pub(in crate::app::tests) struct HttpClient {
 }
 
 impl HttpClient {
-    pub(in crate::app::tests) fn open(service: &Arc<ExecutionService>) -> Self {
+    pub(in crate::app) fn open(service: &Arc<ExecutionService>) -> Self {
         let sessions = service.sessions();
         let session = sessions.open(http_caller()).unwrap();
         let (events, pushed) = sink();
@@ -113,7 +113,7 @@ impl HttpClient {
     }
 
     /// The reply to `method`, or a panic naming what kept it.
-    pub(in crate::app::tests) async fn answer(
+    pub(in crate::app) async fn answer(
         &self,
         method: &str,
         params: Value,

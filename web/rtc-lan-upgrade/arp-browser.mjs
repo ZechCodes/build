@@ -1,7 +1,7 @@
 // Findings-only observation; uses the production link and its restart budget.
-export async function observeArp({ mode, rpc, signaling, fixture, link, hostCandidate, stats, pull, applicationCall }) {
+export async function observeArp({ mode, rpc, signaling, fixture, link, hostCandidate, stats, pull, greet }) {
   const before = await stats();
-  await applicationCall("session.hello");
+  await greet();
   const firstPull = await pull();
   const snapshots = [];
   const deadline = hostCandidate.gatheredAt + 26000;

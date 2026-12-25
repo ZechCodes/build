@@ -22,8 +22,9 @@ const form = `
     <fieldset disabled>
       <section class="panel">
         <label class="voice-settings-toggle">
-          <input id="voice-agent-enabled" type="checkbox"> Enable experimental voice
+          <input id="voice-agent-enabled" type="checkbox" aria-describedby="voice-agent-trust-note"> Enable experimental voice
         </label>
+        <p id="voice-agent-trust-note" class="settings-intro">Programs on the model's machine, including your coding agents, can use or block the voice model. A malicious one could pose as it and hear you.</p>
         <p class="settings-intro" data-browser-unsupported hidden>Voice requires a supported Chromium browser and HTTPS connection.</p>
       </section>
       <section class="panel">
@@ -53,7 +54,7 @@ const form = `
       </section>
       <section class="panel">
         <h2>Spoken updates</h2>
-        <p class="settings-intro">While voice is running, Build speaks a short summary of new work and shows the same words. It waits until nobody is talking, and stays silent during Hold and push to talk.</p>
+        <p class="settings-intro">While voice is running, Build speaks a short summary of new work and shows the same words. It waits until nobody is talking, and stays silent during Hold and push to talk. Approval requests also covers questions agents ask you.</p>
         ${SPOKEN_UPDATE_ROWS.map(({ key, label }) => choiceRow(updateId(key), label, SPOKEN_UPDATE_CHOICES)).join("")}
       </section>
       <p class="settings-intro" role="status"></p>

@@ -4,17 +4,30 @@ mod announcement;
 mod config;
 mod controls;
 mod edgeinstant;
+mod endpoint;
+mod heard;
 mod output;
+mod passed_over;
+mod plain_json;
 mod slot;
+mod starting_map;
 mod tools;
 mod wire;
 
 #[cfg(test)]
+mod end_turn_tests;
+#[cfg(test)]
+mod ignored_speech;
+#[cfg(test)]
+mod result_budget_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod voicechat_contract;
+#[cfg(test)]
 pub(crate) use edgeinstant::tests::{
-    send_synthetic_call, send_synthetic_response, send_synthetic_speech, synthetic_provider,
-    synthetic_provider_sequence,
+    send_ignored_speech, send_synthetic_call, send_synthetic_response, send_synthetic_speech,
+    synthetic_provider, synthetic_provider_sequence,
 };
 
 use std::{path::Path, time::Duration};
@@ -30,18 +43,23 @@ use announcement::Announcement;
 use config::VoiceConfig;
 use controls::Controls;
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
+use endpoint::Endpoint;
 use output::Output;
+use passed_over::Ignored;
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
+use starting_map::StartingMap;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
-use tools::{PendingCalls, ToolCall, ToolResult, TOOL_WORK_BUDGET_MS};
-use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
+use tools::{PendingCalls, ToolCall, ToolResult, MAX_OPEN_CALLS, TOOL_WORK_BUDGET_MS};
+use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_SAMPLES};
 
 /// The messages both the voice WebSocket and a peer's voice channel carry.
 pub(crate) const PROTOCOL: &str = "build.voice.v1";
 const LEASE: Duration = Duration::from_secs(6);
 const IO_DEADLINE: Duration = Duration::from_secs(1);
+/// Every result of a turn can come at once, and other messages with them.
+const CONTROL_BURST: f64 = 2.0 * MAX_OPEN_CALLS as f64;
 
 /// The wire under one voice session: a WebSocket, or a peer's voice channel
 /// carrying the same messages.
@@ -76,7 +94,7 @@ impl VoiceService {
         Self {
             config: VoiceConfig {
                 model: "Synthetic EdgeIn".into(),
-                port,
+                endpoint: Endpoint::Port(port),
             },
             slot: VoiceSlot::default(),
         }
@@ -93,6 +111,8 @@ impl VoiceService {
             capabilities.push(json!("voice.duplex.v1"));
             capabilities.push(json!("voice.tools.v1"));
             capabilities.push(json!("voice.announcements.v1"));
+            capabilities.push(json!("voice.context.v1"));
+            capabilities.push(json!("voice.notices.v1"));
         }
         greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
     }
@@ -120,8 +140,9 @@ impl VoiceService {
             socket,
             wire: Wire::new(Uuid::new_v4()),
             is_live,
+            takes_notices: false,
         };
-        if let Err(error) = connect_and_run(&mut peer, self.config.port, tools).await {
+        if let Err(error) = connect_and_run(&mut peer, &self.config.endpoint, tools).await {
             if let Some(code) = error.notice() {
                 let _ = peer.send(ServerFrame::Error { code }).await;
             }
@@ -173,6 +194,8 @@ struct Peer<'a, S, F> {
     socket: &'a mut S,
     wire: Wire,
     is_live: F,
+    /// A page that has not said so ends voice when it gets a notice.
+    takes_notices: bool,
 }
 
 impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
@@ -187,6 +210,14 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
         Ok(())
     }
 
+    /// Send what only a page that takes notices understands.
+    async fn notify(&mut self, notice: ServerFrame<'_>) -> Result<(), Failure> {
+        if !self.takes_notices {
+            return Ok(());
+        }
+        self.send(notice).await
+    }
+
     async fn send_message(&mut self, message: Message) -> Result<(), Failure> {
         self.check()?;
         timeout(IO_DEADLINE, self.socket.send(message))
@@ -198,7 +229,7 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
 
 async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
-    port: u16,
+    endpoint: &Endpoint,
     tools: ToolDefinitions,
 ) -> Result<(), Failure> {
     peer.check()?;
@@ -207,10 +238,25 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
         // A tab can Stop while the provider is still opening. Drop the
         // upstream handshake and free its permit as soon as the socket ends.
         _ = peer.socket.next() => return Err(Failure::Closed),
-        result = edgeinstant::connect(port, tools) => result?,
+        result = edgeinstant::connect(endpoint, tools) => result?,
     };
     peer.send(ServerFrame::Ready).await?;
     drive(peer, &mut input, &mut output).await
+}
+
+/// The model reads the map before it hears anything, so it is taken once and
+/// only while nothing else has been sent.
+async fn describe<S: VoiceSocket, F: Fn() -> bool>(
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    map: &StartingMap,
+) -> Result<(), Failure> {
+    if !input.takes_map() {
+        return Err(Failure::Protocol);
+    }
+    peer.check()?;
+    input.describe(map).await?;
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -300,7 +346,7 @@ impl Flow {
         let now = Instant::now();
         Self {
             uplink: Uplink::new(now),
-            control_rate: Rate::new(20.0, 8.0, now),
+            control_rate: Rate::new(20.0, CONTROL_BURST, now),
             cut: None,
             heartbeat: now,
             output: Output::new(),
@@ -353,6 +399,9 @@ impl Flow {
                 if self.controls.set_input_gate(open) {
                     self.heartbeat = Instant::now();
                 }
+                if open {
+                    provider.input_opened(input.heard_ms());
+                }
                 Ok(())
             }
             ClientFrame::Interrupt { turn, samples } => {
@@ -369,6 +418,16 @@ impl Flow {
             }
             ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
             ClientFrame::Announcement(line) => self.announce(peer, input, provider, &line).await,
+            ClientFrame::StartingMap(map) => describe(peer, input, &map).await,
+            ClientFrame::Notices => {
+                peer.takes_notices = true;
+                Ok(())
+            }
+            ClientFrame::Answer { id } => {
+                self.ask_for_answer(provider, id);
+                Ok(())
+            }
+            ClientFrame::EndTurn(call) => self.end_turn(peer, input, provider, &call).await,
             ClientFrame::Heartbeat => {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
@@ -376,11 +435,18 @@ impl Flow {
         }
     }
 
+    /// Holding to talk takes the place of an answer asked for with the button.
+    fn ask_for_answer(&self, provider: &mut ProviderOutput, id: u64) {
+        if !self.controls.held {
+            provider.ask_for_answer(id);
+        }
+    }
+
     async fn hold<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
-        provider: &ProviderOutput,
+        provider: &mut ProviderOutput,
         held: bool,
         (turn, samples): (u64, u64),
         generation: u64,
@@ -389,6 +455,8 @@ impl Flow {
         if held {
             self.local_cut(peer, input, provider, turn, samples).await?;
             self.retire_through(peer, u64::MAX).await?;
+            provider.withdraw_answer();
+            end_wait(input, provider).await?;
         } else if turn != 0 || samples != 0 {
             return Err(Failure::Protocol);
         }
@@ -432,7 +500,7 @@ impl Flow {
         provider: &mut ProviderOutput,
         line: &Announcement,
     ) -> Result<(), Failure> {
-        if self.controls.held || provider.user_is_speaking() || self.is_replying(provider) {
+        if provider.answer_is_asked() || !self.can_ask_for_reply(provider) {
             return Ok(());
         }
         peer.check()?;
@@ -441,8 +509,37 @@ impl Flow {
         Ok(())
     }
 
+    /// Have the model answer the speech it passed over, once it can take the
+    /// request: a request sent during a reply would be lost. An announcement
+    /// that has still to be spoken goes first.
+    async fn answer<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &mut ProviderOutput,
+    ) -> Result<(), Failure> {
+        if !provider.answer_is_asked()
+            || provider.announcement_is_due()
+            || !self.can_ask_for_reply(provider)
+        {
+            return Ok(());
+        }
+        peer.check()?;
+        for _ in 0..provider.answering() {
+            input.request_reply().await?;
+        }
+        Ok(())
+    }
+
+    fn can_ask_for_reply(&self, provider: &ProviderOutput) -> bool {
+        !self.controls.held && !provider.user_is_speaking() && !self.is_replying(provider)
+    }
+
     fn is_replying(&self, provider: &ProviderOutput) -> bool {
-        provider.current_interruption().is_some()
+        provider
+            .current_interruption()
+            .is_some_and(|reply| reply.turn != self.controls.ended_turn)
+            || provider.awaits_results_after(self.controls.ended_turn)
             || self.output.next_at().is_some()
             || self.cut.is_some()
             || self.calls.next_deadline().is_some()
@@ -472,7 +569,7 @@ impl Flow {
         input: &mut ProviderInput,
     ) -> Result<(), Failure> {
         peer.check()?;
-        input.send_audio(&[0; BLOCK_BYTES]).await?;
+        input.send_silence().await?;
         self.controls.input_sent();
         Ok(())
     }
@@ -519,10 +616,41 @@ impl Flow {
         if active.turn <= self.controls.retired_turn {
             return Ok(());
         }
-        self.controls.retired_turn = active.turn;
-        self.output.discard_through(active.turn);
-        self.retire_through(peer, active.turn).await?;
+        self.silence_turn(peer, active.turn).await?;
         truncate(peer, input, &active, samples).await
+    }
+
+    /// Pass on nothing more of a turn: no sound, and no calls.
+    async fn silence_turn<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        turn: u64,
+    ) -> Result<(), Failure> {
+        self.controls.retired_turn = turn;
+        self.output.discard_through(turn);
+        self.retire_through(peer, turn).await
+    }
+
+    /// Stop the turn a call belongs to. A model carries on from any answer, and
+    /// waits minutes for a missing one, so it is told to stop even when it has
+    /// made no sound. A call that is no longer open has no turn left to end.
+    async fn end_turn<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &ProviderOutput,
+        call_id: &str,
+    ) -> Result<(), Failure> {
+        let turn = self.calls.turn_of(call_id);
+        let Some(active) = turn.and_then(|turn| provider.interruption_for(turn)) else {
+            return Ok(());
+        };
+        let samples = self.output.sent_prefix(active.turn);
+        self.silence_turn(peer, active.turn).await?;
+        self.controls.ended_turn = active.turn;
+        peer.check()?;
+        input.truncate(&active, samples).await?;
+        Ok(())
     }
 
     async fn provider<S: VoiceSocket, F: Fn() -> bool>(
@@ -552,9 +680,7 @@ impl Flow {
                 if self.cut.is_some() {
                     return Err(Failure::Protocol);
                 }
-                self.controls.retired_turn = interruption.turn;
-                self.output.discard_through(interruption.turn);
-                self.retire_through(peer, interruption.turn).await?;
+                self.silence_turn(peer, interruption.turn).await?;
                 peer.send(ServerFrame::Cut {
                     turn: interruption.turn,
                 })
@@ -578,10 +704,18 @@ impl Flow {
                 )
                 .await
             }
+            ProviderEvent::ResultsTooLong => peer.notify(ServerFrame::ResultsTooLong).await,
             ProviderEvent::Finished {
                 turn,
                 cancelled: true,
             } => self.retire_through(peer, turn).await,
+            ProviderEvent::Ignored(Ignored { id, spoken }) => {
+                peer.notify(ServerFrame::SpeechIgnored { id, spoken }).await
+            }
+            ProviderEvent::SpeechResumed => peer.notify(ServerFrame::SpeechResumed).await,
+            ProviderEvent::Finished {
+                cancelled: false, ..
+            } if self.controls.held => end_wait(input, provider).await,
             ProviderEvent::Finished {
                 cancelled: false, ..
             } => Ok(()),
@@ -636,6 +770,15 @@ impl Flow {
     }
 }
 
+/// Hold drops the calls in progress, so the results the model waits for will
+/// never come, and it can answer nothing else until it stops waiting.
+async fn end_wait(input: &mut ProviderInput, provider: &ProviderOutput) -> Result<(), Failure> {
+    if provider.waits_silently() {
+        input.cancel_reply().await?;
+    }
+    Ok(())
+}
+
 async fn truncate<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     input: &mut ProviderInput,
@@ -657,22 +800,35 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     let mut flow = Flow::new();
     loop {
         peer.check()?;
-        tokio::select! {
-            () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
-            () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
-            () = at(flow.calls.next_deadline()) => {
-                send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
-            }
-            incoming = peer.socket.next() => {
-                let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
-                flow.inbound(peer, input, output, message).await?;
-            }
-            event = output.recv() => flow.provider(peer, input, output, event?).await?,
-            () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
-            () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
-            () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
-        }
+        flow.answer(peer, input, output).await?;
+        step(&mut flow, peer, input, output).await?;
     }
+}
+
+/// Wait for the next thing to happen, from either side or a timer, and act on it.
+async fn step<S: VoiceSocket, F: Fn() -> bool>(
+    flow: &mut Flow,
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    output: &mut ProviderOutput,
+) -> Result<(), Failure> {
+    output.sent(input.sent_ms());
+    tokio::select! {
+        () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
+        () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
+        () = at(flow.calls.next_deadline()) => {
+            send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
+        }
+        incoming = peer.socket.next() => {
+            let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
+            flow.inbound(peer, input, output, message).await?;
+        }
+        event = output.recv() => flow.provider(peer, input, output, event?).await?,
+        () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
+        () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
+        () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
+    }
+    Ok(())
 }
 
 async fn at(deadline: Option<Instant>) {

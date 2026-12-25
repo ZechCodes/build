@@ -57,6 +57,18 @@ impl WavAudio {
         Self { bytes }
     }
 
+    /// `samples` as a recording of its own.
+    pub(super) fn from_samples(samples: &[i16]) -> Self {
+        let mut bytes = header(samples.len() * 2).to_vec();
+        bytes.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+        Self { bytes }
+    }
+
+    pub(super) fn samples(&self) -> Vec<i16> {
+        let (pairs, _) = self.bytes[HEADER_BYTES..].as_chunks();
+        pairs.iter().copied().map(i16::from_le_bytes).collect()
+    }
+
     /// The whole WAV file.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
@@ -115,6 +127,14 @@ mod tests {
             WavAudio::parse(vec![0; MAX_AUDIO_BYTES + 1]).unwrap_err(),
             AudioError::TooLong
         );
+    }
+
+    #[test]
+    fn samples_go_in_and_come_out_unchanged() {
+        let samples = [0, 1, -1, i16::MAX, i16::MIN];
+        let audio = WavAudio::from_samples(&samples);
+        assert_eq!(audio.samples(), samples);
+        assert!(WavAudio::parse(audio.bytes().to_vec()).is_ok());
     }
 
     #[test]

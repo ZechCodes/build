@@ -8,18 +8,20 @@
 // Three tiles. A picture is a thumbnail of itself. A video is a thumbnail too:
 // its first frame with a play mark over it. Until either has something to show
 // it is the placeholder card (core/mediaPlaceholder.js). And everything else is
-// a chip that downloads, and wears the mark that says so.
+// a chip, whose mark says what a press does: open the file in the lightbox
+// when core/attachmentPreviewKinds.js knows how to show it, or download it.
 //
 // Pure: HTML in, no DOM.
 
 import { esc } from "./text.js";
 import { attachmentGlyphHtml, formatAttachmentSize, isImageAttachment } from "./composer.js";
-import { ICON_DOWNLOAD, ICON_PLAY } from "./icons.js";
+import { previewKind } from "./attachmentPreviewKinds.js";
+import { ICON_DOWNLOAD, ICON_EYE, ICON_PLAY } from "./icons.js";
 import { LOADING, mediaCardHtml } from "./mediaPlaceholder.js";
 
 export const isVideoAttachment = (mime) => String(mime || "").startsWith("video/");
 
-/** Whether a tile opens in the lightbox rather than downloading. */
+/** Whether a tile is a thumbnail of what it opens. */
 export const isMediaAttachment = (mime) => isImageAttachment(mime) || isVideoAttachment(mime);
 
 const captionHtml = (name, size) =>
@@ -88,14 +90,40 @@ export const attachmentOfTile = (figure) => {
   };
 };
 
-const chipHtml = ({ attachment, path, name, size }) => `<button type="button" class="thread-attachment" data-attachment-path="${path}" data-attachment-name="${name}" title="Download ${name}" aria-label="Download ${name}, ${size}">
+/** What a press on a chip does. */
+const CHIP_ACTIONS = {
+  open: ({ attachment, kind }) => ({
+    verb: "Open",
+    attributes: ` data-attachment-kind="${kind}" data-attachment-size="${Number(attachment.size) || 0}" aria-haspopup="dialog"`,
+    markHtml: `<span class="thread-attachment-open" aria-hidden="true">${ICON_EYE}</span>`,
+  }),
+  download: () => ({
+    verb: "Download",
+    attributes: "",
+    markHtml: `<span class="thread-attachment-download" aria-hidden="true">${ICON_DOWNLOAD}</span>`,
+  }),
+};
+
+function chipHtml({ attachment, path, name, size }) {
+  const kind = previewKind(attachment);
+  const { verb, attributes, markHtml } = CHIP_ACTIONS[kind ? "open" : "download"]({ attachment, kind });
+  return `<button type="button" class="thread-attachment" data-attachment-path="${path}" data-attachment-name="${name}"${attributes} title="${verb} ${name}" aria-label="${verb} ${name}, ${size}">
     ${attachmentGlyphHtml(attachment.name, attachment.mime, "thread-attachment-glyph")}
     <span class="thread-attachment-meta">
       <span class="thread-attachment-name">${name}</span>
       <span class="thread-attachment-size">${size}</span>
     </span>
-    <span class="thread-attachment-download" aria-hidden="true">${ICON_DOWNLOAD}</span>
+    ${markHtml}
   </button>`;
+}
+
+/** Everything in a list that opens in the lightbox, thumbnail or chip. */
+export const OPENS_PREVIEW = "button[data-attachment-kind][data-attachment-path]";
+
+/** The attachment a chip on the page was drawn from. */
+export const attachmentOfChip = ({ dataset }) => ({
+  path: dataset.attachmentPath, name: dataset.attachmentName || "", size: Number(dataset.attachmentSize) || 0,
+});
 
 const attachmentName = (attachment) => attachment.name || attachment.path || "file";
 

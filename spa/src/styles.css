@@ -14,6 +14,8 @@
 @import "./styles/window-controls.css";
 @import "./styles/backBadge.css";
 @import "./styles/mediaPlaceholder.css";
+@import "./styles/fileModeTray.css";
+@import "./styles/attachmentPreview.css";
 /* Last of the shell's sheets: the layout places what the others dress. */
 @import "./styles/layout.css";
 
@@ -508,10 +510,10 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 }
 .composer-glass textarea:focus { outline:none; border-color:transparent; box-shadow:none; }
 .composer.composer-row > textarea {
-  padding:0 6px; border:0; border-radius:8px; background:transparent; box-shadow:none;
+  padding:0 6px 0 10px; border:0; border-radius:8px; background:transparent; box-shadow:none;
   line-height:var(--composer-line);
 }
-.composer.composer-row.is-expanded > textarea { padding:10px 10px 4px; line-height:1.45; }
+.composer.composer-row.is-stacked > textarea { padding:var(--composer-stacked-top) 10px 4px; line-height:var(--composer-stacked-leading); }
 .csbox .csinput { line-height:1.45; }
 .comment-pop.cp-armed .cp-input { box-shadow:0 0 0 2px var(--pop-warn); }
 /* The source editor is a document canvas, with its existing monospace type
@@ -571,6 +573,12 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .transcription-key input { flex:1 1 0; min-width:0; }
 .transcription-key .btn { flex:none; }
 .transcription-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.transcription-actions:not(:has(> :not([hidden]))) { display:none; }
+.transcription-download { display:flex; gap:10px; align-items:center; font-size:13px; }
+.transcription-download[hidden] { display:none; }
+.transcription-download progress { flex:1 1 0; min-width:0; accent-color:var(--accent); }
+.transcription-form details { font-size:13px; }
+.transcription-form details ul { margin:6px 0 0; padding-left:18px; overflow-wrap:anywhere; }
 .rift-install { margin-top:4px; max-width:520px; }
 .rift-install p { margin:0 0 8px; overflow-wrap:anywhere; }
 .rift-install p:empty { display:none; }
@@ -2512,9 +2520,9 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-attachment:hover .thread-attachment-name { color:var(--accent); }
 .thread-attachment-glyph { background:var(--panel2); }
 .thread-attachment-meta { display:flex; flex-direction:column; gap:1px; min-width:0; }
-.thread-attachment-download { flex:none; display:grid; margin-left:auto; padding-left:3px; color:var(--dim); }
-.thread-attachment-download svg { width:16px; height:16px; }
-.thread-attachment:is(:hover, :focus-visible) .thread-attachment-download { color:var(--accent); }
+:is(.thread-attachment-download, .thread-attachment-open) { flex:none; display:grid; margin-left:auto; padding-left:3px; color:var(--dim); }
+:is(.thread-attachment-download, .thread-attachment-open) svg { width:16px; height:16px; }
+.thread-attachment:is(:hover, :focus-visible) :is(.thread-attachment-download, .thread-attachment-open) { color:var(--accent); }
 /* Inset: the row scrolls, so it would cut off an outline drawn outside. */
 .thread-attachment:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 :is(.thread-attachment, .thread-lightbox-action)[aria-busy="true"] { cursor:progress; }
@@ -2812,7 +2820,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   display:flex; flex-direction:column; gap:8px; max-width:380px; width:calc(100vw - 28px); }
 #notices:has(.notice-actions) { max-height:45dvh; overflow:auto; }
 @media (max-width:760px) {
-  body:has(#voice-mobile:not([hidden])) #notices:has(.notice-actions, .notice.update) {
+  body:has(#voice-mobile:not([hidden])) #notices {
     top:calc(64px + env(safe-area-inset-top, 0px)); bottom:auto;
   }
 }

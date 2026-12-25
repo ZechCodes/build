@@ -23,17 +23,10 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, go 
   let library = null;
   let held = null;
   let shown = null; // { version, frame } of the document on screen
-  const window = host.ownerDocument.defaultView;
-  const frameElement = () => host.querySelector("iframe");
-  // A press anywhere in the app activates this window, so activation alone
-  // would let a page act on the press that opened it. A press on the page also
-  // puts the focus in its frame, which the page cannot take for itself.
-  const pressed = () => Boolean(window.navigator.userActivation?.isActive)
-    && frameElement() !== null && host.ownerDocument.activeElement === frameElement();
   const answer = pageMethods({
     library: () => library,
-    actions: pageActions({ place, pageId, project, feed, go, anchor: frameElement }),
-    pressed,
+    actions: pageActions({ place, pageId, project, feed, go, anchor: () => shown?.frame.focusReturn }),
+    pressed: async () => Boolean(await shown?.frame.pressed()),
   });
   const listed = () => library?.pages.find(({ id }) => id === pageId);
 

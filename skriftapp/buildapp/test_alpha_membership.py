@@ -1,5 +1,5 @@
-"""Alpha membership has one home and one table of rules: a redeemed, unrevoked invite,
-or the administrator permission. This pins both — including that revoking a redeemed
+"""Alpha membership has one home and one table of rules: an active account with a
+redeemed, unrevoked invite or the administrator permission. This pins both — including that revoking a redeemed
 invite is how a member is removed — and the 403 the guards raise for everyone else."""
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 from litestar.exceptions import PermissionDeniedException
+from skrift.db.models.user import User
 
 from buildapp import invites
 from buildapp.alpha_membership import (
@@ -37,6 +38,18 @@ async def test_revoking_the_redeemed_invite_removes_the_member(db):
     invite = await add_member(db, user_id)
     await invites.revoke_invite(db, invite.id, NOW + timedelta(days=1))
     assert await is_alpha_member(db, user_id) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("administrator", [False, True])
+async def test_a_disabled_account_is_not_a_member_until_it_is_enabled(db, administrator):
+    user_id = await add_account(db, MEMBER_ADDRESS, administrator=administrator)
+    await add_member(db, user_id)
+    account = await db.get(User, user_id)
+    for active in (False, True):
+        account.is_active = active
+        await db.commit()
+        assert await is_alpha_member(db, user_id) is active
 
 
 @pytest.mark.asyncio

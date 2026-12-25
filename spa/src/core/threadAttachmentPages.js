@@ -28,10 +28,18 @@ function pageProgress(answer, offset, size) {
   return count;
 }
 
-export async function readThreadAttachment(load, path, canPage) {
+/** The first answer and the whole file's size, null when it was not said. */
+async function readFirstPage(load, path, canPage) {
   const first = canPage ? await load(path, 0, THREAD_ATTACHMENT_PAGE_BYTES) : await load(path);
   const size = attachmentSize(first);
   if (canPage && (size === null || first.offset === undefined)) throw new Error("Missing attachment range metadata");
+  return { first, size };
+}
+
+/** `firstPart` stops after one range, and says so with `partial` when the file
+ *  goes on. A bridge without ranges answers the whole file either way. */
+export async function readThreadAttachment(load, path, canPage, { firstPart = false } = {}) {
+  const { first, size } = await readFirstPage(load, path, canPage);
   const pages = [];
   let offset = 0;
   let answer = first;
@@ -40,16 +48,16 @@ export async function readThreadAttachment(load, path, canPage) {
     const count = pageProgress(answer, offset, size);
     pages.push(answer.content_b64 || "");
     offset += count;
-    if (size === null || offset === size) break;
+    if (size === null || offset === size) return { ...first, pages };
+    if (firstPart) return { ...first, pages, partial: true };
     answer = await load(path, offset, THREAD_ATTACHMENT_PAGE_BYTES);
   }
-  return { ...first, pages };
 }
 
-export function fetchThreadAttachment(call, entityId, path, canPage, identity = {}) {
+export function fetchThreadAttachment(call, entityId, path, canPage, identity = {}, how = {}) {
   return readThreadAttachment((name, offset, length) => call("thread.attachment", {
     entity_id: entityId, path: name, ...threadGenerationParam(identity.threadId),
     ...(identity.agentId ? { agent_id: identity.agentId, conversation_id: identity.conversationId } : {}),
     ...(offset === undefined ? {} : { offset, length }),
-  }, requestPriorityFields("background")), path, canPage);
+  }, requestPriorityFields("background")), path, canPage, how);
 }

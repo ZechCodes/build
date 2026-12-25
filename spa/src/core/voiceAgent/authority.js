@@ -4,20 +4,30 @@ import { deviceTransportFor } from "../httpConnections.js";
 import { webrtcSelection } from "../deviceTransportSelection.js";
 import { httpFailure } from "../httpEndpoint.js";
 
+/** Which side is behind, once a greeting has said no adapter here speaks to it. */
+const BEHIND = Object.freeze({ app: "app_behind", bridge: "voice_unavailable" });
+
 /** The cache enables presentation only. The actual Start gesture must already
- * have the current account's supported and greeted connection in hand. */
+ * have the current account's supported and greeted connection in hand. What is
+ * missing is thrown: a device that has not answered is not an old bridge. */
 export function captureVoiceAuthority(deviceId, destination) {
   const context = contextFor(deviceId);
-  if (!context?.accountActive()) return null;
+  requireAnswer(context);
   const { adapter, session } = context;
-  if (!session) return null;
-  if (session.voiceNeedsReconnect?.()) throw new Error("voice_reconnect");
   const greeting = captureDeviceGreeting(context);
   const support = session.voiceSupport?.();
-  if (!greeting || !support || !matchesDestination(session, support, destination)) return null;
+  if (!greeting || support?.controls !== 2) throw new Error("voice_unavailable");
+  if (!matchesDestination(session, support, destination)) throw new Error("destination_changed");
   const current = () => greeting.current() && context.accountActive() && context.adapter === adapter
     && session.voiceSupport() === support && providerStillPaired(deviceId, destination.transportKey);
   return { current, support, open: (options) => openVoice(context, session, current, options) };
+}
+
+function requireAnswer(context) {
+  if (!context?.accountActive() || !context.session) throw new Error("voice_unanswered");
+  if (context.session.voiceNeedsReconnect?.()) throw new Error("voice_reconnect");
+  if (context.unsupported) throw new Error(BEHIND[context.unsupported]);
+  if (!captureDeviceGreeting(context, { allowLegacy: true })) throw new Error("voice_unanswered");
 }
 
 function matchesDestination(session, support, destination) {

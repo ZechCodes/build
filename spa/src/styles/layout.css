@@ -45,8 +45,9 @@ body[data-layout="workspace"] #shell { --side-space:0px; column-gap:0; }
     visibility 0s linear 0s;
 }
 /* The list is a column of its own parts, whatever fills it: the scroller takes
-   what the head and the foot leave. */
-#inbox-list { flex:1 1 auto; min-height:0; }
+   what the head and anything below it leave, and is clipped to the panel's
+   corner, which it reaches where nothing stands below. */
+#inbox-list { flex:1 1 auto; min-height:0; border-bottom-right-radius:inherit; }
 
 /* The head's title takes the room its tools leave. `:where`, so the Inbox's
    own sheet restyles it without a contest. */
@@ -90,6 +91,9 @@ body[data-layout="workspace"] #side-panel { position:absolute; z-index:46;
 body[data-layout="workspace"].panel-open #side-panel { opacity:1; visibility:visible;
   transform:none; pointer-events:auto; transition-delay:0s; }
 
+/* The card's height already stops short of the bottom safe area. */
+body[data-layout="workspace"] #inbox-rail { padding-bottom:0; }
+
 /* A phone (core/layoutModel.js `panelFillsScreen`): the inbox and an open chat
    each take the whole screen from the top of the app, over the toolbar and its
    opener, so their own head is the only one in view. The page under it is
@@ -101,15 +105,11 @@ body[data-layout="workspace"][data-panel-fills] #side-panel { grid-row:auto; z-i
 body[data-layout="workspace"][data-panel-fills] #conversation-host { --chat-top-right-radius:0px; border-radius:0;
   padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
-/* The list's parts pad the left inset themselves, and its foot stands below the
-   resting groups, so the bottom inset is the rail's alone. */
+/* The list's parts pad the left inset themselves; the bottom one is the rail's. */
 body[data-layout="workspace"][data-panel-fills] #inbox-rail { box-sizing:border-box; border-radius:0;
   padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0; }
 /* The voice footer is below both panes and owns the bottom safe area while mounted. */
-body[data-panel-fills]:has(> #voice-mobile:not([hidden])) :is(#conversation-host, #inbox-rail) {
-  padding-bottom:0; }
-body:has(> #voice-mobile:not([hidden])) .inbox-foot { padding-bottom:6px; }
-body[data-panel-fills] #inbox-list .inbox-anchored { padding-bottom:0; }
+body:has(> #voice-mobile:not([hidden])) :is(#conversation-host, #inbox-rail) { padding-bottom:0; }
 
 /* ---- the conversation ----
    One of three things stands here: an agent's chat, a task's discussion, or

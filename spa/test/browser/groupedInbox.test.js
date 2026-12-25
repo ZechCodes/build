@@ -237,7 +237,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     const rail = page.locator("#inbox-rail");
     const grouping = head.getByRole("combobox", { name: "Group by" });
     const build = list.locator('[data-inbox-group="project:device/Build"]');
-    expect(await page.locator(".inbox-foot #nav-account").isVisible()).toBe(true);
+    expect(await rail.getByRole("button", { name: "Settings" }).count()).toBe(0);
     expect(await head.evaluate((node) => ({
       standaloneViews: node.querySelectorAll("[data-inbox-view]").length,
       title: node.querySelector(".inbox-title").textContent,
@@ -633,7 +633,9 @@ it("keeps collapsed groups in reach, the reader's place and focus when the expan
     expect(await heading("idle").evaluate(el => document.activeElement === el)).toBe(true);
     await page.keyboard.press("End");
     expect(await heading("done").evaluate(el => document.activeElement === el)).toBe(true);
-  }, { width: 1280, height: 420 });
+    // Short enough that a row joining Unread can be scrolled past in full: a
+    // taller list reaches the end of its scroll first.
+  }, { width: 1280, height: 372 });
 });
 
 it("keeps many folded projects and the last project's actions reachable on a phone", async () => {

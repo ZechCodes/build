@@ -47,6 +47,8 @@
   background:var(--accent-fill); color:var(--accent-ink);
   font:700 8px/1 var(--mono); pointer-events:none;
 }
+/* A waiting bridge update, on the corner under the Dev bubble's. */
+.connection-status > .bridge-update-dot { z-index:1; top:auto; right:1px; bottom:1px; pointer-events:none; }
 .connection-status:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .connection-status::before {
   content:""; position:absolute; width:26px; height:26px; border-radius:50%;
@@ -547,7 +549,6 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .alert-ask.alert-ask.alert-ask { background:var(--ask); color:var(--on-ask); }
 .alert-update.alert-update.alert-update { background:var(--mint); color:var(--on-mint); }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--green); display:inline-block; margin-right:5px; }
-.inbox-account.has-bridge-update { position:relative; }
 .bridge-update-dot { position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--amber); box-shadow:0 0 0 2px var(--panel); }
 .bridge-update-panel .row { max-width:520px; }
 .bridge-update-state { margin:12px 0 4px; font-weight:600; }

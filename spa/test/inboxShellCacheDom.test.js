@@ -157,9 +157,7 @@ describe("the shared list header", () => {
     await vi.waitFor(() => expect(setInboxView).toHaveBeenLastCalledWith("projects"));
     expect((await uiStore.readUiRecord(FACE())).value.view).toBe("projects");
     expect(document.querySelectorAll("#inbox-header [data-layout-menu]")).toHaveLength(1);
-    expect($(".inbox-foot [data-inbox-group-by]")).toBeNull();
-    expect($(".inbox-foot #nav-account")).not.toBeNull();
-    expect($(".inbox-foot #devpick")).toBeNull();
+    expect($("#inbox-rail > :last-child").id).toBe("compose-recovery");
   });
 });
 

@@ -11,10 +11,10 @@ import { DIRECTORY_TABS, directoryRailHtml } from "../../spa/src/core/directoryR
 import { harnessIconHtml } from "../../spa/src/core/harnessIcon.js";
 import { createPatternRenderer } from "../../spa/src/core/agentCanvas.js";
 import {
-  ICON_ARROW_RIGHT, ICON_CHEVRON_DOWN, ICON_EYE, ICON_FOLDERS, ICON_INBOX,
+  ICON_ARROW_RIGHT, ICON_EYE, ICON_FOLDERS, ICON_INBOX,
   ICON_PAPERCLIP, ICON_PIN, ICON_PLUS, ICON_SETTINGS,
 } from "../../spa/src/core/icons.js";
-import { CONVERSATIONS, DEVICE, DIRECTORY, PROJECT, WORKSPACES } from "./story.js";
+import { CONVERSATIONS, DIRECTORY, PROJECT, WORKSPACES } from "./story.js";
 
 const PROVIDERS = { claude: "claude_adk", codex: "codex_app_server" };
 export const harnessMark = (harness) => harnessIconHtml(PROVIDERS[harness] || harness);
@@ -40,10 +40,6 @@ const inboxRail = (rows) => `<aside id="inbox-rail" aria-label="Inbox">
       <button class="iconbtn pinbtn" id="inbox-collapse" type="button" aria-pressed="true">${ICON_PIN}</button>
     </div>
     <div id="inbox-list" data-view="inbox">${rows}</div>
-    <div class="inbox-foot">
-      <button class="inbox-account" id="nav-account" type="button">${ICON_SETTINGS}</button>
-      <div id="devpick"><button class="device-picker-toggle" type="button" aria-expanded="false"><span>${DEVICE}</span><span>${ICON_CHEVRON_DOWN}</span></button></div>
-    </div>
   </aside>`;
 
 // The floating inbox toggle: shown only where the rail is away (a phone).

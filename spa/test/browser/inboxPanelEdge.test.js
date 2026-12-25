@@ -17,7 +17,7 @@ const geometry = (page) => page.evaluate(() => {
     panelLeft: panel.left, panelGap: view.left - panel.right,
     detailGap: rect("#conversation-host").left - rail.right,
     right: innerWidth - view.right,
-    controlInset: rect("#nav-account").left - rail.left,
+    controlInset: rect("#inbox-header .inbox-title").left - rail.left,
     leftCorners: ["#side-panel", "#inbox-rail"].flatMap((selector) => {
       const style = getComputedStyle(document.querySelector(selector));
       return [style.borderTopLeftRadius, style.borderBottomLeftRadius];

@@ -687,9 +687,8 @@ it.each([1280, 320])("counts what a folded project has unread at its end, and no
     const expectUnread = async (unread) => {
       await expect.poll(() => bubble.textContent()).toBe(unread ? String(unread) : "");
       expect(await bubble.isVisible()).toBe(Boolean(unread));
-      const label = await heading.getAttribute("aria-label");
-    if (unread) expect(label).toMatch(new RegExp(`^Build, \\d+ conversations?, ${unread} unread`));
-    else expect(label).toMatch(/^Build, \d+ conversations?$/);
+      const [, waiting] = (await heading.getAttribute("aria-label")).match(/^Build, \d+ conversations?(?:, (\d+) unread.*)?$/);
+      expect(waiting).toBe(unread ? String(unread) : undefined);
     };
     await heading.click();
     await expectUnread(4);

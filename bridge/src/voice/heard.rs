@@ -7,12 +7,19 @@ const FRAME_MS: u64 = 160;
 /// Speech lasts at least two frames. It is judged two frames after its end at
 /// the earliest, so it was still going on three frames before that.
 const JUDGED_AFTER: u64 = 3;
+/// The server has heard less than it was sent when a reply begins: a frame may
+/// be incomplete, and the audio that arrives while it works waits.
+const HEARD_LATE: u64 = 3;
 
 pub(super) struct Heard {
     frame_ms: u64,
     /// The end of what the microphone gave before it last opened.
     opened_ms: u64,
     judged_frame: u64,
+    /// The end of the audio sent so far.
+    sent_ms: u64,
+    /// How much had been sent when the latest reply began.
+    replied_ms: Option<u64>,
 }
 
 impl Heard {
@@ -21,6 +28,8 @@ impl Heard {
             frame_ms: frame_ms.unwrap_or(FRAME_MS),
             opened_ms: 0,
             judged_frame: 0,
+            sent_ms: 0,
+            replied_ms: None,
         }
     }
 
@@ -32,18 +41,35 @@ impl Heard {
         self.judged_frame = frame;
     }
 
-    /// Speech that stops a reply or a lookup can be over before it is reported.
-    /// The server then gives no start, and has just judged it. Speech that went
-    /// on while the microphone opened counts as from before.
+    pub(super) fn sent(&mut self, sent_ms: u64) {
+        self.sent_ms = sent_ms;
+    }
+
+    pub(super) fn reply_began(&mut self) {
+        self.replied_ms = Some(self.sent_ms);
+    }
+
+    /// Speech that stops a reply or a lookup can be over before it is reported,
+    /// and the server then gives no start. Speech that went on while the
+    /// microphone opened counts as from before.
     pub(super) fn is_since_opening(&self, start_ms: u64) -> bool {
-        let known_ms = match start_ms {
-            0 => self
-                .judged_frame
-                .saturating_sub(JUDGED_AFTER)
-                .saturating_mul(self.frame_ms),
-            start_ms => start_ms,
-        };
-        known_ms >= self.opened_ms
+        match start_ms {
+            0 => self.judged_since_opening() && self.replied_since_opening(),
+            start_ms => start_ms >= self.opened_ms,
+        }
+    }
+
+    fn judged_since_opening(&self) -> bool {
+        let first_frame = self.judged_frame.saturating_sub(JUDGED_AFTER);
+        first_frame.saturating_mul(self.frame_ms) >= self.opened_ms
+    }
+
+    /// The server can judge speech long after it was said, but forgets it when
+    /// a reply begins. So nothing it reports is from before the latest one.
+    fn replied_since_opening(&self) -> bool {
+        let forgotten_ms = |sent_ms: u64| sent_ms.saturating_sub(HEARD_LATE * self.frame_ms);
+        self.replied_ms
+            .is_none_or(|sent_ms| forgotten_ms(sent_ms) >= self.opened_ms)
     }
 }
 
@@ -81,5 +107,21 @@ mod tests {
         longer_frames.input_opened(1000);
         longer_frames.judged(8);
         assert!(longer_frames.is_since_opening(0));
+    }
+
+    #[test]
+    fn speech_without_a_start_may_be_as_old_as_the_reply_it_was_over() {
+        let since = |opened_ms, replied_ms| {
+            let mut heard = opened_at(opened_ms);
+            heard.sent(replied_ms);
+            heard.reply_began();
+            heard.sent(replied_ms + 60_000);
+            heard.judged(400);
+            heard.is_since_opening(0)
+        };
+        assert!(since(0, 0), "the microphone gave nothing before it opened");
+        for (replied_ms, expected) in [(500, false), (1000, false), (1479, false), (1480, true)] {
+            assert_eq!(since(1000, replied_ms), expected, "{replied_ms}");
+        }
     }
 }

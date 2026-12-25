@@ -812,6 +812,7 @@ async fn step<S: VoiceSocket, F: Fn() -> bool>(
     input: &mut ProviderInput,
     output: &mut ProviderOutput,
 ) -> Result<(), Failure> {
+    output.sent(input.sent_ms());
     tokio::select! {
         () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
         () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),

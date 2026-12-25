@@ -1,11 +1,19 @@
 use super::*;
 use crate::app::AppMutex;
 
+/// Call while the work under test is stalled: it cannot let go of a mutex it
+/// holds, so only other threads' brief holds end within the limit. The change
+/// flusher, for one, takes the mutex on its own schedule.
 fn assert_unrelated_frame_completes(state: &Arc<AppMutex>) {
-    assert!(
-        state.try_lock().is_ok(),
-        "off-lock work retained the app mutex"
-    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while let Err(error) = state.try_lock().map(drop) {
+        assert!(
+            matches!(error, std::sync::TryLockError::WouldBlock)
+                && std::time::Instant::now() < deadline,
+            "off-lock work retained the app mutex"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let reply = frame_on_a_thread(state, "unrelated", "bridge.stats", json!({}))
         .recv_timeout(Duration::from_secs(5))
         .expect("an unrelated frame completes while I/O is stalled");

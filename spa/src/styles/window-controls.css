@@ -51,6 +51,16 @@
   :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-back, .chat-head-back, .task-chat-back) {
     margin-left:0;
   }
+  /* Beside the window's buttons a narrow panel's controls take the whole bar.
+     The machine gives way to them, and closer gaps leave the project a place. */
+  @container chat-header (width < 360px) {
+    :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-head-bar, .chat-head-actions, .chat-head-menus) {
+      gap:2px;
+    }
+    :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host .chat-head-bar :is(.chat-head-rule, .chat-head-device) {
+      display:none;
+    }
+  }
 }
 :root[data-window-controls-overlay] #verbar {
   min-height:44px; padding-left:env(titlebar-area-x, var(--window-controls-x));

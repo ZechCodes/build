@@ -29,6 +29,9 @@ function blobOf(body) {
   return body.blob;
 }
 
+/** Everything a body holds, as bytes. */
+export const mediaBodyBytes = async (body) => new Uint8Array(await blobOf(body).arrayBuffer());
+
 export function createMediaUrl(pagesOrBody, mime) {
   const body = Array.isArray(pagesOrBody) ? createMediaBody(pagesOrBody, mime) : pagesOrBody;
   const url = URL.createObjectURL(blobOf(body));

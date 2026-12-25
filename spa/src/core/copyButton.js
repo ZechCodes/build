@@ -24,10 +24,23 @@ const buttonHtml = (className, name, attributes, icons) =>
 
 const copyTextAttribute = (text) => ` ${COPY_TEXT_ATTRIBUTE}="${esc(text)}"`;
 
+const wrapButtonHtml = (also = "") =>
+  buttonHtml(`md-code-wrap${also}`, "Wrap long lines", ` aria-pressed="${codeWraps()}"`, WRAP_ICON);
+
 /** Wrap, then copy: what stands over a block of code. */
-export const codeButtonsHtml = () =>
-  buttonHtml("md-code-wrap", "Wrap long lines", ` aria-pressed="${codeWraps()}"`, WRAP_ICON)
-  + buttonHtml("md-code-copy", "Copy code", "", COPY_ICONS);
+export const codeButtonsHtml = () => wrapButtonHtml() + buttonHtml("md-code-copy", "Copy code", "", COPY_ICONS);
+
+/** The same pair for a file's source in the attachment preview. The text is
+ *  given with `provideCopyText`; a `cut` file has only its start to copy, and prose wraps
+ *  whatever the reader chose for code. */
+export const sourceButtonsHtml = ({ cut = false, wraps = true } = {}) => (wraps ? wrapButtonHtml(" attachment-document-action") : "")
+  + buttonHtml("md-code-copy attachment-document-action", cut ? "Copy the part shown" : "Copy file", "", COPY_ICONS);
+
+const provided = new WeakMap();
+
+/** Give a button text too long to ride on it as an attribute. */
+export const provideCopyText = (button, text) => void provided.set(button, text);
+export const providedCopyText = (button) => provided.get(button)?.();
 
 export const quoteCopyButtonHtml = (text) =>
   buttonHtml("md-quote-copy", "Copy quote", copyTextAttribute(text), COPY_ICONS);

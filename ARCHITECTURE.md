@@ -8282,11 +8282,34 @@ connection, and each surface keeps it (`attachmentStates.js`) so a repaint draws
 the same card; held bytes show no card. `threadAttachments.js` wires the tiles,
 and `taskAttachmentTiles.js` owns a task's. The lightbox, Files, reviews and
 Markdown web images use the same card through `mediaCover.js`, which lays it
-over an `<img>` or `<video>` as its next sibling. `attachmentDownload.js` saves attachments: a chip in one
-press, and a posted picture or video from the lightbox's Download, which always
+over an `<img>` or `<video>` as its next sibling. `attachmentDownload.js` saves attachments: a chip that
+opens nothing in one press, and a posted file from the lightbox's Download, which always
 means the item showing and drops a press the reader has moved on from. The
 lightbox offers Download only where its opener passes `downloadable`; a
 composer's draft preview passes `onRemove` instead.
+
+The lightbox (`threadAttachmentLightbox.js`) is the dialog round every kind of
+file: the steps, Download, focus, the placeholder card and Back, which closes it
+(`overlayHistory.js` gives it a history entry at the same address). What a kind
+looks like in it is a view in `attachmentViews.js`, which `open`s a body and
+answers an element and how to dispose of it. `attachmentPreviewKinds.js` chooses
+the kind. The bridge sends HTML and anything it cannot vouch for as
+`application/octet-stream`, so the name decides where the type says nothing, and
+null means the chip downloads. That covers `.env` files, an SVG not typed as a
+picture, and every binary format without a view.
+
+Markdown, HTML, code and text share `documentPreview.js` (#582). It decodes the
+bytes as strict UTF-8, and a file that is not text gets the failed card and
+Download, whatever its name says. Rendering is what Files and reviews use:
+`markdownHtml`, `sourceRowsHtml`, and for HTML the sandboxed shell through
+`htmlPreviewHtml` and `bindHtmlPreviews`. `documentFrame.js` is the header, the
+notice and the part that scrolls, for any document view. Source is drawn and
+highlighted a part at a time as the reader nears it (`progressiveSource.js`). A
+file over `PREVIEW_MAX_BYTES` (1 MiB) is asked for with `firstPart`, which reads
+one range; its start is shown as source with a notice, and is kept apart from
+the whole file, which only Download then reads. Markdown over
+`MARKDOWN_MAX_BYTES` (256 KiB) opens as source, because rendering it would hold
+a phone up.
 
 User thread posts are ordered per conversation. Existing conversations save
 the post and its captured destination in the thread cache before transport.

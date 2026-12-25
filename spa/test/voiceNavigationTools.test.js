@@ -29,6 +29,17 @@ it("distinguishes duplicate task names in choices and the navigation preview", a
   expect(plan.target).toBe("#21 Fix layout · Mercury · Workstation");
 });
 
+it("names a task's project, not its id, when the project itself isn't listed", () => {
+  const project = { id: "p1", deviceId: "machine", projectKey: deviceKey("machine", "p1") };
+  const row = { kind: "task", number: 8, name: "Fix layout", projectName: "Atlas",
+    key: taskConversationKey({ projectKey: project.projectKey, taskId: "t" }),
+    target: { kind: "task", deviceId: "machine", projectId: "p1" } };
+  const { tasks: [task] } = placedRows({ agents: [], projects: [], workspaces: [], tasks: [row] },
+    { devices: [{ id: "machine", name: "Workstation" }], environments: [], projects: [],
+      taskLists: [{ project, tasks: [{ id: "t" }] }] });
+  expect(task.qualified).toBe("#8 Fix layout · Atlas · Workstation");
+});
+
 it("opens the project itself when its destination row inherits the current task route", async () => {
   App.devices = [{ id: "machine", name: "Workstation" }];
   App.route = { name: "trackerTask", projectId: "p", deviceId: "machine", taskId: "task-8" };

@@ -84,7 +84,7 @@ export function placedRows(sources, { devices, projects, environments, taskLists
     return { ...row,
       device: deviceNames.get(deviceId) ?? "",
       environment: environmentNames.get(`environment:${deviceKey(deviceId, environmentId)}`) ?? home?.environment_name,
-      project: home?.name || row.badge?.name || projectId,
+      project: home?.name || row.projectName || projectId,
       place: { deviceId, environmentId, projectId } };
   }
 

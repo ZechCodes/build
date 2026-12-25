@@ -20,7 +20,7 @@ describe("agent message attachments", () => {
     { direction: "agent reply", role: "agent" },
     { direction: "incoming agent message", role: "user", from_agent: otherAgent },
     { direction: "outgoing agent message", role: "agent", sent_to: otherAgent },
-  ])("renders cached $direction images and files through the shared lightbox and download wiring", async ({ direction, ...message }) => {
+  ])("renders cached $direction images and files through the shared lightbox, and downloads from it", async ({ direction, ...message }) => {
     const address = { deviceId: "attachment-device", entityId: "conversation-1", kind: "thread", sub: direction };
     await writeCached(address, { items: [{ type: "message", data: {
       ...message, id: "message-1", sequence: 1, body: "Review the image and verification log.", attachments,
@@ -41,7 +41,7 @@ describe("agent message attachments", () => {
     }
 
     const load = vi.fn(async (path) => ({
-      mime: path.endsWith(".png") ? "image/png" : "text/plain", content_b64: "AAAA",
+      mime: path.endsWith(".png") ? "image/png" : "text/plain", content_b64: btoa("passed"),
     }));
     wireThreadAttachments(document.body, load, state);
     await vi.waitFor(() => expect(row.querySelector(".thread-attachment-image").src).toMatch(/^blob:/));
@@ -51,7 +51,9 @@ describe("agent message attachments", () => {
 
     const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     row.querySelector("button.thread-attachment").click();
-    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(document.querySelector(".attachment-text")?.textContent).toBe("passed"));
+    document.querySelector(".thread-lightbox-download").click();
+    expect(download).toHaveBeenCalledOnce();
     expect(download.mock.instances[0].download).toBe("verification.log");
     expect(load.mock.calls.map(([path]) => path)).toEqual(attachments.map(({ path }) => path));
 

@@ -1,25 +1,31 @@
-// The one lightbox: every picture and video an attachment tile opens, in a
-// conversation and on a task alike (#116).
+// The one lightbox: every attachment that opens, in a conversation and on a
+// task alike (#116). What each kind looks like in it is a view of its own
+// (core/attachmentViews.js); this is the dialog round them.
 //
-// It is handed the media of ONE list — a message's files, a task body's, one
+// It is handed the files of ONE list — a message's files, a task body's, one
 // comment's — and the index that was pressed, so the arrows and a swipe move
 // through what was said together and nothing else. Each item brings its own
 // `source()`, a promise of cached byte pages: a picture already on
 // the page answers at once, and a recording that was never fetched is fetched
 // when it is shown, with the stage saying so meanwhile.
 //
-// Esc and a press on the backdrop close it (core/modal.js), and focus goes
+// Esc and a press on the backdrop close it (core/modal.js), as does Back
+// (core/overlayHistory.js), and focus goes
 // back to the thumbnail of what was showing when it closed — found again by
 // path when a repaint replaced the one that was pressed.
 
 import { modalDialogHtml, openModal } from "./modal.js";
 import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_DOWNLOAD, ICON_TRASH_2 } from "./icons.js";
 import { wirePreviewDownload } from "./attachmentDownload.js";
-import { attachMediaSource, createMediaBody, releaseMediaSource } from "./mediaBlob.js";
+import { createMediaBody } from "./mediaBlob.js";
 import { formatAttachmentSize } from "./composer.js";
 import { mediaCardElement } from "./mediaCover.js";
-import { LOADING, mediaFailure, NOT_LOADED, undecodableMedia, WAITING } from "./mediaPlaceholder.js";
+import { LOADING, mediaFailure, NOT_LOADED, WAITING } from "./mediaPlaceholder.js";
 import { matchesConversationContent } from "./conversationContentScope.js";
+import { attachmentView } from "./attachmentViews.js";
+import { OPENS_PREVIEW } from "./attachmentTiles.js";
+import { LIGHTBOX_END_HTML, wireLightboxKeys, wireSwipe } from "./lightboxInput.js";
+import { closeOnBack } from "./overlayHistory.js";
 
 const conversationLightboxes = new Map();
 
@@ -32,9 +38,6 @@ export function closeConversationAttachmentLightboxes(ownership) {
     }
   }
 }
-
-/** How far a finger has to travel sideways, in px, for a swipe to count. */
-const SWIPE_MIN_PX = 48;
 
 const stepsHtml = (count) => (count > 1
   ? `<button type="button" class="thread-lightbox-step thread-lightbox-prev" aria-label="Previous attachment">${ICON_CHEVRON_LEFT}</button>
@@ -55,89 +58,36 @@ const lightboxHtml = (count, { downloadable, removable }) => modalDialogHtml(`
   </div>
   <div class="thread-lightbox-stage"></div>
   ${stepsHtml(count)}
+  ${LIGHTBOX_END_HTML}
 `, { className: "thread-lightbox" });
 
-/** Attach cached bytes only after the complete body has arrived. */
-function mediaElement(doc, item, body, onError) {
-  const video = item.kind === "video";
-  const element = doc.createElement(video ? "video" : "img");
-  element.className = video ? "thread-lightbox-video" : "thread-lightbox-image";
-  if (video) {
-    element.setAttribute("controls", "");
-    element.setAttribute("playsinline", "");
-    element.setAttribute("preload", "metadata");
-    element.setAttribute("aria-label", item.name || "video");
-  } else {
-    element.setAttribute("alt", item.name || "");
-  }
-  element.onerror = onError;
-  attachMediaSource(element, body);
-  return element;
-}
-
-/** What stands on the stage instead of the picture. A failure is announced. */
+/** What stands on the stage instead of the file. A failure is announced. */
 function stageCard(doc, item, state, onRetry) {
   const card = mediaCardElement(doc, state, {
-    name: item.name || "attachment", size: item.size ? formatAttachmentSize(item.size) : "", onRetry,
+    name: item.name || "attachment", size: item.size ? formatAttachmentSize(item.size) : "",
+    icon: attachmentView(item.kind).icon, onRetry,
   });
   card.setAttribute("role", state.phase === "failed" ? "alert" : "status");
   return card;
 }
 
-const dialogLabel = (item) => `${item.kind === "video" ? "Video" : "Image preview"}: ${item.name || "attachment"}`;
+const dialogLabel = (item) => `${attachmentView(item.kind).label}: ${item.name || "attachment"}`;
 
 /** The thumbnail to hand focus back to: the one pressed if it is still on the
  *  page, and otherwise the tile a repaint drew for the same path. */
 function thumbnailOf(item) {
   if (item.trigger?.isConnected) return item.trigger;
   const doc = item.trigger?.ownerDocument || document;
-  return [...doc.querySelectorAll("button.thread-attachment-preview[data-attachment-path]")]
+  return [...doc.querySelectorAll(OPENS_PREVIEW)]
     .find((tile) => tile.dataset.attachmentPath === item.path) || null;
-}
-
-const FOCUSABLE = "button, video[controls]";
-
-/** Tab and Shift+Tab go round the lightbox's own controls and never leave it. */
-function trapFocus(dialog, event) {
-  if (event.key !== "Tab") return;
-  const stops = [...dialog.querySelectorAll(FOCUSABLE)];
-  if (!stops.length) return;
-  const at = stops.indexOf(dialog.ownerDocument.activeElement);
-  const next = event.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at + 1) % stops.length;
-  event.preventDefault();
-  stops[next].focus();
-}
-
-/** Left and right step, except inside a playing video, whose own controls
- *  take the arrows to seek. */
-const stepOfKey = (event) => {
-  if (event.target?.tagName === "VIDEO") return 0;
-  if (event.key === "ArrowLeft") return -1;
-  if (event.key === "ArrowRight") return 1;
-  return 0;
-};
-
-/** A sideways swipe on the stage steps; a mostly-vertical one is a scroll. */
-function wireSwipe(stage, step) {
-  let start = null;
-  stage.addEventListener("touchstart", (event) => {
-    const touch = event.changedTouches?.[0];
-    start = touch ? { x: touch.clientX, y: touch.clientY } : null;
-  }, { passive: true });
-  stage.addEventListener("touchend", (event) => {
-    const touch = event.changedTouches?.[0];
-    if (!start || !touch) return;
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-    start = null;
-    if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
-  });
 }
 
 /**
  * Open `items[index]`. Each item is `{ trigger, path, kind, name, source }`:
- * `kind` is "image" or "video", and `source()` answers `{body, mime}` or
+ * `kind` names its view, and `source()` answers `{body, mime}` or
  * `{pages, mime}`. A shared body lets the tile and lightbox use one Blob.
+ * `source({ firstPart: true })`, asked of a file over its view's limit, may
+ * answer with its start and `partial: true`.
  * A posted file also brings its `size`, reads again past what is kept with
  * `source({ fresh: true })`, and `released()` resolves when a file that was
  * waiting for the computer is worth asking for again.
@@ -150,27 +100,30 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   let current = Math.max(0, Math.min(index, items.length - 1));
   let showing = 0; // which show() is the latest, so a slow source cannot land late
   const doc = items[current]?.trigger?.ownerDocument || document;
-  let onKeydown = () => {};
-  let stage;
+  let unwireKeys = () => {};
+  let onStage; // the view showing, to be let go of when it leaves
   const clearStage = () => {
-    stage?.querySelectorAll("img,video,audio").forEach(releaseMediaSource);
+    onStage?.dispose();
+    onStage = null;
   };
   const modal = openModal({
     dialogHtml: lightboxHtml(items.length, { downloadable, removable: Boolean(onRemove) }),
     onClose: () => {
       conversationLightboxes.delete(modal);
       clearStage();
-      doc.removeEventListener("keydown", onKeydown);
+      unwireKeys();
+      leaveHistory();
       thumbnailOf(items[current])?.focus();
       onClose?.();
     },
   });
+  const leaveHistory = closeOnBack(() => void modal.close());
   const dialog = modal.body;
-  stage = dialog.querySelector(".thread-lightbox-stage");
+  const stage = dialog.querySelector(".thread-lightbox-stage");
   const retire = () => {
     clearStage();
     stage.replaceChildren();
-    doc.removeEventListener("keydown", onKeydown);
+    unwireKeys();
     modal.setVisible(false);
     void modal.close();
   };
@@ -183,16 +136,23 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   // A dismissed preview is still on the page while it animates away, and is
   // already done with: nothing lands in it, and nothing is saved from it.
   const awaited = (turn) => turn === showing && !modal.isClosing();
-  const land = (item, turn, src) => {
+  const bodyOf = (src) => src.body || createMediaBody(src.pages, src.mime);
+  const land = async (item, turn, src) => {
     if (!awaited(turn)) return;
-    // One body for the picture and its download: reading raw pages empties them.
-    const body = src.body || createMediaBody(src.pages, src.mime);
-    const undecodable = () => {
-      if (awaited(turn)) put(item, undecodableMedia(item.kind));
+    // One body for the view and its download: reading raw pages empties them.
+    const body = bodyOf(src);
+    if (src.partial) download.landedPart(async () => bodyOf(await item.source()));
+    else download.landed(body);
+    const { open, limit, undecodable } = attachmentView(item.kind);
+    const failed = () => {
+      if (awaited(turn)) put(item, undecodable);
     };
+    const view = await open({ doc, item, kind: item.kind, body, partial: src.partial, limit, failed });
+    if (!view) return failed();
+    if (!awaited(turn)) return view.dispose();
     clearStage();
-    stage.replaceChildren(mediaElement(doc, item, body, undecodable));
-    download.landed(body);
+    onStage = view;
+    stage.replaceChildren(view.element);
   };
   const put = (item, state) => {
     clearStage();
@@ -217,13 +177,15 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     current = (at + items.length) % items.length;
     const item = items[current];
     const turn = ++showing;
+    const { reading, limit } = attachmentView(item.kind);
+    dialog.classList.toggle("thread-lightbox-reading", Boolean(reading));
     dialog.setAttribute("aria-label", dialogLabel(item));
     download.showing(item);
     remove?.setAttribute("aria-label", `Remove ${item.name || "attachment"}`);
     if (count) count.textContent = `${current + 1} of ${items.length}`;
     put(item, LOADING);
     Promise.resolve()
-      .then(() => item.source(how))
+      .then(() => item.source(limit && item.size > limit ? { ...how, firstPart: true } : how))
       .then(
         (src) => (src ? land(item, turn, src) : refuse(item, turn, NOT_LOADED)),
         (error) => refuse(item, turn, mediaFailure(error)),
@@ -244,17 +206,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   const next = dialog.querySelector(".thread-lightbox-next");
   if (previous) previous.onclick = () => step(-1);
   if (next) next.onclick = () => step(1);
-  // On the document rather than the dialog: a press on a thumbnail leaves
-  // focus where it was until the dialog has finished opening, and the arrows
-  // should work from the first frame.
-  onKeydown = (event) => {
-    trapFocus(dialog, event);
-    const by = stepOfKey(event);
-    if (!by) return;
-    event.preventDefault();
-    step(by);
-  };
-  doc.addEventListener("keydown", onKeydown);
+  unwireKeys = wireLightboxKeys(dialog, step);
   wireSwipe(stage, step);
   show(current);
   return { ...modal, show, current: () => current };

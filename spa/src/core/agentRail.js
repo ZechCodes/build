@@ -3954,12 +3954,13 @@ function mountRailOnContext(host, context, swap) {
     wireExpansionReveal(body);
     wireThreadAttachments(
       body,
-      (path) => fetchThreadAttachment(
+      (path, how) => fetchThreadAttachment(
         chatRepository.currentCall(),
         controller.identity.entityId,
         path,
         bridgeCapabilities(context.deviceId)?.threads?.attachmentChunks === true,
         controller.identity,
+        how,
       ),
       controller.threadState,
     );

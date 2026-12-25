@@ -14,6 +14,15 @@ describe("thread attachment pages", () => {
     expect(body.pages).toEqual(["YWI=", "Y2Q=", "ZWY="]);
   });
 
+  it("stops after one range when only the first part is wanted, and says the file goes on", async () => {
+    const load = vi.fn(async (_path, offset) => ({ mime: "text/plain", size: 6, offset, content_b64: "YWI=" }));
+    expect(await readThreadAttachment(load, "run.log", true, { firstPart: true })).toMatchObject({ pages: ["YWI="], size: 6, partial: true });
+    expect(load).toHaveBeenCalledOnce();
+
+    const whole = vi.fn(async () => ({ mime: "text/plain", size: 2, offset: 0, content_b64: "YWI=" }));
+    expect(await readThreadAttachment(whole, "short.log", true, { firstPart: true })).not.toHaveProperty("partial");
+  });
+
   it("keeps the old bridge's one whole-file call", async () => {
     const load = vi.fn(async () => ({ mime: "video/mp4", content_b64: "YWI=" }));
     expect((await readThreadAttachment(load, "clip.mp4", false)).pages).toEqual(["YWI="]);

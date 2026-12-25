@@ -158,7 +158,7 @@ const secretPlaceholderHtml = (entry, index) => {
 };
 
 /// The extension a name ends in, lower-case, or "" for none.
-function extensionOf(name) {
+export function extensionOf(name) {
   const dot = String(name || "").lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }

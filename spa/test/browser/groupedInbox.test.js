@@ -3,6 +3,7 @@ import {
   clearInboxFilter, closeInboxFilters, groupInboxBy, openInboxFilters, projectGroup, toggleInboxFilter,
 } from "./inboxGrouping.mjs";
 import { groupedInboxModules as modules, mountGroupedInbox as mount } from "./groupedInboxSeed.mjs";
+import { actionsAreReachable, revealActions } from "./inboxRowPress.mjs";
 import { openLayoutSession } from "./layoutHarness.mjs";
 
 let session;
@@ -35,8 +36,10 @@ async function expectWholeBarFolds(page, group) {
   expect(bar.x).toBeCloseTo(scroller.left, 0);
   expect(bar.x + bar.width).toBeCloseTo(scroller.right, 0);
   expect(await heading.evaluate(node => getComputedStyle(node).borderRadius)).toBe("0px");
-  const count = await group.locator(".conversation-group-count").boundingBox();
-  const points = [bar.x + 2, bar.x + bar.width / 2, count.x + count.width / 2, bar.x + bar.width - 2];
+  // A project has no count; its buttons lie over that end while the pointer is there.
+  const count = group.locator(".conversation-group-count");
+  const counted = await count.count() ? await count.boundingBox() : null;
+  const points = [bar.x + 2, bar.x + bar.width / 2, ...(counted ? [counted.x + counted.width / 2] : []), bar.x + bar.width - 2];
   for (const x of points) {
     const before = await heading.getAttribute("aria-expanded");
     const now = await heading.boundingBox();
@@ -57,12 +60,12 @@ it.each([1280, 390])("folds a section from anywhere on its bar at %ipx", async (
     await expectWholeBarFolds(page, page.locator("[data-inbox-group=idle]"));
     await groupInboxBy(page, "projects");
     await expectWholeBarFolds(page, projectGroup(page, "device/Build"));
-    const tools = projectGroup(page, "device/Build").locator("[data-project-tools]");
-    const heading = projectGroup(page, "device/Build").locator(".conversation-heading");
-    const before = await heading.getAttribute("aria-expanded");
-    await tools.click();
-    expect(await tools.getAttribute("aria-expanded")).toBe("true");
-    expect(await heading.getAttribute("aria-expanded")).toBe(before);
+    const build = projectGroup(page, "device/Build");
+    const before = await build.locator(".conversation-heading").getAttribute("aria-expanded");
+    await revealActions(page, build.locator(".conversation-heading"), { hasTouch: mobile });
+    await build.locator('[data-project-action="agent"]').click();
+    await page.locator("[role=dialog]:visible").last().waitFor();
+    expect(await build.locator(".conversation-heading").getAttribute("aria-expanded")).toBe(before);
   }, { width, height: 800, hasTouch: mobile });
 }, 30_000);
 
@@ -70,113 +73,78 @@ it.each([1280, 390])("folds a section from anywhere on its bar at %ipx", async (
 const listLayout = list => list.evaluate(node => [...node.querySelectorAll(".conversation-heading, .conversation-row")]
   .map(el => el.getBoundingClientRect().toJSON()));
 
-// The ⋯ on a project heading opens its actions as a menu over the list (#204):
-// the rows stay where they are, the section stays folded or open, and the
-// menu stays on screen beside its button.
-it.each([1280, 390, 320])("opens a project's actions as a menu over the list at %ipx", async (width) => {
+// A project's buttons lie over the end of its heading (#639): the rows stay
+// where they are and the section stays folded or open, for the last project in
+// a scrolled list too.
+it.each([1280, 390, 320])("shows a project's buttons over its heading, moving nothing, at %ipx", async (width) => {
   const mobile = width < 900;
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile, ["Docs", "Infra", "Mobile", "Website"]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await groupInboxBy(page, "projects");
     const list = page.locator("#inbox-list");
-    const build = projectGroup(page, "device/Build");
-    const tools = build.locator("[data-project-tools]");
-    const heading = build.locator(".conversation-heading");
-    const menu = page.locator(".inbox-project-menu");
-    const press = target => mobile ? target.tap() : target.click();
-    await heading.waitFor();
-    const folded = await heading.getAttribute("aria-expanded");
-    const before = await listLayout(list);
-
-    await press(tools);
-    await menu.waitFor();
-    expect(await tools.getAttribute("aria-expanded")).toBe("true");
-    expect(await heading.getAttribute("aria-expanded")).toBe(folded);
-    expect(await listLayout(list)).toEqual(before);
-    expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Open Workspaces", "Chat", "New workspace", "Hide"]);
-    const button = await tools.boundingBox();
-    const box = await menu.boundingBox();
-    const items = await menu.getByRole("menuitem").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
-    expect(items.every((item, index) => !index || item.top >= items[index - 1].bottom)).toBe(true);
-    expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
-    expect(box.x).toBeGreaterThanOrEqual(8);
-    expect(box.x + box.width).toBeLessThanOrEqual(width - 8);
-    expect(Math.abs(box.x + box.width - (button.x + button.width))).toBeLessThanOrEqual(Math.max(0, box.x + box.width - (width - 8)) + 1);
-    const captures = process.env.INBOX_PROJECT_MENU_SCREENSHOTS;
-    if (captures) await page.screenshot({ path: `${captures}/project-menu-${width}.png` });
-
-    await press(page.locator("#inbox-header .inbox-title"));
-    expect(await menu.count()).toBe(0);
-    expect(await tools.getAttribute("aria-expanded")).toBe("false");
-
-    await press(tools);
-    await menu.waitFor();
-    const scroller = list.locator(".inbox-scroll");
-    expect(await scroller.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
-    await scroller.evaluate(node => { node.scrollTop += 40; });
-    await expect.poll(() => menu.count()).toBe(0);
-    expect(await tools.getAttribute("aria-expanded")).toBe("false");
-
-    const last = projectGroup(page, "device/Website");
-    const lastTools = last.locator("[data-project-tools]");
-    await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
-    await last.locator(".conversation-heading").evaluate(node => node.scrollIntoView({ block: "end" }));
-    const bottom = await lastTools.boundingBox();
-    const viewportHeight = await page.evaluate(() => innerHeight);
-    const room = viewportHeight - (bottom.y + bottom.height);
-    await press(lastTools);
-    await menu.waitFor();
-    const above = await menu.boundingBox();
-    expect(above.y).toBeGreaterThanOrEqual(8);
-    expect(above.y + above.height).toBeLessThanOrEqual(viewportHeight - 8);
-    if (room < above.height + 4) expect(above.y + above.height).toBeLessThanOrEqual(bottom.y);
-    if (captures) await page.screenshot({ path: `${captures}/project-menu-${width}-bottom.png` });
-
-    await press(menu.getByRole("menuitem", { name: "Hide" }));
-    expect(await menu.count()).toBe(0);
-    await last.waitFor({ state: "detached" });
-    expect(await build.count()).toBe(1);
+    for (const name of ["Build", "Website"]) {
+      const project = projectGroup(page, `device/${name}`);
+      const heading = project.locator(".conversation-heading");
+      await heading.evaluate(node => node.scrollIntoView({ block: "end" }));
+      const folded = await heading.getAttribute("aria-expanded");
+      const before = await listLayout(list);
+      await revealActions(page, heading, { hasTouch: mobile });
+      expect(await project.getAttribute("data-actions-shown")).toBe(mobile ? "hold" : "pointer");
+      expect(await actionsAreReachable(project)).toBe(true);
+      expect(await listLayout(list)).toEqual(before);
+      expect(await heading.getAttribute("aria-expanded")).toBe(folded);
+      const bar = await heading.boundingBox();
+      for (const button of await project.locator("[data-project-action]").all()) {
+        const box = await button.boundingBox();
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(mobile ? 36 : 26);
+        expect(box.y).toBeGreaterThanOrEqual(bar.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
+      }
+    }
   }, { width, height: mobile ? 640 : 720, hasTouch: mobile });
 }, 30_000);
 
-// Focusing an off-screen ⋯ scrolls it into view, and that scroll's event lands
-// after a prompt Enter has opened the menu (#206).
-it.each([1280, 390])("keeps a menu opened as its button scrolls into view at %ipx", async (width) => {
+// Focusing an off-screen button scrolls it into view, and that scroll's event
+// lands after a prompt Enter has opened its list (#206).
+it.each([1280, 390])("keeps a list opened as its button scrolls into view at %ipx", async (width) => {
   const mobile = width < 900;
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile, Array.from({ length: 16 }, (_, index) => `Extra ${index}`));
+    await page.evaluate(() => window.__layoutModules.cache.writeCached(
+      { deviceId: "device", entityId: "", kind: "device-method-support" }, { methods: ["inbox.snooze"] }));
     await groupInboxBy(page, "projects");
     const scroller = page.locator("#inbox-list .inbox-scroll");
-    const tools = projectGroup(page, "device/Extra 15").locator("[data-project-tools]");
-    const menu = page.locator(".inbox-project-menu");
-    await tools.waitFor({ state: "attached" });
+    const snooze = projectGroup(page, "device/Extra 15").locator('[data-row-action="snooze"]').last();
+    const menu = page.locator(".inbox-row-menu");
+    await snooze.waitFor({ state: "attached" });
     await scroller.evaluate(node => { node.scrollTop = 0; });
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 
-    const late = await tools.evaluate(async (button) => {
+    const late = await snooze.evaluate(async (button) => {
       const list = button.closest(".inbox-scroll");
       const from = list.scrollTop;
       let openAtScroll = null;
       const seen = new Promise(done => list.addEventListener("scroll", () => {
-        openAtScroll = Boolean(document.querySelector(".inbox-project-menu"));
+        openAtScroll = Boolean(document.querySelector(".inbox-row-menu"));
         done();
       }, { once: true }));
       button.focus();
       button.click();
-      const opened = Boolean(document.querySelector(".inbox-project-menu"));
+      const opened = Boolean(document.querySelector(".inbox-row-menu"));
       await seen;
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       return { scrolled: list.scrollTop !== from, opened, openAtScroll };
     });
     expect(late).toEqual({ scrolled: true, opened: true, openAtScroll: true });
     expect(await menu.count()).toBe(1);
-    expect(await tools.getAttribute("aria-expanded")).toBe("true");
+    expect(await snooze.getAttribute("aria-expanded")).toBe("true");
 
     await page.keyboard.press("ArrowDown");
-    expect(await page.evaluate(() => document.activeElement.dataset.action)).toBe("chat");
+    expect(await menu.locator(".mi").nth(1).evaluate(node => node === document.activeElement)).toBe(true);
     await page.keyboard.press("Escape");
     expect(await menu.count()).toBe(0);
-    expect(await tools.evaluate(button => button === document.activeElement)).toBe(true);
+    expect(await snooze.evaluate(button => button === document.activeElement)).toBe(true);
 
     await page.keyboard.press("Enter");
     await menu.waitFor();
@@ -289,26 +257,15 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
     await expectHeaderSpacing(head, controlGap);
     if (captures) await rail.screenshot({ path: `${captures}/${width}-project.png` });
-    const tools = build.locator("[data-project-tools]");
-    const actions = page.locator(".inbox-project-menu").getByRole("menuitem");
-    await tools.press("Enter");
-    expect(await tools.getAttribute("aria-expanded")).toBe("true");
-    expect(await actions.allTextContents()).toEqual(["Open Workspaces", "Chat", "New workspace", "Hide"]);
-    for (const action of await actions.all()) {
-      expect(await action.evaluate((item) => {
-        const box = item.getBoundingClientRect();
-        return {
-          focused: item === document.activeElement,
-          visible: box.width > 0 && box.height > 0 && getComputedStyle(item).visibility === "visible",
-          insideViewport: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
-        };
-      })).toEqual({ focused: true, visible: true, insideViewport: true });
-      await page.keyboard.press("ArrowDown");
+    // Tab goes from a project's heading through its two buttons.
+    const focusedName = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+    await build.locator(".conversation-heading").focus();
+    for (const name of ["New agent in Build", "Open project Build"]) {
+      await page.keyboard.press("Tab");
+      expect(await focusedName()).toBe(name);
+      expect(await build.getAttribute("data-actions-shown")).toBe("focus");
+      expect(await actionsAreReachable(build)).toBe(true);
     }
-    await page.keyboard.press("Escape");
-    expect(await actions.count()).toBe(0);
-    expect(await tools.getAttribute("aria-expanded")).toBe("false");
-    expect(await tools.evaluate(el => el === document.activeElement)).toBe(true);
 
     await filter.press("Space");
     expect(await head.getByRole("combobox", { name: "Type" }).isVisible()).toBe(true);
@@ -651,16 +608,9 @@ it("keeps many folded projects and the last project's actions reachable on a pho
       ["Build", "Notes", ...extra].map(id => `project:device/${id}`),
     );
     expect(await groupsIn(list, "inbox-anchored")).toEqual([]);
-    const tools = list.getByRole("button", { name: "Actions for Project 12", exact: true });
-    await tools.press("Space");
-    const menu = page.getByRole("menu", { name: "Project actions" });
-    const action = menu.getByRole("menuitem", { name: "Open Workspaces", exact: true });
-    expect(await action.evaluate(node => node === document.activeElement)).toBe(true);
-    const box = await menu.boundingBox();
-    expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(box.y + box.height).toBeLessThanOrEqual(620);
-    await page.keyboard.press("Escape");
-    expect(await tools.evaluate(node => node === document.activeElement)).toBe(true);
+    const last = projectGroup(page, "device/Project 12");
+    await revealActions(page, last.locator(".conversation-heading"), { hasTouch: true });
+    expect(await actionsAreReachable(last)).toBe(true);
     await headings.first().scrollIntoViewIfNeeded();
     expect(await headings.first().getAttribute("aria-expanded")).toBe("true");
   }, { width: 320, height: 620, hasTouch: true });
@@ -670,47 +620,32 @@ const LONG_PROJECT = "Customer relationship management platform migration";
 
 const headingGeometry = group => group.evaluate(node => {
   const box = selector => node.querySelector(selector).getBoundingClientRect().toJSON();
-  return { heading: box(".conversation-heading"), tile: box(".conversation-heading .identity-badge"), name: box(".conversation-heading b"),
-    chevron: box(".conversation-heading-label > svg"), tools: box("[data-project-tools]") };
+  return { heading: box(".conversation-heading"), name: box(".conversation-heading b"), chevron: box(".conversation-heading-label > svg") };
 });
 
-// The project header's tile sits before each project's name (#247), upright
-// and whole whether the group is open or shut, and a press on it folds.
-it.each([1280, 390, 320])("shows each project's tile before its name at %ipx", async (width) => {
+// A project's heading starts with its name (#639), where a status heading's
+// starts, and a long one gives way to the chevron.
+it.each([1280, 390, 320])("starts each project's heading with its name at %ipx", async (width) => {
   const mobile = width < 900;
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile, [LONG_PROJECT]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const statusHeight = (await page.locator("[data-inbox-group=idle] .conversation-heading").boundingBox()).height;
-    expect(await page.locator(".conversation-heading .identity-badge").count()).toBe(0);
+    const status = await headingGeometry(page.locator("[data-inbox-group=idle]"));
     await groupInboxBy(page, "projects");
-    const hues = new Set();
     for (const name of ["Build", "Notes", LONG_PROJECT]) {
       const group = projectGroup(page, `device/${name}`);
       const heading = group.locator(".conversation-heading");
-      const tile = heading.locator(".identity-badge");
-      hues.add(await tile.locator("rect").evaluate(node => getComputedStyle(node).fill));
-      expect(await tile.locator("[data-glyph]").getAttribute("data-glyph")).toBe(name.slice(0, 2).toUpperCase());
+      expect(await heading.locator(".identity-badge").count()).toBe(0);
       for (const expanded of ["true", "false"]) {
         expect(await heading.getAttribute("aria-expanded")).toBe(expanded);
-        expect(await tile.evaluate(node => getComputedStyle(node).transform)).toBe("none");
         const at = await headingGeometry(group);
-        expect([at.tile.width, at.tile.height]).toEqual([16, 16]);
-        expect(at.name.left - at.tile.right).toBeCloseTo(6, 0);
-        expect(Math.abs(at.tile.top + at.tile.bottom - at.name.top - at.name.bottom) / 2).toBeLessThanOrEqual(1);
-        expect(at.chevron.left).toBeGreaterThanOrEqual(at.name.right);
-        expect(at.chevron.right).toBeLessThanOrEqual(at.tools.left);
-        expect(at.heading.height).toBeCloseTo(statusHeight, 0);
-        await tile.click();
+        expect(at.name.left).toBeCloseTo(status.name.left, 0);
+        expect(at.chevron.left - at.name.right).toBeCloseTo(6, 0);
+        expect(at.chevron.right).toBeLessThanOrEqual(at.heading.right);
+        expect(at.heading.height).toBeCloseTo(status.heading.height, 0);
+        await heading.locator("b").click();
       }
       expect(await heading.getAttribute("aria-expanded")).toBe("true");
-    }
-    expect(hues.size).toBeGreaterThan(1);
-    const long = projectGroup(page, `device/${LONG_PROJECT}`);
-    await long.locator(".conversation-heading").click();
-    if (process.env.INBOX_SCREENSHOTS) {
-      await page.mouse.move(0, 0);
-      await page.locator("#inbox-rail").screenshot({ path: `${process.env.INBOX_SCREENSHOTS}/project-tiles-${width}.png` });
     }
   }, { width, height: 800, hasTouch: mobile });
 }, 30_000);
@@ -736,7 +671,7 @@ async function writeBuildTaskUnread(page, unread, status = "ready") {
   }, { unread, status });
 }
 
-it.each([1280, 320])("shows unnumbered unread activity in the collapsed project margin at %spx", async (width) => {
+it.each([1280, 320])("counts what a folded project has unread at its end, and nothing while it is open, at %spx", async (width) => {
   const mobile = width < 900;
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile);
@@ -744,57 +679,45 @@ it.each([1280, 320])("shows unnumbered unread activity in the collapsed project 
     await groupInboxBy(page, "projects");
     const project = projectGroup(page, "device/Build");
     const heading = project.locator(".conversation-heading");
-    const dot = heading.locator(".conversation-project-unread");
-    const count = project.locator(".conversation-group-count");
-    const controls = () => project.evaluate(node => [
-      ".conversation-heading b", ".conversation-heading-label > svg", "[data-project-tools]", ".conversation-group-count",
-    ].map(selector => {
+    const bubble = heading.locator(".conversation-heading-bubble");
+    const label = () => project.evaluate(node => [".conversation-heading b", ".conversation-heading-label > svg"].map(selector => {
       const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
       return [x, y, width, height];
     }));
-    const expectDot = async (visible, conversations = 4) => {
-      await expect.poll(() => dot.isVisible()).toBe(visible);
+    const expectUnread = async (unread) => {
+      await expect.poll(() => bubble.textContent()).toBe(unread ? String(unread) : "");
+      expect(await bubble.isVisible()).toBe(Boolean(unread));
       const label = await heading.getAttribute("aria-label");
-      expect(label).toBe(`Build, ${conversations} conversations${visible ? ", unread activity" : ""}`);
-      expect(await count.textContent()).toBe(String(conversations));
+    if (unread) expect(label.startsWith(`Build, ${unread} unread`), label).toBe(true);
+    else expect(label).toBe("Build");
     };
     await heading.click();
-    await expectDot(true);
-    expect(await dot.textContent()).toBe("");
-    const withDot = await controls();
-    const geometry = await dot.evaluate(node => {
+    await expectUnread(4);
+    const withBubble = await label();
+    const inView = await bubble.evaluate(node => {
       const box = node.getBoundingClientRect();
-      const label = node.parentElement.querySelector(".conversation-project-tile").getBoundingClientRect();
       const scroller = node.closest(".inbox-scroll").getBoundingClientRect();
-      return { width: box.width, height: box.height, gap: label.left - box.right,
-        centerOffset: Math.abs((box.top + box.bottom - label.top - label.bottom) / 2),
-        visible: box.left >= scroller.left && box.right <= scroller.right
-          && box.top >= scroller.top && box.bottom <= scroller.bottom,
-        usesUnreadColor: getComputedStyle(node).backgroundColor === getComputedStyle(node).color };
+      return box.left >= scroller.left && box.right <= scroller.right && box.top >= scroller.top && box.bottom <= scroller.bottom;
     });
-    expect(geometry).toEqual({ width: 6, height: 6, gap: 4, centerOffset: 0, visible: true, usesUnreadColor: true });
-    if (process.env.INBOX_SCREENSHOTS) {
-      await page.mouse.move(0, 0);
-      await page.locator("#inbox-rail").screenshot({ path: `${process.env.INBOX_SCREENSHOTS}/collapsed-project-unread-${width}.png` });
-    }
+    expect(inView).toBe(true);
 
     await heading.click();
-    await expectDot(false);
+    await expectUnread(0);
     await heading.click();
-    await expectDot(true);
+    await expectUnread(4);
     await writeBuildChatUnread(page, 0);
     await writeBuildTaskUnread(page, 0);
-    await expectDot(false);
-    expect(await controls()).toEqual(withDot);
+    await expectUnread(0);
+    expect(await label()).toEqual(withBubble);
     await writeBuildChatUnread(page, 5);
-    await expectDot(true);
+    await expectUnread(5);
     await writeBuildChatUnread(page, 0);
-    await expectDot(false);
+    await expectUnread(0);
     await writeBuildTaskUnread(page, 6);
-    await expectDot(true);
+    await expectUnread(6);
     // A Done task leaves its project group (#201), taking its unread activity with it.
     await writeBuildTaskUnread(page, 6, "done");
-    await expectDot(false, 3);
+    await expectUnread(0);
   }, { width, height: 620, hasTouch: mobile });
 }, 30_000);
 

@@ -256,7 +256,7 @@ describe("D5 additional actual-owner controls before persistence and lineage imp
     await writeUiRecord(fold, { entries: [[project.projectKey, true]] });
     shell.setInboxView("projects"); shell.mountInboxList(() => {}); await taskFeed.startFeed();
     const heading = () => document.querySelector(`[data-inbox-group="project:${project.projectKey}"] .conversation-heading`);
-    await vi.waitFor(() => expect(heading()?.parentElement.querySelector(".conversation-group-count")?.textContent).toBe("1"), WAIT);
+    await vi.waitFor(() => expect(heading()?.getAttribute("aria-expanded")).toBe("false"), WAIT);
     expect(document.querySelector(taskInboxSelector(project.projectKey, taskId))).toBeNull();
     const { taskWatchIntentAddress } = await import("../src/core/taskReadOrder.js");
     expect((await value(taskWatchIntentAddress(scope, taskId)))?.task_unread_display?.inbox).toBeUndefined();

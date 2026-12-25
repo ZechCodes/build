@@ -627,7 +627,7 @@ const sourceFingerprintParts = {
   // #345: the Inbox row menu. Each verb names its method literally: task writes go through
   // dispatchTaskAction and agent writes through verbCall.
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
-  "core/inboxRowActions.js": ["815a884c", "04239f3c", "1165dde7", "c8ccea51", "5d5009bd", "11f1828a", "c6ad6630", "d5658a14"],
+  "core/inboxRowActions.js": ["b83811f6", "7be7e3c4", "81c15386", "056e68e0", "a7a51f4d", "27dba0a0", "69496e5d", "a5caca13"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
   "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
@@ -643,7 +643,7 @@ const sourceFingerprintParts = {
   // #345: task watch writes moved to inboxTaskWatch.js and the row menu to inboxRowActions.js; the remaining call sites are unchanged.
   // #403: openProjectWorkspaces opens the Workspaces settings section through projectWorkspacesRoute. Navigation only; RPC call sites and params are unchanged.
   // #425: redraws from the alert cache; no RPC edge changed.
-  "core/inboxView.js": ["098687b3", "2115ccaf", "c1a61f9f", "ae4ede7d", "7b4838ca", "80d94de2", "efbd790f", "98bef0bf"],
+  "core/inboxView.js": ["ec8f33fd", "f9a0eb90", "0436c8a9", "0619c33d", "e049a367", "e71a69c0", "b106b6b9", "591f58bd"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
@@ -750,7 +750,7 @@ const sourceFingerprintParts = {
   // #467: passes the task chat navigate and the device's model catalog reads, as workspaceTasksTab.js does; context.rpc still reaches only the task chat.
   // #448: only the way in from the agents overview is gone; no RPC, alias or producer edge changes.
   // #1994: a file preview closes when another chat opens; no RPC, alias or producer edge changes.
-  "core/conversationHost.js": ["e5977605", "d8a3f79e", "f31fe99a", "200a6c4d", "d10a434a", "1f13a25a", "aa46877d", "893f12de"],
+  "core/conversationHost.js": ["f8a53a11", "929edeec", "87def671", "b520f8d2", "69359c03", "428f6d68", "a6bb93f3", "de003f8a"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
@@ -973,7 +973,7 @@ const sourceFingerprintParts = {
   "views/files.js": ["c9d4b253", "8df6b849", "a0904af2", "21d5db46", "35435664", "1955c7b0", "3524320b", "1cc5d647"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
-  "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],
+  "views/projectLifecycle.js": ["891f0f27", "a4ebe206", "85c43716", "c22b1f0e", "95afb3ff", "7e5f7e78", "d6f0bd62", "edd78745"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
   "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],

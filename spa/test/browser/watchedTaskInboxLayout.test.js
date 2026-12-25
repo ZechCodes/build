@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import unwatchFixture from "../../../fixtures/api/v1/tasks.unwatch.json";
 import { waitForAsync } from "./asyncPageWait.mjs";
+import { actionsAreReachable, pressRowAction, revealActions, rowAction } from "./inboxRowPress.mjs";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
 import { ASK_TASK, QUIET_TASK, WATCH_DEVICE, WATCH_PROJECT, adoptWatchedTaskSession,
@@ -22,7 +23,7 @@ for (const { label, width, height, hasTouch } of [
       const shown = ["review-watched-task", ASK_TASK, QUIET_TASK, "done-watched-task", "closed-watched-task"];
       for (const id of shown) await rowFor(page, id).waitFor();
       expect(await list.locator('.conversation-row[data-kind="task"]').count()).toBe(shown.length);
-      expect(await rowActionIsUsable(page, ASK_TASK)).toBe(true);
+      expect(await rowActionsAreUsable(page, ASK_TASK, { hasTouch })).toBe(true);
       expect(await rowFor(page, ASK_TASK).textContent()).toContain("Assigned to you");
       await captureLayout(page, `watched-task-inbox-by-status-${label}.png`);
 
@@ -33,7 +34,7 @@ for (const { label, width, height, hasTouch } of [
       for (const id of active) await rowFor(page, id).waitFor();
       expect(await listProject(page).locator('.conversation-row[data-kind="task"]').count()).toBe(active.length);
       for (const id of ["done-watched-task", "closed-watched-task"]) expect(await rowFor(page, id).count()).toBe(0);
-      expect(await rowActionIsUsable(page, ASK_TASK)).toBe(true);
+      expect(await rowActionsAreUsable(page, ASK_TASK, { hasTouch })).toBe(true);
       expect(await rowFor(page, ASK_TASK).textContent()).toContain("Assigned to you");
       expect(await rowFor(page, "unwatched-task").count()).toBe(0);
       expect(await page.evaluate(() => window.__layoutModules.contexts.liveContexts().length)).toBe(0);
@@ -50,14 +51,10 @@ for (const { label, width, height, hasTouch } of [
       await rowFor(page, QUIET_TASK).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
       await adoptWatchedTaskSession(page);
-      const actions = rowFor(page, QUIET_TASK).getByRole("button", { name: "Actions for Quiet task" });
-      const watch = page.getByRole("menuitemcheckbox", { name: "Watch" });
-      const press = (control) => hasTouch ? control.tap() : control.click();
-      await press(actions);
-      expect(await watch.getAttribute("aria-checked")).toBe("true");
-      expect(await menuGapFromButton(page)).toBeCloseTo(0, 0);
-      await captureLayout(page, `watched-task-inbox-row-menu-${label}.png`);
-      await press(watch);
+      const row = rowFor(page, QUIET_TASK);
+      await revealActions(page, row, { hasTouch });
+      await captureLayout(page, `watched-task-inbox-row-actions-${label}.png`);
+      await pressRowAction(page, row, "unwatch", { hasTouch });
       await page.waitForFunction(() => Boolean(window.__settleWatchedTaskUnwatch));
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "");
       expect(await rowFor(page, QUIET_TASK).count()).toBe(0);
@@ -70,7 +67,7 @@ for (const { label, width, height, hasTouch } of [
       await page.evaluate(() => window.__settleWatchedTaskUnwatch.reject(new Error("Watch update refused")));
       await rowFor(page, QUIET_TASK).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
-      expect(await actions.isVisible()).toBe(true);
+      expect(await rowAction(row, "unwatch").count()).toBe(1);
       await disposeWatchedTaskInbox(page);
     }, { width, height, hasTouch });
   }, 30_000);
@@ -83,9 +80,7 @@ for (const { label, width, height, hasTouch } of [
       await rowFor(page, QUIET_TASK).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
       await adoptWatchedTaskSession(page);
-      const press = (control) => hasTouch ? control.tap() : control.click();
-      await press(rowFor(page, QUIET_TASK).getByRole("button", { name: "Actions for Quiet task" }));
-      await press(page.getByRole("menuitemcheckbox", { name: "Watch" }));
+      await pressRowAction(page, rowFor(page, QUIET_TASK), "unwatch", { hasTouch });
       await page.waitForFunction(() => Boolean(window.__settleWatchedTaskUnwatch));
       // A full bridge task omits a watch that is off.
       expect(unwatchFixture.result.task).not.toHaveProperty("watched");
@@ -117,21 +112,15 @@ for (const { label, width, height, hasTouch } of [
   }, 30_000);
 }
 
-/** From its first frame the menu's right edge lines up with the button that opened it. */
-const menuGapFromButton = page => page.evaluate(() => {
-  const right = selector => document.querySelector(selector).getBoundingClientRect().right;
-  return right(".inbox-row-menu") - right('[data-row-menu][aria-expanded="true"]');
-});
-
-async function rowActionIsUsable(page, id) {
-  return rowFor(page, id).getByRole("button", { name: /^Actions for/ }).evaluate(button => {
-    const box = button.getBoundingClientRect();
-    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-    const row = button.closest(".conversation-row");
-    const line = (selector) => row.querySelector(selector).getBoundingClientRect();
-    const middle = (rect) => rect.top + rect.height / 2;
-    const secondLine = line(".conversation-context");
-    return button.contains(hit) && box.right <= innerWidth && box.left >= secondLine.right
-      && box.top >= line(".conversation-name").bottom - 1 && Math.abs(middle(box) - middle(secondLine)) < 6;
+/** Every button of a row lies within it and takes a press at its middle. */
+async function rowActionsAreUsable(page, id, viewport) {
+  const row = rowFor(page, id);
+  await revealActions(page, row, viewport);
+  return await actionsAreReachable(row) && row.evaluate(node => {
+    const line = node.getBoundingClientRect();
+    return [...node.querySelectorAll(".row-action")].every(button => {
+      const box = button.getBoundingClientRect();
+      return box.top >= line.top && box.bottom <= line.bottom && box.right <= line.right;
+    });
   });
 }

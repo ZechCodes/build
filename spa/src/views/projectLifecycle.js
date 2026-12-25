@@ -2,13 +2,14 @@ import { confirmAction } from "../core/confirm.js";
 import { onNavigationCommitted } from "../core/navigationLifetime.js";
 import { projectDangerHtml, projectDeleteConfirmation } from "../core/projectDeletionPresentation.js";
 import { deleteFromSettings, settingsDeleteParams } from "../core/settingsDeletion.js";
+import { projectHideHtml } from "../core/projectHidePresentation.js";
 import { projectArchiveHtml, writeProjectArchive } from "../sheets/projectGeneral.js";
 import { mountProjectTaskStallSettings } from "./projectTaskStallSettings.js";
 
 const ARCHIVE = "archive";
 const DELETE = "deleteProject";
 
-export function mountProjectLifecycle(host, overlay, { context, project, support, paint, current, onDeleted }) {
+export function mountProjectLifecycle(host, overlay, { context, project, support, paint, current, onDeleted, onHide }) {
   const { deviceId, rpc: callRpc } = context;
   const errors = {};
   let pending, confirmation;
@@ -16,7 +17,7 @@ export function mountProjectLifecycle(host, overlay, { context, project, support
   const stalled = mountProjectTaskStallSettings(host, { context, project, current, paint });
 
   function html(row, capabilities) {
-    return `<div class="project-settings-section">${stalled.html(row)}${archiveHtml(row, capabilities)}</div>`;
+    return `<div class="project-settings-section">${row ? stalled.html(row) : ""}${projectHideHtml()}${row ? archiveHtml(row, capabilities) : ""}</div>`;
   }
 
   function archiveHtml(row, capabilities) {
@@ -68,6 +69,7 @@ export function mountProjectLifecycle(host, overlay, { context, project, support
   }
 
   host.addEventListener("click", event => {
+    if (event.target.closest("#pshide")) return void onHide();
     const control = event.target.closest("#psarchive, #psdelete");
     if (control) void run(control.id === "psarchive" ? ARCHIVE : DELETE, control);
   });

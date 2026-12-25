@@ -116,6 +116,8 @@ describe("#103 inbox rows, from the cache", () => {
     const group = () => document.querySelector(`[data-inbox-group="project:${projectKey}"]`);
     await vi.waitFor(() => expect(group()?.querySelectorAll(".conversation-row")).toHaveLength(3));
     expect([...group().querySelectorAll(".conversation-count")].map((count) => count.textContent).sort()).toEqual(["1", "2", "4"]);
-    expect(group().querySelector(".conversation-group-count").textContent).toBe("3");
+    expect(group().querySelector(".conversation-group-count")).toBeNull();
+    group().querySelector(".conversation-heading").click();
+    await vi.waitFor(() => expect(group().querySelector(".conversation-heading-bubble").textContent).toBe("7"));
   });
 });

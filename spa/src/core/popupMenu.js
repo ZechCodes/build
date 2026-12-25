@@ -57,6 +57,14 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
     if (event.key === "Tab") close();
   };
 
+  function stand(place) {
+    const size = popup.getBoundingClientRect();
+    const { x, y } = place(size);
+    popup.style.left = `${clamp(x, size.width, window.innerWidth)}px`;
+    popup.style.top = `${clamp(y, size.height, window.innerHeight)}px`;
+    anchor = watchAnchor(owner);
+  }
+
   /** `place(size)` answers the corner the menu wants; the viewport bounds it. */
   const show = (nextOwner, items, place) => {
     close();
@@ -68,17 +76,13 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
     popup.classList.add("popup-menu", className);
     popup.hidden = false;
     document.body.append(popup);
-    const size = popup.getBoundingClientRect();
-    const { x, y } = place(size);
-    popup.style.left = `${clamp(x, size.width, window.innerWidth)}px`;
-    popup.style.top = `${clamp(y, size.height, window.innerHeight)}px`;
+    stand(place);
     popup.addEventListener("keydown", onMenuKey);
     popup.addEventListener("click", (event) => {
       const item = event.target.closest(ITEM);
       if (item) choose(item);
     });
     popup.querySelector(ITEM).focus({ preventScroll: true });
-    anchor = watchAnchor(owner);
     onOpenChange(owner, true);
     return true;
   };
@@ -100,6 +104,12 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
     show,
     close,
     owner: () => owner,
+    contains: (target) => Boolean(popup?.contains(target)),
+    /** A repaint of the list put `nextOwner` in the owner's place. */
+    adopt(nextOwner, place) {
+      owner = nextOwner;
+      stand(place);
+    },
     dispose() {
       close();
       document.removeEventListener("pointerdown", onOutside, true);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #345: what an Inbox row's menu does, from the press to the cached row every
+// #345: what an Inbox row's buttons do, from the press to the cached row every
 // surface paints. Real cache, feed, device registry and rail; the session's
 // `call` is the only stand-in.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,24 +50,21 @@ const rowFor = (key) => document.querySelector(`#inbox-list .conversation-row[da
 const groupOf = (key) => rowFor(key)?.closest("[data-inbox-group]")?.dataset.inboxGroup;
 let unreadTotal; // what the Inbox badge is told
 const notices = () => document.body.textContent;
-const option = (action) => document.querySelector(`.inbox-row-menu [data-action="${action}"]`);
-const shownActions = () => [...document.querySelectorAll(".inbox-row-menu [data-action]")].map((el) => el.dataset.action);
-const openMenu = (key) => rowFor(key).querySelector("[data-row-menu]").click();
-const closeMenu = (key) => openMenu(key);
+const LISTS = { snooze: "snooze", level: "notifications" }; // whose list holds "snooze:hour", "level:muted"
+const button = (key, action) => rowFor(key)?.querySelector(`[data-row-action="${action}"]`);
+const choice = (action) => document.querySelector(`.inbox-row-menu [data-action="${action}"]`);
+const shownActions = (key) => [...rowFor(key).querySelectorAll("[data-row-action]")].map((el) => el.dataset.rowAction);
 
-/** Opens the row's menu once it offers `action`, and takes it. */
+/** Presses the row's button for `action` once it is offered: the choice in
+ *  its list where it has one, and Yes to the question where it asks one. */
 async function choose(key, action) {
-  await vi.waitFor(() => {
-    if (!option(action)) openMenu(key);
-    expect(option(action)).toBeTruthy();
-  }, WAIT);
-  option(action).click();
-}
-
-/** Takes `action` if the row's menu offers it at this moment. */
-function pressIfOffered(key, action) {
-  if (!option(action)) openMenu(key);
-  option(action)?.click();
+  const [name, picked] = action.split(":");
+  const opener = picked ? LISTS[name] : action;
+  await vi.waitFor(() => expect(button(key, opener)).toBeTruthy(), WAIT);
+  if (picked && !choice(action)) button(key, opener).click();
+  if (picked) return choice(action).click();
+  button(key, action).click();
+  button(key, "confirm")?.click();
 }
 
 const agentRow = (agent) => ({ kind: "branch", project_id: PROJECT, projectKey: PROJECT_KEY, run_id: RUN, entity_id: RUN, agents: [agent] });
@@ -134,7 +131,7 @@ async function boot({ task = TASK, agent = agentFact(), hello = GREETING, worksp
   await vi.waitFor(() => expect(rowFor(TASK_KEY) && rowFor(AGENT_KEY)).toBeTruthy(), WAIT);
 }
 
-describe("a task's menu", () => {
+describe("a task's buttons", () => {
   it.each([["hour", HOUR], ["six-hours", 6 * HOUR], ["twelve-hours", 12 * HOUR], ["indefinite", null]])(
     "snoozes for %s, moves the row to Snoozed and leaves the total", async (preset, ms) => {
       answers["tasks.snooze"] = async ({ until: end }) => ({ task: { ...TASK, snooze: { until: end } } });
@@ -159,6 +156,16 @@ describe("a task's menu", () => {
     await vi.waitFor(() => expect(groupOf(TASK_KEY)).toBe("unread"), WAIT);
     expect(sent("tasks.unsnooze")).toEqual([{ task_id: TASK.id }]);
     expect((await cachedTask()).snooze).toBeUndefined();
+  });
+
+  it.each([["task", TASK_KEY], ["agent", AGENT_KEY]])("sends nothing for Done on a %s until it is confirmed", async (_kind, key) => {
+    await boot();
+    await vi.waitFor(() => expect(button(key, "done")).toBeTruthy(), WAIT);
+    button(key, "done").click();
+    expect(shownActions(key)).toEqual(["confirm", "cancel"]);
+    button(key, "cancel").click();
+    expect(shownActions(key)).toContain("done");
+    expect([...sent("tasks.update"), ...sent("conversation.complete")]).toEqual([]);
   });
 
   it("changes nothing when the device refuses", async () => {
@@ -189,7 +196,7 @@ describe("a task's menu", () => {
     expect(groupOf(TASK_KEY)).toBe("snoozed");
     // The list says the change before the answer lands, and a press is dropped until then.
     await vi.waitFor(() => {
-      if (!sent("tasks.watch").length) pressIfOffered(TASK_KEY, "watch");
+      if (!sent("tasks.watch").length) button(TASK_KEY, "watch")?.click();
       expect(sent("tasks.watch").length).toBe(1);
     }, WAIT);
     await vi.waitFor(async () => expect((await cachedTask()).watched).toBe(true), WAIT);
@@ -197,7 +204,7 @@ describe("a task's menu", () => {
   });
 });
 
-describe("an agent's menu", () => {
+describe("an agent's buttons", () => {
   const address = { entity_id: RUN, agent_id: AGENT };
 
   it("snoozes and unsnoozes exactly this conversation", async () => {
@@ -227,9 +234,11 @@ describe("an agent's menu", () => {
 
   it("does not offer Done to press while the agent works", async () => {
     await boot({ agent: agentFact({ working: true }) });
-    await vi.waitFor(() => { if (!option("done")) openMenu(AGENT_KEY); expect(option("done")).toBeTruthy(); }, WAIT);
-    expect(option("done").getAttribute("aria-disabled")).toBe("true");
-    option("done").click();
+    await vi.waitFor(() => expect(button(AGENT_KEY, "done")).toBeTruthy(), WAIT);
+    expect(button(AGENT_KEY, "done").getAttribute("aria-disabled")).toBe("true");
+    button(AGENT_KEY, "done").click();
+    expect(rowFor(AGENT_KEY).querySelector(".row-actions-reason").textContent).toBe("Available when the agent stops working");
+    expect(button(AGENT_KEY, "confirm")).toBeNull();
     expect(sent("conversation.complete")).toEqual([]);
   });
 
@@ -240,30 +249,12 @@ describe("an agent's menu", () => {
     await vi.waitFor(() => expect(notices()).toContain("Could not snooze this"), WAIT);
     expect(await cachedAgent()).not.toHaveProperty("snooze");
   });
-
-  it("locks the row's own workspace, and repaints only from the cache", async () => {
-    answers["workspace.set_locked"] = async (params) => params;
-    await boot();
-    await choose(AGENT_KEY, "lock");
-    await vi.waitFor(() => expect(sent("workspace.set_locked")).toEqual([{ workspace_id: WORKSPACE, locked: true }]), WAIT);
-    expect(option("unlock")).toBe(null);
-  });
-
-  it("offers Unlock where the cached workspace is locked", async () => {
-    answers["workspace.set_locked"] = async (params) => params;
-    await boot({ workspace: { locked: true } });
-    await choose(AGENT_KEY, "unlock");
-    await vi.waitFor(() => expect(sent("workspace.set_locked")).toEqual([{ workspace_id: WORKSPACE, locked: false }]), WAIT);
-  });
 });
 
 it("an older bridge is offered only what it serves", async () => {
   await boot({ hello: OLDER });
-  openMenu(TASK_KEY);
-  expect(shownActions()).toEqual(["done", "close", "unwatch"]);
-  closeMenu(TASK_KEY);
-  openMenu(AGENT_KEY);
-  expect(shownActions()).toEqual(["unwatch"]);
+  expect(shownActions(TASK_KEY)).toEqual(["unwatch", "done", "close"]);
+  expect(shownActions(AGENT_KEY)).toEqual(["unwatch"]);
 });
 
 it("a snooze ends on its own: rows, badges and totals come back with nothing sent or written", async () => {
@@ -292,7 +283,7 @@ describe("levels", () => {
   const LEVELLED = { ...GREETING, api_version: "3.64.0", capabilities: [...GREETING.capabilities, "alerts.v1"], events: ["alerts.changed"] };
   const pick = (key, level) => choose(key, `level:${level}`);
   const shown = (key) => {
-    if (!option("level:messages")) openMenu(key);
+    if (!choice("level:messages")) button(key, "notifications")?.click();
     return document.querySelector('.inbox-row-menu [data-action^="level:"][aria-checked="true"]')?.dataset.action;
   };
   const start = (over = {}) => {
@@ -304,8 +295,8 @@ describe("levels", () => {
     await start();
     for (const key of [TASK_KEY, AGENT_KEY]) {
       await vi.waitFor(() => expect(shown(key)).toBe("level:messages"), WAIT);
-      expect(shownActions()).not.toContain("unwatch");
-      closeMenu(key);
+      expect(shownActions(key)).not.toContain("unwatch");
+      button(key, "notifications").click();
     }
   });
 

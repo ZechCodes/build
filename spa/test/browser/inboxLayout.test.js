@@ -19,7 +19,7 @@ it.each([1280, 390])("shares the conversation card layout across groupings at %s
       const group = projectGroup(page, `${LAYOUT_DEVICE}/${projectId}`);
       await expandInboxGroup(group);
       const heading = group.locator(".conversation-heading");
-      expect(await group.locator(".conversation-group-count").textContent()).toBe("3");
+      expect(await group.locator(".conversation-row").count()).toBe(3);
       expect(await group.locator(".conversation-row[data-kind=task]").count()).toBe(1);
       expect(await group.locator(".conversation-row[data-kind=chat]").count()).toBe(2);
       await heading.press("Space");
@@ -76,12 +76,12 @@ const headingBounds = section => section.evaluate(node => {
     section: node.getBoundingClientRect().toJSON(),
     label: box(".conversation-heading b"),
     chevron: box(".conversation-heading-label > svg"),
-    count: box(".conversation-group-count"),
-    action: box("[data-project-tools], [data-inbox-mark-read]"),
+    end: box(".conversation-group-count, .conversation-heading-bubble:not([hidden])"),
+    action: node.querySelector("[data-inbox-mark-read]")?.getBoundingClientRect().toJSON(),
   };
 });
 
-it.each([1280, 390])("keeps group counts aligned and caps only their visual label at %spx", async width => {
+it.each([1280, 390])("keeps group counts capped and folded projects' bubbles in line at %spx", async width => {
   await session.withPage(async ({ page, basePath }) => {
     await mountInboxLayout(page, basePath);
     await seedHeadingCounts(page);
@@ -91,28 +91,25 @@ it.each([1280, 390])("keeps group counts aligned and caps only their visual labe
     expect(await unread.locator(".conversation-heading").getAttribute("aria-label")).toContain("200 conversations");
     const status = await headingBounds(unread);
     expect(status.chevron.left - status.label.right).toBeCloseTo(6, 0);
-    expect(status.action.right).toBeLessThanOrEqual(status.count.left);
-    expect(status.section.right - status.count.right).toBeLessThan(20);
+    expect(status.action.right).toBeLessThanOrEqual(status.end.left);
+    expect(status.section.right - status.end.right).toBeLessThan(20);
     await captureLayout(page, `inbox-counts-${width}-status.png`);
 
     await groupInboxBy(page, "projects");
     const groups = ["one", "two", "three"].map(id => projectGroup(page, `${LAYOUT_DEVICE}/${id}`));
+    const ends = [];
     for (const [index, group] of groups.entries()) {
       const heading = group.locator(".conversation-heading");
       if (await heading.getAttribute("aria-expanded") === "true") await heading.click();
-      const count = group.locator(".conversation-group-count");
-      expect(await count.textContent()).toBe(["1", "99", "99+"][index]);
-      expect(await count.evaluate(node => {
-        const text = node.ownerDocument.createRange();
-        text.selectNodeContents(node);
-        return text.getBoundingClientRect().width <= node.getBoundingClientRect().width;
-      })).toBe(true);
-      expect(await heading.getAttribute("aria-label")).toContain(["1 conversation", "99 conversations", "100 conversations"][index]);
+      const unread = ["1", "99", "100"][index];
+      expect(await heading.locator(".conversation-heading-bubble").textContent()).toBe(unread);
+      expect(await heading.getAttribute("aria-label")).toContain(`${unread} unread`);
       const bounds = await headingBounds(group);
       expect(bounds.chevron.left - bounds.label.right).toBeCloseTo(6, 0);
-      expect(bounds.count.right).toBeCloseTo(status.count.right, 0);
-      expect(bounds.count.width).toBeCloseTo(status.count.width, 0);
+      ends.push(bounds.end.right);
+      expect(bounds.end.right).toBeLessThan(bounds.section.right);
     }
+    for (const end of ends) expect(end).toBeCloseTo(ends[0], 0);
     await list.locator(".inbox-scroll").evaluate(node => { node.scrollTop = 0; });
     await captureLayout(page, `inbox-counts-${width}-project.png`);
     await disposeInboxLayout(page);

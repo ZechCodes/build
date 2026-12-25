@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { HOVER_LEAVE_MS, HOVER_OPEN_MS } from "../src/core/hoverOpen.js";
-import { closeInboxRowMenu, renderInboxGroups, mountInboxAdd } from "../src/core/inboxGroupView.js";
+import { closeInboxRowActions, renderInboxGroups, mountInboxAdd } from "../src/core/inboxGroupView.js";
 
 const row = { kind: "chat", key: "a", name: "Agent <strong>", project: "Build", unreadCount: 4 };
 let list, model, change;
@@ -273,78 +273,74 @@ it("announces what a Mark all read pass did", () => {
 });
 
 const task = { kind: "task", key: "t", title: "Ship it", name: "#7 Ship it", number: 7, project: "Build", unreadCount: 2, lastMessageMs: 1000 };
-const opener = (key = "t") => list.querySelector(`[data-row-menu="${key}"]`);
-const WATCHING = { id: "unwatch", label: "Watch", toggled: true, description: "Turn off to remove this from your Inbox" };
-/** The task's row alone offers a menu, holding its watch switch. */
-const watchMenu = (onChoose = change) => ({ optionsFor: (key) => (key === "t" ? [WATCHING] : []), onChoose });
-const rowMenu = () => document.querySelector('body > [role="menu"]');
+const actionOf = (id, key = "t") => list.querySelector(`.conversation-row[data-key="${key}"] [data-row-action="${id}"]`);
+const SNOOZE = { id: "snooze", label: "Snooze", icon: "", description: "", options: [{ id: "snooze", label: "Snooze",
+  options: [{ id: "snooze:hour", label: "1 hour", description: "" }, { id: "snooze:indefinite", label: "Until I turn it on", description: "" }] }] };
+const WATCHING = { id: "unwatch", label: "Stop watching", icon: "", description: "Turn off to remove this from your Inbox" };
+/** The task's row alone offers actions. */
+const taskActions = (onChoose = change) => ({ optionsFor: (key) => (key === "t" ? [WATCHING, SNOOZE] : []), onChoose });
+const choices = () => document.querySelector('body > [role="menu"]');
 
-it("keeps the count alone on the first line, and the menu button outside the row's own button", () => {
+it("keeps the count alone on the first line, and the actions outside the row's own button", () => {
   model.groups.unread = [task, row];
-  renderInboxGroups(list, { ...model, rowMenu: watchMenu() });
+  renderInboxGroups(list, { ...model, rowActions: taskActions() });
   expect([...list.querySelector(".conversation-meta").children].map(each => each.className || each.localName))
     .toEqual(["conversation-count"]);
-  expect(opener().getAttribute("aria-label")).toBe("Actions for Ship it");
-  expect(opener().getAttribute("aria-expanded")).toBe("false");
-  expect(opener().parentElement.matches(".conversation-row")).toBe(true);
-  expect(opener("a")).toBeNull();
-  expect(list.querySelector(".lucide-eye, .lucide-eye-off")).toBeNull();
+  const strip = actionOf("unwatch").parentElement;
+  expect(strip.getAttribute("aria-label")).toBe("Actions for Ship it");
+  expect(strip.parentElement.matches(".conversation-row")).toBe(true);
+  expect(actionOf("unwatch").getAttribute("aria-label")).toBe("Stop watching Ship it");
+  expect(actionOf("snooze").getAttribute("aria-expanded")).toBe("false");
+  expect(actionOf("unwatch", "a")).toBeNull();
 });
 
-it("turns Watch off from the row's menu without opening the row", () => {
+it("turns Watch off from the row without opening it", () => {
   const onChoose = vi.fn();
   model.groups.unread = [task];
-  renderInboxGroups(list, { ...model, rowMenu: watchMenu(onChoose) });
-  opener().click();
-  const toggle = rowMenu().querySelector('[role="menuitemcheckbox"]');
-  expect(toggle.textContent).toContain("Watch");
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  expect(opener().getAttribute("aria-expanded")).toBe("true");
-  toggle.click();
+  renderInboxGroups(list, { ...model, rowActions: taskActions(onChoose) });
+  actionOf("unwatch").click();
   expect(onChoose).toHaveBeenCalledExactlyOnceWith("t", "unwatch");
   expect(change).not.toHaveBeenCalled();
-  expect(rowMenu()).toBeNull();
-  expect(opener().getAttribute("aria-expanded")).toBe("false");
 });
 
-it("shuts the row menu on a second press and on Escape, with focus back on its button", () => {
+it("shuts a button's list on a second press and on Escape, with focus back on the button", () => {
   model.groups.unread = [task];
-  renderInboxGroups(list, { ...model, rowMenu: watchMenu() });
-  const pressOpener = () => {
-    opener().dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    opener().click();
+  renderInboxGroups(list, { ...model, rowActions: taskActions() });
+  const pressSnooze = () => {
+    actionOf("snooze").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    actionOf("snooze").click();
   };
-  pressOpener();
-  expect(rowMenu()).not.toBeNull();
-  pressOpener();
-  expect(rowMenu()).toBeNull();
-  opener().focus();
-  press(opener(), "ArrowDown");
-  expect(document.activeElement.getAttribute("role")).toBe("menuitemcheckbox");
+  pressSnooze();
+  expect(choices()).not.toBeNull();
+  pressSnooze();
+  expect(choices()).toBeNull();
+  actionOf("snooze").focus();
+  press(actionOf("snooze"), "ArrowDown");
+  expect(document.activeElement.textContent).toContain("1 hour");
   press(document.activeElement, "Escape");
-  expect(rowMenu()).toBeNull();
-  expect(document.activeElement).toBe(opener());
+  expect(choices()).toBeNull();
+  expect(document.activeElement).toBe(actionOf("snooze"));
 });
 
-it("keeps the row menu open across a repaint and shuts it when its row leaves or the pane hides", () => {
-  const watching = { ...model, rowMenu: watchMenu() };
+it("keeps a button's list open across a repaint and shuts it when its row leaves or the pane hides", () => {
+  const watching = { ...model, rowActions: taskActions() };
   model.groups.unread = watching.groups.unread = [task];
   renderInboxGroups(list, watching);
-  opener().click();
+  actionOf("snooze").click();
   watching.groups.unread = [{ ...task, unreadCount: 3 }];
   renderInboxGroups(list, watching);
-  expect(rowMenu()).not.toBeNull();
-  expect(opener().getAttribute("aria-expanded")).toBe("true");
+  expect(choices()).not.toBeNull();
+  expect(actionOf("snooze").getAttribute("aria-expanded")).toBe("true");
   watching.groups.unread = [];
   renderInboxGroups(list, watching);
-  expect(rowMenu()).toBeNull();
+  expect(choices()).toBeNull();
   watching.groups.unread = [task];
   renderInboxGroups(list, watching);
-  opener().click();
-  closeInboxRowMenu(list);
-  expect(rowMenu()).toBeNull();
-  opener().click();
+  actionOf("snooze").click();
+  closeInboxRowActions(list);
+  expect(choices()).toBeNull();
+  actionOf("snooze").click();
   list.replaceChildren();
   renderInboxGroups(list, watching);
-  expect(rowMenu()).toBeNull();
+  expect(choices()).toBeNull();
 });

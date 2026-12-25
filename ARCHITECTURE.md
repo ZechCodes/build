@@ -10541,17 +10541,20 @@ focus from a field in use. A menu opened this way closes shortly after the
 pointer leaves both it and its button. `openSurface.js` keeps one panel or menu
 open at a time. The icon, an outside press and Escape dismiss it.
 
-Both groupings share the disclosure, count and conversation row renderer.
-The chevron follows the label, actions precede the fixed trailing count,
-and counts above 99 display as 99+ with the exact total in the accessible name.
+Both groupings share the disclosure and the conversation row renderer.
+The chevron follows the label. Status headings end with a fixed trailing count,
+which their actions precede; counts above 99 display as 99+ with the exact total
+in the accessible name. Project headings show the name and the device chip,
+without an icon or a count, and stand further apart than the rows inside them.
 Status keeps folded headings in the footer. Project keeps all headings in one
 scrolling stack, including folded headings, in the registration order stored
 by each device, concatenated in account device order. The cached project
 directory has no cross-device registration timestamp. Groups use device and
 project identity, and row-only projects follow the directory in stable key order.
-A collapsed project with unread activity on a matching unfinished conversation
-shows a dot in the existing margin and includes unread activity in the
-heading's accessible name.
+A collapsed project ends with one bubble for everything folded away in it, by
+the usual rule of `attentionBubble.js`: an orange question, a green update, then
+the unread count. Its accessible name says the same. An expanded project shows
+none, because its rows speak for themselves.
 
 Both groupings start from the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
@@ -10560,9 +10563,9 @@ Project groups sort those conversations by descending message time, retaining
 input order on ties and placing undated rows last. An activity update can
 reorder rows without moving their project. A workspace with multiple watched
 agents contributes each agent's conversation. Workspaces, pending workspace
-operations and captures are excluded from the Inbox rows and counts. The
-project action disclosure opens Workspaces, opens the project chat, creates a
-workspace or hides the project. Workspaces exposes keyboard-accessible
+operations and captures are excluded from the Inbox rows and counts. A project
+heading's buttons add an agent to the project or open the project's page.
+Workspaces exposes keyboard-accessible
 workspace destinations, Done, and Reclaim. The Reclaim button reserves room
 for its pending label so starting the action keeps the workspace name and
 status dot in place. On narrow screens, workspace actions move below the name
@@ -10580,26 +10583,36 @@ false policy. Later reads retain per-dependency eviction and session fences;
 user RPCs and cache writes do not acquire these background read slots.
 Task and agent rows open their exact device's hosted conversation in either
 grouping. Back restores list focus and scroll. A row's first line holds its
-name, unread count and time; its second holds where it lives. In both modes an
-open watched task row ends its second line with a menu button. It offers the
-[level](#alerts-and-levels-in-the-app), or on a device without levels a checked Watch
-switch (`inboxRowMenu.js`) that turns off through the same optimistic task
-watch update and rollback. That menu and the file context menu share
+name, unread count and time; its second holds where it lives. Neither
+line has a menu button.
+
+In both groupings, rows and project headings carry their actions as a strip of
+icon buttons over their right end (`inboxRowActionStrip.js`), which takes no room
+in the layout. `inboxRowOptions.js` decides what a row offers: Notifications (the
+[level](#alerts-and-levels-in-the-app), or Watch on a device without levels),
+Snooze and Done, and Close for a task. `inboxRowActions.js` carries a choice out
+with the same optimistic updates and rollback as the headers.
+`inboxRowReveal.js` decides which one row or heading shows its strip: the one
+under the mouse, the one the keyboard is in, or the one held by a finger. It
+remembers that by key, not by element, so a paint that replaces or moves a row
+keeps its buttons, open list and question. A row that comes under a resting mouse
+was not pointed at. Done and Close turn the strip into a question on the row
+itself, and only its Confirm button acts.
+
+Notifications and Snooze open a list of their choices, which hangs from its
+button through `anchoredMenu.js`. That list and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
 scroll shuts it only when the row or button it opened from has moved or gone,
 because a scroll event can arrive after the menu opened over a settled list.
 Split button menus follow the same rule (`anchorWatch.js`): while a chat's ⋮ menu
 is open the composer can fold after its delay, which scrolls the messages under a
 header that stays put.
-Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
-workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
-menus hang from their button through `anchoredMenu.js`. Because the menu is
-outside the list, the choice comes back to the list as an
-`inbox-project-action` event, which `inboxView.js` routes to the project's
-handlers. The same heading shows the project header's identity tile before the
-name (#247): `conversationInbox.js` builds it with `rowIdentityBadgeHtml` from
-the cached project row. It is decorative, status headings have none, and a
-project missing from the cache shows only its name. Compose keeps queued captures and expires its settled capture
+
+Hide stands in the project's settings, under Project lifecycle. It works from the
+cache, so it stays available for a machine that never answers. It removes the
+project from this browser only, and the project returns when its machine
+reconnects.
+Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page
@@ -10714,8 +10727,9 @@ greeting, trying a failed read again with the next read of the alerts.
 - **Inbox.** Every agent and task at `messages` or `alerts` has a row, so each
   "?" and "!" on a heading or the Inbox icon has one that explains it, unless a
   filter hides it. A row with an alert stands in Unread, finished or not, and in
-  its project's group. A task at `alerts` never has an unread number. A project heading
-  always shows its alerts; a status heading does so only while folded. Mark all
+  its project's group. A task at `alerts` never has an unread number. A heading shows its
+  alerts only while folded. One that no row explains, because a filter hides the
+  row, is therefore seen only on a folded project. Mark all
   read touches unread messages only. A muted place has a row and a bubble only
   while an alert passed up from it is open (`isPassedUpOn`); any other alert the
   user holds there is in its panel and Needs you.
@@ -10724,8 +10738,8 @@ greeting, trying a failed read again with the next read of the alerts.
   stands on that alert. A `detached` alert is read and answered in its row, and
   one that ends while open there stays until Done.
 - **Levels.** The menu hangs from one bell beside the … in the head of a task's
-  page (finished tasks too), a task's chat and an agent's chat, and is in the
-  Inbox row's menu. Each level has its own bell wherever it is shown or picked;
+  page (finished tasks too), a task's chat and an agent's chat, and is
+  among an Inbox row's buttons. Each level has its own bell wherever it is shown or picked;
   the eye is for things that show or hide, and stands in the bell's place on a
   task's page and in an agent's chat when the device keeps no levels. Neither
   the bell nor the eye shows until the cache has said which one the device

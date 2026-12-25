@@ -68,6 +68,8 @@ async function start(page, mobile) {
 
 const taskRow = (page, title) => page.locator(".conversation-row").filter({ hasText: title });
 const heading = (page) => projectGroup(page, "device/Site").locator(".conversation-heading");
+/** The heading speaks for its rows only while they are folded away (#639). */
+const fold = (page) => heading(page).click();
 const marks = (locator) => expect.poll(() => locator.locator(".conversation-count.alert-ask").allTextContents());
 
 describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
@@ -77,19 +79,23 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await mount(page, basePath, { theme, mobile, alerts: [asks("task-asks"), asks("task-muted")] });
     await groupInboxBy(page, "projects");
     await taskRow(page, "Preview databases").waitFor();
-    await marks(heading(page)).toEqual(["?"]);
-    expect(await heading(page).locator(".conversation-count").getAttribute("aria-label")).toContain("1 question");
     await marks(taskRow(page, "Preview databases")).toEqual(["?"]);
     await marks(taskRow(page, "Tidy the footer")).toEqual([]);
     expect(await taskRow(page, "Muted work").count()).toBe(0);
+    await marks(heading(page)).toEqual([]);
+    await fold(page);
+    await marks(heading(page)).toEqual(["?"]);
+    expect(await heading(page).locator(".conversation-count").getAttribute("aria-label")).toContain("1 question");
     await captureLayout(page, `alert-heading-${name}-${theme}.png`);
     await groupInboxBy(page, "inbox");
     expect(await page.locator("#group-unread .conversation-row").allTextContents()).toEqual([expect.stringContaining("Preview databases")]);
     // Muting it takes the row and the heading's mark away together.
     await writeTasks(page, [task("task-asks", 12, "Preview databases", "muted"), ...TASKS.slice(1)]);
     await groupInboxBy(page, "projects");
-    await expect.poll(() => taskRow(page, "Preview databases").count()).toBe(0);
     await marks(heading(page)).toEqual([]);
+    await fold(page);
+    await taskRow(page, "Tidy the footer").waitFor();
+    expect(await taskRow(page, "Preview databases").count()).toBe(0);
   }, viewport), 40_000);
 
   it.each(["light", "dark"])("lists a muted task and a muted agent for what was passed up from them, until it ends, in %s", (theme) => session.withPage(async ({ page, basePath }) => {
@@ -116,13 +122,16 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await listed();
     await groupInboxBy(page, "projects");
     await listed();
+    await fold(page);
     expect(await heading(page).locator(".conversation-count").getAttribute("aria-label")).toContain("1 question");
+    await fold(page);
     // One is answered, the other withdrawn: each row goes with its alert.
     await page.evaluate((alerts) => window.__layoutModules.alerts.writeAlerts("device", alerts),
       [{ ...fromTask, revision: fromTask.revision + 100, state: "answered" }]);
     await expect.poll(() => taskRow(page, "Muted work").count()).toBe(0);
     await writeAlerts(page, [], 1e6);
     await expect.poll(() => taskRow(page, "Link checker").count()).toBe(0);
+    await fold(page);
     await marks(heading(page)).toEqual([]);
   }, viewport), 40_000);
 
@@ -133,7 +142,8 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await taskRow(page, "Preview databases").waitFor();
     await marks(page.locator(".inbox-scroll")).toEqual([]);
     await writeAlerts(page, [asks("task-asks")], 2);
-    await marks(heading(page)).toEqual(["?"]);
     await marks(taskRow(page, "Preview databases")).toEqual(["?"]);
+    await fold(page);
+    await marks(heading(page)).toEqual(["?"]);
   }, viewport), 40_000);
 });

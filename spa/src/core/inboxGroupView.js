@@ -1,16 +1,16 @@
 // The grouped Inbox owns no connection state. Its frame and its controls stay
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
-import { ICON_AGENT, ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_PLUS, ICON_PROJECT, ICON_TASK } from "./icons.js";
+import { ICON_AGENT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_PROJECT, ICON_TASK } from "./icons.js";
 import { bubbleHtml, bubbleOf } from "./attentionBubble.js";
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
-import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
+import { GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxJump } from "./inboxJump.js";
-import { createInboxProjectMenu } from "./inboxProjectMenu.js";
-import { createInboxRowMenu } from "./inboxRowMenu.js";
+import { stripHtml } from "./inboxRowActionStrip.js";
+import { createInboxRowReveal } from "./inboxRowReveal.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
 import { deviceChipHtml, syncDeviceChip } from "./deviceChip.js";
 import { projectNameText } from "./projectDevice.js";
@@ -29,7 +29,6 @@ const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours", cl
 const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
     ${ICON_CHECK_CHECK}Mark all read</button>`;
 const frames = new WeakMap(); // #inbox-list -> its mounted frame
-const paintedTiles = new WeakMap(); // tile slot -> the markup it shows
 
 const CREATE_ACTIONS = [
   { id: "agent", label: "New Agent", icon: newIcon(ICON_AGENT) },
@@ -83,18 +82,23 @@ export function mountInboxAdd(host, onChoose) {
   return control;
 }
 
-/** The ⋯ opens the project's actions as a menu over the list (core/inboxProjectMenu.js). */
-const projectActions = (project) => `<button type="button" class="iconbtn conversation-project-tools"
-    data-project-tools="${esc(project.projectKey)}" aria-haspopup="menu" aria-expanded="false">${ICON_ELLIPSIS}</button>`;
+const PROJECT_ACTIONS = Object.freeze([
+  { id: "agent", icon: newIcon(ICON_AGENT), tip: "New agent", label: (name) => `New agent in ${name}` },
+  { id: "open", icon: ICON_PROJECT, tip: "Open project", label: (name) => `Open project ${name}` },
+]);
 
-const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}">
+/** A project's own buttons act at once: no list, no question. */
+const projectStrip = (name) => stripHtml(name, PROJECT_ACTIONS.map(({ id, icon, tip, label }) => `<button type="button" class="row-action"
+    data-project-action="${id}" aria-label="${esc(label(name))}" title="${tip}">${icon}</button>`).join(""));
+
+const HEADING_BUBBLE = '<span class="conversation-heading-bubble" aria-hidden="true" hidden></span>';
+const STATUS_COUNT = '<span class="conversation-group-count" aria-hidden="true"></span>';
+
+const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}"${project ? " data-inbox-project" : ""}>
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
-    <span class="conversation-heading-label">
-      ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span><span class="conversation-project-tile" aria-hidden="true"></span>' : ""}
-      <b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}<span class="conversation-heading-bubble" aria-hidden="true" hidden></span>
-    </span>
-  </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project) : ""}
-  <span class="conversation-group-count" aria-hidden="true"></span>
+    <span class="conversation-heading-label"><b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${HEADING_BUBBLE}</span>
+  </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectStrip(projectNameText(project.label, project.device)) : ""}
+  ${project ? "" : STATUS_COUNT}
   <div class="conversation-fold" id="${foldId}">
     <div class="conversation-rows"></div>
     <p class="conversation-empty"></p>
@@ -111,11 +115,17 @@ const FRAME = `<div class="inbox-scroll">
   <div class="inbox-anchored"></div>
 </div>`;
 
+function pressProjectAction(model, hit, frame) {
+  const { projectKey } = model.metadata.get(hit.closest("[data-inbox-group]").dataset.inboxGroup);
+  frame.reveal.used();
+  model.projectActions[hit.dataset.projectAction](projectKey, hit);
+}
+
 /** One listener serves every paint: it reads the model of the moment. */
 const ACTIONS = Object.freeze([
   [".conversation-heading", (model, hit) => model.onToggle(hit.closest("[data-inbox-group]").dataset.inboxGroup)],
-  ["[data-project-tools]", (_model, hit, frame) => frame.projectMenu.toggle(hit)],
-  ["[data-row-menu]", (_model, hit, frame) => frame.rowMenu.toggle(hit)],
+  ["[data-project-action]", pressProjectAction],
+  ["[data-row-action]", (_model, hit, frame) => frame.reveal.press(hit)],
   ["[data-conversation-key]", (model, hit) => model.onOpen(hit.dataset.conversationKey)],
   ["[data-inbox-mark-read]", (model, hit) => hit.getAttribute("aria-disabled") !== "true" && model.onMarkRead?.()],
   ["[data-inbox-clear]", (model) => model.onClear()],
@@ -128,20 +138,16 @@ function onPress(frame, event) {
   }
 }
 
-const MENUS = Object.freeze(["rowMenu", "projectMenu"]);
-const eachMenu = (frame, act) => MENUS.forEach((name) => frame?.[name][act]());
-
 function mount(list) {
-  eachMenu(frames.get(list), "dispose");
+  frames.get(list)?.reveal.dispose();
   frames.get(list)?.jump.dispose();
   list.innerHTML = FRAME;
   const scroll = list.firstElementChild;
   const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
     sections: Object.create(null), model: null, nextFoldId: 0 };
   scroll.addEventListener("click", (event) => onPress(frame, event));
-  frame.rowMenu = createInboxRowMenu(list.ownerDocument, () => frame.model);
-  frame.projectMenu = createInboxProjectMenu(list.ownerDocument);
-  for (const name of MENUS) scroll.addEventListener("keydown", frame[name].onKey);
+  frame.reveal = createInboxRowReveal(scroll, { modelOf: () => frame.model,
+    repaintAround: (host) => paintSection(host.closest("[data-inbox-group]"), frame) });
   walkInboxWithArrows(scroll);
   watchTheFoot(frame);
   frame.jump = createInboxJump(list, frame);
@@ -160,7 +166,7 @@ function syncSections(frame, ids, metadata) {
   const wanted = new Set(ids);
   for (const [id, section] of Object.entries(frame.sections)) {
     const needsActions = Boolean(metadata?.get(id)?.actions);
-    if (wanted.has(id) && needsActions === Boolean(section.querySelector("[data-project-tools]"))) continue;
+    if (wanted.has(id) && needsActions === Boolean(section.querySelector(":scope > [data-row-actions]"))) continue;
     section.remove();
     delete frame.sections[id];
   }
@@ -199,32 +205,22 @@ function paintHeadingBubble(heading, alerts) {
   return bubble ? `, ${bubble.label}` : "";
 }
 
-const headingNoun = (rows) => {
-  if (rows.some((row) => row.auxiliary)) return rows.length === 1 ? "entry" : "entries";
-  return rows.length === 1 ? "conversation" : "conversations";
-};
-
-function paintGroupHeading(section, heading, { name, device = "" }, rows, alerts) {
-  const label = projectNameText(name, device);
-  say(heading.querySelector("b"), name);
-  syncDeviceChip(heading, device);
-  const dot = heading.querySelector(".conversation-project-unread");
-  const unread = dot && heading.getAttribute("aria-expanded") === "false" && rows.some(countsAsUnread);
-  if (dot) dot.hidden = !unread;
+function paintStatusHeading(section, heading, name, rows, alerts) {
   const count = rows.length;
-  const alertWords = paintHeadingBubble(heading, alerts);
-  heading.setAttribute("aria-label", `${label}, ${count} ${headingNoun(rows)}${alertWords}${unread ? ", unread activity" : ""}`);
-  section.querySelector("[data-project-tools]")?.setAttribute("aria-label", `Actions for ${label}`);
+  say(heading.querySelector("b"), name);
   say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
+  heading.setAttribute("aria-label", `${name}, ${count} ${count === 1 ? "conversation" : "conversations"}${paintHeadingBubble(heading, alerts)}`);
 }
 
-/** Decorative: the heading's accessible name already says the project. */
-function paintProjectTile(section, tile = "") {
-  const slot = section.querySelector(".conversation-project-tile");
-  if (!slot || paintedTiles.get(slot) === tile) return;
-  slot.innerHTML = tile;
-  slot.hidden = !tile;
-  paintedTiles.set(slot, tile);
+function paintProjectHeading(section, heading, { label, device }, alerts) {
+  const name = projectNameText(label, device);
+  say(heading.querySelector("b"), label);
+  syncDeviceChip(heading, device);
+  heading.setAttribute("aria-label", `${name}${paintHeadingBubble(heading, alerts)}`);
+  const strip = section.querySelector(":scope > [data-row-actions]");
+  if (!strip) return;
+  strip.setAttribute("aria-label", `Actions for ${name}`);
+  PROJECT_ACTIONS.forEach((action, index) => strip.children[index].setAttribute("aria-label", action.label(name)));
 }
 
 /** What an empty group says, from what the cache has been told. */
@@ -233,7 +229,7 @@ function emptyText(id, { hiddenUnread, unlisted }) {
   return (unlisted && UNLISTED) || EMPTY[id] || "No conversations";
 }
 
-function paintSection(section, model) {
+function paintSection(section, { model, reveal }) {
   const id = section.dataset.inboxGroup;
   const rows = model.groups[id];
   section.hidden = HIDDEN_WHEN_EMPTY.has(id) && !rows.length;
@@ -241,15 +237,16 @@ function paintSection(section, model) {
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
-  paintGroupHeading(section, heading, project ? { name: project.label, device: project.device } : { name: GROUP_LABELS[id] }, rows, model.headingAlerts?.get(id));
-  paintProjectTile(section, project?.tile);
+  const alerts = model.headingAlerts?.get(id);
+  if (project) paintProjectHeading(section, heading, project, alerts);
+  else paintStatusHeading(section, heading, GROUP_LABELS[id], rows, alerts);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;
   fold.setAttribute("aria-hidden", String(!expanded));
   const hint = section.querySelector(".conversation-empty");
   say(hint, emptyText(id, model));
   hint.hidden = Boolean(rows.length);
-  const view = { group: id, showProject: !project, optionsFor: model.rowMenu?.optionsFor, activeKey: model.activeKey, now: model.now ?? Date.now() };
+  const view = { group: id, showProject: !project, optionsFor: model.rowActions?.optionsFor, askingOf: reveal.askingOf, activeKey: model.activeKey, now: model.now ?? Date.now() };
   paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, model);
 }
 
@@ -277,22 +274,26 @@ function holdView(frame, model, fresh, inline) {
   };
 }
 
-/** Shut the open row or project menu before its pane hides. */
-export const closeInboxRowMenu = (list) => eachMenu(frames.get(list), "close");
+/** Put away the row buttons, their list and their question before the pane hides. */
+export const closeInboxRowActions = (list) => frames.get(list)?.reveal.close();
+
+/** The key of the row whose buttons the reader has open, which a paint must not take away. */
+export const engagedInboxRow = (list) => frames.get(list)?.reveal.engagedRow() ?? null;
 
 export function renderInboxGroups(list, model) {
   const fresh = !frames.get(list)?.scroll.isConnected;
   const frame = fresh ? mount(list) : frames.get(list);
   frame.model = model;
+  frame.reveal.beforePaint();
   const restoreFocus = holdInboxFocus(frame.scroll, model.groups);
   const restoreView = holdView(frame, model, fresh, Boolean(model.metadata));
   syncSections(frame, model.metadata ? Object.keys(model.groups) : GROUP_NAMES, model.metadata);
   paintStatus(frame, model);
   placeGroups(frame, model.expanded, Boolean(model.metadata));
-  for (const id of frame.ids) paintSection(frame.sections[id], model);
+  for (const id of frame.ids) paintSection(frame.sections[id], frame);
   if (frame.sections.unread) paintMarkRead(frame.sections.unread, model.expanded.has("unread"), model.markRead);
-  eachMenu(frame, "settle");
   restoreFocus();
   restoreView();
+  frame.reveal.settle();
   frame.jump.sync();
 }

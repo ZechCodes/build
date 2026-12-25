@@ -13,7 +13,6 @@ const LANDING_ROOM = 60; // px: clear of the button at its touch size
 const ARROWS = Object.freeze({ above: ICON_ARROW_UP, below: ICON_ARROW_DOWN });
 const NOUNS = Object.freeze({ ask: "question", update: "update", unread: "unread" });
 const ROW_BUBBLES = ".conversation-rows > .conversation-row .conversation-count";
-const HEADING_BUBBLE = ".conversation-heading-bubble > .conversation-count";
 const CONTROLS = ".conversation-heading, [data-conversation-key]";
 
 function kindOf(bubble) {
@@ -21,20 +20,14 @@ function kindOf(bubble) {
   return bubble.classList.contains("alert-update") ? "update" : "unread";
 }
 
-/** The bubbles that count in one project: none while it is collapsed. */
-function bubblesIn(section, { headingCounts = false } = {}) {
-  const heading = section.querySelector(HEADING_BUBBLE);
-  return [...(headingCounts && heading ? [heading] : []), ...section.querySelectorAll(ROW_BUBBLES)];
-}
-
+/** The bubbles that count: none in a collapsed project, whose heading says them. */
 function bubblesOf({ ids, sections, model }) {
   if (!model.metadata) return [];
-  return ids.filter((id) => model.expanded.has(id)).flatMap((id) => bubblesIn(sections[id], model.metadata.get(id)));
+  return ids.filter((id) => model.expanded.has(id)).flatMap((id) => [...sections[id].querySelectorAll(ROW_BUBBLES)]);
 }
 
 const easeOut = (progress) => 1 - (1 - progress) ** 3;
-const controlOf = (bubble) => bubble.closest(CONTROLS);
-const keyOf = (control) => control.dataset.conversationKey ?? control.closest("[data-inbox-group]").dataset.inboxGroup;
+const controlOf = (bubble) => bubble.closest("[data-conversation-key]");
 
 export function createInboxJump(list, frame) {
   const { scroll } = frame;
@@ -62,7 +55,7 @@ export function createInboxJump(list, frame) {
       const control = controlOf(bubble);
       const box = control.getBoundingClientRect();
       const { top, bottom } = bubble.getBoundingClientRect();
-      return { key: keyOf(control), control, bubble, top: box.top - origin, bottom: box.bottom - origin, mark: (top + bottom) / 2 - origin };
+      return { key: control.dataset.conversationKey, control, bubble, top: box.top - origin, bottom: box.bottom - origin, mark: (top + bottom) / 2 - origin };
     });
   }
 

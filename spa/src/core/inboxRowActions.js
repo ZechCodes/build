@@ -1,4 +1,4 @@
-// What an Inbox row's menu does (#343). Each verb is sent, and the answer is
+// What an Inbox row's actions do (#343). Each verb is sent, and the answer is
 // written into the cache every surface paints from; the push that follows says
 // the same. A refusal changes nothing and is said in a notice. A level
 // (core/levelChanges.js) and, on an older bridge, watching a task
@@ -19,8 +19,6 @@ import { presetUntil } from "./snooze.js";
 import { captureTaskAction, dispatchTaskAction } from "./taskActionDispatch.js";
 import { writeTaskStatus } from "./trackerBoardModel.js";
 import { readTasksRecord } from "./trackerCache.js";
-import { toggleWorkspaceLock, workspaceLockState } from "./workspaceLock.js";
-import { watchWorkspaceLockSupport } from "./workspaceLockSupport.js";
 
 const SNOOZE_METHOD = "inbox.snooze";
 const COMPLETE_CHAT_METHOD = "inbox.completeChat";
@@ -111,26 +109,18 @@ const isChat = (row) => row.kind === CHAT_ROW;
  * watch. `follow(deviceIds)` keeps what each device serves, from the cache.
  */
 export function createInboxRowActions({ redraw, taskWatch }) {
-  const lockSupport = new Map(); // deviceId -> its cached lock capability
-  const followed = new Map(); // deviceId -> stop following it
+  let followed = new Set(); // the devices whose cached methods were read
   const busy = new Set(); // keys of the rows a verb is in flight for
   const stopMethods = onDeviceMethodSupportChanged(redraw);
   const stopLevels = onLevelPicked(redraw);
 
-  const lockOf = (row) => workspaceLockState(row.workspace, lockSupport.get(row.deviceId));
   const supportFor = (row) => ({
     snooze: deviceMethodSupport(row.deviceId, SNOOZE_METHOD) === true,
     completeChat: deviceMethodSupport(row.deviceId, COMPLETE_CHAT_METHOD) === true,
-    lock: isChat(row) ? lockOf(row) : null,
     level: keepsAlerts(row.deviceId) ? shownLevel(row, row) : null,
   });
 
-  const toggleLock = (row) => {
-    const lock = lockOf(row);
-    return lock && toggleWorkspaceLock(lock, redraw);
-  };
   const taskHandlers = { watch: (row) => taskWatch.set(row, true), unwatch: (row) => taskWatch.set(row, false) };
-  const agentHandlers = { lock: toggleLock, unlock: toggleLock };
 
   async function runVerb({ words, run }, row, action) {
     try {
@@ -142,29 +132,15 @@ export function createInboxRowActions({ redraw, taskWatch }) {
 
   function start(row, action) {
     const name = presetOf(action) ? "snooze" : action;
-    const [handlers, verbs] = isChat(row) ? [agentHandlers, AGENT_VERBS] : [taskHandlers, TASK_VERBS];
-    if (handlers[name]) return handlers[name](row);
-    return verbs[name] && runVerb(verbs[name], row, action);
-  }
-
-  function followDevice(deviceId) {
-    void readDeviceMethodSupport(deviceId);
-    return watchWorkspaceLockSupport(deviceId, (supported) => {
-      if (lockSupport.get(deviceId) === supported) return;
-      lockSupport.set(deviceId, supported);
-      redraw();
-    });
+    if (!isChat(row) && taskHandlers[name]) return taskHandlers[name](row);
+    const verb = (isChat(row) ? AGENT_VERBS : TASK_VERBS)[name];
+    return verb && runVerb(verb, row, action);
   }
 
   function follow(deviceIds) {
     const wanted = new Set(deviceIds);
-    for (const [deviceId, stop] of followed) {
-      if (wanted.has(deviceId)) continue;
-      stop();
-      followed.delete(deviceId);
-      lockSupport.delete(deviceId);
-    }
-    for (const deviceId of wanted) if (!followed.has(deviceId)) followed.set(deviceId, followDevice(deviceId));
+    for (const deviceId of wanted) if (!followed.has(deviceId)) void readDeviceMethodSupport(deviceId);
+    followed = wanted;
   }
 
   return {

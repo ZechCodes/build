@@ -4,8 +4,8 @@
 // leaves its projects standing on the rail with nothing able to move them:
 // nothing refreshes them, no verb in them can be carried out, and an account
 // that has retired a laptop reads that laptop's blocks every day for work it
-// will never pick up. Every block's menu on the rail offers hide for that, and
-// this is what hide does.
+// will never pick up. The project's settings offer hide for that, and this is
+// what hide does.
 //
 // HIDE, NOT DELETE. Nothing on the machine is touched and nothing is remembered
 // here: a project on a gone machine is nothing but cache, so dropping the cache

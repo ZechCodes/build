@@ -91,6 +91,7 @@ it("offers nothing while the microphone is closed, held, or voice is busy", asyn
   bridge.onIgnored(speech(2));
   expect(voice.state().ignored).toBe(false);
   voice.setHold(false);
+  vi.advanceTimersByTime(400);
   bridge.onPlaybackLevel(0.4);
   bridge.onIgnored(speech(3));
   expect(voice.state().ignored).toBe(false);
@@ -178,6 +179,7 @@ it.each([
     expect(answers()).toEqual([]);
 
     voice.press("button");
+    vi.advanceTimersByTime(400);
     voice.release("button");
     bridge.onIgnored(speech(2));
     expect(answers()).toEqual([2]);
@@ -186,6 +188,24 @@ it.each([
     voice.release("button");
     bridge.onIgnored(noise(3));
     expect(answers()).toEqual([2, 3]);
+  }
+});
+
+it("offers and answers nothing that was on its way during a quick Mute", async () => {
+  for (const mode of ["open", "ptt"]) {
+    const { voice, bridge, answers } = await live(mode);
+    voice.setMuted(true);
+    voice.setMuted(false);
+    voice.press("button");
+    vi.advanceTimersByTime(399);
+    bridge.onIgnored(speech(1));
+    voice.release("button");
+    expect(voice.state().ignored).toBe(false);
+    expect(answers()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    bridge.onIgnored(speech(2));
+    voice.answerIgnored();
+    expect(answers()).toEqual([2]);
   }
 });
 

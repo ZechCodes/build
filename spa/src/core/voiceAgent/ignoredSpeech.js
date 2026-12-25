@@ -1,6 +1,8 @@
 const OFFER_MS = 12_000;
 /** How long the bridge may take to report what was ignored. */
 const REPORT_MS = 5_000;
+/** The least it takes to hear speech, judge it and report it. */
+const HEARING_MS = 400;
 
 /** Speech the model heard and decided not to answer. Holding the button to talk
  * means it was for voice, so it is answered anyway. With an open microphone it
@@ -34,8 +36,8 @@ export function createIgnoredSpeech({ answer, onOffer, now = () => performance.n
     return id;
   }
 
-  /** A report without speech may be of what was said before `forget`. */
-  const mayBeForgotten = (spoken) => !spoken && now() - forgotAt < REPORT_MS;
+  /** What is reported now may have been said before `forget`. */
+  const mayBeForgotten = (withinMs) => now() - forgotAt < withinMs;
 
   return {
     /** An update spoken now would be taken for the answer, or lose the offer. */
@@ -50,8 +52,10 @@ export function createIgnoredSpeech({ answer, onOffer, now = () => performance.n
     },
     /** `offer` says whether an open microphone may offer an answer now. */
     ignored({ id, spoken }, { mode, offer }) {
+      if (mayBeForgotten(HEARING_MS)) return;
       if (mode !== "ptt") { if (spoken && offer) setOffer(id); return; }
-      if (mayBeForgotten(spoken)) return;
+      // The bridge knows since when speech is, but not so for a noise.
+      if (!spoken && mayBeForgotten(REPORT_MS)) return;
       if (talking) afterTalking = id;
       else if (talked) requestAnswer(id);
     },

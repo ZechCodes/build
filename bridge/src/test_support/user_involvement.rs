@@ -17,6 +17,10 @@ pub const RESULT_ON_TASK: &str =
     "When the result is on a task the user is on, the Complete in your thread is one line that points to it.";
 /// A comment is not passed on to anyone Build already told of it (#408).
 pub const ALREADY_NOTIFIED: &str = "A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting.";
+/// An agent does not repeat its own comment to anyone it reached (#530).
+pub const COMMENT_RESULT: &str = "The comment_task result says whether the user was notified and lists the agents notified. Do not post in your thread or message anyone it lists about the same comment, not even as Waiting: an ask on a task needs no thread message. A question the user asked in your thread is still answered there, and finished work still gets its one Complete or Blocked.";
+/// The ask note's half of the same rule.
+pub const ASK_NEEDS_NO_WAITING: &str = "An ask on a task needs no Waiting message as well.";
 /// The final report belongs to an outcome, so a notice alone owes none (#414).
 pub const FINAL_REPORT: &str = "When work or a question you were given reaches its outcome, always call post_thread_message once with Complete or Blocked to report it. A turn that only brought a task comment notice, and gave you nothing to do, answer or add, has no outcome to report: end it without calling post_thread_message.";
 /// The whole-report rule's one exception, where the report rule is stated.

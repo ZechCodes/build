@@ -48,6 +48,7 @@ pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Optio
         envelope,
         notice,
         recipients,
+        audience: _,
     } = app.prepare_tracker_notices(write)?;
     let anchor = queued_anchor(write, &notice)?;
     let recipients = recipients

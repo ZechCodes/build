@@ -102,6 +102,7 @@ pub(in crate::app) use inbox::unread_since_mark;
 pub(in crate::app) use inbox::PreparedWatchedTask;
 pub(in crate::app) use views::columns_json;
 
+use self::comment_audience::CommentAudience;
 use crate::app::VerbReply;
 use crate::app::{require_str, AppState};
 use crate::store::{Store, TaskSecretRequest, TrackerTaskPublication};
@@ -458,13 +459,26 @@ impl AppState {
     fn finish_task_write(
         &mut self,
         project_id: &str,
-        mut write: TaskWrite,
+        write: TaskWrite,
         observation: crate::store::TrackerTaskPublication,
         additional: Vec<TaskEvent>,
     ) -> Value {
+        self.finish_comment_write(project_id, write, observation, additional)
+            .0
+    }
+
+    /// The same, with who was told of the agent's comment it carries.
+    fn finish_comment_write(
+        &mut self,
+        project_id: &str,
+        mut write: TaskWrite,
+        observation: crate::store::TrackerTaskPublication,
+        additional: Vec<TaskEvent>,
+    ) -> (Value, Option<CommentAudience>) {
         write.apply_publication(&observation, additional);
-        self.publish_observed_task_write(project_id, &write, &observation);
-        json!({ "task": self.observed_task_json(project_id, &observation.current) })
+        let audience = self.publish_observed_task_write(project_id, &write, &observation);
+        let task = self.observed_task_json(project_id, &observation.current);
+        (json!({ "task": task }), audience)
     }
 
     pub(in crate::app) fn observed_task_json(
@@ -496,9 +510,9 @@ impl AppState {
         project: &str,
         write: &TaskWrite,
         publication: &crate::store::TrackerTaskPublication,
-    ) {
+    ) -> Option<CommentAudience> {
         self.publish_task_write_observation(project, write, publication);
-        self.deliver_task_write(project, write);
+        self.deliver_task_write(project, write)
     }
 
     fn publish_task_write_observation(
@@ -641,15 +655,16 @@ impl AppState {
         }
     }
 
-    fn deliver_task_write(&mut self, project: &str, write: &TaskWrite) {
+    fn deliver_task_write(&mut self, project: &str, write: &TaskWrite) -> Option<CommentAudience> {
         if write.finishes_a_workspace_task() {
             self.nudge_workspace_reclaim();
         }
         // A failed conversation write cannot turn a durable task change into
         // a refusal.
-        self.notify_trackers(project, write);
+        let audience = self.notify_trackers(project, write);
         self.tell_parent_when_required_done(write);
         self.push_task_news(write);
+        audience
     }
 
     /// One timeline entry about a linked workspace, without waking anybody.

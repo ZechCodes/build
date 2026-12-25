@@ -218,6 +218,10 @@ pub struct CommentDelivery {
     /// Who the comment's alert is with. Absent on a plain comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert_holder: Option<AlertHolder>,
+    /// Whether that alert was announced to the user. On a muted task it still
+    /// is when it counts in the raiser's own thread and that is not muted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alert_announced: bool,
 }
 
 impl CommentDelivery {

@@ -2,7 +2,7 @@
 
 use super::super::{Store, StoreError};
 use super::raising::comment_alert_id;
-use super::{load, venue};
+use super::{load, venue, AlertRow};
 use crate::alert::{AlertHolder, AlertState, AttentionLevel, CommentDelivery};
 use crate::tracker::TaskComment;
 
@@ -33,8 +33,9 @@ impl Store {
         let Some(task) = venue::venue_of(&connection, &comment.task_id)? else {
             return Ok(None);
         };
-        let alert = load(&connection, &comment_alert_id(&comment.id))?.map(|row| row.alert);
-        let alert_holder = match alert {
+        let row = load(&connection, &comment_alert_id(&comment.id))?;
+        let alert_announced = row.as_ref().is_some_and(AlertRow::announced_to_the_user);
+        let alert_holder = match row.map(|row| row.alert) {
             Some(alert) if alert.state == AlertState::Open => Some(alert.holder),
             // One that has ended is with nobody, and is still no plain comment.
             Some(_) => Some(AlertHolder::User),
@@ -45,6 +46,15 @@ impl Store {
             author: comment.author.clone(),
             audience,
             alert_holder,
+            alert_announced,
         }))
+    }
+}
+
+impl AlertRow {
+    /// Open, with the user, and counted where they are not muted.
+    fn announced_to_the_user(&self) -> bool {
+        let unmuted = self.context.basis.is_some_and(|basis| !basis.muted);
+        unmuted && self.alert.state == AlertState::Open && self.alert.holder == AlertHolder::User
     }
 }

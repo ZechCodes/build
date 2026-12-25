@@ -73,8 +73,8 @@ with the options and your recommendation. Batch what lands together. Everything
 else stays on the task. `Working` is only for a long answer still being
 gathered, and `Blocked` for when you cannot proceed.
 
-Follow the ask note below for requests the user needs to act on. A `Waiting`
-thread message points to the task carrying the ask.
+Follow the ask note below for requests the user needs to act on. An ask on a
+task needs no `Waiting` message as well.
 
 Call `set_topic` first, in 2-4 words.
 

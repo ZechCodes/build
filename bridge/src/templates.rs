@@ -1504,7 +1504,8 @@ mod tests {
                 "Post a new comment for a later ask.",
                 "post the ask on the task as soon as you start waiting, then stop",
                 "When the user is on the task and nothing is needed yet, say so in one line",
-                "A Waiting message links to the task that carries the ask.",
+                COMMENT_RESULT,
+                ASK_NEEDS_NO_WAITING,
             ] {
                 assert!(says(template, rule), "{name} does not say {rule:?}");
             }

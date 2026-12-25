@@ -296,12 +296,19 @@ fn surface(alert: &str, note: Option<&str>) -> BridgeAction {
     }
 }
 
-#[test]
-fn an_ask_passed_up_reaches_the_user_and_its_answer_goes_straight_back() {
+/// A muted agent's ask, handed to its owner: the world, the alert and what the
+/// owner was told.
+fn ask_with_its_owner() -> (Owned, String, Vec<ThreadMessage>) {
     let mut owned = Owned::at("muted");
     owned.scene.offer("Shall I ship it?");
     let alert = owned.scene.only();
     let handed = owned.owner_hears("Shall I ship it?");
+    (owned, alert, handed)
+}
+
+#[test]
+fn an_ask_passed_up_reaches_the_user_once() {
+    let (mut owned, alert, handed) = ask_with_its_owner();
     assert!(handed[0].body.contains("surface_alert"), "{handed:?}");
     assert_eq!(owned.scene.sent_to_phone(), []);
 
@@ -319,7 +326,13 @@ fn an_ask_passed_up_reaches_the_user_and_its_answer_goes_straight_back() {
     assert_eq!(open.len(), 1);
     assert_eq!(open[0]["surfaced"], passed["alert"]["surfaced"]);
     assert_eq!(open[0]["place"]["agent_id"], owned.scene.who.1);
+}
 
+#[test]
+fn the_answer_to_an_ask_passed_up_goes_straight_back() {
+    let (mut owned, alert, _) = ask_with_its_owner();
+    owned.owner_surfaces(&alert, None);
+    owned.scene.step();
     owned.scene.answer(&alert, "Yes, today.", "op-1");
     let over = owned.owner_hears("the user answered: Yes, today.");
     assert_eq!(over.len(), 1);
@@ -331,10 +344,7 @@ fn an_ask_passed_up_reaches_the_user_and_its_answer_goes_straight_back() {
 
 #[test]
 fn an_agent_cannot_pass_up_what_it_does_not_hold() {
-    let mut owned = Owned::at("muted");
-    owned.scene.offer("Shall I ship it?");
-    let alert = owned.scene.only();
-    owned.owner_hears("Shall I ship it?");
+    let (owned, alert, _) = ask_with_its_owner();
     let refused = owned.scene.asks(surface(&alert, None)).unwrap_err();
     assert!(refused.contains("do not hold"), "{refused}");
     let unknown = owned.scene.asks_as(&owned.owner, surface("al-none", None));

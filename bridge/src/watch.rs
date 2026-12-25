@@ -496,6 +496,14 @@ mod tests {
         fn lost(&self) -> bool {
             !self.lost.lock().unwrap().is_empty()
         }
+
+        /// How much of everything it has recorded, which grows with each note.
+        fn recorded(&self) -> usize {
+            self.files.lock().unwrap().len()
+                + self.git_notes()
+                + *self.counts_moved.lock().unwrap()
+                + self.lost.lock().unwrap().len()
+        }
     }
 
     impl ChangeSink for Recorder {
@@ -550,6 +558,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    /// Wait until none of `sinks` has recorded anything for five debounces, so
+    /// a late notice about one write is not counted against the next.
+    fn wait_until_quiet(sinks: &[&Recorder]) {
+        let recorded = || sinks.iter().map(|sink| sink.recorded()).sum::<usize>();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut last = recorded();
+        let mut since = Instant::now();
+        while since.elapsed() < Duration::from_millis(300) {
+            assert!(Instant::now() < deadline, "the watchers never went quiet");
+            std::thread::sleep(Duration::from_millis(20));
+            let now = recorded();
+            if now != last {
+                last = now;
+                since = Instant::now();
+            }
+        }
     }
 
     #[test]

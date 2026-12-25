@@ -5,6 +5,7 @@ import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.j
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import * as confirmation from "../src/core/voiceAgent/toolPreview.js";
+import { steadyCall } from "./voiceRequest.js";
 
 const settings = vi.hoisted(() => ({ value: null, listeners: new Set() }));
 vi.mock("../src/core/voiceAgent/settings.js", () => ({
@@ -266,7 +267,7 @@ it("uses the verdict dialog alone for Ask and still refuses Never", async () => 
   });
   const run = createBuildVoiceDispatch({ policy, prepare: async () => ({ confirm }), preview, report: vi.fn(), revision: () => 1 });
   const call = { name: "submit_verdict", arguments: { task: "task", revision: 1, verdict: "approve" } };
-  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {} };
+  const life = steadyCall();
   await expect(run(call, life)).resolves.toEqual({ status: "verdict_queued" });
   expect(confirm).toHaveBeenCalledOnce();
   expect(effect).toHaveBeenCalledOnce();

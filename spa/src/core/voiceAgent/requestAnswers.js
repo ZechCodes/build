@@ -10,6 +10,7 @@ import { isFinished } from "../trackerModel.js";
 import { requestEnding } from "./alertRequests.js";
 import { taskDetail, voiceRpc } from "./dataReads.js";
 import { displayText } from "./displayText.js";
+import { sending } from "./lateChange.js";
 import { sameOpenAsk } from "./readTools.js";
 import { refused } from "./refusals.js";
 import { wholeText } from "./requestText.js";
@@ -24,7 +25,7 @@ async function replyToRequest(row, args, lifetime, commit) {
   const latest = await taskDetail(target, lifetime, commit, { live: true });
   if (!latest) return refused("request_not_read");
   if (isFinished(latest.value.task) || !sameOpenAsk(latest.value, row)) return refused("request_changed");
-  const callRpc = voiceRpc(target, lifetime, commit, (support) => support?.reviews?.comments);
+  const callRpc = voiceRpc(target, lifetime, sending(lifetime, commit), (support) => support?.reviews?.comments);
   const authority = captureTaskAction({ ...target, task: latest.value.task, callRpc });
   try {
     const answer = await dispatchTaskAction(authority, "tasks.comment", {
@@ -82,13 +83,13 @@ const OUTCOMES = Object.freeze({
   unheard: () => ({ status: "unknown", hint: "Build could not tell whether the answer arrived. If the user asks again, sending the same answer is safe: it counts once." }),
 });
 
-async function answerAlertRequest(row, said, commit) {
+async function answerAlertRequest(row, said, lifetime, commit) {
   if (!captureDeviceGreeting(knownDeviceContext(row.target.deviceId))) return refused("device_not_connected");
-  const outcome = await commit(() => answerAlertAloud(row.target.deviceId, row.alert, said));
+  const outcome = await sending(lifetime, commit)(() => answerAlertAloud(row.target.deviceId, row.alert, said));
   return OUTCOMES[outcome?.state]?.(row, outcome) ?? outcome;
 }
 
-function alertPlan(row, args) {
+function alertPlan(row, args, lifetime) {
   const said = spokenAnswer(row.alert, args.text);
   const { answer, problem } = answerOf(row.alert, said);
   if (problem) return refused("answer_not_usable");
@@ -97,7 +98,7 @@ function alertPlan(row, args) {
   return {
     title: "Answer a request", detail: `${wholeText(row)}\n\n${words}`, warning: "",
     change: [row.key, JSON.stringify(answer)],
-    execute: (commit) => answerAlertRequest(row, said, commit),
+    execute: (commit) => answerAlertRequest(row, said, lifetime, commit),
   };
 }
 

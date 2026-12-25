@@ -9,7 +9,7 @@ import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ account: null, selected: null, chatListeners: new Set(), settings: null, handler: null, options: null, sent: [], filed: [] }));
 
@@ -92,7 +92,7 @@ async function voice({ room } = {}) {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.options.tools({ signal: new AbortController().signal });
   return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show(), ...(room && { fit: async (packed) => packed(room) }) });
+    steadyCall(room && { fit: async (packed) => packed(room) }));
 }
 
 /** The same tools behind the real session controller in push to talk, on a

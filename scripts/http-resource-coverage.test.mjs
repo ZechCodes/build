@@ -789,7 +789,7 @@ const sourceFingerprintParts = {
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   // #1949: Reviews go out as tasks.comment after a tasks.get read, or through the outbox; both are mapped.
-  "core/taskReviewBatch.js": ["33d6a4bd", "211e96e8", "d2244b4b", "d2ba713c", "f9a772db", "f00212c3", "b56356c8", "40befcac"],
+  "core/taskReviewBatch.js": ["1f0f81b1", "d7f229da", "0dcc4d40", "80094ad2", "0e927e80", "c5f4bf56", "cc4d8569", "6feacae6"],
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
@@ -865,7 +865,7 @@ const sourceFingerprintParts = {
   // #1950: answers only a request voice has been given; RPC call sites are unchanged.
   // #1968: says what makes two changes the same, so a request makes each once; RPC call sites are unchanged.
   // #1978: answering moved here from actionTools. alerts.answer goes through core/alertActions.js; tasks.comment serves older bridges.
-  "core/voiceAgent/requestAnswers.js": ["a61e3cb2", "511c75fb", "249afb41", "75acd77e", "b6992ca4", "0d93e026", "369e240f", "010200c9"],
+  "core/voiceAgent/requestAnswers.js": ["a4f622cc", "3801b019", "bd2fee08", "4e16a307", "c7d328db", "b66768c1", "2867eac3", "94e31cd0"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
@@ -873,7 +873,7 @@ const sourceFingerprintParts = {
   // #1978: a request in an agent's chat is read with the thread window it already had; no new method.
   "core/voiceAgent/dataReads.js": ["8defdd53", "2778ed66", "131e843e", "be7aee4a", "ade83f17", "ad13cbc2", "fb606807", "7b104c72"],
   // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
-  "core/voiceAgent/filing.js": ["26b2dc5f", "5d28df24", "e9163b75", "6db9db12", "b3f5c37f", "6367dc97", "48e9181d", "d3a881da"],
+  "core/voiceAgent/filing.js": ["640b8e3a", "c6516827", "a04e481e", "dfca88e3", "2714fe99", "9a374225", "265e29e1", "d976a489"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
   // #1950: request pages come from one held list; RPC call sites are unchanged.
   // #1950: gives a request whole when it is read; RPC call sites are unchanged.
@@ -1034,7 +1034,7 @@ const dynamicSites = {
   // #1890: The typed voice tools use the existing task, thread, review and filing resources.
   "core/voiceAgent/requestAnswers.js": ["voiceRpc ( target )"],
   "core/voiceAgent/dataReads.js": ["context . rpc ( method )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( { deviceId } )"],
-  "core/voiceAgent/filing.js": ["recoveryRpc ( account )", "recoveryRpc ( account )", "voiceRpc ( entry )", "voiceRpc ( target )"],
+  "core/voiceAgent/filing.js": ["recoveryRpc ( account )", "recoveryRpc ( account )", "voiceRpc ( entry )", "voiceRpc ( target )", "voiceRpc ( target )"],
   "core/voiceAgent/readTools.js": ["voiceRpc ( scope )"],
   // #1888: The ticket is presented as a Voice WebSocket subprotocol.
   "core/voiceAgent/wss.js": ["producer `ticket.${ticket}`"],

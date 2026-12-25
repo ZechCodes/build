@@ -1,3 +1,4 @@
+import { LATE_CHANGE } from "./lateChange.js";
 import { onItsOwn } from "./listAnswers.js";
 import { createReplyRooms } from "./replyRoom.js";
 
@@ -24,6 +25,7 @@ function callControls(lifetime, { isLive, isHeld, onApproved, room }, remainingM
   const { signal } = lifetime;
   const budget = workBudget(remainingMs, () => lifetime.abort("expired"));
   const isCurrent = () => isLive() && !isHeld() && !signal.aborted && budget.current();
+  let sent = false;
   /** Waiting for someone else takes nothing from the time this call has. */
   async function paused(wait) {
     budget.pause();
@@ -32,6 +34,10 @@ function callControls(lifetime, { isLive, isHeld, onApproved, room }, remainingM
   }
   return {
     signal, isCurrent, approved: onApproved, close: budget.close,
+    /** Build has sent the change this call is for, so it may go through whatever
+     * becomes of the call. */
+    sent() { sent = true; },
+    wasSent: () => sent,
     waitForUser: async (show) => isCurrent() ? paused(() => room.away(show)) : false,
     /** What `packed` answers with within the bytes it is given. */
     fit: async (packed) => isCurrent() ? paused(() => room.fit(packed)) : onItsOwn(packed),
@@ -78,10 +84,9 @@ export function createToolDispatch({ handler, tools, startingMap, signal, isLive
     pending.set(call.id, lifetime);
     const room = rooms.open(call.responseId ?? call.id);
     const controls = callControls(lifetime, { isLive, isHeld, onApproved, room }, call.remainingMs ?? 12_000);
+    const cutShort = () => controls.wasSent() ? LATE_CHANGE : { error: lifetime.signal.reason ?? "cancelled" };
     const cancelled = Promise.withResolvers();
-    lifetime.signal.addEventListener("abort", () => {
-      cancelled.resolve({ error: lifetime.signal.reason });
-    }, { once: true });
+    lifetime.signal.addEventListener("abort", () => cancelled.resolve(cutShort()), { once: true });
     const work = async () => {
       try {
         return await handler(call, controls);
@@ -92,7 +97,7 @@ export function createToolDispatch({ handler, tools, startingMap, signal, isLive
     let answer;
     try {
       const result = await Promise.race([work(), cancelled.promise]);
-      answer = controls.isCurrent() ? result : { error: lifetime.signal.reason ?? "cancelled" };
+      answer = controls.isCurrent() ? result : cutShort();
       return answer;
     } finally {
       room.close(answer);

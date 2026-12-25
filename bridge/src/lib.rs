@@ -132,6 +132,7 @@ mod test_support;
 pub mod thread;
 pub mod timing;
 pub mod tracker;
+pub mod transcription;
 pub mod transport;
 pub mod transport_ledger;
 pub mod transport_report;

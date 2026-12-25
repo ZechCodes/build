@@ -236,15 +236,17 @@ fn is_signaling(frame: &Frame) -> bool {
 /// The method namespace a relay carrier may carry (spec rule 1).
 const SIGNALING_PREFIX: &str = "rtc.";
 
-/// The verb that puts an attachment's bytes on the device.
+/// The verbs whose requests carry a file's bytes: an attachment to keep, and a
+/// recording to transcribe.
 ///
-/// One verb, named here rather than pattern-matched: what may skip the queue is
+/// Each is named here rather than pattern-matched: what may skip the queue is
 /// a decision, and a prefix rule would hand the exemption to the next verb that
 /// happens to share a namespace.
-const ATTACHMENT_WRITE: &str = "thread.attach";
+const FILE_WRITES: [&str; 2] = ["thread.attach", "transcription.start"];
 
-fn writes_an_attachment(frame: &Frame) -> bool {
-    frame.payload.get("method").and_then(Value::as_str) == Some(ATTACHMENT_WRITE)
+fn writes_a_file(frame: &Frame) -> bool {
+    let method = frame.payload.get("method").and_then(Value::as_str);
+    method.is_some_and(|method| FILE_WRITES.contains(&method))
 }
 
 /// "This request is on the device", sent the moment it is admitted.
@@ -988,7 +990,7 @@ impl FrameIntake {
         // (`app/rpc.rs`), so nothing it could wait for in the queue is a wait
         // worth having — and an ICE restart queued behind a stranger's
         // `tasks.list` was a phone giving up on the device (task #128).
-        if writes_an_attachment(&frame) || is_signaling(&frame) {
+        if writes_a_file(&frame) || is_signaling(&frame) {
             self.answer_without_queueing(sender, frame, arrived);
             return Ok(());
         }

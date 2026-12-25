@@ -119,13 +119,13 @@ test("the sole event header is required exactly for actual binding-owned resourc
   }
 });
 
-test("only the four reviewed operations exceed the default encoded request budget", () => {
+test("only the five reviewed operations exceed the default encoded request budget", () => {
   const actual = manifest.operations.filter((op) => op.requestMaxBytes > 1048576).map((op) => [op.method, op.requestMaxBytes]);
-  assert.deepEqual(actual.sort(), [["fs.uploadChunk",5657944],["fs.write",1463640],["tasks.attach",7056044],["thread.attach",7056044]].sort());
+  assert.deepEqual(actual.sort(), [["fs.uploadChunk",5657944],["fs.write",1463640],["tasks.attach",7056044],["thread.attach",7056044],["transcription.start",7056044]].sort());
 });
 
-test("only attachment uploads and file chunks have a 64 KiB response cap", () => {
-  const capped = ["fs.uploadChunk", "tasks.attach", "thread.attach"];
+test("only attachment uploads, recordings and file chunks have a 64 KiB response cap", () => {
+  const capped = ["fs.uploadChunk", "tasks.attach", "thread.attach", "transcription.start"];
   for (const op of manifest.operations) {
     assert.equal(op.responseMaxBytes, capped.includes(op.method) ? 65536 : 8388608, op.method);
   }

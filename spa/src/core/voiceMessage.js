@@ -2,18 +2,25 @@
 // button, the same for a conversation and for a task's reply boxes.
 //
 // A recording is sent as a message of its own, with the files in the tray and
-// without the words in the box: those stay a draft.
+// without the words in the box: those stay a draft. Where the machine turns
+// recordings into text (core/transcriptionSettings.js), the text joins that
+// draft instead, and the recording is given up.
 
 import { composerExpansionOf } from "./composerExpansion.js";
 import { composerPartIds, paintPrimaryButton } from "./composer.js";
 import { mountComposerVoice } from "./composerVoice.js";
 import { primaryAction } from "./composerAction.js";
 import { notifyError } from "./notify.js";
+import { addToDraft, recordingTextFor } from "./recordingText.js";
 import { deviceModelsAddress, watchSettingsRecord } from "./settingsRecords.js";
+import { machineCall, watchTranscription } from "./transcriptionSettings.js";
 import { releaseVoiceRecorder, voiceRecorderFor } from "./voiceRecordings.js";
+import { TRANSCRIBED_MAX_MS } from "./wavRecording.js";
 
 /** The bridge's cap on one message's or comment's attachments. */
 const ATTACHMENTS_MAX = 10;
+
+const DICTATES = Object.freeze({ enabled: true, reason: "", title: "Dictate a message" });
 
 /** Where each recording was uploaded. Kept past a view, like the recording:
  *  a failed message must still be known as the one that carried it. */
@@ -33,11 +40,49 @@ export function mountVoiceMessage(root, {
 }) {
   const recorder = given || voiceRecorderFor(key);
   const mic = root.querySelector(`#${composerPartIds(inputId).mic}`);
+  const field = root.querySelector(`#${inputId}`);
+  const text = recordingTextFor(recorder);
   let catalog = null;
-  const availability = () => canListen(catalog);
+  let sending = false;
+  let left = false;
+  /** Whether the recipient takes recordings, or null before the machine said
+   *  what its models take. */
+  const hears = () => (catalog ? canListen(catalog).enabled : null);
+  const becomesText = () => transcription.becomesText(hears());
+  const availability = () => (becomesText() ? DICTATES : canListen(catalog));
+  const transcribe = () => text.start(machineCall(deviceId));
+
+  const TEXT_STEPS = {
+    none: () => { if (recorder.state().phase === "ready" && !sending && becomesText()) void transcribe(); },
+    /** A failed one is an ordinary recording again once it need not be text. */
+    failed: () => { if (!becomesText()) text.reset(); },
+    done() {
+      if (field.readOnly) return; // asked again when the composer repaints
+      addToDraft(field, text.take());
+      recorder.discard();
+      voice.say("The text was added to your message.");
+    },
+  };
+  /** Move the recording's text along, if there is anything to do. */
+  const advance = () => { if (!left) TEXT_STEPS[text.state().phase]?.(); };
+  const advanceSoon = () => queueMicrotask(advance);
+  const changed = () => {
+    onChange();
+    advanceSoon();
+  };
+  const recipientChanged = () => {
+    voice.refresh();
+    changed();
+  };
+  const transcription = watchTranscription(deviceId, recipientChanged);
+  const leaveText = text.subscribe(({ phase, code }) => {
+    if (phase === "failed" && code === "turned_off") void transcription.refresh();
+    advanceSoon();
+  });
   const voice = mountComposerVoice(root, {
-    ids: { input: inputId }, recorder, availability, onChange,
-    expansion: composerExpansionOf(root.querySelector(`#${inputId}`)),
+    ids: { input: inputId }, recorder, availability, onChange: changed, text, retry: () => void transcribe(),
+    startOptions: () => (becomesText() ? { maxMs: TRANSCRIBED_MAX_MS } : undefined),
+    expansion: composerExpansionOf(field),
     upload: async (file, base64) => {
       const descriptor = await upload(file, base64);
       uploads.set(file, descriptor);
@@ -47,8 +92,7 @@ export function mountVoiceMessage(root, {
   });
   const models = watchSettingsRecord(deviceModelsAddress(deviceId), (value) => {
     catalog = value || null;
-    voice.refresh();
-    onChange();
+    recipientChanged();
   });
 
   /** Whether these attachments include the recording still held here. */
@@ -74,6 +118,18 @@ export function mountVoiceMessage(root, {
     onAdmitted() { settle(attachments, false); context.unlock(); },
   });
 
+  async function sendWith(files, { context, clearTray }) {
+    const attachments = [...files, await voice.attachment()];
+    try {
+      const result = await deliverRecording(attachments, context);
+      settle(attachments, clearTray);
+      return result;
+    } catch (error) {
+      if (queued(error)) settle(attachments, clearTray);
+      throw error;
+    }
+  }
+
   return {
     active: () => voice.phase() !== "idle",
     ready: () => voice.phase() === "ready",
@@ -87,8 +143,9 @@ export function mountVoiceMessage(root, {
     paintSend(send, { label, busy, hasText, hasAttachments, agentRunning = false, offered = true }) {
       mic.hidden = !offered;
       voice.refresh();
+      advanceSoon();
       const phase = voice.phase();
-      const { enabled, reason } = availability();
+      const { enabled, reason } = canListen(catalog);
       const blocked = phase === "ready" && !enabled;
       const next = primaryAction({ voice: phase, voiceBlocked: blocked, hasText, hasAttachments, agentRunning });
       const sends = next.action === "send";
@@ -101,21 +158,21 @@ export function mountVoiceMessage(root, {
     /** Send the recording with the tray's files, as a message of its own. It
      *  is given up only once the message is taken or queued. */
     async send({ context, clearTray = true } = {}) {
-      const { enabled, reason } = availability();
+      const { enabled, reason } = canListen(catalog);
       if (!enabled) throw new Error(reason);
       const files = filesForSend(context);
       if (files.length >= ATTACHMENTS_MAX) throw new Error(`A ${noun} takes ${ATTACHMENTS_MAX} files. Remove one to send the recording.`);
-      const attachments = [...files, await voice.attachment()];
+      sending = true;
       try {
-        const result = await deliverRecording(attachments, context);
-        settle(attachments, clearTray);
-        return result;
-      } catch (error) {
-        if (queued(error)) settle(attachments, clearTray);
-        throw error;
+        return await sendWith(files, { context, clearTray });
+      } finally {
+        sending = false;
       }
     },
     dispose() {
+      left = true;
+      leaveText();
+      transcription.dispose();
       models.dispose();
       voice.dispose();
       releaseVoiceRecorder(key);

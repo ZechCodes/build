@@ -150,8 +150,9 @@ describe("a voice message in the conversation", () => {
     await mount();
 
     await vi.waitFor(() => expect(document.querySelector("#rail-composer [data-voice=play]")).toBeTruthy());
-    // Only the first recorder was ever given a recording to play.
-    expect(first.listeners.size).toBe(1);
+    // Only the first recorder was ever given a recording to play. The view that
+    // left let go of it; the new one and the recording's text listen.
+    expect(first.listeners.size).toBe(2);
   });
 
   it("refuses to bring a failed message back while a recording stands in the box", async () => {

@@ -26,6 +26,10 @@ const PANELS = {
     <span class="composer-voice-time" role="timer" aria-label="Recording time">0:00</span>${WAVE}${DISCARD}`,
   ready: `<button type="button" class="iconbtn composer-voice-play" data-voice="play"></button>${WAVE}
     <span class="composer-voice-time"></span>${DISCARD}`,
+  transcribing: `<span class="composer-voice-busy" aria-hidden="true"></span>
+    <span class="composer-voice-words"></span>${DISCARD}`,
+  failed: `<span class="composer-voice-words is-error"></span>
+    <button type="button" class="btn mini" data-voice="retry">Retry</button>${DISCARD}`,
 };
 
 const SPOKEN = {
@@ -33,6 +37,14 @@ const SPOKEN = {
   recording: "Recording",
   ready: "Recording stopped. Play, discard or send it.",
 };
+
+const NO_TEXT = { state: () => ({ phase: "none" }), start: () => {}, subscribe: () => () => {} };
+/** What a stopped recording shows while its text is made (core/recordingText.js). */
+const TEXT_PHASES = { working: "transcribing", done: "transcribing", taken: "transcribing", failed: "failed" };
+
+const reachedLimit = ({ maxMs, recording }) => Boolean(maxMs) && recording.durationMs >= maxMs;
+const workingWords = (state) => reachedLimit(state)
+  ? `Stopped at the ${clockText(state.maxMs)} limit. Transcribing…` : "Transcribing…";
 
 function playback(panel, recording, createUrl, revokeUrl) {
   const document = panel.ownerDocument;
@@ -68,6 +80,9 @@ function playback(panel, recording, createUrl, revokeUrl) {
 
 const DEFAULTS = {
   availability: () => ({ enabled: true, reason: "" }),
+  text: NO_TEXT,
+  startOptions: () => undefined,
+  retry: () => {},
   onChange: () => {},
   onError: () => {},
   now: Date.now,
@@ -80,10 +95,12 @@ const DEFAULTS = {
  * `upload(file, base64)` is the attachment upload the composer already uses.
  * `availability()` answers `{ enabled, reason }` for the current recipient.
  * `onChange()` hears every phase change, so the primary button can repaint.
+ * `text` is the recording's text on its way, `retry()` asks for it again, and
+ * `startOptions()` is what the recorder is started with.
  */
 export function mountComposerVoice(root, options) {
   const {
-    ids, recorder, expansion, upload, availability, onChange, onError, now, watch, createUrl, revokeUrl,
+    ids, recorder, expansion, upload, availability, text, startOptions, retry, onChange, onError, now, watch, createUrl, revokeUrl,
   } = { ...DEFAULTS, ...options };
   const parts = composerPartIds(ids.input);
   const mic = root.querySelector(`#${parts.mic}`);
@@ -93,6 +110,7 @@ export function mountComposerVoice(root, options) {
   const box = input?.closest(".composer");
   if (!mic || !panel || !box) return null;
 
+  const phaseOf = (state) => (state.phase === "ready" && TEXT_PHASES[text.state().phase]) || state.phase;
   let leave = () => {};
   let uploaded = null;
   let levels = [];
@@ -111,8 +129,9 @@ export function mountComposerVoice(root, options) {
         drawLevels(wave, levels, { live: true });
       });
       const tick = () => {
-        const text = clockText(now() - state.startedAt);
-        if (time.textContent !== text) time.textContent = text;
+        const limit = state.maxMs ? ` / ${clockText(state.maxMs)}` : "";
+        const shown = `${clockText(now() - state.startedAt)}${limit}`;
+        if (time.textContent !== shown) time.textContent = shown;
       };
       const timer = setInterval(tick, TICK_MS);
       tick();
@@ -133,12 +152,19 @@ export function mountComposerVoice(root, options) {
         player.stop();
       };
     },
+    transcribing: (state) => words(workingWords(state)),
+    failed: () => words(text.state().message),
   };
+  function words(message) {
+    panel.querySelector(".composer-voice-words").textContent = message;
+    spoken.textContent = message;
+    return () => {};
+  }
 
   const paintMic = ({ phase }) => {
-    const { enabled, reason } = availability();
+    const { enabled, reason, title: action = "Record a voice message" } = availability();
     const idle = phase === "idle";
-    const title = enabled ? "Record a voice message" : reason;
+    const title = enabled ? action : reason;
     // Not `disabled`: the button must take focus and say why it is off.
     // Asked again on every repaint, so it writes only what changed.
     const off = String(!enabled || !idle);
@@ -153,19 +179,20 @@ export function mountComposerVoice(root, options) {
   const paint = (state = recorder.state()) => {
     leave();
     leave = () => {};
-    const html = PANELS[state.phase] || "";
+    const phase = phaseOf(state);
+    const html = PANELS[phase] || "";
     const hadFocus = panel.contains(root.ownerDocument.activeElement);
     panel.innerHTML = html;
     panel.hidden = !html;
     box.classList.toggle(SHOWN, Boolean(html));
     // Covered text must not be typed into or read out behind the recording.
     input.inert = Boolean(html);
-    spoken.textContent = SPOKEN[state.phase] || "";
+    spoken.textContent = SPOKEN[phase] || "";
     paintMic(state);
     if (html) {
       expansion.expand();
       const releaseHold = expansion.hold();
-      const leavePhase = ENTER[state.phase](state);
+      const leavePhase = ENTER[phase](state);
       leave = () => { leavePhase(); releaseHold(); };
     } else {
       uploaded = null;
@@ -182,16 +209,19 @@ export function mountComposerVoice(root, options) {
       return;
     }
     onError("");
-    void recorder.start();
+    void recorder.start(startOptions());
   });
   panel.addEventListener("click", ({ target }) => {
     if (target.closest("[data-voice=discard]")) recorder.discard();
+    if (target.closest("[data-voice=retry]")) retry();
   });
-  const unsubscribe = recorder.subscribe(paint);
+  const stops = [recorder.subscribe(paint), text.subscribe(() => { if (recorder.state().phase === "ready") paint(); })];
   paint();
 
   return {
-    phase: () => recorder.state().phase,
+    phase: () => phaseOf(recorder.state()),
+    /** Read out what a screen reader could not see happen. */
+    say(message) { spoken.textContent = message; },
     stop: () => recorder.stop(),
     discard: () => recorder.discard(),
     /** The recipient changed: the recording stays, the microphone's own
@@ -209,7 +239,7 @@ export function mountComposerVoice(root, options) {
       return uploaded.descriptor;
     },
     dispose() {
-      unsubscribe();
+      for (const stop of stops) stop();
       leave();
       // The microphone never outlives the composer that shows it is on.
       if (recorder.state().phase === "requesting") recorder.discard();

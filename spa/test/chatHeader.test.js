@@ -6,7 +6,9 @@ import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout, conversationScope } fr
 import { syncDeviceChip } from "../src/core/deviceChip.js";
 
 // The rules alone: a comment may name a token to say why it is not used.
-const styles = readFileSync(resolve(process.cwd(), "src/styles/chat.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const sheet = (name) => readFileSync(resolve(process.cwd(), `src/styles/${name}.css`), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const styles = sheet("chat");
+const shared = sheet("chatHead");
 
 const CONVERSATION = {
   name: "Reviewer",
@@ -224,14 +226,18 @@ describe("the header's stylesheet", () => {
     expect(ruleOf('.rail-panel:has(> .rail-head[data-hosted-chat-head])')).toContain("--surface-head:");
   });
 
-  it("draws the way back in the accent and never in the fill", () => {
-    expect(ruleOf(".chat-head-back")).toContain("color:var(--accent)");
-    expect(styles).not.toContain("accent-fill");
+  it("leaves the way back to the sheet a task's header shares", () => {
+    expect(styles).not.toContain(".chat-head-back");
+    expect(shared).toContain(":is(.chat-head-back, .task-chat-back, .task-chat-open) {");
+    expect(sheet("taskChat")).not.toContain(".task-chat-back {");
   });
 
   it("reads its colours from the theme's names and never from the dim one", () => {
-    expect(styles).not.toContain("var(--dim)");
-    expect(styles).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    expect(styles).not.toMatch(/^:root\b/m);
+    for (const rules of [styles, shared]) {
+      expect(rules).not.toContain("var(--dim)");
+      expect(rules).not.toContain("accent-fill");
+      expect(rules).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+      expect(rules).not.toMatch(/^:root\b/m);
+    }
   });
 });

@@ -486,13 +486,13 @@ const sourceFingerprintParts = {
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
   // #538: an alert's button goes to its message through the markers' jump; no RPC, parameter or producer changes.
-  "core/agentRail.js": ["0d8e8ce3", "bad33cc2", "ae225b52", "c6863e15", "3f6db87d", "b66864b4", "b35231f0", "829941ac"],
+  "core/agentRail.js": ["86cccb41", "6498a2de", "31c5bb6c", "4893afb4", "ec3dbdb3", "fe0a7f71", "d28a7adf", "d99fd945"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
   "core/agentRolesPanel.js": ["b6973efe", "7a403c75", "c2b3f8fc", "486a8e48", "420d3276", "b3403c28", "9cabab7c", "90553ed6"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
-  "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],
+  "core/agentSurfacesModel.js": ["555c2aef", "fa2a3f77", "8f26a8b3", "d77a88a3", "802f5e9d", "ae4585ab", "a9a0623b", "413bb4ec"],
   // #205: Validate the harness_default value and refuse it locally on older bridges; the gated methods are unchanged.
   "core/bridgeApi/v1/compactionParams.js": ["9c2576a7", "a018eb27", "39bb320a", "61974f89", "350af093", "a3cc7df1", "3f630e38", "121f666d"],
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.

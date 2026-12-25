@@ -185,7 +185,7 @@ it("hangs the floating panel under the toolbar, clear of the native controls its
         panel: box("#side-panel"), toolbar: box(".toolbar"), toggle: box("#inbox-open"),
         headPadding: getComputedStyle(head).paddingLeft, head: head.getBoundingClientRect().toJSON() };
     });
-    expect(places).toMatchObject({ open: true, face: "detail", headPadding: "16px" });
+    expect(places).toMatchObject({ open: true, face: "detail", headPadding: "20px" });
     expect(places.toggle.x).toBeGreaterThanOrEqual(84);
     expect(places.panel.top).toBeGreaterThanOrEqual(places.toolbar.bottom);
     expect(places.panel.left).toBeGreaterThanOrEqual(0);
@@ -199,16 +199,18 @@ it("gives the conversation's head the clearance when it is the docked panel's fa
     await mountWindowControls(page, basePath, { layout: "one", chat: true });
     const head = () => page.evaluate(() => {
       const head = document.querySelector("#conversation-host .rail-head");
-      const first = [...head.children].find((child) => child.getBoundingClientRect().width > 0);
+      const first = [...(head.querySelector(".chat-head-bar") || head).children].find((child) => child.getBoundingClientRect().width > 0);
       return { face: document.body.dataset.panelFace, y: head.getBoundingClientRect().y,
         firstLeft: first.getBoundingClientRect().left, padding: getComputedStyle(head).paddingLeft };
     });
     const top = await head();
-    expect(top).toMatchObject({ face: "detail", y: 0, padding: "84px" });
+    expect(top).toMatchObject({ face: "detail", y: 0, padding: "20px" });
     expect(top.firstLeft).toBeGreaterThanOrEqual(84);
     await page.locator("#verbar").evaluate((element) => { element.hidden = false; });
     await frames(page);
-    expect((await head()).padding).toBe("16px");
+    const below = await head();
+    expect(below.padding).toBe("20px");
+    expect(below.firstLeft).toBeLessThan(84);
   }, { width: 1280, height: 800 });
 }, 30_000);
 

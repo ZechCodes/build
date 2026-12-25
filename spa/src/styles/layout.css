@@ -145,9 +145,10 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
 /* The head that stands in while a conversation is found (core/hostedChatHead.js
    `waitingHeadHtml`): Back only where the list and the conversation share one
    panel. */
-.chat-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
+.chat-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:28px;
   margin-left:-6px; padding:0 6px; border:0; border-radius:8px; background:none;
-  color:var(--accent); font:inherit; font-size:13px; font-weight:550; cursor:pointer; }
+  color:var(--secondary, var(--ink2)); font:inherit; font-size:13px; cursor:pointer; }
+#conversation-host .rail-head:not([data-chat-header]) { padding-inline-start:var(--chat-head-side, 20px); }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 /* On a phone the chevron alone says Back (its name stays on the button). A head
    that forms its own controls (core/chatHeader.js) lays itself out. */

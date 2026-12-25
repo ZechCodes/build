@@ -40,14 +40,11 @@
     height:44px; min-height:44px;
     padding-top:0; padding-bottom:0;
   }
-  /* With one panel showing the conversation, its head is the top-left surface. */
-  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host .rail-head {
-    padding-left:max(16px, var(--window-controls-inset));
-  }
-  /* A task's bar alone shares the native row. Its heading starts below that
-     row and keeps the column's width, in line with the messages under it. */
-  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host .task-chat-bar {
-    padding-left:max(0px, calc(var(--window-controls-inset) - var(--task-chat-side)));
+  /* With one panel showing the conversation, its bar is the top-left surface.
+     The bar alone shares the native row. The title starts below that row and
+     keeps the column's width, in line with the messages under it. */
+  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-head-bar, .task-chat-bar) {
+    padding-left:max(0px, calc(var(--window-controls-inset) - var(--chat-head-side)));
   }
   /* Back leans into the head's ordinary padding; here that padding is the
      clearance, and it stands clear with everything else. */

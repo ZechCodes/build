@@ -553,7 +553,12 @@ fn validate_candidates(
         // Tests pause only after a candidate has actually been validated.
         #[cfg(test)]
         if let Some(marker) = std::env::var_os(PAUSE_CANDIDATE_VAR) {
-            let _ = std::fs::write(marker, std::process::id().to_string());
+            // Renamed into place, so a test that sees the marker reads a whole
+            // process id: a plain write creates the file before it fills it.
+            let marker = PathBuf::from(marker);
+            let unfinished = marker.with_extension("unfinished");
+            let _ = std::fs::write(&unfinished, std::process::id().to_string())
+                .and_then(|()| std::fs::rename(&unfinished, &marker));
             std::thread::sleep(Duration::from_secs(60));
         }
     }

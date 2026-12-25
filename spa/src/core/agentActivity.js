@@ -2,7 +2,7 @@
 // header (#212): its agents, shells, tasks, workflows and todos.
 //
 // The categories, their counts and how long a finished one lingers are the
-// model's (core/agentSurfacesModel.js), and the rows are the viewer the ⋮
+// model's (core/agentSurfacesModel.js), and the rows are the viewer the …
 // menu's overlay also shows (core/agentSurfaces.js). This decides only which
 // category stands open: the one the reader last chose here, for as long as
 // the agent has it.

@@ -52,6 +52,11 @@ async function openChat(page, basePath, { width = 0, record, levels = false }) {
     await tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, record);
     await support.rememberTaskChecklistSupport(ids.DEVICE, { tasks: { bodyPrecondition: true } });
     if (levels) await alerts.rememberAlertSupport(ids.DEVICE, { alerts: { v1: true } });
+    window.__bar = [];
+    new MutationObserver(() => {
+      const [crumb, more] = [".task-chat-crumb", "[data-task-more]"].map((part) => document.querySelector(part)?.getBoundingClientRect());
+      window.__bar.push({ crumb: crumb.width, more: more ? more.left : null, bell: Boolean(document.querySelector("[data-task-level]")) });
+    }).observe(document.querySelector("#task-chat"), { childList: true, subtree: true });
     window.__chat = chat.mountTaskChat(document.querySelector("#task-chat"), {
       deviceId: ids.DEVICE, projectId: ids.PROJECT, projectKey: ids.PROJECT_KEY, taskId: ids.TASK,
       callRpc: (method) => (/^tasks\.(get|update)$/.test(method) ? new Promise(() => {}) : Promise.resolve({})),
@@ -60,6 +65,9 @@ async function openChat(page, basePath, { width = 0, record, levels = false }) {
   }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header: width ? "compact" : "single", record, feed, columns: columns(), levels });
   await page.locator("[data-task-chat-message]:not([hidden]) .task-page-body").waitFor();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // The record replaces the preview in the header, whose sizes land a frame late
+  // even with reduced motion (styles.css, the .01ms fallback).
+  await page.waitForFunction(() => document.querySelector(".task-chat-header").getAnimations({ subtree: true }).length === 0);
 }
 const box = (page, selector) => page.locator(selector).first().evaluate((el) => {
   const { left, right, top, bottom, height } = el.getBoundingClientRect();
@@ -110,8 +118,14 @@ it.each([["390", PHONE, 0], ["1280", DESKTOP, 560]])("opens its menus over the c
   }, viewport);
 }, 60_000);
 
-it.each([["390", PHONE, 0], ["1280", DESKTOP, 560]])("offers the task's level beside More, in a header no taller, at %s", async (name, viewport, width) => {
-  const record = { task: task({ level: "messages", watched: true }), timeline: said(20) };
+// The short branch fits beside the chips with little to spare, so a control that
+// took width from their row would push it to another line.
+const LONG_BRANCH = "build/task-controls", SHORT_BRANCH = "build/chat-app";
+it.each([
+  ["390", PHONE, 0, LONG_BRANCH], ["1280", DESKTOP, 560, LONG_BRANCH], ["1280-short-branch", DESKTOP, 560, SHORT_BRANCH],
+])("offers the task's level beside More in the bar, moving nothing, at %s", async (name, viewport, width, branch) => {
+  const links = { ...task().links, branches: [branch] };
+  const record = { task: task({ level: "messages", watched: true, links }), timeline: said(20) };
   const headerHeight = async (page) => (await box(page, ".task-chat-header")).height;
   let without;
   await session.withPage(async ({ page, basePath }) => {
@@ -125,10 +139,18 @@ it.each([["390", PHONE, 0], ["1280", DESKTOP, 560]])("offers the task's level be
     const button = page.locator("[data-task-level]");
     await button.waitFor();
     expect(await headerHeight(page)).toBe(without);
+    // The bell comes later than the rest of the bar, into a place kept for it.
+    const seen = await page.evaluate(() => window.__bar);
+    expect(new Set(seen.map(({ bell }) => bell))).toEqual(new Set([false, true]));
+    expect(new Set(seen.map(({ crumb }) => crumb)).size, JSON.stringify(seen)).toBe(1);
+    expect(new Set(seen.map(({ more }) => more).filter((left) => left !== null)).size, JSON.stringify(seen)).toBe(1);
     const [level, more] = [await box(page, "[data-task-level]"), await box(page, "[data-task-more]")];
     expect(level.top).toBeCloseTo(more.top, 0);
     expect(level.right).toBeLessThanOrEqual(more.left);
     expect(level.height).toBe(more.height);
+    expect(await page.locator(".task-chat-details").locator("[data-task-level], [data-task-more]").count()).toBe(0);
+    const chips = await box(page, "[data-task-status-chip]");
+    expect(more.bottom).toBeLessThanOrEqual(chips.top);
     expect((await scroller(page)).sideways).toBe(false);
     await captureLayout(page, `task-chat-level-${name}.png`);
     await button.click();

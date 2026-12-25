@@ -296,7 +296,7 @@ async fn an_offer_whose_peer_is_closed_mid_answer_answers_through_a_fresh_peer()
     assert_eq!(fresh.remote_candidates().len(), 1);
 }
 
-fn webrtc_peer(session_id: &str) -> WebrtcPeer {
+pub(super) fn webrtc_peer(session_id: &str) -> WebrtcPeer {
     let (handler, _) = crate::carrier::testing::reporting_handler();
     WebrtcPeer {
         closed: AtomicBool::default(),

@@ -6,7 +6,8 @@
 // opens in `target`, so two devices' projects of the same name stay apart.
 // `project` is the project a row is in, which `device` follows when the account
 // has several; a project's own row has no `project`, so its device follows its
-// name. `context` is whatever else there is to say.
+// name. `context` is whatever else there is to say. A task's `projectName` is
+// the name alone, for voice to say.
 //
 // No DOM, no app imports.
 
@@ -64,6 +65,7 @@ function taskRow(task, { project, columns, facts, workspaces }) {
     kind: "task",
     number: task.number ?? null,
     name: task.title || "(untitled)",
+    projectName: project.name || projectId,
     ...placeOf(facts, project.name || projectId),
     context: "",
     status: columnName(columns, taskStatus(task)),

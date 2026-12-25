@@ -19,16 +19,14 @@ const NOW = "2026-12-10T15:10:00Z";
 /** The bridge's own sample task, talked over by its workspace agent and the project's agent. */
 async function discussion() {
   const { task } = JSON.parse(await readFile("../fixtures/api/v1/tasks.get.json", "utf8")).result;
-  const [worker] = Object.values(task.identities);
+  const worker = { ...Object.values(task.identities)[0], name: "Morgan", provider: "claude_adk" };
   const coordinator = { agent_id: "agent-coordinator", name: "Project agent", ordinal: 1, workspace_id: null,
     workspace_name: "", provider: "claude_adk", project_role: "coordinator", available: true };
-  Object.assign(worker, { name: "Morgan", provider: "claude_adk" });
-  Object.assign(task, { watched: false, linked_reviews: [],
-    identities: { [worker.agent_id]: worker, [coordinator.agent_id]: coordinator } });
+  const identities = { [worker.agent_id]: worker, [coordinator.agent_id]: coordinator };
   const comment = (id, agent, body, extra = {}) => ({ type: "comment", id, body, attachments: [],
     author: agent ? { kind: "agent", agent_id: agent.agent_id } : { kind: "user" },
     created_at: "2026-12-10T15:00:00Z", ...extra });
-  return { task, timeline: [
+  return { task: { ...task, watched: false, linked_reviews: [], identities }, timeline: [
     comment("c-1", null, "Can this go out with Saturday's release?"),
     comment("c-2", coordinator, "Yes, if the drop handler is fixed by Friday noon."),
     comment("c-3", worker, "Reproduced: the drop handler writes before the column read settles."),

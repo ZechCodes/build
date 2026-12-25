@@ -39,6 +39,11 @@ export function closeConversationAttachmentLightboxes(ownership) {
   }
 }
 
+/** Another chat is being shown: a preview would stay on top of it. */
+export function closeAttachmentLightboxes() {
+  for (const modal of conversationLightboxes.keys()) void modal.close();
+}
+
 const stepsHtml = (count) => (count > 1
   ? `<button type="button" class="thread-lightbox-step thread-lightbox-prev" aria-label="Previous attachment">${ICON_CHEVRON_LEFT}</button>
     <button type="button" class="thread-lightbox-step thread-lightbox-next" aria-label="Next attachment">${ICON_CHEVRON_RIGHT}</button>`

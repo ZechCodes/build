@@ -8602,7 +8602,9 @@ composer's draft preview passes `onRemove` instead.
 
 The lightbox (`threadAttachmentLightbox.js`) is the dialog round every kind of
 file: the steps, Download, focus, the placeholder card and Back, which closes it
-(`overlayHistory.js` gives it a history entry at the same address). What a kind
+(`overlayHistory.js` gives it a history entry at the same address). Opening
+another chat closes it too (`conversationHost.js`), and since a chat writes over
+the current entry's address, the entry is then kept, not gone back past. What a kind
 looks like in it is a view in `attachmentViews.js`, which `open`s a body and
 answers an element and how to dispose of it. `attachmentPreviewKinds.js` chooses
 the kind. The bridge sends HTML and anything it cannot vouch for as

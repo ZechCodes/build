@@ -12,7 +12,7 @@ const body = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.
   .match(/<body>([\s\S]*)<\/body>/)[1];
 const modules = { ...sidePanelModules, toolbar: "src/core/toolbar.js", conversation: "src/core/conversationHost.js",
   conversations: "src/core/inboxConversations.js", voice: "src/core/voiceAgent/controls.js", controller: "src/core/voiceAgent/controller.js",
-  sides: "src/core/focusedSide.js" };
+  sides: "src/core/focusedSide.js", lightbox: "src/core/threadAttachmentLightbox.js" };
 const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 
 const PROJECT = "#/device/dev/project/build";
@@ -266,3 +266,32 @@ it("leaves the chat the active side when a voice control is used on a page that 
     expect(await activeSide(page)).toBe("chat");
   });
 }, 60_000);
+
+const chatPlace = (page) => page.evaluate(() => ({
+  hash: location.hash, chat: window.__layoutModules.conversation.selectedConversationKey(),
+}));
+
+// Writer's chat is in the page's address; the other two are not.
+it.each([[1440, "Writer", "Builder"], [390, "Writer", "Builder"], [1440, "Builder", "Coordinator"]])(
+  "shows the chat voice opens over a file preview, and keeps it open (%i px, %s to %s)", async (width, first, second) => {
+    await onPage({ ...LAPTOP, width }, async (page) => {
+      await startVoice(page);
+      await openChat(page, second);
+      const wanted = await chatPlace(page);
+      await openChat(page, first);
+      expect(await chatPlace(page)).not.toEqual(wanted);
+      await page.evaluate(() => window.__layoutModules.lightbox.openAttachmentLightbox([{
+        path: "notes.txt", kind: "text", name: "notes.txt",
+        source: async () => ({ body: new Blob(["The notes"], { type: "text/plain" }), mime: "text/plain" }),
+      }]));
+      const preview = page.locator(".thread-lightbox");
+      await preview.waitFor();
+      await settled(page);
+
+      await openChat(page, second);
+      await expect.poll(() => preview.count()).toBe(0);
+      await settled(page);
+      expect(await chatPlace(page)).toEqual(wanted);
+      expect(await connection(page)).toBe("live");
+    });
+  }, 60_000);

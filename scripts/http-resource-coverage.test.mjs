@@ -749,7 +749,8 @@ const sourceFingerprintParts = {
   // #425: focus skips an alert's answer field; no RPC edge changed.
   // #467: passes the task chat navigate and the device's model catalog reads, as workspaceTasksTab.js does; context.rpc still reaches only the task chat.
   // #448: only the way in from the agents overview is gone; no RPC, alias or producer edge changes.
-  "core/conversationHost.js": ["580099a9", "22f0fa0e", "7b045cf3", "54377338", "2f3558f9", "0b31a963", "0326feb6", "38b4245b"],
+  // #1994: a file preview closes when another chat opens; no RPC, alias or producer edge changes.
+  "core/conversationHost.js": ["e5977605", "d8a3f79e", "f31fe99a", "200a6c4d", "d10a434a", "1f13a25a", "aa46877d", "893f12de"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],

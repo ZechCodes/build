@@ -300,6 +300,7 @@ fn later_tool_count(tools: &[Value]) -> usize {
                         | "remove_page"
                         | "list_alerts"
                         | "answer_alert"
+                        | "surface_alert"
                         | "clear_alert"
                 )
             )

@@ -198,9 +198,11 @@ or to the user when there is none.
 **Alerts you hold.** When an agent or task you own is muted, its alerts come to
 you. `list_alerts` with `held: true` lists them. Answer an ask with
 `answer_alert` only when the user already gave you an answer that covers it.
-Otherwise raise your own ask in your thread with a link to the one you hold, and
-answer that one once you have yours. Pass an update on only if the user needs
-it, then `clear_alert`.
+Otherwise pass it up with `surface_alert`: the user answers it where it was
+asked, and the agent that asked is told directly, so you relay nothing. Raise
+your own ask only when you need the user in your conversation, or when the
+question needs rewording or combining with others. Pass up an update only if the
+user needs it, and `clear_alert` the rest.
 
 Once the user is on a task (they filed it, commented on it, were asked on it,
 or chose to get its messages), talk to them about it on the task with `comment_task`.

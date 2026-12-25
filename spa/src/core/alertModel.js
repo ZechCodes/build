@@ -78,11 +78,17 @@ export function placeKey({ place } = {}) {
   return place?.task_ids?.length ? `task:${place.task_ids[0]}` : null;
 }
 
+/** Whether agents passed the alert up to the user (#579). The user holds others
+ *  on a muted place only because no agent could. */
+export const wasPassedUp = (alert) => heldByUser(alert) && Boolean(alert.surfaced?.length);
+
 /** Whether an alert that asks for the user counts in any bubble. This is the
  *  one place that says so (#578): a muted agent or task brings the user
- *  nothing, and one whose thread is gone has no row to explain it. Both stay
- *  in Needs you. `muted` holds the place keys at that level. */
-export const countsInBubbles = (alert, muted) => !isDetached(alert) && !muted.has(placeKey(alert));
+ *  nothing but what agents passed up from it, and one whose thread is gone has
+ *  no row to explain it. Both stay in Needs you. `muted` holds the place keys
+ *  at that level. */
+export const countsInBubbles = (alert, muted) =>
+  !isDetached(alert) && (wasPassedUp(alert) || !muted.has(placeKey(alert)));
 
 // ─── Answers ─────────────────────────────────────────────────────────────────
 

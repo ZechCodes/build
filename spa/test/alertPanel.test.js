@@ -343,6 +343,30 @@ describe("moving between alerts", () => {
   });
 });
 
+describe("an alert that agents passed up", () => {
+  const surfaced = [{ agent_id: "agent-2", name: "Old name", note: "The <b>release</b> waits.", at: minute(31) },
+    { agent_id: "agent-3", name: "Site lead", at: minute(32) }, { agent_id: "agent-4", name: "Owner", note: "Agreed.", at: minute(33) }];
+  const notes = () => [...part("notes").querySelectorAll("p")].map((note) => note.textContent.replace(/\s+/g, " ").trim());
+
+  it("shows each note under the question in its agent's name, as text", async () => {
+    await open([single({ surfaced }), free()]);
+    expect(text()).toBe("Where to?");
+    expect(part("text").nextElementSibling).toBe(part("notes"));
+    expect(notes()).toEqual(["Note from Release manager: The <b>release</b> waits.", "Note from Owner: Agreed."]);
+    next();
+    expect(part("notes").hidden).toBe(true);
+    expect(notes()).toEqual([]);
+  });
+
+  it("is answered like any other", async () => {
+    call.mockResolvedValue(answered(single({ surfaced })));
+    await open([single({ surfaced })]);
+    option("Staging").click();
+    part("send").click();
+    await vi.waitFor(() => expect(sent()).toEqual([["alerts.answer", { alert_id: "al-single", option_ids: ["o1"] }]]));
+  });
+});
+
 describe("which alerts belong here", () => {
   const withAgent = { holder: { kind: "agent", agent_id: "agent-2" } };
   const settled = () => new Promise((resolve) => setTimeout(resolve, 30));

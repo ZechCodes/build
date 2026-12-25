@@ -259,6 +259,12 @@ pub(crate) const ALERT_REASON_SUFFIX: &str = " Reason: {reason}";
 pub(crate) const MESSAGE_ALERT_REROUTED_ASK: &str = template!("messages/alerts/rerouted_ask.md");
 pub(crate) const MESSAGE_ALERT_REROUTED_UPDATE: &str =
     template!("messages/alerts/rerouted_update.md");
+/// Each agent that passed the alert on before it came here.
+pub(crate) const ALERT_PASSED_UP_BY: &str = " {surfacer} passed it up.";
+pub(crate) const ALERT_PASSED_UP_WITH_NOTE: &str = " {surfacer} passed it up and says: {note}";
+/// Alerts an agent passed up that are over.
+pub(crate) const MESSAGE_ALERTS_PASSED_UP_ENDED: &str =
+    template!("messages/alerts/passed_up_ended.md");
 /// A post by an agent whose messages the user turned off, and one that says it
 /// is blocked, as its owner is told them.
 pub(crate) const MESSAGE_REROUTED_MESSAGE: &str = template!("messages/alerts/rerouted_message.md");
@@ -269,8 +275,8 @@ pub(crate) const MESSAGE_ALERTS_NO_LONGER_HELD: &str =
 pub(crate) const ALERT_NO_LONGER_HELD: &str =
     "{alert_id} from {raiser} on {source} ({what_happened})";
 /// What happened to an alert that is no longer held.
-pub(crate) const ALERT_TAKEN_ANSWERED: &str = "the user answered: {answer}";
-pub(crate) const ALERT_TAKEN_CLEARED: &str = "the user dismissed it without an answer";
+pub(crate) const ALERT_TAKEN_ANSWERED: &str = "{resolver} answered: {answer}";
+pub(crate) const ALERT_TAKEN_CLEARED: &str = "{resolver} dismissed it without an answer";
 pub(crate) const ALERT_TAKEN_BY_RAISER: &str = "{raiser} took it back.{reason}";
 pub(crate) const ALERT_TAKEN_AGENT_REMOVED: &str = "the user removed {raiser}";
 pub(crate) const ALERT_TAKEN_CONDITION_ENDED: &str = "it is over";

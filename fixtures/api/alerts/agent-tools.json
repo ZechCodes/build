@@ -264,7 +264,7 @@
     },
     {
       "name": "answer_alert",
-      "description": "Answer an ask you hold, from an agent or task you own that is muted. Answer when the user already gave you an answer that covers it. Otherwise raise your own ask in your thread and link the original (#12/c/<comment-id>, or @agent:<agent-id>). When yours is answered, answer the one you hold: the agent below you is waiting for it, and Build does not pass answers down.",
+      "description": "Answer an ask you hold, from an agent or task you own that is muted. Answer when the user already gave you an answer that covers it. If not, pass it up with surface_alert.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -335,6 +335,76 @@
               "option-1"
             ]
           }
+        },
+        "applied": true
+      }
+    },
+    {
+      "name": "surface_alert",
+      "description": "Pass an alert you hold up toward the user when you do not have the user's answer. It stays the same alert: the user answers the original question in the conversation it came from, and the answer goes straight to the agent that asked. If you are muted, your owner holds it next. Once it ends you get one notice, with nothing to relay. Raise your own ask instead when you need the user in your conversation, or when the question needs rewording or combining with others.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "One short line of context from you, shown under the question as your words."
+          }
+        },
+        "required": [
+          "alert_id"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "alert": {
+          "id": "al-39",
+          "revision": 421,
+          "kind": "ask",
+          "state": "open",
+          "source": {
+            "kind": "agent",
+            "entity_id": "run-7",
+            "agent_id": "agent-2",
+            "message_id": "message-39"
+          },
+          "place": {
+            "project_id": "proj-1",
+            "workspace_id": "ws-3f2a91c4",
+            "agent_id": "agent-2"
+          },
+          "title": "Flaky test fixer",
+          "raised_by": {
+            "kind": "agent",
+            "agent_id": "agent-2"
+          },
+          "text": "Delete the quarantined test?",
+          "options": [
+            {
+              "id": "option-1",
+              "label": "Delete it"
+            },
+            {
+              "id": "option-2",
+              "label": "Keep it"
+            }
+          ],
+          "selection": "single",
+          "holder": {
+            "kind": "user"
+          },
+          "surfaced": [
+            {
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F",
+              "name": "Release lead",
+              "note": "The release waits for this.",
+              "at": "2026-12-23T09:30:00Z"
+            }
+          ],
+          "created_at": "2026-12-23T09:10:00Z"
         },
         "applied": true
       }
@@ -583,16 +653,19 @@
     ]
   },
   "notices": {
-    "rerouted_ask": "{raiser} asks on {source}, which is muted: {text}. You hold this ask ({alert_id}). If the user already gave you an answer that covers it, call answer_alert. If not, raise your own ask in your thread with a link to this one. Once you have the answer, answer this one with answer_alert.",
-    "rerouted_update": "{raiser} reports on {source}, which is muted: {text}. You hold this update ({alert_id}). Tell the user only if they need it, then clear_alert.",
+    "rerouted_ask": "{raiser} asks on {source}, which is muted: {text}. You hold this ask ({alert_id}).{passed_up} If the user already gave you an answer that covers it, call answer_alert. If not, call surface_alert to pass it up: the user answers it where it was asked, and the agent that asked is told directly. Raise your own ask only when you need the user in your conversation, or when the question needs rewording or combining with others. Then answer this one with answer_alert once you have the answer.",
+    "rerouted_update": "{raiser} reports on {source}, which is muted: {text}. You hold this update ({alert_id}).{passed_up} If the user needs it, pass it up with surface_alert. If not, clear it with clear_alert.",
+    "passed_up_by": " {surfacer} passed it up.",
+    "passed_up_with_note": " {surfacer} passed it up and says: {note}",
     "own_ask_answered_suffix": "You still hold: {held_alerts}. Answer the ones this settles.",
     "own_ask_dismissed": "Your ask on {source} was dismissed by {resolver} without an answer: {text}{reason}",
     "reason_suffix": " Reason: {reason}",
     "no_longer_held": "No longer with you: {alerts}. Do not answer or clear these. If you raised an ask of your own about one of them and it is still open, take it back with clear_alert, so nobody answers a question that is settled.",
+    "passed_up_ended": "Over, after you passed them up: {alerts}. You have nothing to relay.",
     "no_longer_held_alert": "{alert_id} from {raiser} on {source} ({what_happened})",
     "no_longer_held_because": {
-      "answered": "the user answered: {answer}",
-      "cleared": "the user dismissed it without an answer",
+      "answered": "{resolver} answered: {answer}",
+      "cleared": "{resolver} dismissed it without an answer",
       "by_raiser": "{raiser} took it back.{reason}",
       "agent_removed": "the user removed {raiser}",
       "condition_ended": "it is over",

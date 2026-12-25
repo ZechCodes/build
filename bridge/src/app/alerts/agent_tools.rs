@@ -7,7 +7,7 @@ use crate::alert::{AlertDraft, AlertState};
 use crate::mcp::BridgeAction;
 use crate::store::{
     AlertEnding, AlertFilter, AlertPageBounds, AlertParty, AlertRefusal, ReadTransaction,
-    StoreError,
+    ResolvedAlert, StoreError,
 };
 use crate::tracker::Actor;
 use serde_json::{json, Value};
@@ -91,6 +91,9 @@ impl AppState {
             BridgeAction::AnswerAlert { alert_id, answer } => {
                 self.end_alert_as_agent(agent_id, alert_id, &AlertEnding::Answer(answer.clone()))
             }
+            BridgeAction::SurfaceAlert { alert_id, note } => {
+                self.surface_alert_as_agent(agent_id, alert_id, note.as_deref())
+            }
             BridgeAction::ClearAlert { alert_id, reason } => {
                 self.clear_alert_as_agent(agent_id, alert_id, reason.clone())
             }
@@ -137,6 +140,19 @@ impl AppState {
         Ok(json!({ "alerts": page.alerts, "next_cursor": page.next_cursor }))
     }
 
+    fn surface_alert_as_agent(
+        &self,
+        agent_id: &str,
+        alert_id: &str,
+        note: Option<&str>,
+    ) -> Result<Value, String> {
+        let now = crate::store::now_rfc3339();
+        self.tracker_store()?
+            .surface_alert(alert_id, agent_id, note, &now)
+            .map(tool_result)
+            .map_err(|error| error.to_string())
+    }
+
     /// Its own alert is taken back; one it was handed is dismissed.
     fn clear_alert_as_agent(
         &self,
@@ -167,10 +183,13 @@ impl AppState {
             agent_id: agent_id.into(),
         };
         let now = crate::store::now_rfc3339();
-        let resolved = self
-            .tracker_store()?
+        self.tracker_store()?
             .end_alert(alert_id, &new_ulid_body(), &by, ending, &now)
-            .map_err(|error| error.to_string())?;
-        Ok(json!({ "alert": resolved.alert, "applied": resolved.applied }))
+            .map(tool_result)
+            .map_err(|error| error.to_string())
     }
+}
+
+fn tool_result(acted: ResolvedAlert) -> Value {
+    json!({ "alert": acted.alert, "applied": acted.applied })
 }

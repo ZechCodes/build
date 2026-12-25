@@ -438,7 +438,64 @@
         "next_cursor": null,
         "revision": 0
       }
+    },
+    {
+      "params": {
+        "agent_id": "agent-2"
+      },
+      "result": {
+        "alerts": [
+          {
+            "id": "al-39",
+            "revision": 431,
+            "kind": "ask",
+            "state": "open",
+            "source": {
+              "kind": "agent",
+              "entity_id": "run-7",
+              "agent_id": "agent-2",
+              "message_id": "message-39"
+            },
+            "place": {
+              "project_id": "proj-1",
+              "workspace_id": "ws-3f2a91c4",
+              "agent_id": "agent-2"
+            },
+            "title": "Flaky test fixer",
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "text": "Delete the quarantined test?",
+            "options": [
+              {
+                "id": "option-1",
+                "label": "Delete it"
+              },
+              {
+                "id": "option-2",
+                "label": "Keep it"
+              }
+            ],
+            "selection": "single",
+            "holder": {
+              "kind": "user"
+            },
+            "surfaced": [
+              {
+                "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F",
+                "name": "Release lead",
+                "note": "It blocks Saturday's release.",
+                "at": "2026-12-23T09:20:00Z"
+              }
+            ],
+            "created_at": "2026-12-23T09:10:00Z"
+          }
+        ],
+        "next_cursor": null,
+        "revision": 431
+      }
     }
   ],
-  "notes": "Offered with alerts.v1; a bridge that leaves it out of the greeting refuses the verb with unsupported_feature. Filters combine; none means the whole device. Absent states means open. Alerts held by an owner are listed too. Alerts on finished tasks stay listed until they are resolved. An alert whose source is a task but whose place names an agent was raised on a muted task by the agent that filed it, so it counts in that agent's thread. agent_id filters on place.agent_id, or on the source when the thread is gone. An alert with detached outlived its agent: something other than the user removed it, so the whole message is in detached.body and source opens nothing. A page can hold fewer than limit to stay within the reply bound; follow next_cursor. Newest first."
+  "notes": "Offered with alerts.v1; a bridge that leaves it out of the greeting refuses the verb with unsupported_feature. Filters combine; none means the whole device. Absent states means open. Alerts held by an owner are listed too. Alerts on finished tasks stay listed until they are resolved. An alert whose source is a task but whose place names an agent was raised on a muted task by the agent that filed it, so it counts in that agent's thread. agent_id filters on place.agent_id, or on the source when the thread is gone. An alert with detached outlived its agent: something other than the user removed it, so the whole message is in detached.body and source opens nothing. A page can hold fewer than limit to stay within the reply bound; follow next_cursor. Newest first. surfaced is optional and lists the agents that passed the alert up, in order; with holder user it shows at its source even when that is muted. A client that does not know it shows the alert as any other the user holds."
 }

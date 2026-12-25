@@ -152,9 +152,47 @@ pub struct AlertRoute {
     pub in_raiser_thread: bool,
 }
 
+/// Who gets an alert next when the agent holding it passes it up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertSurfacing {
+    /// The level of the passing agent's own thread.
+    pub level: AttentionLevel,
+    /// The agents above it that can be told, nearest first.
+    pub above: Vec<String>,
+    /// Who the alert came from and who passed it up before. It never goes back
+    /// to any of them.
+    pub passed: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertHandover {
+    pub holder: AlertHolder,
+    /// Whether the phone hears of it.
+    pub push: bool,
+}
+
+impl AlertSurfacing {
+    /// As if it had been raised in the passing agent's own thread. With nobody
+    /// left above a muted agent the user has it.
+    pub fn next(&self) -> AlertHandover {
+        let muted = self.level == AttentionLevel::Muted;
+        let mut above = self.above.iter().filter(|id| !self.passed.contains(id));
+        let holder = match above.next() {
+            Some(agent_id) if muted => AlertHolder::Agent {
+                agent_id: agent_id.clone(),
+            },
+            _ => AlertHolder::User,
+        };
+        AlertHandover {
+            holder,
+            push: !muted,
+        }
+    }
+}
+
 impl AlertRouting {
-    /// One step, never more: an agent that gets an alert and needs the user
-    /// raises its own.
+    /// One step, never more: the agent that gets an alert decides whether it
+    /// goes further up ([`AlertSurfacing`]).
     pub fn route(&self) -> AlertRoute {
         let own_thread = self.own_thread();
         let venue = own_thread.unwrap_or(&self.raised_in);
@@ -372,6 +410,30 @@ pub struct AlertResolution {
     pub reason: Option<WithdrawReason>,
 }
 
+/// One agent that held the alert and passed it up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertSurfacer {
+    pub agent_id: String,
+    /// Its name then. The alert outlives the agent.
+    pub name: String,
+    /// One line of context in its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub at: String,
+}
+
+/// The one line a passing agent adds, or nothing.
+pub fn checked_surface_note(note: Option<&str>) -> Result<Option<String>, String> {
+    let words = note.unwrap_or_default().split_whitespace();
+    let line = words.collect::<Vec<_>>().join(" ");
+    if line.chars().count() > MAX_ALERT_TEXT_CHARS {
+        return Err(format!(
+            "a note is at most {MAX_ALERT_TEXT_CHARS} characters"
+        ));
+    }
+    Ok(nonempty(Some(&line)))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Alert {
     pub id: String,
@@ -391,6 +453,10 @@ pub struct Alert {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<AlertSelection>,
     pub holder: AlertHolder,
+    /// The agents that passed it up, first to last. With the user as holder it
+    /// is why they have an alert from a muted source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surfaced: Vec<AlertSurfacer>,
     pub created_at: String,
     /// Present exactly when `source` can no longer be opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -405,6 +471,10 @@ impl Alert {
     pub fn is_held_by(&self, agent_id: &str) -> bool {
         self.state == AlertState::Open
             && matches!(&self.holder, AlertHolder::Agent { agent_id: holder } if holder == agent_id)
+    }
+
+    pub fn was_passed_up_by(&self, agent_id: &str) -> bool {
+        self.surfaced.iter().any(|by| by.agent_id == agent_id)
     }
 
     /// The answer as the raiser reads it: what each chosen option says, then
@@ -615,6 +685,7 @@ mod tests {
             selection,
             holder: AlertHolder::User,
             created_at: "2026-12-23T09:00:00Z".into(),
+            surfaced: Vec::new(),
             detached: None,
             resolution: None,
         }
@@ -736,6 +807,29 @@ mod tests {
     }
 
     #[test]
+    fn an_alert_passed_up_goes_to_whoever_each_case_names() {
+        for case in rules_fixture()["surfacing"].as_array().unwrap() {
+            let surfacing: AlertSurfacing =
+                serde_json::from_value(case["surfacing"].clone()).unwrap();
+            let next: AlertHandover = serde_json::from_value(case["next"].clone()).unwrap();
+            assert_eq!(surfacing.next(), next, "{}", case["case"]);
+        }
+    }
+
+    #[test]
+    fn a_surfacing_note_is_one_short_line() {
+        let note = |words: &str| checked_surface_note(Some(words));
+        assert_eq!(checked_surface_note(None), Ok(None));
+        assert_eq!(note(" \n "), Ok(None));
+        assert_eq!(
+            note(" It blocks\nthe release. "),
+            Ok(Some("It blocks the release.".into()))
+        );
+        assert!(note(&"é".repeat(MAX_ALERT_TEXT_CHARS)).is_ok());
+        assert!(note(&"é".repeat(MAX_ALERT_TEXT_CHARS + 1)).is_err());
+    }
+
+    #[test]
     fn an_ask_climbs_one_agent_at_a_time_and_ends_with_the_user() {
         for chain in rules_fixture()["chains"].as_array().unwrap() {
             let mut holder = None;
@@ -808,6 +902,8 @@ mod tests {
     #[test]
     fn a_reason_for_clearing_is_kept_in_the_resolution() {
         typed_alert(&agent_tool("answer_alert")["result"]["alert"]);
+        let surfaced = typed_alert(&agent_tool("surface_alert")["result"]["alert"]);
+        assert_eq!(surfaced.surfaced.len(), 1);
         let cleared = typed_alert(&agent_tool("clear_alert")["result"]["alert"]);
         assert_eq!(cleared.state, AlertState::Cleared);
         assert!(cleared.resolution.unwrap().text.is_some());

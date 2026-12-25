@@ -16,7 +16,7 @@ async function seedConversationExamples(page, theme) {
     const codex = { ...projectAgentRow.agents[0], project_role: "worker" };
     const claude = { ...codex, id: "claude-reviewer", ordinal: 2, provider: undefined, name: "Claude Code review" };
     const openCode = { ...codex, id: "opencode-agent", ordinal: 3, provider: "opencode", name: "OpenCode review" };
-    const row = { ...projectAgentRow, agents: [{ ...codex, name: "Codex implementation" }, claude, openCode] };
+    const row = { ...projectAgentRow, pinned_agent_id: null, agents: [{ ...codex, name: "Codex implementation" }, claude, openCode] };
     await cache.writeCached({ deviceId, entityId: row.entity_id, kind: "row" }, row);
     await cache.writeCached(feedAddress, { ...feed, items: [row], runs: [row] });
 

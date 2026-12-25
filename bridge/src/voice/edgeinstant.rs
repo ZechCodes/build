@@ -244,6 +244,11 @@ impl ProviderInput {
         self.heard_samples.div_ceil(u64::from(RATE) / 1000)
     }
 
+    /// Where the audio sent so far ends.
+    pub(super) fn sent_ms(&self) -> u64 {
+        self.sent_samples / (u64::from(RATE) / 1000)
+    }
+
     pub(super) fn takes_map(&self) -> bool {
         self.takes_map
     }
@@ -316,6 +321,11 @@ impl ProviderOutput {
     pub(super) fn input_opened(&mut self, heard_ms: u64) {
         self.heard.input_opened(heard_ms);
         self.passed_over.input_opened();
+    }
+
+    /// The audio sent so far ends at `sent_ms`.
+    pub(super) fn sent(&mut self, sent_ms: u64) {
+        self.heard.sent(sent_ms);
     }
 
     pub(super) fn ask_for_answer(&mut self, id: u64) {
@@ -535,6 +545,7 @@ impl ProviderOutput {
         )?;
         require(valid_id(event.item.id) && valid_id(event.response_id))?;
         self.last_turn = event.turn;
+        self.heard.reply_began();
         self.passed_over
             .turn_began(self.prompting.announcement_is_due());
         self.prompting.turn_began(event.turn);

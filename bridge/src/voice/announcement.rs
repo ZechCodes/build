@@ -117,7 +117,7 @@ impl Prompting {
     /// announcement, that counts as speaking.
     pub(super) fn answering(&mut self, user_asked: bool) {
         if matches!(std::mem::take(&mut self.update), Update::Kept) {
-            self.source = Source::Requested;
+            self.announced();
         } else if user_asked {
             self.source = Source::User;
         }

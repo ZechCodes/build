@@ -176,6 +176,13 @@ impl Session {
         }
     }
 
+    /// The server is asked for a reply while it gives another.
+    async fn is_busy(&mut self) {
+        let busy = json!({"type":"error", "error":{"type":"invalid_request_error",
+            "code":"conversation_already_has_active_response", "message":"busy"}});
+        send(&mut self.model, busy).await;
+    }
+
     async fn ignores(&mut self, events: &str) -> u64 {
         self.hears(events).await;
         self.ignored().await.0
@@ -193,6 +200,33 @@ impl Session {
         self.waiting = true;
         self.replying = false;
         self.shown("response.function_call_arguments.done").await
+    }
+
+    /// A reply that says something before it calls a function. Its sound can
+    /// still be playing when it ends.
+    async fn speaks_and_calls(&mut self) {
+        self.begins().await;
+        let (turn, reply, call) = (
+            self.turn,
+            format!("resp_{}", self.turn),
+            format!("call_{}", self.turn),
+        );
+        for event in [
+            json!({"type":"response.output_audio.delta", "turn":turn, "response_id":reply,
+                "item_id":format!("item_{turn}"), "output_index":0, "content_index":0, "rate":24000,
+                "sample_start":0, "sample_end":1920, "delta":STANDARD.encode([17; 3840])}),
+            json!({"type":"response.output_item.added", "turn":turn, "response_id":reply, "output_index":1,
+                "item":{"type":"function_call", "id":"call_item", "name":"find_tasks", "call_id":call}}),
+            json!({"type":"response.function_call_arguments.done", "turn":turn, "response_id":reply,
+                "output_index":1, "item_id":"call_item", "name":"find_tasks", "call_id":call,
+                "arguments":"{\"query\":\"Layout\"}"}),
+        ] {
+            send(&mut self.model, event).await;
+        }
+        self.ends("completed").await;
+        self.dropped_requests += 1;
+        self.waiting = true;
+        self.shown("response.output_audio.delta").await;
     }
 
     /// The model calls a function in the reply it was last asked for. Returns
@@ -544,9 +578,28 @@ async fn an_answer_that_speaks_a_late_announcement_cannot_change_anything() {
         let mut session = Session::open().await;
         session.announce("Task 7 is finished.").await;
         assert_eq!(session.answers().await, 1);
-        let busy = json!({"type":"error", "error":{"type":"invalid_request_error",
-            "code":"conversation_already_has_active_response", "message":"busy"}});
-        send(&mut session.model, busy).await;
+        session.is_busy().await;
+        let id = session.ignores(SPOKEN).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 1);
+        assert!(session.calls_unprompted().await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_announcement_the_server_was_twice_too_busy_for_cannot_change_anything() {
+    within(async {
+        let mut session = Session::open().await;
+        session.announce("Task 7 is finished.").await;
+        assert_eq!(session.answers().await, 1);
+        session.is_busy().await;
+        let id = session.ignores(SPOKEN).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 1);
+        session.is_busy().await;
+        session.begins().await;
+        session.ends("completed").await;
         let id = session.ignores(SPOKEN).await;
         session.answer(id).await;
         assert_eq!(session.answers().await, 1);
@@ -632,6 +685,7 @@ async fn speech_over_a_function_can_be_answered_long_after_a_mute() {
         let mut session = Session::open().await;
         session.speaks_a_while().await;
         session.mutes_and_unmutes().await;
+        session.speaks_a_while().await;
         session.calls_a_function().await;
         session.speaks_a_while().await;
         session.hears(OVER_A_FUNCTION).await;
@@ -642,6 +696,30 @@ async fn speech_over_a_function_can_be_answered_long_after_a_mute() {
         assert_eq!(session.answers().await, 1);
     })
     .await;
+}
+
+/// While a reply plays, the server keeps what is said over it, and can judge
+/// it seconds later, when the sound has ended and the function still runs.
+#[tokio::test]
+async fn speech_over_the_sound_is_not_offered_if_the_microphone_was_muted_since() {
+    for (muted, spoken) in [(true, false), (false, true)] {
+        within(async {
+            let mut session = Session::open().await;
+            session.speaks_and_calls().await;
+            session.speaks_a_while().await;
+            if muted {
+                session.mutes_and_unmutes().await;
+            }
+            for _ in 0..2 {
+                session.speaks_a_while().await;
+            }
+            session.hears(OVER_A_FUNCTION).await;
+            session.drops_the_calls().await;
+            session.hears(NOISE).await;
+            assert_eq!(session.ignored().await, (1, spoken), "muted: {muted}");
+        })
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -743,25 +821,7 @@ async fn an_announcement_waits_for_the_answer_and_for_function_results() {
 async fn words_before_a_function_can_be_interrupted_while_they_still_play() {
     within(async {
         let mut session = Session::open().await;
-        session.begins().await;
-        let pcm = STANDARD.encode([17; 3840]);
-        let audio = json!({"type":"response.output_audio.delta", "turn":1, "response_id":"resp_1",
-            "item_id":"item_1", "output_index":0, "content_index":0, "rate":24000,
-            "sample_start":0, "sample_end":1920, "delta":pcm});
-        send(&mut session.model, audio).await;
-        for event in [
-            json!({"type":"response.output_item.added", "turn":1, "response_id":"resp_1", "output_index":1,
-                "item":{"type":"function_call", "id":"call_item_1", "name":"find_tasks", "call_id":"call_1"}}),
-            json!({"type":"response.function_call_arguments.done", "turn":1, "response_id":"resp_1",
-                "output_index":1, "item_id":"call_item_1", "name":"find_tasks", "call_id":"call_1",
-                "arguments":"{\"query\":\"Layout\"}"}),
-        ] {
-            send(&mut session.model, event).await;
-        }
-        session.ends("completed").await;
-        session.dropped_requests += 1;
-        session.waiting = true;
-        session.shown("response.output_audio.delta").await;
+        session.speaks_and_calls().await;
         let stop = json!({"type":"edgeinstant.playback.stop_requested", "turn":1,
             "response_id":"resp_1", "emitted_samples":1920, "played_samples":960, "reason":"yield"});
         send(&mut session.model, stop).await;

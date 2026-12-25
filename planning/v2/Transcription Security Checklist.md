@@ -1,0 +1,31 @@
+# Transcription security checklist
+
+Scope: #556's transcription of recordings on the machine: the `transcription.*`
+operations of wire 3.72.0, their settings and server key, the server and command
+transcribers, and the composer and Settings that use them. Build's own engine
+(#557) adds its own checklist.
+
+**Scoped score: 100/100** (ten points each).
+
+A recording that becomes text is never sent as a message, so
+[Voice Messages](<Voice Messages Security Checklist.md>) and its delivery rules
+are unchanged. Two things are the owner's decision, as the settings say: a server
+on another machine receives the audio, and a command runs as Build's own user
+with that user's access.
+
+| # | Control | Evidence |
+|---|---|---|
+| 1 | Off until the owner turns it on, and choosing a transcriber takes the authority every other write needs. `start`, `configure` and `cancel` need the `bridge:write` scope, checked by `authorize_resource` (`http/runtime.rs`) as for `settings.set`; an operation no one classified is refused. | `starts_off_and_keeps_what_was_saved`, `off_takes_no_recording_and_still_runs_a_test`; the classification in `api/effects.rs`, held complete by its own tests |
+| 2 | The server key is stored readable by its owner alone, never answered and never printed. A settings file that others can read, or that is a link, is not used. | `the_file_is_owner_only_and_an_unsafe_one_is_not_read`, `the_key_is_never_answered_or_printed`, `configuring_never_answers_the_key`; `transcriptionPanel.test.js`: "saves a server and its key, and keeps the key out of the page and the cache" |
+| 3 | The key and audio go to the chosen address or nowhere: no redirect is followed and no proxy used. A key needs `https` or a server on the machine itself, and is dropped when the address changes to another origin. | `never_follows_a_redirect`, `sends_no_authorization_without_a_key`, `a_key_needs_https_unless_the_server_is_this_machine`, `a_key_stays_with_its_server` |
+| 4 | A command runs by its full path with its arguments as given, never through a shell, and is started through `core_dump::command`. It gets a short list of environment variables, so none of the bridge's secrets. | `answers_what_the_program_printed_for_arguments_no_shell_read`, `gives_the_program_none_of_the_bridges_other_variables`, `the_recording_comes_last_unless_an_argument_places_it`; the core dump guard test |
+| 5 | Nothing a command started outlives it. Its whole process group is killed at its end, at a limit and on cancel. | `ends_with_the_program_and_kills_what_it_left_running`, `dropping_the_run_kills_the_whole_group`, `stops_a_program_that_prints_without_end` |
+| 6 | Work is bounded: 5 MiB of audio, 64 KiB of text, a bounded server answer, 120 seconds, two jobs at once and 32 kept. The app ends a recording at 2:30. | `refuses_silence_of_no_length_and_audio_past_the_limit`, `says_why_the_server_gave_no_text`, `stops_at_the_time_limit_and_forgets_the_answer_later`, `runs_two_at_once_and_cancelling_frees_a_place`, `keeps_a_bounded_number_of_finished_jobs`; `voiceRecorder.test.js`: "ends by itself, keeps what was recorded and says what the limit was" |
+| 7 | Audio on disk is brief and private: only a command needs a file, in a 0700 folder, 0600, deleted when the run ends in any way, and swept at the next start if the bridge was killed. | `a_recording_is_the_owners_alone_and_goes_with_its_folder`, `a_failed_command_leaves_no_recording`, `opening_removes_what_a_killed_bridge_left` |
+| 8 | Audio, transcripts and keys are not logged or journaled. A command's error output is discarded, since it may hold a transcript, and none of the operations is one the write journal keeps. | `debug_never_prints_audio`; by inspection, the transcription code writes no log line, and `ACK_CONFIRM_METHODS` names no `transcription.*` operation |
+| 9 | What comes in is checked. Audio must be exactly one format, so no transcriber parses a file a client made up. The answer must be plain text without control characters. It joins the draft as typed text and is sent only by the person. | `takes_exactly_the_one_format`, `refuses_audio_that_is_not_the_one_format`, `refuses_what_is_not_text`; `voiceMessage.test.js`: "adds the text after the draft and gives up the recording, sending nothing" |
+| 10 | The person is told who hears them and loses nothing. Settings names the server that receives the audio, a failure says why and keeps the recording, and a discarded recording's text is dropped. | `browser/transcription.test.js`: "sets up and tests a server"; `voiceMessage.test.js`: "keeps a recording that failed, says why, and tries it again", "drops text that arrives after the recording was discarded" |
+
+## Validation record
+
+@@VALIDATION@@

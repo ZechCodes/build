@@ -36,7 +36,7 @@ const NEUTRAL = [
 ];
 
 const GROUNDS = ["--app", "--inbox", "--chat", "--raised", "--input", "--hover"];
-const STATUS = ["--green", "--red", "--amber", "--violet", "--progress-blue"];
+const STATUS = ["--green", "--red", "--amber", "--violet"];
 
 const tokens = themeTokens();
 const themes = ["light", "dark"];
@@ -89,7 +89,7 @@ describe("palette contrast", () => {
   });
 
   it.each(themes)("keeps warning, error, success and diff colours distinct from each other and from mint in %s", (theme) => {
-    const distinct = ["--accent", "--green", "--red", "--amber", "--violet", "--progress-blue", "--add-ink", "--del-ink"]
+    const distinct = ["--accent", "--green", "--red", "--amber", "--violet", "--add-ink", "--del-ink"]
       .map((name) => tokens[theme][name]);
     expect(new Set(distinct).size).toBe(distinct.length);
     expect(ratio(theme, "--add-ink", "--green-bg")).toBeGreaterThanOrEqual(4.5);

@@ -1,0 +1,110 @@
+/* How far the tasks around a task have got: a row each for what it waits on, its
+   own pieces and what it blocks (core/trackerTaskProgressRender.js), on the board's
+   cards and the Dashboard. The rows share their columns, so icons, counters, dashes
+   and labels line up whatever each says. */
+.task-progress-rows { display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; gap:5px 6px; }
+.task-progress {
+  display:grid; grid-column:1 / -1; grid-template-columns:subgrid; align-items:center;
+  color:var(--ink2); font-size:11px; line-height:1.3;
+}
+.task-progress-icon svg { display:block; width:14px; height:14px; }
+.task-progress-label { color:var(--dim); text-align:end; white-space:nowrap; }
+
+/* One line: the dashes give way to the label, down to 4px each. */
+.task-progress-dashes {
+  container:task-dashes / inline-size;
+  display:flex; align-items:center; gap:2px; min-width:0;
+}
+.task-progress-dash {
+  counter-increment:progress-left -1; flex:1 1 4px; min-width:4px; max-width:16px; height:4px; border-radius:2px;
+  background:var(--dash);
+}
+/* The container keeps counters to itself, so the count starts inside it. */
+.task-progress-dash:first-child { counter-reset:progress-left var(--progress-total); }
+[data-progress-state="done"] { --dash:var(--green); }
+[data-progress-state="under-way"] { --dash:var(--amber); }
+[data-progress-state="not-started"] { --dash:var(--dim); }
+[data-progress-state="unknown"] { --dash:var(--line3); }
+[data-progress-kind="blockers"] :is([data-progress-state="under-way"], [data-progress-state="not-started"]) { --dash:var(--red); }
+
+/* core/taskProgressPulse.js keeps every dash on the same beat. Held still, under
+   way is a hollow dash. */
+@media (prefers-reduced-motion:no-preference) {
+  [data-progress-state="under-way"] { animation:task-progress-pulse 1.5s ease-in-out infinite; }
+}
+@keyframes task-progress-pulse { 50% { opacity:.3; } }
+@media (prefers-reduced-motion:reduce) {
+  [data-progress-state="under-way"] {
+    background:color-mix(in srgb,var(--dash) 25%,transparent); box-shadow:inset 0 0 0 1px var(--dash);
+  }
+}
+
+/* The mark for the rest. A hidden dash leaves the count alone, so the mark says
+   what is left out here, and what is past the most dashes a row holds. */
+.task-progress-overflow { display:none; flex:none; margin-inline-start:2px; font-variant-numeric:tabular-nums; }
+.task-progress-overflow::before { content:"+" counter(progress-left); }
+.task-progress-overflow[data-past-limit] { display:block; }
+
+/* What fits. A dash and its gap take 6px and the mark up to 32px, so n dashes and
+   the mark fit from 6n + 32, where a row of n + 5 fits without one. Each step holds
+   below the width the next needs, and keeps a longer row's first n. */
+@container task-dashes (max-width:67.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(9)) > .task-progress-dash:nth-child(n + 4) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(9)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:79.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(12)) > .task-progress-dash:nth-child(n + 7) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(12)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:91.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(14)) > .task-progress-dash:nth-child(n + 9) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(14)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:103.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(16)) > .task-progress-dash:nth-child(n + 11) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(16)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:115.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(18)) > .task-progress-dash:nth-child(n + 13) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(18)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:127.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(20)) > .task-progress-dash:nth-child(n + 15) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(20)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:145.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(22)) > .task-progress-dash:nth-child(n + 17) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(22)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:163.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(25)) > .task-progress-dash:nth-child(n + 20) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(25)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:187.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(28)) > .task-progress-dash:nth-child(n + 23) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(28)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:211.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(32)) > .task-progress-dash:nth-child(n + 27) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(32)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:235.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(36)) > .task-progress-dash:nth-child(n + 31) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(36)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:259.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(40)) > .task-progress-dash:nth-child(n + 35) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(40)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:283.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(44)) > .task-progress-dash:nth-child(n + 39) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(44)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:307.98px) {
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(48)) > .task-progress-dash:nth-child(n + 43) { display:none; }
+  .task-progress-dashes:has(> .task-progress-dash:nth-child(48)) > .task-progress-overflow { display:block; }
+}
+@container task-dashes (max-width:331.98px) {
+  .task-progress-dashes:has(> [data-past-limit]) > .task-progress-dash:nth-child(n + 47) { display:none; }
+  .task-progress-dashes:has(> [data-past-limit]) > .task-progress-overflow { display:block; }
+}

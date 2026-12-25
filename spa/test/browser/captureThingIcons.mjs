@@ -4,7 +4,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { chatOverviewModuleGroups, loadChatOverviewModules, seedChatOverview } from "./chatOverviewSeed.mjs";
 
 const directory = process.env.CAPTURE_DIR || "/tmp/thing-icons-evidence";
 await mkdir(directory, { recursive: true });
@@ -59,7 +58,7 @@ async function attempt(name, draw) {
   try { await draw(); } catch (error) { process.exitCode = 1; console.error("%s failed:", name, error); }
 }
 
-const session = await openLayoutSession({ moduleGroups: [...chatOverviewModuleGroups(), MODULES].map(Object.values) });
+const session = await openLayoutSession({ moduleGroups: [APP, MODULES].map(Object.values) });
 try {
   for (const [label, viewport] of VIEWPORTS) {
     for (const theme of ["light", "dark"]) {
@@ -73,14 +72,5 @@ try {
         await page.screenshot({ path: join(directory, `surfaces-${label}-${theme}.png`), fullPage: true });
       }, viewport));
     }
-    await attempt(`strip ${label}`, () => session.withPage(async ({ page, basePath }) => {
-      const shell = `<div id="shell"><div id="view"><div id="view-head"><header id="toolbar"></header><nav id="dir-rail"></nav></div>
-        <div id="view-body"><main id="root"></main><aside id="agent-rail" aria-label="Agents"></aside></div></div></div>`;
-      await mountLayout(page, shell, { basePath });
-      await loadChatOverviewModules(page, basePath);
-      await page.evaluate(seedChatOverview);
-      await page.locator(".rail-bubble-add").waitFor();
-      await page.screenshot({ path: join(directory, `strip-${label}.png`) });
-    }, viewport));
   }
 } finally { await session.close(); }

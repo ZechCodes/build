@@ -14,6 +14,14 @@ impl Task {
             && set_by != LevelSetBy::User
     }
 
+    /// Write down an unwatch from before levels as the user's choice (#559).
+    /// The record alone reads as muted by Build, which is what a task nobody
+    /// chose a level for says too; the timeline tells the two apart.
+    pub(crate) fn keep_unwatched_by_the_user(&mut self) -> bool {
+        self.level_and_chooser() == (AttentionLevel::Muted, LevelSetBy::Build)
+            && self.set_level(AttentionLevel::Muted, LevelSetBy::User)
+    }
+
     /// Move work given to the user to Messages, answering the `watched` event
     /// that says so. Record it before the assignment: news counts from here,
     /// so the assignment is the first thing on the task they have not read.

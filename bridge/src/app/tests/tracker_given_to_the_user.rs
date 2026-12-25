@@ -6,7 +6,7 @@ use super::project_agent::project_agent;
 use super::tracker::{filed, tracked};
 use super::web_push::{act, listening, sent};
 use super::*;
-use crate::alert::{AttentionLevel, LevelSetBy};
+use crate::alert::{AttentionLevel, LevelSetBy, RecordedLevel};
 use crate::mcp::BridgeAction;
 use crate::tracker::{Actor, Assignee, Task, TaskEvent, TaskEventKind};
 
@@ -285,4 +285,100 @@ fn the_upgrade_shows_work_whose_assignment_was_never_written_down() {
     assert_eq!(follow(&f), 1);
     assert_eq!(f.unread(&id), 1);
     assert_eq!(f.kinds(&id), ["created", "tracked", "watched", "assigned"]);
+}
+
+/// Take away what only a bridge with levels writes: before them an unwatch
+/// was a flag on the task and an entry on its timeline.
+fn forget_level(f: &Fixture, id: &str) {
+    let mut task = f.stored(id);
+    task.recorded_level = RecordedLevel::default();
+    let store = f.state.tracker_store().unwrap();
+    store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    assert_eq!(f.stored(id).level_and_chooser().1, LevelSetBy::Build);
+}
+
+/// An unwatch is the user picking the level (#559), and their latest word on
+/// it is the one that stands.
+#[test]
+fn the_upgrade_leaves_a_task_the_user_unwatched_alone() {
+    for watched_again in [false, true] {
+        let mut f = fixture();
+        let id = f.agent_files(None);
+        f.agent_assigns(&id, user());
+        f.call("tasks.unwatch", json!({ "task_id": id }));
+        if watched_again {
+            f.call("tasks.watch", json!({ "task_id": id }));
+        }
+        forget_level(&f, &id);
+        let kinds = f.kinds(&id);
+
+        assert_eq!(follow(&f), 0);
+
+        let level = f.stored(&id).level();
+        if watched_again {
+            assert_eq!(level, AttentionLevel::Messages);
+        } else {
+            assert_eq!(level, AttentionLevel::Muted);
+            assert_eq!(f.inbox_unread(&id), None);
+        }
+        assert_eq!(f.kinds(&id), kinds, "nothing is written about it");
+    }
+}
+
+/// Only the user's own unwatch is their choice, and only while it is the
+/// latest thing said about watching.
+#[test]
+fn the_upgrade_follows_work_somebody_else_unwatched() {
+    let mut f = fixture();
+    let agent = Actor::Agent {
+        agent_id: f.who.1.clone(),
+    };
+    for unwatched_by in [agent, Actor::Build] {
+        let id = older(&mut f, |_| {});
+        let events = [
+            (Actor::User, TaskEventKind::Unwatched),
+            (Actor::User, TaskEventKind::Watched),
+            (unwatched_by.clone(), TaskEventKind::Unwatched),
+        ]
+        .map(|(actor, kind)| TaskEvent::new(&id, actor, kind, json!({}), "2026-12-24T00:00:00Z"));
+        let store = f.state.tracker_store().unwrap();
+        store
+            .save_tracker_task_activity(&f.stored(&id), &[], &events)
+            .unwrap();
+
+        assert_eq!(follow(&f), 1, "{unwatched_by:?}");
+        assert_eq!(f.stored(&id).level(), AttentionLevel::Messages);
+    }
+}
+
+/// The unwatch still counts when the task is given to the user after the
+/// upgrade, whether or not it was theirs, or unfinished, when it ran.
+#[test]
+fn work_unwatched_before_the_upgrade_stays_muted_when_assigned_after_it() {
+    for (theirs, finished) in [(true, false), (false, false), (false, true)] {
+        let mut f = fixture();
+        let id = f.agent_files(None);
+        f.call("tasks.watch", json!({ "task_id": id }));
+        f.call("tasks.unwatch", json!({ "task_id": id }));
+        if theirs {
+            f.agent_assigns(&id, user());
+        }
+        if finished {
+            f.call("tasks.update", json!({ "task_id": id, "status": "done" }));
+        }
+        forget_level(&f, &id);
+
+        assert_eq!(follow(&f), 0);
+        if finished {
+            f.call("tasks.update", json!({ "task_id": id, "status": "ready" }));
+        }
+        f.agent_assigns(&id, user());
+
+        assert_eq!(
+            f.stored(&id).level_and_chooser(),
+            (AttentionLevel::Muted, LevelSetBy::User),
+            "theirs: {theirs}, finished: {finished}"
+        );
+        assert_eq!(f.inbox_unread(&id), None);
+    }
 }

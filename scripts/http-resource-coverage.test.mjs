@@ -486,7 +486,7 @@ const sourceFingerprintParts = {
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
   // #538: an alert's button goes to its message through the markers' jump; no RPC, parameter or producer changes.
-  "core/agentRail.js": ["6367d972", "5a30c310", "1ab4a5e2", "801433af", "6882074e", "ebe6a622", "61e753a9", "daa451f7"],
+  "core/agentRail.js": ["0d8e8ce3", "bad33cc2", "ae225b52", "c6863e15", "3f6db87d", "b66864b4", "b35231f0", "829941ac"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -653,7 +653,7 @@ const sourceFingerprintParts = {
   "core/peerLink.js": ["5e5d7e8e", "f37c5c05", "b61c695e", "d2bf7059", "b5a26e01", "a44753aa", "10d98108", "0e6618a9"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   "core/projectAgentsCache.js": ["a7c5f4b5", "321ecafb", "b30fd292", "07302c6b", "1f62638a", "c16708ff", "94bfaa24", "4e46db17"],
-  "core/projectAgentSetting.js": ["d7a730e9", "89492a02", "6caa5c03", "de70ec63", "aa3d5947", "63ede5d1", "a7cf9938", "6d46faa8"],
+  "core/projectAgentSetting.js": ["534ea16c", "1951c0d2", "9bc6eae4", "30975f66", "173eaa77", "b01708ca", "368f4717", "c02488e1"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   "core/projectConsole.js": ["0fa4c64d", "37fc0269", "c7ad6375", "319a8233", "cd85e0f0", "7370e348", "880d723b", "8f2adcfa"],
   // #277: calls the reading function its view hands it; names no method.
@@ -719,7 +719,7 @@ const sourceFingerprintParts = {
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
   // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
-  "core/shell.js": ["b42ff511", "8be6e92d", "54ae4e0d", "95df542f", "ff7aaf9e", "9a10a7d7", "a45a5f86", "677c18b6"],
+  "core/shell.js": ["c3baece7", "12202f85", "2df83abb", "04f762ac", "bd7e4d3b", "1c7189d9", "b3244c2e", "35716c6e"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.

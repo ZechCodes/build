@@ -359,16 +359,17 @@ for (const { name, ...viewport } of devices) {
     });
   }, 40_000);
 
-  for (const [label, target] of [
-    ["Tester", { name: "workspace", workspaceId: "busy", agent: "tester" }],
-    ["Late arrival", { name: "project", projectId: "build", agent: "late" }],
-  ]) it(`opens ${label} with the owning page on a ${name}`, async () => {
+  // The menu stands on another workspace of the project, which only the project's agent goes with.
+  for (const [label, page, moves] of [
+    ["Tester", "its own page", [{ name: "workspace", workspaceId: "busy", agent: "tester" }]],
+    ["Late arrival", "the page on screen", []],
+  ]) it(`opens ${label} over ${page} on a ${name}`, async () => {
     await withMenu(async (page, menu) => {
       await activate(menu.agent(label));
       await menu.popup.waitFor({ state: "detached" });
       await page.waitForFunction(() => window.__layoutModules.layout.layoutState().face === "detail");
       await page.waitForFunction(() => document.activeElement?.closest("#conversation-host"));
-      expect(await navigations(page)).toMatchObject([target]);
+      expect(await navigations(page)).toMatchObject(moves);
     });
   }, 40_000);
 

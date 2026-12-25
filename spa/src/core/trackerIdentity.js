@@ -3,7 +3,7 @@
 import { esc } from "./text.js";
 import { hashFromRoute } from "./router.js";
 import { actorName } from "./trackerLineWords.js";
-import { harnessIconHtml } from "./harnessIcon.js";
+import { agentIconHtml } from "./harnessIcon.js";
 import { isProjectActor, taskAvatarHtml } from "./taskAvatar.js";
 import { agentFromGroups, agentModelBadgeHtml } from "./agentModelBadge.js";
 
@@ -46,7 +46,7 @@ export function actorHref(actor, context = {}) {
 const actorMarkHtml = (actor, context, id) => {
   if (projectActor(actor, id, context)) return taskAvatarHtml({ kind: "project_agent" }, context);
   const provider = context.identities?.[id]?.provider || context.agentProviders?.[id];
-  return provider ? harnessIconHtml(provider) : "";
+  return provider ? agentIconHtml({ provider }) : "";
 };
 
 function actorLinkHtml(href, label, openChat) {

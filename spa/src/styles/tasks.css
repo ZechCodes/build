@@ -627,10 +627,6 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-avatar.is-harness { background:none; }
 .task-avatar .rail-harness-icon,
 .task-avatar .rail-harness-icon svg { width:18px; height:18px; }
-/* The project's own agent wears the project's initial in a squared-off box —
-   the same face the rail gives its bubble (.rail-bubble-project), so the page
-   and the strip agree about whose agent this is. */
-.task-avatar.is-project { border-radius:8px; }
 .task-comment-card {
   flex:1; min-width:0;
   --task-comment-background:var(--panel);
@@ -645,7 +641,6 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-entry-head { display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:12px; line-height:18px; color:var(--ink2); }
 .task-comment-author { display:flex; align-items:center; gap:6px; min-width:0; }
 .task-comment-author > strong { min-width:0; }
-.task-comment-author > .task-avatar.is-project { border-radius:4px; }
 /* The card bounds its floating identity. Sticky offsets start inside the
    surface's top padding, as for the page head above; its measured height also
    follows wrapped titles and labels. Bleed sideways without moving the text. */
@@ -944,7 +939,6 @@ a.thread-task-action:focus-visible, a.thread-task-notice:focus-visible {
 .thread-task-actor-mark { display:inline-flex; width:13px; height:13px; align-items:center; justify-content:center; margin-right:3px; vertical-align:-2px; }
 .thread-task-actor-mark .rail-harness-icon,
 .thread-task-actor-mark .rail-harness-icon svg { width:13px; height:13px; }
-.thread-task-actor-mark.is-project { border-radius:3px; background:var(--panel2); font-size:9px; font-weight:700; }
 .thread-task-line-title {
   flex:0 1 auto; min-width:0;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;

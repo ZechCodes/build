@@ -88,8 +88,8 @@ describe("the surfaces that print it", () => {
   });
 
   it("names the assignee on the task's own rail", () => {
-    expect(text(assigneeHtml(PROJECT, reading))).toBe("BBuild");
-    expect(assigneeHtml(PROJECT, reading)).toContain("is-project");
+    expect(text(assigneeHtml(PROJECT, reading))).toBe("Build");
+    expect(assigneeHtml(PROJECT, reading)).toContain('data-harness-icon="project"');
   });
 
   // The line that started it: #49's notice, which was right all along. Both

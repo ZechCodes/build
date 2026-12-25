@@ -117,7 +117,7 @@ const initialOf = (text) => String(text || "").trim().slice(0, 1).toUpperCase();
 
 const titleAttribute = (title) => (title ? ` title="${esc(title)}"` : "");
 
-const AVATAR_DEFAULTS = Object.freeze({ kind: "initial", initial: "", provider: "", isProjectAgent: false, title: "" });
+const AVATAR_DEFAULTS = Object.freeze({ kind: "initial", initial: "", provider: "", isProjectAgent: false, projectBadge: null, title: "" });
 
 /**
  * The face beside a message.
@@ -125,18 +125,19 @@ const AVATAR_DEFAULTS = Object.freeze({ kind: "initial", initial: "", provider: 
  * `harness` is an agent, drawn as the harness it runs on — the mark the rest
  * of the app already gives it (core/harnessIcon.js). With no provider known
  * there is nothing to draw one from, and the initial says as much as a guess
- * would. The project's own agent is one of these, and wears the project's icon.
+ * would. The project's own agent is one of these, and wears its
+ * project's badge.
  * `project` is a sender known only by its project's name, its initial squared
  * off. `user` draws the person glyph for an identified user.
  * Everything else is an initial in a circle.
  */
 export function chatAvatarHtml(given = {}) {
-  const { kind, initial, provider, isProjectAgent, title } = { ...AVATAR_DEFAULTS, ...given };
+  const { kind, initial, provider, isProjectAgent, projectBadge, title } = { ...AVATAR_DEFAULTS, ...given };
   if (kind === "user") {
     return `<span class="thread-avatar chat-avatar is-user"${titleAttribute(title)} aria-hidden="true">${ICON_USER}</span>`;
   }
   if (kind === "harness" && (provider || isProjectAgent)) {
-    return `<span class="thread-avatar chat-avatar is-harness"${titleAttribute(title)} aria-hidden="true">${agentIconHtml({ provider, isProjectAgent })}</span>`;
+    return `<span class="thread-avatar chat-avatar is-harness"${titleAttribute(title)} aria-hidden="true">${agentIconHtml({ provider, isProjectAgent, projectBadge })}</span>`;
   }
   const shape = kind === "project" ? " is-project" : "";
   return `<span class="thread-avatar chat-avatar${shape}"${titleAttribute(title)} aria-hidden="true">${esc(initialOf(initial))}</span>`;

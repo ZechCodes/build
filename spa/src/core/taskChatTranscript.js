@@ -22,6 +22,7 @@ import { createOpeningPosition } from "./openingPosition.js";
 import { keepEndInView } from "./keepEndInView.js";
 import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
 import { taskChatItems } from "./taskChatModel.js";
+import { projectBadgeSignature } from "./environmentIdentity.js";
 import { taskChatItemHtml } from "./taskChatRender.js";
 import { createTaskChatPlace } from "./taskChatPlace.js";
 
@@ -41,6 +42,7 @@ function sameValues(left, right) {
 
 function sameDrawnContext(left, right) {
   return left.projectName === right.projectName
+    && projectBadgeSignature(left.projectBadge) === projectBadgeSignature(right.projectBadge)
     && left.pendingRows === right.pendingRows
     && left.outgoing.rows === right.outgoing.rows
     && left.taskSecrets === right.taskSecrets

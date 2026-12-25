@@ -69,7 +69,7 @@ import { subscribeCache } from "./localCache.js";
 import { NO_REVIEW_SUPPORT, readReviewSupport, reviewSupportAddress } from "./taskReviewSupport.js";
 
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
-import { projectEnvironmentIdentity } from "./environmentIdentity.js";
+import { projectBadgeIdentity, projectEnvironmentIdentity } from "./environmentIdentity.js";
 
 import { closeWorkspaceActions, paintWorkspaceActions } from "./toolbarWorkspaceActions.js";
 import { positionToolbarPopup, watchToolbarPopup } from "./toolbarPopup.js";
@@ -325,7 +325,7 @@ function scopeToRoute(key) {
 }
 
 function drawToolbar(host, shown, entering) {
-  const { deviceName, environmentIdentity, workspaceLock, ...structure } = shown;
+  const { deviceName, environmentIdentity, projectBadge, workspaceLock, ...structure } = shown;
   const signature = JSON.stringify(structure);
   if (!entering && signature === paintedIdentity && host.querySelector(".toolbar")) return;
   paintedIdentity = signature;
@@ -350,6 +350,7 @@ const shownIdentity = (standing) => ({
   currentHash: currentHash(),
   deviceName: projectDeviceName(App.route, App.devices),
   environmentIdentity: projectEnvironmentIdentity(projectFor(standing.projectKey), feed.projects, { ...environmentNavigation, devices: App.devices }),
+  projectBadge: projectBadgeIdentity(projectFor(standing.projectKey)),
   workspaceLock: standing.kind === "workspace" ? standingWorkspaceLock() : null,
 });
 

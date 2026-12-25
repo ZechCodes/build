@@ -17,6 +17,7 @@
 
 import { agentDisplayName, agentName } from "./agentName.js";
 import { agentIsRunning } from "./agentRunning.js";
+import { projectBadgeIdentity } from "./environmentIdentity.js";
 import { agentStanding } from "./agentStanding.js";
 import { conversationUnreadCount, conversationIsWatched } from "./conversationUnread.js";
 import { freshestRosters } from "./inboxRoster.js";
@@ -77,7 +78,10 @@ function doneFacts(agent) {
   return { done: agent.state === "ended" || doneAtMs !== null, doneAtMs };
 }
 
-function chatRow({ place, agent, isProjectAgent }, projectNames) {
+/** What a row says of its project: its name, and the badge its own agent wears. */
+const projectFactsOf = (project) => ({ project: projectNameOf(project) || projectIdOf(project), projectBadge: projectBadgeIdentity(project) });
+
+function chatRow({ place, agent, isProjectAgent }, projectFacts) {
   return {
     key: chatRowKey(place.projectKey, agent.id),
     kind: CHAT_ROW,
@@ -95,7 +99,7 @@ function chatRow({ place, agent, isProjectAgent }, projectNames) {
     pinned: place.pinnedAgentId === agent.id,
     isProjectAgent,
     projectKey: place.projectKey,
-    project: projectNames.get(place.projectKey) || place.page.projectId,
+    ...(projectFacts.get(place.projectKey) || { project: place.page.projectId, projectBadge: null }),
     name: isProjectAgent && !agentName(agent) ? "Project Agent" : agentDisplayName(agent),
     route: conversationRoute({ ...place.page, agentId: agent.id }),
     unreadCount: conversationUnreadCount(agent),
@@ -125,11 +129,11 @@ function listedAgents({ projects, workspaces, items, runs }) {
 }
 
 function chatRows(input, isListed) {
-  const projectNames = new Map(input.projects.map((project) => [project.projectKey, projectNameOf(project)]));
+  const projectFacts = new Map(input.projects.map((project) => [project.projectKey, projectFactsOf(project)]));
   const rows = new Map();
   for (const listed of listedAgents(input)) {
     if (!listed.agent?.id || !isListed(listed.agent)) continue;
-    const row = chatRow(listed, projectNames);
+    const row = chatRow(listed, projectFacts);
     if (!rows.has(row.key)) rows.set(row.key, row);
   }
   return [...rows.values()];

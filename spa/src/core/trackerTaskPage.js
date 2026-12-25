@@ -42,6 +42,7 @@ import { isFinished, isPullRequestTask, taskCommentRestriction } from "./tracker
 import { timelineRows } from "./trackerTimeline.js";
 import { taskLinkRows } from "./trackerLinks.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
+import { projectBadgeAt } from "./environmentIdentity.js";
 import { agentLabels, agentProviders, projectName, assignableAgents } from "./trackerAssignee.js";
 import {
   COMMENT_INPUT_ID,
@@ -467,6 +468,7 @@ export function mountTaskPage(host, options) {
     deviceId: state.deviceId,
     projectId: state.projectId,
     projectName: projectName(state.feed(), state.projectKey),
+    projectBadge: projectBadgeAt(state.feed(), state.projectKey),
     rows: [...state.rows, ...outgoing.read().rows, ...secretComment.pendingRows()],
     pendingBody: bodySecrets.pending(),
     taskSecrets: taskSecrets.model(),

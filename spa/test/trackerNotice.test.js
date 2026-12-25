@@ -382,8 +382,9 @@ describe("project workers on task notices", () => {
 
   it("retains the project mark for a cached coordinator", () => {
     const line = html(stated("project-pin"), { place: PLACE, projectName: "Build",
+      projectBadge: { key: "d/env-1", name: "Build" },
       agentModels: { "project-pin": { project_role: "coordinator", provider: "codex_app_server" } } });
     expect(line.querySelector(".thread-task-agent-name").textContent).toBe("Build");
-    expect(line.querySelector('.thread-task-actor-mark [data-harness-icon="project"] svg.lucide-folders')).not.toBeNull();
+    expect(line.querySelector('.thread-task-actor-mark [data-harness-icon="project"] .identity-badge')).not.toBeNull();
   });
 });

@@ -72,6 +72,7 @@ const HEAD_DEFAULTS = Object.freeze({
   heading: null,
   provider: "",
   isProjectAgent: false,
+  projectBadge: null,
   scope: null,
   project: null,
   controlsHtml: "",

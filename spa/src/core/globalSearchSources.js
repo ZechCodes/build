@@ -37,7 +37,6 @@ function agentRow(agent, facts) {
   return {
     key: agent.key,
     kind: "agent",
-    isProjectAgent: agent.isProjectAgent,
     name: agent.name,
     ...placeOf(facts, agent.project),
     context: agent.detail || "",

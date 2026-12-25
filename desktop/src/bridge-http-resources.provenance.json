@@ -1,12 +1,12 @@
 {
-  "sourceTask": 462,
-  "sourceCommit": "d8833603f5d73d4d789ae98061e0b9057f455995",
+  "sourceTask": 556,
+  "sourceCommit": "ba3367accdb7f3eb1daac0f4e56d538da6c5819c",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "c0a819cb7d3b6f1a92e0fe2b12317bf5bb3e42feb245d95748def238d87ca2ac",
+  "sha256": "9feff192d37924a51afb45d504bfb1936f291cd6ccbe073e42af887e40c2bc9a",
   "predecessor": {
-    "sourceTask": 423,
-    "sourceCommit": "538f2f51692faf5ec186e6854e76ed67a77ce0d4",
-    "sha256": "07d9234ca481f587f2bf6c82a0702bcb4afb786e5e1a8e160825d7419a865120"
+    "sourceTask": 462,
+    "sourceCommit": "d8833603f5d73d4d789ae98061e0b9057f455995",
+    "sha256": "c0a819cb7d3b6f1a92e0fe2b12317bf5bb3e42feb245d95748def238d87ca2ac"
   },
-  "scope": "#462 packages the 205-operation manifest: the list of where the user's own messages are. It is optional, because older bridges have none."
+  "scope": "#556 packages the 210-operation manifest: recordings turned into text on the device. The five operations are optional, because older bridges have none."
 }

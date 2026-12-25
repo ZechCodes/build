@@ -11,11 +11,11 @@ const json = (path) => JSON.parse(read(path));
 const bytes = (n) => 4 * Math.ceil(n / 3) + 65536;
 const requestOverrides = new Map([
   ["secrets.create", 65536], ["secrets.edit", 65536], ["secrets.inventory", 8192], ["tasks.secretDetail", 8192],
-  ["tasks.attach", bytes(5 * 1048576)], ["thread.attach", bytes(5 * 1048576)],
+  ["tasks.attach", bytes(5 * 1048576)], ["thread.attach", bytes(5 * 1048576)], ["transcription.start", bytes(5 * 1048576)],
   ["fs.uploadChunk", bytes(4 * 1048576)], ["fs.write", bytes(1048576)],
 ]);
-// Attachment metadata and upload progress have small replies without file bytes.
-const smallReplies = new Set(["tasks.attach", "thread.attach", "fs.uploadChunk"]);
+// Attachment metadata, started jobs and upload progress have small replies without file bytes.
+const smallReplies = new Set(["tasks.attach", "thread.attach", "transcription.start", "fs.uploadChunk"]);
 const eventMethods = new Set([
   "session.hello", "changes.subscribe", "changes.unsubscribe", "writes.subscribe",
   "fs.uploadBegin", "fs.uploadChunk", "fs.uploadFinish", "fs.uploadAbort",

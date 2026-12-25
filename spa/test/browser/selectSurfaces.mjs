@@ -32,6 +32,7 @@ export const SELECT_SOURCES = {
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite",
   "core/trackerAssigneeControl.js": "task controls",
   "core/trackerTaskInfo.js": "task controls / Task info",
+  "core/transcriptionPanel.js": "device settings",
   "core/workspaceReviewForm.js": "Request review",
   "sheets/environmentSettings.js": "environment settings",
   "sheets/newRepo.js": "new project",
@@ -43,7 +44,7 @@ export const SELECT_SOURCES = {
 export const SELECT_SURFACES = [
   { name: "project Terminal", selectors: ['[aria-label="Terminal source"]'] },
   { name: "local settings", selectors: ["#creationdev", "#defprovider", "[data-harness-model]", "[data-harness-effort]"] },
-  { name: "device settings", selectors: ["#device-transport", "[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
+  { name: "device settings", selectors: ["#device-transport", "[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]', "#transcription-mode", "#transcription-transcriber"] },
   { name: "task controls", selectors: ["#task-status", "#task-priority", "[data-waiting-choice]", "#assign-assignee", "#assign-isolation", "#assign-choice-provider", "#assign-choice-model", "#assign-choice-effort", "#capture-project", "#create-work-isolation", ".diffsort-select", "select.mini"] },
   { name: "new environment", selectors: ["#create-environment-device", "#create-environment-isolation"] },
   { name: "workspace advanced folders", selectors: ["#create-work-isolation", "[data-create-advanced][open]"] },
@@ -70,10 +71,11 @@ const catalog = {
 };
 const device = { id: "select-device", name: "Laptop", status: "online", fingerprint: "fixture-key" };
 const project = { id: "select-project", project_id: "select-project", name: "Build", path: "/code/Build", is_git: true, base_branch: "main", isolation_default: "worktree", isolation_effective: "worktree", isolation_available: { rift: true }, sources: [{ id: "source-web", name: "Website", path: "/code/website", is_git: true }] };
+const transcription = { mode: "always", transcriber: "server", ready: true, server: { url: "http://127.0.0.1:8000", model: "whisper-1", key_set: false }, command: { program: "", args: [] } };
 const settings = { projects_dir: "/code", default_harness: "claude_adk", project_agent: { provider: "claude_adk", model: "claude-opus-4", effort: "high" }, agent_modes: { claude: "headless", codex: "tui" }, role_models: [{ model: "gpt-6", roles: ["implementer"], capability: "scoped" }], isolation: "worktree", isolation_available: { rift: true }, watch_tasks: true, workspace_idle_minutes: 15, workspace_reclaim_build_artifacts: false };
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js",
-  settings: "src/views/appSettings/newWork.js", panels: "src/views/devicePanels.js", contexts: "src/core/deviceContexts.js",
+  settings: "src/views/appSettings/newWork.js", panels: "src/views/devicePanels.js", methodSupport: "src/core/deviceMethodSupport.js", contexts: "src/core/deviceContexts.js",
   defaults: "src/core/harnessDefaults.js", taskInfo: "src/core/trackerTaskInfo.js", assignee: "src/core/trackerAssigneeControl.js",
   capture: "src/core/captureDecision.js", create: "src/core/createWorkspaceWizard.js", legacyCreate: "src/core/createWorkspaceLegacy.js", sort: "src/core/diffSort.js",
   compose: "src/core/composeView.js", workspace: "src/sheets/workspaceSettings.js", newRepo: "src/sheets/newRepo.js",
@@ -104,7 +106,7 @@ async function loadSurfaceModules(page, basePath) {
   await loadBrowserModules(page, modules, basePath);
 }
 
-async function seedSelectSurface({ name, theme, catalog, device, project, settings, savedReview, savedPullRequest }) {
+async function seedSelectSurface({ name, theme, catalog, device, project, settings, transcription, savedReview, savedPullRequest }) {
   document.documentElement.dataset.theme = theme;
   const m = window.__layoutModules;
   const root = document.querySelector("#root");
@@ -119,6 +121,7 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
     if (method === "project.list") return { projects: [project] };
     if (method === "workspace.get") return { id: "workspace-1", project_id: project.id, directories: [] };
     if (method === "settings.set") return { ...settings, ...params, agent_modes: { ...settings.agent_modes, ...params.agent_modes } };
+    if (method === "transcription.settings") return transcription;
     if (method === "tasks.review.get") return { review: savedReview };
     if (method === "tasks.review.diff") return { stat: { files_changed: 0, insertions: 0, deletions: 0 }, files: [], files_truncated: false, diff_key: "base:head" };
     return settings;
@@ -136,6 +139,8 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
     m.defaults.mountHarnessDefaults(root, { catalog });
   }
   if (name === "device settings") {
+    await m.methodSupport.rememberDeviceMethodSupport(device.id, ["transcription.settings", "transcription.start"]);
+    await m.cache.writeCached({ deviceId: device.id, entityId: "", kind: "transcription" }, transcription);
     root.innerHTML = `<div id="device-bridge-panels">${m.panels.devicePanelHostsHtml()}</div>`;
     disposers.push(m.panels.standUpDevicePanels({ bridgeHost: root.firstElementChild, callRpc, device }));
     const transportHost = document.createElement("section");
@@ -340,7 +345,7 @@ export async function mountSelectSurface(page, basePath, name, theme, { preserve
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [device] } }));
   await page.route("**/app/downloads", (route) => route.fulfill({ status: 503, json: { detail: "Fixture downloads unavailable" } }));
   await loadSurfaceModules(page, basePath);
-  await page.evaluate(seedSelectSurface, { name, theme, catalog, device, project, settings,
+  await page.evaluate(seedSelectSurface, { name, theme, catalog, device, project, settings, transcription,
     savedReview: reviewFixture.result.review, savedPullRequest: pullRequestFixture.result.review });
   if (name === "compose") {
     await page.locator("#compose-advanced").click();

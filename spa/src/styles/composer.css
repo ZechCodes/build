@@ -125,6 +125,11 @@
 .composer-voice-dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--red); animation:working-pulse 1.6s ease-in-out infinite; }
 .composer-voice-time { flex:none; min-width:4ch; font-size:13px; font-variant-numeric:tabular-nums; color:var(--text, var(--ink)); }
 .composer-voice-wave { flex:1 1 0; min-width:0; width:0; height:32px; color:var(--accent); }
+.composer-voice-words { flex:1 1 0; min-width:0; font-size:13px; line-height:1.35; overflow-wrap:anywhere; color:var(--secondary, var(--ink2)); }
+.composer-voice-words.is-error { color:var(--red); }
+.composer-voice .btn { flex:none; }
+.composer-voice-busy { flex:none; width:14px; height:14px; border:2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color:var(--accent); border-radius:50%; animation:composer-voice-turn .9s linear infinite; }
+@keyframes composer-voice-turn { to { transform:rotate(360deg); } }
 .composer-voice .iconbtn { flex:none; display:grid; place-items:center; width:36px; height:36px; padding:0; border-radius:50%; }
 .composer-voice .iconbtn svg { width:17px; height:17px; }
 
@@ -194,5 +199,5 @@
   .composer-popover .btn.mini { min-height:36px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .composer-voice, .composer-tip, .composer-row .composer-send svg, .composer-voice-dot, .composer-previews .composer-chip.uploading::after { animation:none; }
+  .composer-voice, .composer-tip, .composer-row .composer-send svg, .composer-voice-dot, .composer-voice-busy, .composer-previews .composer-chip.uploading::after { animation:none; }
 }

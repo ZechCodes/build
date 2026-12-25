@@ -18,6 +18,13 @@ const holdControls = (panel, ids) => {
   }
 };
 
+/** Where the reader is writing in `input`, to give back with `placeCaret`.
+ *  Null when they are not: the focus is elsewhere. */
+export const caretIn = (input) => (document.activeElement === input
+  ? { start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection } : null);
+
+const placeCaret = (input, { start, end, direction }) => input.setSelectionRange(start, end, direction);
+
 /** Wire the box in `panel` for the agent `agentKey` names: typing works, and
  *  Send, attaching and recording wait. */
 export function mountAwaitedComposer(panel, { ids, agentKey }) {
@@ -34,7 +41,7 @@ export function mountAwaitedComposer(panel, { ids, agentKey }) {
     agentKey,
     /** The caret, while the reader is writing here: the box is about to be
      *  replaced by the agent's own. Null when they are not. */
-    caret: () => (document.activeElement === input ? { start: input.selectionStart, end: input.selectionEnd } : null),
+    caret: () => caretIn(input),
     dispose: () => control?.dispose(),
   };
 }
@@ -42,11 +49,11 @@ export function mountAwaitedComposer(panel, { ids, agentKey }) {
 const show = (input, body, caret) => {
   input.value = body;
   // Setting a selection can take the focus, so only a box that has it gets one.
-  if (caret && document.activeElement === input) input.setSelectionRange(caret.start, caret.end);
+  if (caret && document.activeElement === input) placeCaret(input, caret);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
-const caretAfter = (length, { start, end }) => ({ start: length + start, end: length + end });
+const caretAfter = (length, caret) => ({ ...caret, start: length + caret.start, end: length + caret.end });
 
 /** Put what was written for this agent in its own composer, now that it has
  *  one. The words stand in the box at once and belong to the agent's draft
@@ -59,10 +66,11 @@ export function handOverAwaitedWords(input, { agentKey, caret, controller, onFil
   if (caret) input.focus();
   const { body } = controller.joinDraft(words);
   if (words) show(input, body, caret && caretAfter(body.length - words.length, caret));
-  else if (caret) input.setSelectionRange(caret.start, caret.end);
+  else if (caret) placeCaret(input, caret);
   controller.onceDraftJoined(({ before, body: joined, bothHeldFiles }) => {
     if (!input.isConnected || input.value !== before) return;
-    show(input, joined, caretAfter(joined.length - before.length, { start: input.selectionStart, end: input.selectionEnd }));
+    const writingAt = caretIn(input);
+    show(input, joined, writingAt && caretAfter(joined.length - before.length, writingAt));
     if (bothHeldFiles) onFilesJoined();
   });
 }

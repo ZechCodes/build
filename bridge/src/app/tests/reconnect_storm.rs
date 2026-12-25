@@ -41,7 +41,7 @@ fn hold_length() -> Duration {
 }
 
 /// One WebRTC session on its own wire, all served by one intake.
-struct WebRtcClient {
+pub(in crate::app::tests) struct WebRtcClient {
     wire: ChannelWire,
     session_id: String,
     key: String,
@@ -51,7 +51,11 @@ struct WebRtcClient {
 }
 
 impl WebRtcClient {
-    async fn open(intake: &FrameIntake, keys: &crate::transport::KeyPairB64, n: usize) -> Self {
+    pub(in crate::app::tests) async fn open(
+        intake: &FrameIntake,
+        keys: &crate::transport::KeyPairB64,
+        n: usize,
+    ) -> Self {
         let mut wire = ChannelWire::open();
         let key = crate::transport::generate_session_key();
         let session_id = format!("rtc-{n}");
@@ -72,7 +76,12 @@ impl WebRtcClient {
 
     /// Send `method` and wait for its reply; the pushes seen on the way are
     /// returned beside it.
-    async fn answer(&mut self, intake: &FrameIntake, method: &str, params: Value) -> Value {
+    pub(in crate::app::tests) async fn answer(
+        &mut self,
+        intake: &FrameIntake,
+        method: &str,
+        params: Value,
+    ) -> Value {
         self.sent += 1;
         let id = format!("{method}-{}", self.sent);
         let request = json!({"id": id, "method": method, "params": params});

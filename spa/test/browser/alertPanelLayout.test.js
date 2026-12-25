@@ -291,13 +291,15 @@ it("stays on a finished task, whose reply box is closed", async () => {
   }, { width: 390, height: 844 });
 }, 60_000);
 
-it("shows an alert its owner holds, subdued and still answerable", async () => {
+it("leaves out an alert its owner holds until it is the user's", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await open(page, basePath, { alerts: [wordy], theme: "light" });
-    await captureLayout(page, "alert-panel-owner-phone.png");
-    expect(await page.locator("[data-alert-title]").innerText()).toBe("Question · With its owner");
-    await page.locator("[data-alert-words]").fill("Go ahead");
-    expect(await page.locator("[data-alert-send]").isEnabled()).toBe(true);
+    const held = { ...wordy, holder: { kind: "agent", agent_id: "agent-2" } };
+    await open(page, basePath, { alerts: [update, held], theme: "light" });
+    expect(await page.locator("[data-alert-title]").innerText()).toBe("Update");
+    expect(await page.locator("[data-alert-steps]").isVisible()).toBe(false);
+    await page.evaluate((next) => window.__writeAlerts([next]), { ...wordy, revision: held.revision + 1 });
+    await page.locator("[data-alert-position]").filter({ hasText: "of 2" }).waitFor();
+    await captureLayout(page, "alert-panel-now-yours-phone.png");
   }, { width: 390, height: 844 });
 }, 60_000);
 

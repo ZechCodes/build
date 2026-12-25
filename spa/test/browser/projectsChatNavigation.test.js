@@ -473,8 +473,8 @@ it.each([
         }
         await back.focus();
         await page.keyboard.press("Tab");
-        // A task's bell and More stand before its "Open in project" (#548).
-        const next = kind === "agent" ? open : head.getByRole("button", { name: /^Notify me about/ });
+        // More stands before a task's "Open in project" (#548); this device has no bell.
+        const next = kind === "agent" ? open : head.getByRole("button", { name: "More task actions" });
         expect(await next.evaluate((node) => node === document.activeElement)).toBe(true);
       }
       if (split) continue;

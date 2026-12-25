@@ -588,6 +588,7 @@ const sourceFingerprintParts = {
   // #425: the Opening may omit the five alert and level operations; no request added.
   // #462: thread.user_messages joins the paged thread reads.
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
+  // #557: and the four that install its engine; dispatch is unchanged.
   "core/httpSession.js": ["adbdc6ed", "492b8509", "de62c620", "45c2f8e3", "2275cdec", "f25de921", "559203f6", "99ea5598"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -808,11 +809,15 @@ const sourceFingerprintParts = {
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   "core/trackerTasksPane.js": ["acc5716a", "b4803c56", "3120dca5", "701a25a2", "3e95e931", "ed741998", "5f5ccd9c", "cc74caeb"],
+  // #557: literal transcription.engine_status, install, cancel and remove for the mounted device.
+  "core/transcriptionEngine.js": ["0","0","0","0","0","0","0","0"],
   // #556: literal transcription.start, status and cancel on the caller it is given.
   "core/transcriptionJob.js": ["72b43e1a", "9a7248d4", "7aabfe9a", "144ff87b", "71d16fc9", "680cf6f5", "9de93396", "168d071a"],
   // #556: literal transcription.configure for the mounted device; its Test goes through transcriptionJob.js.
+  // #557: hands that caller to transcriptionEngine.js.
   "core/transcriptionPanel.js": ["9084d943", "99f596ef", "a8b78ee9", "c1bbafb5", "6c6d116c", "26e77d02", "41c03dd4", "c7cd1a32"],
   // #556: literal transcription.settings, and one device-bound caller.
+  // #557: the watcher is shared; transcriptionEngine.js gives it its own literal read.
   "core/transcriptionSettings.js": ["83513b53", "decde017", "caea044d", "73bd7de1", "e5764b18", "5868a870", "74125445", "db02319c"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],

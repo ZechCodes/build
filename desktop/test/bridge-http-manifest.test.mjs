@@ -29,7 +29,7 @@ const transcriptionOperations = ["transcription_cancel", "transcription_configur
 // Since 3.73.0: installing Build's own transcription engine.
 const engineOperations = ["transcription_engine_cancel", "transcription_engine_install", "transcription_engine_remove", "transcription_engine_status"];
 const expectedHash =
-  "9feff192d37924a51afb45d504bfb1936f291cd6ccbe073e42af887e40c2bc9a";
+  "600888def959d314ebe684423a95dbfd04257970a30936d2edec352ccf3bd077";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -45,12 +45,12 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 462,
-    sourceCommit: "d8833603f5d73d4d789ae98061e0b9057f455995",
-    sha256: "c0a819cb7d3b6f1a92e0fe2b12317bf5bb3e42feb245d95748def238d87ca2ac",
+    sourceTask: 556,
+    sourceCommit: "ba3367accdb7f3eb1daac0f4e56d538da6c5819c",
+    sha256: "9feff192d37924a51afb45d504bfb1936f291cd6ccbe073e42af887e40c2bc9a",
   });
-  assert.equal(provenance.sourceTask, 556);
-  assert.equal(provenance.sourceCommit, "ba3367accdb7f3eb1daac0f4e56d538da6c5819c");
+  assert.equal(provenance.sourceTask, 557);
+  assert.equal(provenance.sourceCommit, "b7659e81062d7c5a9e9b029392dfec2383b98b6c");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });

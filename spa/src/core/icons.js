@@ -93,6 +93,8 @@ export { default as ICON_GIT_MERGE } from "lucide-static/icons/git-merge.svg?raw
 export { default as ICON_GIT_GRAPH } from "lucide-static/icons/git-graph.svg?raw";
 export { default as ICON_UPLOAD } from "lucide-static/icons/upload.svg?raw";
 export { default as ICON_FOLDER_PLUS } from "lucide-static/icons/folder-plus.svg?raw";
+export { default as ICON_ZOOM_IN } from "lucide-static/icons/zoom-in.svg?raw";
+export { default as ICON_ZOOM_OUT } from "lucide-static/icons/zoom-out.svg?raw";
 export { default as ICON_FILE_TEXT } from "lucide-static/icons/file-text.svg?raw";
 export { default as ICON_FILE_CODE } from "lucide-static/icons/file-code.svg?raw";
 export { default as ICON_FILE_IMAGE } from "lucide-static/icons/file-image.svg?raw";

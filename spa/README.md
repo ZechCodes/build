@@ -187,6 +187,15 @@ exercise local scrolling for genuinely wide tables/code, and keep loaded images
 inside the message. See the Markdown Rendering
 Security Checklist for the fixed output vocabulary and adversarial evidence.
 
+## PDF previews
+
+A PDF attachment opens in the preview, drawn by PDF.js, which loads with its
+worker and data from our own build when the first PDF is opened. Its version is
+pinned; `test/browser/attachmentPdfPreview.test.js` runs the real library under
+the production policy, so run it after any change of version. The limits and the
+dependency review are in `ARCHITECTURE.md` and
+`planning/v2/PDF.js Dependency Review.md`.
+
 ## Mermaid diagrams
 
 Complete `mermaid` fences in shared markdown render as local diagrams. The

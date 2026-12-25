@@ -27,6 +27,11 @@ describe("previewKind", () => {
     ["rows.csv", "text/csv", "text"],
     ["LICENSE", "text/plain", "text"],
     ["unknown.zzz", "text/plain", "text"],
+    ["paper.pdf", "application/pdf", "pdf"],
+    ["PAPER.PDF", UNSAID, "pdf"],
+    ["scan", "application/pdf", "pdf"],
+    // The type is what the bytes are, whatever the name says.
+    ["renamed.txt", "application/pdf", "pdf"],
     ["shot.png", "image/png", "image"],
     ["drawn.svg", "image/svg+xml", "image"],
     ["clip.mp4", "video/mp4", "video"],
@@ -35,14 +40,13 @@ describe("previewKind", () => {
   });
 
   it.each([
-    ["paper.pdf", "application/pdf"],
-    ["paper.pdf", UNSAID],
     ["logs.tar.gz", "application/gzip"],
     ["book.xlsx", UNSAID],
     ["letter.docx", UNSAID],
     ["memo.m4a", "audio/mp4"],
     // A type that is sure wins over the name.
     ["renamed.txt", "application/zip"],
+    ["renamed.pdf", "application/zip"],
     // Agents' own drawings stay a download, as today.
     ["drawn.svg", UNSAID],
     ["mystery", UNSAID],

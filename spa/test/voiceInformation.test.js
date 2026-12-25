@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { notifyNavigationCommitted } from "../src/core/navigationLifetime.js";
-import { bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";

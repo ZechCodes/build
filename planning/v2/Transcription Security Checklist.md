@@ -60,6 +60,8 @@ Scope: downloading, installing, running and removing the built-in transcriber,
 `bridge/src/transcription/builtin/`. It covers Build's side of it, not an audit
 of sherpa-onnx, ONNX Runtime or the Moonshine model.
 
+**Scoped score: 100/100** (ten points each).
+
 | Control | Evidence |
 | --- | --- |
 | Files come only from fixed HTTPS addresses in Build's source, and a caller can name only the release it was shown. | `every_bridge_target_has_a_release_pinned_over_https`, `plain_http_is_refused`, `the_transcription_engine_is_the_3_73_capability_addition` (the install takes one parameter, `release`), `installs_what_was_confirmed_and_removes_it`. |
@@ -75,3 +77,33 @@ of sherpa-onnx, ONNX Runtime or the Moonshine model.
 
 The upstream releases can be replaced. A replaced file no longer matches its
 digest, so it is refused until Build pins the new one.
+
+### Validation record
+
+- Full bridge suite on Linux at `67ce7aeb2`: 10,862 passed, 0 failed, 80
+  ignored. This work's bridge code has not changed since.
+- Clippy on all targets at `813020357`, formatting, eslint and the app build:
+  passed.
+- Full app suite on Linux at `e698241ff`: 20,677 passed, 1 failed, 7 skipped.
+  The failure was a fixed 20 ms wait in `voiceMessage.test.js`, since fixed in
+  part 1.
+- Real install, transcription and removal: passed on Linux x64 and on an Apple
+  silicon Mac.
+- Real speech through the whole path on Linux: a 29-second public domain
+  recording (LJ Speech), played as the microphone in Chromium, sent as the app's
+  WAV and transcribed by the installed engine. All 77 words reached the
+  composer, and nothing was sent.
+- Lost words: 139 LJ Speech clips joined into 16 recordings and compressed as a
+  browser would. Of 2,382 words, 43 were wrong, 19 missing and 9 added. No
+  spoken passage was missing.
+- Semgrep on the changed files and gitleaks on the branch: no findings.
+
+### Not verified
+
+- The Linux arm64 engine has not been run. Its memory figure is an estimate, and
+  every install there is tested with a clip before it is kept.
+- The Intel Mac engine was run only under Rosetta.
+- The full bridge suite has not finished on a Mac; the transcription tests pass
+  there.
+- A piece that ends early but still returns text would not be noticed. It did
+  not happen in the recordings above.

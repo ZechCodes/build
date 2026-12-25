@@ -1,8 +1,8 @@
-// Watched conversations grouped as Unread, Working, Idle, Snoozed, Done and
+// Conversations at Messages or Alerts grouped as Unread, Working, Idle, Snoozed, Done and
 // Closed, narrowed by device, project and type together (#1666).
 //
 // Snoozed holds everything snoozed, whatever else is true of it and whether or
-// not it is still watched, until its snooze ends (#343). Nothing announces the
+// not it is muted, until its snooze ends (#343). Nothing announces the
 // end, so it is one of the moments `nextAt` names.
 //
 // Pure over its inputs except for one piece of memory: a row that would move
@@ -14,6 +14,7 @@
 // a redraw at `nextAt`.
 
 import { hasAlerts } from "./attentionBubble.js";
+import { isMuted } from "./attentionLevel.js";
 import { accepts } from "./inboxFilters.js";
 import { nextSnoozeEnd, snoozeActive } from "./snooze.js";
 
@@ -33,20 +34,17 @@ function finishExpiry(row) {
 export const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
 
 /** Whether the row waits for the user: something unread, or an open alert,
- *  which reading does not end. */
-const waitsForUser = (row) => !finished(row) && (row.unreadCount > 0 || hasAlerts(row.alerts));
-
-/** Rows nobody watches are listed only for their snooze. */
-const unwatched = (row) => row.watched === false;
+ *  which neither reading nor finishing the work ends. */
+const waitsForUser = (row) => hasAlerts(row.alerts) || countsAsUnread(row);
 
 /** The row's own group at `now`, or null once it has none: a finished row
- *  that aged out, or an unwatched one whose snooze ended. */
+ *  that aged out, or a muted one, which is listed only for its snooze. */
 function naturalGroup(row, now) {
   if (snoozeActive(row, now)) return "snoozed";
-  return unwatched(row) ? null : watchedGroup(row, now);
+  return isMuted(row) ? null : listedGroup(row, now);
 }
 
-function watchedGroup(row, now) {
+function listedGroup(row, now) {
   if (waitsForUser(row)) return "unread";
   if (finished(row)) {
     if ((finishExpiry(row) ?? -Infinity) <= now) return null;
@@ -182,12 +180,12 @@ const projectGroupOf = (row) => `project:${row.projectKey || "unassigned"}`;
  * follow the registry in key order, independent of their rows' activity. */
 const includesEmptyProject = (project, filters) => !filters.kinds?.length && matchesFilters(project, filters);
 
-/** The project grouping lists a task only while it is watched and still open
- *  (#201): watched is what made it a row, and a Done or Closed task has left
- *  the project's work. Agent rows stay whatever their state. No hold keeps a
- *  finished task, even a selected one. A row nobody watches is listed only
- *  under Snoozed, and whatever is snoozed is listed only there (#420). */
-const activeInProject = (row) => !unwatched(row) && (row.kind !== "task" || !finished(row));
+/** The project grouping lists a task only while it is open (#201) or has an
+ *  open alert (#578): a Done or Closed task has left the project's work. Agent
+ *  rows stay whatever their state. No hold keeps a finished task, even a
+ *  selected one. A muted row is listed only under Snoozed, and whatever is
+ *  snoozed is listed only there (#420). */
+const activeInProject = (row) => !isMuted(row) && (row.kind !== "task" || !finished(row) || hasAlerts(row.alerts));
 
 export function projectInboxGroups(status, catalog, filters) {
   const groups = new Map();

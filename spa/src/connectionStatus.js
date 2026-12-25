@@ -18,7 +18,7 @@
 // built once and only their classes and text change, so every move
 // between states is a CSS transition rather than a redraw (spa/src/styles.css).
 
-import { onBridgeUpdatesChanged } from "./core/bridgeUpdates.js";
+import { anyBridgeUpdateNotifies, onBridgeUpdatesChanged } from "./core/bridgeUpdates.js";
 import { App } from "./app.js";
 import { subscribeConnectionSync } from "./core/cacheSync.js";
 import { mountBuildChannel } from "./core/buildChannel.js";
@@ -267,8 +267,20 @@ function paint() {
   keepTime(status.ticking);
 }
 
+/** A bridge update waiting on any device, marked on the button that leads to
+ *  it. A mark beside the ring, never a state of it: the ring keeps its colour,
+ *  its number and what it announces. */
+function paintUpdateMark(button, waiting) {
+  const mark = button.querySelector(":scope > .bridge-update-dot");
+  if (Boolean(mark) === waiting) return;
+  if (mark) mark.remove();
+  else button.insertAdjacentHTML("beforeend", '<span class="bridge-update-dot" aria-hidden="true"></span>');
+}
+
 function paintRing(host, button, centre, status) {
-  const signature = `${status.visible}|${status.state}|${status.centre}|${status.label}`;
+  const updateWaits = anyBridgeUpdateNotifies(App.devices);
+  const label = `${status.label}${updateWaits ? "; bridge update available" : ""}`;
+  const signature = `${status.visible}|${status.state}|${status.centre}|${label}`;
   if (signature === painted) return;
   painted = signature;
   if (status.state !== shownState) {
@@ -282,8 +294,9 @@ function paintRing(host, button, centre, status) {
   button.classList.add(`is-${status.state}`);
   paintSync(button);
   host.hidden = false; // App settings is in its menu, whatever the account holds
-  button.setAttribute("aria-label", status.label);
-  button.setAttribute("title", status.label);
+  paintUpdateMark(button, updateWaits);
+  button.setAttribute("aria-label", label);
+  button.setAttribute("title", label);
   centre.textContent = status.centre;
 }
 

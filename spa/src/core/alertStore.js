@@ -1,10 +1,10 @@
 // The alerts of every device, as a paint reads them (#425): the cached record
-// held in memory, less what a snooze holds back. The panel, the bubbles and
+// held in memory, less what a snooze or a level holds back. The panel, the bubbles and
 // Needs you all draw from here, so they cannot disagree.
 
 import { alertsAddress, NO_ALERT_RECORD, readAlertRecord } from "./alertCache.js";
-import { attentionAlerts, endedByWrite, isOpen, mergeAlerts, openAlerts, sourceKey } from "./alertModel.js";
-import { followSnoozedSources } from "./alertSnoozes.js";
+import { attentionAlerts, countsInBubbles, endedByWrite, heldByUser, isOpen, mergeAlerts, openAlerts } from "./alertModel.js";
+import { followAlertStanding } from "./alertStanding.js";
 import { createDeviceRecordMirror } from "./deviceRecordMirror.js";
 import { subscribeCache } from "./localCache.js";
 
@@ -20,11 +20,11 @@ const announce = (deviceId) => {
   for (const listener of [...listeners]) listener(deviceId);
 };
 
-const snoozes = followSnoozedSources(announce);
+const standings = followAlertStanding(announce);
 const views = new Map(); // deviceId → what `viewOf` last derived
 
 mirror.onChange((deviceId) => {
-  snoozes.follow(deviceId, openAlerts(mirror.get(deviceId)));
+  standings.follow(deviceId, openAlerts(mirror.get(deviceId)));
   announce(deviceId);
 });
 
@@ -32,8 +32,10 @@ function viewOf(deviceId) {
   const record = mirror.get(deviceId);
   const held = views.get(deviceId);
   if (held?.record === record) return held;
-  const open = openAlerts(record);
-  const view = { record, open, attention: attentionAlerts(open, snoozes.sources(deviceId)) };
+  const open = openAlerts(record).filter(heldByUser);
+  const { snoozed, muted } = standings.of(deviceId);
+  const attention = attentionAlerts(open, snoozed);
+  const view = { record, open, attention, bubble: attention.filter((alert) => countsInBubbles(alert, muted)) };
   views.set(deviceId, view);
   return view;
 }
@@ -41,11 +43,15 @@ function viewOf(deviceId) {
 /** Whether this device's bridge keeps levels and alerts, from the cache. */
 export const keepsAlerts = (deviceId) => mirror.get(deviceId).supported === true;
 
-/** Every open alert of the device, whoever holds it: what a panel shows. */
+/** Every open alert the user holds, snoozed or not: what a panel shows. One
+ *  an agent holds is the agent's to answer, and the user sees it nowhere. */
 export const openAlertsOn = (deviceId) => viewOf(deviceId).open;
 
 /** The open alerts that ask for the user now: held by them, source not snoozed. */
 export const attentionAlertsOn = (deviceId) => viewOf(deviceId).attention;
+
+/** Those of them that count in a bubble: not on a muted agent or task. */
+export const bubbleAlertsOn = (deviceId) => viewOf(deviceId).bubble;
 
 /** One alert as last heard, resolved or not. */
 export const heldAlert = (deviceId, alertId) => mirror.get(deviceId).alerts[alertId] || null;
@@ -62,12 +68,10 @@ export function currentAlert(deviceId, alert) {
   return write && isOpen(newest) ? endedByWrite(newest, write) : newest;
 }
 
-export const isSnoozedSource = (deviceId, alert) => snoozes.sources(deviceId).has(sourceKey(alert));
-
 /** Resolves once the devices' stored alerts can be read without waiting. */
 export async function loadAlerts(deviceIds) {
   await mirror.load(deviceIds);
-  await snoozes.settled(deviceIds);
+  await standings.settled(deviceIds);
 }
 
 /** Hear any change to what the readers above answer, by device. */

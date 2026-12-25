@@ -42,14 +42,13 @@ async function openRing(page, basePath, { mode, entitled = false, styles = "", t
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await loadBrowserModules(page, {
     app: "src/appState.js", ring: "src/connectionStatus.js", http: "src/core/httpConnections.js",
-    endpoint: "src/core/httpEndpoint.js", icons: "src/core/icons.js",
+    endpoint: "src/core/httpEndpoint.js",
   }, basePath);
   await page.evaluate(async ({ mode, entitled }) => {
-    const { app, ring, http, endpoint, icons } = window.__layoutModules;
+    const { app, ring, http, endpoint } = window.__layoutModules;
     const accountId = "10000000-0000-4000-8000-000000000061";
     const origin = "https://foobar.com:8443";
     const custom = "https://sample-user:sample-password@foobar.com:8443/some/long/path?query=1#fragment";
-    document.querySelector("#nav-account").innerHTML = icons.ICON_SETTINGS;
     document.head.insertAdjacentHTML("beforeend", `<meta name="build-account-id" content="${accountId}">`);
     app.App.deviceTransportPolicy = { accountId, policyAware: true, tunnelAccess: entitled };
     app.App.devices = [{ id: "dev", name: "Development laptop", status: "online", transport: {

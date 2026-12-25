@@ -6,6 +6,7 @@ import { App } from "../appState.js";
 import { resumeAlertWrites } from "./alertActions.js";
 import { writeAlerts, writeOpenAlerts } from "./alertCache.js";
 import { onAlertsChangedPush } from "./alertEvents.js";
+import { readUnknownLevels } from "./alertLevelDemand.js";
 import { isOpen } from "./alertModel.js";
 import { bridgeAdapter, onBridgeGreeted } from "./changeEvents.js";
 
@@ -38,6 +39,20 @@ async function readOpenAlerts({ adapter, current }, projectId) {
   return { alerts, revision, projectId };
 }
 
+const retries = new Map(); // what is read → its timer
+
+/** One retry waits for each thing read, however many reads of it failed. */
+function retryLater(deviceId, fence, projectId, attempt) {
+  const key = JSON.stringify([deviceId, projectId]);
+  clearTimeout(retries.get(key));
+  retries.set(key, setTimeout(() => {
+    retries.delete(key);
+    if (fence.current()) void refresh(deviceId, fence, projectId, attempt + 1);
+  }, RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]));
+}
+
+/** Read until it works or another greeting stands: until then an alert that
+ *  ended unheard still looks open here. */
 async function refresh(deviceId, fence, projectId = null, attempt = 0) {
   try {
     const read = await readOpenAlerts(fence, projectId);
@@ -45,11 +60,10 @@ async function refresh(deviceId, fence, projectId = null, attempt = 0) {
   } catch (error) {
     if (!fence.current()) return;
     console.warn("alerts could not be listed:", error?.message || String(error));
-    if (attempt >= RETRY_DELAYS_MS.length) return;
-    setTimeout(() => {
-      if (fence.current()) void refresh(deviceId, fence, projectId, attempt + 1);
-    }, RETRY_DELAYS_MS[attempt]);
+    retryLater(deviceId, fence, projectId, attempt);
+    return;
   }
+  void readUnknownLevels(deviceId, fence);
 }
 
 async function greeted(deviceId) {
@@ -62,7 +76,10 @@ async function greeted(deviceId) {
 async function changed(deviceId, { project_id: projectId, alerts = [], truncated }) {
   const fence = sessionFence(deviceId);
   if (truncated) await refresh(deviceId, fence, projectId);
-  else await writeAlerts(deviceId, alerts, fence.current);
+  else {
+    await writeAlerts(deviceId, alerts, fence.current);
+    void readUnknownLevels(deviceId, fence);
+  }
   // One of these may have been ended by a write whose reply was lost.
   if (alerts.some((alert) => !isOpen(alert)) && fence.current()) await resumeAlertWrites(deviceId);
 }

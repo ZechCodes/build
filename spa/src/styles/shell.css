@@ -83,7 +83,11 @@
      trailing edge, because the band of page beside it is the divide. The inbox
      surface in every layout, so its header and sticky groups stand on one fill. */
   background:var(--inbox, var(--panel)); --dim:var(--shell-chrome-dim);
-  border:0; border-radius:0 10px 10px 0; padding:0;
+  border:0; border-radius:0 10px 10px 0;
+  /* What is last in the panel stands on its edge; the rail clears the bottom
+     safe area for all of it, less the band of page already below a docked
+     panel. styles/layout.css restates it where the panel is not docked. */
+  padding:0 0 max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--region-gap, 0px)));
 }
 /* Docked, this is the left end of the view toolbar: one height, one fill and no
    seam at the column edge. */
@@ -102,30 +106,20 @@
 #inbox-list { flex:1 1 auto; min-height:0; overflow-y:auto;
   display:flex; flex-direction:column; gap:4px;
   padding:10px 10px 12px calc(10px + env(safe-area-inset-left, 0px)); }
-/* The push offer (#191) sits above the foot, a quiet card the list scrolls
+/* The push offer (#191) sits below the list, a quiet card the list scrolls
    under. `[hidden]` is restated because the display below would beat it. */
 .push-prompt { flex:none; display:flex; align-items:center; gap:8px;
-  margin:0 10px 4px calc(10px + env(safe-area-inset-left, 0px)); padding:8px 8px 8px 12px;
+  margin:0 10px 10px calc(10px + env(safe-area-inset-left, 0px)); padding:8px 8px 8px 12px;
   border:1px solid var(--line); border-radius:9px; background:var(--panel2); }
 .push-prompt[hidden] { display:none; }
 .push-prompt-text { flex:1 1 auto; min-width:0; margin:0; color:var(--dim); font-size:12.5px; line-height:1.35; }
 .push-prompt-actions { flex:none; display:flex; align-items:center; gap:2px; }
 .push-prompt .btn { padding:5px 10px; font-size:12.5px; }
 .push-prompt-dismiss { display:grid; width:28px; height:28px; padding:0; place-items:center; font-size:16px; line-height:1; }
-#compose-recovery { margin:0 10px; color:var(--ink2); font-size:12.5px; }
+#compose-recovery { margin:0 10px 4px; color:var(--ink2); font-size:12.5px; }
 #compose-recovery summary { cursor:pointer; padding:6px 4px; }
 #compose-recovery ul { list-style:none; margin:0; padding:0 4px; max-height:min(160px, 26dvh); overflow:auto; }
 #compose-recovery a { display:block; padding:5px 0; overflow-wrap:anywhere; }
-.inbox-foot { padding:8px 10px calc(6px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
-  display:flex; align-items:center; }
-/* A floating card already clears the viewport edge; keep its controls compact
-   and reserve the device safe area outside through the card's max height. */
-body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
-.inbox-account { flex:none; display:grid; width:34px; height:34px; padding:0;
-  place-items:center; border:0; border-radius:7px; background:none; color:var(--dim); cursor:pointer; }
-.inbox-account:hover, .inbox-account:focus-visible, .inbox-account.active { color:var(--accent); background:var(--accent-soft); }
-.inbox-account:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-.inbox-account svg { display:block; width:17px; height:17px; }
 /* The opener, only where the panel floats (core/inboxShell.js hides it where
    the panel is docked: there the panel is already the inbox). `[hidden]` is
    restated because the display below would beat it. */
@@ -830,6 +824,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   font:inherit; font-size:11px; color:var(--dim); padding:3px 8px; cursor:pointer; }
 .rail-mode.on { background:var(--accent-soft); color:var(--accent); border-color:var(--accent); }
 .rail-surface-menu { flex:none; display:inline-flex; }
+.rail-surface-menu:empty { display:none; }
 .rail-surface-menu .splitmenu { top:calc(100% + 6px); bottom:auto; right:0; left:auto;
   min-width:250px; max-width:calc(100vw - 16px); }
 /* The rows of what the agent opened are things to open, so each is one line:

@@ -33,6 +33,10 @@ export function levelOf(record) {
   return record?.watched === false ? "muted" : STARTING_LEVEL;
 }
 
+/** Whether a record brings the reader nothing. Any other level lists it in the
+ *  Inbox (#578). */
+export const isMuted = (record) => levelOf(record) === "muted";
+
 /** What a mark says of an agent that brings the reader nothing. */
 export const quietWord = (record) => (isLevel(record?.level) ? LEVEL_COPY.muted.label : "Not watching");
 

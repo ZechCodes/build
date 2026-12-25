@@ -67,6 +67,11 @@ export { default as ICON_BELL } from "lucide-static/icons/bell.svg?raw";
 // with one for a clapper. The mark is heavier than the bell to read at 14px.
 export { default as ICON_BELL_ALERT } from "../assets/bell-alert.svg?raw";
 export { default as ICON_BELL_OFF } from "lucide-static/icons/bell-off.svg?raw";
+// The rows of a task's progress (core/trackerTaskProgressRender.js): what stops
+// it, and what waits past it. Lucide has no checkered flag, so this one is ours,
+// with squares large enough to tell apart at 14px.
+export { default as ICON_STOP_SIGN } from "lucide-static/icons/octagon-minus.svg?raw";
+export { default as ICON_FLAG_CHECKERED } from "../assets/flag-checkered.svg?raw";
 export { default as ICON_EYE } from "lucide-static/icons/eye.svg?raw";
 export { default as ICON_EYE_OFF } from "lucide-static/icons/eye-off.svg?raw";
 export { default as ICON_USER } from "lucide-static/icons/user.svg?raw";

@@ -135,28 +135,25 @@ it("renders the complete device settings view with a connected fixture bridge", 
   }, { width: 1280, height: 820 });
 }, 60_000);
 
-it("shows the update bubble on the account and connection menu cogs", async () => {
+it("shows the update bubble on the connection button and its device", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountLayout(page, '<div class="inbox-foot" style="position:absolute;left:44px;bottom:32px;width:300px;background:var(--panel);border-radius:10px"><button id="nav-account" class="inbox-account" aria-label="Settings"></button></div><div id="status-tools"><div id="connection-status" hidden></div></div>', { basePath });
+    await mountLayout(page, '<div id="status-tools"><div id="connection-status" hidden></div></div>', { basePath });
     await loadBrowserModules(page, { app: "src/app.js" }, basePath);
     await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
     await loadBrowserModules(page, {
-      app: "src/app.js", ring: "src/connectionStatus.js", shell: "src/core/inboxShell.js",
-      updates: "src/core/bridgeUpdates.js", icons: "src/core/icons.js",
+      app: "src/app.js", ring: "src/connectionStatus.js", updates: "src/core/bridgeUpdates.js",
     }, basePath);
     await page.evaluate(async (update) => {
-      const { app, ring, shell, updates, icons } = window.__layoutModules;
+      const { app, ring, updates } = window.__layoutModules;
       app.App.devices = [{ id: "laptop", name: "Laptop", status: "online" }];
       app.App.gated = false;
-      document.querySelector("#nav-account").innerHTML = icons.ICON_SETTINGS;
       await updates.rememberBridgeUpdateStatus("laptop", update);
       ring.mountConnectionStatus();
-      shell.paintBridgeUpdateMark();
     }, UPDATE);
-    await page.waitForSelector("#nav-account .bridge-update-dot");
+    await page.waitForSelector("#connection-status-button > .bridge-update-dot");
     await page.locator(".connection-status").click();
     await page.locator(".connection-menu").waitFor();
     expect(await page.locator('[data-settings-device="laptop"] .bridge-update-dot').count()).toBe(1);
-    await captureLayout(page, "inbox-cog-badge.png");
+    await captureLayout(page, "connection-update-menu.png");
   }, { width: 420, height: 340 });
 }, 30_000);

@@ -1,5 +1,6 @@
 use super::super::fixture::{engine_saying, release_with, serve, HEARS_THE_CLIP};
 use super::*;
+use crate::transcription::WavAudio;
 use std::time::Duration;
 use tempfile::TempDir;
 use wiremock::{MockServer, ResponseTemplate};
@@ -124,4 +125,39 @@ async fn a_machine_without_a_release_is_offered_nothing() {
     );
     assert_eq!(service.install(RELEASE), Err(InstallError::Unsupported));
     assert_eq!(service.remove(), Err(InstallError::Unsupported));
+}
+
+/// The published engine, end to end: install it, transcribe a second of
+/// silence and, when `BUILD_TEST_RECORDING` names a WAV file, that, then remove
+/// it. Prints what it heard and how long each step took.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "downloads 183 MB: run by hand on each platform before a release"]
+async fn the_published_engine_installs_transcribes_and_goes() {
+    use crate::transcription::Transcriber;
+
+    let state = tempfile::tempdir().unwrap();
+    let service = EngineService::open(state.path(), ScratchRoot::open(state.path()));
+    let release = service.status().offer.unwrap().release;
+    let began = std::time::Instant::now();
+    service.install(&release).unwrap();
+    while service.status().state != EngineState::Installed {
+        assert_eq!(service.status().error, None);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    println!("installed in {:?}", began.elapsed());
+
+    let engine = service.transcriber().unwrap();
+    let silence = WavAudio::from_samples(&[0; 16_000]);
+    assert_eq!(engine.transcribe(&silence).await, Ok(String::new()));
+    if let Some(path) = std::env::var_os("BUILD_TEST_RECORDING") {
+        let recording = WavAudio::parse(std::fs::read(path).unwrap()).unwrap();
+        let began = std::time::Instant::now();
+        let text = engine.transcribe(&recording).await.unwrap();
+        println!("transcribed in {:?}: {text}", began.elapsed());
+        assert!(!text.is_empty());
+    }
+
+    service.remove().unwrap();
+    let folder = state.path().join(FOLDER).join(release);
+    assert!(!folder.exists());
 }

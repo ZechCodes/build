@@ -53,9 +53,17 @@
 
 .chat-head-actions > .rail-project-chip { display:block; max-width:90px; }
 .rail-head[data-chat-header="compact"] [data-chat-single] { display:none; }
-/* Keep the action buttons compact in narrow headers. */
+/* Narrow headers keep the action buttons compact, so that the bell (#575)
+   takes its room from them and not from the names. */
 @container chat-header (width < 360px) {
-  .chat-head-actions > :is(.rail-remove, .rail-tui) { padding-inline:5px; }
+  .chat-head-bar > .chat-head-actions { gap:2px; }
+  .chat-head-bar > .chat-head-crumbs { gap:4px; }
+  .chat-head-actions > :is(.rail-remove, .rail-tui) { padding-inline:3px; }
+}
+/* A chip with no room for a letter or two only takes that room from the project. */
+.chat-head-crumbs { container:chat-crumbs / inline-size; }
+@container chat-crumbs (width < 60px) {
+  .chat-head-crumbs > .chat-head-device { display:none; }
 }
 .chat-head-project { color:inherit; text-decoration:none; border-radius:4px; }
 .chat-head-project:hover { color:var(--accent); text-decoration:underline; }

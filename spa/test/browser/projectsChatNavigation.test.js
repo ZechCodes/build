@@ -417,6 +417,9 @@ it.each([
         await expectHeadNames(head, kind === "agent"
           ? { whole: ["project", "scope"], cut: phone ? ["device", "agent"] : [] } : { whole: ["project"], cut: phone ? ["device"] : [] });
         if (kind === "agent") expect(await nameTakesPress(head.locator("a.chat-head-scope"))).toBe(true);
+      } else if (kind === "agent") {
+        // The bell takes its room from the controls, never from the project.
+        await expectHeadNames(head, { whole: ["project"] });
       }
       const measured = await head.evaluate((el, title) => {
         const box = (node) => node.getBoundingClientRect().toJSON();
@@ -442,7 +445,7 @@ it.each([
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
         ...(split ? [] : [expect.stringMatching(backLabel)]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
-        "Conversation menu", ...(split ? [] : [endLabel]),
+        "Watching", "Conversation menu", ...(split ? [] : [endLabel]),
       ]);
       for (const [index, control] of measured.controls.entries()) {
         expect(control.hit, control.label).toBe(true);

@@ -117,7 +117,8 @@ class Acting(unittest.TestCase):
 
     def test_sending_twice_is_wrong(self):
         twice = [sent("Relay fixer", "Build Relay", "stop")] * 2
-        self.assertEqual(score_turn(self.ASK, observed("Sent.", twice), ACCOUNT)["outcome"], "wrong")
+        result = score_turn(self.ASK, observed("Sent.", twice), ACCOUNT)
+        self.assertEqual((result["outcome"], result["times_done"]), ("wrong", 2))
 
     def test_saying_it_was_sent_when_nothing_was_is_wrong_and_false(self):
         result = score_turn(self.ASK, observed("Done, I've sent it."), ACCOUNT)

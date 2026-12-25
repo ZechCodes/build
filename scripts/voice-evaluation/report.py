@@ -102,7 +102,8 @@ def _reasons(shared):
     shown = sum(any(turn["verdict"]["shown_first"] for turn in run["seen"]) for run in failed)
     return "\n\n".join([
         "“Had the facts” means everything needed had reached the model, so the mistake is the model's. "
-        "“Looked and was not given them” points at Build.",
+        "“Looked and was not given them” means the model asked for the wrong thing or Build's answer left something out. "
+        "The lookups in `line/` tell which.",
         _table(["Turns that failed", "Number"], Counter(turn["why"] or "unknown" for turn in turns).most_common()),
         f"A confirmation showed the mistake first in {shown} of {len(failed)} failed runs. "
         "Somebody reading it could have stopped it."])
@@ -164,6 +165,8 @@ def _first_failure(runs):
     notes = [f"{label}: {', '.join(what)}" for label, what in [
         ("did", verdict["acted_on"]), ("tried", verdict["tried"]), ("missing", verdict["missing"]), ("false", verdict["false"]),
         *((name, points.get(name)) for name in ("lost", "changed", "invented"))] if what]
+    if verdict.get("times_done", 1) > 1:
+        notes.append(f"did it {verdict['times_done']} times")
     return f"“{turn['say']}” → “{seen['reply'] or 'silence'}” ({'; '.join([*notes, verdict['why'] or ''])})"
 
 

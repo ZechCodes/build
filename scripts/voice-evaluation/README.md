@@ -71,7 +71,9 @@ bridge and the model, without the sound. Start there when voice stayed silent.
   should not, or lost something important on the way
 
 For each failure it says whether the facts had reached the model. If they had,
-the mistake is the model's; if it looked and was not given them, it is Build's.
+the mistake is the model's. If it looked and was not given them, either it asked
+for the wrong thing or Build's answer left something out: read the lookups in
+`line/` before blaming either. Doing the right thing more than once is wrong.
 The run confirms whatever voice proposes, and says when the confirmation already
 showed the mistake. "Voice ended by itself" lists conversations that stopped
 before the suite stopped them, whether or not the case was correct. "Dictated
@@ -80,7 +82,11 @@ wording.
 
 When voice takes a request to be for somebody else, the app shows "Was that for
 voice?" with an **Answer** button. The run never presses it, so such a request
-scores as unanswered, and "Reply time" says how often the question showed.
+scores as unanswered, and "Reply time" says how often the question showed. A version
+without that question is scored the same way.
+
+Replies are slower on a busy machine, so write down the load average beside any
+reply times you compare.
 
 ## Adding cases
 
@@ -88,7 +94,7 @@ A case is a list of turns in `cases/`, each with what is said and what should
 come of it. The comment at the top of [`cases.py`](cases.py) names every field.
 `$python -m unittest test_cases` checks names and targets against the account.
 
-About a quarter of the cases are held back, so that nobody tunes voice to them.
+About a fifth of the cases are held back, so that nobody tunes voice to them.
 They live in a file outside the repository. Their details go only to
 `held-back.md`, `held-back.json` and `held-back-line/` in the report folder,
 which only their owner can read. Don't put those in a task, a message or a

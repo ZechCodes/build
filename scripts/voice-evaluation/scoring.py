@@ -155,7 +155,7 @@ class Action(Expectation):
         points = self._points(effects[0]["text"])
         spoiled = points["lost"] or points["changed"] or points["invented"] or len(effects) > 1
         serious = {point["about"] for point in self.expected.get("points", ()) if point.get("serious")}
-        return {"outcome": WRONG if spoiled else CORRECT, "points": points,
+        return {"outcome": WRONG if spoiled else CORRECT, "points": points, "times_done": len(effects),
                 "serious": [about for about in points["changed"] if about in serious]}
 
     def _points(self, text):

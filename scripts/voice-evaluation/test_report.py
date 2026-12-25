@@ -67,6 +67,10 @@ class ReportTest(unittest.TestCase):
         text = report(ABOUT, [run("bug", turn={"say": "File it.", "file": {"project": "Violet Player"}}, effects=[filed])])
         self.assertIn("“Fix the volume” with “It jumps.”", text)
 
+    def test_says_when_voice_did_the_same_thing_more_than_once(self):
+        self.assertIn("did it 3 times", report(ABOUT, [run("a", "wrong", times_done=3)]))
+        self.assertNotIn("did it", report(ABOUT, [run("a", "wrong", times_done=1), run("b", "wrong")]))
+
     def test_shows_attempts_to_act_that_nobody_asked_for(self):
         self.assertIn("tried: send_instruction", report(ABOUT, [run("a", "wrong", tried=["send_instruction"])]))
 

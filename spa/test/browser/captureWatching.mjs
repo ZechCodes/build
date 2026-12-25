@@ -108,12 +108,11 @@ await withLayoutPage(async ({ page, basePath }) => {
         : { items: [] },
     });
   });
-  // Watch is a checkbox row in the chat's ⋮ (#203), clear while nobody watches.
-  await page.locator("#agent-rail .rail-surface-menu .caret").click();
-  const watch = page.locator('#agent-rail .rail-surface-menu .mi[data-action="conversation:watch"]');
+  // The eye stands in the chat's head (#575), off while the reader does not watch.
+  const watch = page.locator("#agent-rail .rail-head .rail-watch");
   await watch.waitFor();
-  if (await watch.getAttribute("aria-checked") !== "false") throw new Error("Review agent's Watch row is checked");
-  if (!(await watch.innerText()).includes("Not watching")) throw new Error("Review agent's Watch row is mislabeled");
+  if (await watch.getAttribute("aria-pressed") !== "false") throw new Error("Review agent's Watch button is pressed");
+  if (!(await watch.getAttribute("title")).includes("Not watching")) throw new Error("Review agent's Watch button is mislabeled");
   await watch.hover();
-  await page.locator("#agent-rail .rail-surface-menu .splitmenu").screenshot({ path: join(output, "agent-unwatched.png"), animations: "disabled" });
+  await page.locator("#agent-rail .rail-head").screenshot({ path: join(output, "agent-unwatched.png"), animations: "disabled" });
 }, { width: 1320, height: 850 });

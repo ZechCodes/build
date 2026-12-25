@@ -135,12 +135,12 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await mountTaskHeaderFixture(page, basePath, { alerts: { open, ended } });
     await page.locator(".alert-panel:not([hidden])").waitFor();
     expect(await page.locator(".alert-outcome").textContent()).toBe("Answered by you: Two columns. Keep it narrow.");
-    const level = page.locator("[data-task-level-menu] button").first();
+    const level = page.locator("[data-level-menu] button").first();
     expect(await level.getAttribute("aria-label")).toBe("Notify me about: Messages");
     expect(await page.locator(".rail-watch").isVisible()).toBe(false);
     await captureLayout(page, `task-page-alerts-${name}.png`);
     await level.click();
-    const choices = page.locator("[data-task-level-menu] .splitmenu [data-action]");
+    const choices = page.locator("[data-level-menu] .splitmenu [data-action]");
     await choices.first().waitFor();
     expect(await choices.count()).toBe(3);
     await settled(page);

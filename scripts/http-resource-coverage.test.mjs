@@ -474,7 +474,8 @@ const sourceFingerprintParts = {
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
   // #538: an alert's button goes to its message through the markers' jump; no RPC, parameter or producer changes.
   // #581: reads the composer's caret through a shared helper; RPC calls are unchanged.
-  "core/agentRail.js": ["58966935", "9fac5063", "6cbdc987", "8021aa16", "a3b0a26b", "0a534082", "f22d07dd", "d5b1d87c"],
+  // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
+  "core/agentRail.js": ["d5a3083e", "ee4f2780", "415619b5", "0c389b3b", "565a9dc0", "eb8265aa", "e4244b77", "7e259084"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -836,7 +837,8 @@ const sourceFingerprintParts = {
   "core/voiceAgent/wss.js": ["07302426", "35b0bd80", "cd174cce", "28763d87", "d27249da", "9d9a5652", "073cc491", "f9bd6844"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
-  "core/watchSetting.js": ["c5ca38d9", "c5fafe39", "bb71399f", "8e2bda84", "6890fc9d", "ab3c0888", "3b6b0024", "4f4138dd"],
+  // #575: the note names the bell instead of the menu; the calls are unchanged.
+  "core/watchSetting.js": ["8a330c5f", "5fed6ffb", "31f0a36a", "5639fdc5", "83c851e7", "03ee20b8", "3c5ea624", "aa26f5fe"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],

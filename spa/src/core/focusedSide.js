@@ -14,8 +14,11 @@
 export const PAGE_SIDE = "page";
 export const CHAT_SIDE = "chat";
 
+/** A control in a nav that acts for the whole window, such as the running voice
+ *  session's Mute and Stop: using it is not turning to the side it stands in. */
+export const OVER_SHADE = "[data-over-shade]";
 /** The shade over a side (core/mismatchShade.js) acts for itself. */
-const NOT_A_SIDE = "[data-mismatch-shade]";
+const NOT_A_SIDE = `[data-mismatch-shade], ${OVER_SHADE}`;
 /** What stays clear of each side's shade, whichever conversation is open. */
 export const NAV = { [PAGE_SIDE]: "#view-head", [CHAT_SIDE]: ".rail-head, .task-chat-header" };
 /** On a side's host while it is greyed. */

@@ -39,6 +39,7 @@ async function search(text) {
 }
 
 let stopListening;
+let stopRouter;
 
 beforeEach(async () => {
   stopListening = trackAppListeners();
@@ -54,10 +55,11 @@ beforeEach(async () => {
   const { writeCached, DEVICES_ADDRESS } = await import("../src/core/localCache.js");
   await writeCached(DEVICES_ADDRESS, [laptop]);
   Object.assign(App, { devices: [laptop], gated: false, route: { name: "inbox" } });
-  initRouter();
+  stopRouter = initRouter();
 });
 
 afterEach(() => {
+  stopRouter();
   stopListening();
   App.viewDispose?.();
   App.viewDispose = null;

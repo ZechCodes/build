@@ -23,10 +23,22 @@ function draftHtml(draft, locked) {
 
 const hasComments = (drafts, summary) => drafts.length > 0 || Boolean(summary.trim());
 
+function failureAdvice({ unknown, canRetry, canEdit }) {
+  if (unknown) return "Retry checks the task first and won't send it twice.";
+  if (canRetry && canEdit) return 'Your review is saved here. Retry the saved review to send it, or edit the pending comments.';
+  if (canRetry) return 'Your review is saved here. Retry the saved review to send it.';
+  return 'The review could not finish. Pending comments are kept here; edit them to try again.';
+}
+
+function progressMessage({ route, waitsForDevice }) {
+  if (route === 'ordinary') return 'Sending review…';
+  if (waitsForDevice) return 'Review saved. It will send when this device is available and this review is open.';
+  return 'Review saved. Waiting for acknowledgement; it will send when this device is available.';
+}
+
 function submissionMessage(state, sending) {
-  if (state.submission?.enqueueError) return `${state.error} Your review is saved here. Retry the saved review to send it.`;
-  if (state.error) return `${state.error} The review could not finish. Pending comments are kept here; edit them to try again.`;
-  if (state.submission) return 'Review saved. Waiting for acknowledgement; it will send when this device is available.';
+  if (state.error) return `${state.error} ${failureAdvice(state)}`;
+  if (state.submission) return progressMessage(state.submission);
   return sending ? 'Saving review…' : '';
 }
 
@@ -52,7 +64,7 @@ export function mountTaskReviewFeedback(host, options) {
   verdictHost.append(bar);
   const summary = host.querySelector('[data-review-summary]');
   const historical = () => Boolean(latestSnapshotId()) && latestSnapshotId() !== snapshotIdOf(snapshot);
-  const batch = createTaskReviewBatch({ deviceId, projectId, taskId, taskNumber, snapshot, callRpc, writeOperations, priorAnchors,
+  const batch = createTaskReviewBatch({ deviceId, projectId, taskId, taskNumber, snapshot, callRpc, writeOperations, priorAnchors, onSent: reportSent,
     onChange: (saved) => {
       state = saved;
       if (saved.failure) refreshTerminalFailure(saved.failure.code, saved.failure.operationId);
@@ -65,8 +77,8 @@ export function mountTaskReviewFeedback(host, options) {
 
   function paintSubmission() {
     host.querySelector('[data-review-submit-status]').textContent = submissionMessage(state, sending);
-    host.querySelector('[data-review-recover]').hidden = state.submission?.status !== 'failed' || Boolean(state.submission?.enqueueError);
-    host.querySelector('[data-review-retry]').hidden = !state.submission?.enqueueError;
+    host.querySelector('[data-review-recover]').hidden = !state.canEdit || sending;
+    host.querySelector('[data-review-retry]').hidden = !state.canRetry;
     host.querySelector('[data-review-retry]').disabled = sending || !allowComments();
   }
 
@@ -110,6 +122,10 @@ export function mountTaskReviewFeedback(host, options) {
     refreshTerminalFailure(error.error_code || error.code, error.operation_id);
   }
 
+  function reportSent() {
+    if (!disposed) void Promise.resolve(onSent?.()).catch(() => {});
+  }
+
   function canSend(verdict) {
     return !disposed && allowComments() && !busy() && (!verdict || verdictAllowed(verdict));
   }
@@ -119,7 +135,7 @@ export function mountTaskReviewFeedback(host, options) {
     sending = true; composer.close(); paint();
     try {
       await batch.submit(verdict);
-      if (!disposed) void Promise.resolve(onSent?.()).catch(() => {});
+      reportSent();
     } catch (error) {
       reportFailure(error);
     } finally { sending = false; paint(); }
@@ -144,7 +160,7 @@ export function mountTaskReviewFeedback(host, options) {
   host.querySelector('[data-review-retry]').onclick = async () => {
     if (sending || !allowComments()) return;
     sending = true; paint();
-    try { await batch.retry(); }
+    try { await batch.retry(); reportSent(); }
     catch (error) { reportFailure(error); }
     finally { sending = false; paint(); }
   };

@@ -225,8 +225,9 @@ checks native window retirement, WSS closure, the IPC fence and a clean
 Electron exit. The test records the order of the window and WebContents
 callbacks. Main-process requests and Electron navigation stay on the exact
 fixture origins.
-The Electron voice group needs an SPA built with `VITE_BUILD_CHANNEL=dev`,
-because production builds have no voice controls. `--speech` is a WAV of
+The Electron voice group uses the `VITE_BUILD_CHANNEL=dev` SPA build above.
+Production builds have voice too since #1962, but this group has not been run
+with one. `--speech` is a WAV of
 generated speech, never a recording of a person. The runner enables voice on
 the fixture bridge and the test serves a synthetic provider on a free loopback
 port. Chromium plays the WAV as the microphone, and the app's own permission

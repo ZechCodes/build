@@ -1,0 +1,32 @@
+import { expect, it } from "vitest";
+import { createOpenHistory } from "../src/core/voiceAgent/openHistory.js";
+
+function screen(first) {
+  let time = 0;
+  let open = first;
+  const history = createOpenHistory(() => open, () => time);
+  return { since: (when) => history.since(when), at(when, key) { time = when; open = key; history.note(); } };
+}
+
+it("means the open chat when it was open all the while", () => {
+  const { since, at } = screen("harbor");
+  at(10, "lantern");
+  expect(since(20)).toEqual({ changed: false, keys: ["lantern"] });
+  expect(since(5)).toEqual({ changed: true, keys: ["harbor", "lantern"] });
+});
+
+it("counts a chat opened or closed since then as a change, but not a page with no chat in between", () => {
+  const { since, at } = screen(null);
+  at(10, "harbor");
+  expect(since(5)).toMatchObject({ changed: true, keys: ["harbor"] });
+  at(20, null);
+  expect(since(15)).toMatchObject({ changed: true });
+  at(30, "harbor");
+  expect(since(15)).toEqual({ changed: false, keys: ["harbor"] });
+});
+
+it("treats an unknown time as before everything it remembers", () => {
+  const { since, at } = screen("harbor");
+  at(10, "lantern");
+  expect(since(undefined).changed).toBe(true);
+});

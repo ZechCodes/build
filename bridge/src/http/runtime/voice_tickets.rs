@@ -18,6 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -25,6 +26,7 @@ use tokio::{
     sync::{Notify, OwnedSemaphorePermit, Semaphore},
     time::Instant,
 };
+use tokio_tungstenite::tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
 
 use super::{
     auth_refusal, bearer, body_refusal, grant_expiry, refusal, resource_opening,
@@ -37,7 +39,7 @@ use crate::{
     },
     http::{
         listener::{
-            terminal_upgrade::{Handshake, TerminalUpgrade},
+            terminal_upgrade::{Handshake, TerminalSocket, TerminalUpgrade},
             OutputAuthority,
         },
         policy::{self, SocketOrigin},
@@ -49,6 +51,8 @@ pub(super) const TICKET_PATH: &str = "/v1/voice-tickets";
 pub(super) use crate::http::listener::terminal_upgrade::VOICE_PATH;
 const MAX_AGE: Duration = Duration::from_secs(15);
 const HANDOFF_WAIT: Duration = Duration::from_secs(2);
+const GOODBYE_WAIT: Duration = Duration::from_secs(1);
+const TAKEN_OVER_CLOSE: u16 = 4001;
 const MAX_PENDING: usize = 128;
 const MAX_FAMILY_PENDING: usize = 8;
 const ISSUE_INTERVAL: Duration = Duration::from_secs(1);
@@ -405,6 +409,7 @@ fn bind(
         proof: Arc::new(VoiceProof {
             authority: Mutex::new(Some(ticket.authority.clone())),
             changed: Notify::new(),
+            taken_over: AtomicBool::new(false),
         }),
         accepting: state.accepting.clone(),
         socket_permit: Arc::new(socket_permit),
@@ -427,6 +432,7 @@ impl EventSink for NoEvents {
 struct VoiceProof {
     authority: Mutex<Option<VerifiedAuthority>>,
     changed: Notify,
+    taken_over: AtomicBool,
 }
 
 impl VoiceProof {
@@ -486,6 +492,16 @@ struct VoiceAdmission {
 
 impl VoiceAdmission {
     fn is_live(&self) -> bool {
+        !self.is_taken_over() && self.may_write()
+    }
+
+    fn is_taken_over(&self) -> bool {
+        self.proof.taken_over.load(Ordering::SeqCst)
+    }
+
+    /// A takeover ends voice without revoking its owner, whose socket stays
+    /// writable just long enough to say why.
+    fn may_write(&self) -> bool {
         self.accepting.load(Ordering::SeqCst)
             && self.binding.is_current()
             && self.lifecycle.is_valid()
@@ -515,7 +531,7 @@ impl VoiceAdmission {
                 if !self.is_live() {
                     return false;
                 }
-                *self.proof.authority.lock().unwrap() = None;
+                self.proof.taken_over.store(true, Ordering::SeqCst);
                 self.proof.changed.notify_waiters();
                 true
             })
@@ -835,6 +851,9 @@ fn upgrade_response(state: &HttpState, mut request: Request) -> HttpResult<Respo
                         _ = run.ended() => {},
                         _ = service.run(socket, model_permit, run.tools.clone(), || run.is_live()) => {},
                     }
+                    if run.is_taken_over() {
+                        let _ = tokio::time::timeout(GOODBYE_WAIT, say_taken_over(socket)).await;
+                    }
                     run.binding.close();
                 })
             },
@@ -845,11 +864,23 @@ fn upgrade_response(state: &HttpState, mut request: Request) -> HttpResult<Respo
     let opening = admission.session.opening().clone();
     let deadline = admission.clone();
     output.bind(
-        Arc::new(move || admission.is_live()),
+        Arc::new(move || admission.may_write()),
         Arc::new(move || deadline.deadline()),
         opening,
     );
     Ok(response)
+}
+
+/// Reads until the device answers: closing on unread microphone audio can reset
+/// the connection and lose the reason.
+async fn say_taken_over(socket: &mut TerminalSocket) {
+    let reason = CloseFrame {
+        code: CloseCode::from(TAKEN_OVER_CLOSE),
+        reason: "taken_over".into(),
+    };
+    if socket.close(Some(reason)).await.is_ok() {
+        while let Some(Ok(_)) = socket.next().await {}
+    }
 }
 
 fn extension<T: Clone + Send + Sync + 'static>(request: &Request) -> HttpResult<T> {

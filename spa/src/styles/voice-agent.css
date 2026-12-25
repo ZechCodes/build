@@ -3,7 +3,7 @@
 [data-voice-toolbar] { flex:0 0 169px; display:flex; justify-content:flex-end; margin-inline-start:auto; }
 .tb-right:has(> .tb-verb:not(:empty)) + [data-voice-toolbar] { margin-inline-start:0; }
 [data-voice-toolbar][hidden], #voice-mobile[hidden],
-.voice-active[hidden], .voice-tray[hidden], :is(.voice-iconbtn, .voice-talk)[hidden] { display:none; }
+.voice-active[hidden], .voice-tray[hidden], .voice-ignored[hidden], :is(.voice-iconbtn, .voice-talk)[hidden] { display:none; }
 :is([data-voice-toolbar], #voice-mobile)[inert] { visibility:hidden; }
 /* Beside the header navigation's icons the voice controls leave the breadcrumbs
    little, so the row takes the shapes it has on a phone: the project's icon and
@@ -23,6 +23,17 @@
   [data-voice-toolbar] { flex-basis:134px; }
   [data-voice-toolbar] .voice-wave { display:none; }
 }
+/* The controls keep their place, so the question takes the breadcrumbs' room for
+   the few seconds it shows, and what still doesn't fit is cut from its words. */
+[data-voice-toolbar]:has(.voice-ignored:not([hidden])) { flex:0 1 auto; min-width:0; }
+@container view-head (max-width:759.98px) {
+  [data-voice-toolbar] .voice-ignored:not([hidden]) + .voice-wave { display:none; }
+}
+@container view-head (max-width:639.98px) {
+  .toolbar:has(> [data-voice-toolbar] .voice-ignored:not([hidden])) > .tb-breadcrumbs { display:none; }
+}
+[data-voice-toolbar] :is(.voice-controls, .voice-active, .voice-ignored) { min-width:0; }
+[data-voice-toolbar] .voice-answer { padding:0; }
 
 .voice-controls, .voice-active, .voice-input-control { display:flex; align-items:center; }
 .voice-active { gap:2px; }
@@ -41,6 +52,25 @@
 .voice-iconbtn[data-voice-action="settings"] { width:22px; color:var(--dim); }
 .voice-iconbtn[data-voice-action="settings"] svg { width:12px; height:12px; }
 .voice-iconbtn[data-voice-action="press"] { user-select:none; -webkit-user-select:none; touch-action:none; }
+
+/* What voice heard and didn't take to be for it, beside its other status. */
+.voice-ignored { display:flex; align-items:center; justify-content:center; gap:4px; color:var(--ink2); font:12px var(--sans); }
+.voice-ignored-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.voice-answer {
+  display:grid; place-items:center; flex:none; min-height:44px; padding:0 6px;
+  background:transparent; border:0; border-radius:7px; color:var(--ink); font:600 12px var(--sans); cursor:pointer;
+}
+.voice-answer > span { padding:4px 10px; border:1px solid var(--line); border-radius:7px; background:var(--panel2); }
+.voice-answer:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
+/* The phone's strip has only its coloured track at the bottom, so the words fit
+   above it. Touches on them still open the tray. */
+.voice-strip + .voice-ignored {
+  position:absolute; bottom:calc(var(--voice-floor) + 6px); left:0; right:0; height:38px; pointer-events:none;
+}
+.voice-strip + .voice-ignored .voice-answer { pointer-events:auto; }
+.voice-ignored:has(+ .voice-tray:not([hidden])) { display:none; }
+.voice-tray .voice-ignored { font-size:14px; }
+.voice-tray .voice-answer { font-size:14px; }
 
 .voice-wave { position:relative; display:flex; align-items:center; gap:2px; width:33px; height:22px; }
 .voice-wave::before {

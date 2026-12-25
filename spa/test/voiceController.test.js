@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 
@@ -9,14 +9,15 @@ function fixture() {
   const close = vi.fn();
   const announce = vi.fn(() => true);
   const setTalking = vi.fn();
+  const endTurn = vi.fn();
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, answer: () => true };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
-  return { voice, connect, ready, capture, hold, close, announce, setTalking, attempt: () => attempt };
+  return { voice, connect, ready, capture, hold, close, announce, setTalking, endTurn, attempt: () => attempt };
 }
 
 describe("voice session controller", () => {
@@ -149,9 +150,11 @@ it("requires deliberate takeover, forwards its opaque choice, and recovers with 
 it("fails closed on schema read errors and fences retired calls", async () => {
   const { voice, ready, attempt } = fixture();
   const run = vi.fn(() => new Promise(() => {}));
-  voice.setToolCallHandler(run, { tools: () => Promise.reject(new Error("Cache unavailable")) });
+  const unavailable = () => Promise.reject(new Error("Cache unavailable"));
+  voice.setToolCallHandler(run, { tools: unavailable, startingMap: unavailable });
   const started = voice.start();
   await expect(attempt().schema()).resolves.toEqual([]);
+  await expect(attempt().startingMap()).resolves.toBeUndefined();
   ready.resolve();
   await started;
   const call = attempt().onToolCall({ id: "retired", name: "read", arguments: {} });
@@ -273,6 +276,59 @@ it("counts a confirmed review verdict as an approval, and a declined one not", a
   voice.stop();
 });
 
+it("tells each call when the user last spoke or pressed, which approving a question is not", async () => {
+  const { voice, ready, attempt } = fixture();
+  const run = vi.fn(async (_call, controls) => { controls.approved(); return { ok: true }; });
+  voice.setToolCallHandler(run);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  let id = 0;
+  const heardAt = async () => {
+    await attempt().onToolCall({ id: String(id += 1), name: "test", arguments: {} });
+    return run.mock.lastCall[0].heardAt;
+  };
+  expect(await heardAt()).toBe(-Infinity);
+  expect(await heardAt()).toBe(-Infinity);
+
+  const beforeSpeech = performance.now();
+  attempt().onHeard();
+  const spoke = await heardAt();
+  expect(spoke).toBeGreaterThanOrEqual(beforeSpeech);
+  expect(await heardAt()).toBe(spoke);
+
+  voice.setMode("ptt");
+  attempt().onHeard();
+  expect(await heardAt()).toBe(spoke);
+  voice.press("button");
+  expect(await heardAt()).toBeGreaterThan(spoke);
+  voice.stop();
+});
+
+it("passes on that the answers were too long, unless nobody asked for them", async () => {
+  const { voice, ready, attempt } = fixture();
+  const onResultsTooLong = vi.fn();
+  voice.setToolCallHandler(vi.fn(), { onResultsTooLong });
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  const session = attempt();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledOnce();
+  expect(voice.state().connection).toBe("live");
+
+  voice.announce("Task 7 is finished.");
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledOnce();
+  session.onHeard();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledTimes(2);
+
+  voice.stop();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledTimes(2);
+});
+
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {
   const { voice, ready, announce, attempt } = fixture();
   const run = vi.fn(async () => ({ ok: true }));
@@ -304,4 +360,160 @@ it("marks calls that arrive after an update until this app hears the user or a p
   voice.press("button");
   expect(await unheard()).toBeUndefined();
   voice.stop();
+});
+
+it("tells a call when the user began speaking, not when it arrived", async () => {
+  const clock = vi.spyOn(performance, "now");
+  const { voice, ready, attempt } = fixture();
+  const handler = vi.fn(async () => ({ status: "ran" }));
+  voice.setToolCallHandler(handler, { tools: [] });
+  clock.mockReturnValue(50_000);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  for (let now = 60_000; now <= 62_000; now += 40) { clock.mockReturnValue(now); attempt().onHeard(); }
+  clock.mockReturnValue(63_000);
+  await attempt().onToolCall({ id: "one", name: "get_context", arguments: {} });
+  await attempt().onToolCall({ id: "two", name: "send_instruction", arguments: {} });
+  expect(handler.mock.calls.map(([call]) => call.spokenSince)).toEqual([60_000, 60_000]);
+  clock.mockRestore();
+  voice.stop();
+});
+
+describe("a request that reaches a limit", () => {
+  const refused = { error: "invalid_arguments" };
+
+  async function live({ mode = "open", answer = refused } = {}) {
+    const clock = vi.spyOn(performance, "now");
+    onTestFinished(() => clock.mockRestore());
+    let time = 50_000;
+    clock.mockImplementation(() => time);
+    const f = fixture();
+    const handler = vi.fn(async () => answer);
+    const onStopped = vi.fn();
+    f.voice.setToolCallHandler(handler, { tools: [], onStopped });
+    f.voice.setMode(mode);
+    const start = f.voice.start();
+    f.ready.resolve();
+    await start;
+    onTestFinished(() => f.voice.stop());
+    let id = 0;
+    const call = (over) => f.attempt().onToolCall({ id: `call_${id += 1}`, name: "navigate", arguments: {}, ...over });
+    const calls = async (count, over) => {
+      const answers = [];
+      for (let at = 0; at < count; at += 1) answers.push(await call(over));
+      return answers;
+    };
+    const speak = (ms = 1_000) => {
+      time += 3_000;
+      for (let spent = 0; spent < ms; spent += 40) { time += 40; f.attempt().onHeard(); }
+      time += 700;
+    };
+    return { ...f, handler, onStopped, calls, speak };
+  }
+
+  it("ends the turn, and leaves the session, the microphone and Mute as they were", async () => {
+    const { voice, connect, close, capture, endTurn, onStopped, calls } = await live();
+    const before = voice.state();
+    capture.mockClear();
+    expect(await calls(3)).toEqual([refused, refused, undefined]);
+    expect(endTurn).toHaveBeenCalledExactlyOnceWith("call_3");
+    expect(onStopped).toHaveBeenCalledExactlyOnceWith({ limit: "refusals", done: [] });
+    expect(voice.state()).toEqual(before);
+    expect(capture).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Mute on for a user who muted while it ran", async () => {
+    const { voice, calls } = await live();
+    voice.setMuted(true);
+    await calls(3);
+    expect(voice.state()).toMatchObject({ connection: "live", muted: true, mic: "muted" });
+  });
+
+  it("takes the next request the user speaks", async () => {
+    const { handler, calls, speak } = await live();
+    await calls(4);
+    expect(handler).toHaveBeenCalledTimes(3);
+    speak();
+    expect(await calls(2)).toEqual([refused, refused]);
+  });
+
+  it.each([300, 360, 520])("takes a reply of %i ms after a stop, with limits of its own", async (ms) => {
+    const { handler, onStopped, calls, speak } = await live();
+    speak();
+    await calls(4);
+    const [first] = handler.mock.calls.at(-1);
+    speak(ms);
+    expect(await calls(3)).toEqual([refused, refused, undefined]);
+    expect(onStopped).toHaveBeenCalledTimes(3);
+    // The user may have opened another page since they last said what they want.
+    if (ms < 500) expect(handler.mock.calls.at(-1)[0].spokenSince).toBe(first.spokenSince);
+  });
+
+  it("takes the next request the user presses to make", async () => {
+    const { voice, calls } = await live({ mode: "ptt" });
+    voice.press("button");
+    voice.release("button");
+    expect(await calls(4)).toEqual([refused, refused, undefined, undefined]);
+    voice.press("button");
+    expect(await calls(1)).toEqual([refused]);
+  });
+
+  it("takes the request the user presses Answer for, however short it was", async () => {
+    const { voice, attempt, calls, speak } = await live();
+    speak();
+    await calls(2);
+    speak(400);
+    attempt().onIgnored({ id: 1, spoken: true });
+    voice.answerIgnored();
+    expect(await calls(2)).toEqual([refused, refused]);
+  });
+
+  it("is still the same request after a spoken update, a noise, Mute or Hold", async () => {
+    const { voice, handler, calls, speak } = await live();
+    await calls(2);
+    expect(voice.announce("Task 7 is finished.")).toBe(true);
+    voice.setMuted(true);
+    voice.setMuted(false);
+    voice.setHold(true);
+    voice.setHold(false);
+    speak(120);
+    expect(await calls(2)).toEqual([undefined, undefined]);
+    expect(handler).toHaveBeenCalledTimes(3);
+  });
+
+  it("ends a reply that speaks an update without telling the user of a request they didn't make", async () => {
+    const { endTurn, onStopped, calls } = await live();
+    expect(await calls(3, { unprompted: true })).toEqual([refused, refused, undefined]);
+    expect(endTurn).toHaveBeenCalledOnce();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
+
+  it("says nothing once voice was stopped", async () => {
+    const late = Promise.withResolvers();
+    const { voice, endTurn, onStopped, handler, calls } = await live();
+    await calls(2);
+    handler.mockReturnValueOnce(late.promise);
+    const last = calls(1);
+    voice.stop();
+    late.resolve(refused);
+    await last;
+    expect(endTurn).not.toHaveBeenCalled();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when voice is stopped while a stop waits for another call", async () => {
+    const { voice, endTurn, onStopped, handler, calls } = await live();
+    handler.mockReturnValueOnce(new Promise(() => {}));
+    const slow = calls(1);
+    const last = calls(3);
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(4));
+    voice.stop();
+    expect(await slow).toEqual([{ error: "cancelled" }]);
+    expect((await last).at(-1)).toBeUndefined();
+    expect(endTurn).not.toHaveBeenCalled();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
 });

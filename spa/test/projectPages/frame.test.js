@@ -52,7 +52,8 @@ it("hands the document to its own shell, once", async () => {
   const written = heard(shellPort.port1);
   arrive({ data: "build.html-preview-ready", source: window, ports: [shellPort.port2] });
   arrive({ data: "build.html-preview-ready", source: contentWindow, ports: [shellPort.port2] });
-  expect(await written).toContain("<p>mine");
+  // The press reporter runs before anything the page brings.
+  expect(await written).toMatch(/^<script>[^<]*"build\.page-presses"[^<]*<\/script><head>.*<p>mine$/s);
   const again = new MessageChannel();
   const told = vi.fn();
   again.port1.onmessage = told;
@@ -88,4 +89,31 @@ it("listens to no other window, origin, version or second hello", async () => {
   await new Promise((resolve) => setTimeout(resolve, 30));
   expect(answer).not.toHaveBeenCalled();
   refused.forEach((port) => port.close());
+});
+
+it("refuses in words what a page asks after it reloaded itself", async () => {
+  const page = pageWindow();
+  hello(page);
+  const port = hello(page);
+  const reply = heard(port);
+  port.postMessage({ id: 1, method: "assets.list" });
+  expect(await reply).toEqual({ id: 1, error: "This page reloaded itself. Open it again to use it." });
+  expect(answer).not.toHaveBeenCalled();
+});
+
+it("hears of presses from its page alone, on the first line it is given", async () => {
+  Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+  const reporting = { type: "build.page-presses" };
+  const refused = [hello(window, reporting), hello(host.querySelector("iframe").contentWindow, reporting)];
+  expect(await frame.pressed()).toBe(false);
+  const page = pageWindow();
+  const reporter = hello(page, reporting);
+  reporter.onmessage = () => reporter.postMessage("heard");
+  refused.push(hello(page, reporting));
+  refused.forEach((port) => port.postMessage("pointer"));
+  expect(await frame.pressed()).toBe(false);
+  reporter.postMessage("pointer");
+  expect(await frame.pressed()).toBe(true);
+  [reporter, ...refused].forEach((port) => port.close());
+  delete navigator.userActivation;
 });

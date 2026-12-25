@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
 
-function fixture({ schema = async () => [], current = () => true, openStream, onHeard } = {}) {
+function fixture({ schema = async () => [], startingMap = async () => undefined, current = () => true, openStream, onHeard } = {}) {
   const calls = [];
   const audioReady = Promise.withResolvers();
   const audio = {
@@ -10,7 +10,7 @@ function fixture({ schema = async () => [], current = () => true, openStream, on
   };
   const stream = {
     setInputGate: vi.fn((open) => { calls.push(["gate", open]); return true; }), setHold: vi.fn(), interrupt: vi.fn(),
-    sendAudio: vi.fn((_pcm, current) => current()), consumed: vi.fn(() => true), close: vi.fn(),
+    sendAudio: vi.fn((_pcm, current) => current()), consumed: vi.fn(() => true), endTurn: vi.fn(), close: vi.fn(),
   };
   const audioStart = vi.fn(() => audio);
   const open = vi.fn(() => openStream?.() ?? Promise.resolve(stream));
@@ -19,19 +19,20 @@ function fixture({ schema = async () => [], current = () => true, openStream, on
   const session = connectVoiceSession({
     authority: { current, open },
     startAudio: audioStart, canSend: () => send, signal: abort.signal,
-    schema, onHeard, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
+    schema, startingMap, onHeard, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
   });
   return { audio, audioStart, audioReady, open, stream, session, calls, abort, sending: (value) => { send = value; } };
 }
 
 it("requests audio in the gesture and loads tool definitions before the provider opens", async () => {
   const schema = vi.fn(async () => [{ name: "read" }]);
-  const { audioStart, audioReady, open, session } = fixture({ schema });
+  const startingMap = async () => ({ devices: [], complete: true });
+  const { audioStart, audioReady, open, session } = fixture({ schema, startingMap });
   expect(audioStart).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
   audioReady.resolve();
   await session.ready;
-  expect(open.mock.calls[0][0]).toMatchObject({ tools: [{ name: "read" }],
+  expect(open.mock.calls[0][0]).toMatchObject({ tools: [{ name: "read" }], startingMap: { devices: [], complete: true },
     onToolCall: expect.any(Function), onToolRetired: expect.any(Function) });
 });
 
@@ -67,7 +68,7 @@ it("does not open voice if Stop wins while the tool schema is being read", async
 });
 
 it("does not request a microphone without current provider authority", () => {
-  expect(() => fixture({ current: () => false })).toThrow("voice_unavailable");
+  expect(() => fixture({ current: () => false })).toThrow("scope_ended");
 });
 
 it("releases a late stream after authority ends during admission", async () => {
@@ -104,4 +105,13 @@ it("keeps input live during playback and forwards the played prefix at a cut", a
   expect(stream.interrupt).toHaveBeenCalledOnce();
   outgoing.onHeard();
   expect(onHeard).toHaveBeenCalledOnce();
+});
+
+it("ends a turn on the open stream, and does nothing before there is one", async () => {
+  const { audioReady, stream, session } = fixture();
+  session.endTurn("call_0");
+  audioReady.resolve();
+  await session.ready;
+  session.endTurn("call_1");
+  expect(stream.endTurn).toHaveBeenCalledExactlyOnceWith("call_1");
 });

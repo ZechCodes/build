@@ -1,4 +1,5 @@
 import { App, go } from "../../app.js";
+import { wantAlert } from "../alertWanted.js";
 import { openConversation } from "../conversationHost.js";
 import { readCached } from "../localCache.js";
 import { navigationSelectionTarget } from "../navigationRoutes.js";
@@ -7,7 +8,9 @@ import { resolveReviewCommitReference } from "../reviewCommitReference.js";
 import { resolveReviewFileReference } from "../reviewFileReference.js";
 import { reviewCommitsAddress } from "../taskReviewReads.js";
 import { reviewAnchorSelection, routeReviewSelection } from "../taskReviewSelection.js";
+import { refused } from "./refusals.js";
 import { reviewChanges, reviewDirectoryName, reviewMetadata, voiceDeviceCurrent } from "./dataReads.js";
+import { namedPlaces } from "./placeFilters.js";
 
 const KINDS = Object.freeze({ project: "projects", workspace: "workspaces", task: "tasks", agent: "agents", review: "tasks" });
 const noTarget = (error) => ({ error });
@@ -17,13 +20,20 @@ function routeAction(row, route, commit) {
     .then((result) => result === true ? { status: "opened" } : result || { error: "navigation_cancelled" });
 }
 
+/** The place a request was raised in. The alerts panel there opens on its alert. */
+async function openRequest(row, commit) {
+  const result = await routeAction(row, row.page, commit);
+  if (row.alert && result?.status === "opened") wantAlert(row.target.deviceId, row.alert.id);
+  return result;
+}
+
 async function openTarget(row, commit) {
   const { target } = row;
   if (row.kind === "agent") return commit(async () => {
     if (!voiceDeviceCurrent(target.deviceId)) return noTarget("stale");
     return await openConversation(target) ? { status: "opened" } : noTarget("navigation_cancelled");
   });
-  if (row.kind === "request") return routeAction(row, { ...target.route, commentId: row.requestId }, commit);
+  if (row.kind === "request") return openRequest(row, commit);
   if (row.kind === "task") return routeAction(row, target.route, commit);
   if (row.kind === "project") return routeAction(row, projectRoute({ id: target.projectId, deviceId: target.deviceId }), commit);
   const navigation = await navigationSelectionTarget(target, { route: App.route, currentHash: location.hash });
@@ -75,7 +85,8 @@ async function reviewFile(row, review, snapshot, args, lifetime, commit) {
 
 async function openReview(row, args, lifetime, commit) {
   const result = await reviewMetadata(row.target, lifetime, commit);
-  const review = result?.value;
+  if (!result) return refused("review_not_read");
+  const review = result.value;
   const snapshot = review?.snapshots?.find(({ number }) => args.revision === number);
   if (!snapshot) return noTarget("specify_saved_review_revision");
   const selection = args.path || args.directory || args.range ? await reviewFile(row, review, snapshot, args, lifetime, commit)
@@ -99,9 +110,11 @@ function navigationPlan(row, args, directory, lifetime) {
 
 export const NAVIGATION_TOOL_PLANS = {
   async navigate(args, directory, lifetime) {
-    if (args.kind && !Object.hasOwn(KINDS, args.kind)) return noTarget("unknown_page_kind");
+    if (args.kind && !Object.hasOwn(KINDS, args.kind)) return refused("unknown_page_kind");
     const kinds = args.kind ? [KINDS[args.kind]] : Object.values(KINDS);
-    const found = directory.resolve(args.name, [...new Set(kinds)], { device: args.device, orOpen: Boolean(args.kind) });
+    const { within, refusal } = namedPlaces(args, directory);
+    if (refusal) return refusal;
+    const found = directory.resolve(args.name, [...new Set(kinds)], { within, orOpen: Boolean(args.kind) });
     const row = found.row ?? await directory.choose(found);
     return row ? navigationPlan(row, args, directory, lifetime) : directory.refuse(found);
   },

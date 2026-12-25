@@ -4,11 +4,13 @@
 //!
 //! `fixtures/presence_challenge.txt` is the cross-language contract — the api's
 //! `skriftapp/buildapp/test_presence.py` reads the same file, so the two
-//! challenge builders cannot drift apart.
+//! challenge builders cannot drift apart. `fixtures/heartbeat_refusal.txt` is
+//! the same contract for the text of the one refusal that ends connections.
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
+use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::presence::{heartbeat_challenge, HeartbeatRequest, PresenceReporter};
 use build_bridge::reachability::Reachability;
 use build_bridge::relay::DeviceIdentity;
@@ -419,4 +421,59 @@ async fn a_beat_refused_on_its_merits_waits_the_interval() {
     beating.abort();
 
     assert_eq!(beats.len(), 1, "one beat, then the interval: {beats:?}");
+}
+
+/// Whether a device whose beat gets this answer loses its authority. A second
+/// beat going out is the first one's answer having been read.
+async fn withdraws_authority(answer: ResponseTemplate) -> bool {
+    let api = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(HEARTBEAT_PATH))
+        .respond_with(answer)
+        .mount(&api)
+        .await;
+    let (identity, _) = identity_for("dev-1");
+    let authority = DeviceAuthority::default();
+    let beating = PresenceReporter::start_with_transport(
+        &api.uri(),
+        &identity,
+        &reached(),
+        Duration::from_millis(100),
+        None,
+        &authority,
+    );
+    let beats = received(&api, 2).await.len();
+    beating.abort();
+    assert!(beats >= 2, "a refusal does not end the beats");
+    authority.is_withdrawn()
+}
+
+fn refusal(status: u16, detail: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(serde_json::json!({ "detail": detail }))
+}
+
+/// Only the api's own words end a device's connections (#1929). Anything else
+/// that answers 401 (a skewed clock, a proxy) or repeats the words with another
+/// status is a failed beat, which only the outage limit acts on.
+#[tokio::test]
+async fn only_the_pinned_refusal_withdraws_the_devices_authority() {
+    let pinned = include_str!("fixtures/heartbeat_refusal.txt").trim();
+    assert!(withdraws_authority(refusal(401, pinned)).await);
+
+    let others = [
+        refusal(401, "heartbeat timestamp out of window"),
+        refusal(401, &format!("{pinned} today")),
+        refusal(403, pinned),
+        refusal(503, pinned),
+        ResponseTemplate::new(401),
+        ResponseTemplate::new(401).set_body_string(pinned),
+        ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "detail": pinned,
+            "padding": "x".repeat(2048),
+        })),
+    ];
+    for answer in others {
+        let shown = format!("{answer:?}");
+        assert!(!withdraws_authority(answer).await, "{shown}");
+    }
 }

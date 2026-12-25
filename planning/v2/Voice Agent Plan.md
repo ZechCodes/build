@@ -60,21 +60,24 @@ File names below are relative to `spa/src/core/` for JS and `bridge/src/` for Ru
 ```
 
 Allow only registered adapters and a numeric port 1024–65535. Each adapter fixes `127.0.0.1`, scheme,
-readiness path and `/v1/realtime`. No URL, DNS, proxy inheritance, redirect, user-supplied headers or
+readiness path and `/v1/realtime`. From #1935 `socket`, the full path of a Unix socket private to the
+bridge's account, can replace `port`; the same protocol runs over it. No URL, DNS, proxy inheritance, redirect, user-supplied headers or
 process command. Model is a bounded display identifier checked against the configured runtime where
 possible. If credentials are needed, resolve a local protected credential reference inside the adapter.
 Keep Build credentials out of the runtime. For NVIDIA use `voicechat` and its configured local port (the
 client example uses 8080). [EdgeIn INT8 weights](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8)
 are CC BY-NC-SA 4.0. Eligible local experiment only. Ship neither weights nor vendor runtime.
 
-**Two opt-ins.** Initially expose the setting only in local Vite development or `BUILD_CHANNEL === "dev"`
-(`spa/src/config.js`). The account-scoped preference in `localUiState.js` defaults false. An explicitly
-enabled test build can exercise packaged desktop later. Production stays off pending qualification. Off
-means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
+**Two opt-ins.** The user's setting and the bridge's `voice.json`, on every channel. The first builds
+showed the setting only on dev, and #1962 removed that limit. On 2026-12-24 Zech agreed to
+ship voice in the 2026-12-26 production release, as experimental and off by default, with the security
+checklist unfinished (#1960). The [checklist's gaps](<Voice Agent Security Checklist.md#still-to-show>)
+are still open. The account-scoped preference in
+`localUiState.js` defaults false. Off means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0 and Voice over WebRTC uses 3.67.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0 and the starting map and answers to ignored speech use 3.71.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -95,16 +98,15 @@ fields. An old target may still serve supported reads independently of the provi
 
 ### Local runtime trust
 
-V1 accepts a known development risk. An agent running as the same OS user can reach the unauthenticated
+Programs under the bridge's own account are trusted. An agent running as the same OS user can reach the unauthenticated
 loopback service without Build, occupy its only slot, or impersonate a stopped model by binding its port
 and receiving microphone audio. Loopback and a successful readiness response prove no identity.
 For the controlled proof, verify the reviewed process, launch directory and listening endpoint together,
 then check `GET /readyz` for HTTP 200 immediately before Start. Stop if the process changes. Use only
 non-sensitive test speech. This check cannot eliminate a substitution race.
 
-Before wider use require an authenticated local service with credentials isolated from agents, or a
-private socket in a separate security boundary that agents cannot open. File mode alone cannot isolate
-same-user processes. Restrict provider access, browser origins and service egress. Dev and production
+Zech accepted this limit on 2026-12-24 (#1935/c/tc-01MAMQ2R29854V5X4YYSAQAYAS). A private socket
+(#1935) keeps out other accounts, but file mode alone cannot isolate same-user processes. Restrict provider access, browser origins and service egress. Dev and production
 bridges can have separate permits while sharing one runtime. Treat upstream HTTP 503 as anonymous
 `busy`, release only the requesting bridge's reservation and never evict an unknown runtime client.
 
@@ -303,7 +305,7 @@ the full interface after V1. The proof needs only setup, PCM, interruption, comp
 | --- | --- |
 | Session | `session.created` advertises the selected profile. Send `session.update` once with fixed rates, instructions and permitted schemas. `session.updated` confirms effective configuration before any input. `error` carries a bounded code, scope, retryability and terminal flag. `session.close` is idempotent. |
 | Flow and Hold | `build.hold` sets output generation and Hold even while idle. Suppress delivery until `build.resumed`. `build.reset` replaces the model socket under the live slot with a fresh stream ID and setup. |
-| Input | `input_audio_buffer.append`, `build.input_gate` (open, silent, generation), `input_audio_buffer.speech_started` and `input_audio_buffer.speech_stopped` on the input clock. Optional `conversation.item.input_audio_transcription.completed` only on verified support. |
+| Input | `input_audio_buffer.append`, `build.input_gate` (open, silent, generation), `input_audio_buffer.speech_started` and `input_audio_buffer.speech_stopped` on the input clock. `build.speech_ignored` reports speech the model ignored, `build.answer` asks for its answer and `build.speech_resumed` says the user speaks again; the page first says it takes these with `build.notices`. Optional `conversation.item.input_audio_transcription.completed` only on verified support. |
 | Context and announcements | `conversation.item.create` with a bounded typed user item, then `response.create` when idle. `build.context` identifies the requested revision, purpose, deduplication ID and accepted/deferred/unsupported status. Immutable providers can answer a context read via a function result. |
 | Output | `response.created`, `response.output_item.added` and `response.output_audio.delta` bind contiguous source spans to response, item, part and turn. `response.output_audio_transcript.delta` and `response.output_audio_transcript.done` are speculative until aligned. `response.output_audio.done` ends the sample range. `response.done` ends generation independently of playout. |
 | Interruption | `build.stop_requested` targets one turn. `build.played` reports cumulative position and confidence. `conversation.item.truncate` carries final item, part and floored milliseconds, with Build sample count and reason. Map `response.cancel` where supported. `build.settled` reports aligned, estimated or reset-required. |
@@ -448,9 +450,9 @@ Spoken updates has one Spoken or Off choice per kind, all Spoken at first. An in
 
 | Row | Proposed initial choice | Complete tool membership |
 | --- | --- | --- |
-| Look things up | Always | `get_context`, `list_devices`, `list_environments`, `list_workspaces`, `list_agents`, `find_tasks`, `find_conversations`, `status`, `read_task`, `recent_messages`, `read_review`, `list_requests` |
+| Look things up | Always | `get_context`, `list_devices`, `list_environments`, `list_projects`, `list_workspaces`, `list_agents`, `find_tasks`, `status`, `read_task`, `recent_messages`, `read_review`, `list_requests` |
 | Open pages | Always | `navigate`, `open_request` |
-| Create a task | Always | `create_task` |
+| Create a task | Ask | `create_task` |
 | Message an agent | Ask | `send_instruction` |
 | Answer an approval request | Ask | `answer_request` |
 | Submit a review verdict | Ask | `submit_verdict` |
@@ -480,12 +482,21 @@ active project/workspace, separately selected chat or task, a selection descript
 outstanding items. Share only fields authorized by lookup policy. Target ≤2 KiB. Share selected text only on an explicit gesture from the
 matching scope. Keep drafts, attachments, secrets, terminal output, raw diffs and hidden prompts out.
 Require explicit opt-in before sharing another device's content. View changes update the local
-revision. Keep third-party content out of system instructions.
+revision.
 
-Resolve all targets locally against the current account. Model arguments use short session handles mapped
+**Names go into the system instructions (#1941). Nothing else the user or a third party wrote does.**
+Without the names of the user's devices, environments and projects, the model could not tell what
+"the Goblin" was or which tool to ask, and the runtime takes no other text before the first audio
+that does not make it speak. The names are sent once as the starting map, only when **Look things up** is Always
+and only from devices voice may use. Safeguards: at most 2 KiB, 64 bytes a name, no control characters, quoted JSON
+headed as names only, with `<` escaped so a name cannot form one of the model's own markers. A name
+can still read like a command. Limit that by what a call can do: permissions, confirmations and
+exact targets are checked in the SPA whatever the model was told. Task titles, messages, agent output
+and review text stay out of the instructions and reach the model only as tool results or spoken updates.
+
+Resolve all targets locally against the current account. Model arguments use short session IDs mapped
 to device, project, entity, task, agent, conversation/thread generation and review snapshot as
-applicable. Limit fan-out (two concurrent devices, five matches per page), return incomplete coverage and
-label cached results. Revalidate membership, generation, current greeting and capabilities at dispatch
+applicable. Limit fan-out (two concurrent devices). Fill a 4,096-byte result with as many rows as fit, always with the total and a plain word about what is left out. Revalidate membership, generation, current greeting and capabilities at dispatch
 and after waits. Missing detail requests use the existing cache-writing readers. An unavailable target
 never redirects to the home device or provider. For “open Build” with matches on Goblin and The Beast,
 show both qualified choices and speak them if authorized. For “it” after navigation, stale IDs or duplicate task numbers,
@@ -493,28 +504,28 @@ ask again.
 
 **Only the SPA resolves a target.** Open a page by voice on exactly one authorized full-name match
 across the complete scope. Otherwise show choices and ask. Accept deliberate selections via
-revalidated handles. Fuzzy results are suggestions only. Keep choices local unless authorized to
+revalidated IDs. Fuzzy results are suggestions only. Keep choices local unless authorized to
 share them.
 
 `get_context` reads the scoped snapshot above on demand. Register permitted read tools with the other
 allowed schemas before the first mic frame, including synthetic zeros. An open-task change increments the
 revision. Reply with current facts in `function_call_output`, discarding stale results. If an adapter
 supports tested idle text injection, it may instead send the new bounded facts as data on a requested
-turn. Never depend on a mid-session `session.update`.
+turn. Never depend on a `session.update` after the first audio. The starting map is a second one before it.
 
 | Model operation | SPA path and boundary |
 | --- | --- |
 | `list_devices`, `list_environments` | Approved `App.devices`, `localCache.js::DEVICES_ADDRESS`, `environmentCache.js::readCachedEnvironments` and `environmentSupport.js`. Return allowed aliases and scope availability, no keys or endpoints. |
-| `list_workspaces`, `list_agents` | `taskFeed.js::subscribeFeed` → `navigationModel.js::navigationCatalog`. `projectAgentsCache.js::readProjectAgents` and `inboxConversations.js::everyAgentRow` cover project and workspace owners. |
-| `find_tasks`, `find_conversations`, `status` | Share `toolbar.js` search sources via `globalSearchSources.js` and `globalSearchModel.js::searchResults`, `navigationTaskUnread.js` task lists and `taskAggregateReads.js::createTaskLookupReader` for exact project numbers. Use `trackerModel.js` and `inbox.js` status facts. Report missing projects. Do not claim full-text history search. |
-| `read_task`, `recent_messages` | `trackerCache.js::readTaskRecord` and `taskTimelinePages.js::requestTaskDetail` (`tasks.get`), `conversationCache.js::threadCacheAddress` and `threadSync.js::syncThreadWindow` (`thread.page`). Limit to recent visible text, omit dismissed content. No read receipt or new conversation. |
+| `list_projects`, `list_workspaces`, `list_agents` | `taskFeed.js::subscribeFeed` → `navigationModel.js::navigationCatalog`. `projectAgentsCache.js::readProjectAgents` and `inboxConversations.js::everyAgentRow` cover project and workspace owners. |
+| `find_tasks`, `status` | Share `toolbar.js` search sources via `globalSearchSources.js` and `globalSearchModel.js::searchResults`, `navigationTaskUnread.js` task lists and `taskAggregateReads.js::createTaskLookupReader` for exact project numbers. Use `trackerModel.js` and `inbox.js` status facts. Report missing projects. Do not claim full-text history search. |
+| `read_task`, `recent_messages` | `trackerCache.js::readTaskRecord` and `taskTimelinePages.js::requestTaskDetail` (`tasks.get` for the whole timeline, since HTTPS cannot carry paging options), `conversationCache.js::threadCacheAddress` and `threadSync.js::syncThreadWindow` (`thread.page`). Limit to recent visible text, omit dismissed content. No read receipt or new conversation. |
 | `read_review` | `taskReviewCache.js::createTaskReviewRepository`, `taskReviewReads.js` and `taskReviewSupport.js::reviewRpc` for `tasks.review.get/diff`. Return revision, reviewer, verdict and bounded change summary. |
 | `navigate` | Reuse `navigationRoutes.js::navigationSelectionTarget` and `spa/src/app.js::go` for workspace or task page, `conversationHost.js::openConversation` for the matching row, `taskReviewSelection.js::reviewAnchorSelection/routeReviewSelection` plus `reviewFileReference.js` and `reviewCommitReference.js` for a saved review/diff. Require exact directory, range, revision and resolved path. Only local typed routes. Honor draft and leave guards. |
 | `create_task` | Use an isolated `taskComposer.js::composedTaskParams` draft, unassigned backlog title/body only. Bind the exact project and contents. File by the durable operation below. |
 | `send_instruction` | Show target machine, project, agent, conversation, chosen model and exact plain text. Warn that a coding agent may act on it. After policy approval use the existing target chat delivery path below. |
-| `list_requests`, `open_request` | `trackerAttentionModel.js::unreadAsks/taskAttention`, `watchedTaskRows.js` and `taskTimelineWindow.js` identify pending asks. Opening the matching task's normal decision UI is navigation only. |
-| `answer_request` | Revalidate the specific open ask and allowed answer. Reuse the text-only `taskChatComposer.js` delivery path with `tasks.comment` and exact `reply_to` for requests answered by task reply. Keep privileged decisions in their dedicated surfaces. No generic approval verb. |
-| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
+| `list_requests`, `open_request` | Where the bridge keeps alerts (`alerts.v1`), `alertRequests.js` lists the open asks the user holds from the alert cache, and opening one goes to its task or chat with the alerts panel on it. On an older bridge, `trackerAttentionModel.js::unreadAsks/taskAttention`, `watchedTaskRows.js` and `taskTimelineWindow.js` identify pending asks. `pendingRequests.js` reads a waiting task from its bridge when the saved copy is missing, partial or older than the task list, for at most six seconds, and names any task it could not read. Later pages come from the list the first page came from, so nothing repeats or drops out. Opening the matching task's normal decision UI is navigation only. |
+| `answer_request` | Revalidate the specific open ask and allowed answer. Where the bridge keeps alerts, `requestAnswers.js` sends `alerts.answer` through the panel's `answerAlertFor`: it ends that one ask, which the user must have been given whole before they last spoke. The rest of this row is an older bridge. Under Always and Ask alike, answer only when every request waiting on the task was given to voice whole, in this session, before the user last spoke (`requestMemory.js`), because one reply clears them all. Otherwise send nothing and return the missed ones in full for voice to read out. A request over 3,000 bytes is answered in Build. Reuse the text-only `taskChatComposer.js` delivery path with `tasks.comment` and exact `reply_to` for requests answered by task reply. Keep privileged decisions in their dedicated surfaces. No generic approval verb. |
+| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion, sent as ordinary comments unless the bridge lists durable acceptance for them). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
 
 Enforce [permissions](#permissions) before disclosure or dispatch. Validate typed arguments and
 bounds. Show the destination, saved task or delivery state from Build. An unknown outcome stays
@@ -726,6 +737,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 - **Depends** — V2 and #1890's settings from V3.
 - **Owns** — `voiceAgent/{spokenUpdates,updateModel,updateRows,updateSources,announcement}.js`.
 - **Tests** — Bursts, replay, quiet mode, resync, mute, PTT, Hold, desktop background and interruption.
+- **Asks** — On a device that keeps alerts, each new open ask is announced once by its alert ID (#1978).
 - **Parallel** — V3 action integration and V5.
 
 ### V5 · WebRTC and packaged desktop
@@ -738,7 +750,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 - **Tests** — TURN, relay refusal, challenge replay, peer replacement, terminal isolation, main-frame
   permission, TLS pin, IPC bounds, renderer exit, rotation during audio and old clients.
 - **Built** — The desktop half (#1908). [ARCHITECTURE.md](../../ARCHITECTURE.md#experimental-voice-websocket)
-  records its limits. The packaged app loads the production channel, where voice is still off.
+  records its limits. The packaged app loads the production channel, which has voice since #1962.
 - **Parallel** — Both paths can run independently alongside V3 and V4.
 
 ### V6 · Qualification and setup

@@ -42,6 +42,7 @@ use rtc::ice::mdns::MulticastDnsMode;
 use rtc::peer_connection::transport::RTCIceTransportState;
 
 use crate::carrier::{self, CarrierHandle, FrameIntake, Opening, OutboundEnvelope, SessionSender};
+use crate::device_authority::{DeviceAuthority, HeldPeer, Watching};
 use crate::transport_ledger::{TransportEvent, TransportLedger, TransportPath};
 use crate::voice::VoiceService;
 use voice::VoiceChannel;
@@ -75,6 +76,8 @@ mod superseded_tests;
 mod sweep;
 #[cfg(test)]
 mod sweep_integration_tests;
+#[cfg(test)]
+mod unauthorized_tests;
 pub(crate) mod voice;
 
 pub use policy::{IceMode, IcePolicy, ICE_INTERFACES_ENV, ICE_POLICY_ENV, ICE_RELAY_MIN_WAIT_ENV};
@@ -96,8 +99,17 @@ pub enum RtcError {
     Refused(String),
     #[error("session {0} has ended")]
     Ended(String),
+    /// The offer rode a failed peer that was closed in favour of a newer one.
     #[error("the peer of session {0} was closed as superseded")]
     Retired(String),
+    /// The peer was closed while the offer waited on it: whatever ended the
+    /// connection ends the offer too.
+    #[error("the connection of session {0} was closed before this offer was answered")]
+    Closed(String),
+    /// The api refused this device, or has not vouched for it in too long
+    /// (`crate::device_authority`).
+    #[error("Build hasn't confirmed that this device is still allowed to connect")]
+    Unauthorized,
 }
 
 /// What a peer calls when its ICE fails.
@@ -149,8 +161,10 @@ pub trait SessionPeer: Send + Sync {
         None
     }
 
-    /// Tear this peer connection down. Nothing to report: the session keeps
-    /// working over the relay either way.
+    /// Tear this peer connection down for good: every later answer is refused
+    /// with [`RtcError::Closed`], so an offer already waiting on this peer
+    /// cannot rebuild it out of its registry's sight. Nothing to report: the
+    /// session keeps working over the relay either way.
     async fn close(&self);
 }
 
@@ -167,8 +181,9 @@ pub trait SessionPeerFactory: Send + Sync {
     }
 }
 
-/// A session's peer and the opening of the session it was registered for.
-type RegisteredPeer = (Opening, Arc<dyn SessionPeer>);
+/// A session's peer, the opening of the session it was registered for, and the
+/// record that keeps the heartbeat asking while it is registered.
+type RegisteredPeer = (Opening, Arc<dyn SessionPeer>, HeldPeer);
 
 /// Which peer connection each E2EE session has, and when it stops being its.
 ///
@@ -190,6 +205,10 @@ pub struct SessionPeers {
     /// share a worker with a task that takes the app lock. `None` drives on
     /// whatever runtime the caller is in — the tests, which have one runtime.
     driver: Option<tokio::runtime::Handle>,
+    /// Whether this device may carry connections at all. Read under the map's
+    /// lock wherever an offer gets a peer, and the map is emptied under that
+    /// lock once it is withdrawn, so no offer slips between the two.
+    authority: DeviceAuthority,
     /// The hook every peer's ICE failure runs through holds this, never the
     /// map itself, so a peer cannot keep its registry alive.
     me: Weak<SessionPeers>,
@@ -202,6 +221,8 @@ enum Registered {
     /// The offer's opening has ended, or the id is open again under another
     /// opening whose peer is not this offer's to replace: close the new one.
     Ended,
+    /// This device's authority was withdrawn meanwhile: close the new one.
+    Unauthorized,
     /// The new peer is the session's, and this is the peer the opening it
     /// displaced (an ended one) had left behind, if any.
     Opened(Option<Arc<dyn SessionPeer>>),
@@ -209,18 +230,41 @@ enum Registered {
 
 impl SessionPeers {
     pub fn with_factory(factory: Arc<dyn SessionPeerFactory>) -> Arc<Self> {
-        Self::with_factory_on(factory, None)
+        Self::built(factory, None, DeviceAuthority::default())
     }
 
-    /// Peers whose work runs on `driver`.
-    pub fn with_factory_on(
+    /// Peers whose work runs on `driver` and which end, all of them, whenever
+    /// `authority` is withdrawn.
+    pub fn with_authority(
+        factory: Arc<dyn SessionPeerFactory>,
+        driver: tokio::runtime::Handle,
+        authority: DeviceAuthority,
+    ) -> Arc<Self> {
+        let peers = Self::built(factory, Some(driver.clone()), authority.clone());
+        let held = Arc::downgrade(&peers);
+        driver.spawn(async move {
+            let end = || match held.upgrade() {
+                Some(peers) => {
+                    peers.close_every_peer();
+                    Watching::On
+                }
+                None => Watching::Done,
+            };
+            authority.on_withdrawal(end).await;
+        });
+        peers
+    }
+
+    fn built(
         factory: Arc<dyn SessionPeerFactory>,
         driver: Option<tokio::runtime::Handle>,
+        authority: DeviceAuthority,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| SessionPeers {
             factory,
             peers: Mutex::new(HashMap::new()),
             driver,
+            authority,
             me: me.clone(),
         })
     }
@@ -310,7 +354,9 @@ impl SessionPeers {
         self.close_superseded(Some(&session_id));
         match self.awaited(peer.answer(offer_sdp, ice_servers, signaling)) {
             Ok(answer) => Ok(answer),
-            Err(retired @ RtcError::Retired(_)) => Err(retired),
+            // That peer is gone already, and one the session has by now is a
+            // later offer's.
+            Err(gone @ (RtcError::Retired(_) | RtcError::Closed(_))) => Err(gone),
             Err(refused) => {
                 if opened_by_this_offer {
                     if let Some(unusable) = self.take(&session_id, &opening) {
@@ -358,14 +404,24 @@ impl SessionPeers {
         let ended = {
             let mut peers = self.peers.lock().unwrap();
             match peers.get(session_id) {
-                Some((opening, _)) if !opening.is_open() => {
-                    peers.remove(session_id).map(|(_, peer)| peer)
+                Some((opening, ..)) if !opening.is_open() => {
+                    peers.remove(session_id).map(|(_, peer, _)| peer)
                 }
                 _ => None,
             }
         };
         if let Some(peer) = ended {
             diagnostic(session_id, "session_ended_closing_peer");
+            self.spawn_off(async move { peer.close().await });
+        }
+    }
+
+    /// Close every peer. Each on its own task, so a peer busy negotiating does
+    /// not keep the others open.
+    fn close_every_peer(&self) {
+        let registered = std::mem::take(&mut *self.peers.lock().unwrap());
+        for (session_id, (_, peer, _)) in registered {
+            diagnostic(&session_id, "device_unauthorized_closing_peer");
             self.spawn_off(async move { peer.close().await });
         }
     }
@@ -395,9 +451,15 @@ impl SessionPeers {
         opening: &Opening,
         client_hint: Option<uuid::Uuid>,
     ) -> Result<(Arc<dyn SessionPeer>, bool), RtcError> {
-        if let Some((riding, peer)) = self.peers.lock().unwrap().get(session_id) {
-            if riding.is(opening) {
-                return Ok((peer.clone(), false));
+        {
+            let peers = self.peers.lock().unwrap();
+            if self.authority.is_withdrawn() {
+                return Err(RtcError::Unauthorized);
+            }
+            if let Some((riding, peer, _)) = peers.get(session_id) {
+                if riding.is(opening) {
+                    return Ok((peer.clone(), false));
+                }
             }
         }
         let opened = self.factory.open_for_client(session_id, client_hint)?;
@@ -405,15 +467,22 @@ impl SessionPeers {
             let mut peers = self.peers.lock().unwrap();
             if !opening.is_open() {
                 Registered::Ended
+            } else if self.authority.is_withdrawn() {
+                Registered::Unauthorized
             } else {
                 match peers.get(session_id) {
-                    Some((riding, peer)) if riding.is(opening) => Registered::Riding(peer.clone()),
-                    Some((riding, _)) if riding.is_open() => Registered::Ended,
-                    _ => Registered::Opened(
-                        peers
-                            .insert(session_id.to_string(), (opening.clone(), opened.clone()))
-                            .map(|(_, stale)| stale),
-                    ),
+                    Some((riding, peer, _)) if riding.is(opening) => {
+                        Registered::Riding(peer.clone())
+                    }
+                    Some((riding, ..)) if riding.is_open() => Registered::Ended,
+                    _ => {
+                        let held = self.authority.holding_peer();
+                        let displaced = peers.insert(
+                            session_id.to_string(),
+                            (opening.clone(), opened.clone(), held),
+                        );
+                        Registered::Opened(displaced.map(|(_, stale, _)| stale))
+                    }
                 }
             }
         };
@@ -425,6 +494,10 @@ impl SessionPeers {
             Registered::Ended => {
                 self.awaited(opened.close());
                 Err(RtcError::Ended(session_id.to_string()))
+            }
+            Registered::Unauthorized => {
+                self.awaited(opened.close());
+                Err(RtcError::Unauthorized)
             }
             Registered::Opened(displaced) => {
                 if let Some(stale) = displaced {
@@ -465,12 +538,12 @@ impl SessionPeers {
             let peers = self.peers.lock().unwrap();
             peers
                 .iter()
-                .filter(|(id, (opening, peer))| {
+                .filter(|(id, (opening, peer, _))| {
                     answering != Some(id.as_str())
                         && peer.ice_failed()
                         && has_newer_session(opening, peers.values())
                 })
-                .map(|(id, (_, peer))| (id.clone(), peer.clone()))
+                .map(|(id, (_, peer, _))| (id.clone(), peer.clone()))
                 .collect()
         };
         for (session_id, peer) in superseded {
@@ -497,7 +570,7 @@ impl SessionPeers {
             let mut registered = peers.peers.lock().unwrap();
             if registered
                 .get(&session_id)
-                .is_some_and(|(_, current)| Arc::ptr_eq(current, &peer))
+                .is_some_and(|(_, current, _)| Arc::ptr_eq(current, &peer))
             {
                 registered.remove(&session_id);
             }
@@ -532,8 +605,8 @@ impl SessionPeers {
             .lock()
             .unwrap()
             .get(session_id)
-            .filter(|(riding, _)| riding.is(&opening))
-            .map(|(_, peer)| peer.clone())
+            .filter(|(riding, ..)| riding.is(&opening))
+            .map(|(_, peer, _)| peer.clone())
             .ok_or_else(|| RtcError::NoPeer(session_id.to_string()))
     }
 
@@ -543,8 +616,8 @@ impl SessionPeers {
     fn take(&self, session_id: &str, opening: &Opening) -> Option<Arc<dyn SessionPeer>> {
         let mut peers = self.peers.lock().unwrap();
         match peers.get(session_id) {
-            Some((riding, _)) if riding.is(opening) => {
-                peers.remove(session_id).map(|(_, peer)| peer)
+            Some((riding, ..)) if riding.is(opening) => {
+                peers.remove(session_id).map(|(_, peer, _)| peer)
             }
             _ => None,
         }
@@ -566,7 +639,7 @@ fn has_newer_session<'a>(
     let Some(hint) = opening.client_hint() else {
         return false;
     };
-    registered.any(|(other, _)| {
+    registered.any(|(other, ..)| {
         other.is_open() && other.client_hint() == Some(hint) && other.opened_after(opening)
     })
 }
@@ -744,6 +817,7 @@ impl SessionPeerFactory for WebrtcPeerFactory {
             client_hint,
         );
         Ok(Arc::new(WebrtcPeer {
+            closed: AtomicBool::default(),
             session_id: session_id.to_string(),
             intake: self.intake.clone(),
             policy: self.policy.clone(),
@@ -759,6 +833,8 @@ impl SessionPeerFactory for WebrtcPeerFactory {
 }
 
 struct WebrtcPeer {
+    /// Closed for good. Set under the negotiation lock every offer takes.
+    closed: AtomicBool,
     session_id: String,
     intake: Arc<FrameIntake>,
     policy: Arc<IcePolicy>,
@@ -908,6 +984,9 @@ impl SessionPeer for WebrtcPeer {
             .with_ice_servers(allowed)
             .build();
         let mut negotiation = self.negotiation.lock().await;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RtcError::Closed(self.session_id.clone()));
+        }
         if self.ice.retired.load(Ordering::SeqCst) {
             return Err(RtcError::Retired(self.session_id.clone()));
         }
@@ -1009,6 +1088,7 @@ impl SessionPeer for WebrtcPeer {
 
     async fn close(&self) {
         let mut negotiation = self.negotiation.lock().await;
+        self.closed.store(true, Ordering::SeqCst);
         self.close_negotiation(&mut negotiation).await;
     }
 }
@@ -2112,7 +2192,7 @@ pub mod recording {
     }
 
     impl AnswerGate {
-        fn new() -> Arc<Self> {
+        pub fn new() -> Arc<Self> {
             Arc::new(AnswerGate {
                 answering: Semaphore::new(0),
                 release: Notify::new(),
@@ -2138,7 +2218,7 @@ pub mod recording {
             self.release();
         }
 
-        async fn hold(&self) {
+        pub async fn hold(&self) {
             let waiting = self.release.notified();
             self.answering.add_permits(1);
             if !self.open.load(Ordering::SeqCst) {
@@ -2247,6 +2327,9 @@ pub mod recording {
             }
             if self.retired.load(Ordering::SeqCst) {
                 return Err(RtcError::Retired(offer_sdp.to_string()));
+            }
+            if self.is_closed() {
+                return Err(RtcError::Closed(offer_sdp.to_string()));
             }
             if self.refuses_offers {
                 return Err(RtcError::Refused(offer_sdp.to_string()));
@@ -2724,6 +2807,7 @@ mod trickle_tests {
         let (channel, outgoing) = CarrierHandle::open_channel();
         signaling.diagnostic_channel(intake.clone(), channel);
         let peer = WebrtcPeer {
+            closed: AtomicBool::default(),
             session_id: "closed-peer".into(),
             intake,
             policy: Arc::new(IcePolicy::default()),
@@ -3027,6 +3111,7 @@ mod ice_diagnostic_tests {
             ledger.clone(),
         );
         let peer = WebrtcPeer {
+            closed: AtomicBool::default(),
             session_id: "accepted-retry".into(),
             intake,
             policy: Arc::new(IcePolicy::default()),
@@ -3118,6 +3203,7 @@ mod ice_diagnostic_tests {
             .collect::<String>();
         assert!(peer.answer(&refused, &[], signaling.clone()).await.is_err());
         peer.close().await;
+        let peer = factory.open("restart-count").unwrap();
         peer.answer(&initial, &[], signaling).await.unwrap();
         peer.close().await;
         ledger.record("restart-count", TransportEvent::Ended);

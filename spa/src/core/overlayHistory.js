@@ -27,6 +27,13 @@ function unwind(win) {
   win.history.back();
 }
 
+/** Leave the entry to the chat that was opened in it: a chat writes over the
+ *  current address, and going back would undo that. */
+function unmark(win) {
+  const { overlay: _mark, ...state } = win.history.state;
+  win.history.replaceState(state, "");
+}
+
 /**
  * Call `close` when the reader goes back, or when a link moves the page on.
  * Answers what to call once the overlay has closed, for any reason: it takes
@@ -36,7 +43,7 @@ export function closeOnBack(close, win = window) {
   // Marked by time too: an entry can outlive a reload, and the count does not.
   const mark = `${Date.now()}-${++serial}`;
   let open = true;
-  let pushed = false;
+  let covered = null; // the address beneath, once the entry is there
 
   const stop = () => {
     open = false;
@@ -53,7 +60,7 @@ export function closeOnBack(close, win = window) {
   const cover = () => {
     if (!open) return;
     win.history.pushState({ ...win.history.state, overlay: mark }, "");
-    pushed = true;
+    covered = win.location.href;
     win.addEventListener("popstate", moved);
     win.addEventListener("hashchange", moved);
   };
@@ -62,6 +69,8 @@ export function closeOnBack(close, win = window) {
   return () => {
     if (!open) return;
     stop();
-    if (pushed && markOf(win) === mark) unwind(win);
+    if (!covered || markOf(win) !== mark) return;
+    if (win.location.href === covered) unwind(win);
+    else unmark(win);
   };
 }

@@ -13,14 +13,18 @@ const waveHtml = `<span class="voice-wave" aria-hidden="true">${"<span></span>".
 const micHtml = `<span class="voice-mic" aria-hidden="true">
   <span class="voice-mic-outline">${micIcon}</span><span class="voice-mic-fill">${micIcon}</span>
   <span class="voice-mic-off">${micOffIcon}</span></span>`;
+/** Offers an answer to what voice heard and took to be for someone else. */
+export const ignoredHtml = `<div class="voice-ignored" hidden><span class="voice-ignored-text">Was that for voice?</span>
+  <button type="button" class="voice-answer" data-voice-action="answer" title="Answer what voice just heard"><span>Answer</span></button></div>`;
 const stopHtml = '<span class="voice-stop-square" aria-hidden="true"></span>';
 
 function controlsHtml(phone) {
   const pressed = 'aria-pressed="false"';
-  return `<div class="voice-controls" role="group" aria-label="Voice agent">
+  return `${phone ? ignoredHtml : ""}<div class="voice-controls" role="group" aria-label="Voice agent">
     ${button("start", "Start voice", playIcon)}
     ${button("error", "Voice session ended. Show details", alertIcon, 'aria-haspopup="dialog" hidden')}
     <div class="voice-active" hidden>
+      ${phone ? "" : ignoredHtml}
       ${waveHtml}
       <span class="voice-input-control">
         ${button("mute", "Mute microphone", micHtml, pressed)}
@@ -60,10 +64,24 @@ function paintButtons(controls, state, phone) {
   mute.disabled = hold.disabled = settings.disabled = state.connection === "opening";
 }
 
-function moveFocus(active, controls, fallback) {
+/** Where the focus goes when its control goes away. After Answer that is never
+ *  Stop, which a second Enter would press. */
+function nextFocus(focused, controls, press) {
+  if (focused === controls.answer) return [controls.mute, controls.settings];
+  return [focused === controls["ptt-mode"] && !press.hidden ? press : controls.stop];
+}
+
+function moveFocus(active, controls, fallbacks) {
   if (!active?.closest("[hidden]") || ![active, document.body].includes(document.activeElement)) return;
-  const target = [controls.start, controls.error, fallback].find(button => !button.disabled && !button.closest("[hidden]"));
+  const target = [controls.start, controls.error, ...fallbacks].find(button => !button.disabled && !button.closest("[hidden]"));
   target?.focus({ preventScroll: true });
+}
+
+/** Voice runs over the whole window: while it does, or says why it ended, its
+ *  controls stay usable over a greyed page (core/shadeCover.js) and no press on
+ *  them turns to the page or puts the chat's panel away. */
+function markOverPage(group, state) {
+  for (const mark of ["data-over-shade", "data-keeps-panel"]) group.toggleAttribute(mark, state.connection !== "off");
 }
 
 export function mountControlView(host, controller, { phone = false, openMenu }) {
@@ -71,6 +89,8 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
   const controls = Object.fromEntries([...host.querySelectorAll("[data-voice-action]")]
     .map(element => [element.dataset.voiceAction, element]));
   const active = host.querySelector(".voice-active");
+  const ignored = host.querySelector(".voice-ignored");
+  const group = host.querySelector(".voice-controls");
   const bars = [...host.querySelectorAll(".voice-wave span")];
   const press = controls.press || controls["press-large"];
   const pressBinding = mountPressControl(press, controller);
@@ -83,6 +103,7 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
     const state = controller.state();
     controller.setMuted(!(state.muted || state.mode === "open" && state.mic === "muted"));
   });
+  click("answer", () => controller.answerIgnored());
   if (phone) click("ptt-mode", () => controller.setMode("ptt"));
 
   return {
@@ -92,6 +113,7 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
       const ptt = state.mode === "ptt";
       pressBinding.sync(state.pressed);
       active.hidden = !running(state);
+      ignored.hidden = !state.ignored;
       active.dataset.connection = state.connection;
       paintButtons(controls, state, phone);
       if (phone) {
@@ -106,7 +128,9 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
       for (const [index, bar] of bars.entries()) {
         bar.style.setProperty("--voice-level", level(state.outputLevel) * barShape[index]);
       }
-      moveFocus(focused, controls, focused === controls["ptt-mode"] && ptt ? press : controls.stop);
+      moveFocus(focused, controls, nextFocus(focused, controls, press));
+      // Last: the focus moved above is voice's own, and no turn to the page either.
+      markOverPage(group, state);
     },
     dispose() { pressBinding.dispose(); host.replaceChildren(); },
   };

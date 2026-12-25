@@ -403,6 +403,9 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     const device = page.getByLabel("Inference device");
     const model = page.getByLabel("Model", { exact: true });
     expect(await voice.isChecked()).toBe(false);
+    const warning = await voice.evaluate((input) =>
+      input.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent).join(" "));
+    expect(warning).toContain("could pose as it and hear you");
     expect(await page.evaluate(() => window.__layoutModules.controller.voiceController.state().canStart)).toBe(false);
     await device.selectOption("workstation");
     await model.getByRole("option", { name: "EdgeIn-Omni-2B-INT8" }).waitFor({ state: "attached" });
@@ -411,13 +414,14 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     for (const [index, label] of rows.entries()) {
       const select = page.getByLabel(label, { exact: true });
       expect(await select.locator("option").allTextContents()).toEqual(["Always", "Ask", "Never"]);
-      expect(await select.inputValue()).toBe(index < 3 ? "always" : "ask");
+      expect(await select.inputValue()).toBe(index < 2 ? "always" : "ask");
     }
     for (const label of ["Approval requests", "Blocked and failed work", "Ready for review", "Finished work"]) {
       const select = page.getByLabel(label, { exact: true });
       expect(await select.locator("option").allTextContents()).toEqual(["Spoken", "Off"]);
       expect(await select.inputValue()).toBe("spoken");
     }
+    await page.getByText("Approval requests also covers questions agents ask you.").waitFor();
     await voice.check();
     await page.getByLabel("Message an agent", { exact: true }).selectOption("never");
     await page.getByLabel("Finished work", { exact: true }).selectOption("off");
@@ -448,7 +452,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
       await voiceController.start({ destination: voiceController.state().destination });
       return voiceController.state().error;
     });
-    expect(error).toBe("voice_unavailable");
+    expect(error).toBe("voice_unanswered");
     expect(await page.evaluate(() => globalThis.requestedMicrophones)).toBe(0);
     await voice.uncheck();
     await page.waitForFunction(() => !window.__layoutModules.controller.voiceController.state().enabled);

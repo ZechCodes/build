@@ -480,9 +480,9 @@ const current = parse(versions.current);
 const manifestNames = readdirSync(apiDirectory).filter((name) => /^verbs-.*\.json$/.test(name));
 const manifest = manifestNames.length === 1 ? readJson(apiDirectory + manifestNames[0]) : null;
 
-/** Minors given to a change that has not landed: 3.71 is Voice's (#475). Take
- *  one off once it has its manifest. `api_contract.rs` has the same list. */
-const HELD_MINORS = ["3.71"];
+/** Minors given to a change that has not landed. Take one off once it has its
+ *  manifest. `api_contract.rs` has the same list. */
+const HELD_MINORS = [];
 const onlyHeldBetween = (was, now) => Array.from({ length: now.minor - was.minor - 1 }, (_, index) => `${now.major}.${was.minor + 1 + index}`)
   .every((minor) => HELD_MINORS.includes(minor));
 
@@ -542,17 +542,24 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(pages.capabilities).toEqual([...peerVoice.capabilities, ...library].sort());
     // 3.69.0 adds alerts and attention levels.
     const alerts = ["alerts.answer", "alerts.clear", "alerts.list", "alerts.v1", "conversation.set_level", "tasks.set_level"];
-    const levels = readJson(`${apiDirectory}history/verbs-3.69.json`);
-    expect(levels.api_version).toBe("3.69.0");
-    expect(levels.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
+    const alerting = readJson(`${apiDirectory}history/verbs-3.69.json`);
+    expect(alerting.api_version).toBe("3.69.0");
+    expect(alerting.verbs).toEqual([...pages.verbs, ...alerts.filter((name) => name !== "alerts.v1")].sort());
+    expect(alerting.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
     // 3.70.0 says where the user's own messages are.
     const marks = readJson(`${apiDirectory}history/verbs-3.70.json`);
     expect(marks.api_version).toBe("3.70.0");
-    expect(marks.capabilities).toEqual([...levels.capabilities, "thread.user_messages"].sort());
-    // 3.72.0 turns recordings into text on the device; 3.71.0 is Voice's.
+    expect(marks.verbs).toEqual([...alerting.verbs, "thread.user_messages"].sort());
+    expect(marks.capabilities).toEqual([...alerting.capabilities, "thread.user_messages"].sort());
+    // 3.71.0 adds only Voice names, which the static greeting leaves out.
+    const voiceNames = readJson(`${apiDirectory}history/verbs-3.71.json`);
+    expect(voiceNames.api_version).toBe("3.71.0");
+    expect(voiceNames.verbs).toEqual(marks.verbs);
+    expect(voiceNames.capabilities).toEqual(marks.capabilities);
+    // 3.72.0 turns recordings into text on the device.
     const transcription = ["transcription", ...["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`)];
     expect(manifest.api_version).toBe("3.72.0");
-    expect(manifest.capabilities).toEqual([...marks.capabilities, ...transcription].sort());
+    expect(manifest.capabilities).toEqual([...voiceNames.capabilities, ...transcription].sort());
     // 3.73.0 installs Build's own transcription engine.
     const engine = ["transcription.engine", ...["cancel", "install", "remove", "status"].map((name) => `transcription.engine_${name}`)];
     expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...engine].sort());

@@ -157,6 +157,17 @@ describe("opening a document", () => {
     expect(reads).toHaveLength(1);
   });
 
+  it("leaves the focus where it went while the preview was closing", async () => {
+    mount(posted("a.txt", "one"));
+    document.body.insertAdjacentHTML("beforeend", '<textarea id="next-chat"></textarea>');
+    tile("a.txt").click();
+    await shown(".thread-lightbox-close");
+    press(".thread-lightbox-close");
+    document.querySelector("#next-chat").focus();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(document.activeElement.id).toBe("next-chat");
+  });
+
   it("closes on Back", async () => {
     mount(posted("c.txt", "words"));
     tile("c.txt").click();

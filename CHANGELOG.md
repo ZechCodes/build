@@ -14,6 +14,15 @@ protocol versions; see
   (off, when the model can't take audio, or always) and what does it: a server
   with OpenAI's `/v1/audio/transcriptions`, or a program on the machine. After
   Stop the text joins the draft to edit and send (#556, wire 3.72.0).
+- Experimental: talk to Build. A voice agent in the browser and desktop app
+  answers questions about your work, moves around the app and acts through the
+  same permissions and approvals as the screen. It is off until a machine runs a
+  supported voice model and names it in `~/.build/voice.json`, and each user
+  turns it on in App settings. Build ships no model, and the supported model's
+  licence allows noncommercial use only. It often mishears, so leave actions
+  that change something on Ask. See the [setup guide](docs/voice-agent.md)
+  (#1883, wire 3.71.0). The entries under Changed and Fixed below apply whether
+  or not you use voice.
 - `thread.user_messages` lists where the user's own messages are in a
   conversation, without their text. The app marks every one of them at the
   chat's right edge before loading the history around it, and pressing a mark
@@ -62,12 +71,36 @@ protocol versions; see
   conversation, so the harness decides when to compact. New installations use
   it; existing numbers are kept (#205, wire 3.58.0).
 
+### Changed
+
+- A bridge that can't reach the Build server for over an hour closes every
+  direct (WebRTC) connection, and opens no new one until the server answers
+  again. It closes them at once when the server says the device no longer has
+  access (#1929).
+- A disabled account loses access everywhere its devices and sessions ask the
+  server: heartbeats, the relay and sign-in (#1929).
+- A project page can act in Build only after you press something on that page. A
+  page that reloads itself must be opened again (#1957).
+
 ### Fixed
 
 - Uncommitted files whose names are not UTF-8 show their own diff and line
   counts. When several files display as the same name, Changes says so instead of
   showing one file's diff as another's: `git.diff` marks that file `ambiguous`
   (#184, wire 3.60.0).
+- Submitting a review from its page works. The app relied on a way of sending
+  that no bridge offers for comments, so submitting failed. It now sends the
+  comments one at a time, and checks the task after a lost reply before it offers
+  Retry or Edit (#1949).
+- Transcription settings and status, webhook lists and the Rift install status
+  can be read again. The bridge answered "unknown method" (#1995).
+- Checking a newly installed transcription engine on a busy machine waits for it
+  instead of calling it broken.
+- An answer to an alert can be sent again after the bridge refused it.
+- Opening another chat closes an open file preview, and Retry works after the PDF
+  viewer failed to load.
+- Reloading a device's settings waits for the device instead of saying it isn't
+  connected.
 
 ### Rolling back
 

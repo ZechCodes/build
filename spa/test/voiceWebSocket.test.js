@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 import tools from "../../fixtures/api/voice/tools.json";
+import map from "../../fixtures/api/voice/starting-map.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
@@ -66,6 +67,44 @@ describe("Voice WSS", () => {
     await expect(f.ready).rejects.toThrow("scope_ended");
     expect(f.socket.sent).toHaveLength(0);
     expect(f.socket.readyState).toBe(3);
+  });
+
+  it.each([[4001, "taken_over"], [1000, "connection_lost"], [1006, "connection_lost"]])(
+    "reports a socket closed with %i as %s", async (code, reason) => {
+      const f = fixture();
+      await handshake(f);
+      f.socket.dispatchEvent(Object.assign(new Event("close"), { code }));
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith(reason);
+    },
+  );
+
+  it("sends the starting map before anything else", async () => {
+    const f = fixture({ controls: true, startingMap: map });
+    const stream = await handshake(f);
+    stream.setInputGate(true);
+    expect(f.socket.sent.map(({ seq, kind }) => [seq, kind])).toEqual([[0, "build.context"], [1, "build.input_gate"]]);
+    expect(f.socket.sent[0]).toEqual(frame(0, { kind: "build.context", ...map }));
+  });
+
+  it.each([[true, ["build.notices", "build.context", "build.input_gate"]], [false, ["build.context", "build.input_gate"]]])(
+    "says that it takes notices only to a bridge that offers them: %s", async (notices, kinds) => {
+      const f = fixture({ controls: true, startingMap: map, notices });
+      const stream = await handshake(f);
+      stream.setInputGate(true);
+      expect(f.socket.sent.map(({ kind }) => kind)).toEqual(kinds);
+      expect(f.socket.sent[0]).toEqual(frame(0, notices ? { kind: "build.notices" } : { kind: "build.context", ...map }));
+    },
+  );
+
+  it("waits for the reason while the socket is closing", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    f.socket.readyState = 2;
+    expect(stream.sendAudio(new Uint8Array(1920))).toBe(true);
+    expect(f.onEnd).not.toHaveBeenCalled();
+    expect(f.socket.sent).toHaveLength(0);
+    f.socket.dispatchEvent(Object.assign(new Event("close"), { code: 4001 }));
+    expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("taken_over");
   });
 
   it("fails when the bridge sends media before readiness", async () => {
@@ -343,7 +382,7 @@ describe("Voice tool frames", () => {
     f.socket.receive(frame(1, tools.call));
     await vi.waitFor(() => expect(f.socket.sent).toEqual([frame(0, tools.result)]));
     expect(onToolCall).toHaveBeenCalledWith({
-      id: "call_1", name: "find_tasks", arguments: { query: "Layout" }, remainingMs: 12000,
+      id: "call_1", responseId: "resp_1", name: "find_tasks", arguments: { query: "Layout" }, remainingMs: 12000,
     });
     f.socket.receive(frame(2, tools.call));
     expect(f.onEnd).toHaveBeenCalledWith("protocol");
@@ -351,19 +390,30 @@ describe("Voice tool frames", () => {
     stream.close();
   });
 
-  it("invalidates a pending call before its result returns", async () => {
+  it.each([
+    ["cancelled", "interrupted"], ["expired", "expired"],
+  ])("invalidates a pending call the bridge reports as %s before its result returns", async (reason, told) => {
     const answer = Promise.withResolvers();
     const onToolRetired = vi.fn();
     const f = fixture({ tools: tools.definitions, onToolCall: () => answer.promise, onToolRetired });
     const stream = await handshake(f);
     f.socket.receive(frame(1, tools.call));
-    f.socket.receive(frame(2, tools.retired));
+    f.socket.receive(frame(2, { ...tools.retired, reason }));
     answer.resolve({ tasks: [] });
     await Promise.resolve();
     await Promise.resolve();
-    expect(onToolRetired).toHaveBeenCalledWith("call_1", "cancelled");
+    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", told);
     expect(f.socket.sent).toEqual([]);
     stream.close();
+  });
+
+  it("never reports the end of the session as an interruption", async () => {
+    const onToolRetired = vi.fn();
+    const f = fixture({ tools: tools.definitions, onToolCall: () => new Promise(() => {}), onToolRetired });
+    const stream = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    stream.close();
+    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", "cancelled");
   });
 
   it.each(["approve", "decline", "stop"])("preserves the final provider result when the user chooses %s after 30 seconds", async (answer) => {
@@ -410,6 +460,34 @@ describe("Voice tool frames", () => {
     }
   });
 
+  it("ends the turn of a call it doesn't answer, and answers the next one", async () => {
+    const onToolCall = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce({ tasks: [] });
+    const f = fixture({ tools: tools.definitions, onToolCall, notices: true });
+    const voice = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    await vi.waitFor(() => expect(onToolCall).toHaveBeenCalledOnce());
+    voice.endTurn("call_1");
+    f.socket.receive(frame(2, tools.retired));
+    f.socket.receive(frame(3, { ...tools.call, call_id: "call_2" }));
+    await vi.waitFor(() => expect(f.socket.sent).toHaveLength(3));
+    expect(f.socket.sent).toEqual([frame(0, { kind: "build.notices" }), frame(1, tools.end_turn),
+      frame(2, { ...tools.result, item: { ...tools.result.item, call_id: "call_2" } })]);
+    expect(f.onEnd).not.toHaveBeenCalled();
+  });
+
+  it("leaves a call unanswered on an earlier bridge, which would end voice on the frame that ends its turn", async () => {
+    const onToolCall = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce({ tasks: [] });
+    const f = fixture({ tools: tools.definitions, onToolCall });
+    const voice = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    await vi.waitFor(() => expect(onToolCall).toHaveBeenCalledOnce());
+    expect(voice.endTurn("call_1")).toBe(false);
+    f.socket.receive(frame(2, { ...tools.call, call_id: "call_2" }));
+    await vi.waitFor(() => expect(f.socket.sent).toHaveLength(1));
+    expect(f.socket.sent[0]).toMatchObject({ seq: 0, item: { call_id: "call_2" } });
+    expect(f.onEnd).not.toHaveBeenCalled();
+  });
+
   it.each([{}, { tools: tools.definitions }])("refuses an unoffered call", async (options) => {
     const onToolCall = vi.fn();
     const f = fixture({ ...options, onToolCall });
@@ -438,4 +516,42 @@ it("keeps an ordered playback burst and drops only overflow without inventing a 
   expect(stream.interrupt()).toBe(true);
   expect(f.socket.sent).toMatchObject([{ kind: "playback.interrupt", turn: 1, samples: 10_560 }]);
   stream.close();
+});
+
+describe("Speech the model ignored", () => {
+  it("reports it, and asks for an answer to the latest only", async () => {
+    const onIgnored = vi.fn();
+    const onSpeechResumed = vi.fn();
+    const f = fixture({ controls: true, onIgnored, onSpeechResumed });
+    const voice = await handshake(f);
+    expect(voice.answer(1)).toBe(false);
+    f.socket.receive(frame(1, { kind: "build.speech_ignored", id: 1, spoken: true }));
+    f.socket.receive(frame(2, { kind: "build.speech_ignored", id: 2, spoken: false }));
+    f.socket.receive(frame(3, { kind: "build.speech_resumed" }));
+    expect(onIgnored.mock.calls).toEqual([[{ id: 1, spoken: true }], [{ id: 2, spoken: false }]]);
+    expect(onSpeechResumed).toHaveBeenCalledOnce();
+    expect(voice.answer(1)).toBe(false);
+    expect(voice.answer(2)).toBe(true);
+    expect(f.socket.sent).toEqual([frame(0, { kind: "build.answer", id: 2 })]);
+    voice.close();
+    expect(voice.answer(2)).toBe(false);
+  });
+
+  it.each([
+    [{ kind: "build.speech_ignored", id: 0, spoken: true }], [{ kind: "build.speech_ignored", id: 1.5, spoken: true }],
+    [{ kind: "build.speech_ignored", id: 1 }], [{ kind: "build.speech_ignored", id: 1, spoken: "yes" }],
+    [{ kind: "build.speech_ignored", id: 1, spoken: true, text: "" }], [{ kind: "build.speech_resumed", id: 1 }],
+  ])("ends voice on an invalid report: %o", async (body) => {
+    const f = fixture({ controls: true });
+    await handshake(f);
+    f.socket.receive(frame(1, body));
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+  });
+
+  it("ends voice when a report repeats", async () => {
+    const f = fixture({ controls: true });
+    await handshake(f);
+    for (const seq of [1, 2]) f.socket.receive(frame(seq, { kind: "build.speech_ignored", id: 1, spoken: true }));
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+  });
 });

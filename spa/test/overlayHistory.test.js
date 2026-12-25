@@ -79,4 +79,15 @@ describe("closeOnBack", () => {
     expect(window.location.hash).toBe("#/elsewhere");
     back.mockRestore();
   });
+
+  it("keeps the chat that was opened in its entry", async () => {
+    const release = await covered(vi.fn());
+    window.history.replaceState(window.history.state, "", "#/chat/other");
+    const back = vi.spyOn(window.history, "back");
+    release();
+    expect(back).not.toHaveBeenCalled();
+    back.mockRestore();
+    expect(window.location.hash).toBe("#/chat/other");
+    expect(window.history.state, "the mark is gone").toEqual({ place: "chat" });
+  });
 });

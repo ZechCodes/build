@@ -8,6 +8,7 @@
 // panel to the list and keeps the conversation mounted, so its draft and scroll
 // are there when the reader returns.
 
+import { closeAttachmentLightboxes } from "./threadAttachmentLightbox.js";
 import { go } from "../app.js";
 import { $ } from "../dom.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
@@ -317,6 +318,7 @@ export function openConversation(row, { focus = true, projectOrigin = null } = {
   const restore = captureListReturn();
   const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row, origin);
   if (opened !== true) return opened;
+  closeAttachmentLightboxes();
   listReturn = restore;
   sync();
   if (focus && singlePanel()) focusDetail();

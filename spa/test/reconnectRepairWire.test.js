@@ -13,7 +13,8 @@
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { BRIDGE_FIXTURE_TEST_MS, BRIDGE_FIXTURE_WAIT_MS, startSessionBridge } from "./bridgeFixture.js";
+import { BRIDGE_FIXTURE_TEST_MS, BRIDGE_FIXTURE_WAIT_MS } from "./bridgeFixture.js";
+import { startBridgeCalls } from "./sessionBridgeCalls.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -39,65 +40,14 @@ const sync = await import("../src/core/cacheSync.js");
 
 const DEVICE = "dev-1";
 
-/** The bridge process and the one JSON line protocol it speaks. It is built
- *  before the run (test/setup/bridgeFixtureBuild.js); `ready` is its start. */
-function startBridge() {
-  const running = startSessionBridge({
-    onLine: (line) => {
-      if (!(line.session && line.frame?.type === "changes")) return false;
-      // A push, at whichever session is this device's now.
-      if (contexts.get(DEVICE)?.session.id === line.session) changeEvents.dispatchChangeEvent(line.frame, DEVICE);
-      return true;
-    },
-  });
-  const { next, send } = running;
-  const sessions = new Map();
-  let ids = 0;
-  const answered = (reply, method) => {
-    if (!reply.ok) throw new Error(`${method}: ${reply.error}`);
-    return reply.result;
-  };
-  return {
-    stop: running.stop,
-    next,
-    /** A call from no connected client: another device, or the agent's world. */
-    direct: async (method, params) => {
-      const id = ++ids;
-      send({ op: "direct", id, method, params });
-      return answered((await next((line) => line.direct && line.id === id)).reply, method);
-    },
-    /** A call on one session, the way this tab's rpc sends it. */
-    call: async (session, method, params) => {
-      const signal = sessions.get(session)?.signal;
-      if (!signal || signal.aborted) throw new Error(`session ${session} is closed`);
-      const id = ++ids;
-      send({ op: "call", session, id, method, params });
-      return answered((await next(
-        (line) => line.session === session && line.frame?.id === id && "ok" in line.frame,
-        20000,
-        signal,
-      )).frame, method);
-    },
-    open: async (session) => {
-      sessions.set(session, new AbortController());
-      send({ op: "open", session });
-      await next((line) => line.session === session && line.opened);
-    },
-    close: async (session) => {
-      // A real session RPC rejects its pending calls when its carrier closes.
-      // Let the old cache pass stand down before the new session reads.
-      sessions.get(session)?.abort();
-      send({ op: "close", session });
-      await next((line) => line.session === session && line.closed);
-    },
-  };
-}
-
 let bridge;
 let ready;
 
 beforeAll(async () => {
-  bridge = startBridge();
+  bridge = startBridgeCalls({ onPush: (session, frame) => {
+    // A push, at whichever session is this device's now.
+    if (contexts.get(DEVICE)?.session.id === session) changeEvents.dispatchChangeEvent(frame, DEVICE);
+  } });
   ready = await bridge.next((line) => line.ready, BRIDGE_FIXTURE_WAIT_MS);
 }, BRIDGE_FIXTURE_TEST_MS);
 

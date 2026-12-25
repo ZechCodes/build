@@ -11,7 +11,10 @@ import { unreadAsks } from "../trackerAttentionModel.js";
 import { captureTaskDetailRead, readTaskRecord, taskAddress, writeTaskRecord } from "../trackerCache.js";
 import { isDismissedPost, isProvisionalItem } from "../thread.js";
 import { syncThreadWindow } from "../threadSync.js";
-import { displayText, PAGE_SIZE } from "./context.js";
+import { displayText } from "./displayText.js";
+import { leftOut, mostThatFit } from "./listAnswers.js";
+
+const LATEST = 5;
 
 const unavailable = () => Object.assign(new Error("The selected device is unavailable."), { code: "voice_target_unavailable" });
 
@@ -65,35 +68,52 @@ async function pullTask({ deviceId, projectId, taskId }, lifetime, commit) {
 
 const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && answer.task.project_id === projectId;
 
-function comments(timeline) {
-  return timeline.filter((entry) => entry.type === "comment" && entry.body && !entry.dismissed)
-    .slice(-PAGE_SIZE).map((entry) => ({ role: entry.author?.kind === "user" ? "user" : "other", text: displayText(entry.body, 180) }));
+/** The saved end of a chat, or null when it is of an earlier conversation. */
+async function savedWindow(target) {
+  if (!target.conversationId || !target.threadId) return null;
+  const window = (await readCached(threadCacheAddress(target)))?.value;
+  return window?.thread_id === target.threadId ? window : null;
 }
 
-export async function readTask(target, lifetime, commit) {
-  const result = await taskDetail(target, lifetime, commit);
-  if (!result) return { error: "task_unavailable" };
-  const { task, timeline = [] } = result.value;
-  return { status: "looked_up", cached: result.cached, number: task.number,
-    title: displayText(task.title), task_status: task.status, body: displayText(task.body, 640), comments: comments(timeline) };
+/** The saved end of a chat, read from its device when it lacks what is needed. */
+async function threadWindow(target, lifetime, commit, hasNeeded = () => true) {
+  if (!target.conversationId || !target.threadId) return null;
+  const previous = await savedWindow(target);
+  if (previous && hasNeeded(previous)) return previous;
+  await syncThreadWindow({ ...target, address: threadCacheAddress(target), active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
+  return savedWindow(target);
+}
+
+const messageIn = (window, messageId) =>
+  window?.items.find(({ type, data }) => type === "message" && data.id === messageId)?.data.body;
+
+/** The whole text of one message in a chat, or nothing when it is not at hand. */
+export async function threadMessage(target, messageId, lifetime, commit) {
+  const has = (window) => messageIn(window, messageId) !== undefined;
+  return messageIn(await threadWindow(target, lifetime, commit, has).catch(() => null), messageId);
+}
+
+/** The whole text of one comment in a task's timeline. */
+export const commentIn = (detail, commentId) => detail?.timeline?.find(({ id }) => id === commentId)?.body;
+
+/** The whole comment or message a request was raised with, when the app has it
+ * saved. This asks no device. */
+export async function savedOriginal({ target, sourceId, chat }) {
+  if (target.taskId) return commentIn(await readTaskRecord(target.deviceId, target.projectId, target.taskId), sourceId);
+  return chat ? messageIn(await savedWindow(chat), sourceId) : undefined;
 }
 
 export async function recentMessages(target, lifetime, commit) {
-  if (!target.conversationId || !target.threadId) return { error: "conversation_unavailable" };
-  const address = threadCacheAddress(target);
-  const cached = () => readCached(address).then((record) => record?.value);
-  const previous = await cached();
-  if (!previous) {
-    await syncThreadWindow({ ...target, address, active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
-  }
-  const window = previous ?? await cached();
-  if (!window || window.thread_id !== target.threadId) return { error: "conversation_unavailable" };
+  const window = await threadWindow(target, lifetime, commit);
+  if (!window) return { error: "conversation_unavailable" };
   const messages = window.items.filter((item) => item.type === "message" && !isDismissedPost(item) && !isProvisionalItem(item))
-    .slice(-PAGE_SIZE).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
+    .slice(-LATEST).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
     .filter(({ text }) => text);
-  return { status: "looked_up", cached: Boolean(previous), messages };
+  return (limit) => mostThatFit(messages.toReversed(), (latest) =>
+    ({ status: "looked_up", messages: latest.toReversed(), ...leftOut(messages.length - latest.length) }), limit);
 }
 
+/** Null when the review could not be read; `value` is null when the task has none. */
 export async function reviewMetadata(target, lifetime, commit, { live = false } = {}) {
   const { deviceId, projectId, taskId } = target;
   const held = () => readCached(reviewAddress(target)).then((record) => record?.value?.review);
@@ -105,7 +125,7 @@ export async function reviewMetadata(target, lifetime, commit, { live = false } 
     if (!await repository.refresh()) return null;
     value = await held();
   }
-  return value?.task_id === taskId ? { value, cached: !refresh } : null;
+  return { value: value?.task_id === taskId ? value : null, cached: !refresh };
 }
 
 export const reviewDirectoryName = (directory) => directory.name || directory.label || directory.id.split(":").at(-1);
@@ -134,20 +154,5 @@ export function pendingTaskAsks(detail) {
   return unreadAsks(detail.task, detail, true).filter((entry) => entry.ask_pending === true);
 }
 
-export async function cachedRequestRows(taskRows, taskLists) {
-  const key = (deviceId, projectId, taskId) => JSON.stringify([deviceId, projectId, taskId]);
-  const tracked = new Set(taskLists.flatMap(({ project, tasks }) =>
-    tasks.filter((task) => task.has_pending_asks).map(({ id }) => key(project.deviceId, project.id, id))));
-  const candidates = taskRows.filter(({ target }) => tracked.has(key(target.deviceId, target.projectId, target.taskId))).slice(0, 40);
-  const result = [];
-  for (const row of candidates) {
-    const { deviceId, projectId, taskId } = row.target;
-    const detail = await readTaskRecord(deviceId, projectId, taskId);
-    if (!detail?.task) continue;
-    for (const entry of pendingTaskAsks(detail)) result.push({
-      ...row, key: `request:${row.key}:${entry.id}`, kind: "request", requestId: entry.id,
-      text: entry.body, author: entry.author?.kind, pendingSet: pendingTaskAsks(detail).map(({ id }) => id),
-    });
-  }
-  return result;
-}
+/** Exactly what a task asks, so that any change to one of its requests shows. */
+export const askedExactly = (asks) => asks.map(({ id, body }) => [id, body]);

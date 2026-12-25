@@ -12,11 +12,11 @@ const isDirect = (state) => state.selected?.state === "succeeded" && state.selec
 
 // Counted consent loss in the disposable phone namespace triggers native
 // recovery. The real peer link owns failure detection and every restart.
-export async function observeRecovery({ rpc, signaling, fixture, link, stats, pull, applicationCall,
+export async function observeRecovery({ rpc, signaling, fixture, link, stats, pull, greet,
   hostCandidate, appRpcPaths }) {
   const before = await stats();
   if (!isDirect(before) || before.restarts !== 0) throw new Error("recovery must begin on the original direct pair");
-  await applicationCall("session.hello");
+  await greet();
   const firstPull = await pull();
   await window.fixtureRelease({ before, firstPull, hostCandidate });
   const snapshots = [];

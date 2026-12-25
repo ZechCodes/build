@@ -38,6 +38,7 @@ controllers:
 middleware:
   - buildapp.bridge_http_login_guard:BrowserLoginGuard
   - buildapp.bridge_http_policy:BuildBridgeCSPMiddleware
+  - buildapp.oauth_account_guard:DisabledAccountGuard
 models:
   - buildapp.models
 db:

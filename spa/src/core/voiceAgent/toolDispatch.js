@@ -1,3 +1,6 @@
+import { onItsOwn } from "./listAnswers.js";
+import { createReplyRooms } from "./replyRoom.js";
+
 function workBudget(remaining, expire) {
   let deadline, timer;
   function resume() {
@@ -17,37 +20,47 @@ function workBudget(remaining, expire) {
   };
 }
 
-function callControls(lifetime, { isLive, isHeld, onApproved }, remainingMs) {
+function callControls(lifetime, { isLive, isHeld, onApproved, room }, remainingMs) {
   const { signal } = lifetime;
   const budget = workBudget(remainingMs, () => lifetime.abort("expired"));
   const isCurrent = () => isLive() && !isHeld() && !signal.aborted && budget.current();
+  /** Waiting for someone else takes nothing from the time this call has. */
+  async function paused(wait) {
+    budget.pause();
+    try { return await wait(); }
+    finally { if (!signal.aborted) budget.resume(); }
+  }
   return {
     signal, isCurrent, approved: onApproved, close: budget.close,
-    async waitForUser(show) {
-      if (!isCurrent()) return false;
-      budget.pause();
-      try { return await show(); }
-      finally { if (!signal.aborted) budget.resume(); }
-    },
+    waitForUser: async (show) => isCurrent() ? paused(() => room.away(show)) : false,
+    /** What `packed` answers with within the bytes it is given. */
+    fit: async (packed) => isCurrent() ? paused(() => room.fit(packed)) : onItsOwn(packed),
   };
 }
 
 /** Each admitted call has authority only until its session or call is retired. */
-export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isRegistered, onApproved = () => {} }) {
+export function createToolDispatch({ handler, tools, startingMap, signal, isLive, isHeld, isRegistered, onApproved = () => {} }) {
   const pending = new Map();
+  const rooms = createReplyRooms();
 
   function retire(id, reason = "cancelled") {
     pending.get(id)?.abort(reason);
     pending.delete(id);
   }
 
-  async function schema() {
+  /** What the registration supplies for this session, and nothing when it can't. */
+  async function supplied(source) {
     try {
-      const definitions = typeof tools === "function" ? await tools({ signal }) : tools;
-      return !signal.aborted && isRegistered() && Array.isArray(definitions) ? definitions : [];
+      const value = typeof source === "function" ? await source({ signal }) : source;
+      return !signal.aborted && isRegistered() ? value : undefined;
     } catch {
-      return [];
+      return undefined;
     }
+  }
+
+  async function schema() {
+    const definitions = await supplied(tools);
+    return Array.isArray(definitions) ? definitions : [];
   }
 
   function refusal(call) {
@@ -63,7 +76,8 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
     if (error) return { error };
     const lifetime = new AbortController();
     pending.set(call.id, lifetime);
-    const controls = callControls(lifetime, { isLive, isHeld, onApproved }, call.remainingMs ?? 12_000);
+    const room = rooms.open(call.responseId ?? call.id);
+    const controls = callControls(lifetime, { isLive, isHeld, onApproved, room }, call.remainingMs ?? 12_000);
     const cancelled = Promise.withResolvers();
     lifetime.signal.addEventListener("abort", () => {
       cancelled.resolve({ error: lifetime.signal.reason });
@@ -75,10 +89,13 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
         return { error: "failed" };
       }
     };
+    let answer;
     try {
       const result = await Promise.race([work(), cancelled.promise]);
-      return controls.isCurrent() ? result : { error: lifetime.signal.reason ?? "cancelled" };
+      answer = controls.isCurrent() ? result : { error: lifetime.signal.reason ?? "cancelled" };
+      return answer;
     } finally {
+      room.close(answer);
       controls.close();
       if (pending.get(call.id) === lifetime) pending.delete(call.id);
       if (!lifetime.signal.aborted) lifetime.abort("finished");
@@ -86,7 +103,7 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
   }
 
   return {
-    schema, dispatch, retire,
+    schema, startingMap: () => supplied(startingMap), dispatch, retire,
     busy: () => pending.size > 0,
     cancelAll: (reason) => { for (const id of pending.keys()) retire(id, reason); },
   };

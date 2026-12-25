@@ -109,6 +109,8 @@ use std::collections::BTreeSet;
 /// 3.68.0 adds a project's published pages and versioned assets (#410).
 /// 3.69.0 adds alerts and attention levels (#423, #424, #426).
 /// 3.70.0 adds `thread.user_messages`: where the user's own messages are (#462).
+/// 3.71.0 lets Voice start with a map of what Build holds, `voice.context.v1` (#1941),
+/// and answers speech the model ignored when the user asks for it, `voice.notices.v1` (#1969).
 /// 3.72.0 adds transcription: a recording turned into text on the device (#556).
 /// 3.73.0 adds Build's own transcription engine, installed on request (#557).
 pub const API_VERSION: &str = "3.73.0";

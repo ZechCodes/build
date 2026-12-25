@@ -1,5 +1,5 @@
 import { modalDialogHtml, openModal } from "../modal.js";
-import { notifyError } from "../notify.js";
+import { notifyError, notifyUpdate } from "../notify.js";
 import { esc } from "../text.js";
 import { readVoiceSettings, watchVoiceSettings } from "./settings.js";
 
@@ -8,26 +8,42 @@ function actionMarkup({ title, target, detail, warning, choices }) {
     ? choices.map((row, index) => `<button class="btn" data-voice-choice="${index}">${esc(row.qualified)}</button>`).join("")
     : '<button class="btn primary" data-voice-choice="0">Continue</button>';
   return `<h2 id="voice-action-title">${esc(title)}</h2>
-    <p>${esc(target)}</p>${detail ? `<pre class="voice-action-text">${esc(detail)}</pre>` : ""}
+    <p>${esc(target)}</p>${detail ? `<pre class="voice-action-text" tabindex="0">${esc(detail)}</pre>` : ""}
     ${warning ? `<p>${esc(warning)}</p>` : ""}
     <div class="voice-action-buttons">${buttons}<button class="btn" data-voice-cancel>Cancel</button></div>`;
 }
 
 const samePolicy = (settings, revision) => settings?.enabled && !settings.policyPending && settings.revision === revision;
 
+let dismissCancelled = () => {};
+function notifyCancelled(why) {
+  dismissCancelled();
+  dismissCancelled = notifyUpdate(`Cancelled because ${why}. Nothing was done, so ask again if you still want it.`);
+}
+
+/** Why an open dialog closed by itself. Stop, Hold and a changed setting are
+ * the user's own doing, so they need no notice. */
+const closedNotices = new Map([
+  ["expired", () => notifyError("Voice request expired")],
+  ["interrupted", () => notifyCancelled("Build heard you speak")],
+  ["moved", () => notifyCancelled("the page changed")],
+]);
+
 async function waitForTurn(account, lifetime, prepare, previous) {
   const scope = new AbortController();
   const cancel = () => scope.abort();
   const current = () => !scope.signal.aborted && lifetime.current();
-  const reconsider = () => { if (!current()) cancel(); };
   const cancelled = Promise.withResolvers();
   const untilCancelled = (operation) => Promise.race([operation, cancelled.promise]);
   scope.signal.addEventListener("abort", cancelled.resolve, { once: true });
   let visible = false;
-  const retire = () => {
-    if (visible && lifetime.signal.reason === "expired") notifyError("Voice request expired");
+  const closeFor = (reason) => {
+    if (visible && !scope.signal.aborted) closedNotices.get(reason)?.();
     cancel();
   };
+  const retire = () => closeFor(lifetime.signal.reason);
+  // A live call that is no longer current was asked for on another page.
+  const reconsider = () => { if (!current()) closeFor(lifetime.isCurrent() ? "moved" : null); };
   const unsubscribe = watchVoiceSettings(account, (settings) => {
     if (!samePolicy(settings, lifetime.policyRevision)) cancel();
   });
@@ -44,8 +60,11 @@ async function waitForTurn(account, lifetime, prepare, previous) {
     if (typeof show !== "function") return show;
     const choice = await lifetime.waitForUser(async () => {
       visible = true;
-      try { return await show(scope.signal); }
-      finally { visible = false; }
+      try {
+        const answer = await show(scope.signal);
+        if (answer) reconsider();
+        return answer;
+      } finally { visible = false; }
     });
     return current() ? choice : null;
   } finally {

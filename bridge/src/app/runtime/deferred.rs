@@ -974,7 +974,7 @@ impl AppState {
     /// deferred it — the second half of [`AppState::dispatch_deferring`].
     /// Every stage the write-back hands on runs here too, the way a drain
     /// runs it, so the answer is the verb's final one.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(in crate::app) fn apply_deferred(
         &mut self,
         method: &str,

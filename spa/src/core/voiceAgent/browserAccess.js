@@ -1,7 +1,7 @@
 import { voiceProofBrowser } from "../../config.js";
 import { httpFailure } from "../httpEndpoint.js";
 import { boundedJson } from "../httpFetch.js";
-import { voiceOpeningSupport, voiceWebSocketUrl } from "./descriptor.js";
+import { sameVoiceSupport, supportedVoice, voiceOpeningSupport, voiceWebSocketUrl } from "./descriptor.js";
 
 const canonicalTicket = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u;
 const validTakeover = (value) => value == null || typeof value === "string" && canonicalTicket.test(value);
@@ -69,7 +69,7 @@ export function createBrowserVoiceAccess({
     }
   }
 
-  async function dial(held, { takeover, onEnd, tools, ...events }, { signal, isCurrent, release }) {
+  async function dial(held, { takeover, onEnd, tools, startingMap, ...events }, { signal, isCurrent, release }) {
     const { openVoiceWebSocket } = await import("./wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
     if (!validTakeover(takeover)) {
@@ -77,8 +77,8 @@ export function createBrowserVoiceAccess({
     }
     const { session_id, opening_generation } = held;
     const support = voiceOpeningSupport(held);
-    const enabledTools = support?.tools && tools?.length ? tools : undefined;
-    const request = { opening_generation, takeover: takeover ?? undefined, tools: enabledTools };
+    const supported = supportedVoice(support, { tools, startingMap });
+    const request = { opening_generation, takeover: takeover ?? undefined, tools: supported.tools };
     const issueTicket = (requestSignal) => {
       if (!isCurrent()) throw httpFailure("scope_ended");
       return json("/v1/voice-tickets", "POST", request, {
@@ -86,17 +86,14 @@ export function createBrowserVoiceAccess({
         read: (response, maxBytes) => readVoiceTicket(response, maxBytes, opening_generation, now),
       });
     };
-    return openVoiceWebSocket({ ...events, url, issueTicket, createWebSocket, signal, isCurrent,
-      controls: support?.controls === 2, announcements: support?.announcements === true, tools: enabledTools,
+    return openVoiceWebSocket({ ...events, url, issueTicket, createWebSocket, signal, isCurrent, ...supported,
       onEnd: (code) => { release(); onEnd?.(code); } });
   }
 
   function renew(renewed) {
     const held = opening();
     const initial = voiceOpeningSupport(held);
-    const next = voiceOpeningSupport(renewed);
-    if (!initial || next?.model === initial.model && next.controls === initial.controls && next.tools === initial.tools
-      && next.announcements === initial.announcements
+    if (!initial || sameVoiceSupport(voiceOpeningSupport(renewed), initial)
       && renewed.greeting.bridge_epoch === held.greeting.bridge_epoch) return;
     retired = true;
     retire();

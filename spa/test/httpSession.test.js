@@ -152,6 +152,7 @@ describe("HTTP session adapter and fences", () => {
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
     expect(() => validateHttpOpening(at("3.73.0", all), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.72.0", withoutEngine), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.71.0", withoutTranscription), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.70.0", withoutTranscription), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.69.0", withoutUserMessages), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.69.0", withoutAlerts), routes)).not.toThrow();
@@ -482,6 +483,8 @@ describe("dedicated HTTPS voice access", () => {
   it.each([
     ["tools", "voice.tools.v1"],
     ["announcements", "voice.announcements.v1"],
+    ["context", "voice.context.v1"],
+    ["notices", "voice.notices.v1"],
   ])("takes %s from the Opening alone", async (name, capability) => {
     const offer = { ...enabledGreeting, capabilities: [...enabledGreeting.capabilities, capability] };
     const { endpoint } = make({ open: vi.fn().mockResolvedValue({ ...enabledOpening, greeting: offer }), voiceCurrent: () => true });

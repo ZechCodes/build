@@ -14,6 +14,12 @@ from turn import COOKIE, attributes
 from isolation import require_private_namespace
 
 PHONE_IP = os.environ.get("BUILD_RTC_LAN_PHONE_IP", "10.72.0.2")
+# Chromium's own responder answers for its name, and the page's second try
+# releases the direct checks.
+RESOLVED = "resolved-before-greeting"
+HOLDS_HOST_CHECKS = {"delayed", RESOLVED, "far-edge-pressure", "never-arps-pressure"}
+RELEASES_HOST_CHECKS = {"delayed", RESOLVED}
+
 
 def save_report(artifacts, report):
     temporary = artifacts / "wire.json.tmp"
@@ -159,7 +165,7 @@ async def main(artifacts):
     require_private_namespace()
     mode = os.environ.get("BUILD_RTC_LAN_MODE", "delayed")
     report = {"queries": [], "host_checks": [], "browser_checks": [], "browser_srflx_checks": [],
-              "host_socket_indications": [], "released": False, "mdns_silenced": mode != "delayed",
+              "host_socket_indications": [], "released": False, "mdns_silenced": mode not in {"delayed", RESOLVED},
               "arp_requests": 0, "non_gateway_arp_requests": 0,
               "arp_unique_destinations": 0,
               "first_arp_request_at": None, "last_new_arp_request_at": None,
@@ -182,10 +188,11 @@ async def main(artifacts):
     # signaled to the bridge, hold its answers so resolution remains pending.
     while not (artifacts / "gate").exists():
         await asyncio.sleep(0.02)
-    subprocess.run(["nft", "add", "rule", "inet", "delay_mdns", "output",
-                    "udp", "sport", "5353", "drop"], check=True)
+    if mode != RESOLVED:
+        subprocess.run(["nft", "add", "rule", "inet", "delay_mdns", "output",
+                        "udp", "sport", "5353", "drop"], check=True)
     host_port = json.loads((artifacts / "host.json").read_text())["port"]
-    if mode in {"delayed", "far-edge-pressure", "never-arps-pressure"}:
+    if mode in HOLDS_HOST_CHECKS:
         subprocess.run(["nft", "add", "rule", "inet", "hold_checks", "output",
                         "ip", "daddr", "10.72.0.1", "udp", "sport", str(host_port), "counter", "drop"], check=True)
     # The outer namespace must prove the far-edge entry is absent immediately
@@ -198,7 +205,7 @@ async def main(artifacts):
         subprocess.run(["nft", "delete", "table", "inet", "delay_mdns"], check=True)
         mdns.release()
     save_report(artifacts, report)
-    if mode != "delayed":
+    if mode not in RELEASES_HOST_CHECKS:
         while True:
             await asyncio.sleep(0.1)
     # The browser can receive the bridge's checks, but its host socket cannot

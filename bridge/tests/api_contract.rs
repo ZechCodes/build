@@ -1152,9 +1152,9 @@ fn directly_precedes(previous: (u64, u64, u64), current: (u64, u64, u64)) -> boo
     }
 }
 
-/// Minors given to a change that has not landed: 3.71 is Voice's (#475). Take
-/// one off once it has its manifest. `apiContract.test.js` has the same list.
-const HELD_MINORS: [(u64, u64); 1] = [(3, 71)];
+/// Minors given to a change that has not landed. Take one off once it has its
+/// manifest. `apiContract.test.js` has the same list.
+const HELD_MINORS: [(u64, u64); 0] = [];
 
 /// Whether `current` may serve less than `previous` did: only the first
 /// release of a new major, which is what makes it one. A later patch of it
@@ -1168,8 +1168,8 @@ fn a_new_major_follows_any_release_of_the_one_before() {
     assert!(directly_precedes((1, 30, 0), (2, 0, 0)));
     assert!(directly_precedes((1, 29, 2), (1, 30, 0)));
     assert!(!directly_precedes((1, 28, 0), (1, 30, 0)));
-    assert!(directly_precedes((3, 70, 0), (3, 72, 0)), "3.71 is held");
-    assert!(!directly_precedes((3, 69, 0), (3, 72, 0)));
+    assert!(directly_precedes((3, 71, 0), (3, 72, 0)));
+    assert!(!directly_precedes((3, 70, 0), (3, 72, 0)));
     assert!(!directly_precedes((1, 30, 0), (3, 0, 0)));
     assert!(!directly_precedes((1, 30, 0), (2, 1, 0)));
     assert!(directly_precedes((2, 0, 0), (2, 0, 1)));
@@ -3377,6 +3377,20 @@ fn user_message_marks_are_the_3_70_capability_addition() {
         let fields: Vec<_> = message.as_object().unwrap().keys().collect();
         assert_eq!(fields, ["created_at", "id", "sequence"]);
     }
+}
+
+/// 3.71.0 adds only Voice names, which a greeting carries when that bridge has
+/// Voice turned on. The static greeting stays as 3.70.0 left it (#1941).
+#[test]
+fn the_3_71_voice_additions_stay_out_of_the_static_greeting() {
+    let before = read_json(&fixtures_root().join("history/verbs-3.70.json"));
+    let released = read_json(&fixtures_root().join("history/verbs-3.71.json"));
+    assert_eq!(released["api_version"], "3.71.0");
+    for names in ["verbs", "capabilities"] {
+        assert_eq!(string_set(&released, names), string_set(&before, names));
+    }
+    let greeted = capabilities(false);
+    assert!(!greeted.iter().any(|name| name.starts_with("voice.")));
 }
 
 /// 3.72.0 adds transcription: recordings turned into text on the device.

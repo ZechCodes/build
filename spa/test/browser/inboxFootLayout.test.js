@@ -164,7 +164,7 @@ it.each(["light", "dark"].flatMap((theme) => [PHONE, DOCKED].map((size) => ({ ..
       // A session that can answer, so the ring counts the device as connected.
       await page.evaluate(() => {
         const { contexts, ring } = window.__layoutModules;
-        Object.assign(contexts.knownDeviceContext("panel-device"), { call: () => new Promise(() => {}), offline: false });
+        contexts.adoptDeviceSession({ deviceId: "panel-device", call: () => new Promise(() => {}), close() {} });
         ring.mountConnectionStatus();
       });
       await expect.poll(() => button.getAttribute("aria-label")).toBe("Connected to 1 device");

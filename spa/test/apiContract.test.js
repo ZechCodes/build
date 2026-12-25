@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.72.0");
+    expect(versions.current).toBe("3.73.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -552,12 +552,17 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(marks.verbs).toEqual([...alerting.verbs, "thread.user_messages"].sort());
     expect(marks.capabilities).toEqual([...alerting.capabilities, "thread.user_messages"].sort());
     // 3.71.0 adds only Voice names, which the static greeting leaves out.
-    expect(manifest.api_version).toBe("3.71.0");
-    expect(manifest.verbs).toEqual(marks.verbs);
-    expect(manifest.capabilities).toEqual(marks.capabilities);
+    const voiceNames = readJson(`${apiDirectory}history/verbs-3.71.json`);
+    expect(voiceNames.api_version).toBe("3.71.0");
+    expect(voiceNames.verbs).toEqual(marks.verbs);
+    expect(voiceNames.capabilities).toEqual(marks.capabilities);
     // 3.72.0 turns recordings into text on the device.
     const transcription = ["transcription", ...["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`)];
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...transcription].sort());
+    expect(manifest.api_version).toBe("3.72.0");
+    expect(manifest.capabilities).toEqual([...voiceNames.capabilities, ...transcription].sort());
+    // 3.73.0 installs Build's own transcription engine.
+    const engine = ["transcription.engine", ...["cancel", "install", "remove", "status"].map((name) => `transcription.engine_${name}`)];
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...engine].sort());
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

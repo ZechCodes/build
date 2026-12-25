@@ -18,7 +18,7 @@ fn with_server(
     if let Some(key) = key {
         server["key"] = json!(key);
     }
-    store.update(update(json!({ "server": server })))
+    store.update(update(json!({ "server": server })), false)
 }
 
 #[test]
@@ -29,11 +29,14 @@ fn starts_off_and_keeps_what_was_saved() {
     assert_eq!(store.settings().mode, Mode::Off);
 
     store
-        .update(update(json!({
-            "mode": "when_needed",
-            "transcriber": "command",
-            "command": {"program": "/usr/bin/whisper", "args": ["-f", "{audio}"]},
-        })))
+        .update(
+            update(json!({
+                "mode": "when_needed",
+                "transcriber": "command",
+                "command": {"program": "/usr/bin/whisper", "args": ["-f", "{audio}"]},
+            })),
+            false,
+        )
         .unwrap();
     with_server(&store, "https://example.test/v1", Some(KEY)).unwrap();
 
@@ -65,7 +68,7 @@ fn the_key_is_never_answered_or_printed() {
     let root = tempdir().unwrap();
     let store = SettingsStore::open(root.path());
     let settings = with_server(&store, "https://example.test", Some(KEY)).unwrap();
-    let view = serde_json::to_string(&settings.view()).unwrap();
+    let view = serde_json::to_string(&settings.view(false)).unwrap();
     assert!(view.contains(r#""key_set":true"#) && !view.contains(KEY));
     assert!(!format!("{settings:?}").contains(KEY));
     let change = update(json!({"server": {"url": "https://a.test", "model": "m", "key": KEY}}));
@@ -76,7 +79,7 @@ fn the_key_is_never_answered_or_printed() {
 fn a_key_stays_with_its_server() {
     let root = tempdir().unwrap();
     let store = SettingsStore::open(root.path());
-    let key_set = |settings: Settings| settings.view().server.key_set;
+    let key_set = |settings: Settings| settings.view(false).server.key_set;
     assert!(key_set(
         with_server(&store, "https://a.test/v1", Some(KEY)).unwrap()
     ));
@@ -136,7 +139,7 @@ fn refuses_what_cannot_work_and_leaves_the_settings_alone() {
         with_server(&store, "https://example.test", Some("a\r\nb")),
         Err(SettingsError::ServerKey)
     );
-    let refused = |value| store.update(update(value)).unwrap_err();
+    let refused = |value| store.update(update(value), false).unwrap_err();
     assert_eq!(
         refused(json!({"server": {"url": "https://a.test", "model": "a\nb"}})),
         SettingsError::ServerModel
@@ -152,6 +155,17 @@ fn refuses_what_cannot_work_and_leaves_the_settings_alone() {
     assert_eq!(refused(json!({"mode": "always"})), SettingsError::NotReady);
     assert_eq!(store.settings(), Settings::default());
     assert!(!root.path().join(FILE_NAME).exists());
+}
+
+#[test]
+fn the_built_in_engine_is_ready_once_it_is_installed() {
+    let root = tempdir().unwrap();
+    let store = SettingsStore::open(root.path());
+    let choice = || update(json!({"mode": "always", "transcriber": "built_in"}));
+    assert_eq!(store.update(choice(), false), Err(SettingsError::NotReady));
+    let settings = store.update(choice(), true).unwrap();
+    assert!(settings.view(true).ready);
+    assert!(!settings.view(false).ready);
 }
 
 #[test]

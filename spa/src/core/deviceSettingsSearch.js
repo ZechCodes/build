@@ -18,7 +18,7 @@ const SETTINGS = [
   setting("workspaces", "Idle threshold", "#workspaceidlehours", "quiet hours inactive"),
   setting("workspaces", "Prune build output", "#workspaceprune", "disk space clean target reclaim"),
   setting("transcription", "Turn recordings into text", "#transcription-mode", "voice dictation speech microphone audio when always off"),
-  setting("transcription", "Transcriber", "#transcription-transcriber", "speech to text whisper server command program key model"),
+  setting("transcription", "Transcriber", "#transcription-transcriber", "speech to text whisper server command program key model built in local offline download"),
   setting("webhooks", "Webhooks", "#device-webhooks-panel button", "hooks http calls inbound events"),
   setting("updates", "Bridge updates", "[data-bridge-check]", "version upgrade install release check"),
   setting("remove", "Deactivate device", "#device-deactivate", "unpair revoke delete access"),

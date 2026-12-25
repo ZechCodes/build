@@ -9,6 +9,7 @@ import { fieldTraits } from "./fieldTraits.js";
 import { ICON_MIC } from "./icons.js";
 import { watchSheetLifetime } from "./sheetLifetime.js";
 import { esc } from "./text.js";
+import { mountTranscriptionEngine, transcriptionEngineHtml } from "./transcriptionEngine.js";
 import { runTranscription } from "./transcriptionJob.js";
 import { servesTranscription, TRANSCRIPTION_MODES, watchTranscription } from "./transcriptionSettings.js";
 
@@ -33,7 +34,8 @@ const field = (id, label, control, help = "") => `<div class="field"><label for=
 const input = (id, placeholder) => `<input id="transcription-${id}" type="text" ${fieldTraits("identifier")} placeholder="${esc(placeholder)}" />`;
 
 /** Every transcriber there is to choose. Each states its own fields, shows the
- *  saved settings in them, and answers its part of a `transcription.configure`. */
+ *  saved settings in them, and answers its part of a `transcription.configure`,
+ *  or undefined when it has none. */
 export const TRANSCRIBERS = [
   {
     id: "server",
@@ -95,6 +97,12 @@ export const TRANSCRIBERS = [
       };
     },
   },
+  {
+    id: "built_in",
+    label: "Built in",
+    fieldsHtml: transcriptionEngineHtml,
+    mount: mountTranscriptionEngine,
+  },
 ];
 
 const options = (choices) => choices.map(({ id, label }) => `<option value="${id}">${label}</option>`).join("");
@@ -120,18 +128,18 @@ const UNSUPPORTED = "Update Build on this device to use transcription.";
 
 /** The form itself: showing settings, reading them back, and its one line of
  *  what happened. */
-function transcriptionForm(panel, { machine, onTouched }) {
+function transcriptionForm(panel, context) {
   const find = (selector) => panel.querySelector(selector);
   const [form, unavailable, status, error, test] = ["form", "unavailable", "status", "error", "test"]
     .map((name) => find(`[data-transcription=${name}]`));
   const mode = find("#transcription-mode");
   const chosen = find("#transcription-transcriber");
-  const parts = new Map(TRANSCRIBERS.map(({ id, mount }) => [id, mount(find, { machine, touched: onTouched })]));
+  const parts = new Map(TRANSCRIBERS.map(({ id, mount }) => [id, mount(find, context)]));
   const showFields = () => {
     for (const fields of panel.querySelectorAll("[data-transcriber]")) fields.hidden = fields.dataset.transcriber !== chosen.value;
   };
   chosen.addEventListener("change", showFields);
-  form.addEventListener("input", onTouched);
+  form.addEventListener("input", context.touched);
   return {
     form, test,
     paint(settings) {
@@ -140,7 +148,10 @@ function transcriptionForm(panel, { machine, onTouched }) {
       for (const part of parts.values()) part.paint(settings);
       showFields();
     },
-    read: () => ({ mode: mode.value, transcriber: chosen.value, [chosen.value]: parts.get(chosen.value).read() }),
+    read() {
+      const part = parts.get(chosen.value).read();
+      return { mode: mode.value, transcriber: chosen.value, ...(part && { [chosen.value]: part }) };
+    },
     offer(reason) {
       form.hidden = Boolean(reason);
       unavailable.textContent = reason;
@@ -150,18 +161,23 @@ function transcriptionForm(panel, { machine, onTouched }) {
       error.textContent = problem;
     },
     busy(on) {
-      for (const button of form.querySelectorAll("button")) button.disabled = on;
+      for (const button of [find("[type=submit]"), test]) button.disabled = on;
     },
   };
 }
 
 /** Wire the panel to one machine. What is being edited is never painted over. */
-export function mountTranscription(host, { callRpc, deviceId, deviceName = () => "this machine" }) {
+export function mountTranscription(host, { callRpc, deviceId, deviceName = () => "this machine", pollMs }) {
   const panel = host.querySelector("[data-transcription=panel]");
   if (!panel) return;
   const lifetime = new AbortController();
   let edited = false;
-  const ui = transcriptionForm(panel, { machine: deviceName, onTouched: () => { edited = true; ui.say(""); } });
+  const ui = transcriptionForm(panel, {
+    machine: deviceName, touched: () => { edited = true; ui.say(""); },
+    call: callRpc, deviceId, signal: lifetime.signal, pollMs,
+    // Whether the built-in transcriber is ready is part of the settings.
+    installedChanged: () => void held.refresh(),
+  });
 
   const paint = () => {
     const settings = held.settings();

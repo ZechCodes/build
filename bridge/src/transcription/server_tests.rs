@@ -6,14 +6,17 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 fn transcriber(url: &str, key: Option<&str>) -> ServerTranscriber {
     let state = tempfile::tempdir().unwrap();
     let settings = SettingsStore::open(state.path())
-        .update(SettingsUpdate {
-            server: Some(ServerUpdate {
-                url: url.into(),
-                model: "whisper-1".into(),
-                key: key.map(Into::into),
-            }),
-            ..SettingsUpdate::default()
-        })
+        .update(
+            SettingsUpdate {
+                server: Some(ServerUpdate {
+                    url: url.into(),
+                    model: "whisper-1".into(),
+                    key: key.map(Into::into),
+                }),
+                ..SettingsUpdate::default()
+            },
+            false,
+        )
         .unwrap();
     ServerTranscriber::new(&settings.server).unwrap()
 }

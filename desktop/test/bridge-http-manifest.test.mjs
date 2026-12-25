@@ -26,8 +26,10 @@ const alertOperations = ["alerts_answer", "alerts_clear", "alerts_list", "conver
 const userMessagesOperation = "thread_user_messages";
 // Since 3.72.0: recordings turned into text on the device.
 const transcriptionOperations = ["transcription_cancel", "transcription_configure", "transcription_settings", "transcription_start", "transcription_status"];
+// Since 3.73.0: installing Build's own transcription engine.
+const engineOperations = ["transcription_engine_cancel", "transcription_engine_install", "transcription_engine_remove", "transcription_engine_status"];
 const expectedHash =
-  "9feff192d37924a51afb45d504bfb1936f291cd6ccbe073e42af887e40c2bc9a";
+  "600888def959d314ebe684423a95dbfd04257970a30936d2edec352ccf3bd077";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -43,20 +45,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 462,
-    sourceCommit: "d8833603f5d73d4d789ae98061e0b9057f455995",
-    sha256: "c0a819cb7d3b6f1a92e0fe2b12317bf5bb3e42feb245d95748def238d87ca2ac",
+    sourceTask: 556,
+    sourceCommit: "ba3367accdb7f3eb1daac0f4e56d538da6c5819c",
+    sha256: "9feff192d37924a51afb45d504bfb1936f291cd6ccbe073e42af887e40c2bc9a",
   });
-  assert.equal(provenance.sourceTask, 556);
-  assert.equal(provenance.sourceCommit, "ba3367accdb7f3eb1daac0f4e56d538da6c5819c");
+  assert.equal(provenance.sourceTask, 557);
+  assert.equal(provenance.sourceCommit, "b7659e81062d7c5a9e9b029392dfec2383b98b6c");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 210 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 214 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 210);
+  assert.equal(m.operations.length, 214);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -112,7 +114,7 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
   const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
@@ -140,7 +142,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 38);
+  assert.equal(accepted.length, 42);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -169,10 +171,13 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 210);
+  assert.equal(current.transport.operation_ids.length, 214);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const withoutTranscription = current.transport.operation_ids.filter((id) => !transcriptionOperations.includes(id));
+  const withoutEngine = current.transport.operation_ids.filter((id) => !engineOperations.includes(id));
+  assert.equal(withoutEngine.length, 210);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutEngine }));
+  const withoutTranscription = withoutEngine.filter((id) => !transcriptionOperations.includes(id));
   assert.equal(withoutTranscription.length, 205);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutTranscription }));
   const withoutUserMessages = withoutTranscription.filter((id) => id !== userMessagesOperation);

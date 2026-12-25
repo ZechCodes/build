@@ -2301,10 +2301,13 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.72.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.73.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.73.0 adds `transcription.engine_status`, `.engine_install`,
+  `.engine_cancel` and `.engine_remove` behind the `transcription.engine`
+  capability (#557), each an optional operation; the opening lists all 214.
   3.72.0 adds `transcription.start`, `.status`, `.cancel`, `.settings` and
   `.configure` behind the `transcription` capability (#556), each an optional
-  operation; the opening lists all 210. See
+  operation; its opening listed 210. See
   [Transcription](#transcription).
   3.71.0 adds `voice.context.v1` to authorized Voice Openings and a verified
   peer's greeting, so voice can start with the names of the user's devices,
@@ -6716,13 +6719,14 @@ reads. Each harness's exact bytes for each scenario are pinned in
 A machine can turn a recording into text for the message field (#556). Its owner
 chooses when (`off`, the default, `when_needed` for a model that cannot take
 audio, or `always`) and by what. The code is `bridge/src/transcription/`; the
-wire is `bridge/src/api/v1/transcription.rs`.
+wire is `bridge/src/api/v1/transcription.rs`, and `transcription_engine.rs`
+beside it for the engine below.
 
 `Transcriber` in `mod.rs` is the plug-in point: a checked WAV recording in, text
 or a `TranscribeError` out. Dropping its future must end everything it started.
 To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
 `TranscriptionService::transcriber`, and its entry in `TRANSCRIBERS` in
-`spa/src/core/transcriptionPanel.js`. There are two:
+`spa/src/core/transcriptionPanel.js`. There are three:
 
 - **Server** (`server.rs`) posts to `<base>/v1/audio/transcriptions`, the shape
   OpenAI and most local servers share. It follows no redirect and uses no proxy,
@@ -6732,6 +6736,11 @@ To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
   prints the text. `process.rs` runs it in a process group of its own, with a
   short list of environment variables, and kills the whole group at the end, at
   a limit and on cancel. Its stderr is discarded, as it may hold a transcript.
+- **Built in** (`builtin/`) runs an engine Build downloads when asked (#557):
+  sherpa-onnx with the Moonshine Base model, which understands English only. It
+  is a program of its own, started for each recording through `process.rs` at a
+  low priority and gone afterwards. It opens no port, and nothing of it is linked
+  into the bridge.
 
 `audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
 header, up to an attachment's 5 MiB. The app makes it, so the bridge has no
@@ -6751,6 +6760,25 @@ and it is dropped when the address changes to another origin.
 `transcription.configure`, `.start` and `.cancel` are writes, so they need the
 `bridge:write` scope like `settings.set`. None of the five is an ack-confirmed
 method, so no audio or key enters the write journal.
+
+**The built-in engine.** `release.rs` fixes the addresses, sizes and SHA-256 of
+one engine and one model per platform. An install names only the release its
+person was shown. `install.rs` downloads over HTTPS into a staging folder,
+refuses anything that misses its digest before it is unpacked, takes only the
+program and its library out of the archive, transcribes a short clip, and then
+renames the folder into `transcription-engine/` in Build's state folder. The clip
+is the only check that the prebuilt program runs on this machine, so a failure
+there removes the install and says why. A download that has changed says so and
+points at the other two transcribers. To move to another engine or model, change
+`release.rs` with a new release id: the old folder stops counting as installed
+and the next install replaces it.
+
+The model takes at most 20 seconds at a time and drops or repeats words beyond
+that. `split.rs` therefore cuts a recording at its quietest points, and
+`engine.rs` ends each piece with half a second of silence, without which a piece
+cut mid-word can make the model repeat itself. All pieces go to one process. A
+piece that holds speech but gives no text, or that repeats itself, fails the
+whole recording, so text is never dropped silently.
 
 ### Conversation resets
 
@@ -10767,7 +10795,10 @@ reason, Retry and Discard. Such a recording stops itself at 2:30, which the
 timer shows. An older bridge has no `transcription` capability and changes
 nothing. The microphone is hidden only when the recipient can neither hear a
 recording nor have it made into text, and never while one is being transcribed
-or has failed; the composer stays open over both. `transcriptionPanel.js` is the settings category.
+or has failed; the composer stays open over both. `transcriptionPanel.js` is the
+settings category, and `transcriptionEngine.js` its part for the built-in
+engine: what it costs, then downloading, cancelling and removing it. Its cached
+status is asked for again each second while an install runs.
 
 ### Copy buttons and code wrapping (#481)
 

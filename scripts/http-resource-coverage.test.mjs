@@ -703,7 +703,7 @@ const sourceFingerprintParts = {
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
   // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
-  "core/shell.js": ["b42ff511", "8be6e92d", "54ae4e0d", "95df542f", "ff7aaf9e", "9a10a7d7", "a45a5f86", "677c18b6"],
+  "core/shell.js": ["c3baece7", "12202f85", "2df83abb", "04f762ac", "bd7e4d3b", "1c7189d9", "b3244c2e", "35716c6e"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.

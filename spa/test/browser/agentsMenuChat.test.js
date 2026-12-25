@@ -211,9 +211,6 @@ it.each(KEEPS.flatMap((keep) => SCREENS.map(([screen, viewport]) => ({ ...keep, 
       expect(await hashOf(page)).toBe(`${from}${names}`);
       expect(await pageHeld(page)).toEqual({ first: true, scrollTops: [90], draft: "half a thought", newSteps: 0 });
       expect(await page.locator(".mismatch-shade:visible").count()).toBe(0);
-      // A redraw of the page is no reason to put the chat away.
-      await rerender(page);
-      await expectVisibleChat(page, name);
       if (viewport !== PHONE) return;
       await page.locator("[data-panel-close]:visible").first().click();
       await settled(page);

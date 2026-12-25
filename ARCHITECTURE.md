@@ -8339,6 +8339,23 @@ the whole file, which only Download then reads. Markdown over
 `MARKDOWN_MAX_BYTES` (256 KiB) opens as source, because rendering it would hold
 a phone up.
 
+PDFs are drawn by PDF.js in `pdfPreview.js` (#583), which `attachmentViews.js`
+imports when one is opened; the library, its worker, fonts, character maps and
+picture decoders are files of our own build and no part of the first load
+(`planning/v2/PDF.js Dependency Review.md`). A PDF is untrusted, so
+`pdfLibrary.js` starts the worker itself: where PDF.js would fall back to reading
+the file on the page, the preview says the viewer could not be loaded and offers
+Retry. Pages are pictures only. Links, forms and text have no layer, so nothing
+in the file can be pressed, run or submitted, and nothing can be selected or
+searched either. `pdfPages.js` gives every page its place at once and a canvas
+only while it is near the view, one drawn at a time, at most 2^23 pixels each.
+`pdfZoom.js` zooms by button, pinch and Ctrl with the wheel; the lightbox leaves
+a touch with two fingers to it. A view can set `largest`, over which a file is
+not read at all, and can answer `{ refusal }`, the card that says why: too large
+(`PDF_MAX_BYTES`, 32 MiB), password-protected, or damaged. Past `PDF_MAX_PAGES`
+(1000) a notice says how many are shown. `signal` tells a view still opening
+that the reader has left.
+
 User thread posts are ordered per conversation. Existing conversations save
 the post and its captured destination in the thread cache before transport.
 A device-local index of conversation addresses lets a fresh greeting find

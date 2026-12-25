@@ -13,7 +13,10 @@ const IMAGE_MAX_PIXELS = 2 ** 26;
 /** One decoded to more bytes than this is made smaller first. */
 const IMAGE_MAX_BYTES = 2 ** 26;
 
+/** The licences go wherever the files they cover do. */
 const urls = import.meta.glob([
+  "/node_modules/pdfjs-dist/{,cmaps/,standard_fonts/}LICENSE*",
+  "/node_modules/pdfjs-dist/wasm/LICENSE_*{OPENJPEG,JBIG2}",
   "/node_modules/pdfjs-dist/cmaps/*.bcmap",
   "/node_modules/pdfjs-dist/standard_fonts/*.{pfb,ttf}",
   "/node_modules/pdfjs-dist/wasm/{openjpeg,jbig2}.wasm",

@@ -80,8 +80,11 @@ it.each(cases)("fits Send to the %s composer's corner at %ipx", async (surface, 
     };
     const field = page.locator(`${root} textarea:visible`).first();
     // A press outside, and the delay: the composer stays open after a press on
-    // its own controls.
+    // its own controls. Focusing the field makes the box grow upward, so the
+    // place to press is measured once it stands still: measured on the way, it
+    // is inside the box by the time the press lands.
     const leave = async () => {
+      await settled(page);
       const { x, y, width: across } = await page.locator(root).boundingBox();
       await page.mouse.click(x + across / 2, y - 12);
       await passCollapseDelay(page);

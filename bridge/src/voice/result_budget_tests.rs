@@ -163,8 +163,8 @@ async fn next_result(session: &mut Session) -> Value {
     }
 }
 
-/// The model makes `count` calls in its reply to `turn`, and the app answers them all.
-async fn answered_calls(session: &mut Session, turn: u64, count: usize) -> Vec<String> {
+/// The model makes `count` calls in its reply to `turn`.
+async fn asked_calls(session: &mut Session, turn: u64, count: usize) -> Vec<String> {
     let calls: Vec<_> = (1..=count).map(|at| format!("call_{turn}_{at}")).collect();
     begin_assistant(&mut session.model, turn).await;
     for (at, call) in calls.iter().enumerate() {
@@ -180,12 +180,22 @@ async fn answered_calls(session: &mut Session, turn: u64, count: usize) -> Vec<S
         assert_eq!(session.heard().await["call_id"], **call);
     }
     finish_synthetic_reply(&mut session.model, turn).await;
-    for call in &calls {
+    calls
+}
+
+/// The app answers all `calls`, and the model gets every result.
+async fn answer_all(session: &mut Session, calls: &[String]) {
+    for call in calls {
         session.answer(call).await;
     }
-    for call in &calls {
+    for call in calls {
         assert_eq!(next_result(session).await["call_id"], **call);
     }
+}
+
+async fn answered_calls(session: &mut Session, turn: u64, count: usize) -> Vec<String> {
+    let calls = asked_calls(session, turn, count).await;
+    answer_all(session, &calls).await;
     calls
 }
 
@@ -268,12 +278,14 @@ async fn only_an_overflow_excuses_an_error_and_only_one() {
 async fn every_result_of_a_full_reply_can_come_at_once_with_other_messages() {
     timeout(DEADLINE, async {
         let mut session = open().await;
-        for open in [true, false, true, false] {
+        let calls = asked_calls(&mut session, 1, MAX_OPEN_CALLS).await;
+        // Right before the results, so that no time passes to make room for them.
+        for open in [true, false].repeat(3) {
             session
                 .send(json!({"kind":"build.input_gate", "open":open}))
                 .await;
         }
-        answered_calls(&mut session, 1, MAX_OPEN_CALLS).await;
+        answer_all(&mut session, &calls).await;
         session.close().await;
     })
     .await

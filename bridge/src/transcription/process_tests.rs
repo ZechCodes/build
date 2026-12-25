@@ -18,6 +18,8 @@ impl Fixture {
 
     fn script(&self, body: &str) -> PathBuf {
         let path = self.dir.path().join("program");
+        // A second script takes the first one's place.
+        let _ = std::fs::remove_file(&path);
         write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
         path
     }

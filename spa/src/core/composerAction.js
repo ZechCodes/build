@@ -10,6 +10,8 @@ const SEND = Object.freeze({ action: "send", label: "Send message", disabled: fa
 const RULES = [
   [({ voice }) => voice === "requesting", { ...SEND, disabled: true }],
   [({ voice }) => voice === "recording", { action: "stop-recording", label: "Stop recording", disabled: false }],
+  // Its text is on its way to the field, or could not be made.
+  [({ voice }) => voice === "transcribing" || voice === "failed", { ...SEND, disabled: true }],
   // Kept for playback, but its recipient cannot listen.
   [({ voice, voiceBlocked }) => voice === "ready" && voiceBlocked, { ...SEND, disabled: true }],
   [({ voice, hasText, hasAttachments }) => voice === "ready" || hasText || hasAttachments, SEND],

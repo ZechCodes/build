@@ -63,6 +63,11 @@ describe("the composer's voice mode", () => {
     expect(part("voiceStatus").textContent).toBe("Recording");
   });
 
+  it("shows how long a limited recording can be", () => {
+    recorder.move({ phase: "recording", startedAt: 5_000, maxMs: 150_000 });
+    expect(part("voice").querySelector("[role=timer]").textContent).toBe("1:01 / 2:30");
+  });
+
   it("offers playback, the length and discard after a stop, and has sent nothing", () => {
     recorder.move({ phase: "recording", startedAt: 5_000 });
     recorder.move(READY);

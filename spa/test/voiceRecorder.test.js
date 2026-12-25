@@ -185,3 +185,28 @@ describe("voice recorder", () => {
     expect(recordingMimeType({ isTypeSupported: (type) => type === "audio/mp4" })).toBe("audio/mp4");
   });
 });
+
+describe("a recording with a time limit", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("ends by itself, keeps what was recorded and says what the limit was", async () => {
+    vi.useFakeTimers();
+    const recorder = recorderWith();
+    await recorder.start({ maxMs: 5000 });
+    expect(recorder.state()).toMatchObject({ phase: "recording", maxMs: 5000 });
+    clock += 5000;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(recorder.state()).toMatchObject({ phase: "ready", maxMs: 5000, recording: { durationMs: 5000 } });
+  });
+
+  it("does not end a later recording", async () => {
+    vi.useFakeTimers();
+    const recorder = recorderWith();
+    await recorder.start({ maxMs: 5000 });
+    recorder.discard();
+    stream = fakeStream();
+    await recorder.start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(recorder.state().phase).toBe("recording");
+  });
+});

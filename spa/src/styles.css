@@ -561,6 +561,16 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .bridge-update-command { margin:6px 0 0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel2); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
 .bridge-update-confirm { margin-top:14px; padding:12px 14px; border:1px solid var(--amber); border-radius:9px; max-width:520px; }
 .bridge-update-confirm p { margin:0; }
+.transcription-form { display:grid; gap:12px; max-width:560px; }
+.transcription-form .field { margin:0; }
+.transcription-form :is(input, select, textarea) { width:100%; }
+.transcription-fields { display:grid; gap:12px; }
+.transcription-form p { margin:0; font-size:13px; overflow-wrap:anywhere; }
+.transcription-form p:empty { display:none; }
+.transcription-key { display:flex; gap:8px; align-items:center; }
+.transcription-key input { flex:1 1 0; min-width:0; }
+.transcription-key .btn { flex:none; }
+.transcription-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .rift-install { margin-top:4px; max-width:520px; }
 .rift-install p { margin:0 0 8px; overflow-wrap:anywhere; }
 .rift-install p:empty { display:none; }

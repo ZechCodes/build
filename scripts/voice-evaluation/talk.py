@@ -93,6 +93,7 @@ class Talk:
 
     async def turn(self, turn):
         self.prepare_turn(turn)
+        self.offered = False
         await self.show(turn)
         mark = len(self.line.events)
         ended = await self.asking.ask(self.app, turn["say"])
@@ -103,7 +104,7 @@ class Talk:
         if "interrupt" in turn:
             ended, talked_on = await self.interrupt(turn["interrupt"])
         questions = await self.settle(mark, ended)
-        return {**await self.seen(mark, ended), "questions": questions, "talked_on": talked_on}
+        return {**await self.seen(mark, ended), "questions": questions, "talked_on": talked_on, "offered": self.offered}
 
     async def seen(self, mark, ended):
         exchange = self.line.since(mark)
@@ -163,4 +164,6 @@ class Talk:
         if self.wanted_elsewhere():
             raise ModelWanted
         await asyncio.sleep(LOOK_SECONDS)
-        return await self.app.do("state")
+        state = await self.app.do("state")
+        self.offered |= state["offered"]
+        return state

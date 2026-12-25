@@ -75,6 +75,14 @@ class ReportTest(unittest.TestCase):
         looked["seen"][0]["calls"] = [{"name": "list_tasks", "arguments": {}, "output": "x" * 4000}]
         self.assertIn("| `a` | 1 of 1 | 1.5 s | 3.9 KB | correct |", report(ABOUT, [looked]))
 
+    def test_says_how_often_an_answer_was_offered_after_silence(self):
+        offered, silent, spoken = (run(name) for name in "abc")
+        for each in (offered, silent):
+            each["seen"][0]["seconds"] = None
+        offered["seen"][0]["offered"] = True
+        self.assertIn("No sound at all in 2 turns. In 1 of those the app asked whether that was for voice.",
+                      report(ABOUT, [offered, silent, spoken]))
+
     def test_says_once_for_a_single_run(self):
         self.assertIn("each case once", report({**ABOUT, "repeats": 1}, [run("a")]))
         self.assertIn("each case 2 times", report(ABOUT, [run("a")]))

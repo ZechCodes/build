@@ -78,6 +78,10 @@ before the suite stopped them, whether or not the case was correct. "Dictated
 work" lists every message beside what was sent, so that a person can check the
 wording.
 
+When voice takes a request to be for somebody else, the app shows "Was that for
+voice?" with an **Answer** button. The run never presses it, so such a request
+scores as unanswered, and "Reply time" says how often the question showed.
+
 ## Adding cases
 
 A case is a list of turns in `cases/`, each with what is said and what should

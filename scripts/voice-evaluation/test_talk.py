@@ -51,6 +51,7 @@ class LateApp:
 
     def __init__(self, first):
         self.shown = self.late = first
+        self.offers = False
 
     async def do(self, command, **address):
         if command == "open":
@@ -58,7 +59,7 @@ class LateApp:
         if command != "state":
             return None
         now, self.late = self.late, self.shown
-        return {**now, "live": True, "speakers": None, "asking": None}
+        return {**now, "live": True, "speakers": None, "asking": None, "offered": self.offers}
 
 
 def showing(device):
@@ -99,6 +100,12 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(when, target=target):
                 self.app.shown = self.app.late = showing("goblin")
                 self.assertEqual(await self.effects(**{when: target}), [])
+
+    async def test_each_turn_tells_whether_an_answer_was_offered(self):
+        seen = []
+        for self.app.offers in (True, False):
+            seen.append((await self.talk.run({"turns": [{"say": "Hello."}]}))[0]["offered"])
+        self.assertEqual(seen, [True, False])
 
     async def test_a_page_that_opened_by_itself_is(self):
         self.talk.asking.ask = self.voice_opens_a_page

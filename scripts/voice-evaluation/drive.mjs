@@ -162,6 +162,7 @@ async function state() {
       chat: document.querySelector(chat)?.dataset.conversation ?? null,
       live: document.querySelector("#toolbar .voice-active")?.dataset.connection === "live",
       speakers: window.__speakers.slice(-1)[0] ?? null,
+      offered: Boolean(document.querySelector("#toolbar .voice-ignored")?.checkVisibility()),
       asking: dialog && {
         title: dialog.querySelector("h2").innerText, target: dialog.querySelector("p").innerText,
         text: dialog.querySelector(".voice-action-text")?.innerText ?? "",

@@ -120,9 +120,11 @@ def _times(shared):
     seconds = sorted(turn["seconds"] for run in shared for turn in run["seen"] if turn["seconds"] is not None)
     if not seconds:
         return "Voice never spoke."
-    silent = sum(turn["seconds"] is None for run in shared for turn in run["seen"])
+    silent = [turn for run in shared for turn in run["seen"] if turn["seconds"] is None]
+    offered = sum(turn.get("offered", False) for turn in silent)
     return (f"From the end of the request to the first sound: usually {statistics.median(seconds):.1f} s, "
-            f"at most {seconds[-1]:.1f} s. No sound at all in {silent} turns.")
+            f"at most {seconds[-1]:.1f} s. No sound at all in {len(silent)} turns. "
+            f"In {offered} of those the app asked whether that was for voice.")
 
 
 def _variation(shared):

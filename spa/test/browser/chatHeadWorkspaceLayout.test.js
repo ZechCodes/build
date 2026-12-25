@@ -52,7 +52,7 @@ it.each([
     // The bar names no workspace, the line under the topic no machine.
     expect(await bar.getByText(names.workspace).count()).toBe(0);
     expect(await head.locator(".rail-who .chat-head-device").count()).toBe(0);
-    expect(await head.locator(".rail-watch, [data-chat-open-project]").count()).toBe(0);
+    expect(await head.locator("[data-chat-open-project]").count()).toBe(0);
     for (const part of await spill(head)) expect(part).toMatchObject({ inside: true });
     for (const part of await spill(head)) expect(part.width).toBeGreaterThan(0);
     await captureLayout(page, `chat-head-workspace-${name}.png`);
@@ -60,13 +60,12 @@ it.each([
     expect(await nameTakesPress(scope)).toBe(true);
     expect(await nameTakesPress(project)).toBe(true);
 
-    // Watch now lives in the ⋮, a checkbox item that says it is on.
+    // This device keeps no levels: the eye stands beside the ⋮, not in it.
+    expect(await head.locator(".rail-watch").getAttribute("aria-pressed")).toBe("true");
     await page.locator(CARET).click();
-    const watch = head.locator('.rail-surface-menu .mi[data-action="conversation:watch"]');
-    await watch.waitFor();
+    await head.locator(".rail-surface-menu .splitmenu").waitFor();
     await settled(page);
-    expect(await watch.getAttribute("role")).toBe("menuitemcheckbox");
-    expect(await watch.getAttribute("aria-checked")).toBe("true");
+    expect(await head.locator('.rail-surface-menu .mi[data-action="conversation:watch"]').count()).toBe(0);
     await captureLayout(page, `chat-head-workspace-menu-${name}.png`);
     await page.keyboard.press("Escape");
     await settled(page);
@@ -101,3 +100,53 @@ it.each([320, 390].flatMap((width) => [
     expect(await nameTakesPress(head.locator("a.chat-head-scope"))).toBe(true);
   }, { width, height: 760 });
 }, 45_000);
+
+// The most a phone's bar ever holds (#575): the bell beside the …, with the
+// terminal and Done for a workspace's agent, or the way to the project for the
+// project's own agent opened from a workspace. That one can never be removed.
+it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ width, extra }))))(
+  "fits the bell beside every other control at $width px: $extra", async ({ width, extra }) => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      await mountChatMenu(page, basePath, `head-full-${extra}`, { theme: "light", bigCounts: false, levels: true, names, others,
+        agentOver: { has_terminal: true } });
+      page.setDefaultTimeout(5000);
+      const head = page.locator(".rail-head");
+      await head.locator("[data-level-bell]").waitFor();
+      if (extra === "project") await head.evaluate((node, name) => {
+        const chip = document.createElement("a");
+        Object.assign(chip, { className: "rail-project-chip", href: "#", textContent: name });
+        node.querySelector(".rail-remove").replaceWith(chip);
+      }, names.project);
+      await captureLayout(page, `chat-head-full-${extra}-${width}.png`);
+      const seen = await head.evaluate((node) => {
+        const box = (part) => part.getBoundingClientRect();
+        const bar = node.querySelector(".chat-head-bar");
+        const controls = [...bar.querySelectorAll("button, a[href]")]
+          .filter((part) => part.getClientRects().length && !part.closest(".splitmenu"))
+          .map((part) => {
+            const { left, right, top, bottom, height } = box(part);
+            return { name: part.getAttribute("aria-label") || part.textContent, left, right, height,
+              reached: part.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) };
+          });
+        return { controls, bar: box(bar).height, right: box(node).right, title: box(node.querySelector(".chat-head-title")).width,
+          bell: box(node.querySelector("[data-level-bell]")).width, more: box(node.querySelector(".rail-surface-menu .caret")).width,
+          project: box(node.querySelector(".chat-head-project")).width,
+          sideways: document.documentElement.scrollWidth > innerWidth };
+      });
+      const said = JSON.stringify(seen);
+      expect(seen.controls.map(({ name }) => name).slice(-5), said).toEqual(["TUI",
+        extra === "done" ? expect.stringMatching(/^Remove /) : names.project, "Notify me about: Messages", "Conversation menu", "Close chat"]);
+      for (const [index, control] of seen.controls.entries()) {
+        expect(control.reached, `${control.name}: ${said}`).toBe(true);
+        expect(control.right).toBeLessThanOrEqual(seen.right + 0.5);
+        if (index) expect(control.left, said).toBeGreaterThanOrEqual(seen.controls[index - 1].right - 0.5);
+      }
+      expect(seen).toMatchObject({ bell: 28, more: 28, sideways: false });
+      expect(seen.bar, said).toBeLessThanOrEqual(30); // one line
+      // The chip repeats the project's name, so the name before it may shrink
+      // to a letter; one of the two is always readable.
+      const chip = seen.controls.find(({ name }) => name === names.project);
+      expect(Math.max(seen.project, chip ? chip.right - chip.left : 0), said).toBeGreaterThanOrEqual(30);
+      expect(seen.title).toBeGreaterThan(width - 60);
+    }, { width, height: 740 });
+  }, 45_000);

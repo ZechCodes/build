@@ -22,6 +22,7 @@ import {
   composerPartIds,
   mountComposerAttachments,
   paintPrimaryButton,
+  focusFieldFromRuntime,
   keepFieldFocusOnSend,
 } from "./composer.js";
 import { primaryAction } from "./composerAction.js";
@@ -3079,13 +3080,13 @@ const mountThreadAttachments = (root, upload, options) => {
   return mountComposerAttachments(root, { ...options, upload });
 };
 
-/** The composer region's own opening and closing, or null for a surface that
- *  mounts a plain field. */
-function mountThreadExpansion(root, input, onOpen) {
+/** The composer region's own opening and closing. A surface that mounts a
+ *  plain field has none, only the field's own fit and focus. */
+function mountThreadExpansion(input, fit) {
   const region = input.closest(".thread-composer");
   const box = input.closest(".composer");
-  if (!region || !box) return null;
-  return mountComposerExpansion(region, { box, input, onChange: (open) => { if (open) onOpen(); } });
+  if (!region || !box) return { fit, focus: () => input.focus(), dispose() {} };
+  return mountComposerExpansion(region, { box, input, fit });
 }
 
 /// Wire a conversation's composer. `onSubmit(body, attachments, options)` sends;
@@ -3165,8 +3166,9 @@ export function wireThreadComposer(root, {
     if (!blocked) say("");
     paintAction();
   };
-  const fitToText = autoGrow(input);
-  const expansion = mountThreadExpansion(root, input, fitToText);
+  const grow = autoGrow(input);
+  const expansion = mountThreadExpansion(input, grow);
+  const fitToText = expansion.fit;
   /** A send that owns the draft has already cleared it. Clearing it again would
    *  count as a newer edit, and a refused message could not be put back. */
   const clearTray = () => {
@@ -3245,6 +3247,7 @@ export function wireThreadComposer(root, {
     "stop-agent": () => onInterrupt && attempt(onInterrupt),
   };
   keepFieldFocusOnSend(send, input);
+  focusFieldFromRuntime(root, input);
   send.onclick = () => (send.disabled ? undefined : (presses[send.dataset.action] || submit)());
 
   /// Record whether the active turn can be stopped. A request already in
@@ -3291,7 +3294,7 @@ export function wireThreadComposer(root, {
       paintAction();
     },
     /// Open the box with the caret after the draft.
-    focus: () => (expansion || input).focus(),
+    focus: () => expansion.focus(),
     /// Whether a recording is being made or waits unsent.
     holdsRecording: () => Boolean(voice?.active()),
     /// Put files in the tray as a drop on the box would — for a drop that
@@ -3302,7 +3305,7 @@ export function wireThreadComposer(root, {
     dispose: () => {
       unsubscribeContext?.();
       voice?.dispose();
-      expansion?.dispose();
+      expansion.dispose();
     },
   };
 }

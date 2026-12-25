@@ -1,7 +1,9 @@
 // One tap on Send sends the draft once (#369), on the production chat and task
 // composers: real touches from Chromium, a stand-in keyboard, and Safari's focus.
 import { expect, it } from "vitest";
+import { COLLAPSE_DELAY_MS } from "../../src/core/composerExpansion.js";
 import { mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { installClock, passCollapseDelay } from "./composerCollapse.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { mountTask } from "./taskCommentPageFixture.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
@@ -66,6 +68,7 @@ async function withComposer(surface, check, { safari = false } = {}) {
   const { root, sent, mount } = SURFACES[surface];
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(8000);
+    await installClock(page);
     await mount(page, basePath);
     await standPhone(page);
     if (safari) await page.evaluate(focusLikeSafari);
@@ -113,6 +116,26 @@ it.each(surfaces.flatMap((surface) => browsers.map((browser) => [surface, ...bro
       expect.soft(await sentBodies()).toEqual([DRAFT]);
       expect.soft(await read()).toMatchObject({ expanded: true, focused: true });
     }, { safari });
+  }, 30_000);
+
+/** How long the field has been out of use when Send is tapped, and whether
+ *  the composer still stands open. */
+const LEFT = [["before it collapses", 5_000, true], ["from its one line", COLLAPSE_DELAY_MS, false]];
+
+it.each(surfaces.flatMap((surface) => LEFT.map((left) => [surface, ...left])))(
+  "sends a %s draft that was left, with one tap %s", async (surface, _when, ms, expanded) => {
+    await withComposer(surface, async ({ page, field, read, touch, sentBodies, write, middleOfSend }) => {
+      await write(DRAFT);
+      await field.evaluate((input) => input.blur());
+      await page.waitForFunction((height) => window.innerHeight === height, PHONE.height);
+      await passCollapseDelay(page, ms);
+      expect((await read()).expanded).toBe(expanded);
+      await touch.down(await middleOfSend());
+      await page.waitForTimeout(60);
+      await touch.up();
+      await afterGesture(page);
+      expect(await sentBodies()).toEqual([DRAFT]);
+    }, { safari: true });
   }, 30_000);
 
 it.each(surfaces)("sends nothing from a %s gesture that ends elsewhere, and keeps the draft", async (surface) => {

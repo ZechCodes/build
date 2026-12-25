@@ -1,8 +1,10 @@
 // Send's corner against the panel's (#299), on the production chat and task
-// composers: a circle on the collapsed capsule, and a rounded rectangle an even
-// distance inside the panel's curve while the composer stands open.
+// composers: a circle on the empty collapsed capsule, and a rounded rectangle an
+// even distance inside the panel's curve while the composer stands open, or
+// keeps a line for a draft.
 import { expect, it } from "vitest";
 import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { installClock, passCollapseDelay } from "./composerCollapse.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { mountTaskReply, taskReplyModules } from "./taskReplyFixture.mjs";
 import { useToneForMicrophone } from "./toneMicrophone.mjs";
@@ -57,8 +59,8 @@ function expectCompact(corner) {
   expectEvenGap(corner);
 }
 
-function expectFitted(corner) {
-  expect.soft(corner).toMatchObject({ expanded: true, size: [HIT_TARGET, HIT_TARGET] });
+function expectFitted(corner, expanded = true) {
+  expect.soft(corner).toMatchObject({ expanded, size: [HIT_TARGET, HIT_TARGET] });
   expect.soft(corner.sendRadius).toBeLessThan(HIT_TARGET / 2);
   expectEvenGap(corner);
 }
@@ -77,11 +79,14 @@ it.each(cases)("fits Send to the %s composer's corner at %ipx", async (surface, 
       return corner;
     };
     const field = page.locator(`${root} textarea:visible`).first();
-    // A press outside: the composer stays open after a press on its own controls.
+    // A press outside, and the delay: the composer stays open after a press on
+    // its own controls.
     const leave = async () => {
       const { x, y, width: across } = await page.locator(root).boundingBox();
       await page.mouse.click(x + across / 2, y - 12);
+      await passCollapseDelay(page);
     };
+    await installClock(page);
     await page.evaluate(useToneForMicrophone);
     await mount(page, basePath, width);
     expectCompact(await read("compact"));
@@ -90,13 +95,17 @@ it.each(cases)("fits Send to the %s composer's corner at %ipx", async (surface, 
     await page.keyboard.type(DRAFT);
     expectFitted(await read("text"));
     await leave();
-    expectCompact(await read("text-collapsed"));
+    expectFitted(await read("text-collapsed"), false);
 
     await page.locator(`${root} .composer-mic`).click();
     await page.locator(`${root} .composer.has-voice`).waitFor();
     expectFitted(await read("recording"));
     await page.locator(`${root} [data-voice=discard]`).click();
     await leave();
-    expectCompact(await read("recording-collapsed"));
+    expectFitted(await read("recording-collapsed"), false);
+
+    await field.fill("");
+    await leave();
+    expectCompact(await read("emptied-collapsed"));
   }, { width, height, deviceScaleFactor: 2, hasTouch: width <= 640 });
 }, 60_000);

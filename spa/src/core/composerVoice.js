@@ -79,6 +79,7 @@ function playback(panel, recording, createUrl, revokeUrl) {
 }
 
 const DEFAULTS = {
+  offered: () => true,
   availability: () => ({ enabled: true, reason: "" }),
   text: NO_TEXT,
   startOptions: () => undefined,
@@ -94,13 +95,15 @@ const DEFAULTS = {
 /**
  * `upload(file, base64)` is the attachment upload the composer already uses.
  * `availability()` answers `{ enabled, reason }` for the current recipient.
+ * `offered()` is false where nothing can be sent at all.
  * `onChange()` hears every phase change, so the primary button can repaint.
  * `text` is the recording's text on its way, `retry()` asks for it again, and
  * `startOptions()` is what the recorder is started with.
  */
 export function mountComposerVoice(root, options) {
   const {
-    ids, recorder, expansion, upload, availability, text, startOptions, retry, onChange, onError, now, watch, createUrl, revokeUrl,
+    ids, recorder, expansion, upload, availability, offered, text, startOptions, retry,
+    onChange, onError, now, watch, createUrl, revokeUrl,
   } = { ...DEFAULTS, ...options };
   const parts = composerPartIds(ids.input);
   const mic = root.querySelector(`#${parts.mic}`);
@@ -161,12 +164,22 @@ export function mountComposerVoice(root, options) {
     return () => {};
   }
 
+  /** Shown while it can be used, and through any recording under way. */
+  const showMic = (shown) => {
+    if (mic.hidden !== shown) return;
+    const hadFocus = mic === root.ownerDocument.activeElement;
+    mic.hidden = !shown;
+    if (hadFocus) input.focus({ preventScroll: true });
+  };
+
   const paintMic = ({ phase }) => {
     const { enabled, reason, title: action = "Record a voice message" } = availability();
     const idle = phase === "idle";
     const title = enabled ? action : reason;
-    // Not `disabled`: the button must take focus and say why it is off.
-    // Asked again on every repaint, so it writes only what changed.
+    showMic(!idle || (enabled && offered()));
+    // Not `disabled`: a recording that cannot be sent keeps the button, which
+    // must take focus and say why. Asked again on every repaint, so it writes
+    // only what changed.
     const off = String(!enabled || !idle);
     if (mic.getAttribute("aria-disabled") !== off) mic.setAttribute("aria-disabled", off);
     mic.classList.toggle(RECORDS, phase === "recording");

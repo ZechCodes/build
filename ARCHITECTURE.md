@@ -10487,8 +10487,9 @@ watch update and rollback. That menu and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
 scroll shuts it only when the row or button it opened from has moved or gone,
 because a scroll event can arrive after the menu opened over a settled list.
-Split button menus follow the same rule (`anchorWatch.js`): pressing a chat's ⋮
-folds the composer, which scrolls the messages under a header that stays put.
+Split button menus follow the same rule (`anchorWatch.js`): while a chat's ⋮ menu
+is open the composer can fold after its delay, which scrolls the messages under a
+header that stays put.
 Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
 workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
 menus hang from their button through `anchoredMenu.js`. Because the menu is
@@ -10654,14 +10655,33 @@ markup, draft and attachments, and `styles/composer.css` for the layout, which
 follows the composer's own width, never the window's. Each surface keeps its
 own submission rules.
 
-At rest it is one line. `composerExpansion.js` opens it while anything in it is
-in use: focus, a press on one of its controls, or a hold taken by a popover or
-a recording. Safari gives a pressed button's focus to its nearest focusable
-ancestor (the conversation host), which does not close it. Pressing Send leaves
+It has three shapes, which `composerExpansion.js` chooses. Focusing the field
+opens it (`is-expanded`): the text at its full height above a row of controls.
+Collapsed with text, the field keeps one full line above the same row, showing
+the start of the draft. Collapsed and empty, everything shares one row. Text
+that is only white space counts as none. `is-stacked` marks the two shapes with
+a row of controls, and follows the text at once however it changed: the field's
+`input` event, or the controller's `fit()` where a draft is set from code.
+
+The composer stays open while anything in it is in use: focus, a press on one of
+its controls, or a hold taken by a popover or a recording. It collapses
+`COLLAPSE_DELAY_MS` (15 seconds) after that ends; using it again starts the delay
+over, and `dispose()` drops it. A reader who is scrolling or selecting text then
+puts the collapse off until they are done (`readerActivity.js`). Safari gives a
+pressed button's focus to its nearest focusable ancestor (the conversation host),
+which counts as use. Pressing Send leaves
 the field its focus (`keepFieldFocusOnSend`), so the keyboard stays up and Send
-stays under the finger until the click. Opening changes one class. The same
-nodes are laid out differently, so focus, caret, undo and an IME composition
-carry on. Files and viewing context stand in a scrolling strip above the box. A file's tile shows
+stays under the finger until the click. A change of shape changes only those two
+classes. The same nodes are laid out differently, so focus, caret, undo and an
+IME composition carry on.
+
+The row reads runtime, message, model, paperclip, microphone, send. The runtime
+is drawn over an empty room inside the box and lets a tap through to it, which
+focuses the field (`focusFieldFromRuntime`); without a runtime the room has no
+width. When the row is too narrow the model's name shortens before the message
+goes under `--composer-field-min`.
+
+Files and viewing context stand in a scrolling strip above the box. A file's tile shows
 its picture or type, and `composerTip.js` its name. One press on a picture
 opens its preview, which holds its Remove across from Close; the preview of a
 posted picture has none. Any other file, and a picture whose upload failed, opens
@@ -10696,8 +10716,10 @@ Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
 `desktop/package.json`.
 
 `voiceAvailability.js` is the one rule for a recipient a recording cannot reach:
-the microphone is off and names the model and the connection, and a finished recording can be played or
-discarded but not sent. It goes by `audio_input` on the running model, as the
+the microphone is hidden, and a finished recording can be played or
+discarded but not sent, with the reason naming the model and the connection. The
+microphone also stays hidden until the cache can say, and stays in place through
+a recording under way or waiting to be sent. It goes by `audio_input` on the running model, as the
 machine's cached catalog lists it; on a task, the recipient is the agent that
 holds it. `voiceMessage.js` holds what every composer shares: the microphone, the
 recording's delivery and the primary button. `taskVoice.js` adapts it to both
@@ -10720,7 +10742,9 @@ the view loses neither. `voiceMessage.js` then puts the text after the draft, as
 if typed, and gives the recording up. A failed one keeps the recording, with the
 reason, Retry and Discard. Such a recording stops itself at 2:30, which the
 timer shows. An older bridge has no `transcription` capability and changes
-nothing. `transcriptionPanel.js` is the settings category.
+nothing. The microphone is hidden only when the recipient can neither hear a
+recording nor have it made into text, and never while one is being transcribed
+or has failed; the composer stays open over both. `transcriptionPanel.js` is the settings category.
 
 ### Copy buttons and code wrapping (#481)
 

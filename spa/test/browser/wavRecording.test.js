@@ -22,7 +22,7 @@ const recorded = (page, mimeType) => page.evaluate(async (type) => {
   recorder.ondataavailable = ({ data }) => chunks.push(data);
   const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
   recorder.start(100);
-  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await new Promise((resolve) => setTimeout(resolve, 2000));
   recorder.stop();
   await stopped;
   const view = new DataView(await (await recordingAsWav(new Blob(chunks, { type }))).arrayBuffer());

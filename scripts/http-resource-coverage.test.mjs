@@ -959,7 +959,8 @@ const sourceFingerprintParts = {
   "views/deviceProjects.js": ["94e7edff", "2121b615", "67039d2a", "588cc9f3", "c3dfb683", "7b88a836", "dd94744a", "daac6139"],
   // #179: passes the device's name for the install confirmation; calls are unchanged.
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
-  "views/deviceSettings.js": ["92a33fd1", "16c462f0", "4aedd2ce", "6d47bdda", "4d5a6cac", "637c9549", "fecac147", "8c5d4dd3"],
+  // #1960: The same reads are asked once more when the machine can first answer; methods are unchanged.
+  "views/deviceSettings.js": ["1a4998bb", "badb406f", "7aa3567f", "cc722ba1", "de6117f7", "285c68a8", "e332dfa7", "5057a3d4"],
   // #275: The existing settings.set projects_dir write, moved from views/deviceSettings.js.
   "views/deviceSettings/projectsFolder.js": ["d122c316", "abe5b36c", "93c60350", "12cdbdd0", "b48749a6", "05b08c62", "79933f31", "4d4ea18d"],
   // #275: Forwards the page's existing calls to its own opening, moved from views/deviceSettings.js.

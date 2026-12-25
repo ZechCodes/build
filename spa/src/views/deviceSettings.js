@@ -8,7 +8,7 @@
 import { $ } from "../dom.js";
 import { deviceOfflineText, esc } from "../core/text.js";
 import { deviceOfflineNotice } from "../core/deviceNotice.js";
-import { contextFor, knownDeviceContext } from "../core/deviceContexts.js";
+import { canAnswer, contextFor, knownDeviceContext, onDeviceStateChanged } from "../core/deviceContexts.js";
 import { mountWebhookSettings } from "../core/webhookPanel.js";
 import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
@@ -128,6 +128,7 @@ function mountDevice(root, device, { onDeviceDeactivated, registerDispose = (dis
     try {
       await opened;
       if (!current()) return;
+      stopAwaiting();
       folder.allowChange();
       await record.pull(async () => {
         const settings = await callRpc("settings.get");
@@ -151,6 +152,14 @@ function mountDevice(root, device, { onDeviceDeactivated, registerDispose = (dis
     return connected;
   };
   notice.onRetry(start);
+  // A reload draws this page before its machine's session is up, and the first
+  // ask is refused. The machine is asked again when it can first answer.
+  const stopAwaiting = onDeviceStateChanged(() => {
+    if (!canAnswer(contextFor(id))) return;
+    stopAwaiting();
+    void start();
+  });
+  stops.push(stopAwaiting);
   const refused = whyNothingCanBeAsked(device);
   if (!refused) return start();
   folder.showMissing(refused.path);

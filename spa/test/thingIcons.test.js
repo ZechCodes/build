@@ -182,7 +182,6 @@ const LOGO_SURFACES = [
   ["an Inbox row", (id, badge) => inboxRow(chatRowOf(id, badge))],
   ["a chat's head", head],
   ["a message it says", spoken],
-  ["a task notice", noticed],
   ["a task comment", (id, badge) => taskAvatarHtml(actor(id), contextWith(badge))],
   ["a task's links", (id, badge) => actorIdentityHtml(actor(id), contextWith(badge), { icon: true })],
 ];
@@ -193,6 +192,13 @@ const ROBOT_SURFACES = [
 ];
 const badgesIn = (html) => [...fragment(html).querySelectorAll(".identity-badge")].map((badge) => badge.outerHTML);
 const logoIn = (html) => fragment(html).querySelector("[data-harness-icon]")?.dataset.harnessIcon;
+
+it("a past action about a task names its agent and wears no logo or badge (#630)", () => {
+  for (const id of [PIN, WORKER]) {
+    expect(logoIn(noticed(id))).toBeUndefined();
+    expect(badgesIn(noticed(id))).toEqual([]);
+  }
+});
 
 describe("a project's own agent", () => {
   it.each(LOGO_SURFACES)("wears the project's badge in %s", (_, html) => {

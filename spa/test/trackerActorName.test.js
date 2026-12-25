@@ -19,7 +19,7 @@ import { taskPageHtml } from "../src/core/trackerTaskRender.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { assigneeHtml } from "../src/core/trackerChips.js";
-import { noticeLineText } from "../src/core/trackerNotice.js";
+import { noticeLineText } from "../src/core/trackerNoticeWords.js";
 
 const PROJECT = { kind: "agent", agent_id: "project-01M2SCB" };
 const reading = {
@@ -97,6 +97,6 @@ describe("the surfaces that print it", () => {
   // surfaces now read the same actor through the same function.
   it("says the same as the notice line in the conversation", () => {
     const notice = { number: 63, title: "A task", action: "commented", actor: PROJECT };
-    expect(noticeLineText(notice, reading)).toBe("#63 comment from Build");
+    expect(noticeLineText(notice, reading)).toBe("Build commented on #63");
   });
 });

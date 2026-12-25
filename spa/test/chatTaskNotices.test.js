@@ -26,13 +26,13 @@ function paint(item, options = {}) {
   return document.querySelector('[data-sequence="7"]');
 }
 
-function expectLine(item, action, options) {
+function expectLine(item, words, options) {
   const row = paint(item, options);
   const line = row.querySelector("[data-task-notice]");
   expect(line).not.toBeNull();
   row.querySelectorAll("[aria-hidden=true]").forEach((mark) => mark.remove());
   expect(row.textContent.replace(/\s+/g, " ").trim())
-    .toBe(`#${item.data.from_task.number} ${action}`);
+    .toBe(words);
   expect(line.title).toContain(item.data.from_task.title);
   const href = hashFromRoute({ ...place, taskId: item.data.from_task.task_id, name: "trackerTask" });
   expect(row.querySelectorAll(`a[href="${href}"]`)).toHaveLength(1);
@@ -43,18 +43,18 @@ describe("automated task notices in chat", () => {
   it("renders the reported cached holder resume with only the action and task", () => {
     const item = message({ operation_id: dependencyOperation, body: savedResumeBody, delivery_status: "seen" });
     const original = structuredClone(item);
-    expectLine(item, "unblocked");
+    expectLine(item, "#1693 unblocked");
     expect(item).toEqual(original);
   });
 
   it.each([
-    [" is unblocked. This is informational.", "unblocked"],
-    [" has no unresolved prerequisites. Decide who should take it.", "unblocked"],
-    [" is blocked again by prerequisites [\"task-5\"]. Read the current task.", "blocked"],
-    [" could not be delivered: agent missing.", "delivery failed"],
-    [" changed in an unknown older format.", "task update"],
-  ])("renders a dependency notice ending %s", (change, action) => {
-    expectLine(message({ operation_id: dependencyOperation, body: wireSubject + change }), action);
+    [" is unblocked. This is informational.", "#1693 unblocked"],
+    [" has no unresolved prerequisites. Decide who should take it.", "#1693 unblocked"],
+    [" is blocked again by prerequisites [\"task-5\"]. Read the current task.", "#1693 blocked"],
+    [" could not be delivered: agent missing.", "#1693 couldn’t be delivered"],
+    [" changed in an unknown older format.", "#1693 updated"],
+  ])("renders a dependency notice ending %s", (change, words) => {
+    expectLine(message({ operation_id: dependencyOperation, body: wireSubject + change }), words);
   });
 
   it.each([undefined, sender])("distinguishes the generated assignment from the same delivery with a personal note (%j)", (from_agent) => {
@@ -62,7 +62,7 @@ describe("automated task notices in chat", () => {
       operation_id: "op-a83fbae7-a40c-407d-ae7f-94623833b4ad", body: assignmentBody, from_agent,
     });
     expect(itemsAtDetailLevel([generated], "agent")).toEqual([generated]);
-    expectLine(generated, from_agent ? "assigned by Build" : "assigned");
+    expectLine(generated, from_agent ? "Build assigned #1693" : "#1693 assigned");
 
     const withNote = { ...generated, data: { ...generated.data, body: `${assignmentBody}\n\nI’ll check the rollout logs with you after lunch.` } };
     const row = paint(withNote);
@@ -73,7 +73,7 @@ describe("automated task notices in chat", () => {
   });
 
   it("recognizes a cached assignment without an operation id", () => {
-    expectLine(message({ body: assignmentBody }), "assigned");
+    expectLine(message({ body: assignmentBody }), "#1693 assigned");
   });
 
   it("omits generated prerequisite instructions after a verified assignment", () => {
@@ -81,12 +81,12 @@ describe("automated task notices in chat", () => {
       "Prerequisite edges were removed: #7 — Parser (task-7). Removing an edge does not mark its task Done.",
       "Prerequisites closed without Done:\n- #8 — Review (task_id: task-8)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #1693 (task_id: task-1), naming the uncertain prerequisites and the decision needed.",
     ];
-    expectLine(message({ body: [assignmentBody, ...details].join("\n\n") }), "assigned");
+    expectLine(message({ body: [assignmentBody, ...details].join("\n\n") }), "#1693 assigned");
   });
 
   it.each([
-    [`review-open-${task.task_id}`, "review requested"],
-    ["review-revision-snapshot-1", "review updated"],
+    [`review-open-${task.task_id}`, "Review requested on #1693"],
+    ["review-revision-snapshot-1", "Review updated on #1693"],
   ])("opens the review task from a generated review delivery (%s)", (operation_id, label) => {
     expectLine(message({ operation_id, body: `${assignmentBody}\n\nReview the pinned snapshot with get_review.` }), label);
   });
@@ -96,7 +96,7 @@ describe("automated task notices in chat", () => {
       from_build: true,
       task_notice: { actor: { kind: "user" }, action: "unblocked" },
       body: "The task is ready. Read the instructions.",
-    }), "unblocked by you");
+    }), "You unblocked #1693");
   });
 
   it("uses the same compact markup in a tracking notice preview", () => {
@@ -104,7 +104,7 @@ describe("automated task notices in chat", () => {
       from_build: true,
       task_notice: { actor: { kind: "user" }, action: "moved", to: "in_review" },
       body: "Internal context",
-    }), "moved to “In review” by you");
+    }), "You moved #1693 to “In review”");
   });
 
   it.each([
@@ -118,18 +118,24 @@ describe("automated task notices in chat", () => {
       delivery_status: "seen",
     });
     const original = structuredClone(item);
-    expectLine(item, "comment from you");
+    expectLine(item, "You commented on #1693");
     expect(item).toEqual(original);
   });
 
-  it("labels other task-only notifications without revealing the instructions", () => {
-    expectLine(message({ from_build: true, body: "All required sub-tasks of #1693 are done — move it on when it is." }), "subtasks complete");
-    expectLine(message({ from_build: true, body: "Unexpected internal details" }), "task update");
+  it("labels finished sub-tasks without revealing the instructions", () => {
+    expectLine(message({ from_build: true, body: "All required sub-tasks of #1693 are done — move it on when it is." }), "#1693's sub-tasks are done");
+  });
+
+  it("draws words it cannot read as Build's own notice, with all of them a press away", () => {
+    const row = paint(message({ from_build: true, body: "Unexpected internal details\n\nAnd the rest." }));
+    expect(row.querySelector(".thread-activity-text").textContent.trim()).toBe("#1693: Unexpected internal details");
+    expect(row.querySelector(".thread-activity-text a").hash).toBe(`#/device/dev-1/project/proj-1/tasks/${task.task_id}`);
+    expect(row.querySelector("details .thread-notice-body").textContent).toContain("And the rest.");
   });
 
   it("uses text when there is no project route", () => {
     const row = paint(message({ operation_id: dependencyOperation, body: savedResumeBody }), { place: {} });
-    expect(row.querySelector("[data-task-notice]").textContent).toContain("unblocked");
+    expect(row.querySelector("[data-task-notice]").textContent).toContain("#1693 unblocked");
     expect(row.querySelector("a")).toBeNull();
   });
 
@@ -138,7 +144,7 @@ describe("automated task notices in chat", () => {
       operation_id: dependencyOperation, body: savedResumeBody,
       from_task: { ...task, title: '<img src=x onerror="alert(1)">' },
     });
-    expectLine(item, "unblocked");
+    expectLine(item, "#1693 unblocked");
     expect(document.querySelector("img")).toBeNull();
   });
 });
@@ -169,7 +175,7 @@ describe("messages that keep their existing presentation", () => {
       body: "Review #1693, revision 2: request_changes. Verdict comment: tc-01MA53TM9V9XX8G6S04QH7VVMC.\n\nRead the review with get_review.",
     }));
     expect(row.querySelector("[data-task-notice]").hash).toMatch(/#comment-tc-01MA53TM9V9XX8G6S04QH7VVMC$/);
-    expect(row.textContent.replace(/\s+/g, " ").trim()).toBe("#1693 changes requested");
+    expect(row.textContent.replace(/\s+/g, " ").trim()).toBe("Changes requested on #1693");
   });
 
   it("requires the task envelope even for text and an operation id that resemble a dependency notice", () => {
@@ -185,7 +191,7 @@ describe("messages that keep their existing presentation", () => {
       body: "An author-written task comment",
     }));
     expect(row.querySelector('[data-task-notice][href$="#comment-comment-1"]')).not.toBeNull();
-    expect(row.textContent.replace(/\s+/g, " ").trim()).toBe("#1693 comment from you");
+    expect(row.textContent.replace(/\s+/g, " ").trim()).toBe("You commented on #1693");
   });
 
   it("keeps unrelated Build notices and their disclosure", () => {
@@ -215,6 +221,7 @@ const verdict = (sequence, attempt = 1) => message({
   body: `Review #1693, revision 2: request_changes. Verdict comment: ${commentId}.`,
 });
 const taskLinks = () => [...document.querySelectorAll("a[href*='/tasks/']")];
+const noticeWordsShown = () => document.querySelector("[data-task-notice]").textContent.replace(/\s+/g, " ").trim();
 const render = (items, options = {}) => {
   document.body.innerHTML = threadHtml({ id: "conversation-1", items }, { place, now: Date.parse(at), ...options });
 };
@@ -229,7 +236,7 @@ describe("task event identity in cached chat", () => {
     render(items, { openRuns: new Set(["1"]) });
     const link = taskLinks().find((link) => link.hash.endsWith(`#comment-${commentId}`));
     expect(taskLinks()).toHaveLength(7);
-    expect(link.closest("article").textContent).toContain("comment from Rollout reviewer");
+    expect(link.closest("article").textContent).toContain("Rollout reviewer commented on #1693");
     expect(link.closest(".thread-activity-group-list")).not.toBeNull();
     expect(items).toEqual(original);
   });
@@ -239,7 +246,7 @@ describe("task event identity in cached chat", () => {
     render(items);
     expect(taskLinks()).toHaveLength(1);
     expect(taskLinks()[0].hash).toMatch(new RegExp(`#comment-${commentId}$`));
-    expect(taskLinks()[0].textContent.trim()).toBe("#1693 changes requested by Rollout reviewer");
+    expect(noticeWordsShown()).toBe("Rollout reviewer requested changes on #1693");
     expect(taskLinks()[0].closest(".thread-activity-run")).not.toBeNull();
     expect(timelineEntries(items, "Agent", "conversation-1", [], { place }).entryKeyOf(4)).toBe("1");
   });
@@ -272,7 +279,7 @@ describe("task event identity in cached chat", () => {
     const payload = { task_id: task.task_id, verdict_comment_id: commentId, reviewer: { kind: "user" } };
     item.data.body += `\n\nStructured verdict and batch (the reason is \`reason\`):\n${JSON.stringify(payload)}`;
     render([item]);
-    expect(taskLinks()[0].textContent.trim()).toBe("#1693 changes requested by you");
+    expect(noticeWordsShown()).toBe("You requested changes on #1693");
   });
 
   it("coalesces retry deliveries with the same operation and keeps separate operations", () => {

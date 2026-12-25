@@ -148,14 +148,14 @@ describe("the markup the browser measurement is taken over", () => {
     const host = document.createElement("div");
     host.innerHTML = rendered();
     for (const [sequence, detail, anchor = ""] of [
-      [41, "comment from Build"], [47, "comment from Astra", "#comment-tc-47"],
-      [48, "moved to “In review” by Astra"], [49, "assigned to Astra by you"], [50, "comment from Agent 7"],
+      [41, "Build commented on #41"], [47, "Astra commented on #47", "#comment-tc-47"],
+      [48, "Astra moved #48 to “In review”"], [49, "You assigned #49 to Astra"], [50, "Agent 7 commented on #50"],
     ]) {
       const line = host.querySelector(`[data-task-notice="task-${sequence}"]`);
       const href = `#/device/dev-1/project/proj-1/tasks/task-${sequence}${anchor}`;
       const eventLinks = [line, ...line.querySelectorAll("a")].filter((element) => element.getAttribute("href") === href);
       expect(eventLinks).toHaveLength(1);
-      expect(line.title).toContain(`#${sequence} ${detail}`);
+      expect(line.title).toContain(detail);
     }
   });
 

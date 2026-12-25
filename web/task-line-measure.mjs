@@ -128,7 +128,10 @@ async function measure(width, label) {
             left: Math.round(box(el).left - timeline.left),
             height: Math.round(box(el).height),
             rows: Math.round(box(el).height / parseFloat(getComputedStyle(anchor).lineHeight)),
-            clipped: [...el.querySelectorAll("span")].some((one) => one.scrollWidth > one.clientWidth + 1),
+            // A row is one line that ends in "…" when it does not fit (#630),
+            // so what is wrong is text cut off without one.
+            clipped: [...el.querySelectorAll("span")].some((one) => one.scrollWidth > one.clientWidth + 1
+              && getComputedStyle(one).display !== "inline" && getComputedStyle(one).textOverflow !== "ellipsis"),
             overflows: anchor ? anchor.scrollWidth > Math.ceil(box(anchor).width) + 1 : false,
           };
         }),
@@ -202,7 +205,7 @@ async function measure(width, label) {
     );
     record(
       !found.lines.some((l) => l.clipped),
-      `${label}: every line fits whole, nothing clipped — ${found.lines.map((l) => l.text.slice(0, 28)).join(" | ")}`,
+      `${label}: a line that does not fit ends in an ellipsis — ${found.lines.map((l) => l.text.slice(0, 28)).join(" | ")}`,
     );
   } finally {
     // Always, whatever threw: a browser context left open holds the run alive

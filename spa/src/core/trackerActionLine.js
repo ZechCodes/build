@@ -18,7 +18,7 @@
 
 import { esc } from "./text.js";
 import { hashFromRoute } from "./router.js";
-import { actionPhrase, actorName, columnName, quoted, shownName } from "./trackerLineWords.js";
+import { actionPhrase, actorName, capitalised, columnName, quoted, shownName } from "./trackerLineWords.js";
 
 export const ACTION_LINE_CLASS = "thread-task-action";
 
@@ -66,8 +66,6 @@ const ACTION_DETAILS = Object.freeze({
   },
   moved: (action) => (action.to ? [part("said", `to ${quoted(columnName(action.to))}`)] : []),
 });
-
-const capitalised = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** One set of words supplies both the visible line and its full hover text. */
 function actionParts(action, reading) {

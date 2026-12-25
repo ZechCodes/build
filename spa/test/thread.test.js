@@ -521,13 +521,13 @@ describe("relative conversation dates", () => {
     expect(formatRelativeDate(date, now)).toBe(expected);
   });
 
-  it("uses the relative date in rendered thread timestamps", () => {
+  it("uses the short time on a past action", () => {
     const createdAt = new Date(Date.now() - 5 * 60_000).toISOString();
     document.body.innerHTML = threadHtml({
       items: [{ type: "event", data: { event: "approved", created_at: createdAt } }],
     });
 
-    expect(document.querySelector("time").textContent).toBe("5 minutes ago");
+    expect(document.querySelector("time").textContent).toBe("5m");
   });
 });
 

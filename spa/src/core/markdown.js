@@ -11,7 +11,7 @@
 // spa/test/markdownEntry.test.js fails a module that reaches around it.
 
 import { blocksHtml } from "./markdownBlocks.js";
-import { plainReferences } from "./markdownLinks.js";
+import { numberLinks, plainReferences } from "./markdownLinks.js";
 import { inlineHtml } from "./markdownInline.js";
 import { plainPreview } from "./previewText.js";
 import { referenceResolver } from "./referenceIndex.js";
@@ -45,15 +45,25 @@ function documentHtml(text, links, options) {
   return headings.size ? draw((address) => headings.has(address), { ...options, taskMarkers: undefined }) : html;
 }
 
+/** A task a message names itself, as the resolver would have found it. */
+const ownTaskFound = (task, place) => (task?.task_id && place?.projectId
+  ? { number: task.number, taskId: task.task_id, title: task.title, projectId: place.projectId, deviceId: place.deviceId }
+  : null);
+
+const knowingTask = (links, task) =>
+  ({ ...links, task: (number) => (number === task.number ? task : links?.task?.(number)) });
+
 /** The shapes a surface can ask for. `block` is a document: paragraphs,
  *  headings, lists, tables, fences. `inline` is one line of the inline
  *  vocabulary with its lines joined, for a row or a card that holds no blocks.
  *  `plain` is text, not HTML: one line with the marks taken off and each
- *  reference read as its words (core/previewText.js), cut at `limit`. */
+ *  reference read as its words (core/previewText.js), cut at `limit`.
+ *  `numbers` is a line already plain, as HTML: its task numbers are links. */
 const MODES = {
   block: (text, links, limit, options) => anchorDocument(documentHtml(text, links, options), "div"),
   inline: (text, links, limit, options) => anchorDocument(inlineHtml(text.trim().replace(/\s*\n\s*/g, " "), links, options), "span"),
   plain: (text, links, limit) => plainPreview(plainReferences(text, links), limit),
+  numbers: (text, links, limit, { task }) => numberLinks(text, task ? knowingTask(links, task) : links),
 };
 
 /**
@@ -76,9 +86,12 @@ const MODES = {
  * Every HTTP(S) image waits for activation, including same-origin sources
  * which may redirect elsewhere. Trusted attachments use their own renderer.
  *
- * Answers HTML for `block` and `inline`, and plain text for `plain`.
+ * `ownTask` (`{ task_id, number, title }`) is the task the words came with:
+ * `numbers` links it even where the task list has not reached it.
+ *
+ * Answers HTML for `block`, `inline` and `numbers`, and plain text for `plain`.
  */
-export function markdownHtml(text, { place = null, identities = null, mode = "block", limit, taskItems = false, taskMarkers, taskLabelScope, legacyHeadingKeys = false } = {}) {
+export function markdownHtml(text, { place = null, identities = null, mode = "block", limit, taskItems = false, taskMarkers, taskLabelScope, legacyHeadingKeys = false, ownTask } = {}) {
   const links = referenceResolver({ place, identities: identities || {} });
-  return (MODES[mode] || MODES.block)(String(text || ""), links, limit, { taskItems, taskMarkers, taskLabelScope, legacyHeadingKeys });
+  return (MODES[mode] || MODES.block)(String(text || ""), links, limit, { taskItems, taskMarkers, taskLabelScope, legacyHeadingKeys, task: ownTaskFound(ownTask, place) });
 }

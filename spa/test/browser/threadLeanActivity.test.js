@@ -160,7 +160,7 @@ it.each([{ width: 1180, height: 840 }, { width: 390, height: 844 }])("opens a le
     await page.evaluate(() => window.__answerActivity([2, 3]));
     await spinner.waitFor({ state: "detached" });
     expect(await page.locator(".thread-activity-group-list > .thread-activity").evaluateAll((rows) => rows.map((row) => row.dataset.sequence))).toEqual(["2", "3", "50", "100"]);
-    expect(await page.locator('.thread-activity-group-list [data-sequence="100"] .thread-activity-preview').textContent()).toBe("Read a100.js");
+    expect(await page.locator('.thread-activity-group-list [data-sequence="100"] .thread-activity-text').textContent()).toBe("Read a100.js");
     await captureLayout(page, `lean-activity-open-${viewport.width}.png`);
     await toggle.click();
     await page.waitForFunction(() => document.querySelector(".thread-activity-group-toggle")?.getAttribute("aria-expanded") === "false");

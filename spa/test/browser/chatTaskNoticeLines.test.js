@@ -106,7 +106,7 @@ it("matches the quiet rhythm of the example and keeps #4 and #3 independently ke
     expect(await links.count()).toBe(4);
     expect(await links.allTextContents()).toEqual([
       "Created #5 Keep creation inputs focused during updates",
-      "#4 comment from Build reviewer",
+      "Build reviewer commented on #4",
       "Commented on #3",
       "Created #6 Stabilize creation forms during cache updates",
     ]);

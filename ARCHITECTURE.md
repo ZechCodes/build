@@ -2184,7 +2184,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
   details and synced task rows carry optional `progress` with exact done/total
   counts and up to 50 states each for required direct sub-tasks, dependents and
-  prerequisites. The bridge refreshes related rows on graph and status writes
+  prerequisites. A task In review is sent as `in_progress`, as it is under way.
+  The bridge refreshes related rows on graph and status writes
   in the same transaction and omits progress when no row has members. The SPA
   paints from the cached row and draws one dash per state (see Task progress
   rows below).

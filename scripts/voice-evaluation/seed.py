@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -11,13 +12,19 @@ from cases import PROJECT_AGENT
 
 MODEL = {"provider": "claude", "model": "claude-opus-5-6", "effort": "high"}
 GIT = ["git", "-c", "user.name=Example", "-c", "user.email=example@example.com"]
+# Without the settings of whoever runs the suite, whose key would otherwise sign the made-up commits.
+NO_GIT_SETTINGS = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
 
 def seed(servers, devices):
     """Returns what was made on each device, by its name in the account."""
     seeders = [DeviceSeeder(bridge, device) for bridge, device in zip(servers.bridges, devices, strict=True)]
     with ThreadPoolExecutor() as pool:
-        list(pool.map(DeviceSeeder.fill, seeders))
+        list(pool.map(DeviceSeeder.add_environments, seeders))
+        # This restarts bridges, and a server ends with the thread that started it, so not in the pool.
+        for seeder in seeders:
+            seeder.number_tasks()
+        list(pool.map(DeviceSeeder.add_everyone, seeders))
     return seeders
 
 
@@ -30,11 +37,12 @@ class DeviceSeeder:
         self.tasks = {}
         self.chats = {}
 
-    def fill(self):
+    def add_environments(self):
         with self.bridge.api() as api:
             for environment in self.device["environments"]:
                 self.add_environment(api, environment)
-        self.number_tasks()
+
+    def add_everyone(self):
         with self.bridge.api() as api:
             for project in self.each_project():
                 self.add_agents(api, project)
@@ -131,13 +139,18 @@ def first_workspace(project):
 def make_repository(folder):
     folder.mkdir(parents=True)
     (folder / "README.md").write_text(f"# {folder.name.title()}\n")
-    subprocess.run([*GIT, "init", "-q", "-b", "main"], cwd=folder, check=True)
+    git(folder, "init", "-q", "-b", "main")
     commit(folder, "Start")
 
 
 def commit(folder, message):
-    for command in (["add", "."], ["commit", "-qm", message]):
-        subprocess.run([*GIT, *command], cwd=folder, check=True)
+    git(folder, "add", ".")
+    git(folder, "commit", "-qm", message)
+
+
+def git(folder, *command):
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    subprocess.run([*GIT, *command], cwd=folder, check=True, env={**environment, **NO_GIT_SETTINGS})
 
 
 def checkout(workspace):

@@ -442,7 +442,7 @@ it.each([
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
         ...(split ? [] : [expect.stringMatching(backLabel)]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
-        "Conversation menu", ...(split ? [] : [endLabel]),
+        "Watching", "Conversation menu", ...(split ? [] : [endLabel]),
       ]);
       for (const [index, control] of measured.controls.entries()) {
         expect(control.hit, control.label).toBe(true);

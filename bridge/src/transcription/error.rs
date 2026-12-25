@@ -48,6 +48,12 @@ pub enum TranscribeError {
     CommandNotFound,
     #[error("The transcription command failed with {0}.")]
     CommandFailed(Exit),
+    #[error("The built-in transcription engine failed with {0}. Remove it in Settings, then install it again.")]
+    EngineFailed(Exit),
+    #[error("Part of the recording could not be turned into text. Record it again.")]
+    SpeechMissed,
+    #[error("The transcriber lost its place in the recording. Record it again.")]
+    LostTrack,
     #[error("The transcriber answered with too much text.")]
     AnswerTooLarge,
     #[error("The transcriber's answer was not text Build could read.")]
@@ -72,6 +78,9 @@ impl TranscribeError {
             Self::ServerFailed(_) => "server_failed",
             Self::CommandNotFound => "command_not_found",
             Self::CommandFailed(_) => "command_failed",
+            Self::EngineFailed(_) => "engine_failed",
+            Self::SpeechMissed => "speech_missed",
+            Self::LostTrack => "lost_track",
             Self::AnswerTooLarge => "answer_too_large",
             Self::AnswerInvalid => "answer_invalid",
             Self::Internal => "internal",

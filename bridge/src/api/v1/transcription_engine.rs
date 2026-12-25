@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn what_changed_under_the_caller_is_a_conflict() {
-        let code = |error| serde_json::to_value(refused(error).code).unwrap();
+        let code = |error| refused(error).code();
         assert_eq!(code(InstallError::Busy), "conflict");
         assert_eq!(code(InstallError::ReleaseChanged), "conflict");
         assert_eq!(code(InstallError::Unsupported), "unavailable");

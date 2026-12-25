@@ -31,7 +31,7 @@ pub(super) enum Step {
     Checking,
 }
 
-type Progress = dyn Fn(Step) + Send + Sync;
+type Progress<'a> = dyn Fn(Step) + Send + Sync + 'a;
 
 pub(super) struct Installer {
     folder: PathBuf,
@@ -71,7 +71,7 @@ impl Installer {
 
     /// Download, check, unpack, try and place the engine. Dropping the future
     /// abandons it and removes what it staged.
-    pub(super) async fn run(&self, progress: &Progress) -> Result<(), InstallError> {
+    pub(super) async fn run(&self, progress: &Progress<'_>) -> Result<(), InstallError> {
         crate::private_dir::create_all(&self.folder)?;
         let _lock = self.lock()?;
         remove_abandoned_staging(&self.folder)?;
@@ -92,7 +92,7 @@ impl Installer {
         &self,
         archive: &Path,
         engine: &Path,
-        progress: &Progress,
+        progress: &Progress<'_>,
     ) -> Result<(), InstallError> {
         let total = AtomicU64::new(0);
         let received = |bytes| {

@@ -57,6 +57,21 @@ async function mountDiscussion(page, basePath, record) {
   await page.locator("#comment-c-4 [data-harness-icon]").first().waitFor();
 }
 
+/** Runs in the page: a workspace agent joins the two projects' own agents. */
+async function addWorkspaceAgent() {
+  const { cache } = window.__layoutModules;
+  const address = { kind: "feed", deviceId: "device", entityId: "" };
+  const feed = (await cache.readCached(address)).value;
+  const workspace = { id: "ws-1", project_id: "Build", projectKey: "device/Build", deviceId: "device",
+    entity_id: "run-ws-1", name: "navigation-plan", status: "active" };
+  const { last_message_at: lastMessageAt } = feed.items[0].agents[0];
+  const owner = { kind: "workspace", project_id: "Build", deviceId: "device", projectKey: workspace.projectKey,
+    workspace_id: workspace.id, run_id: workspace.entity_id, entity_id: workspace.entity_id,
+    agents: [{ id: "ws-agent", watched: true, unread_count: 1, provider: "claude_adk", name: "Morgan", last_message_at: lastMessageAt }] };
+  await cache.writeCached({ ...address, kind: "workspaces" }, [workspace]);
+  await cache.writeCached(address, { ...feed, items: [...feed.items, owner], workspaces: [workspace] });
+}
+
 async function shootThemes(page, name) {
   await page.evaluate(() => document.fonts.ready);
   for (const theme of ["light", "dark"]) {
@@ -71,6 +86,9 @@ try {
   for (const [label, viewport] of VIEWPORTS) {
     await inbox.withPage(async ({ page, basePath }) => {
       await mountGroupedInbox(page, basePath, label === "phone");
+      await page.evaluate(addWorkspaceAgent);
+      await page.locator(".conversation-row", { hasText: "Morgan" }).waitFor({ timeout: 5000 });
+      await page.locator("#inbox-list").getByRole("button", { name: /^Working/ }).click();
       await shootThemes(page, `inbox-${label}`);
     }, viewport);
   }

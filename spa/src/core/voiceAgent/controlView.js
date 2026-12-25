@@ -64,9 +64,16 @@ function paintButtons(controls, state, phone) {
   mute.disabled = hold.disabled = settings.disabled = state.connection === "opening";
 }
 
-function moveFocus(active, controls, fallback) {
+/** Where the focus goes when its control goes away. After Answer that is never
+ *  Stop, which a second Enter would press. */
+function nextFocus(focused, controls, press) {
+  if (focused === controls.answer) return [controls.mute, controls.settings];
+  return [focused === controls["ptt-mode"] && !press.hidden ? press : controls.stop];
+}
+
+function moveFocus(active, controls, fallbacks) {
   if (!active?.closest("[hidden]") || ![active, document.body].includes(document.activeElement)) return;
-  const target = [controls.start, controls.error, fallback].find(button => !button.disabled && !button.closest("[hidden]"));
+  const target = [controls.start, controls.error, ...fallbacks].find(button => !button.disabled && !button.closest("[hidden]"));
   target?.focus({ preventScroll: true });
 }
 
@@ -121,7 +128,7 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
       for (const [index, bar] of bars.entries()) {
         bar.style.setProperty("--voice-level", level(state.outputLevel) * barShape[index]);
       }
-      moveFocus(focused, controls, focused === controls["ptt-mode"] && ptt ? press : controls.stop);
+      moveFocus(focused, controls, nextFocus(focused, controls, press));
       // Last: the focus moved above is voice's own, and no turn to the page either.
       markOverPage(group, state);
     },

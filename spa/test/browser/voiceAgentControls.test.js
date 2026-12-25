@@ -199,6 +199,49 @@ it("asks beside the desktop controls whether ignored speech was for voice", asyn
   }, { width: 1280, height: 800 });
 }, 40_000);
 
+const focusedAction = (page) => page.evaluate(() => document.activeElement?.dataset.voiceAction);
+
+/** Presses Answer, or lets its question go away, and then presses Enter again. */
+async function pressesEnterOnAnswer(page, controls, withdrawn) {
+  await update(page, { ignored: true });
+  await action(controls, "answer").focus();
+  if (withdrawn) await update(page, { ignored: false });
+  else await page.keyboard.press("Enter");
+  expect(await focusedAction(page)).toBe("mute");
+  await page.keyboard.press("Enter");
+  expect(await action(controls, "mute").getAttribute("aria-pressed")).toBe("true");
+  await page.keyboard.press("Enter");
+  expect(await action(controls, "stop").isVisible()).toBe(true);
+}
+
+it("never ends voice when Enter is pressed again after Answer", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const controls = page.locator("#toolbar [data-voice-toolbar]");
+    await action(controls, "start").click();
+    for (const withdrawn of [false, true]) await pressesEnterOnAnswer(page, controls, withdrawn);
+    await update(page, { ignored: true });
+    await action(controls, "answer").focus();
+    await update(page, { ignored: false, mode: "ptt" });
+    expect(await focusedAction(page)).toBe("settings");
+    expect(await events(page)).toEqual(["start", "answer"]);
+
+    // The focus stays where the user put it.
+    await update(page, { ignored: true, mode: "open" });
+    await action(controls, "hold").focus();
+    await update(page, { ignored: false });
+    expect(await focusedAction(page)).toBe("hold");
+  }, { width: 1280, height: 800 });
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    await update(page, { connection: "live", mic: "ready" });
+    await page.locator("#voice-mobile .voice-strip").tap();
+    const tray = page.locator("#voice-mobile").getByRole("dialog", { name: "Voice controls" });
+    for (const withdrawn of [false, true]) await pressesEnterOnAnswer(page, tray, withdrawn);
+    expect(await events(page)).toEqual(["answer"]);
+  }, { width: 375, height: 812, hasTouch: true, isMobile: true });
+}, 40_000);
+
 it("asks on a phone with the tray closed and open", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);

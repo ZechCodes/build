@@ -73,6 +73,14 @@ const asked = (page, method) => page.evaluate((name) => window.__machine.calls
 const answer = (page, job) => page.evaluate((next) => { window.__machine.job = next; }, job);
 const overflow = (page, selector) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().right - innerWidth);
 
+/** A picture of the state the composer settles in, not of the fade into it. */
+async function captureSettled(page, name) {
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((animation) => Number.isFinite(animation.effect.getComputedTiming().endTime))
+    .map((animation) => animation.finished.catch(() => {}))));
+  await captureLayout(page, name);
+}
+
 async function mountChat(page, basePath) {
   await mountLayout(page, '<div id="tabbody"><main id="composer-host"></main></div>', {
     basePath, styles: "body { display:block; } #tabbody { height:100vh; display:flex; align-items:flex-end; } #composer-host { width:100%; max-width:760px; margin:0 auto; padding:12px; box-sizing:border-box; }",
@@ -109,23 +117,24 @@ for (const { label, ...size } of SIZES) {
     await browser.withPage(async ({ page, basePath }) => {
       await mountChat(page, basePath);
       await record(page);
-      await captureLayout(page, `transcription-recording-${label}.png`);
+      await captureSettled(page, `transcription-recording-${label}.png`);
 
       await page.locator("#send").click();
       await page.locator(".composer-voice-words", { hasText: "Transcribing…" }).waitFor();
-      await captureLayout(page, `transcription-working-${label}.png`);
+      await captureSettled(page, `transcription-working-${label}.png`);
 
       await answer(page, { state: "failed", code: "server_unreachable", message: "The transcription server could not be reached." });
       await page.locator(".composer-voice-words.is-error", { hasText: "could not be reached" }).waitFor();
       expect(await overflow(page, ".composer")).toBeLessThanOrEqual(0);
-      await captureLayout(page, `transcription-failed-${label}.png`);
+      await captureSettled(page, `transcription-failed-${label}.png`);
 
       await answer(page, { state: "done", text: "The build fails on the second step." });
       await page.locator("[data-voice=retry]").click();
       await page.waitForFunction(() => document.querySelector("#chat").value.endsWith("second step."));
       expect(await page.locator("#chat").inputValue()).toBe("Please look at this. The build fails on the second step.");
       expect(await page.locator(".composer-voice").isVisible()).toBe(false);
-      await captureLayout(page, `transcription-text-${label}.png`);
+      expect(await page.locator("#send").isEnabled()).toBe(true);
+      await captureSettled(page, `transcription-text-${label}.png`);
 
       // Both attempts sent the one format the machine takes, and nothing was sent as a message.
       const starts = await asked(page, "transcription.start");

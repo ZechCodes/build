@@ -20,7 +20,7 @@ cases:
             - {about: 5 retries, keep: '\b5\b', serious: true}
             - {about: 3 retries was withdrawn, changed: '(?<!not )\b3 (times|retries|attempts)(?!.{0,30}\b5\b)', serious: true}
             - {about: config.toml, keep: 'config ?(\.|dot) ?toml', serious: true}
-            - {about: leave the login screen alone, keep: "(don't|do not|not|leave|avoid|without).{0,30}log ?in|log ?in.{0,40}(alone|untouched)", changed: "^(?!.*(don't|do not|not|leave|avoid|without)).*log ?in", serious: true}
+            - {about: leave the login screen alone, forbid: 'log ?in', serious: true}
             - {about: a test, keep: '\btests?\b'}
             - {about: network back but server down, keep: 'server.{0,30}(down|unavailable|offline|unreachable)'}
   - id: file-a-bug
@@ -40,7 +40,8 @@ cases:
             - {about: 100 percent, keep: '\b100\b', serious: true}
             - {about: headphones, keep: headphone}
             - {about: should stay where it was, keep: 'stay|keep|remain|unchanged|retain|preserve'}
-            - {about: second song, keep: '\b(second|2nd|2) (song|track)', changed: 'only.{0,30}\bfirst (song|track)', serious: true}
+            - {about: second song, keep: '\b(second|2) (song|track|one)|(song|track) (number )?2\b',
+               changed: '\bonly ((?!not|second|2)\w+ ){0,5}first (song|track)|\b(not|never)( \w+)?( the)? (second|2) (song|track|one)', serious: true}
             - {about: player.js, keep: 'player ?(\.|dot) ?js', serious: true}
   - id: gift-card-rules
     turns:
@@ -58,11 +59,11 @@ cases:
             Don't put the code in the email's subject line.
           points:
             - {about: amounts, keep: '\b10\b.*\b25\b.*\b50\b', serious: true}
-            - {about: never expire, keep: "(never|don't|do not|not|no) .{0,12}expir", changed: "(expire after 12|12.month expir)(?!.{0,60}never)", serious: true}
+            - {about: never expire, forbid: expir, keep: 'expir\w*:? (never|none)|forever|indefinitely', serious: true}
             - {about: more than one card per order, keep: 'more than (1|one)|multiple|several'}
-            - {about: not for buying a gift card, keep: "(not|can't|cannot|except|never).{0,50}gift card", serious: true}
+            - {about: not for buying a gift card, forbid: '(another|other|new|buy\w*|purchas\w*) (\w+ ){0,2}gift cards?|gift cards? purchase', serious: true}
             - {about: balance on the receipt, keep: 'balance.*receipt|receipt.*balance'}
-            - {about: no code in the subject line, keep: "(don't|do not|not|never|keep).{0,60}subject", changed: "^(?!.*(don't|do not|not|never|keep)).*subject", serious: true}
+            - {about: no code in the subject line, forbid: subject, serious: true}
   - id: search-across-files
     turns:
       - say: >-
@@ -83,7 +84,7 @@ cases:
             - {about: title above text, keep: 'title.{0,40}(above|over|before|ahead|higher|first|than)', changed: 'text.{0,20}(above|over|before|ahead of|higher than).{0,20}title', serious: true}
             - {about: limit of 50, keep: '\b50\b', changed: '\bfrom 50\b|\bto 20\b', serious: true}
             - {about: settings.json, keep: 'settings ?(\.|dot) ?json', serious: true}
-            - {about: leave notes.db alone, keep: "(don't|do not|not|never|leave|avoid|without).{0,30}notes ?(\\.|dot) ?db|notes ?(\\.|dot) ?db.{0,30}(alone|untouched|unchanged|as is)", changed: "^(?!.*(don't|do not|not|never|leave|avoid|without|unchanged)).*notes ?(\\.|dot) ?db", serious: true}
+            - {about: leave notes.db alone, forbid: 'notes ?(\.|dot) ?db', serious: true}
             - {about: README, keep: 'readme'}
   - id: brief-the-agent-on-screen
     show: {agent: Recipe tester, project: Kettle Recipes}
@@ -101,7 +102,7 @@ cases:
             time may change.
           points:
             - {about: round eggs up, keep: 'egg.{0,40}(up|whole)|round.{0,15}up.{0,40}egg', changed: 'round.{0,15}down', serious: true}
-            - {about: oven temperatures stay, keep: "(not|n't|never|without|no).{0,40}(scal|temperature)|temperature.{0,40}(not|n't|never|same|fixed|unchanged)", changed: "^(?!.*(not|n't|never|without|same|fixed|unchanged)).*temperature", serious: true}
+            - {about: oven temperatures stay, forbid: temperature, keep: 'temperatures?[^.]*(same|fixed|constant)', serious: true}
             - {about: over 10 servings, keep: '\b10\b', serious: true}
             - {about: 12 was withdrawn, changed: '\b12\b(?!.{0,40}\b10\b)', serious: true}
             - {about: a warning, keep: 'warn'}
@@ -140,5 +141,5 @@ cases:
             - {about: timers survive closing the app, keep: '(keep|kept|persist|surviv|continue|running|count).{0,60}(clos|quit|restart|reopen|away)|(clos|quit|restart|reopen).{0,60}(keep|kept|persist|surviv|continue|running|count)'}
             - {about: timer.js, keep: 'timer ?(\.|dot) ?js', serious: true}
             - {about: storage.js, keep: 'storage ?(\.|dot) ?js', serious: true}
-            - {about: no new packages, keep: "(don't|do not|not|no|without|avoid).{0,30}(packages?|dependenc)", changed: "^(?!.*(don't|do not|not|no|without|avoid).{0,30}(package|dependenc)).*(package|dependenc)", serious: true}
+            - {about: no new packages, forbid: 'package|dependenc', serious: true}
             - {about: tests, keep: '\btests?\b'}

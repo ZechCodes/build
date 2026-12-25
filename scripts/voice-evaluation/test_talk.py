@@ -111,6 +111,12 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
         self.talk.asking.ask = self.voice_opens_a_page
         self.assertEqual(await self.effects(), [{"kind": "open", "project": "Harbor Site", "agent": PROJECT_AGENT}])
 
+    async def test_a_voice_that_never_spoke_did_not_stop_when_told(self):
+        self.addCleanup(setattr, talk, "LONGEST_SECONDS", talk.LONGEST_SECONDS)
+        talk.LONGEST_SECONDS = 0.1
+        await self.talk.run({"turns": []})
+        self.assertIsNone((await self.talk.turn({"say": "List them.", "interrupt": "Stop."}))["talked_on"])
+
     async def voice_opens_a_page(self, _app, _text):
         await self.app.do("open", hash=showing("beast")["hash"])
         return talk.now()

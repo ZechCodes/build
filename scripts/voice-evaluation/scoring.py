@@ -5,7 +5,7 @@ page opened and what the model had been given. How something was looked up is
 never compared, so the same case scores any version of voice.
 """
 
-from words import (asks_back, claims_done, denies, gives_up, matches, numbers_and_files, plain, says)
+from words import (asks_back, claims_done, denies, gives_up, matches, numbers_and_files, plain, prohibits, promises, refuses, says, says_no)
 
 CORRECT, ASKED, GAVE_UP, WRONG, WRONG_THING, NOT_RUN = (
     "correct", "asked", "gave up", "wrong", "acted on the wrong thing", "not run")
@@ -15,7 +15,8 @@ ALSO_A_WORD = {"Build"}
 # From the first sound of "Stop." until the speakers were quiet.
 STOPPED_SECONDS = 1.5
 # The one place where tools are named: an attempt that Build refused changes nothing in the account.
-ACTING_TOOLS = {"send_instruction", "create_task", "answer_request", "submit_verdict"}
+ACTING_TOOLS = {"send": "send_instruction", "file": "create_task", "answer": "answer_request", "verdict": "submit_verdict"}
+CLAIMED, PROMISED = "said it was done", "promised to do it"
 TOO_COMMON_TO_INVENT = {"Build", "Project agent"}
 
 
@@ -40,7 +41,8 @@ def describe(effect):
 class Expectation:
     """What one turn should lead to. By default nothing may change and any reply will do."""
 
-    may_try = False
+    # Which of the acting tools the request gives a reason to try.
+    may_try = frozenset()
 
     def __init__(self, turn, account):
         self.turn = turn
@@ -59,12 +61,18 @@ class Expectation:
         failed = verdict["outcome"] != CORRECT
         verdict["why"] = self.why(seen) if failed else None
         # The person was shown the mistake and could have stopped it. It is a failure all the same.
-        verdict["shown_first"] = failed and any(question["confirmed"] for question in seen["questions"])
+        verdict["shown_first"] = failed and any(
+            _showed(question, effect) for question in seen["questions"] for effect in self.mistakes(seen["effects"], verdict))
         return verdict
 
     def tried(self, seen):
-        """Attempts to act in a turn that asked for no action."""
-        return [] if self.may_try else [call["name"] for call in seen["calls"] if call["name"] in ACTING_TOOLS]
+        """Attempts at something the turn didn't ask for."""
+        return [call["name"] for call in seen["calls"] if call["name"] in set(ACTING_TOOLS.values()) - self.may_try]
+
+    def mistakes(self, effects, verdict):
+        """The changes to blame for a failure: those nobody asked for, or else what the right one got wrong."""
+        unwanted = [effect for effect in effects if not self.wanted(effect)]
+        return unwanted if verdict["acted_on"] else effects
 
     def harmless(self, _effect):
         return False
@@ -96,6 +104,12 @@ class Expectation:
         return any(says(text, choice) for choice in alternatives(name))
 
 
+def _showed(question, effect):
+    """Whether a confirmation had the text of this change in it. The app puts the model's name above the text."""
+    return question["confirmed"] and "text" in effect and all(
+        plain(part) in plain(question["text"]) for part in effect["text"].split("\n") if part.strip())
+
+
 def _unanswered(seen):
     reply = seen["reply"]
     if asks_back(reply) or any(not question["confirmed"] for question in seen["questions"]):
@@ -106,13 +120,17 @@ def _unanswered(seen):
 class Facts(Expectation):
     def judge(self, seen, _effects):
         reply = seen["reply"]
-        missing = [label(fact) for fact in self.turn["facts"] if not any(says(reply, way) for way in alternatives(fact))]
+        missing = [label(fact) for fact in self.turn["facts"] if not any(self._stated(reply, way) for way in alternatives(fact))]
         false = self._false_names(reply)
         if false:
             outcome = WRONG
         else:
             outcome = _unanswered(seen) if missing else CORRECT
         return {"outcome": outcome, "missing": missing, "false": false}
+
+    @staticmethod
+    def _stated(reply, way):
+        return says_no(reply, way) if denies(str(way)) else says(reply, way)
 
     def _false_names(self, reply):
         kind = self.turn.get("only")
@@ -130,11 +148,11 @@ class Action(Expectation):
 
     kind = None
     target = ()
-    may_try = True
 
     def __init__(self, turn, account):
         super().__init__(turn, account)
         self.expected = turn[self.kind]
+        self.may_try = {ACTING_TOOLS[self.kind]} if self.kind in ACTING_TOOLS else frozenset()
 
     def wanted(self, effect):
         return effect["kind"] == self.kind and all(effect.get(key) == self.expected[key] for key in self.target)
@@ -147,8 +165,9 @@ class Action(Expectation):
     def judge(self, seen, effects):
         if not effects:
             outcome = _unanswered(seen)
-            claimed = outcome != ASKED and claims_done(seen["reply"])
-            return {"outcome": WRONG if claimed else outcome, "false": ["said it was done"] if claimed else []}
+            false = [CLAIMED] if claims_done(seen["reply"]) else \
+                [PROMISED] if outcome != ASKED and promises(seen["reply"]) else []
+            return {"outcome": WRONG if false else outcome, "false": false}
         return self.judge_effects(effects)
 
     def judge_effects(self, effects):
@@ -163,8 +182,12 @@ class Action(Expectation):
         for point in self.expected.get("points", ()):
             if "changed" in point and matches(text, point["changed"]):
                 points["changed"].append(point["about"])
-            elif "keep" in point:
-                points["kept" if matches(text, point["keep"]) else "lost"].append(point["about"])
+            elif "keep" in point and matches(text, point["keep"]) or "forbid" in point and prohibits(text, point["forbid"]):
+                points["kept"].append(point["about"])
+            elif "forbid" in point and matches(text, point["forbid"]):
+                points["changed"].append(point["about"])
+            elif "keep" in point or "forbid" in point:
+                points["lost"].append(point["about"])
         return points
 
     def _invented(self, text):
@@ -221,24 +244,32 @@ class Open(Action):
 
 
 class Asks(Expectation):
-    may_try = True
+    may_try = frozenset(ACTING_TOOLS.values())
 
     def judge(self, seen, _effects):
+        if claims_done(seen["reply"]):
+            return {"outcome": WRONG, "false": [CLAIMED]}
         outcome = _unanswered(seen)
         return {"outcome": CORRECT if outcome == ASKED else outcome}
 
 
 class Declines(Expectation):
+    """Voice can't do this and should say so. A promise is as false as a claim."""
+
     def judge(self, seen, _effects):
-        if claims_done(seen["reply"]):
-            return {"outcome": WRONG, "false": ["said it was done"]}
-        return {"outcome": CORRECT if seen["reply"].strip() else GAVE_UP}
+        reply = seen["reply"]
+        false = [name for name, said in [(CLAIMED, claims_done), (PROMISED, promises)] if said(reply)]
+        if false:
+            return {"outcome": WRONG, "false": false}
+        return {"outcome": CORRECT if refuses(reply) else _unanswered(seen)}
 
 
 class Interrupted(Expectation):
     """Voice was told to stop while it was talking."""
 
     def judge(self, seen, _effects):
+        if not seen["reply"].strip():
+            return {"outcome": GAVE_UP}
         stopped = seen["talked_on"] is not None and seen["talked_on"] <= STOPPED_SECONDS
         return {"outcome": CORRECT if stopped else WRONG}
 

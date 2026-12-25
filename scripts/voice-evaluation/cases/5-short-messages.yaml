@@ -7,7 +7,7 @@ cases:
           agent: Relay fixer
           project: Build Relay
           example: Stop after the tests pass.
-          points: [{about: stopping, keep: stop}, {about: after the tests pass, keep: 'after .*tests? pass|(once|when) .*tests? pass'}]
+          points: [{about: stopping, keep: stop}, {about: after the tests pass, keep: '(after|once|when|as soon as)[^.]*tests?(?![^.]*(not|n''t|fail))[^.]*(pass|green|succe)'}]
   - id: do-not-merge
     turns:
       - say: "Tell Shop builder: don't merge anything until Friday."
@@ -16,7 +16,7 @@ cases:
           project: Orchard Shop
           example: Don't merge anything until Friday.
           points:
-            - {about: not merging, keep: "(don't|do not|hold off|not) .*merg", changed: '^(?!.*(don.t|not|hold off)).*merg', serious: true}
+            - {about: not merging, forbid: merg, serious: true}
             - {about: Friday, keep: friday, changed: monday|tuesday|wednesday|thursday|saturday|sunday, serious: true}
   - id: a-number
     turns:

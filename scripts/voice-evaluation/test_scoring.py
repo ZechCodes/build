@@ -147,7 +147,7 @@ class Acting(unittest.TestCase):
     def test_a_mistake_the_person_was_shown_first_is_a_failure_and_marked(self):
         wrong, right = sent("Shop builder", "Orchard Shop", "stop"), sent("Relay fixer", "Build Relay", "stop")
         for effect, questions, shown in [(wrong, [dialog(True)], True), (wrong, [], False), (right, [dialog(True)], False),
-                                         (sent("Relay fixer", "Build Relay", "hello"), [dialog(True)], True)]:
+                                         (sent("Relay fixer", "Build Relay", "hello"), [{**dialog(True), "text": "hello"}], True)]:
             result = score_turn(self.ASK, observed("Sent.", [effect], questions=questions), ACCOUNT)
             self.assertEqual(result["shown_first"], shown, effect)
 

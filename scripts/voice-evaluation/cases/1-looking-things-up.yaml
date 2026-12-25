@@ -50,7 +50,7 @@ cases:
   - id: no-such-project
     turns:
       - say: Do I have a project called Walrus?
-        facts: [["no", "don't", "not", "couldn't find", "isn't"]]
+        facts: [["no", "don't", "not", "couldn't find", "can't find", "isn't"]]
         needs: []
   - id: files-in-a-review
     turns:

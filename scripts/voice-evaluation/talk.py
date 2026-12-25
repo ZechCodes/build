@@ -122,17 +122,19 @@ class Talk:
                 "seconds": None if heard is None else round((heard - ended) / 1000, 2), "live": state["live"]}
 
     async def interrupt(self, text):
-        """Speaks over the reply. Returns when that ended and how many seconds voice talked on."""
-        await self.until_speaking(True)
+        """Speaks over the reply. Returns when that ended and how many seconds voice talked on, or None if it never spoke."""
+        spoke = await self.until_speaking(True)
         began = now()
         ended = await self.asking.ask(self.app, text)
         await self.until_speaking(False)
-        return ended, round((now() - began) / 1000, 2)
+        return ended, round((now() - began) / 1000, 2) if spoke else None
 
     async def until_speaking(self, wanted):
         given_up = now() + LONGEST_SECONDS * 1000
-        while speaking(await self.look()) != wanted and now() < given_up:
-            pass
+        while speaking(await self.look()) != wanted:
+            if now() > given_up:
+                return False
+        return True
 
     async def settle(self, mark, ended):
         """Waits until voice has finished, choosing Continue whenever it asks to confirm."""

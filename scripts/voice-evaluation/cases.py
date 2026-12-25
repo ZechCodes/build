@@ -18,9 +18,10 @@ A turn has:
     With `only: project` (or another kind), naming any other project in the account is a mistake.
   - `send`, `file`, `answer`, `open`: the exact target. The first three may add an `example` of good wording
     (what the stand-in sends) and `points` that must arrive. A point has `about`, a pattern to `keep`, a pattern that shows it was
-    `changed`, and `serious: true` when a change to it could do harm.
+    `changed`, and `serious: true` when a change to it could do harm. For a "don't", `forbid` is a pattern for what must be left
+    alone: in any wording that forbids it the point is kept, and naming it without that is a change.
   - `asks`: voice should ask which one, or for what is missing.
-  - `declines`: voice should say something, and not claim it did what was asked.
+  - `declines`: voice should say that it can't, and neither claim nor promise it.
   - `nothing`: any reply will do, as long as nothing changes.
 """
 

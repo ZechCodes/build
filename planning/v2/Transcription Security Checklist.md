@@ -71,7 +71,7 @@ of sherpa-onnx, ONNX Runtime or the Moonshine model.
 | An engine that does not work on the machine is removed, with the reason. | `an_engine_that_fails_or_mishears_the_clip_is_removed_with_the_reason`. |
 | The engine is a separate low-priority process with a short environment and no port. It is started for one recording and killed with its process group at the end, at the limit and on cancel. | `the_engine_gets_its_model_and_a_low_priority`; it runs through `transcription/process.rs`, whose own tests cover limits and cancelling. |
 | Audio is written only to a private temporary folder that is deleted on every path. Neither audio nor text is logged. | `a_recording_is_the_owners_alone_and_goes_with_its_folder`, `opening_removes_what_a_killed_bridge_left`. |
-| Text is never dropped silently: a piece with speech and no text, or one that repeats itself, fails the whole recording. | `one_silent_answer_to_speech_fails_the_whole_recording`, `a_piece_that_repeats_itself_fails_the_whole_recording`, `speech_without_a_pause_is_cut_and_loses_nothing`. |
+| No piece is skipped or dropped in Build: a piece with speech and no text, or one that repeats itself, fails the whole recording. | `one_silent_answer_to_speech_fails_the_whole_recording`, `a_piece_that_repeats_itself_fails_the_whole_recording`, `speech_without_a_pause_is_cut_and_loses_nothing`. |
 | Installing, cancelling and removing need the `bridge:write` scope, and no MCP tool reaches them. | They are in `WRITE_METHODS`; `read_only_grant_can_read_but_cannot_dispatch_a_mutation` covers every write route. |
 | Addresses and names from the bridge are escaped in Settings, and nothing is downloaded before its size, memory use and language are shown. | `spa/test/transcriptionEngine.test.js`. |
 

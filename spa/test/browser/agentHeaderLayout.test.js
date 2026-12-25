@@ -10,7 +10,10 @@ beforeAll(async () => {
 afterAll(async () => { await session?.close(); });
 
 /** Give a page that already stands a left safe area. The override reaches the
- *  page some frames after the command answers, so wait for the page to see it. */
+ *  page some frames after the command answers, so wait for the page to see it.
+ *  What already stands then moves in a transition: reduced motion shortens
+ *  those to .01ms, and each still holds its old place until a later frame. The
+ *  probe is new and has none, so it says nothing of the rest. */
 async function setLeftInset(page, cdp, inset) {
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: inset } });
   await page.waitForFunction((expected) => {
@@ -21,6 +24,12 @@ async function setLeftInset(page, cdp, inset) {
     probe.remove();
     return seen === `${expected}px`;
   }, inset);
+  await page.evaluate(async () => {
+    const moving = () => document.getAnimations().filter((effect) => effect instanceof CSSTransition);
+    for (let moves = moving(); moves.length; moves = moving()) {
+      await Promise.allSettled(moves.map((move) => move.finished));
+    }
+  });
 }
 
 // The chat's head on a phone (#1661): the conversation is a face of the

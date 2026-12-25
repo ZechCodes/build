@@ -5,10 +5,11 @@
 // about its alert: that an answer or a clear did not go through
 // (core/alertUnsent.js), and that someone else settled it first.
 //
-//   { optionIds, text, unsent?: { verb, at }, retry?: { operationId, sent, edited? }, settled? }
+//   { optionIds, text, unsent?: { verb, at }, retry?: { operationId, sent, edited?, spoken? }, settled? }
 //
-// `at` tells one failure from the next. `retry` is a try whose outcome was never heard; `edited` says the words have
-// changed since.
+// `at` tells one failure from the next. `retry` is a try whose outcome was never
+// heard. `edited` says the words have changed since, and `spoken` that they were
+// said to the voice agent.
 
 import { createDeviceRecordMirror } from "./deviceRecordMirror.js";
 import { uiAddress, updateUiState } from "./localUiState.js";

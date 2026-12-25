@@ -54,7 +54,7 @@ const form = `
       </section>
       <section class="panel">
         <h2>Spoken updates</h2>
-        <p class="settings-intro">While voice is running, Build speaks a short summary of new work and shows the same words. It waits until nobody is talking, and stays silent during Hold and push to talk.</p>
+        <p class="settings-intro">While voice is running, Build speaks a short summary of new work and shows the same words. It waits until nobody is talking, and stays silent during Hold and push to talk. Approval requests also covers questions agents ask you.</p>
         ${SPOKEN_UPDATE_ROWS.map(({ key, label }) => choiceRow(updateId(key), label, SPOKEN_UPDATE_CHOICES)).join("")}
       </section>
       <p class="settings-intro" role="status"></p>

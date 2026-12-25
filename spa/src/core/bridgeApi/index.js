@@ -13,7 +13,7 @@
 import { compare, satisfies } from "./semver.js";
 import * as v1 from "./v1/index.js";
 
-export { ApiError, normalizeError, UNKNOWN_CODE } from "./v1/index.js";
+export { ApiError, normalizeError, refusedByBridge, UNKNOWN_CODE } from "./v1/index.js";
 export { compare, parse, satisfies } from "./semver.js";
 
 /** A bridge that reports no `api_version` is pre-alpha and requires updating. */

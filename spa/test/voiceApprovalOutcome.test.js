@@ -22,7 +22,7 @@ vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({ ...await or
 
 const row = {
   target: { deviceId: "fixture", projectId: "build", taskId: "12" },
-  qualified: "#12 Fix layout · Build · Fixture", requestId: "ask-1", author: "agent",
+  qualified: "#12 Fix layout · Build · Fixture", requestId: "ask-1", author: "agent", answeredBy: "comment",
   text: "Proceed with the layout?", pendingSet: [["ask-1", "Proceed with the layout?"]],
 };
 const reviewAt = (number) => ({ value: {

@@ -64,9 +64,12 @@ function toldApart(rows) {
   });
 }
 
+const asksInTask = ({ task }) => task.has_pending_asks === true && !isFinished(task);
+
 /** Rows that say where they live, so the model never has to guess which of two
- * same-named things is which. */
-export function placedRows(sources, { devices, projects, environments, taskLists }) {
+ * same-named things is which. `asking(target)` says whether alerts have an ask
+ * for the user there, and nothing on a device that keeps no alerts. */
+export function placedRows(sources, { devices, projects, environments, taskLists, asking = () => undefined }) {
   const deviceNames = new Map(devices.map(({ id, name }) => [id, name]));
   const environmentRows = environments.map((row) => environmentRow(row, deviceNames.get(row.deviceId)));
   const environmentNames = new Map(environmentRows.map(({ key, name }) => [key, name]));
@@ -87,7 +90,7 @@ export function placedRows(sources, { devices, projects, environments, taskLists
 
   const agents = toldApart(sources.agents.map(placed).map((row) => {
     const words = row.target.projectAgent ? projectAgentWords(row.name, row) : {};
-    return { ...row, status: agentStatus(row.target), workspace: row.target.detail, task: taskWords(row, held), ...words,
+    return { ...row, status: agentStatus(row.target), waiting: asking(row.target) ?? false, workspace: row.target.detail, task: taskWords(row, held), ...words,
       qualified: joined(words.name ?? row.name, row.project, row.device) };
   }));
   const workers = new Map(agents.flatMap((row) => workersOf(row).map((id) => [id, row.spokenName ?? row.name])));
@@ -95,7 +98,7 @@ export function placedRows(sources, { devices, projects, environments, taskLists
     [taskConversationKey({ projectKey: entry.project.projectKey, taskId: entry.task.id }), entry]));
   const tasks = toldApart(sources.tasks.map(placed).map((row) => {
     const entry = rawTasks.get(row.key);
-    return { ...row, waiting: entry.task.has_pending_asks === true && !isFinished(entry.task), assignee: workers.get(assigneeOf(entry)),
+    return { ...row, waiting: asking(row.target) ?? asksInTask(entry), assignee: workers.get(assigneeOf(entry)),
       qualified: joined(taskTitle(row), row.project, row.device) };
   }));
   return { agents, tasks, environments: environmentRows, devices: devices.map(deviceRow),
@@ -115,7 +118,7 @@ export function publicRow(row, ids, requestOf = listedRequest) {
   const where = PLACES.filter((place) => place !== row.kind).map((place) => text(place, row[place]));
   return Object.assign({ id: ids.of(row) },
     text("name", row.spokenName ?? row.name, NAME_BYTES), text("role", row.role), row.number && { number: row.number },
-    text("status", row.status), row.waiting && { waiting_on_user: true }, row.requestId && row.text && requestOf(row.text),
+    text("status", row.status), row.waiting && { waiting_on_user: true }, row.requestId && row.text && requestOf(row),
     text("assignee", row.assignee), text("workspace", row.workspace), text("task", row.task, NAME_BYTES),
     ...where, text("last_active", row.lastActive));
 }

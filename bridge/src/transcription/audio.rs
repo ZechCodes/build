@@ -65,10 +65,8 @@ impl WavAudio {
     }
 
     pub(super) fn samples(&self) -> Vec<i16> {
-        let pairs = self.bytes[HEADER_BYTES..].chunks_exact(2);
-        pairs
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-            .collect()
+        let (pairs, _) = self.bytes[HEADER_BYTES..].as_chunks();
+        pairs.iter().copied().map(i16::from_le_bytes).collect()
     }
 
     /// The whole WAV file.

@@ -22,7 +22,7 @@
 //!    not turn a landed change into a refused one.
 
 use super::comment_addressee::CommentAddressee;
-use super::comment_audience::CommentReaders;
+use super::comment_audience::CommentAudience;
 use super::TaskWrite;
 use crate::app::runtime::agents::endpoints::AddressedAgent;
 use crate::app::transactions::AgentWrite;
@@ -39,6 +39,8 @@ pub(super) struct TrackerNotices {
     pub(super) envelope: TaskEnvelope,
     pub(super) notice: TaskNotice,
     pub(super) recipients: Vec<NoticeRecipient>,
+    /// Everyone told, when the write is an agent's comment.
+    pub(super) audience: Option<CommentAudience>,
 }
 
 /// One agent told of a write.
@@ -119,11 +121,14 @@ impl AppState {
         self.addressed_agent(&params)
     }
 
-    /// Tell everyone watching, except whoever did it.
-    pub(super) fn notify_trackers(&mut self, project: &str, write: &TaskWrite) {
-        let Some(mut notices) = self.prepare_tracker_notices(write) else {
-            return;
-        };
+    /// Tell everyone watching, except whoever did it. Answers who was told of
+    /// an agent's comment.
+    pub(super) fn notify_trackers(
+        &mut self,
+        project: &str,
+        write: &TaskWrite,
+    ) -> Option<CommentAudience> {
+        let mut notices = self.prepare_tracker_notices(write)?;
         super::scoped::defer_inline_notices(self, project, write, &mut notices);
         for NoticeRecipient {
             agent_id, words, ..
@@ -143,20 +148,20 @@ impl AppState {
                 });
             if let Err(why) = delivered {
                 eprintln!("notify {agent_id} about task #{}: {why}", write.task.number);
+                if let Some(audience) = &mut notices.audience {
+                    audience.leave_out(&agent_id);
+                }
             }
         }
+        notices.audience
     }
 
     pub(super) fn prepare_tracker_notices(&self, write: &TaskWrite) -> Option<TrackerNotices> {
-        let CommentReaders {
-            mut told,
-            owner,
-            by_alert,
-        } = self.comment_readers(write, trackers_to_tell(write));
-        self.suppress_author_verdict_notice(write, &mut told);
+        let mut readers = self.comment_readers(write, trackers_to_tell(write));
+        self.suppress_author_verdict_notice(write, &mut readers.told);
         if write.comments.is_empty() {
             match self.pending_task_delivery_holder(&write.task) {
-                Ok(Some(holder)) => told.retain(|tracker| tracker != &holder),
+                Ok(Some(holder)) => readers.told.retain(|tracker| tracker != &holder),
                 Ok(None) => {}
                 Err(error) => {
                     eprintln!("read pending task holder: {error}");
@@ -164,7 +169,8 @@ impl AppState {
                 }
             }
         }
-        if told.is_empty() {
+        // A comment nobody else hears still answers its author.
+        if readers.told.is_empty() && write.comments.is_empty() {
             return None;
         }
         let called = self.agent_display_name(&write.actor);
@@ -193,10 +199,11 @@ impl AppState {
             holder: holder.as_deref(),
             addressee: addressee.as_ref(),
         };
-        let audience = self.comment_audience(write, &notice, &told);
-        let recipients = told
+        let audience = self.comment_audience(write, &notice, &readers);
+        let recipients = readers
+            .told
             .into_iter()
-            .filter(|agent_id| by_alert.as_ref() != Some(agent_id))
+            .filter(|agent_id| readers.by_alert.as_ref() != Some(agent_id))
             .map(|agent_id| {
                 let line = recipient_line(&notice, &write.task, &who, &agent_id, addressing);
                 let line = match &audience {
@@ -209,7 +216,7 @@ impl AppState {
                     Vec::new()
                 };
                 NoticeRecipient {
-                    told_as: if owner.as_ref() == Some(&agent_id) {
+                    told_as: if readers.owner.as_ref() == Some(&agent_id) {
                         ToldAs::Owner
                     } else {
                         ToldAs::Tracker
@@ -223,6 +230,7 @@ impl AppState {
             envelope,
             notice,
             recipients,
+            audience,
         })
     }
 

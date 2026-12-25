@@ -14,7 +14,7 @@ anything under `.build/` — Build manages that directory. Ensure every code
 change is committed before you send status="Complete".
 
 For a task request that needs the user, follow the ask note below. Put the
-request on the task and link to it in the `Waiting` message.
+request on the task. An ask on a task needs no `Waiting` message as well.
 
 When this stage's work is complete, call `post_thread_message` with
 status="Complete", and set body to the report the user should see about what was

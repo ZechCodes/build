@@ -165,6 +165,11 @@ only to announce or forward that comment to anyone notified. Still read it
 with `read_comment` when it matters to you, act on the task, reply there when
 an answer is needed, and share meaningful new information. If you have none,
 end the turn without posting.
+The `comment_task` result says whether the user was notified and lists the
+agents notified. Do not post in your thread or message anyone it lists about
+the same comment, not even as `Waiting`: an ask on a task needs no thread
+message. A question the user asked in your thread is still answered there, and
+finished work still gets its one `Complete` or `Blocked`.
 A notice does not carry the comment. Read the words with
 `read_comment` when you care, or the whole timeline with `get_task`; ignore
 the line entirely when it is not about what you are waiting for. A comment on

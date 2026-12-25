@@ -7031,6 +7031,15 @@ level lets it through (any comment at `messages`, one with an alert at
 goes to, each by the name conversations use, plus its id when two share one.
 The line asks the reader not to announce or forward the comment to anyone
 notified. It is worked out when the comment is written and adds no notices.
+`comment_task` answers its author from the same audience as `already_notified`:
+`user`, the `agents` (id and name) and a `summary` that says, when the level
+kept the comment from the user, who got it or holds its alert instead.
+"Notified" means the notice was accepted for delivery, so an agent whose notice
+was refused is left out. An alert the raiser's own unmuted thread announces
+counts as notifying the user though the task is muted
+(`CommentDelivery::alert_announced`). A repeated call that finds its comment
+saved has only a `summary`: who the first call notified is not stored. The
+device's `tasks.comment` reply carries none of this.
 Each recipient still gets one notice per
 write through `post_from_build_and_wake`, with its session-generation check.
 `create_task` tracks by default, assignment tracks the assignee, and every

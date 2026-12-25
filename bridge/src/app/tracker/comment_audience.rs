@@ -5,16 +5,25 @@
 //! an alert at `alerts`, none at `muted`. Each notice names the rest of that
 //! audience, so no reader passes the comment on to somebody who has it.
 //!
+//! The agent that wrote it is told the same in its `comment_task` result (#530),
+//! from the same audience, so the two cannot disagree.
+//!
 //! What the level keeps from the user goes to the task's owner instead, which
 //! is then one of that audience. Otherwise only the WORDS change: the audience
 //! is read from the recipients already chosen for this write.
 
 use super::TaskWrite;
-use crate::alert::CommentDelivery;
+use crate::alert::{AlertDraft, AlertHolder, AttentionLevel, CommentDelivery};
 use crate::app::AppState;
 use crate::templates::{fill, MESSAGE_TASK_COMMENT_ALREADY_NOTIFIED};
 use crate::thread::TaskNotice;
 use crate::tracker::Actor;
+use serde_json::{json, Value};
+
+/// What a repeated call says: the first one's audience is not kept.
+const COMMENT_ALREADY_SAVED: &str =
+    "An earlier call saved this comment and notified whoever it was for. \
+     Who that was is not kept, so do not message anyone only to announce it.";
 
 /// The agents one write's notices are for.
 #[derive(Default)]
@@ -25,6 +34,15 @@ pub(super) struct CommentReaders {
     /// The agent its alert went to, which hears of the alert and needs no
     /// notice of the comment as well.
     pub by_alert: Option<String>,
+    /// How its alert is with the user, when it is with them.
+    user_alert: Option<UserAlert>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UserAlert {
+    Announced,
+    /// It is in their list, but it counts somewhere muted.
+    Silent,
 }
 
 impl CommentReaders {
@@ -39,7 +57,38 @@ impl CommentReaders {
             told,
             owner,
             by_alert,
+            user_alert: UserAlert::of(delivery),
         }
+    }
+
+    /// Who has it when the user was not notified. `alert` names what it raised.
+    fn instead(&self, alert: &'static str) -> Option<Instead> {
+        let holds = |id: &String| Instead::Holds(id.clone(), alert);
+        let got = || self.owner.clone().map(Instead::Got);
+        let silent = self.user_alert == Some(UserAlert::Silent);
+        silent
+            .then_some(Instead::UserHolds(alert))
+            .or_else(|| self.by_alert.as_ref().map(holds))
+            .or_else(got)
+    }
+}
+
+fn alert_word(raised: Option<&AlertDraft>) -> &'static str {
+    if raised.is_some_and(AlertDraft::is_ask) {
+        "ask"
+    } else {
+        "alert"
+    }
+}
+
+impl UserAlert {
+    fn of(delivery: &CommentDelivery) -> Option<Self> {
+        let with_user = delivery.alert_holder == Some(AlertHolder::User);
+        with_user.then_some(if delivery.alert_announced {
+            Self::Announced
+        } else {
+            Self::Silent
+        })
     }
 }
 
@@ -47,6 +96,18 @@ impl CommentReaders {
 pub(super) struct CommentAudience {
     user: bool,
     agents: Vec<NotifiedAgent>,
+    level: AttentionLevel,
+    instead: Option<Instead>,
+}
+
+/// Who has what the task's level kept from the user.
+enum Instead {
+    /// An agent got the comment.
+    Got(String),
+    /// An agent holds its alert, called by this word.
+    Holds(String, &'static str),
+    /// The user holds its alert and was not notified.
+    UserHolds(&'static str),
 }
 
 struct NotifiedAgent {
@@ -55,6 +116,63 @@ struct NotifiedAgent {
 }
 
 impl CommentAudience {
+    /// What `comment_task` answers its caller. Notified means the notice was
+    /// accepted for delivery, not that anyone has read it.
+    pub(super) fn reply(&self) -> Value {
+        let agents = self.agents.iter();
+        json!({
+            "summary": self.summary(),
+            "user": self.user,
+            "agents": agents
+                .map(|agent| json!({ "id": agent.id, "name": agent.said_as }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    /// The same for a call that finds its comment already saved.
+    pub(super) fn repeated_reply() -> Value {
+        json!({ "summary": COMMENT_ALREADY_SAVED })
+    }
+
+    /// Forget an agent whose notice was refused.
+    pub(super) fn leave_out(&mut self, agent_id: &str) {
+        self.agents.retain(|agent| agent.id != agent_id);
+    }
+
+    fn summary(&self) -> String {
+        if self.user {
+            return "The user was notified.".into();
+        }
+        let why = match self.level {
+            AttentionLevel::Alerts => "this task sends them alerts only",
+            _ => "this task is muted",
+        };
+        let not_notified = format!("The user was not notified: {why}.");
+        match self.instead() {
+            Some(instead) => format!("{not_notified} {instead}"),
+            None => not_notified,
+        }
+    }
+
+    fn instead(&self) -> Option<String> {
+        let notified = |id: &String| self.agents.iter().find(|agent| &agent.id == id);
+        let instead = self.instead.as_ref().and_then(|instead| match instead {
+            Instead::Got(id) => {
+                notified(id).map(|agent| format!("{} got the comment instead.", agent.said_as))
+            }
+            Instead::Holds(id, alert) => {
+                notified(id).map(|agent| format!("{} holds its {alert} instead.", agent.said_as))
+            }
+            Instead::UserHolds(alert) => {
+                Some(format!("They hold its {alert}, and nothing announced it."))
+            }
+        });
+        instead.or_else(|| {
+            let nobody = self.agents.is_empty();
+            nobody.then(|| "No agent was notified either.".into())
+        })
+    }
+
     /// `line`, followed by who besides `reader` was told, when anyone was.
     pub(super) fn said_after(&self, line: String, reader: &str) -> String {
         let others = self
@@ -109,12 +227,12 @@ impl AppState {
     }
 
     /// The audience of the agent's comment this notice names, when it names
-    /// one. `told` is who the write's notices go to.
+    /// one. `readers` is who the write's notices go to.
     pub(super) fn comment_audience(
         &self,
         write: &TaskWrite,
         notice: &TaskNotice,
-        told: &[String],
+        readers: &CommentReaders,
     ) -> Option<CommentAudience> {
         let comment = write
             .comments
@@ -122,8 +240,10 @@ impl AppState {
             .find(|comment| notice.comment_id.as_ref() == Some(&comment.id))?;
         let author = comment.author.agent_id()?;
         Some(CommentAudience {
-            user: write.shows_the_user(comment),
-            agents: self.notified_agents(told, author),
+            user: write.shows_the_user(comment) || readers.user_alert == Some(UserAlert::Announced),
+            agents: self.notified_agents(&readers.told, author),
+            level: write.task.level(),
+            instead: readers.instead(alert_word(comment.raises.as_deref())),
         })
     }
 

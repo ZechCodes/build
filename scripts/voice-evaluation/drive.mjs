@@ -50,7 +50,7 @@ async function trustingEnvironment() {
   return { ...process.env, HOME: home, XDG_DATA_HOME: resolve(home, ".local/share") };
 }
 
-/** Signs in, adds each device by its address and turns voice on for the first one. */
+/** Signs in, adds each device by its address, turns voice on for the first one and waits until the app knows what each device has. */
 async function connect() {
   await page.goto(`${issuer}/auth/dummy/login`);
   await page.fill("#email", email);
@@ -61,6 +61,16 @@ async function connect() {
   await devices;
   for (const bridge of bridges) await addDevice(bridge);
   await turnOnVoice(bridges[0].id);
+  await devicesListed();
+}
+
+/** Until the app has saved what every device has. Asked again here, because waitForFunction takes any promise for a yes. */
+async function devicesListed() {
+  const givenUp = Date.now() + LOADED;
+  while (!await page.evaluate(listed, bridges.map(({ id }) => id))) {
+    if (Date.now() > givenUp) throw new Error("The app did not load the devices' projects.");
+    await page.waitForTimeout(100);
+  }
 }
 
 async function addDevice({ id, origin }) {
@@ -211,6 +221,19 @@ async function answerQuestion(button) {
 
 async function screenshot({ file }) {
   await page.screenshot({ path: file });
+}
+
+// Runs in the page: whether the app has saved every device's lists. The page paints from what it saved, and voice
+// is told of nothing else, so a request made earlier would test a device added a moment ago.
+async function listed(devices) {
+  const settled = (request) => new Promise((done, failed) => {
+    request.onsuccess = () => done(request.result);
+    request.onerror = () => failed(request.error);
+  });
+  const cache = await settled(indexedDB.open("build-cache"));
+  const saved = new Set(await settled(cache.transaction("records").objectStore("records").getAllKeys()));
+  cache.close();
+  return devices.every((id) => ["projects", "workspaces"].every((list) => saved.has(`${id}||${list}|`)));
 }
 
 // Runs in the page: the microphone is a real granted stream that recordings can be played into.

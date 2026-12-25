@@ -1294,7 +1294,7 @@ mod tests {
             "Bring unresolved choices about irreversible actions, user-facing behavior or taste to the user as `Waiting`",
             "one question with the options and your recommendation",
             "Everything else stays on the task.",
-            "A `Waiting` thread message points to the task carrying the ask.",
+            "An ask on a task needs no `Waiting` message as well.",
             "`Working` is only for",
             "`Blocked` for when you cannot proceed",
         ] {

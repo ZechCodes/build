@@ -15,6 +15,8 @@ import {
   chatUnreadDividerHtml,
   continuesSpeakerRun,
   refreshChatTimes,
+  rowTimeHtml,
+  rowTimeLabel,
 } from "../src/core/chatPresentation.js";
 
 const at = (year, month, day, hour = 12, minute = 0) => new Date(year, month - 1, day, hour, minute);
@@ -100,6 +102,35 @@ describe("the time on a message", () => {
     const host = dom(chatDateDividerHtml("2026-12-15", at(2026, 12, 15)));
     refreshChatTimes(host, at(2026, 12, 16).getTime());
     expect(host.textContent).toBe("Yesterday");
+  });
+});
+
+describe("the time on a past action", () => {
+  const now = at(2026, 12, 15, 14, 30);
+  const before = (minutes) => new Date(now.getTime() - minutes * 60_000);
+
+  it.each([
+    [before(0.5), "Now"], [before(4), "4m"], [before(59), "59m"], [before(60), "1h"], [before(23 * 60), "23h"],
+    [before(24 * 60), "1d"], [before(6 * 24 * 60), "6d"], [at(2026, 12, 1), "Dec 1"], [at(2025, 12, 1), "Dec 1, 2025"],
+    ["not a date", ""], [null, ""],
+  ])("shortens %s to %s", (when, label) => {
+    expect(rowTimeLabel(when, now)).toBe(label);
+  });
+
+  it("keeps the whole time on hover, and draws nothing for a time nobody recorded", () => {
+    const time = dom(rowTimeHtml(before(4).toISOString(), now)).firstElementChild;
+    expect(time.textContent).toBe("4m");
+    expect(time.title).toContain("2026");
+    expect(time.title).toContain("2:26");
+    expect(rowTimeHtml("", now)).toBe("");
+  });
+
+  it("advances in place", () => {
+    const host = dom(rowTimeHtml(before(4).toISOString(), now));
+    const node = host.firstElementChild.firstChild;
+    refreshChatTimes(host, now.getTime() + 60 * 60_000);
+    expect(host.textContent).toBe("1h");
+    expect(host.firstElementChild.firstChild).toBe(node);
   });
 });
 

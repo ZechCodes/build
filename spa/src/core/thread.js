@@ -6,7 +6,7 @@ import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { trackDraftInput } from "./draftEdits.js";
-import { referenceIndexVersion, referenceResolver } from "./referenceIndex.js";
+import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
@@ -45,7 +45,7 @@ import { wireAttachmentTiles } from "./threadAttachments.js";
 import { setMotionRowHtml } from "./motion.js";
 import { setAttr } from "../dom.js";
 import { taskCardHtml } from "./trackerMessageCard.js";
-import { actionHref, taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
+import { taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
 import { chatTaskNoticeOf, noticeTrouble, taskNoticeLineHtml } from "./trackerNotice.js";
 import { noticeLineText } from "./trackerNoticeWords.js";
 import { threadTaskEvents } from "./threadTaskEvents.js";
@@ -1080,7 +1080,7 @@ function noticeMessageHtml(message, context) {
   const { text, kind } = buildNoticeLine(message, context);
   const line = (tag) => activityLineHtml({
     tag, icon: noticeIcon(kind), createdAt: message.created_at, now: context.now,
-    textHtml: `<span class="thread-task-notice">${numberedHtml(text, message.from_task, context.place)}</span>`,
+    textHtml: `<span class="thread-task-notice">${markdownHtml(text, { place: context.place, mode: "numbers", ownTask: message.from_task })}</span>`,
   });
   if (!message.body) return row(line("div"));
   // `<details>` and not a button: the browser owns the toggle, which is the
@@ -1090,18 +1090,6 @@ function noticeMessageHtml(message, context) {
       ${line("summary")}
       <div class="thread-notice-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(message.body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>
     </details>`);
-}
-
-/// A line of words with each task number it names a link, where the task is on
-/// record here.
-function numberedHtml(text, ownTask, place) {
-  const known = referenceResolver({ place });
-  const taskNumbered = (number) => (ownTask?.task_id && ownTask.number === number ? { taskId: ownTask.task_id } : known.task?.(number));
-  return text.split(/(#\d+)\b/).map((piece, index) => {
-    const found = index % 2 && taskNumbered(Number(piece.slice(1)));
-    const href = found && actionHref({ task_id: found.taskId }, place);
-    return href ? `<a class="thread-task-number" href="${esc(href)}">${esc(piece)}</a>` : esc(piece);
-  }).join("");
 }
 
 function taskNoticeRowHtml(message, { notice, place, workspaces, agentLabels, now }) {

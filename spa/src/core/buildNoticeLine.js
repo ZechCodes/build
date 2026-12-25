@@ -18,7 +18,7 @@
 // Pure: no DOM, no app imports.
 
 import { firstLine } from "./activityDigest.js";
-import { plainPreview } from "./previewText.js";
+import { markdownHtml } from "./markdown.js";
 import { clockTime } from "./text.js";
 import { actorName, capitalised, shownName } from "./trackerLineWords.js";
 
@@ -140,5 +140,5 @@ const withTask = (text, task) =>
  */
 export function buildNoticeLine(message, { agentLabels = {} } = {}) {
   const { text, kind } = wordingOf(String(message?.body || "").trim(), { agentLabels });
-  return { text: withTask(plainPreview(text), message?.from_task), kind };
+  return { text: withTask(markdownHtml(text, { mode: "plain" }), message?.from_task), kind };
 }

@@ -157,18 +157,17 @@ describe("the timeline's keyed rows", () => {
     expect(drawn(build([event("blocked")(1), ...calls(2, 3)])).querySelector(".thread-activity-trouble")).toBe(null);
   });
 
-  it("says a short group's time once", () => {
+  it("says each row's time on its own row, and none on the line of a group shown whole", () => {
     const at = "2026-09-06T18:05:00.000Z";
     const timesOf = (items) => [...drawn(build(items)).querySelectorAll(".thread-activity-run time")].map((time) => time.dateTime);
     const marksOf = (items) => drawn(build(items)).querySelectorAll(".thread-activity-run .thread-activity-outcome").length;
     const call = toolCall(2, "Read a.js", { created_at: at, outcome: "ok" });
     const timed = (sequence) => { const line = taskNotice(sequence); line.data.created_at = at; return line; };
-    expect(timesOf([call, timed(3)])).toEqual([at]);
-    expect(timesOf([timed(1), call])).toEqual([at]);
+    expect(timesOf([call, timed(3)])).toEqual([at, at]);
+    expect(timesOf([timed(1), call])).toEqual([at, at]);
     expect(marksOf([timed(1), call])).toBe(1);
-    expect(timesOf([lifecycle(2), timed(3)])).toEqual([lifecycle(2).data.created_at]);
-    // A task line prints no time of its own, so the group says it for them.
-    expect(timesOf([timed(1), timed(2)])).toEqual([at]);
+    expect(timesOf([lifecycle(2), timed(3)])).toEqual([lifecycle(2).data.created_at, at]);
+    expect(timesOf([timed(1), timed(2)])).toEqual([at, at]);
   });
 
   it.each([

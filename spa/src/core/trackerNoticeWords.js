@@ -21,13 +21,14 @@ function splitPhrase(phrase) {
 const readingWith = (identity, reading) =>
   (identity ? { ...reading, identities: { ...reading.identities, [identity.agent_id]: identity } } : reading);
 
-const nameOf = (actor, reading) => shownName(actorName(actor, reading));
+/** A name as the line shows it, and the whole of it for the hover. */
+const named = (name) => ({ text: shownName(name), hover: name });
 
 /** Where a move went, or whom an assignment went to. */
 function targetOf(notice, verb, written, reading) {
-  if (notice.to) return quoted(columnName(notice.to));
-  if (written) return verb === MOVED ? quoted(written) : shownName(written);
-  return notice.assignee ? nameOf(notice.assignee, readingWith(notice.assignee_identity, reading)) : "";
+  if (notice.to) return { text: quoted(columnName(notice.to)) };
+  if (written) return verb === MOVED ? { text: quoted(written) } : named(written);
+  return named(notice.assignee ? actorName(notice.assignee, readingWith(notice.assignee_identity, reading)) : "");
 }
 
 /** The sentence when somebody is named, where it is not "{who} verb {task}". */
@@ -65,17 +66,18 @@ const sentenceFor = (verb, named) =>
   OUTCOMES[verb] || (named ? somebodyDid(verb) : BY_NOBODY[verb] || `{task} ${verb}`);
 
 /**
- * The line in order, as `{ kind, text }`: the words between, and the parts a
+ * The line in order, as `{ kind, text, hover }`: the words between, and the parts a
  * reader can press — `who` did it, the `task`, and the `target` it went to.
  */
 export function noticeWords(notice, reading = {}) {
   const { verb, target: written } = splitPhrase(actionPhrase(notice?.action));
-  const words = { task: `#${notice?.number ?? ""}`, who: capitalised(nameOf(notice?.actor, reading)),
+  const who = named(actorName(notice?.actor, reading));
+  const parts = { task: { text: `#${notice?.number ?? ""}` }, who: { ...who, text: capitalised(who.text) },
     target: targetOf(notice || {}, verb, written, reading) };
-  const sentence = `${sentenceFor(verb, Boolean(words.who))}${words.target ? " to {target}" : ""}`;
+  const sentence = `${sentenceFor(verb, Boolean(who.text))}${parts.target.text ? " to {target}" : ""}`;
   return sentence.split(/(\{(?:who|task|target)\})/).filter(Boolean).map((piece) => {
     const kind = /^\{(who|task|target)\}$/.exec(piece)?.[1];
-    return kind ? { kind, text: words[kind] } : { kind: "said", text: piece };
+    return kind ? { kind, ...parts[kind] } : { kind: "said", text: piece };
   });
 }
 

@@ -172,7 +172,7 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelector(".task-page-links a[href*='workspace']")).not.toBeNull();
   });
 
-  it("names an unwatched notice actor from its wire identity and draws the harness", () => {
+  it("names an unwatched notice actor from its wire identity, without a harness logo", () => {
     const identity = answer.result.task.identities[AGENT];
     const html = taskNoticeLineHtml({
       task_id: answer.params.task_id, number: 102, title: "A test", action: "commented",
@@ -181,14 +181,14 @@ describe("bridge identity through the task cache", () => {
     const host = document.createElement("div");
     host.innerHTML = html;
     // #323: the agent's name on the line, the workspace only in its hover text.
-    expect(host.querySelector(".thread-task-by").textContent.replace(/\s+/g, " ").trim()).toBe("from Fix drag");
-    expect(host.querySelector(".thread-task-by .thread-task-agent-name").getAttribute("title")).toBe("spa-flaky-tests · Fix drag");
-    expect(host.querySelector(".rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
-    expect(host.querySelector(".thread-task-by a[href*='agent=']")).not.toBeNull();
+    expect(host.querySelector(".thread-task-by").textContent.replace(/\s+/g, " ").trim()).toBe("Fix drag");
+    expect(host.querySelector(".thread-task-by").getAttribute("title")).toBe("spa-flaky-tests · Fix drag");
+    expect(host.querySelector("[data-harness-icon]")).toBeNull();
+    expect(host.querySelector("a.thread-task-by[href*='agent=']")).not.toBeNull();
     expect(host.querySelector("a.thread-task-number[href*='tasks']")).not.toBeNull();
   });
 
-  it("names an unwatched notice assignee and draws its harness", () => {
+  it("names an unwatched notice assignee, without a harness logo", () => {
     const identity = answer.result.task.identities[AGENT];
     const html = taskNoticeLineHtml({
       task_id: answer.params.task_id, number: 102, title: "A test", action: "assigned",
@@ -196,9 +196,9 @@ describe("bridge identity through the task cache", () => {
     }, { place, projectName: "Build" });
     const host = document.createElement("div");
     host.innerHTML = html;
-    expect(host.querySelector(".thread-task-to").textContent.replace(/\s+/g, " ").trim()).toBe("to Fix drag");
-    expect(host.querySelector(".thread-task-to .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
-    expect(host.querySelector(".thread-task-to a[href*='agent=']")).not.toBeNull();
+    expect(host.querySelector(".thread-task-to").textContent.replace(/\s+/g, " ").trim()).toBe("Fix drag");
+    expect(host.querySelector("[data-harness-icon]")).toBeNull();
+    expect(host.querySelector("a.thread-task-to[href*='agent=']")).not.toBeNull();
   });
 
   it("keeps a deleted notice agent as text while its task number still opens", () => {

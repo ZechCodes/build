@@ -266,6 +266,20 @@ export function expandReferences(html, links = null) {
     .join("");
 }
 
+/**
+ * One line of plain text, escaped, with each task number that resolves a link
+ * and still only the number (#630): a row with one line to spend has no room
+ * for the title a reference otherwise carries, so that is on the hover.
+ */
+export function numberLinks(text, links = null) {
+  return text.split(/(?<!\w)(#\d+)\b/).map((piece, index) => {
+    const found = index % 2 && links?.task?.(Number(piece.slice(1)));
+    if (!found) return esc(piece);
+    const { route, description } = KINDS.task.link(found, { number: piece.slice(1) });
+    return `<a class="md-ref md-ref-number" href="${esc(hashFromRoute(route))}" title="${esc(description)}">${esc(piece)}</a>`;
+  }).join("");
+}
+
 /** The words a resolved reference's link would carry, as plain text; null when
  *  it does not resolve, so the words stay as typed. */
 function wordsFor(reference, links) {

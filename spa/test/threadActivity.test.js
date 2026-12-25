@@ -40,14 +40,14 @@ describe("activity in the timeline", () => {
     document.body.innerHTML = threadHtml({
       items: [{ type: "event", data: { event: "compaction", summary: "Compacting", created_at: "2026-08-23T12:00:00Z" } }],
     });
-    expect(document.querySelector(".thread-event strong").textContent).toBe("Compacting");
+    expect(document.querySelector(".thread-event .thread-activity-text").textContent).toBe("Compacting");
     expect(document.querySelector(".thread-event-detail")).toBe(null);
 
     document.body.innerHTML = threadHtml({
       items: [{ type: "event", data: { event: "compaction", summary: "Compacted", created_at: "2026-08-23T12:00:00Z" } }],
     });
     expect(document.querySelectorAll(".thread-event")).toHaveLength(1);
-    expect(document.querySelector(".thread-event strong").textContent).toBe("Compacted");
+    expect(document.querySelector(".thread-event .thread-activity-text").textContent).toBe("Compacted");
   });
 
   // A row is its content. The kind is not spent on the line — the icon carries
@@ -70,7 +70,7 @@ describe("activity in the timeline", () => {
       "Background task",
     ]);
     // The line itself is the content, in full — no label eating the front of it.
-    expect(folds.map((fold) => fold.querySelector(".thread-activity-preview").textContent)).toEqual([
+    expect(folds.map((fold) => fold.querySelector(".thread-activity-text").textContent)).toEqual([
       "The parser is re-entrant, so the lock has to move.",
       "Read bridge/src/app.rs",
       "17 matches",
@@ -96,7 +96,7 @@ describe("activity in the timeline", () => {
     expect(fold.querySelector(".thread-event-icon").getAttribute("aria-label")).toBe("Background task");
     // Minted before the daemon led with the description, and rendered as it was
     // minted: a persisted summary is a record, not a template.
-    expect(fold.querySelector(".thread-activity-preview").textContent).toBe("finished — run the full suite");
+    expect(fold.querySelector(".thread-activity-text").textContent).toBe("finished — run the full suite");
     expect(fold.querySelector(".thread-event-detail").textContent).toContain("412 passed");
   });
 
@@ -109,7 +109,7 @@ describe("activity in the timeline", () => {
       items: [{ type: "event", data: { event: "tool_use", summary: 'Tool {"a":1}' } }],
     });
 
-    expect(document.querySelector(".thread-activity-preview").textContent).toBe('Tool {"a":1}');
+    expect(document.querySelector(".thread-activity-text").textContent).toBe('Tool {"a":1}');
   });
 
   // The fold's head is what a reader scans past. A stack of rows all saying
@@ -121,7 +121,7 @@ describe("activity in the timeline", () => {
     });
 
     const fold = document.querySelector(".thread-activity");
-    expect(fold.querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
+    expect(fold.querySelector(".thread-activity-text").textContent).toBe("Read bridge/src/app.rs");
     expect(fold.querySelector(".thread-event-detail").textContent).toContain("lines 7601-7640");
   });
 
@@ -145,7 +145,7 @@ describe("activity in the timeline", () => {
 
     const row = document.querySelector(".thread-activity");
     expect(row.tagName).toBe("DIV");
-    expect(row.querySelector(".thread-activity-preview").textContent).toBe("Agent thought");
+    expect(row.querySelector(".thread-activity-text").textContent).toBe("Agent thought");
   });
 
   it("names the harness the way every other event does", () => {
@@ -155,14 +155,13 @@ describe("activity in the timeline", () => {
     });
 
     const row = document.querySelector(".thread-activity");
-    expect(row.querySelector(".thread-activity-preview").textContent).toBe("Claude Code thought");
+    expect(row.querySelector(".thread-activity-text").textContent).toBe("Claude Code thought");
     expect(row.querySelector(".thread-event-icon").getAttribute("aria-label")).toBe("Claude Code thought");
   });
 
-  // Everything else on the thread is untouched. The four kinds are the only
-  // ones that fold; a kind this client has never heard of still renders as the
-  // plain row it always did, rather than being swept in with them.
-  it("leaves every other event exactly as it was", () => {
+  // Every other event is the same one line (#630), so it opens on whatever
+  // the line may have cut off, a kind this client has never heard of included.
+  it("draws every other event as a line that opens on all it says", () => {
     document.body.innerHTML = openThreadHtml({
       items: [
         { type: "event", data: { event: "done", summary: "Implemented the requested change." } },
@@ -171,7 +170,7 @@ describe("activity in the timeline", () => {
     });
 
     expect(document.querySelectorAll(".thread-activity")).toHaveLength(0);
-    expect(document.querySelectorAll("details")).toHaveLength(0);
+    expect(document.querySelectorAll("details.thread-event")).toHaveLength(2);
     const events = [...document.querySelectorAll(".thread-event")];
     expect(events).toHaveLength(2);
     expect(events[0].textContent).toContain("Agent reported done");
@@ -195,7 +194,7 @@ describe("a tool call's own row", () => {
 
     const fold = document.querySelector(".thread-activity");
     expect(fold.querySelector(".thread-activity-outcome")).toBe(null);
-    expect(fold.querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
+    expect(fold.querySelector(".thread-activity-text").textContent).toBe("Read bridge/src/app.rs");
   });
 
   it("marks an answered call, and keeps the answer inside the fold", () => {
@@ -210,7 +209,7 @@ describe("a tool call's own row", () => {
     expect(mark.textContent).toBe("✓");
     // The head stays what it was: the answer suffix is a second line, so the
     // preview does not move when it lands.
-    expect(fold.querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
+    expect(fold.querySelector(".thread-activity-text").textContent).toBe("Read bridge/src/app.rs");
     expect(fold.querySelector(".thread-event-detail").textContent).toContain("→ fn main() {}");
   });
 
@@ -229,7 +228,7 @@ describe("a tool call's own row", () => {
     expect(mark.textContent).toBe("✕");
     expect(mark.classList.contains("blocked")).toBe(true);
     expect(fold.classList.contains("blocked")).toBe(false);
-    expect(fold.querySelector(".thread-event-icon").textContent).toBe("▸");
+    expect(fold.querySelector(".thread-event-icon svg")).not.toBeNull();
   });
 
   // Pending is a claim too — "this is still running" — so a call nothing ever
@@ -267,7 +266,7 @@ describe("a tool call's own row", () => {
 
     const fold = document.querySelector(".thread-activity");
     expect(fold.querySelector(".thread-event-icon").getAttribute("aria-label")).toBe("Tool answered");
-    expect(fold.querySelector(".thread-activity-preview").textContent).toBe("17 matches");
+    expect(fold.querySelector(".thread-activity-text").textContent).toBe("17 matches");
     expect(fold.querySelector(".thread-activity-outcome")).toBe(null);
   });
 
@@ -283,11 +282,11 @@ describe("a tool call's own row", () => {
     });
 
     const order = (head) => [...head.children].map((node) => node.className || node.tagName.toLowerCase());
-    const rowHead = document.querySelector(".thread-activity .thread-activity-head");
+    const rowHead = document.querySelector(".thread-activity .thread-activity-line");
     const runHead = document.querySelector(".thread-activity-group-head");
     for (const head of [rowHead, runHead]) {
       const classes = order(head);
-      const content = head === rowHead ? "thread-activity-preview" : "thread-activity-group-toggle";
+      const content = head === rowHead ? "thread-activity-text" : "thread-activity-group-toggle";
       expect(classes).toContain(content);
       expect(classes.filter((name) => name.includes("outcome"))).toHaveLength(1);
       expect(classes.findIndex((name) => name.includes("outcome")))
@@ -405,7 +404,7 @@ describe("a run of activity between messages", () => {
     ]);
     expect(groups().map((group) => group.querySelector(".thread-activity-group-toggle")?.textContent))
       .toEqual(["See 2 past actions", undefined]);
-    expect(groups()[1].querySelector(".thread-activity-preview").textContent).toBe("Edit bridge/src/app.rs");
+    expect(groups()[1].querySelector(".thread-activity-text").textContent).toBe("Edit bridge/src/app.rs");
     expect(document.querySelector(".thread-message").textContent).toContain("The lock has to move.");
   });
 
@@ -450,7 +449,7 @@ describe("a run of activity between messages", () => {
 
     const group = groups()[0];
     expect(group.querySelector(".thread-activity-group-toggle").textContent).toBe("See 1 past action");
-    expect(group.querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
+    expect(group.querySelector(".thread-activity-text").textContent).toBe("Read bridge/src/app.rs");
   });
 
   // The last call's outcome remains on the same line as the toggle and time.
@@ -499,7 +498,7 @@ describe("an open run", () => {
       "Agent narrated",
       "Background task",
     ]);
-    expect(rows[1].querySelector(".thread-activity-preview").textContent).toBe("Read bridge/src/app.rs");
+    expect(rows[1].querySelector(".thread-activity-text").textContent).toBe("Read bridge/src/app.rs");
   });
 
   it("keeps every child row's one-line preview visible when the run and row are open", () => {
@@ -508,9 +507,9 @@ describe("an open run", () => {
     const row = group.querySelector(".thread-activity");
     row.open = true;
 
-    expect(row.querySelector(".thread-activity-preview").textContent).toBe(ACTIVITY_ITEMS[0].data.summary);
-    expect(ACTIVITY_STYLES).not.toMatch(/\.thread-activity\[open\][^{]*\.thread-activity-preview/);
-    expect(ACTIVITY_STYLES).not.toMatch(/\.thread-activity-group\[open\]\s+\.thread-activity-preview/);
+    expect(row.querySelector(".thread-activity-text").textContent).toBe(ACTIVITY_ITEMS[0].data.summary);
+    expect(ACTIVITY_STYLES).not.toMatch(/\.thread-activity\[open\][^{]*\.thread-activity-text/);
+    expect(ACTIVITY_STYLES).not.toMatch(/\.thread-activity-group\[open\]\s+\.thread-activity-text/);
   });
 
   it("renders the full available expanded text through 5000 characters", () => {
@@ -564,7 +563,7 @@ describe("a run the reader opened", () => {
     expect(toggle.textContent).toBe("Show fewer past actions");
     // Keyed by the run's FIRST item, so a run that grows keeps its identity.
     expect(patched.dataset.activityRun).toBe(runKey);
-    expect(patched.querySelector('[data-sequence="8"] .thread-activity-preview').textContent).toBe("Read src/a8.js");
+    expect(patched.querySelector('[data-sequence="8"] .thread-activity-text').textContent).toBe("Read src/a8.js");
     expect(patched.querySelectorAll(".thread-activity-group-list .thread-activity")).toHaveLength(8);
   });
 });

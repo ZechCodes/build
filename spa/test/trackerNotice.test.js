@@ -56,19 +56,19 @@ describe("the line, from the structured field", () => {
   const stated = (over = {}) =>
     notice({ task_notice: { actor: "agent-01M2XXGQ", action: "commented", comment_id: "tc-9", ...over } });
 
-  // #323. The maintainer: "#111 comment from <actor>". The number leads, as
-  // the news about a task other than this conversation's own doing; no title.
-  it("reads a comment as the number, then whom it is from — and no title", () => {
-    expect(text(stated())).toBe("#32 comment from Agent 01M2");
+  // #630: a past action leads with what happened, as "Commented on #1974"
+  // does; no title (#323).
+  it("reads a comment as who commented on which number — and no title", () => {
+    expect(text(stated())).toBe("Agent 01M2 commented on #32");
   });
 
   // The maintainer, 21:15Z: "What does 'moved by' mean? Moved where?" A move's
   // destination is its own field on the notice, and the line must say it.
   it("says where a move went, from the notice's own field", () => {
-    // #323: "#111 moved to “In Review” by <actor>", the column in curly quotes.
-    expect(text(stated({ action: "moved", from: "in_progress", to: "in_review" }))).toBe("#32 moved to “In review” by Agent 01M2");
-    expect(text(stated({ action: "moved", to: "qa_hold" }))).toBe("#32 moved to “qa hold” by Agent 01M2");
-    expect(text(stated({ action: "moved to Done", to: "done" }))).toBe("#32 moved to “Done” by Agent 01M2");
+    // The column in curly quotes (#323).
+    expect(text(stated({ action: "moved", from: "in_progress", to: "in_review" }))).toBe("Agent 01M2 moved #32 to “In review”");
+    expect(text(stated({ action: "moved", to: "qa_hold" }))).toBe("Agent 01M2 moved #32 to “qa hold”");
+    expect(text(stated({ action: "moved to Done", to: "done" }))).toBe("Agent 01M2 moved #32 to “Done”");
   });
 
   it("keeps the complete notice and task title readable on hover", () => {
@@ -93,36 +93,35 @@ describe("the line, from the structured field", () => {
     const message = stated({ action: "moved", to: column });
     message.from_task.title = title;
     const line = html(message, { place: PLACE, agentLabels: { "agent-01M2XXGQ": `workspace · ${actor}` } });
-    expect(line.title).toBe(`#32 moved to “${column}” by ${actor} — ${title}`);
+    expect(line.title).toBe(`${actor} moved #32 to “${column}” — ${title}`);
     expect(line.querySelector("reader, queue, markup")).toBeNull();
   });
 
   // Graceful when a part is missing: no column, no actor, or neither.
   it("leaves out what it does not know rather than leaving a gap", () => {
-    expect(text(stated({ action: "moved" }))).toBe("#32 moved by Agent 01M2");
+    expect(text(stated({ action: "moved" }))).toBe("Agent 01M2 moved #32");
     expect(text(stated({ action: "moved", to: "done", actor: "" }))).toBe("#32 moved to “Done”");
-    expect(text(stated({ action: "commented", actor: "" }))).toBe("#32 comment");
+    expect(text(stated({ action: "commented", actor: "" }))).toBe("New comment on #32");
     expect(text(stated({ action: "linked", actor: "" }))).toBe("#32 linked");
   });
 
   it("uses the bridge's own phrase for an action it has never heard of", () => {
-    expect(text(stated({ action: "moved to In review" }))).toBe("#32 moved to “In review” by Agent 01M2");
-    expect(text(stated({ action: "assigned to Agent 2" }))).toBe("#32 assigned to Agent 2 by Agent 01M2");
+    expect(text(stated({ action: "moved to In review" }))).toBe("Agent 01M2 moved #32 to “In review”");
+    expect(text(stated({ action: "assigned to Agent 2" }))).toBe("Agent 01M2 assigned #32 to Agent 2");
   });
 
   // A bare token from a sender that sends one, turned into the words a reader
-  // says. `comment` carries its own preposition because the sentence has none.
+  // says.
   it("puts a bare token into the words a reader says", () => {
-    expect(text(stated({ action: "comment" }))).toBe("#32 comment from Agent 01M2");
+    expect(text(stated({ action: "comment" }))).toBe("Agent 01M2 commented on #32");
     for (const [token, said] of [["close", "closed"], ["reopen", "reopened"], ["edit", "edited"], ["link", "linked"], ["update", "edited"], ["create", "created"]]) {
-      expect(text(stated({ action: token }))).toBe(`#32 ${said} by Agent 01M2`);
+      expect(text(stated({ action: token }))).toBe(`Agent 01M2 ${said} #32`);
     }
   });
 
-  // Mid-sentence, so lower case.
   it("says you for the user", () => {
-    expect(text(stated({ actor: { kind: "user" } }))).toBe("#32 comment from you");
-    expect(text(stated({ action: "moved", to: "done", actor: { kind: "user" } }))).toBe("#32 moved to “Done” by you");
+    expect(text(stated({ actor: { kind: "user" } }))).toBe("You commented on #32");
+    expect(text(stated({ action: "moved", to: "done", actor: { kind: "user" } }))).toBe("You moved #32 to “Done”");
   });
 
   // #323: the workspace was a line of its own. The agent's name is enough on
@@ -132,22 +131,22 @@ describe("the line, from the structured field", () => {
       place: PLACE,
       agentLabels: { "agent-01M2XXGQ": "tasks-spa · Agent 1" },
     });
-    expect(line.textContent.replace(/\s+/g, " ").trim()).toBe("#32 comment from Agent 1");
+    expect(line.textContent.replace(/\s+/g, " ").trim()).toBe("Agent 1 commented on #32");
     expect(line.querySelector(".thread-task-workspace")).toBeNull();
-    expect(line.querySelector(".thread-task-agent-name").getAttribute("title")).toBe("tasks-spa · Agent 1");
+    expect(line.querySelector(".thread-task-by").getAttribute("title")).toBe("tasks-spa · Agent 1");
   });
 
-  it("names whom an assignment went to before who made it", () => {
+  it("names who made an assignment, then whom it went to", () => {
     const assigned = stated({ action: "assigned", assignee: { kind: "agent", agent_id: "agent-02" },
       assignee_identity: { agent_id: "agent-02", name: "Queue hardener", workspace_name: "airlock", ordinal: 1 } });
-    expect(text(assigned)).toBe("#32 assigned to Queue hardener by Agent 01M2");
-    expect(text(stated({ action: "assigned", assignee: { kind: "user" } }))).toBe("#32 assigned to you by Agent 01M2");
+    expect(text(assigned)).toBe("Agent 01M2 assigned #32 to Queue hardener");
+    expect(text(stated({ action: "assigned", assignee: { kind: "user" } }))).toBe("Agent 01M2 assigned #32 to you");
   });
 });
 
 describe("the line, parsed from the body", () => {
   it("reads the actor and the action out of the first line", () => {
-    expect(text(notice())).toBe("#32 comment from Agent 01M2");
+    expect(text(notice())).toBe("Agent 01M2 commented on #32");
   });
 
   // The comment body is carried but never drawn: the press is what opens it.
@@ -167,14 +166,14 @@ describe("the line, parsed from the body", () => {
       from_task: { task_id: "task-9", number: 9, title: "Board — on a phone" },
       body: "#9 Board — on a phone — agent-01M2XXGQ closed: done.",
     });
-    expect(text(dashed)).toBe("#9 closed by Agent 01M2");
+    expect(text(dashed)).toBe("Agent 01M2 closed #9");
   });
 
   // The whole point of the fallback degrading rather than failing: the task
   // comes from the envelope, so the LINK never depends on the parse.
   it("says the task alone when the prose says nothing it can read", () => {
     const opaque = notice({ body: "something else entirely" });
-    expect(text(opaque)).toBe("#32");
+    expect(text(opaque)).toBe("#32 updated");
     expect(html(opaque).getAttribute("href")).toBe("#/device/dev-1/project/proj-1/tasks/task-32");
   });
 });
@@ -258,8 +257,8 @@ describe("the row, in the timeline", () => {
       { place: { ...PLACE, projectName: "Build" }, agentLabels },
     );
     const line = document.querySelector("[data-task-notice]");
-    expect(line.title).toBe(`#32 comment from ${name} — Kanban drag does not persist`);
-    expect(line.querySelector(".thread-task-agent-name").textContent).toBe(name);
+    expect(line.title).toBe(`${name} commented on #32 — Kanban drag does not persist`);
+    expect(line.querySelector(".thread-task-by").textContent).toBe(name);
   });
 
   it("carries its sequence, so it reads in order and counts as unread", () => {
@@ -314,7 +313,7 @@ describe("the shape of the row", () => {
 
   it("keeps the task title on hover and the visible line compact", () => {
     const line = said(notice_()).querySelector("[data-task-notice]");
-    expect(line.firstElementChild.textContent).toBe("#32");
+    expect(line.querySelector(".thread-task-number").textContent).toBe("#32");
     expect(line.title).toContain("Kanban drag does not persist");
     const action = said(action_({ action: "commented" })).querySelector(".thread-task-action");
     expect(action.firstElementChild.matches(".thread-task-said")).toBe(true);
@@ -351,12 +350,12 @@ describe("project workers on task notices", () => {
   const stated = (actor, over = {}) => notice({ task_notice: { actor, action: "commented", ...over } });
   const assertWorker = (line, name, selector = ".thread-task-by") => {
     const section = line.querySelector(selector);
-    expect(section.querySelector(".thread-task-agent-name").textContent).toBe(name);
-    expect(section.querySelector('[data-harness-icon="codex_app_server"]')).toBeTruthy();
-    expect(section.querySelector('[data-harness-icon="project"]')).toBeNull();
+    expect(section.textContent).toBe(name);
+    // #630: no provider logo and no model name on a past action.
+    expect(line.querySelector("[data-harness-icon], .identity-badge")).toBeNull();
   };
 
-  it("shows a named inline Codex worker's own name and harness", () => {
+  it("shows a named inline Codex worker's own name and no harness", () => {
     assertWorker(html(stated(worker), { place: PLACE, projectName: "Build" }), "Astra");
   });
 
@@ -364,27 +363,27 @@ describe("project workers on task notices", () => {
     const removed = { ...worker, identity: { ...worker.identity, name: "", ordinal: 7, deleted: true } };
     const line = html(stated(removed), { place: PLACE, projectName: "Build" });
     assertWorker(line, "Agent 7");
-    expect(line.querySelector(".thread-task-by a")).toBeNull();
+    expect(line.querySelector("a.thread-task-by")).toBeNull();
   });
 
-  it("uses the worker assignee identity for its own harness mark", () => {
+  it("names a worker assignee from its own identity", () => {
     const line = html(stated("user", { action: "assigned", assignee: { kind: "agent", agent_id: worker.agent_id },
       assignee_identity: worker.identity }), { place: PLACE, projectName: "Build" });
     assertWorker(line, "Astra", ".thread-task-to");
   });
 
-  it("reads bare worker actors and assignees from the cached name and model roster", () => {
+  it("reads bare worker actors and assignees from the cached name roster", () => {
     const options = { place: PLACE, projectName: "Build", agentLabels: { "project-worker": "Astra" },
       agentModels: { "project-worker": worker.identity } };
     assertWorker(html(stated("project-worker"), options), "Astra");
     assertWorker(html(stated("user", { action: "assigned", assignee: "project-worker" }), options), "Astra", ".thread-task-to");
   });
 
-  it("retains the project mark for a cached coordinator", () => {
+  it("names a cached coordinator after its project, without its mark", () => {
     const line = html(stated("project-pin"), { place: PLACE, projectName: "Build",
       projectBadge: { key: "d/env-1", name: "Build" },
       agentModels: { "project-pin": { project_role: "coordinator", provider: "codex_app_server" } } });
-    expect(line.querySelector(".thread-task-agent-name").textContent).toBe("Build");
-    expect(line.querySelector('.thread-task-actor-mark [data-harness-icon="project"] .identity-badge')).not.toBeNull();
+    expect(line.querySelector(".thread-task-by").textContent).toBe("Build");
+    expect(line.querySelector("[data-harness-icon], .identity-badge")).toBeNull();
   });
 });

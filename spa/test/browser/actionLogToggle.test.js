@@ -68,11 +68,12 @@ function measureToggle(head) {
   }
   const button = head.querySelector("button");
   const action = head.closest(".thread-activity-run").querySelector(".thread-task-action");
+  const icon = action.closest(".thread-activity-line").querySelector(".thread-event-icon");
   const time = head.querySelector("time");
   return {
     // The disclosure label follows a rotating chevron. Its box, rather
-    // than the first letter after it, lines up with the actions below.
-    button: { ...textMetrics(button), left: button.getBoundingClientRect().left }, action: textMetrics(action),
+    // than the first letter after it, lines up with the actions' icons below.
+    button: { ...textMetrics(button), left: button.getBoundingClientRect().left }, action: { ...textMetrics(action), left: icon.getBoundingClientRect().left },
     timestampAtRight: time.getBoundingClientRect().right === head.getBoundingClientRect().right,
     marker: getComputedStyle(head, "::before").content,
   };
@@ -229,7 +230,7 @@ it.each(viewports)("makes the entire action disclosure row clickable at $width p
   }, viewport);
 }, 30_000);
 
-it("keeps all five actions and the timestamp visible without a disclosure line", async () => {
+it("keeps all five actions and their times visible without a disclosure line", async () => {
   await withPage(async ({ page, basePath }) => {
     await mountActionLog(page, basePath, 5);
     const run = page.locator(".thread-activity-run");
@@ -238,7 +239,7 @@ it("keeps all five actions and the timestamp visible without a disclosure line",
     await captureLayout(page, "action-log-short-390.png");
     expect(await run.locator(".thread-activity-group-head, .thread-activity-group-toggle").count()).toBe(0);
     expect(await preview.count()).toBe(5);
-    expect(await run.locator("time").isVisible()).toBe(true);
+    expect(await run.locator("time:visible").count()).toBe(5);
   }, { width: 390, height: 844 });
 }, 30_000);
 

@@ -156,7 +156,7 @@ it.each(VIEWPORTS)("folds every status line between two messages into one line a
     }));
     expect(new Set(edges.map(({ left }) => Math.round(left))).size).toBe(1);
     expect(edges.some(({ wide }) => wide)).toBe(false);
-    const [icon, label] = await Promise.all([".thread-event-icon", "strong"]
+    const [icon, label] = await Promise.all([".thread-event-icon", ".thread-activity-text"]
       .map((part) => run.locator(`[data-sequence="22"] ${part}`).boundingBox()));
     expect(icon.x + icon.width).toBeLessThanOrEqual(label.x);
     expect(icon.y).toBeLessThan(label.y + label.height);
@@ -194,14 +194,16 @@ it.each(VIEWPORTS)("marks trouble on the collapsed line, and drops the preview a
   }, viewport);
 }, 30_000);
 
-it.each(VIEWPORTS)("says a short group's time once at $width pixels", async (viewport) => {
+it.each(VIEWPORTS)("ends every row of a short group with its time, in one column, at $width pixels", async (viewport) => {
   await withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountStatusThread(page, basePath, viewport);
     const tail = page.locator('.thread-items > [data-key="42"]');
-    expect(await tail.locator("time:visible").count()).toBe(1);
-    const [row, time] = await Promise.all([tail, tail.locator("time")].map((part) => part.boundingBox()));
-    expect(Math.abs(row.x + row.width - time.x - time.width)).toBeLessThanOrEqual(1);
+    const right = (locator) => locator.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().right));
+    const [edge] = await right(tail);
+    const times = await right(tail.locator("time:visible"));
+    expect(times).toHaveLength(await tail.locator("[data-sequence]").count());
+    for (const time of times) expect(Math.abs(edge - time)).toBeLessThanOrEqual(1);
   }, viewport);
 }, 30_000);
 

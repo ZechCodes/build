@@ -9230,7 +9230,7 @@ describe("cached project worker task rows", () => {
       const line = panel().querySelector('[data-task-notice="task-worker"]');
       const href = "#/device/dev-1/project/p1/tasks/task-worker";
       expect(line.matches(`a[href="${href}"]`) || line.querySelector(`a[href="${href}"]`)).toBeTruthy();
-      expect(line.title).toBe(`#536 comment from ${actor} — Worker identity`);
+      expect(line.title).toBe(`${actor} commented on #536 — Worker identity`);
     };
     await vi.waitFor(() => expect(name()?.textContent).toBe("Astra"));
     expectCommentLine("Astra");

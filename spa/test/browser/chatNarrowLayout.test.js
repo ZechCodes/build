@@ -123,7 +123,6 @@ function measureTaskLines() {
     const style = getComputedStyle(line);
     const lineHeight = parseFloat(style.lineHeight);
     const number = line.querySelector(".thread-task-number");
-    const marks = [...line.querySelectorAll(".thread-task-actor-mark")];
     const words = line.cloneNode(true);
     words.querySelectorAll("[aria-hidden=true]").forEach((node) => node.remove());
     return {
@@ -137,9 +136,9 @@ function measureTaskLines() {
       ellipsis: style.textOverflow === "ellipsis" && style.whiteSpace === "nowrap" && style.overflow === "hidden",
       clipped: line.scrollWidth > line.clientWidth,
       withinRow: box(line).right <= box(line.closest(".thread-message")).right + 0.5,
-      // The number is the styled task link it always was.
-      numberStyled: getComputedStyle(number).fontWeight === "650",
-      marksBesideNumber: marks.every((mark) => Math.abs(box(mark).top + box(mark).height / 2 - (box(number).top + box(number).height / 2)) < 6),
+      // The number is picked out by its colour alone (#630).
+      numberStyled: getComputedStyle(number).fontWeight === style.fontWeight,
+      logos: line.querySelectorAll("[data-harness-icon], .identity-badge").length,
       workspaces: line.querySelectorAll(".thread-task-workspace").length,
       underlined: [...line.querySelectorAll("a")]
         .filter((link) => getComputedStyle(link).textDecorationLine !== "none").length,
@@ -161,19 +160,19 @@ it("keeps task notices and agent actions on one line on a phone", async () => {
       expect(line).toMatchObject({ oneLine: true, ellipsis: true });
     }
     const said = (number) => lines.find((line) => line.text.includes(`#${number} `) || line.text.endsWith(`#${number}`)).text;
-    expect(said(212)).toBe("#212 moved to “In review” by Consumer heartbeat");
-    expect(said(214)).toBe("#214 comment from Airlock queue hardener");
-    expect(said(218)).toBe("#218 comment from you");
-    const olderComment = page.getByRole("link", { name: "#218 comment from you" });
+    expect(said(212)).toBe("Consumer heartbeat moved #212 to “In review”");
+    expect(said(214)).toBe("Airlock queue hardener commented on #214");
+    expect(said(218)).toBe("You commented on #218");
+    const olderComment = page.getByRole("link", { name: "You commented on #218" });
     expect(await olderComment.getAttribute("href")).toBe("#/device/device-1/project/proj-1/tasks/task-218");
     expect(lines.map((line) => line.text).join("\n")).not.toContain("do-stream-consumer-heartbeat");
     // This conversation's own agent leads with its verb.
     expect(lines.filter((line) => !line.notice).map((line) => line.text)).toEqual(
       expect.arrayContaining(OWN_LINES),
     );
-    // The harness mark rides the line beside the name it marks.
-    for (const line of lines.filter((one) => one.notice)) expect(line.marksBesideNumber, line.text).toBe(true);
-    expect(said(219)).toBe("#219 assigned to Airlock queue hardener by Consumer heartbeat");
+    // No provider logo on a past action (#630).
+    for (const line of lines) expect(line.logos, line.text).toBe(0);
+    expect(said(219)).toBe("Consumer heartbeat assigned #219 to Airlock queue hardener");
   }, PHONE);
 }, 30_000);
 
@@ -208,17 +207,19 @@ it("a repaint of the same conversation changes no node", async () => {
   }, PHONE);
 }, 30_000);
 
-it("Build's restart notice wraps without clipping", async () => {
+it("keeps Build's restart notice on one line that ends in an ellipsis", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     const restart = await page.evaluate(() => {
       const line = [...document.querySelectorAll(".thread-task-notice:not([data-task-notice])")]
         .find((element) => element.textContent.includes("Build restarted"));
       const lineHeight = parseFloat(getComputedStyle(line).lineHeight);
-      return { lines: Math.round(line.getBoundingClientRect().height / lineHeight),
-        clipped: line.scrollWidth > line.clientWidth };
+      const text = line.closest(".thread-activity-text");
+      return { lines: Math.round(text.getBoundingClientRect().height / lineHeight),
+        ellipsis: [line, text].some((element) => element.scrollWidth > element.clientWidth
+          && getComputedStyle(element).textOverflow === "ellipsis"),
+        opens: Boolean(line.closest("summary")) };
     });
-    expect(restart.lines).toBeGreaterThan(1);
-    expect(restart.clipped).toBe(false);
+    expect(restart).toEqual({ lines: 1, ellipsis: true, opens: true });
   }, PHONE);
 }, 30_000);

@@ -242,9 +242,9 @@ const PART_HREFS = Object.freeze({
 });
 const PART_CLASSES = Object.freeze({ task: "thread-task-number", who: "thread-task-by", target: "thread-task-to", said: "thread-task-said" });
 
-const partHtml = (notice, links) => ({ kind, text }) => {
+const partHtml = (notice, links) => ({ kind, text, hover }) => {
   const href = links && PART_HREFS[kind]?.(notice, links);
-  return `<${href ? `a href="${esc(href)}"` : "span"} class="${PART_CLASSES[kind]}">${esc(text)}</${href ? "a" : "span"}>`;
+  return `<${href ? `a href="${esc(href)}"` : "span"} class="${PART_CLASSES[kind]}"${hover ? ` title="${esc(hover)}"` : ""}>${esc(text)}</${href ? "a" : "span"}>`;
 };
 
 const noticeLinkContext = (notice, place, workspaces) => {

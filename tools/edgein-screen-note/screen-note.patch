@@ -1,0 +1,586 @@
+From c578d6efda03fa2283e1737abfbdeed410995286 Mon Sep 17 00:00:00 2001
+From: Zech Zimmerman <hi@zech.codes>
+Date: Fri, 25 Dec 2026 00:29:11 -0500
+Subject: [PATCH] Let a client describe the user's screen for the next reply
+
+The description is read only by the reply to a spoken turn. The decision to answer is made without it, and history drops it afterwards.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ edgeinstant/runtime/conversation.py |  34 ++--
+ edgeinstant/runtime/duplex.py       |  95 +++++++++--
+ edgeinstant/server/realtime.py      |  11 +-
+ tests/runtime/test_screen_note.py   | 238 ++++++++++++++++++++++++++++
+ 4 files changed, 351 insertions(+), 27 deletions(-)
+ create mode 100644 tests/runtime/test_screen_note.py
+
+diff --git a/edgeinstant/runtime/conversation.py b/edgeinstant/runtime/conversation.py
+index 88403c3..a218f3e 100644
+--- a/edgeinstant/runtime/conversation.py
++++ b/edgeinstant/runtime/conversation.py
+@@ -437,6 +437,10 @@ class Conversation:
+         # Allow a sealed piece and a candidate at the end of the next one.
+         return 2 * piece + len(self.processor.state_prefix_ids) + suffix
+ 
++    def fits_alone(self, tokens):
++        """Whether these tokens fit beside the instructions once every earlier turn is gone."""
++        return self._prefix_length + tokens <= self.token_budget
++
+     def audio_suffix(self, image):
+         return self._text_audio_suffix if image is None else self.processor.microphone_suffix(self.audio_prompt, image.grid)
+ 
+@@ -548,19 +552,28 @@ class Conversation:
+         return before - len(self._turn_ends)
+ 
+     def compact_history_steps(self, *, reserve=0, reserve_media=0, keep_latest=False, margin=(0, 0),
+-                              camera_turn=None):
+-        """Plan the retained history before changing the cache, then commit it once."""
++                              camera_turn=None, noted_turn=None):
++        """Plan the retained history before changing the cache, then commit it once.
++
++        camera_turn and noted_turn reduce the last turn to what history keeps: some of its video, or the user block
++        without the note that was added for its reply.
++        """
+         if self._pending is not None or self._reply_start is not None:
+             raise RuntimeError("History compaction requires an idle conversation")
+         retained = self._records.copy()
+         ends = self._turn_ends.copy()
+         length = self.backend.length
+         trimmed = False
+-        if camera_turn is not None:
+-            checkpoint, fps = camera_turn
++        checkpoint, reduced = camera_turn or noted_turn or (None, None)
++        if checkpoint is not None:
+             self._check_snapshot(checkpoint)
+             start = len(checkpoint.records)
+-            user, played, trimmed = self._camera_history(start, fps)
++            if camera_turn is not None:
++                user, trimmed = self._camera_history(self._records[start], reduced)
++            else:
++                user, trimmed = reduced, True
++            played = self.backend.tokens(
++                [token for block in self._records[start + 1:] for token in block.token_ids[0].tolist()])
+             length += user.length - retained[start].length
+             retained[start:] = (user, played)
+             ends[-1] = (len(retained), length)
+@@ -568,7 +581,7 @@ class Conversation:
+         excess = length + reserve - self.token_budget
+         excess_media = sum(b.media_bytes for b in retained) + reserve_media - self.media_budget_bytes
+         removed, rebuild = self._reclaim(retained, ends, excess, excess_media, keep_latest, margin)
+-        if not rebuild and camera_turn is None:
++        if not rebuild and checkpoint is None:
+             return 0
+ 
+         if rebuild or trimmed:
+@@ -634,9 +647,8 @@ class Conversation:
+         ]
+         return removed, True
+ 
+-    def _camera_history(self, start, fps):
+-        """Retain the last video groups, all audio, the photo and the played reply."""
+-        user, *reply = self._records[start:]
++    def _camera_history(self, user, fps):
++        """Retain the last video groups, all audio and the photo."""
+         camera = user.camera
+         duration = camera.clip.samples / RATE if camera.clip else camera.times[-1]
+         offset = camera_history_start(duration)
+@@ -647,9 +659,7 @@ class Conversation:
+         if trimmed:
+             user = self._prepare_camera(camera.select(keep))
+         # Keep source vectors, not a second prepared prompt, until this footage ages out.
+-        user = replace(user, camera=None, without_video=camera.select(()) if keep else None)
+-        played = self.backend.tokens([token for block in reply for token in block.token_ids[0].tolist()])
+-        return user, played, trimmed
++        return replace(user, camera=None, without_video=camera.select(()) if keep else None), trimmed
+ 
+     def interrupt(self, *, played_text: str):
+         """Commit the player-confirmed original text prefix, including an empty prefix."""
+diff --git a/edgeinstant/runtime/duplex.py b/edgeinstant/runtime/duplex.py
+index 0888386..cfcaa00 100644
+--- a/edgeinstant/runtime/duplex.py
++++ b/edgeinstant/runtime/duplex.py
+@@ -19,6 +19,21 @@ TOOL_RESULT_TOKENS = 1024
+ IDLE_PIECES = 8  # About one minute of silence, longer than a pause between questions.
+ 
+ 
++class _Screen(NamedTuple):
++    """What is open on the user's screen, as the client last described it."""
++
++    number: int
++    text: str
++    tokens: int
++
++
++class _Shown(NamedTuple):
++    """The screen one turn was answered with, and that turn's user block without it."""
++
++    number: int
++    without: object
++
++
+ @dataclass
+ class _Reply:
+     number: int
+@@ -29,6 +44,7 @@ class _Reply:
+     before_frame: int
+     source: tuple
+     picture: object
++    shown: _Shown | None = None
+     decode_block: int = 0
+     decode_remaining: int = 0
+     stop_reason: str | None = None
+@@ -44,6 +60,7 @@ class _UserTurn(NamedTuple):
+     picture: object = None
+     end_frame: int | None = None
+     checkpoint: object = None
++    shown: _Shown | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -115,6 +132,7 @@ class DuplexSession:
+         self._next_user_usage = (0, 0)
+         self._prefix = None
+         self._picture = None
++        self._screen = None
+         self.camera = camera
+         self._window = self._margin = (0, 0)
+         if camera is not None:
+@@ -348,7 +366,14 @@ class DuplexSession:
+         else:
+             overhead = suffix.length
+             media += suffix.media_bytes
+-        return self._with_reply(tokens + overhead + len(self.chat.processor.state_prefix_ids)), media
++        tokens = self._with_reply(tokens + overhead + len(self.chat.processor.state_prefix_ids))
++        return tokens + self._screen_room(tokens), media
++
++    def _screen_room(self, tokens):
++        """Room for the screen note. It gives way when speech and its reply need the whole budget."""
++        if self._screen is None or not self.chat.fits_alone(tokens + self._screen.tokens):
++            return 0
++        return self._screen.tokens
+ 
+     # Token budget: every reservation below is built from these definitions.
+     def _reply_room(self):
+@@ -514,6 +539,23 @@ class DuplexSession:
+         self._event("media_budget", media="camera", action="omitted")
+         return None
+ 
++    def _append_screen(self, picture):
++        """End this microphone turn with the screen note as its text, which only the reply to it reads.
++
++        The conversation is at the end of the turn's audio. The decision to answer has been made without the note,
++        and history drops the note after the reply, so neither a decision nor a later turn reads an old screen.
++        """
++        if self._screen is None:
++            return None, None
++        text = "\n".join(filter(None, (self._screen.text, self.chat.audio_prompt)))
++        block = self.chat.prepare_suffix(picture, text=text)
++        if not self._fits(self._with_reply(block.length), block.media_bytes):
++            self._event("media_budget", media="screen", action="omitted")
++            return None, None
++        checkpoint = self.chat.snapshot()
++        self.chat.append_user(block, remember=False)
++        return checkpoint, _Shown(self._screen.number, self.chat.prepare_suffix(picture))
++
+     def _test_action(self, observation, *, playing):
+         end = observation.frame + 1
+         live = self.chat.snapshot() if playing else None
+@@ -531,7 +573,14 @@ class DuplexSession:
+                 if prefix.tail is not None:
+                     self._seal(prefix.tail.piece, end)
+                 checkpoint = self._replace_with_camera(end, prefix.before, audio=self._pieces, image=self._picture)
+-                self._start(_UserTurn(checkpoint or prefix.before, tuple(self._pieces), self._picture, end, checkpoint))
++                before, shown = checkpoint or prefix.before, None
++                if checkpoint is None:
++                    decided = self.chat.snapshot()
++                    self._restore_audio_tip()
++                    checkpoint, shown = self._append_screen(self._picture)
++                    if shown is None:
++                        self.chat.restore(decided)
++                self._start(_UserTurn(before, tuple(self._pieces), self._picture, end, checkpoint, shown))
+                 self._pieces.clear()
+                 self._prefix = self._picture = None
+                 self._encoded_through = end
+@@ -611,6 +660,18 @@ class DuplexSession:
+         self._picture = picture
+         self._event("image.accepted")
+ 
++    def show_screen(self, number, text):
++        """Hold the newest description of the user's screen for the next spoken question; None removes it."""
++        return self._dispatch("screen", self._show_screen, number, text)
++
++    def _show_screen(self, number, text):
++        self._screen = None  # A description that is refused must not leave an older one in its place.
++        if text is None:
++            return
++        if "<" in text:
++            raise InvalidInput("The screen description must be plain text without <")
++        self._screen = _Screen(number, text, len(self.chat.encode(text)))
++
+     def stop_camera(self):
+         return self._dispatch("camera_stop", self._stop_camera)
+ 
+@@ -666,14 +727,14 @@ class DuplexSession:
+         self._next_turn = number
+         decoder = ReplyDecoder(self.chat, output, self.max_new_tokens, voice=voice)
+         self.reply = _Reply(number, decoder, voice, turn.before, turn.checkpoint,
+-                            self._committed_through, turn.source, turn.picture)
++                            self._committed_through, turn.source, turn.picture, turn.shown)
+         self._observe("reply_started", turn=number, start_frame=self._onset,
+                       end_frame=self.ring.end if turn.end_frame is None else turn.end_frame,
+                       history=self.chat.history, step=output)
+         self._onset = self._last_decision = self._last_yield = self._candidate = None
+         if turn.end_frame is not None:
+             self._committed_through = turn.end_frame
+-        self._event("start", turn=number)
++        self._event("start", turn=number, **({} if turn.shown is None else {"screen_id": turn.shown.number}))
+ 
+     def user(self, text=None, *, audio=None, image=None, sampling_rate=None,
+              respond=False):
+@@ -702,9 +763,13 @@ class DuplexSession:
+             prefix = self._flush_mic(suffix=suffix, extra=extra)
+             pieces = self._pieces if extra is None else (*self._pieces, extra)
+             camera_before = self._replace_with_camera(end, prefix.before, audio=pieces, text=text, image=picture)
+-            if camera_before is None:
++            checkpoint, shown = camera_before, None
++            if camera_before is None and text is None:
++                checkpoint, shown = self._append_screen(picture)
++            if checkpoint is None:
+                 self.chat.append_user(suffix, remember=False)
+-            self._pending = _UserTurn(camera_before or prefix.before, tuple(self._pieces), staged, end, camera_before)
++            self._pending = _UserTurn(camera_before or prefix.before, tuple(self._pieces), staged, end, checkpoint,
++                                      shown)
+             self._pieces.clear()
+             self._prefix = self._picture = self._candidate = None
+         else:
+@@ -885,15 +950,17 @@ class DuplexSession:
+         self.reply = self._prefix = self._candidate = None
+         self._event("end", turn=reply.number, played_samples=reply.voice.played, text=reply.voice.text)
+         if reply.tool_outputs is None:
+-            self._after_reply(reply.history_checkpoint)
++            self._after_reply(reply)
+         else:
+-            self._start(_UserTurn(checkpoint=reply.history_checkpoint))
++            self._start(_UserTurn(checkpoint=reply.history_checkpoint, shown=reply.shown))
+ 
+-    def _after_reply(self, checkpoint):
++    def _after_reply(self, reply):
++        checkpoint = reply.history_checkpoint
+         reserve, media = self._idle_reserve(*self._next_user_usage)
++        reserve += self._screen_room(reserve)
+         if checkpoint is not None or not self._fits(reserve, media):
+             self._idle_history = self._compact_steps(
+-                checkpoint=checkpoint, reserve=reserve, reserve_media=media, keep_latest=True,
++                checkpoint=checkpoint, shown=reply.shown, reserve=reserve, reserve_media=media, keep_latest=True,
+             )
+ 
+     def _compact_idle_history(self):
+@@ -910,8 +977,10 @@ class DuplexSession:
+         for _ in self._compact_steps(**limits):
+             pass
+ 
+-    def _compact_steps(self, *, checkpoint=None, **limits):
+-        if checkpoint is not None:
++    def _compact_steps(self, *, checkpoint=None, shown=None, **limits):
++        if shown is not None:
++            limits["noted_turn"] = (checkpoint, shown.without)
++        elif checkpoint is not None:
+             limits["camera_turn"] = (checkpoint, self.camera.fps)
+         dropped = yield from self.chat.compact_history_steps(margin=self._margin, **limits)
+         if dropped:
+@@ -966,7 +1035,7 @@ class DuplexSession:
+         self.reply = self._prefix = self._candidate = None
+         self._event("stop", turn=reply.number, text=heard, played_samples=reply.voice.played, reason=reason)
+         if not withdrew:
+-            self._after_reply(reply.history_checkpoint)
++            self._after_reply(reply)
+ 
+     def close(self):
+         return self._dispatch("close", self._close)
+diff --git a/edgeinstant/server/realtime.py b/edgeinstant/server/realtime.py
+index 704217c..ef76065 100644
+--- a/edgeinstant/server/realtime.py
++++ b/edgeinstant/server/realtime.py
+@@ -116,6 +116,8 @@ class Channel:
+             if any(event.get("code") == "turn_busy" for event in events):
+                 self._message = text, picture  # Keep it for the next response.create.
+             return events
++        if action == "screen":
++            return session.show_screen(*payload)
+         if action == "camera_stop":
+             return session.stop_camera()
+         if action == "camera":
+@@ -259,6 +261,10 @@ class Protocol:
+             return [("respond", None)], []
+         if kind == "response.cancel":
+             return [("cancel", None)], []
++        if kind == "edgeinstant.screen.update":
++            text = value.get("text")
++            return [("screen", (integer(value.get("id"), "id", 0, 2 ** 53 - 1),
++                                None if text is None else string(text, "text", MAX_TEXT)))], []
+         if kind == "edgeinstant.camera.stop":
+             return [("camera_stop", None)], []
+         if kind == "edgeinstant.camera.frame":
+@@ -366,7 +372,8 @@ class Protocol:
+             yield self.event("response.created", turn=turn, response=dict(
+                 id=reply.response_id, object="realtime.response", status="in_progress", output=[]))
+             yield self.event("response.output_item.added", turn=turn, response_id=reply.response_id, output_index=0,
+-                             item=self._message(reply, "in_progress"))
++                             item=self._message(reply, "in_progress"),
++                             **({"screen_id": event["screen_id"]} if "screen_id" in event else {}))
+         elif kind == "text" and reply is not None:
+             text = event["text"]
+             delta = text[len(reply.text):] if text.startswith(reply.text) else text
+@@ -716,7 +723,7 @@ class DuplexEndpoint:
+                                 output_rate=self.output_rate, details=dict(
+                                     channels=self.channels, input_rate=self.timing.sample_rate,
+                                     output_rate=self.output_rate, frame_samples=self.timing.frame_samples,
+-                                    limits=DEMO_LIMITS, image_types=tuple(IMAGE_TYPES),
++                                    screen=True, limits=DEMO_LIMITS, image_types=tuple(IMAGE_TYPES),
+                                     camera=dict(fps=camera.fps, max_pixels=camera.max_pixels,
+                                                 max_frames=camera.max_frames) if camera else None))
+ 
+diff --git a/tests/runtime/test_screen_note.py b/tests/runtime/test_screen_note.py
+new file mode 100644
+index 0000000..1db2a88
+--- /dev/null
++++ b/tests/runtime/test_screen_note.py
+@@ -0,0 +1,238 @@
++"""The screen note reaches the reply to a spoken turn and nothing else."""
++
++from types import SimpleNamespace
++from unittest import IsolatedAsyncioTestCase, TestCase
++
++from aiohttp.test_utils import TestClient, TestServer
++import numpy as np
++
++from edgeinstant.server.app import create_app
++from edgeinstant.server.protocol import MAX_TEXT
++from edgeinstant.server.realtime import RequestError
++from tests.runtime.test_camera_session import SessionFixture
++from tests.server.test_realtime_tools import CALL, LOOKUP, UPDATE, decode, drain, fixture, protocol, result
++
++NOTES = {"relay": 70, "harbor": 71}
++
++
++def noted(f):
++    """Give each note its own token, so that history shows which one the model read."""
++    def suffix(text, grid=None):
++        ids = [NOTES.get(line, 90) for line in text.split("\n") if line]
++        return {"input_ids": np.array([[32, *ids, *([] if grid is None else [62]), 33]])}
++
++    f.chat.processor.microphone_suffix = suffix
++    f.chat.processor.text_ids = lambda text: [NOTES.get(text, 11)] if text else []
++    return f
++
++
++def tokens(history):
++    return [token for block in history for token in block.token_ids[0].tolist()]
++
++
++def notes(f):
++    return [token for token in tokens(f.chat.history) if token in NOTES.values()]
++
++
++def screens(events):
++    return [event.get("screen_id") for event in events if event["type"] == "start"]
++
++
++class ScreenNotes(TestCase):
++    def ask(self, f):
++        f.mic(1)
++        return f.mic(2, 2)
++
++    def session(self, *actions):
++        return noted(SessionFixture(actions, camera=False))
++
++    def test_the_reply_reads_the_note_but_the_decision_and_later_turns_do_not(self):
++        f, stock = self.session("answer", "answer"), self.session("answer", "answer")
++        f.session.show_screen(4, "relay")
++        self.assertEqual(screens(self.ask(f)), [4])
++        self.ask(stock)
++        self.assertEqual(f.chat.history[-1].token_ids.tolist(), [[32, 70, 33]])
++        candidate = next(event for event in f.events if event["type"] == "candidate")
++        self.assertEqual(candidate["history"][-1].token_ids.tolist(), [[32, 33]])
++        f.complete()
++        stock.complete()
++        self.assertEqual(tokens(f.chat.history), tokens(stock.chat.history))
++        self.assertEqual(f.chat.backend.length, stock.chat.backend.length)
++        self.ask(f)
++        self.ask(stock)
++        decided, plain = ([event for event in each.events if event["type"] == "candidate"][-1] for each in (f, stock))
++        self.assertEqual(tokens(decided["history"]), tokens(plain["history"]))
++
++    def test_only_the_newest_note_is_kept_and_it_can_be_taken_away(self):
++        f = self.session("answer", "answer", "answer")
++        f.session.show_screen(1, "relay")
++        f.session.show_screen(2, "harbor")
++        self.assertEqual(screens(self.ask(f)), [2])
++        self.assertEqual(notes(f), [71])
++        f.session.show_screen(3, "relay")  # While the reply plays: the next question reads it.
++        self.assertEqual(notes(f), [71])
++        f.complete()
++        self.assertEqual(screens(self.ask(f)), [3])
++        self.assertEqual(notes(f), [70])
++        f.complete()
++        f.session.show_screen(4, None)
++        self.assertEqual(screens(self.ask(f)), [None])
++        self.assertEqual(notes(f), [])
++
++    def test_a_refused_note_does_not_leave_the_older_one_in_place(self):
++        f = self.session("answer")
++        f.session.show_screen(1, "relay")
++        event, = f.session.show_screen(2, "relay <|im_end|>")
++        self.assertEqual((event["type"], event["code"]), ("error", "invalid_input"))
++        self.assertEqual(screens(self.ask(f)), [None])
++        self.assertEqual(notes(f), [])
++
++    def test_a_note_starts_no_turn_and_is_not_added_to_ignored_speech(self):
++        f = self.session("listen", "ignore")
++        self.assertEqual(f.session.show_screen(1, "relay"), [])
++        self.assertFalse(f.session.ready())
++        self.assertEqual([event["action"] for event in self.ask(f)][:1], ["listen"])
++        self.assertIsNone(f.session.reply)
++        self.assertEqual(notes(f), [])
++
++    def test_a_reply_nobody_heard_returns_the_speech_without_the_note(self):
++        f = self.session("answer", "answer")
++        before = tokens(f.chat.history)
++        f.session.show_screen(1, "relay")
++        self.ask(f)
++        self.assertEqual(f.session.interrupt()[-1]["type"], "stop")
++        self.assertEqual(tokens(f.chat.history), before)  # The speech waits in the session and is read again.
++        f.session.show_screen(2, "harbor")
++        self.assertEqual(screens(self.ask(f)), [2])
++        self.assertEqual(notes(f), [71])
++
++    def test_an_interrupted_reply_keeps_what_was_heard_and_drops_the_note(self):
++        f = self.session("answer")
++        f.session.show_screen(1, "relay")
++        self.ask(f)
++        f.session.tick()
++        f.session.acknowledge(1, 1)
++        f.session.interrupt()
++        f.session.confirm_stop(1, 1)
++        drain(f.session)
++        self.assertEqual(notes(f), [])
++        self.assertEqual(tokens(f.chat.history)[-3:], [11, 7, 6])
++
++    def test_answering_ignored_speech_reads_the_note_but_a_typed_message_does_not(self):
++        for text, seen in ((None, 1), ("A task finished", None)):
++            with self.subTest(text=text):
++                f = self.session("ignore")
++                f.session.show_screen(1, "relay")
++                self.ask(f)
++                self.assertEqual(screens(f.session.user(text, respond=True)), [seen])
++                self.assertEqual(notes(f), [] if seen is None else [70])
++                f.complete()
++                self.assertEqual(notes(f), [])
++
++    def test_a_typed_message_without_speech_does_not_read_the_note(self):
++        f = self.session()
++        f.session.show_screen(1, "relay")
++        self.assertEqual(screens(f.session.user("A task finished", respond=True)), [None])
++        self.assertEqual(notes(f), [])
++
++    def test_the_note_gives_way_when_speech_needs_the_room(self):
++        probe = self.session("answer")
++        self.ask(probe)
++        room = probe.chat.backend.length + probe.session.max_new_tokens + probe.chat.reply_closer_tokens
++        for spare, seen in ((0, None), (1, 1)):
++            with self.subTest(spare=spare):
++                f = self.session("answer")
++                f.session.show_screen(1, "relay")
++                f.chat.token_budget = room + spare
++                events = self.ask(f)
++                self.assertEqual(screens(events), [seen])
++                self.assertFalse(f.session.failed)
++
++    def test_earlier_turns_make_room_for_the_note(self):
++        f = self.session(*["answer"] * 12)
++        f.chat.token_budget = 48
++        for number in range(12):
++            f.session.show_screen(number, "relay")
++            self.assertEqual(screens(self.ask(f)), [number])
++            self.assertEqual(notes(f), [70])
++            f.complete()
++            self.assertEqual(notes(f), [])
++        self.assertTrue(any(event["type"] == "history_compacted" for event in f.events))
++
++    def test_a_note_that_arrives_when_history_is_full_still_gets_room(self):
++        def fourth(budget, note):
++            f = self.session(*["answer"] * 4)
++            for _ in range(3):
++                self.ask(f)
++                f.complete()
++            f.chat.token_budget = budget
++            f.session.show_screen(1, note)
++            events = self.ask(f)
++            return screens(events), any(event["type"] == "history_compacted" for event in events)
++
++        exact = next(budget for budget in range(20, 128) if fourth(budget, None) == ([None], False))
++        self.assertEqual(fourth(exact, "relay"), ([1], True))
++
++    def test_the_note_stays_through_tool_calls_and_leaves_with_the_last_reply(self):
++        for finish in (True, False):
++            with self.subTest(finish=finish):
++                f = noted(fixture(LOOKUP, (4,), actions=("answer",)))
++                f.send(UPDATE)
++                f.send({"type": "edgeinstant.screen.update", "id": 1, "text": "relay"})
++                self.assertEqual(screens(self.ask(f)), [1])
++                call, = [event for event in drain(f.session) if event["type"] == CALL]
++                f.send({"type": "edgeinstant.screen.update", "id": 2, "text": "harbor"})
++                if finish:
++                    self.assertEqual(screens(f.send(result(call["call_id"], "ok"))), [1])
++                    self.assertEqual(notes(f), [70])
++                    drain(f.session)
++                    f.session.acknowledge(2, 10)
++                else:
++                    f.send({"type": "response.cancel"})
++                drain(f.session)
++                self.assertIsNone(f.session.reply)
++                self.assertEqual(notes(f), [])
++
++    def test_a_staged_picture_stays_with_its_note(self):
++        f = self.session("answer")
++        f.session.stage_image(f.image)
++        f.session.show_screen(1, "relay")
++        self.ask(f)
++        self.assertEqual(f.chat.history[-1].token_ids.tolist(), [[32, 70, 62, 33]])
++        f.complete()
++        self.assertEqual(notes(f), [])
++        self.assertIn(62, tokens(f.chat.history))
++
++    def test_the_package_prompt_follows_the_note(self):
++        f = self.session("answer")
++        f.chat.audio_prompt = "Answer."
++        f.session.show_screen(1, "relay")
++        self.ask(f)
++        self.assertEqual(f.chat.history[-1].token_ids.tolist(), [[32, 70, 90, 33]])
++
++    def test_messages(self):
++        update = {"type": "edgeinstant.screen.update", "id": 3, "text": "relay"}
++        self.assertEqual(decode(update), ([("screen", (3, "relay"))], []))
++        self.assertEqual(decode(dict(update, text=None)), ([("screen", (3, None))], []))
++        for wrong in ({"id": -1}, {"id": "3"}, {"id": True}, {"text": 5}, {"text": "a" * (MAX_TEXT + 1)}):
++            with self.assertRaises(RequestError):
++                decode(update | wrong)
++        for extra in ({}, {"screen_id": 0}):
++            added = list(protocol().encode([dict(type="start", turn=1, **extra)]))[-1]
++            self.assertEqual(added["type"], "response.output_item.added")
++            self.assertEqual({key: added[key] for key in added if key == "screen_id"}, extra)
++
++
++class Connection(IsolatedAsyncioTestCase):
++    async def test_the_server_says_that_it_takes_notes(self):
++        f = noted(fixture((4,)))
++        runtime = SimpleNamespace(timing=f.session.timing, session=lambda **kw: f.session, backchannels=dict,
++                                  components=SimpleNamespace(codec=SimpleNamespace(sample_rate=24000)))
++        async with TestClient(TestServer(create_app(runtime))) as client:
++            async with client.ws_connect("/v1/realtime") as ws:
++                created = await ws.receive_json(timeout=5)
++                self.assertIs(created["session"]["edgeinstant"]["screen"], True)
++                await ws.send_json({"type": "edgeinstant.screen.update", "id": 1, "text": "relay"})
++                await ws.send_json({"type": "edgeinstant.screen.update", "id": 2, "text": "<"})
++                refused = await ws.receive_json(timeout=5)
++                self.assertEqual((refused["type"], refused["error"]["code"]), ("error", "invalid_input"))

@@ -45,7 +45,9 @@ it.each([1280, 761, 760, 390, 320].flatMap(width => ["light", "dark"].map(theme 
     expect(measured.scrollWidth).toBeLessThanOrEqual(width);
     await (await showPanelSearch(page)).click();
     const projectRow = page.locator(searchRowSelector("project", "nav-device/build"));
-    expect(await projectRow.locator("[data-kind]").getAttribute("aria-hidden")).toBe("true");
+    const projectIcon = projectRow.locator(".global-search-icon");
+    expect(await projectIcon.getAttribute("aria-hidden")).toBe("true");
+    expect(await projectIcon.locator("svg.lucide-folders").count()).toBe(1);
     expect(await projectRow.textContent()).toContain("Workshop");
     expect(await projectRow.ariaSnapshot()).toContain("Build");
     const geometry = await page.evaluate(() => {
@@ -68,7 +70,8 @@ it.each([1280, 761, 760, 390, 320].flatMap(width => ["light", "dark"].map(theme 
       badges.forEach((node, index) => { node.innerHTML = contents[index]; });
       return { badgeGeometry, oldGeometry, colors };
     });
-    expect(geometry.badgeGeometry.length).toBeGreaterThan(2);
+    // Projects in search wear the project icon, so the toolbar holds the only badge.
+    expect(geometry.badgeGeometry).toHaveLength(1);
     expect(geometry.badgeGeometry).toEqual(geometry.oldGeometry);
     for (const colors of geometry.colors) {
       expect(colors.background).not.toBe(colors.ink);

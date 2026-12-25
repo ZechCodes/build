@@ -2829,8 +2829,11 @@ store tests both run.
   picked its level (`bridge/src/tracker/given_to_user.rs`). It then comes up
   unread and the phone hears of the assignment. Handing it on leaves the level
   alone. `Store::follow_work_for_the_user` does the same once, silently, for
-  unfinished work assigned before #533. A level picked for a conversation nobody is on yet waits on its roster (`first_agent_level`) for
-  the first agent.
+  unfinished work assigned before #533. Bridges before levels recorded an
+  unwatch only on the timeline, so that pass first writes `muted`, set by the
+  user, on every task whose latest watch entry is the user's own `unwatched`
+  (#559). A level picked for a conversation nobody is on yet waits on its
+  roster (`first_agent_level`) for the first agent.
 - **The table is the truth.** `bridge/src/store/alerts.rs` and its modules own
   the alert rows. A thread message or comment never stores its alert; reads add
   it. The alert is raised in the transaction that stores the message or comment,
@@ -7709,6 +7712,15 @@ that lists, opens or creates one uses that name. A button that creates one wears
 `newIcon(ICON_…)` (`core/newIcon.js`), the same icon with a small plus. The Git
 branch icon is for branches only, the folder for files, and the padlock for what
 is locked or private. Provider logos and task status marks are not in the set.
+
+A project's own agent, the one `core/projectPin.js` picks from the cached
+roster, wears `ICON_PROJECT` wherever the app draws an agent. Every other agent
+wears its provider's logo, or the robot where a surface shows no provider.
+`agentIconHtml` and `agentGlyph` in `core/harnessIcon.js` make that choice, so a
+surface passes them `isProjectAgent` rather than choosing itself. While the
+cached roster cannot say which agent is the project's, the logo stands. The
+provider the logo would have shown is in the project icon's tooltip.
+
 `test/thingIcons.test.js` fails when a surface picks its own icon for one of
 them.
 
@@ -7772,7 +7784,7 @@ management stay with that project. A new agent starts from the agent icon with a
 the project, which also offers a workspace, and on a workspace's row it opens a
 new chat there. At the end of each workspace's row, before its buttons, are its
 agent counts, foreground then background, which neither a search nor the
-checkbox changes. An agent's robot icon is its status: `agentStanding.js` reads
+checkbox changes. An agent's icon, a robot or the project's folders, is its status: `agentStanding.js` reads
 it from the roster record, and the row says it in words only in its accessible
 name and tooltip.
 `agentMenuView.js` draws the rows, read from the cached rosters through
@@ -7903,7 +7915,12 @@ after a queued greeting. Stale source writes refuse instead of following a move.
 ### Project agents and rosters
 
 The Agents menu lists the project's protected agent and its workers, with
-unwatched workers under Show background agents. The Inbox lists watched
+unwatched workers under Show background agents. Choosing an agent that goes with
+the open page only changes the chat: the page is not left, so its scroll, tabs
+and unsaved edits stay and Back has no new step. A project agent or worker goes
+with every page of its project, a workspace agent with its workspace's pages and
+its project's task list and tasks. Any other agent brings its own page along
+(`agentPick.js`, also behind the menu on the shade over a chat). The Inbox lists watched
 conversations. There is no separate roster view: the router ignores the
 `agentView=overview` that older links carry, so they open the page they name.
 The pin's identity comes from `pinned_agent_id`, independently of roster
@@ -9793,7 +9810,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
-| Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents and + links go through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the header navigation (Changes, Files, Tasks, Settings and the list column's toggle) in `spa/src/core/workspaceRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
+| Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents go through `pickAgent` in `agentPick.js`, which keeps a page the agent goes with, and otherwise, like the + links, through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the header navigation (Changes, Files, Tasks, Settings and the list column's toggle) in `spa/src/core/workspaceRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the header navigation (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Project settings and workspace management | `spa/src/views/projectSettingsPage.js`, one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |

@@ -33,8 +33,7 @@ import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { esc } from "./text.js";
 import { hashFromRoute } from "./router.js";
 import { actionPhrase, actorName, columnName, quoted, shownName } from "./trackerLineWords.js";
-import { harnessIconHtml } from "./harnessIcon.js";
-import { projectInitial } from "./agentRailModel.js";
+import { agentIconHtml } from "./harnessIcon.js";
 import { actorHref } from "./trackerIdentity.js";
 import { isProjectActor } from "./projectActor.js";
 
@@ -310,11 +309,10 @@ const noticeAgentModel = (actor, reading) => reading.agentModels?.[taggedNoticeA
 const noticeActorMarkHtml = (actor, reading) => {
   const tagged = taggedNoticeActor(actor);
   const identity = tagged?.identity || reading.identities?.[tagged?.agent_id] || noticeAgentModel(actor, reading);
-  if (isProjectActor({ ...tagged, identity }, reading)) {
-    return `<span class="thread-task-actor-mark is-project" aria-hidden="true">${esc(projectInitial(reading.projectName || "Build"))}</span>`;
-  }
+  const isProjectAgent = isProjectActor({ ...tagged, identity }, reading);
   const provider = identity?.provider;
-  return provider ? `<span class="thread-task-actor-mark" aria-hidden="true">${harnessIconHtml(provider)}</span>` : "";
+  return isProjectAgent || provider
+    ? `<span class="thread-task-actor-mark" aria-hidden="true">${agentIconHtml({ provider, isProjectAgent })}</span>` : "";
 };
 
 /** One name: the harness mark, then the agent's own name, its whole name as

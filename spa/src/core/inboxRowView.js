@@ -5,7 +5,7 @@
 
 import { bubbleHtml, hasAlerts } from "./attentionBubble.js";
 import { ICON_ELLIPSIS, ICON_TASK } from "./icons.js";
-import { harnessIconHtml } from "./harnessIcon.js";
+import { agentIconHtml } from "./harnessIcon.js";
 import { snoozeLabel } from "./snooze.js";
 import { deviceLineHtml } from "./deviceChip.js";
 import { projectNameText } from "./projectDevice.js";
@@ -25,7 +25,7 @@ const chatPlace = (row) => [row.detail || "Project", row.facts];
 
 const KINDS = Object.freeze({
   task: { noun: "Task", icon: () => ICON_TASK, name: (row) => row.title || row.name, place: taskPlace },
-  chat: { noun: "Chat", icon: harnessIconHtml, name: (row) => row.name, place: chatPlace },
+  chat: { noun: "Chat", icon: agentIconHtml, name: (row) => row.name, place: chatPlace },
 });
 
 const kindOf = (kind) => kind === "task" ? KINDS.task : KINDS.chat;
@@ -72,6 +72,7 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
     key: row.key,
     kind: row.kind,
     provider: row.kind === "task" ? null : row.provider,
+    isProjectAgent: Boolean(row.isProjectAgent),
     name: kindOf(row.kind).name(row),
     status,
     place: placeOf(row, { group, showProject, now }, status),
@@ -94,7 +95,7 @@ export function inboxRowHtml(row) {
   const current = row.current ? ' aria-current="page"' : "";
   return `<div class="conversation-row" data-kind="${esc(row.kind)}">
     <button type="button" data-conversation-key="${esc(row.key)}"${current} title="${esc(inOrder(row.name, placeText(row.place)))}">
-      <span class="conversation-icon" role="img" aria-label="${kind.noun}, ${row.status}">${kind.icon(row.provider)}</span>
+      <span class="conversation-icon" role="img" aria-label="${kind.noun}, ${row.status}">${kind.icon(row)}</span>
       <span class="conversation-name">${esc(row.name)}</span>
       ${metaHtml(row)}
       <span class="conversation-context">${deviceLineHtml(row.place)}</span>

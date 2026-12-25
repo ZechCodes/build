@@ -9,7 +9,7 @@
 //
 import "../styles/chat.css";
 import { esc } from "./text.js";
-import { harnessIconHtml } from "./harnessIcon.js";
+import { agentIconHtml } from "./harnessIcon.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { inboxBackHtml, panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { ICON_PROJECT, ICON_WORKSPACE } from "./icons.js";
@@ -70,6 +70,7 @@ const HEAD_DEFAULTS = Object.freeze({
   name: "",
   heading: null,
   provider: "",
+  isProjectAgent: false,
   scope: null,
   project: null,
   controlsHtml: "",
@@ -103,7 +104,7 @@ function scopeHtml(scope) {
 
 function whoHtml(head) {
   const said = TITLED[Boolean(head.heading?.text)](head);
-  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${harnessIconHtml(head.provider)}${said.name}</span>${scopeHtml(head.scope)}</span></span>`;
+  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${agentIconHtml(head)}${said.name}</span>${scopeHtml(head.scope)}</span></span>`;
 }
 
 /** The project the conversation lives in, then the machine it runs on. */

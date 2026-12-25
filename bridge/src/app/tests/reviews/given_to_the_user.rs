@@ -4,6 +4,7 @@
 use super::super::web_push::{forget_debounce, listening, sent};
 use super::opening::{open_direct, params};
 use super::*;
+use crate::alert::{AttentionLevel, LevelSetBy, RecordedLevel};
 use crate::api::v1::reviews::{ReviewOpenParams, ReviewReviewer};
 use crate::tracker::Actor;
 
@@ -135,5 +136,35 @@ fn a_review_reassigned_to_the_user_is_followed_unless_they_picked_its_level() {
         );
         let expected = if picked { "muted" } else { "messages" };
         assert_eq!(assigned["task"]["level"], expected, "{assigned}");
+    }
+}
+
+/// The one-time move on upgrade keeps a review the user unwatched on a bridge
+/// from before levels as they left it (#559), and follows the others.
+#[test]
+fn the_upgrade_leaves_a_review_the_user_unwatched_alone() {
+    for unwatched in [false, true] {
+        let mut f = fixture(Some(ReviewReviewer::User));
+        let opened = open_direct(&mut f.state, f.asked.clone(), f.agent.clone());
+        let id = opened["task"]["id"].as_str().unwrap().to_string();
+        if unwatched {
+            review_call(&mut f.state, "tasks.unwatch", json!({ "task_id": id }));
+        }
+        let store = f.state.tracker_store().unwrap();
+        let mut task = store.load_tracker_task(&id).unwrap().unwrap();
+        task.watched = false;
+        task.recorded_level = RecordedLevel::default();
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+
+        store.forget_followed_user_work();
+        let followed = store.follow_work_for_the_user().unwrap();
+
+        let task = store.load_tracker_task(&id).unwrap().unwrap();
+        let expected = if unwatched {
+            (0, (AttentionLevel::Muted, LevelSetBy::User))
+        } else {
+            (1, (AttentionLevel::Messages, LevelSetBy::Build))
+        };
+        assert_eq!((followed, task.level_and_chooser()), expected);
     }
 }

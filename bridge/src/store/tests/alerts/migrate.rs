@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::thread::{MessageOption, ThreadEventKind};
-use crate::tracker::Assignee;
+use crate::tracker::{Assignee, TaskEvent, TaskEventKind};
 
 const LATER: &str = "2026-08-21T10:05:00Z";
 
@@ -161,6 +161,32 @@ fn a_migrated_alert_follows_its_next_level_change() {
     assert_eq!(world.alert(&offer).holder, AlertHolder::User);
     world.set_level("agent-1", AttentionLevel::Muted);
     assert_eq!(world.alert(&offer).holder, agent_holder("project-1"));
+}
+
+/// The upgrade writes an old unwatch down as the user's choice (#559). The task
+/// was muted already, so what was waiting there stays with the user, silently.
+#[test]
+fn recording_an_old_unwatch_leaves_a_migrated_alert_with_the_user() {
+    let (world, expected) = before_alerts();
+    let world = world.reopened();
+    let ask = world.alert("al-tc-1");
+    let AlertSource::Task { task_id, .. } = &ask.source else {
+        panic!("{ask:?}");
+    };
+    let stored = || world.store.load_tracker_task(task_id).unwrap().unwrap();
+    let kind = TaskEventKind::Unwatched;
+    let unwatched = TaskEvent::new(task_id, Actor::User, kind, serde_json::json!({}), NOW);
+    world
+        .store
+        .save_tracker_task_activity(&stored(), &[], &[unwatched])
+        .unwrap();
+    // `before_alerts` also leaves a task of the user's, which the move takes.
+    world.store.follow_work_for_the_user().unwrap();
+
+    let chosen = (AttentionLevel::Muted, LevelSetBy::User);
+    assert_eq!(stored().level_and_chooser(), chosen);
+    assert_eq!(world.open_ids(), expected);
+    world.silent_and_the_users();
 }
 
 /// What only the newer bridge writes.

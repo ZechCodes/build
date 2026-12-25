@@ -15,6 +15,7 @@ describe("reviewed REST manifest consumption", () => {
     expect(createHttpRoutes(manifest).operationIds()).toContain("tasks_dismiss_ask");
     expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["secrets_inventory", "secrets_edit"]));
     expect(createHttpRoutes(manifest).operationIds()).toContain("thread_dismiss_failed");
+    expect(createHttpRoutes(manifest).operationIds()).toContain("thread_user_messages");
     expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"]));
     // Terminal WSS mounts separately. Its descriptor does not add REST operation IDs.
     expect(manifest.operations).toHaveLength(210);

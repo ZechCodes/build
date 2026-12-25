@@ -68,7 +68,7 @@ function placeAgents(place, rosterOf, projectRoster) {
   const roster = projectRoster?.agents ? projectRoster : rosterOf(place.projectKey, place.entityId);
   const agents = roster?.agents || [];
   const pin = place.page.kind === "project" && projectPin(agents, roster?.pinned_agent_id);
-  return agents.map(agent => ({ place, agent, isProjectAgent: agent === pin }));
+  return agents.map(agent => ({ place, agent, isProjectAgent: Boolean(pin) && agent === pin }));
 }
 
 /** Whether the chat was marked done, and when. */
@@ -93,6 +93,7 @@ function chatRow({ place, agent, isProjectAgent }, projectNames) {
     projectId: place.page.projectId,
     workspaceId: place.page.workspaceId || null,
     pinned: place.pinnedAgentId === agent.id,
+    isProjectAgent,
     projectKey: place.projectKey,
     project: projectNames.get(place.projectKey) || place.page.projectId,
     name: isProjectAgent && !agentName(agent) ? "Project Agent" : agentDisplayName(agent),

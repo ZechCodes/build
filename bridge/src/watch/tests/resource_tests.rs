@@ -199,6 +199,7 @@ fn public_metadata_remains_observed_by_each_linked_checkout() {
         "logs/HEAD",
         "packed-refs",
     ] {
+        wait_until_quiet(&[&first_sink, &second_sink]);
         first_sink.forget();
         second_sink.forget();
         let content = if path == "packed-refs" {
@@ -211,21 +212,22 @@ fn public_metadata_remains_observed_by_each_linked_checkout() {
         assert!(settle(&second_sink, |sink| sink.git_notes() > 0), "{path}");
         assert!(first_sink.noted_paths().is_empty());
         assert!(second_sink.noted_paths().is_empty());
-        std::thread::sleep(Duration::from_millis(100));
     }
     let local = git2::Repository::open(&first).unwrap();
     for path in ["index", "MERGE_HEAD"] {
+        wait_until_quiet(&[&first_sink, &second_sink]);
         first_sink.forget();
         second_sink.forget();
         std::fs::write(local.path().join(path), "metadata").unwrap();
         assert!(settle(&first_sink, |sink| sink.git_notes() > 0), "{path}");
+        // A notice to the second could come after the first one's.
+        wait_until_quiet(&[&first_sink, &second_sink]);
         assert_eq!(
             second_sink.git_notes(),
             0,
             "{path} belongs to first checkout"
         );
         assert!(first_sink.noted_paths().is_empty());
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

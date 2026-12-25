@@ -4,6 +4,7 @@
 
 import { alertsAt, bubbleOf } from "./attentionBubble.js";
 import { fieldTraits } from "./fieldTraits.js";
+import { agentGlyph } from "./harnessIcon.js";
 import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH, ICON_WORKSPACE } from "./icons.js";
 import { newIcon } from "./newIcon.js";
 import { projectNameText } from "./projectDevice.js";
@@ -60,7 +61,7 @@ function agentStatus({ standing, done }) {
   return STATUSES[standing.state]?.(standing) || IDLE;
 }
 
-/** An agent's row: its robot is its status, said in words by the row's name
+/** An agent's row: its icon is its status, said in words by the row's name
  *  and tooltip. `branch` hangs it on the line down from the workspace above it. */
 function agentEntry(agent, { branch = false } = {}) {
   const { status, word } = agentStatus(agent);
@@ -69,7 +70,7 @@ function agentEntry(agent, { branch = false } = {}) {
   const label = esc([agent.name, word, ...(bubble ? [bubble.label] : [])].join(", "));
   return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line${branch ? " tb-branch" : ""}"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
       href="${esc(hashFromRoute(agent.route))}" data-status="${status}" aria-label="${label}" title="${label}">
-      <span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span><span class="mt">${esc(agent.name)}</span>
+      <span class="tb-agent-icon" aria-hidden="true">${agentGlyph(agent.isProjectAgent)}</span><span class="mt">${esc(agent.name)}</span>
       <span class="tb-agent-unread">${unreadBadgeHtml(agent.unreadCount, agent.name, place)}</span></a></div>` };
 }
 

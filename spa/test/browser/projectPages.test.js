@@ -307,14 +307,20 @@ it("stops answering once a press on the page is some seconds old, whatever is pr
 }, at(1280)), 60_000);
 
 it("takes no key held since before it reached the page", () => session.withPage(async ({ page, basePath }) => {
-  await openProject(page, basePath, withPageScript("for (let n = 0; n < 6; n += 1) button.after(button.cloneNode(true)); setInterval(act, 50);"), { hash: ASSETS });
+  await openProject(page, basePath, withPageScript(`for (let n = 0; n < 6; n += 1) button.after(button.cloneNode(true)); setInterval(act, 50);
+    addEventListener("keydown", ({ repeat }) => { if (repeat) document.body.dataset.heard = "held key"; });`), { hash: ASSETS });
   await pageFrame(page).locator("#out", { hasText: "refused" }).waitFor();
   const holdingTab = async () => {
+    const before = await page.evaluateHandle(() => document.activeElement);
     await page.keyboard.down("Tab");
+    // The focus reaches the page a little after the Tab. Letting go before then
+    // would make the next Tab a new press on the page, which does count.
+    await page.waitForFunction((before) => ![before, document.body].includes(document.activeElement), before);
     return page.evaluate(() => document.activeElement.className === "project-page-frame");
   };
   for (let stop = 0; stop < 60 && !(await holdingTab()); stop += 1) await page.keyboard.up("Tab");
   await page.keyboard.down("Tab");
+  await pageFrame(page).locator('body[data-heard="held key"]').waitFor();
   await page.waitForTimeout(300);
   await page.keyboard.up("Tab");
   expect(await outcomes(page)).toEqual(new Set(["refused"]));

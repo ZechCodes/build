@@ -227,7 +227,7 @@ describe("panelHeadHtml's surface menu", () => {
     expect(html).not.toContain("splitbtn");
   });
 
-  it("places the pin between Done and the vertical menu without a collapse control", () => {
+  it("places the pin between Done and the menu without a collapse control", () => {
     const html = panelHeadHtml("Claude Code", "chat", {
       removable: true,
       menuGroups: [{ id: "show", label: "Show", options: [{ id: SHELL_ENTRY_KIND, label: "Shells", description: "1 running" }] }],
@@ -238,7 +238,7 @@ describe("panelHeadHtml's surface menu", () => {
     expect(html.indexOf("rail-remove")).toBeLessThan(html.indexOf("pinbtn"));
     expect(html.indexOf("pinbtn")).toBeLessThan(html.indexOf("rail-surface-menu"));
     expect(html).toContain(">Done</button>");
-    expect(html).toContain("⋮");
+    expect(html).toContain("<svg");
     expect(html).not.toContain("rail-collapse");
   });
 });
@@ -316,7 +316,8 @@ describe("the conversation header's menu", () => {
   it("is one plain icon button carrying the three dots alone", async () => {
     await mount();
     expect(menuCaret().classList.contains("iconbtn")).toBe(true);
-    expect(menuCaret().textContent.trim()).toBe("⋮");
+    expect(menuCaret().textContent.trim()).toBe("");
+    expect(menuCaret().querySelectorAll("svg")).toHaveLength(1);
     expect(menuCaret().closest(".splitbtn").classList.contains("splitbtn-icon")).toBe(true);
   });
 

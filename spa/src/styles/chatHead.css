@@ -1,0 +1,81 @@
+/* The head an agent's chat and a task's chat share (#548): the bar with Back,
+   the project and the controls, the title under it, and one line below that.
+   Both open in the same panel, so moving between them moves nothing here.
+   core/chatHeader.js and core/taskChatRender.js write the markup; chat.css and
+   taskChat.css keep what only one of the two has.
+
+   Colours are the theme's, each with the name it replaces as a fallback. */
+
+:is(.rail-panel, .task-chat) {
+  --chat-head-side:20px;
+  /* The bar's last control stands closer to the edge than the words do. */
+  --chat-head-end:9px;
+  --chat-head-row:28px;
+  --chat-head-title:22px;
+}
+@media (max-width:720px) {
+  :is(.rail-panel, .task-chat) { --chat-head-side:14px; --chat-head-title:19px; }
+}
+/* Beside the list the title is smaller. */
+.rail-panel:has(> [data-chat-header="compact"]), .task-chat[data-header="compact"] { --chat-head-title:17px; }
+
+:is(.rail-head[data-hosted-chat-head], .task-chat-header) {
+  padding:10px var(--chat-head-side) 12px; border-bottom:1px solid var(--line); background:var(--chat, var(--panel)); }
+:is(.rail-head[data-hosted-chat-head], .task-chat-header:has(> .task-chat-bar)) { padding-inline-end:var(--chat-head-end); }
+:is(.rail-head[data-hosted-chat-head] > .rail-who, .task-chat-bar + .task-chat-heading) {
+  padding-block-start:8px; padding-inline-end:calc(var(--chat-head-side) - var(--chat-head-end)); }
+
+/* ── The bar ───────────────────────────────────────────────────────────── */
+:is(.chat-head-bar, .task-chat-bar) { flex:none; display:flex; align-items:center; gap:6px; min-width:0;
+  min-height:var(--chat-head-row); }
+:is(.chat-head-actions, .task-chat-header-actions, .task-chat-bar .task-meta-actions) {
+  flex:none; display:flex; align-items:center; gap:4px; }
+:is(.chat-head-actions, .task-chat-header-actions) { margin-inline-start:auto; }
+
+:is(.chat-head-back, .task-chat-back, .task-chat-open) {
+  flex:none; display:inline-flex; align-items:center; gap:4px; height:var(--chat-head-row); padding:0 6px;
+  border:0; border-radius:8px; background:none; color:var(--secondary, var(--ink2)); font:inherit; font-size:13px;
+  cursor:pointer; -webkit-tap-highlight-color:transparent;
+  transition:background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease); }
+:is(.chat-head-back, .task-chat-back) { margin-left:-6px; }
+:is(.chat-head-back, .task-chat-back, .task-chat-open):hover {
+  background:var(--hover, var(--row-hover)); color:var(--text, var(--ink)); }
+:is(.chat-head-back, .task-chat-back, .task-chat-open, .chat-head-project, .chat-head-scope):focus-visible {
+  outline:2px solid var(--accent); outline-offset:1px; }
+:is(.chat-head-back, .task-chat-back, .task-chat-open) svg { flex:none; width:16px; height:16px; }
+:is(.chat-head-rule, .task-chat-rule) { flex:none; width:1px; height:16px; background:var(--line); }
+
+/* It fills the bar, so the names in it share the bar's own free width. */
+:is(.chat-head-crumbs, .task-chat-crumb) { flex:1 1 auto; display:flex; align-items:center; gap:6px; min-width:0;
+  color:var(--secondary, var(--ink2)); font-size:13px; white-space:nowrap; }
+:is(.chat-head-project, .task-chat-crumb-project) { overflow:hidden; text-overflow:ellipsis; }
+/* Names that share a line share it fairly: each takes the width of its own
+   text while the line has room, and an equal part of it when it has not. A
+   short name beside a long one is therefore never the one cut. */
+:is(.chat-head-identity, .chat-head-scope, .chat-head-project, .task-chat-crumb-project) {
+  flex:1 1 0; min-width:0; max-inline-size:max-content; }
+
+/* The icon controls: the bell, More, and an agent's menu. */
+:is(.chat-head-actions > .rail-surface-menu, .task-chat-bar .task-meta-actions) .iconbtn {
+  display:grid; place-items:center; width:var(--chat-head-row); height:var(--chat-head-row); padding:0; }
+:is(.chat-head-actions > .rail-surface-menu, .task-chat-bar .task-meta-actions) .iconbtn svg {
+  display:block; width:16px; height:16px; }
+/* Lifted out of the head, the agent's menu would take the window's width. */
+.rail-head[data-hosted-chat-head] .rail-surface-menu .splitmenu { max-width:min(calc(100vw - 16px), 100cqw); }
+/* The bell and More arrive with the task, and the bell can come later still.
+   Their places are there from the first paint, so nothing beside them moves. */
+.task-chat-bar [data-task-chat-actions]:empty { width:calc(2 * var(--chat-head-row) + 4px); }
+.task-chat .task-chat-bar [data-task-level-menu][data-level-unread] {
+  display:block !important; width:var(--chat-head-row); visibility:hidden; }
+/* A finger gets the bar's whole height and half of each gap. */
+@media (pointer:coarse) {
+  :is(.chat-head-bar, .task-chat-bar) :is(.chat-head-back, .task-chat-back, .task-chat-open, .iconbtn) { position:relative; }
+  :is(.chat-head-bar, .task-chat-bar) :is(.chat-head-back, .task-chat-back, .task-chat-open, .iconbtn)::after {
+    content:""; position:absolute; inset:-8px -2px; }
+}
+
+/* ── The title and the line under it ───────────────────────────────────── */
+:is(.rail-head[data-hosted-chat-head] .chat-head-title, .task-chat-title) {
+  margin:0; font-size:var(--chat-head-title); font-weight:650; line-height:1.25; letter-spacing:-.01em; }
+:is(.rail-head[data-hosted-chat-head] .chat-head-meta, .task-chat-details) { margin-top:6px; font-size:13px; }
+:is(.rail-head[data-hosted-chat-head] .chat-head-meta, .task-chat-facts) { min-height:var(--chat-head-row); }

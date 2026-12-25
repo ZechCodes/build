@@ -16,7 +16,7 @@ export const TASKS_ENTRY_KIND = "tasks";
  *  sub-agents, grouped apart from them. */
 export const BUILD_AGENTS_KEY = "build_agents";
 
-/** In the order the reader sees them, in the pill and in the ⋮ menu (#212). */
+/** In the order the reader sees them, in the pill and in the … menu (#212). */
 export const SURFACE_KINDS = [
   AGENT_ENTRY_KIND,
   SHELL_ENTRY_KIND,
@@ -207,7 +207,7 @@ export function surfacePills(surfaces, visibility = null, nowMs = 0) {
   return kindsWithContent(surfaces).filter(({ kind, count }) => pillIsShown(kind, count, visibility, nowMs));
 }
 
-/** What the ⋮ menu says under a surface's name. A task is not "running" —
+/** What the … menu says under a surface's name. A task is not "running" —
  *  an agent is working on it — so that one kind says what it is doing. */
 const runningWord = (kind, count) =>
   kind === TASKS_ENTRY_KIND ? `${count} in progress` : `${count} running`;
@@ -220,7 +220,7 @@ export function surfaceMenuOptions(surfaces) {
   }));
 }
 
-/** The ⋮'s group of what the agent opened — things to open, each with how
+/** The …'s group of what the agent opened — things to open, each with how
  *  much of it is going on — or null when it has opened nothing. The group is
  *  absent rather than empty: the menu stands on the conversation's settings
  *  alone (core/agentRail.js `surfaceMenuGroupsInFocus`). */

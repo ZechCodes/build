@@ -45,16 +45,19 @@ const taskHeading = `<div class="task-chat-heading">
       <div data-task-chat-meta></div>
       <p class="task-chat-identity" data-task-chat-identity hidden></p>
     </div>
-    <div data-task-chat-actions></div>
+    <div data-task-chat-request></div>
   </div>
 </div>`;
 const projectsBack = projectsBackHtml("task-chat-back");
 const headerSlot = '<span class="task-chat-header-slot" data-task-chat-header-slot></span>';
 const taskOpen = `<button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>`;
 
+/// The bell and More (core/taskChatControls.js), once the task is here.
+const taskActions = '<div data-task-chat-actions></div>';
+
 const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
-  ? `<div class="task-chat-bar">${inboxBackHtml("task-chat-back", "data-task-chat-back data-task-chat-single")}${projectsBack}${taskCrumbs(hosted)}<div class="task-chat-header-actions">${taskOpen}${headerSlot}</div></div>${taskHeading}`
-  : taskBack + taskCrumbs(hosted) + taskHeading + headerSlot + taskOpen}</header>`;
+  ? `<div class="task-chat-bar">${inboxBackHtml("task-chat-back", "data-task-chat-back data-task-chat-single")}${projectsBack}${taskCrumbs(hosted)}<div class="task-chat-header-actions">${taskActions}${taskOpen}${headerSlot}</div></div>${taskHeading}`
+  : taskBack + taskCrumbs(hosted) + taskHeading + taskActions + headerSlot + taskOpen}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
   <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>

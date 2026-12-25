@@ -90,7 +90,7 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
 }
 
 for (const kind of ["project", "workspace"]) {
-  it(`keeps the phone ${kind} conversation scrolling under the glass header`, async () => {
+  it(`keeps the phone ${kind} conversation scrolling under the solid header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkspaceSwitcher(page, basePath, { kind });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -100,12 +100,13 @@ for (const kind of ["project", "workspace"]) {
         return {
           headTop: head.getBoundingClientRect().top, headHeight: head.getBoundingClientRect().height,
           bodyTop: body.getBoundingClientRect().top, paddingTop: parseFloat(getComputedStyle(body).paddingTop),
-          backdrop: getComputedStyle(head).backdropFilter,
+          backdrop: getComputedStyle(head).backdropFilter, background: getComputedStyle(head).backgroundColor,
         };
       });
       expect(bounds.bodyTop).toBeCloseTo(bounds.headTop, 1);
       expect(bounds.paddingTop).toBeGreaterThan(bounds.headHeight);
-      expect(bounds.backdrop).toContain("blur(");
+      expect(bounds.backdrop).toBe("none");
+      expect(bounds.background).toMatch(/^rgb\(/);
     }, { width: 390, height: 844 });
   }, 30_000);
 }

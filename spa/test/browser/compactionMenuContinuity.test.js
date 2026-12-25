@@ -200,9 +200,12 @@ it("keeps the same focused menu inside its bound when Tasks arrive during its op
         topHit: menu.contains(document.elementFromPoint(centerX, box.top + 8)),
         bottomHit: menu.contains(document.elementFromPoint(centerX, box.bottom - 8)),
         paused: animation.playState === "paused",
+        pastPanel: box.right - document.querySelector("#rail-panel").getBoundingClientRect().right,
       };
     });
     expect(opening.paused).toBe(true);
+    // The head is solid (#548), so only its own rule holds the menu to the panel.
+    expect(opening.pastPanel).toBeLessThanOrEqual(0);
     expect(opening.height).toBeCloseTo(menuHeight, 0);
     expect(opening.topHit).toBe(true);
     expect(opening.bottomHit).toBe(false);

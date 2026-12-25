@@ -14,6 +14,7 @@ REPO = Path(__file__).resolve().parents[2]
 RESOURCES = "desktop/src/bridge-http-resources.json"
 REQUEST_SECONDS = 30
 WRITE_SECONDS = 30
+READ_SECONDS = 15
 CHECK_SECONDS = 10
 SIGNED_OUT = 401
 SESSION_GONE = 404
@@ -79,6 +80,17 @@ class BridgeApi:
                 raise
         self.sign_in()  # The bridge turned the call away without acting on it, so asking again is safe.
         return self._call(method, operation, params)
+
+    def read(self, method, **params):
+        """Like `call`, but asks again while a change makes the bridge turn reads away. Never for a write."""
+        deadline = time.monotonic() + READ_SECONDS
+        while True:
+            try:
+                return self.call(method, **params)
+            except BridgeRefused as refusal:
+                if refusal.code != "unavailable" or time.monotonic() >= deadline:
+                    raise
+            time.sleep(0.05)
 
     def _call(self, method, operation, params):
         route = self.routes[method]

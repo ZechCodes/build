@@ -63,7 +63,7 @@ class World:
     def question_address(self, target):
         """The page of a task that asks, and the comment that shows it has the question as it was last asked."""
         task = self.seeder_of(target["project"]).tasks[target["project"], target["task"]]
-        timeline = self._api(target["project"]).call("tasks.get", task_id=task)["timeline"]
+        timeline = self._api(target["project"]).read("tasks.get", task_id=task)["timeline"]
         asked = [entry["id"] for entry in timeline if entry["type"] == "comment" and entry["body"] == self.question(target)]
         return {"hash": self.address(target)["hash"], "comment": asked[-1]}
 
@@ -74,12 +74,12 @@ class World:
     def _read(self, api, seeder):
         tasks, messages, settled = {}, {}, {}
         for project, project_id in seeder.projects.items():
-            for task in api.call("tasks.list", project_id=project_id)["tasks"]:
+            for task in api.read("tasks.list", project_id=project_id)["tasks"]:
                 tasks[task["id"]] = {**{key: task[key] for key in ("title", "body", "status", "state", "assignee")},
                                      "project": project, "touched": task["last_activity_ms"]}
             settled |= {(project, alert["id"]): alert for alert in settled_by_the_person(api, project_id)}
         for (project, agent), chat in seeder.chats.items():
-            page = api.call("thread.page", entity_id=chat["entity"], agent_id=chat["agent"])
+            page = api.read("thread.page", entity_id=chat["entity"], agent_id=chat["agent"])
             for message in from_the_person(page["items"]):
                 messages[project, agent, message["id"]] = message["body"]
         return {"tasks": tasks, "messages": messages, "settled": settled}
@@ -155,7 +155,7 @@ class World:
         agent = seeder.chats[project, PROJECT_AGENT]["agent"]
         agent_voice.comment(seeder.bridge.home / "agents", agent, effect["id"], self.question(effect))
         deadline = time.monotonic() + ASK_SECONDS
-        while not self._api(project).call("tasks.get", task_id=effect["id"])["task"]["has_pending_asks"]:
+        while not self._api(project).read("tasks.get", task_id=effect["id"])["task"]["has_pending_asks"]:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{effect['task']} is not asking again")
             time.sleep(0.1)
@@ -165,7 +165,7 @@ def settled_by_the_person(api, project_id):
     """The alerts a person ended. Before Build had them, answering was a comment on the task."""
     more = {} if api.has("alerts.list") else None
     while more is not None:
-        page = api.call("alerts.list", project_id=project_id, states=["answered", "cleared"], **more)
+        page = api.read("alerts.list", project_id=project_id, states=["answered", "cleared"], **more)
         yield from (alert for alert in page["alerts"] if alert["resolution"]["by"]["kind"] == "user")
         more = {"cursor": page["next_cursor"]} if page["next_cursor"] else None
 

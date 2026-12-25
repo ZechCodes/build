@@ -58,7 +58,7 @@ class Bridge:
     def has(self, method):
         return method != "alerts.list" or self.settled is not None
 
-    def call(self, method, **params):
+    def read(self, method, **params):
         if method == "tasks.list":
             return {"tasks": [{"id": "task-goblin", "title": "Fix it", "body": "", "status": "in_progress",
                                "state": "open", "assignee": None, "last_activity_ms": 1}]}
@@ -79,7 +79,7 @@ class AskedAgainTest(unittest.TestCase):
         one.each_project = lambda: [{"name": "Kettle Recipes", "tasks": [{"title": "Fix it", "asks": "Which one?"}]}]
         timeline = [{"type": "event", "id": "event-1"}, *({"type": "comment", "id": name, "body": body} for name, body in (
             ("comment-1", "Which one?"), ("comment-2", "That one."), ("comment-3", "Which one?"), ("comment-4", "Thanks.")))]
-        one.bridge.api = lambda: SimpleNamespace(call=lambda *_, **__: {"timeline": timeline})
+        one.bridge.api = lambda: SimpleNamespace(read=lambda *_, **__: {"timeline": timeline})
         world = World(SimpleNamespace(bridges=[one.bridge]), [one], account=None)
         self.assertEqual(world.question_address({"project": "Kettle Recipes", "task": "Fix it"}),
                          {"hash": "#/device/goblin/project/proj-1/tasks/task-goblin", "comment": "comment-3"})

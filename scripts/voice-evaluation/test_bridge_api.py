@@ -2,6 +2,7 @@
 
 import time
 import unittest
+from unittest.mock import patch
 
 from bridge_api import BridgeApi, BridgeRefused
 
@@ -25,8 +26,8 @@ class Api(BridgeApi):
         return answer
 
 
-def refused(status):
-    return BridgeRefused("no", status=status)
+def refused(status, code=None):
+    return BridgeRefused("no", code, status)
 
 
 class SignInTest(unittest.TestCase):
@@ -41,6 +42,25 @@ class SignInTest(unittest.TestCase):
             with self.assertRaises(BridgeRefused):
                 api.call("tasks.list", project_id="proj-1")
             self.assertEqual(api.sign_ins, sign_ins)
+
+
+class ReadTest(unittest.TestCase):
+    """A bridge turns a read away while something it depends on is changing."""
+
+    def test_reads_again_once_the_change_is_over(self):
+        api = Api(refused(503, "unavailable"), refused(503, "unavailable"), {"result": {"tasks": []}})
+        self.assertEqual(api.read("tasks.list", project_id="proj-1"), {"tasks": []})
+
+    def test_any_other_refusal_stands(self):
+        api = Api(refused(403, "forbidden"))
+        with self.assertRaises(BridgeRefused):
+            api.read("tasks.list", project_id="proj-1")
+
+    def test_does_not_wait_forever(self):
+        api = Api(*[refused(503, "unavailable")] * 9)
+        with patch("bridge_api.READ_SECONDS", 0), self.assertRaises(BridgeRefused):
+            api.read("tasks.list", project_id="proj-1")
+        self.assertEqual(len(api.paths), 1)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
-import { announced, called, holds, painted } from "./waits.js";
+import { announced, called, holds, painted, watchDatabaseWork } from "./waits.js";
 import { tileName, tileNames } from "./composerTiles.js";
 import { applySettings, chosen, offered, pressSettings, settingsButton } from "./composerSettingsControl.js";
 
@@ -95,6 +95,7 @@ let chatRepository = null;
 // before anything imports it.
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
+const databaseWork = watchDatabaseWork({ IDBDatabase, IDBFactory });
 
 const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -231,14 +232,9 @@ let calls = [];
 let rail = null;
 
 // The rail settles over the disk: its row, and the conversation in it —
-// every record it opens is a turn. Each turn waits out a read of the cache
-// too: a timer turn alone can pass before the store has answered one.
-const flush = async () => {
-  for (let i = 0; i < 12; i++) {
-    await new Promise((done) => setTimeout(done, 0));
-    await readCached({ deviceId: "dev-1", entityId: "", kind: "flush-probe" });
-  }
-};
+// every record it opens is a turn, and a slow machine needs more of them.
+const turn = () => new Promise((done) => setTimeout(done, 0));
+const flush = () => databaseWork.quiet(turn, 12);
 
 const finishTitleMotion = async (titleElement) => {
   for (let turn = 0; turn < 80 && titleElement.dataset.titleMotion; turn += 1) {
@@ -2744,7 +2740,8 @@ describe("the strip's watched agents (#105)", () => {
     rail.dispose();
     rail = mountAgentRail(railHost(), railAddress({ ...address, openAgentId: agentId, panelOpen: true }));
     await vi.waitFor(() => expect(bubbleOf(agentId)?.classList.contains("active")).toBe(true));
-    await waitForRailPaint(() => expect(watchItem()).toBeTruthy());
+    // The eye stands once the cache has said the device keeps no levels.
+    await painted(watchItem, railHost());
   };
 
   beforeEach(async () => {

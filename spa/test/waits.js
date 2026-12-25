@@ -71,3 +71,42 @@ export const holds = (assertion) => () => {
 export async function passesSettled(sync, deviceId) {
   for (let pass = sync.passInFlight(deviceId); pass; pass = sync.passInFlight(deviceId)) await pass;
 }
+
+/** Watches the IndexedDB work a page does, so a test can wait for the reads
+ *  and writes themselves rather than for a number of turns: how many turns a
+ *  database step takes depends on the machine. Takes the classes the test
+ *  installed, and counts every open and transaction from then on. */
+export function watchDatabaseWork({ IDBDatabase, IDBFactory }) {
+  let outstanding = 0;
+  let started = 0;
+  const follow = (work, endings) => {
+    outstanding += 1;
+    started += 1;
+    let ended = false;
+    const end = () => {
+      if (!ended) outstanding -= 1;
+      ended = true;
+    };
+    for (const ending of endings) work.addEventListener(ending, end);
+    return work;
+  };
+  const { open } = IDBFactory.prototype;
+  IDBFactory.prototype.open = function (...args) {
+    return follow(open.apply(this, args), ["success", "error"]);
+  };
+  const { transaction } = IDBDatabase.prototype;
+  IDBDatabase.prototype.transaction = function (...args) {
+    return follow(transaction.apply(this, args), ["complete", "abort"]);
+  };
+
+  /** Settles after `turns` turns in a row with no database work in them: a
+   *  read may be followed by another once its answer has been used. */
+  const quiet = async (turn, turns) => {
+    for (let idle = 0; idle < turns;) {
+      const before = started;
+      await turn();
+      idle = outstanding || started !== before ? 0 : idle + 1;
+    }
+  };
+  return { quiet };
+}

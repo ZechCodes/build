@@ -12,9 +12,15 @@ mod paging;
 mod rendering;
 mod secrets;
 mod sent_messages;
+mod user_messages;
 
 pub use secrets::{MessageSecret, MessageSecretScope, SecretEnvironment};
 pub use sent_messages::SentMessageFacts;
+#[cfg(test)]
+pub(crate) use user_messages::tests as user_message_cases;
+pub use user_messages::{
+    UserMessageCandidate, UserMessageMark, UserMessagePage, USER_MESSAGE_PAGE,
+};
 
 pub use context_reading::ContextReading;
 use conversation::empty_agent;
@@ -29,10 +35,11 @@ pub use items::{
     ArtifactKind, CompactionDetail, DiffViewingMode, DocAnchor, DocComment, DocCommentState,
     EventClass, MessageAnchor, MessageAttachment, MessageDeliveryStatus, MessageOption,
     MessageOptionDraft, MessageOutcome, MessageRole, MessageSource, NewPost, NoticeActor,
-    OptionChoice, SelectionSide, SessionLoss, TaskAction, TaskEnvelope, TaskNotice, ThreadDetail,
-    ThreadEvent, ThreadEventDraft, ThreadEventKind, ThreadItem, ThreadLink, ThreadMessage,
-    ToolCallOutcome, ViewingContext, ViewingContextItem, WebhookProvenance, AGENT_MESSAGE_REASON,
-    EVENT_ROLE, MAX_MESSAGE_OPTIONS, MAX_OPTION_LABEL_CHARS, MAX_OPTION_MESSAGE_BYTES,
+    NoticeWake, OptionChoice, SelectionSide, SessionLoss, TaskAction, TaskEnvelope, TaskNotice,
+    ThreadDetail, ThreadEvent, ThreadEventDraft, ThreadEventKind, ThreadItem, ThreadLink,
+    ThreadMessage, ToolCallOutcome, ViewingContext, ViewingContextItem, WebhookProvenance,
+    AGENT_MESSAGE_REASON, EVENT_ROLE, MAX_MESSAGE_OPTIONS, MAX_OPTION_LABEL_CHARS,
+    MAX_OPTION_MESSAGE_BYTES,
 };
 pub use metadata::{ConversationHit, ConversationQuery, ItemMetadata, WorktreeScope};
 use paging::default_query_limit;

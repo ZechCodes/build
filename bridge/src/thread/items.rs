@@ -783,6 +783,36 @@ pub struct ThreadMessage {
     /// written again hands nothing on twice.
     #[serde(skip)]
     pub new_post: Option<NewPost>,
+    /// The agent this notice is on its way to wake. The store records it beside
+    /// the message, so a restart before the agent is woken still wakes it.
+    /// Neither the record nor the wire carries it.
+    #[serde(skip)]
+    pub wake: Option<NoticeWake>,
+}
+
+/// Whom a notice from Build wakes, and how soon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeWake {
+    pub agent_id: String,
+    /// The agent is waiting to hear this, so it skips the settle window.
+    pub at_once: bool,
+}
+
+impl NoticeWake {
+    /// Wake `agent_id` once the settle window ends.
+    pub fn settled(agent_id: &str) -> Self {
+        Self {
+            agent_id: agent_id.to_owned(),
+            at_once: false,
+        }
+    }
+
+    pub fn at_once(agent_id: &str) -> Self {
+        Self {
+            at_once: true,
+            ..Self::settled(agent_id)
+        }
+    }
 }
 
 /// What an agent's post reports, as far as its owner is concerned.

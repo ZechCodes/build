@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.70.0");
+    expect(versions.current).toBe("3.71.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -535,10 +535,15 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(pages.capabilities).toEqual([...peerVoice.capabilities, ...library].sort());
     // 3.69.0 adds alerts and attention levels.
     const alerts = ["alerts.answer", "alerts.clear", "alerts.list", "alerts.v1", "conversation.set_level", "tasks.set_level"];
-    expect(manifest.api_version).toBe("3.69.0");
-    expect(manifest.verbs).toEqual([...pages.verbs, ...alerts.filter((name) => name !== "alerts.v1")].sort());
-    expect(manifest.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
-    // 3.70.0 adds only Voice names, which the static greeting leaves out.
+    const alerting = readJson(`${apiDirectory}history/verbs-3.69.json`);
+    expect(alerting.api_version).toBe("3.69.0");
+    expect(alerting.verbs).toEqual([...pages.verbs, ...alerts.filter((name) => name !== "alerts.v1")].sort());
+    expect(alerting.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
+    // 3.70.0 says where the user's own messages are.
+    expect(manifest.api_version).toBe("3.70.0");
+    expect(manifest.verbs).toEqual([...alerting.verbs, "thread.user_messages"].sort());
+    expect(manifest.capabilities).toEqual([...alerting.capabilities, "thread.user_messages"].sort());
+    // 3.71.0 adds only Voice names, which the static greeting leaves out.
     expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 

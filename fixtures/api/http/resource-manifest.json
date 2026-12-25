@@ -195,6 +195,7 @@
       "thread_page",
       "thread_post",
       "thread_revision",
+      "thread_user_messages",
       "user_present",
       "webhooks_calls",
       "webhooks_delete",
@@ -3744,6 +3745,26 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ThreadRevisionParams",
         "result": "ThreadRevision"
+      }
+    },
+    {
+      "method": "thread.user_messages",
+      "operationId": "thread_user_messages",
+      "verb": "POST",
+      "path": "/v1/entities/{entity_id}/user-message-queries",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "ThreadUserMessagesParams",
+        "result": "UserMessageList"
       }
     },
     {

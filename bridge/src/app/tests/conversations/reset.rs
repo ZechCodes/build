@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::AppMutex;
 
-fn reset_params(state: &AppState, owner: &str) -> Value {
+pub(super) fn reset_params(state: &AppState, owner: &str) -> Value {
     let agent = state.entity_agents(owner).unwrap().primary().unwrap();
     json!({
         "project_id": state.projects.project_id_of(owner).unwrap(),
@@ -384,7 +384,8 @@ fn assert_reset_reads_available(
     let mut attachment_params = params.clone();
     attachment_params["path"] = attachment.clone();
     for (method, params) in [
-        ("thread.page", params),
+        ("thread.page", params.clone()),
+        ("thread.user_messages", params),
         ("thread.activity", activity),
         ("thread.operation", operation),
         ("thread.attachment", attachment_params),

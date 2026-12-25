@@ -328,8 +328,8 @@ restricted caller constructors, cancellation and adapter handoff.
 - It answers signaling (`rtc.*`) and attachment writes at once, without
   queueing, so a negotiation never waits behind other work.
 
-The twelve SQL-lane methods (`thread.page`, `thread.activity`, `thread.operation`,
-`thread.revision`, `tasks.list`, `tasks.get`, `tasks.waiting_on.blocks`,
+The thirteen SQL-lane methods (`thread.page`, `thread.activity`, `thread.operation`,
+`thread.revision`, `thread.user_messages`, `tasks.list`, `tasks.get`, `tasks.waiting_on.blocks`,
 `tasks.filterChoices`, `tasks.counts`, `tasks.lookup`, `writes.status` and
 `writes.subscribe`) enter a separate lane
 before terminal or write admission. `execution/sql.rs` owns eight dedicated
@@ -2228,22 +2228,25 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.70.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.70.0 adds `voice.context.v1` to authorized Voice Openings and a verified
+  `3.71.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.71.0 adds `voice.context.v1` to authorized Voice Openings and a verified
   peer's greeting, so voice can start with the names of the user's devices,
   environments and projects (#1941). It also adds the app's `build.end_turn`
   frame, which ends a turn that has reached a request limit (#1968), and
   `build.speech_ignored`, `build.speech_resumed` and `build.answer`, for speech
   the model ignored (#1969). Those have no capability of their own, because no
-  release has had 3.70.0 without them.
+  release has had 3.71.0 without them.
+  3.70.0 adds `thread.user_messages` (#462), its own capability and an optional
+  operation; the opening lists all 205. See
+  [Where the user's messages are](#where-the-users-messages-are).
   3.69.0 adds alerts and attention levels (#423, #424): `alerts.list`, `alerts.answer`, `alerts.clear`,
   `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
   optional `level` and `alert` fields on the records that will carry them. All of
   it sits behind `alerts.v1`, which `ALERTS_ENABLED` in
   `bridge/src/api/v1/alerts.rs` turned on with #426. Off, the verbs refuse as
   unsupported and nothing is pushed. What the bridge does behind them is in
-  [Alerts and levels](#alerts-and-levels). The manifest has 204
-  operations and the opening lists them all. The rules are in
+  [Alerts and levels](#alerts-and-levels). The 3.69.0 opening
+  listed 204 operations. The rules are in
   [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>).
   3.68.0 adds `project.library`, `project.page` and `project.asset_read`, and
   the event `project.library_changed` (#410). Each method name is its
@@ -3072,6 +3075,10 @@ store tests both run.
   owner raises an ask for the user. A plain comment on a muted task goes to the
   owner as an ordinary tracker notice. `courier.rs` delivers the queues and
   wakes the owner. A notice overtaken by an answer is followed by a correction.
+- **What the agent that asked is told.** Its ask was answered, dismissed or
+  withdrawn. It stopped to wait for that, so `write_awaited_notice` starts its
+  turn at once and any notice still settling goes with it. Everything the
+  courier tells an owner waits out the 30-second settle window.
 - **Agent tools.** `post_thread_message` and `comment_task` take an `alert`.
   `list_alerts`, `answer_alert` and `clear_alert` (`mcp/alert_tools.rs`,
   `app/alerts/agent_tools.rs`) work on alerts the caller raised or holds. The
@@ -3937,7 +3944,7 @@ thread and the saved roster that a failed owner save restores.
 The published shared history prunes the same prefix by creation sequence,
 including rows outside the resident tail. The retained floor also rejects late
 row updates below it. Unchanged history items remain shared.
-`thread.page`, `thread.activity` and push tips expose optional
+`thread.page`, `thread.activity`, `thread.user_messages` and push tips expose optional
 `history_start_sequence`, the inclusive retained creation-sequence floor.
 Absent means no declared trim. The SPA discards the removed prefix and its
 repair targets, preserves the maximum floor only within one generation, and
@@ -3962,6 +3969,27 @@ Set `retention.enabled=false` for hourly count-only history reports while leavin
 orphan cleanup active. For an offline detailed report, copy the tasks directory
 first, then run `cargo run --example retention_report -- <copied-tasks-directory>`.
 Opening that copy initializes its schema; it never starts the daemon or prunes.
+
+#### Where the user's messages are
+
+`thread.user_messages` lists the user's own messages in one conversation, oldest
+first: id, sequence and time, never the text. It serves the markers beside a
+chat, which must cover messages the client has not loaded. Pages hold up to 500.
+`through_sequence` is the next call's `after_sequence`; a finished read answers
+the conversation's last sequence, so a later call asks only for what is new.
+`thread_id` names the generation, and nothing below the history floor is listed.
+
+The user's role alone does not make a message the user's. Another agent's
+message, a Build notice, a task action, an assignment nobody added a note to, a
+pressed suggestion and a dismissed failed send are all left out, as the app
+leaves them out. `fixtures/api/user-messages.json` holds the cases, and both
+the bridge and the app run them.
+
+The partial index `thread_items_user_messages` holds everything a page needs, so
+the read opens only messages that handed over a task. Its predicate and columns
+are guarded with `json_valid`: a malformed row is nobody's message and cannot
+fail the index build or a write. `Store::open` builds it when it is missing or
+its definition changed (`store/user_messages.rs`); it is no schema version.
 
 #### Machine readings
 
@@ -6263,6 +6291,18 @@ its screen. A late delivery writeback, provider Working snapshot or MCP
 progress report cannot start it again after EOF. Checkout abandonment clears
 the marks on the detached roster when its tabs retire. Failed delivery and
 idle demotion clear a working mark whose session never opened or has gone.
+
+A notice from Build is stored at once, but its wake waits out the settle window
+in memory. The transaction that stores the notice also writes a `notice_wakes`
+row (`bridge/src/store/notice_wakes.rs`), so a stop or a crash inside the window
+loses nothing. `resume_after_restart` asks the store which of those messages
+still wait and queues one ordinary turn per agent
+(`app/runtime/resume/waiting_notices.rs`), at once if one of them is an ending
+the agent waits for. It skips an agent the roster already resumed, a removed
+agent, a missing checkout, an archived project and an ask its owner no longer
+holds. A roll that opts out of resuming leaves the rows for the next start. A
+message stored before the table existed has no row and wakes nobody; it goes
+with the agent's next turn. The restart notice and reminders have no row either.
 
 The shutdown and crash rosters drive restart admission. After startup queues
 eligible resumptions, it durably clears any marks without a live session or
@@ -9104,6 +9144,18 @@ Words written beside a staged secret are never sent without it.
   open or scroll. An empty answer with `has_more: false` is kept as
   `historyCheckedFrom` for that floor and generation, so the offer is not
   repeated; without a retained floor it says only that none are stored (#368).
+  The markers at a chat's right edge cover every message the user sent, loaded
+  or not (#462). The loaded window speaks for itself; `userMarks` in the same
+  record says where the user's messages above it are, from
+  `thread.user_messages` (`core/userMessageMarks.js`). It is read only while
+  history the window does not hold is not covered, and only from where the last
+  read ended. Every page is written at once, so the markers appear together.
+  Messages sent or received later join through the window, with no list read.
+  A reset, the history floor and dismissals trim the list with the window. The
+  lit marker is matched by message, never by position. Pressing a marker above
+  the window reads full pages into the record without drawing them, then goes
+  there once (`core/userMarkJump.js`). Without the capability the markers cover
+  the loaded messages only.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any

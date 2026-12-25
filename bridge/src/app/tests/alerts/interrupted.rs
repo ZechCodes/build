@@ -47,11 +47,13 @@ fn an_answer_waits_for_an_archived_project_to_come_back() {
     let before = scene.told().len();
     scene.answer(&alert, "Ship it.", "op-1");
     scene.drop_workspaces();
+    scene.close_session();
     scene.call("project.archive", project.clone());
     scene.step();
     assert_eq!(scene.told().len(), before, "nothing reaches it there");
 
     scene.call("project.restore", project);
+    scene.log = scene.listens(&scene.who, AgentStatus::Waiting);
     scene.step();
     scene.step();
     assert_eq!(scene.told().len(), before + 1);

@@ -7,6 +7,7 @@ use crate::thread::{PageCut, Thread};
 use super::super::dismissals;
 use super::super::read::{
     activity_page_limit, activity_span_params, thread_page_forward_limit, thread_page_limit,
+    UserMessageQuery,
 };
 use super::conversation_error;
 
@@ -179,4 +180,28 @@ pub(super) fn activity(
         &thread.activity_between(from, through, before, rows),
         limit,
     ))
+}
+
+pub(super) fn user_messages(
+    transaction: Option<&ReadTransaction<'_>>,
+    thread: &Thread,
+    params: &Value,
+) -> Result<Value, String> {
+    let Some(transaction) = transaction else {
+        let query = UserMessageQuery::new(params, thread.history_start_sequence);
+        if thread.forward_page_reaches_stored_history(query.after) {
+            return Err("this conversation's history is not stored".into());
+        }
+        return Ok(query.answer(thread, thread.user_messages_after(query.after, query.limit)));
+    };
+    let floor = transaction
+        .thread_retention_boundary(&thread.agent.id)
+        .map_err(conversation_error)?
+        .filter(|boundary| boundary.thread_id == thread.id)
+        .map(|boundary| boundary.history_start_sequence);
+    let query = UserMessageQuery::new(params, floor);
+    let page = transaction
+        .user_messages_after(&thread.agent.id, query.after, query.limit)
+        .map_err(conversation_error)?;
+    Ok(query.answer(thread, page))
 }

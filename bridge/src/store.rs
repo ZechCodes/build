@@ -94,6 +94,7 @@ pub use mutations::{
     ProjectDeletionPlan,
 };
 pub use writer::StoreWriter;
+mod notice_wakes;
 mod operations;
 mod read_agents;
 mod read_pool;
@@ -144,6 +145,7 @@ pub use waiting_on::{
     DependentsPage, WaitingOnEdge, WaitingOnPage,
 };
 mod terminal_attention;
+mod user_messages;
 mod user_session;
 mod workspace_lifecycle;
 pub use workspace_lifecycle::IdleDigestsSent;
@@ -579,6 +581,7 @@ impl Store {
         retention::upgrade_agent_conversation_index(&conn)?;
         conn.execute_batch(SCHEMA)?;
         retention::ensure_chat_turn_indexes(&conn)?;
+        user_messages::ensure_index(&conn)?;
         schema::ensure_tracker_task_row_version(&mut conn)?;
         conn.execute_batch(task_custody::SCHEMA)?;
         ensure_operation_receipt_columns(&conn)?;
@@ -609,6 +612,7 @@ impl Store {
         tracker_asks::install(&conn)?;
         task_filing::install(&conn)?;
         alerts::install(&conn)?;
+        notice_wakes::install(&conn)?;
         webhook_inbox::install(&conn)?;
         webhook_hooks::install(&conn)?;
         webhook_outcome_rejections::install(&conn)?;

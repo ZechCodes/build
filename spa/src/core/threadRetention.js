@@ -12,6 +12,12 @@ const retainedItem = (item, floor) =>
 const historyRemainsAbove = (first, floor, window) =>
   !!first && Number(first.data.sequence) > floor && window.olderItemsRemain === true;
 
+/// Where the reader's own messages are (core/userMessageMarks.js) is cut at the
+/// floor too: a pruned message has no row to go to.
+const retainedMarks = ({ userMarks }, floor) => (userMarks
+  ? { userMarks: { ...userMarks, messages: userMarks.messages.filter(({ sequence }) => sequence >= floor) } }
+  : {});
+
 export function trimThreadHistory(window, page) {
   if (!window || mismatchedGeneration(window, page)) return window;
   const floor = Math.max(Number(window.historyStartSequence || 0), threadHistoryStart(page));
@@ -24,6 +30,7 @@ export function trimThreadHistory(window, page) {
     ...(first && repairThrough ? { repairThrough } : {}),
     items,
     historyStartSequence: floor,
+    ...retainedMarks(window, floor),
     activityDigests: (window.activityDigests || []).filter((digest) => digest.from_sequence >= floor),
     deliveredSequence: Math.max(Number(window.deliveredSequence || 0), floor - 1),
     olderItemsRemain: historyRemainsAbove(first, floor, window),

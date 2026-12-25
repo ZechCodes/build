@@ -1,6 +1,6 @@
 {
-  "api_version": "3.69.0",
-  "commit": "d5ad3f4b",
+  "api_version": "3.70.0",
+  "commit": "de7dfc94",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -182,6 +182,7 @@
     "thread.page",
     "thread.post",
     "thread.revision",
+    "thread.user_messages",
     "user.present",
     "webhooks.calls",
     "webhooks.delete",
@@ -507,6 +508,7 @@
     "thread.post",
     "thread.retention",
     "thread.revision",
+    "thread.user_messages",
     "threads.dismissFailed",
     "threads.leanActivity",
     "threads.newestDeltaPagination",

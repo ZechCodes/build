@@ -4295,6 +4295,94 @@ describe("reading back past the top of a paged conversation", () => {
   });
 });
 
+// #462: a marker for every message the reader sent, loaded or not.
+describe("markers for the reader's messages above the window", () => {
+  const LISTS_USER_MESSAGES = Object.freeze({ api_version: "3.70.0", capabilities: ["thread.user_messages"] });
+  const written = (sequence, role = "agent") => ({ type: "message", data: { sequence, role, body: `message ${sequence}` } });
+  const railBody = () => railHost().querySelector("#rail-body");
+  const markers = () => [...railBody().querySelectorAll(".thread-user-tick")].map(({ dataset }) => dataset.key);
+  const busy = () => [...railBody().querySelectorAll('.thread-user-tick[aria-busy="true"]')].map(({ dataset }) => dataset.key);
+  const press = (key) => railBody().querySelector(`.thread-user-tick[data-key="${key}"]`).click();
+  /** What the bridge holds: the reader spoke at 2, 40 and 98. */
+  const history = Array.from({ length: 99 }, (_, index) => written(index + 1, [2, 40, 98].includes(index + 1) ? "user" : "agent"));
+  let olderPage;
+
+  const longConversation = () => {
+    olderPage = async ({ before_sequence: before, limit = 20 }) => {
+      const eligible = history.filter(({ data }) => data.sequence < before);
+      const items = eligible.slice(-limit);
+      return { items, thread_total: 99, thread_last_sequence: 99, oldest_sequence: items[0].data.sequence, has_more: eligible.length > items.length };
+    };
+    bridge.call = vi.fn(async (method, params) => {
+      calls.push({ method, params });
+      if (method === "models.list") return catalog;
+      if (method === "thread.page") return olderPage(params);
+      if (method === "thread.user_messages") {
+        const messages = history.filter(({ data }) => data.role === "user" && data.sequence > params.after_sequence)
+          .map(({ data }) => ({ id: `m-${data.sequence}`, sequence: data.sequence, created_at: "2026-01-01T00:00:00Z" }));
+        return { thread_id: null, messages, through_sequence: 99, has_more: false, history_start_sequence: 0 };
+      }
+      return {};
+    });
+    payload = branchRow({ agents: [agent()], run: { run_id: "run-3", thread: {
+      sessions: [], items: history.slice(-2), thread_total: 99, thread_last_sequence: 99, oldest_sequence: 98, has_more: true,
+    } } });
+  };
+  const mountMarked = async () => {
+    await greetWatchingBridge(async () => LISTS_USER_MESSAGES, { deviceId: "dev-1" });
+    longConversation();
+    await mount();
+    await vi.waitFor(() => expect(markers()).toEqual(["2", "40", "98"]));
+  };
+  afterEach(() => forgetGreetings());
+
+  it("draws them all once the list arrives, with no history read", async () => {
+    await mountMarked();
+    expect(callsTo("thread.page")).toEqual([]);
+    expect(callsTo("thread.user_messages").map(({ params }) => params.after_sequence)).toEqual([0]);
+  });
+
+  it("keeps the same markers, and asks nothing more, as history loads", async () => {
+    await mountMarked();
+    railBody().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(callsTo("thread.page").length).toBeGreaterThan(0));
+    await flush();
+    expect(markers()).toEqual(["2", "40", "98"]);
+    expect(callsTo("thread.user_messages")).toHaveLength(1);
+  });
+
+  it("draws the loaded message's marker alone on an older bridge", async () => {
+    longConversation();
+    await mount();
+    await flush();
+    expect(markers()).toEqual(["98"]);
+    expect(callsTo("thread.user_messages")).toEqual([]);
+  });
+
+  it("loads the history down to the message pressed, in full pages, and goes to it", async () => {
+    await mountMarked();
+    press("2");
+    expect(busy()).toEqual(["2"]);
+    await vi.waitFor(() => expect(railBody().querySelector('.thread-message.user[data-sequence="2"]')).toBeTruthy());
+    expect(callsTo("thread.page").map(({ params }) => params.limit)).toEqual([200]);
+    expect(busy()).toEqual([]);
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it("says once that a message could not be loaded, and tries again on the next press", async () => {
+    await mountMarked();
+    const read = olderPage;
+    olderPage = async () => { throw new Error("offline"); };
+    press("40");
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
+    expect(notifyError.mock.calls).toEqual([["Could not load that message", "Press its marker to try again."]]);
+    expect(busy()).toEqual([]);
+    olderPage = read;
+    press("40");
+    await vi.waitFor(() => expect(railBody().querySelector('.thread-message.user[data-sequence="40"]')).toBeTruthy());
+  });
+});
+
 // The number on a folded run is the bridge's count of the whole run, and the
 // window is what carries it: a page says what each run totals, and every later
 // paint — a poll's delta, a repaint of the payload in hand, the window read

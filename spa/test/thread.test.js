@@ -605,6 +605,25 @@ describe("provisional items in the thread record", () => {
     expect(merged[1].data.body).toBe("reshipped");
   });
 
+  it("replaces a provisional item that arrived in the same batch as its message", () => {
+    const real = { type: "message", data: { sequence: 4, role: "user", body: "ship it", operation_id: "op-1" } };
+    expect(mergeThreadItems([item(1, "a")], [sent("op-1", "ship it"), real]).map(threadItemKey)).toEqual(["1", "4"]);
+  });
+
+  // A jump to an old message folds in a hundred pages of 200 (#462), so what
+  // one arrival costs must not grow with what is already held.
+  it("reads what is held a few times over, however many items arrive", () => {
+    let reads = 0;
+    const counted = (sequence) => {
+      const { type, data } = item(sequence, "held");
+      return { type, get data() { reads += 1; return data; } };
+    };
+    const held = Array.from({ length: 2000 }, (_, index) => counted(index + 201));
+    const merged = mergeThreadItems(held, Array.from({ length: 200 }, (_, index) => item(index + 1, "older")));
+    expect(merged).toHaveLength(2200);
+    expect(reads / held.length).toBeLessThan(40);
+  });
+
   it("drops a provisional item by its operation, for a send that was refused", () => {
     const held = [item(1, "a"), sent("op-1", "ship it")];
     expect(withoutProvisionalItem(held, "op-1").map(threadItemKey)).toEqual(["1"]);

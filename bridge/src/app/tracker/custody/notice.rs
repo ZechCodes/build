@@ -8,6 +8,7 @@ use crate::app::transactions::AgentWrite;
 use crate::orchestrator::ActiveRun;
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
 use crate::templates::{fill, CUSTODY_MESSAGE_FOOTER, MESSAGE_CUSTODY};
+use crate::thread::NoticeWake;
 use crate::tracker::COLUMNS;
 use std::path::PathBuf;
 
@@ -27,11 +28,11 @@ impl AgentWrite<'_> {
         let agent = address.conversation_id;
         if self.uses_candidate() {
             let mut roster = self.roster_copy(&owner)?;
-            post_custody(&mut roster, &agent, body)?;
+            post_custody(&mut roster, &agent, &addressed.agent_id, body)?;
             self.save_custody_roster(&owner, &agent, roster, delivery)?;
         } else {
             let mut run = self.take_run(&owner)?;
-            if let Err(error) = post_custody(&mut run.agents, &agent, body) {
+            if let Err(error) = post_custody(&mut run.agents, &agent, &addressed.agent_id, body) {
                 self.runs.insert(owner, run);
                 return Err(error);
             }
@@ -51,7 +52,7 @@ impl NewOwner {
     pub(super) fn prepare(mut run: ActiveRun, root: PathBuf, body: String) -> Result<Self, String> {
         let pin = run.pinned_agent_id.as_deref().expect("new coordinator");
         locate_conversations(&mut run.agents, &run.worktree.path);
-        post_custody(&mut run.agents, pin, body)?;
+        post_custody(&mut run.agents, pin, pin, body)?;
         let agent = run.agents.by_id(pin).expect("new coordinator");
         let addressed = AddressedAgent {
             entity_id: run.run.id.0.clone(),
@@ -94,11 +95,16 @@ impl NewOwner {
     }
 }
 
-fn post_custody(roster: &mut AgentRoster, agent: &str, body: String) -> Result<(), String> {
-    roster
-        .resolve_mut(Some(agent))?
-        .thread
-        .post_user_from_build(body, crate::store::now_rfc3339());
+/// Put `body` on `conversation`, to wake `agent`.
+fn post_custody(
+    roster: &mut AgentRoster,
+    conversation: &str,
+    agent: &str,
+    body: String,
+) -> Result<(), String> {
+    let thread = &mut roster.resolve_mut(Some(conversation))?.thread;
+    thread.post_user_from_build(body, crate::store::now_rfc3339());
+    thread.wake_for_last_message(NoticeWake::settled(agent));
     Ok(())
 }
 

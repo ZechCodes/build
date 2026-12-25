@@ -4,9 +4,12 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   jumpToUserMessage,
+  paintThreadEntries,
   scheduleUserMessageTickSync,
+  showUserTickLoading,
   syncUserMessageTicks,
   threadHtml,
+  timelineEntries,
 } from "../src/core/thread.js";
 
 const styles = readFileSync(resolve("src/styles.css"), "utf8");
@@ -186,5 +189,54 @@ describe("grouped user message navigator", () => {
     expect(edge.type).toBe("button");
     expect(jumpToUserMessage({ target: edge.querySelector("span") })).toBe(true);
     expect(scroller.scrollTo).toHaveBeenCalledWith({ top: -880, behavior: "smooth" });
+  });
+});
+
+describe("ticks for messages that are not loaded", () => {
+  const message = (sequence, role = "user") => ({ type: "message", data: { sequence, role, body: `Message ${sequence}` } });
+  const listed = Array.from({ length: 20 }, (_, index) => ({ sequence: index + 1, created_at: "2026-01-01T00:00:00Z" }));
+
+  function mountPart(items) {
+    document.body.innerHTML = '<div id="scroller" style="scroll-padding-top:20px"></div>';
+    const scroller = document.querySelector("#scroller");
+    scroller.scrollTo = vi.fn();
+    scroller.getBoundingClientRect = () => ({ top: 100 });
+    paintThreadEntries(scroller, timelineEntries(items, "Agent", "t-1", [], { userMarksAbove: listed }));
+    return scroller;
+  }
+  const activeKey = (scroller) => scroller.querySelector(".thread-user-tick.active")?.dataset.key;
+  const put = (scroller, ...tops) => {
+    [...scroller.querySelectorAll(".thread-message.user")].forEach((row, index) => { row.getBoundingClientRect = () => ({ top: tops[index] }); });
+    syncUserMessageTicks(scroller);
+  };
+
+  it("marks the message in view by which message it is", () => {
+    const scroller = mountPart([message(30, "agent"), message(31), message(32), message(33, "agent")]);
+    put(scroller, 0, 110);
+    expect(activeKey(scroller)).toBe("32");
+    put(scroller, 0, 500);
+    expect(activeKey(scroller)).toBe("31");
+    put(scroller, 300, 500);
+    expect(activeKey(scroller)).toBe("20");
+  });
+
+  it("marks the last message above when none of the reader's is loaded", () => {
+    expect(activeKey(mountPart([message(30, "agent")]))).toBe("20");
+  });
+
+  it("asks for a message that is not loaded, and shows it loading across a repaint", () => {
+    const scroller = mountPart([message(30, "agent")]);
+    const load = vi.fn(), arrived = vi.fn();
+    const tick = scroller.querySelector('.thread-user-tick[data-key="15"]');
+    expect(jumpToUserMessage({ target: tick }, { load, arrived })).toBe(true);
+    expect(load).toHaveBeenCalledExactlyOnceWith(15);
+    expect(arrived).not.toHaveBeenCalled();
+    const busy = () => [...scroller.querySelectorAll('[aria-busy="true"]')].map(({ dataset }) => dataset.key);
+    showUserTickLoading(scroller, 15);
+    expect(busy()).toEqual(["15"]);
+    paintThreadEntries(scroller, timelineEntries([message(30, "agent"), message(31)], "Agent", "t-1", [], { userMarksAbove: listed }));
+    expect(busy()).toEqual(["15"]);
+    showUserTickLoading(scroller, null);
+    expect(busy()).toEqual([]);
   });
 });

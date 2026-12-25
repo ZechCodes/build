@@ -320,7 +320,7 @@ fn assert_resume_delivery_and_clock(state: &mut AppState, owner: &str, agent: &s
     );
 }
 
-fn boot(root: &Path) -> AppState {
+pub(super) fn boot(root: &Path) -> AppState {
     rooted(root)
         .with_config(root.join("config.json"))
         .unwrap()
@@ -383,13 +383,13 @@ fn begin_interrupted_report(state: &mut AppState, owner: &str, agent: &str) {
     state.start_agent_working(owner, agent, &now_rfc3339());
 }
 
-fn mark_session_live(state: &mut AppState, owner: &str, agent: &str) {
+pub(super) fn mark_session_live(state: &mut AppState, owner: &str, agent: &str) {
     state.edit_agent_record("mark test session live", owner, agent, |agent| {
         agent.state = AgentLifecycle::Live;
     });
 }
 
-fn install_harness(state: &mut AppState, owner: &str, agent: &str) -> TabKey {
+pub(super) fn install_harness(state: &mut AppState, owner: &str, agent: &str) -> TabKey {
     install_session(
         state,
         owner,

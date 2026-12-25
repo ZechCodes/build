@@ -11,6 +11,7 @@ use crate::app::AppMutex;
 use crate::resume::{LiveRoster, ResumeRoster, LIVE_ROSTER_FILE, OPT_OUT_FILE};
 
 mod stall_activity;
+mod waiting_notices;
 
 fn revision_621_restart_abandons_recovery(stage: &str) {
     let mut fixture = standing();

@@ -27,6 +27,7 @@ pub const SQL_READ_METHODS: &[&str] = &[
     "thread.activity",
     "thread.operation",
     "thread.revision",
+    "thread.user_messages",
     "alerts.list",
     "tasks.list",
     "tasks.counts",

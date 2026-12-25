@@ -20,7 +20,7 @@ mod mcp;
 mod pages;
 pub(in crate::app) use attachments::{AttachmentOwner, AttachmentReadContext, AttachmentReadFence};
 pub(in crate::app) use mcp::{McpHistoryQuery, McpHistoryWork};
-use pages::{activity, page};
+use pages::{activity, page, user_messages};
 
 #[derive(Clone, Default)]
 pub(in crate::app) struct ThreadReadContext {
@@ -181,6 +181,7 @@ impl ThreadReadContext {
             "thread.page" => page(transaction, &thread, params),
             "thread.activity" => activity(transaction, &thread, params),
             "thread.operation" => self.operation(transaction, &owner, params),
+            "thread.user_messages" => user_messages(transaction, &thread, params),
             _ => Err(format!("unknown method: {method}")),
         }?;
         if matches!(method, "thread.page" | "thread.activity") {
@@ -343,7 +344,7 @@ fn restore_read_counters(
         "thread.page" => transaction
             .thread_item_count(&thread.agent.id)
             .map_err(conversation_error)?,
-        "thread.activity" => 0,
+        "thread.activity" | "thread.user_messages" => 0,
         _ => return Ok(()),
     };
     let sequence = transaction

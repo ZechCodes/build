@@ -582,3 +582,17 @@ describe("overlapping thread pages", () => {
     });
   });
 });
+
+describe("the list of the user's own messages", () => {
+  it("is read again after a dismissal delta that was cut short", async () => {
+    const userMarks = { through: 90, messages: [{ sequence: 3, created_at: "" }] };
+    await cache.writeCached(address, { ...windowAt(message(90, "held")), olderItemsRemain: true, userMarks });
+    const call = vi.fn()
+      .mockResolvedValueOnce({ items: [message(91, "new")], thread_last_sequence: 91, dismissals_truncated: true })
+      .mockResolvedValueOnce({ items: [message(91, "new")], thread_last_sequence: 91, has_more: true });
+    await syncThreadWindow({ ...address, conversationId: address.sub, call });
+    const { value } = await cache.readCached(address);
+    expect(value.items.map((item) => item.data.sequence)).toEqual([91]);
+    expect(value.userMarks).toBeUndefined();
+  });
+});

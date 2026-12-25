@@ -4,6 +4,7 @@ use crate::app::runtime::stall_activity::StallAgentActivity;
 use crate::app::AppState;
 use crate::store::{TaskStallFact, TaskStallReports};
 use crate::templates::{fill, MESSAGE_STALLED_TASKS, STALLED_TASKS_MESSAGE_FOOTER};
+use crate::thread::NoticeWake;
 use crate::tracker::Assignee;
 use jiff::civil::Date;
 use serde_json::json;
@@ -38,6 +39,9 @@ impl AppState {
             .resolve_mut(Some(&address.conversation_id))
             .map(|agent| {
                 agent.thread.post_user_from_build(report.body, at);
+                agent
+                    .thread
+                    .wake_for_last_message(NoticeWake::settled(&agent_id));
             });
         if let Err(error) = write {
             self.finish_run_mutation(owner, run)?;

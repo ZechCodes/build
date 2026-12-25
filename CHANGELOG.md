@@ -15,7 +15,11 @@ protocol versions; see
   same permissions and approvals as the screen. It is off until a machine runs a
   supported voice model and names it in `~/.build/voice.json`, and each user
   turns it on in App settings. Build ships no model. See the
-  [setup guide](docs/voice-agent.md) (#1883, wire 3.70.0).
+  [setup guide](docs/voice-agent.md) (#1883, wire 3.71.0).
+- `thread.user_messages` lists where the user's own messages are in a
+  conversation, without their text. The app marks every one of them at the
+  chat's right edge before loading the history around it, and pressing a mark
+  loads and opens that message (#462, wire 3.70.0).
 - Alerts and attention levels: an agent's question, or a run that failed,
   raises an alert that stays open until it is answered, cleared or no longer
   true. Each task and chat has a level (alerts, messages or muted) that decides

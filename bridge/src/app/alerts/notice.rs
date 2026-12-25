@@ -1,5 +1,6 @@
 //! Tells an agent how its ask ended. An answer given on a thread is posted
-//! there as the user's reply; everything else is one notice from Build.
+//! there as the user's reply; everything else is one notice from Build. Either
+//! way the agent is told at once: it stopped to wait for this.
 
 use super::courier::{Due, Outcome};
 use super::holder_notice::AlertNames;
@@ -60,7 +61,7 @@ impl AgentWrite<'_> {
         };
         let reply = self.reply_target(entity, agent_id, alert);
         let kind = reply.is_none().then_some(MessageKind::AlertEnded);
-        self.write_build_notice(entity, agent_id, ("alert", kind), |thread, now| {
+        self.write_awaited_notice(entity, agent_id, ("alert", kind), |thread, now| {
             match &reply {
                 Some(message_id) => {
                     let chosen = alert.resolution.as_ref().map(|it| it.option_ids.as_slice());

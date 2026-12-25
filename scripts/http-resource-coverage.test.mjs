@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["a8d01560", "1355b636", "fed9915c", "e501d080", "3c691689", "facc5820", "f8ccc9ca", "af16fd34"].join("");
+const baseCapabilitiesFingerprint = ["18187eb6", "7eacaa43", "12f78c6e", "f08eb8e8", "9fe81e10", "825e7f51", "ff9d47ad", "c014b462"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -187,7 +187,7 @@ const metadataUses = {
     ["threads.postOperations",". has ( [\"threads.postOperations\"] ) , attachmentChunks",baseCapabilitiesFingerprint],
     ["thread.attachmentChunks",". has ( [\"thread.attachmentChunks\"] ) , leanActivity",baseCapabilitiesFingerprint],
     ["threads.leanActivity",". has ( [\"threads.leanActivity\"] ) , dismissFailed",baseCapabilitiesFingerprint],
-    ["threads.dismissFailed",". has ( [\"threads.dismissFailed\"] ) , }",baseCapabilitiesFingerprint],
+    ["threads.dismissFailed",". has ( [\"threads.dismissFailed\"] ) , userMessages",baseCapabilitiesFingerprint],
     ["branches.finishDelete",". has ( [\"branches.finishDelete\"] ) } ,",baseCapabilitiesFingerprint],
     ["push.registerKey",". has ( [\"push.registerKey\"] ) , revokeKey",baseCapabilitiesFingerprint],
     ["push.revokeKey",". has ( [\"push.revokeKey\"] ) } ,",baseCapabilitiesFingerprint],
@@ -481,9 +481,11 @@ const sourceFingerprintParts = {
   // #463: a press gathers every digest its folded group covers, and hidden activity is not counted. Each read is the same
   // thread.activity call with the same arguments; no RPC, alias or producer edge changes.
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
-  "core/agentRail.js": ["4d5b364f", "f8c04368", "04cf731b", "b435d61c", "9e89a7c9", "f82d6a89", "f00cbfd9", "d9ce0f72"],
+  // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
+  "core/agentRail.js": ["b3d6cefd", "b4eecb06", "e788dd70", "6d636b72", "e813f55d", "b718fce5", "47d8172f", "e8960cef"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
-  "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
+  // #462: olderPage takes an optional page limit; thread.page is unchanged.
+  "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],
@@ -496,7 +498,8 @@ const sourceFingerprintParts = {
   // #1911: The unread voice.duplex capability is gone; adapter dispatch is unchanged.
   // #410: project.library_changed is a push event; no request added.
   // #423: alerts.changed is a push event; no request added.
-  "core/bridgeApi/v1/index.js": ["9ee40664", "68ef8343", "016f3b0b", "d998a76c", "254b9c03", "7e005049", "42dfdba4", "5db3d5ac"],
+  // #462: threads.userMessages capability added; adapter dispatch is unchanged.
+  "core/bridgeApi/v1/index.js": ["40204778", "c02c5505", "e524d202", "f2c63f59", "e7fda4bb", "d6ecd672", "5ca7b1e2", "dafe920d"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -526,7 +529,8 @@ const sourceFingerprintParts = {
   // #1911: The unread voice default is gone; event dispatch is unchanged.
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
-  "core/changeEvents.js": ["273fcb78", "77908eb3", "20783e37", "440c0913", "5063eaaa", "fba7cfc9", "c24ce507", "5e6a425c"],
+  // #462: the userMessages capability starts off; no request added.
+  "core/changeEvents.js": ["49797356", "a3c2c0be", "68bf5a98", "e9c1e029", "bc2657db", "427f2c31", "4e120dae", "a9c83312"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -591,7 +595,8 @@ const sourceFingerprintParts = {
   // #1909: one-voice-at-a-time moved to soleVoice.js; resources are unchanged.
   // #410: the library reads join the operations an older opening may omit; dispatch is unchanged.
   // #425: the Opening may omit the five alert and level operations; no request added.
-  "core/httpSession.js": ["3d05527c", "feebbec6", "9117109c", "61616d31", "6cee2693", "4de236b6", "521a1f26", "d560c7c0"],
+  // #462: thread.user_messages joins the paged thread reads.
+  "core/httpSession.js": ["16e6c23e", "3c54c5a6", "dde8802d", "3f59e4f9", "cd43c3e0", "8ae0c8f4", "f5be080a", "ca4201b6"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -713,7 +718,8 @@ const sourceFingerprintParts = {
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
-  "core/sqlReadCredits.js": ["322fdf9f", "6722b809", "ef72d12b", "b5c247b3", "aabf9978", "8aef217d", "cafa4371", "4c021d70"],
+  // #462: thread.user_messages takes a SQL read credit.
+  "core/sqlReadCredits.js": ["b84a3bfc", "9b657f47", "e93e214b", "e18d99e3", "23adf4c3", "61e80a02", "c75d4a89", "34994e8f"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
   "core/syncDiagnostics.js": ["699d4595", "41400002", "6be4a4de", "45c68a8d", "f59ab913", "b68f7991", "936cad7b", "48ee7871"],
   "core/syncLists.js": ["3ec5f6bd", "8a60e37e", "19067862", "25306c63", "c4dbbc54", "c219e6a7", "2348f7b5", "faab500b"],
@@ -790,7 +796,8 @@ const sourceFingerprintParts = {
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
-  "core/threadSync.js": ["e0f76479", "5e370808", "2b8722b3", "3a8c57f0", "ce3bb688", "1d2fde27", "6b473807", "d2c59bcc"],
+  // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
+  "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -812,6 +819,8 @@ const sourceFingerprintParts = {
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   "core/trackerTasksPane.js": ["acc5716a", "b4803c56", "3120dca5", "701a25a2", "3e95e931", "ed741998", "5f5ccd9c", "cc74caeb"],
+  // #462: reads thread.user_messages, one conversation at a time.
+  "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
@@ -1865,7 +1874,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /204 explicit resource routes; generated artifacts current/);
+  assert.match(output, /205 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1892,7 +1901,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 204);
+  assert.equal(manifest.operations.length, 205);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

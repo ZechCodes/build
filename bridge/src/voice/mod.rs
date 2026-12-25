@@ -6,6 +6,7 @@ mod controls;
 mod edgeinstant;
 mod endpoint;
 mod heard;
+mod missed;
 mod output;
 mod page_clock;
 mod passed_over;
@@ -20,6 +21,8 @@ mod wire;
 mod end_turn_tests;
 #[cfg(test)]
 mod ignored_speech;
+#[cfg(test)]
+mod missed_speech;
 #[cfg(test)]
 mod result_budget_tests;
 #[cfg(test)]
@@ -346,7 +349,9 @@ impl Flow {
         }
         match frame {
             ClientFrame::Input { start, pcm, at } => {
-                self.add_input(peer, input, start, at, &pcm).await
+                self.add_input(peer, input, provider, start, at, &pcm)
+                    .await?;
+                self.release_calls(peer, provider).await
             }
             ClientFrame::CutAck { turn, samples } => {
                 let cut = self.cut.take().ok_or(Failure::Protocol)?;
@@ -398,17 +403,17 @@ impl Flow {
         open: bool,
         at: Option<u64>,
     ) -> Result<(), Failure> {
-        self.uplink.check_time(at)?;
+        let missed_ms = self.uplink.gate(open, at, Instant::now())?;
+        provider.missed.lost(input.sent_ms(), missed_ms);
         if self.controls.set_input_gate(open) {
             self.heartbeat = Instant::now();
         }
         if open {
-            self.uplink.opened(Instant::now());
             provider.input_opened(input.heard_ms());
             // The page may have been slow to answer while it started.
             self.ask_time(peer).await?;
         }
-        Ok(())
+        self.release_calls(peer, provider).await
     }
 
     /// The page's first time says that it has a clock, and comes before its sound.
@@ -571,6 +576,7 @@ impl Flow {
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
+        provider: &mut ProviderOutput,
         start: u64,
         at: Option<u64>,
         pcm: &[u8],
@@ -583,7 +589,9 @@ impl Flow {
             now: Instant::now(),
             now_ms: page_clock::now_ms(),
         };
-        if self.uplink.accept(start, arrival)? {
+        let taken = self.uplink.accept(start, arrival)?;
+        provider.missed.lost(input.sent_ms(), taken.missed_ms);
+        if taken.passes {
             peer.check()?;
             input.send_audio(pcm).await?;
             self.controls.input_sent();
@@ -686,7 +694,7 @@ impl Flow {
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
-        provider: &ProviderOutput,
+        provider: &mut ProviderOutput,
         event: ProviderEvent,
     ) -> Result<(), Failure> {
         match event {
@@ -720,7 +728,7 @@ impl Flow {
                 });
                 Ok(())
             }
-            ProviderEvent::Tool(call) => self.tool(peer, call).await,
+            ProviderEvent::Tool(call) => self.model_calls(peer, provider, call).await,
             ProviderEvent::ToolsCancelled {
                 turn,
                 response_id,
@@ -751,9 +759,35 @@ impl Flow {
         }
     }
 
+    async fn model_calls<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        provider: &mut ProviderOutput,
+        call: ToolCall,
+    ) -> Result<(), Failure> {
+        // Sound that is on its way or lost may belong to the request.
+        if self.uplink.has_clock() && self.controls.mic_is_open() && !self.controls.held {
+            return Ok(self.calls.hold_back(call)?);
+        }
+        self.tool(peer, provider, call).await
+    }
+
+    /// The microphone's sound has come up to here, and what is missing is known.
+    async fn release_calls<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        provider: &mut ProviderOutput,
+    ) -> Result<(), Failure> {
+        for call in self.calls.held_back() {
+            self.tool(peer, provider, call).await?;
+        }
+        Ok(())
+    }
+
     async fn tool<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
+        provider: &mut ProviderOutput,
         call: ToolCall,
     ) -> Result<(), Failure> {
         if self.controls.held || call.turn <= self.controls.retired_turn {
@@ -767,6 +801,7 @@ impl Flow {
             arguments: &call.arguments,
             remaining_ms: TOOL_WORK_BUDGET_MS,
             unprompted: call.unprompted,
+            incomplete: provider.missed.mark_call(),
         })
         .await
     }
@@ -830,6 +865,9 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     let mut flow = Flow::new(ready);
     loop {
         peer.check()?;
+        if output.missed.must_tell() {
+            peer.notify(ServerFrame::SpeechMissed).await?;
+        }
         flow.answer(peer, input, output).await?;
         step(&mut flow, peer, input, output).await?;
     }

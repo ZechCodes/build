@@ -6,6 +6,12 @@ use tokio::time::Instant;
 
 use super::{page_clock::PageClock, Failure, BLOCK_PERIOD, BLOCK_SAMPLES, LONGEST_STALL};
 
+/// A page handles its sound up to this much late, and discards what is left of
+/// a block when its microphone closes. A longer gap in its times is lost sound.
+const USUAL_GAP_MS: u64 = 160;
+pub(super) const BLOCK_MS: u64 = 40;
+const SAMPLES_PER_MS: u64 = BLOCK_SAMPLES as u64 / BLOCK_MS;
+
 #[derive(Clone)]
 pub(super) struct Rate {
     tokens: f64,
@@ -45,6 +51,21 @@ struct Timed {
     clock: PageClock,
     /// When sound last came in time, or the microphone was opened.
     in_time: Instant,
+    /// Up to when on the page's clock the open microphone's sound has come.
+    through: Option<u64>,
+}
+
+impl Timed {
+    /// How much sound is missing before the next `length_ms`, which end `at`.
+    fn missing_before(&mut self, at: u64, length_ms: u64) -> u64 {
+        let through = self.through.replace(at).unwrap_or(at);
+        let missing = at.saturating_sub(through).saturating_sub(length_ms);
+        if missing > USUAL_GAP_MS {
+            missing
+        } else {
+            0
+        }
+    }
 }
 
 pub(super) struct Uplink {
@@ -52,6 +73,15 @@ pub(super) struct Uplink {
     arrival: Rate,
     forwarding: Rate,
     timed: Option<Timed>,
+}
+
+/// What becomes of a block.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(super) struct Taken {
+    /// Whether the model hears it.
+    pub(super) passes: bool,
+    /// The sound of a page with a clock that the model misses, up to here.
+    pub(super) missed_ms: u64,
 }
 
 /// When the page says it recorded a block, and when that came.
@@ -87,29 +117,44 @@ impl Uplink {
         self.timed = Some(Timed {
             clock,
             in_time: now,
+            through: None,
         });
         Ok(())
-    }
-
-    pub(super) fn has_clock(&self) -> bool {
-        self.timed.is_some()
     }
 
     pub(super) fn page_clock(&mut self) -> Option<&mut PageClock> {
         self.timed.as_mut().map(|timed| &mut timed.clock)
     }
 
+    pub(super) fn has_clock(&self) -> bool {
+        self.timed.is_some()
+    }
+
     /// A page gives a time with its sound and its microphone exactly if it has a clock.
-    pub(super) fn check_time(&self, at: Option<u64>) -> Result<(), Failure> {
+    fn check_time(&self, at: Option<u64>) -> Result<(), Failure> {
         (at.is_some() == self.timed.is_some())
             .then_some(())
             .ok_or(Failure::Protocol)
     }
 
-    pub(super) fn opened(&mut self, now: Instant) {
-        if let Some(timed) = &mut self.timed {
+    /// The page opened or closed its microphone. How much sound from before that
+    /// is missing: the page can't send it any more.
+    pub(super) fn gate(
+        &mut self,
+        open: bool,
+        at: Option<u64>,
+        now: Instant,
+    ) -> Result<u64, Failure> {
+        self.check_time(at)?;
+        let (Some(timed), Some(at)) = (&mut self.timed, at) else {
+            return Ok(0);
+        };
+        let missed_ms = timed.missing_before(at, 0);
+        timed.through = open.then_some(at);
+        if open {
             timed.in_time = now;
         }
+        Ok(missed_ms)
     }
 
     /// When the open microphone has brought only late sound, or none, for too long.
@@ -119,20 +164,35 @@ impl Uplink {
             .map(|timed| timed.in_time + LONGEST_STALL)
     }
 
-    /// Whether the model hears this block.
-    pub(super) fn accept(&mut self, start: u64, arrival: Arrival) -> Result<bool, Failure> {
+    pub(super) fn accept(&mut self, start: u64, arrival: Arrival) -> Result<Taken, Failure> {
         self.check_time(arrival.at)?;
         // Only a page with a clock says that it left something out.
         if start < self.next_sample || (self.timed.is_none() && start != self.next_sample) {
             return Err(Failure::Protocol);
         }
         self.arrival.spend(arrival.now)?;
+        let left_out_ms = (start - self.next_sample) / SAMPLES_PER_MS;
         // Keep validating positions across discarded blocks without queuing
         // the excess audio for the provider.
         self.next_sample = start
             .checked_add(BLOCK_SAMPLES as u64)
             .ok_or(Failure::Protocol)?;
-        Ok(self.is_in_time(arrival) && self.forwarding.take(arrival.now))
+        let passes = self.is_in_time(arrival) && self.forwarding.take(arrival.now);
+        let (Some(timed), Some(at)) = (&mut self.timed, arrival.at) else {
+            return Ok(Taken {
+                passes,
+                missed_ms: 0,
+            });
+        };
+        let missed_ms = left_out_ms.max(timed.missing_before(at, BLOCK_MS));
+        Ok(Taken {
+            passes,
+            missed_ms: if passes {
+                missed_ms
+            } else {
+                missed_ms + BLOCK_MS
+            },
+        })
     }
 
     fn is_in_time(&mut self, arrival: Arrival) -> bool {
@@ -195,10 +255,22 @@ mod tests {
         /// Whether the model hears a block of this age that comes `gap` later.
         fn is_heard(&mut self, gap: i64, age: i64) -> bool {
             self.now_ms += gap;
-            self.block(age).unwrap()
+            self.block(age).unwrap().passes
         }
 
-        fn block(&mut self, age: i64) -> Result<bool, Failure> {
+        /// How much sound is missing up to a block of this age, `gap` later.
+        fn misses(&mut self, gap: i64, age: i64) -> u64 {
+            self.now_ms += gap;
+            self.block(age).unwrap().missed_ms
+        }
+
+        /// The microphone opens or closes now. How much sound is missing before.
+        fn gate(&mut self, open: bool) -> u64 {
+            let (at, now) = (self.now_ms.unsigned_abs(), self.now());
+            self.uplink.gate(open, Some(at), now).unwrap()
+        }
+
+        fn block(&mut self, age: i64) -> Result<Taken, Failure> {
             let arrival = Arrival {
                 at: Some((self.now_ms - age).unsigned_abs()),
                 now: self.now(),
@@ -295,8 +367,7 @@ mod tests {
         assert!(!page.is_heard(40, 3000));
         assert!(page.gave_up());
         // The time it was closed is no silence.
-        let now = page.now();
-        page.uplink.opened(now);
+        page.gate(true);
         assert!(!page.gave_up());
         page.now_ms += 8000;
         assert!(page.gave_up());
@@ -310,6 +381,37 @@ mod tests {
         assert!(page.is_heard(40, 20));
         page.next -= 1;
         assert!(matches!(page.block(20), Err(Failure::Protocol)));
+    }
+
+    #[test]
+    fn all_sound_that_the_model_misses_is_counted() {
+        let mut page = Page::new([20, 20]);
+        assert_eq!(page.gate(true), 0);
+        assert_eq!(page.misses(100, 20), 0, "the microphone takes a moment");
+        for _ in 0..20 {
+            assert_eq!(page.misses(40, 20), 0);
+        }
+        assert_eq!(page.misses(140, 20), 0, "a block can come out of step");
+        assert_eq!(page.misses(940, 20), 900, "the recorder was busy");
+        page.next += 3 * BLOCK_SAMPLES as u64;
+        assert_eq!(page.misses(40, 20), 120, "the page left some out");
+        page.now_ms += 1000;
+        assert_eq!(page.misses(0, 980), 40, "it came late");
+        // Speech up to the moment it was closed.
+        page.now_ms += 960;
+        assert!(page.is_heard(0, 0) && page.gate(false) == 0);
+        page.now_ms += 5000;
+        assert_eq!(page.gate(true), 0, "it was closed");
+        page.now_ms += 700;
+        assert_eq!(page.gate(false), 700, "none of it came");
+    }
+
+    /// The bridge passes on 12 blocks at once.
+    #[test]
+    fn sound_that_comes_too_fast_to_be_passed_on_is_missed() {
+        let mut page = Page::new([20, 20]);
+        let missed: Vec<_> = (0..14).map(|_| page.misses(0, 20)).collect();
+        assert_eq!(missed, [[0; 12].as_slice(), &[40, 40]].concat());
     }
 
     #[test]
@@ -328,7 +430,7 @@ mod tests {
         assert!(matches!(timed.accept(0, without), Err(Failure::Protocol)));
         let mut untimed = Uplink::new(now);
         assert!(matches!(untimed.accept(0, with), Err(Failure::Protocol)));
-        assert!(untimed.accept(0, without).unwrap());
+        assert!(untimed.accept(0, without).unwrap().passes);
         let clock = PageClock::new(START_MS, 0, START_MS);
         assert!(matches!(untimed.follow(clock, now), Err(Failure::Protocol)));
         assert!(untimed.gives_up_at().is_none());

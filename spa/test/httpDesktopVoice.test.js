@@ -102,12 +102,13 @@ describe("voice in the desktop app", () => {
     expect(onSpeechResumed).toHaveBeenCalledOnce();
   });
 
-  it("reports results that were too long for the model", async () => {
+  it.each([["results that were too long for the model", "onResultsTooLong", "build.results_too_long"],
+    ["speech that was missed", "onSpeechMissed", "build.speech_missed"]])("reports %s", async (_, callback, kind) => {
     const f = await setup();
-    const onResultsTooLong = vi.fn();
-    await f.talk({ onResultsTooLong });
-    f.frame({ kind: "build.results_too_long" });
-    expect(onResultsTooLong).toHaveBeenCalledOnce();
+    const report = vi.fn();
+    await f.talk({ [callback]: report });
+    f.frame({ kind });
+    expect(report).toHaveBeenCalledOnce();
   });
 
   it("offers tools only to a bridge that takes them", async () => {

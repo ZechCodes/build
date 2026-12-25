@@ -1,5 +1,6 @@
 import { onItsOwn } from "./listAnswers.js";
 import { voiceToolOnlyReads } from "./permissionRows.js";
+import { refused } from "./refusals.js";
 import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
@@ -40,9 +41,13 @@ async function runExecution(execute, commit, fit) {
   catch { return refusal("failed"); }
 }
 
-/** The model made an unprompted call while speaking an update. Nobody asked for
- * it, so no saved permission covers a change. */
-const nobodyAsked = (call) => call.unprompted && !voiceToolOnlyReads(call.name);
+/** No saved permission covers a change that nobody asked for, made while the
+ * model speaks an update, or one asked for in words that were partly lost. */
+function unfounded(call) {
+  if (voiceToolOnlyReads(call.name)) return null;
+  if (call.unprompted) return refusal("user_must_ask");
+  return call.incomplete ? refused("part_not_heard") : null;
+}
 
 /** This app has not heard the user, nor seen them approve a question, since the last
  * spoken update, so a change is confirmed on screen even when its permission is Always. */
@@ -53,7 +58,8 @@ const needsScreen = (call, permission) =>
  * same change once, so a repeat is answered before anything is shown or sent. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, revision, definitions }) {
   return async (call, lifetime) => {
-    if (nobodyAsked(call)) return refusal("user_must_ask");
+    const unasked = unfounded(call);
+    if (unasked) return unasked;
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
     if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
     const held = revision();

@@ -11,7 +11,7 @@ export const REQUEST_LIMITS = Object.freeze({ refusals: 3, changes: 10, calls: 3
 /** The user answered, or the call was cut short. The model did nothing wrong. */
 const NOT_REFUSED = new Set(["declined", "held", "cancelled", "interrupted", "no_room"]);
 /** The user has to settle these. Asking them once is right; calling again is not. */
-const ASK_THE_USER = new Set(["ambiguous", "open_chat_changed", "open_project_changed", "user_must_ask"]);
+const ASK_THE_USER = new Set(["ambiguous", "open_chat_changed", "open_project_changed", "user_must_ask", "part_not_heard"]);
 
 const REPEATED = Object.freeze({
   done: "This was already done for this request, so it was not done again.",

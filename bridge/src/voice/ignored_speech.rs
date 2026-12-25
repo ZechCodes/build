@@ -35,8 +35,10 @@ pub(super) struct Session {
     sent: u64,
     opened: Instant,
     blocks: u64,
+    left_out: u64,
     /// Whether the page says when its sound was recorded.
     has_clock: bool,
+    microphone_is_open: bool,
     turn: u64,
     dropped_requests: u64,
     waiting: bool,
@@ -83,7 +85,9 @@ impl Session {
             sent: 0,
             opened: Instant::now(),
             blocks: 0,
+            left_out: 0,
             has_clock: false,
+            microphone_is_open: false,
             turn: 0,
             dropped_requests: 0,
             waiting: false,
@@ -92,6 +96,7 @@ impl Session {
     }
 
     pub(super) async fn opens_microphone(&mut self, open: bool) {
+        self.microphone_is_open = open;
         self.tell_from(json!({"kind":"build.input_gate", "open":open}), 0)
             .await;
     }
@@ -113,7 +118,7 @@ impl Session {
         self.page.send(frame).await.unwrap();
     }
 
-    async fn answer(&mut self, id: u64) {
+    pub(super) async fn answer(&mut self, id: u64) {
         self.tell(json!({"kind":"build.answer", "id":id})).await;
     }
 
@@ -124,14 +129,14 @@ impl Session {
         .await;
     }
 
-    async fn announce(&mut self, text: &str) {
+    pub(super) async fn announce(&mut self, text: &str) {
         self.tell(json!({"kind":"conversation.item.create", "item":{
             "type":"message", "role":"user", "content":[{"type":"input_text", "text":text}]
         }}))
         .await;
     }
 
-    async fn result(&mut self) {
+    pub(super) async fn result(&mut self) {
         self.tell(json!({"kind":"conversation.item.create", "item":{
             "type":"function_call_output", "call_id":format!("call_{}", self.turn), "output":"{}"
         }}))
@@ -186,7 +191,7 @@ impl Session {
 
     /// The server names the frame that each event is about. It is the latest
     /// unless the event names one, as in `speech_started@2`.
-    async fn hears(&mut self, events: &str) {
+    pub(super) async fn hears(&mut self, events: &str) {
         let latest = self.opened.elapsed().as_millis() as u64 / FRAME_MS + 1;
         for event in events.split(' ') {
             let (event, frame) = event
@@ -216,7 +221,7 @@ impl Session {
         send(&mut self.model, busy).await;
     }
 
-    async fn ignores(&mut self, events: &str) -> u64 {
+    pub(super) async fn ignores(&mut self, events: &str) -> u64 {
         self.hears(events).await;
         self.ignored().await.0
     }
@@ -225,13 +230,35 @@ impl Session {
         self.calls_a_function_and_shows().await;
     }
 
-    async fn calls_a_function_and_shows(&mut self) -> Value {
+    pub(super) async fn calls_a_function_and_shows(&mut self) -> Value {
+        self.model_calls_a_function().await;
+        self.gets_the_call().await
+    }
+
+    /// While the page listens, its next sound decides what becomes of a call.
+    async fn gets_the_call(&mut self) -> Value {
+        if !(self.has_clock && self.microphone_is_open) {
+            return self.shown_call().await;
+        }
+        loop {
+            self.sends_a_block(1, 0).await;
+            let block = Duration::from_millis(40);
+            if let Ok(call) = timeout(block, self.shown_call()).await {
+                return call;
+            }
+        }
+    }
+
+    pub(super) async fn model_calls_a_function(&mut self) {
         self.turn += 1;
         let arguments = json!({"query":"Layout"});
         send_synthetic_call(&mut self.model, self.turn, "find_tasks", &arguments).await;
         self.dropped_requests += 1;
         self.waiting = true;
         self.replying = false;
+    }
+
+    pub(super) async fn shown_call(&mut self) -> Value {
         self.shown("response.function_call_arguments.done").await
     }
 
@@ -260,6 +287,7 @@ impl Session {
         self.dropped_requests += 1;
         self.waiting = true;
         self.shown("response.output_audio.delta").await;
+        self.gets_the_call().await;
     }
 
     /// The model calls a function in the reply it was last asked for. Returns
@@ -268,21 +296,21 @@ impl Session {
         self.calls_a_function_and_shows().await.get("unprompted") == Some(&json!(true))
     }
 
-    async fn begins(&mut self) {
+    pub(super) async fn begins(&mut self) {
         self.turn += 1;
         self.waiting = false;
         self.replying = true;
         begin_assistant(&mut self.model, self.turn).await;
     }
 
-    async fn ends(&mut self, status: &str) {
+    pub(super) async fn ends(&mut self, status: &str) {
         self.replying = false;
         let done = json!({"type":"response.done", "turn":self.turn,
             "response":{"id":format!("resp_{}", self.turn), "status":status}});
         send(&mut self.model, done).await;
     }
 
-    async fn drops_the_calls(&mut self) {
+    pub(super) async fn drops_the_calls(&mut self) {
         self.cancels_the_calls("yield").await;
     }
 
@@ -305,7 +333,7 @@ impl Session {
     }
 
     /// Requests the model would act on, out of everything it has been sent.
-    async fn answers(&mut self) -> usize {
+    pub(super) async fn answers(&mut self) -> usize {
         // The bridge has read everything before this, and has asked by the
         // time it reads the second.
         self.speak(90).await;
@@ -362,6 +390,11 @@ impl Session {
 
     pub(super) fn leaves_out(&mut self, blocks: u64) {
         self.blocks += blocks;
+        self.left_out += blocks;
+    }
+
+    pub(super) fn sent_blocks(&self) -> u64 {
+        self.blocks - self.left_out
     }
 }
 

@@ -13,6 +13,7 @@ const REASONS = Object.freeze({
   review_not_read: () => "Build could not read that review just now.",
   review_not_open: () => "That task has no review open for a verdict.",
   review_changed: () => "That review changed after it was shown, so no verdict was submitted.",
+  part_not_heard: () => "Build missed part of what the user said, so nothing was changed. Ask them to say all of it again. Don't offer to carry it out.",
   not_the_latest_revision: (latest) => `The latest is revision ${latest}, so no verdict was submitted.`,
 });
 

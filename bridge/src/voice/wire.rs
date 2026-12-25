@@ -134,7 +134,13 @@ pub(super) enum ServerFrame<'a> {
         remaining_ms: u64,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         unprompted: bool,
+        /// Some of what the user said for it may be missing.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        incomplete: bool,
     },
+    /// Sound of the user's was lost that may have been part of a request.
+    #[serde(rename = "build.speech_missed")]
+    SpeechMissed,
     #[serde(rename = "build.call_retired")]
     ToolRetired {
         call_id: &'a str,

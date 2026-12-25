@@ -122,7 +122,8 @@ describe("a voice session on a peer", () => {
   it("carries ignored speech and the answer to it", async () => {
     const onIgnored = vi.fn();
     const onSpeechResumed = vi.fn();
-    const { peer, attempt, stream } = await talking({ onIgnored, onSpeechResumed });
+    const onSpeechMissed = vi.fn();
+    const { peer, attempt, stream } = await talking({ onIgnored, onSpeechResumed, onSpeechMissed });
     const say = (seq, body) => peer.say({ domain: "voice_frame_v1", attempt, frame: JSON.stringify(voiceFrame(seq, body)) });
     await say(1, { kind: "build.speech_ignored", id: 1, spoken: true });
     await vi.waitFor(() => expect(onIgnored).toHaveBeenCalledExactlyOnceWith({ id: 1, spoken: true }));
@@ -132,6 +133,8 @@ describe("a voice session on a peer", () => {
       { v: 1, seq: 0, kind: "build.clock", id: 0 }, { v: 1, seq: 1, kind: "build.notices" }, { v: 1, seq: 2, kind: "build.answer", id: 1 }]));
     await say(2, { kind: "build.speech_resumed" });
     await vi.waitFor(() => expect(onSpeechResumed).toHaveBeenCalledOnce());
+    await say(3, { kind: "build.speech_missed" });
+    await vi.waitFor(() => expect(onSpeechMissed).toHaveBeenCalledOnce());
   });
 
   it("answers the bridge's challenge with all it is bound to, then speaks the shared protocol", async () => {

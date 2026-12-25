@@ -2235,6 +2235,28 @@ the bridge's own SCTP can wait for 7 s. Without the clock, the bridge allows 12
 arriving blocks at once, forwards three, takes no gap in `start` and ends voice
 after a write has been blocked for one second.
 
+**Half-heard requests (#2002).** With "don't" lost, "don't send that" becomes an
+instruction. So a request that misses sound may look things up but changes
+nothing, whatever the permissions say. `missed.rs` counts all sound that a page
+with a clock recorded, or should have, and that the model didn't get: sound the
+page left out, late sound, sound that came too fast to forward and sound from
+just before the microphone closed. It keeps the place of the last loss in the
+sound the model did get. Every call is marked `incomplete` until the model
+replies to speech that began at least a second after that place, by the start its
+server reports. With no start reported, calls stay marked. Results, a spoken line
+and `build.answer` don't end this. While the microphone is open, a call waits for
+the next frame from the microphone, which shows whether sound was lost before it.
+`buildDispatch.js` refuses a marked call with `part_not_heard`, unless its tool is
+in the Look things up row. The refusal tells the model to ask for all of it again
+and not to offer to carry it out. A complete "yes" after that counts as a new
+request.
+
+The bridge sends `build.speech_missed` once for each loss, when it comes to half
+a second or when the model replies to a request that may lack some of it. The app
+then shows "Build may have missed something you said". It is not spoken, because
+the line would talk over the user. Pages without a clock get neither the mark nor
+the frame.
+
 Stop releases the microphone and disconnects both worklets at once, tells them
 to end, and closes the audio context 100 ms later. Chromium never frees a
 context that closes while a worklet is still running.

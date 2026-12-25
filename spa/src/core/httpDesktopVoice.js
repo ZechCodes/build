@@ -127,9 +127,9 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
     try {
       await socket.open(identity.handle, request);
       if (!isCurrent()) throw httpFailure("scope_ended");
-      const { onAudio, onCut, onEnd, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed } = options;
+      const { onAudio, onCut, onEnd, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed } = options;
       const ready = attachVoiceSocket(socket, {
-        signal, isCurrent, onAudio, onCut, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, ...supported,
+        signal, isCurrent, onAudio, onCut, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, ...supported,
         onEnd: (code) => { release(); onEnd?.(reason(code)); },
       });
       socket.start();

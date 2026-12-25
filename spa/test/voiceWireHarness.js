@@ -68,12 +68,14 @@ let model;
 /** What the model was told since it was last asked. */
 let told;
 let heard;
+let microphone;
 let skipped;
 const realNow = performance.now.bind(performance);
 
 /** Has the suite talk to one of the models in bridge/src/voice, a test named
- * `probe` that does nothing unless `env` is set. */
-export const withModel = (probeName, env) => { model = { probeName, env }; };
+ * `probe` that does nothing unless `env` is set. With a `clock`, the page says
+ * when it recorded its sound. */
+export const withModel = (probeName, env, { clock = false } = {}) => { model = { probeName, env, clock }; };
 
 beforeEach(() => {
   App.devices = DEVICES;
@@ -106,7 +108,7 @@ function openStream({ tools, ...session }) {
   } });
   probe.send(tools);
   socket = new ProbeSocket(probe);
-  const ready = attachVoiceSocket(socket, { tools, controls: true, announcements: true, notices: true, ...session });
+  const ready = attachVoiceSocket(socket, { tools, controls: true, announcements: true, notices: true, clock: model.clock, ...session });
   waiting.forEach((frame) => socket.receive(frame));
   return ready;
 }
@@ -117,14 +119,40 @@ export async function voice() {
   undo.push(installVoiceSession((options) => connectVoiceSession({ ...options,
     onFailure: (error) => { ended(error); options.onFailure(error); },
     authority: { current: () => true, open: openStream },
-    startAudio: ({ onHeard }) => {
+    startAudio: ({ onHeard, onCapture }) => {
       heard = onHeard;
+      microphone = onCapture;
       return { ready: Promise.resolve(), setCapture() {}, play: () => true, cut() {}, heardPrefix: () => 0, stop() {} };
     } })), mountBuildVoiceTools({ id: "account", current: () => true }));
   voiceController.configure({ enabled: true, providerDeviceId: "beast" });
   await voiceController.start();
   expect(voiceController.state()).toMatchObject({ connection: "live", mic: "ready" });
   return { ended, session: voiceController.state() };
+}
+
+/** The microphone's sound as it comes in. The page is told of `speech` in it. */
+export function sound() {
+  const began = performance.now();
+  let blocks = 0;
+  let sent = 0;
+  const passes = async () => {
+    blocks += 1;
+    await new Promise((done) => { setTimeout(done, began + blocks * 40 - performance.now()); });
+    return { at: began + blocks * 40, end: blocks * 0.04 };
+  };
+  return {
+    /** How much the page sent. */
+    sent: () => sent,
+    async records(count, { speech = false } = {}) {
+      for (let block = 0; block < count; block += 1) {
+        const recorded = await passes();
+        if (speech) heard();
+        microphone(new Uint8Array(1920), () => true, recorded);
+        sent += 1;
+      }
+    },
+    async loses(count) { for (let block = 0; block < count; block += 1) await passes(); },
+  };
 }
 
 /** The user says something, and the model does this about it. */
@@ -135,7 +163,7 @@ export function ask(request) {
   told = [];
   probe.send({ ask: request });
 }
-/** The model does more before it has heard anything back. */
+/** The model does this, whatever the user said. */
 export const alsoAsk = (request) => probe.send({ ask: request });
 
 export const toldModel = () => told;

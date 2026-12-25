@@ -184,11 +184,25 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct PendingCalls {
+    /// The page has not been asked yet: sound of the user's is still on its way.
+    held_back: Vec<ToolCall>,
     pending: HashMap<String, Pending>,
     seen: HashSet<String>,
 }
 
 impl PendingCalls {
+    pub(super) fn hold_back(&mut self, call: ToolCall) -> Result<(), Protocol> {
+        if self.held_back.len() >= MAX_OPEN_CALLS {
+            return Err(Protocol);
+        }
+        self.held_back.push(call);
+        Ok(())
+    }
+
+    pub(super) fn held_back(&mut self) -> Vec<ToolCall> {
+        std::mem::take(&mut self.held_back)
+    }
+
     pub(super) fn open(&mut self, call: &ToolCall, now: Instant) -> Result<(), Protocol> {
         if self.pending.len() >= MAX_OPEN_CALLS
             || self.seen.len() >= SEEN_CALLS
@@ -237,6 +251,7 @@ impl PendingCalls {
     }
 
     pub(super) fn retire_through(&mut self, turn: u64) -> Vec<String> {
+        self.held_back.retain(|call| call.turn > turn);
         self.retire(|_, call| call.turn <= turn)
     }
 
@@ -246,11 +261,12 @@ impl PendingCalls {
         response_id: &str,
         call_ids: &[String],
     ) -> Vec<String> {
-        self.retire(|id, call| {
-            call.turn == turn
-                && call.response_id == response_id
-                && call_ids.iter().any(|held| held == id)
-        })
+        let is_named = |id: &str, of: u64, response: &str| {
+            of == turn && response == response_id && call_ids.iter().any(|held| held == id)
+        };
+        self.held_back
+            .retain(|call| !is_named(&call.call_id, call.turn, &call.response_id));
+        self.retire(|id, call| is_named(id, call.turn, &call.response_id))
     }
 
     fn retire(&mut self, should_retire: impl Fn(&str, &Pending) -> bool) -> Vec<String> {

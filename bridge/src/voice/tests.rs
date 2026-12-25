@@ -1,5 +1,8 @@
 use super::wire::{ClientFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
-use super::{uplink::Arrival, Failure, Output, Uplink};
+use super::{
+    uplink::{Arrival, Taken},
+    Failure, Output, Uplink,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 use std::time::Duration;
@@ -51,22 +54,29 @@ fn input_sheds_a_300ms_batch_and_accepts_the_next_live_block() {
     let started = Instant::now();
     let mut uplink = Uplink::new(started);
     let offset = |block| block * BLOCK_SAMPLES as u64;
-    assert!(uplink.accept(offset(0), untimed(started)).unwrap());
+    let first = uplink.accept(offset(0), untimed(started)).unwrap();
+    assert!(first.passes);
 
     let resumed = started + Duration::from_millis(300);
     for block in 1..=8 {
         assert_eq!(
             uplink.accept(offset(block), untimed(resumed)).unwrap(),
-            block <= 3
+            Taken {
+                passes: block <= 3,
+                missed_ms: 0
+            }
         );
     }
     assert!(matches!(
         uplink.accept(offset(8), untimed(resumed)),
         Err(Failure::Protocol)
     ));
-    assert!(uplink
-        .accept(offset(9), untimed(resumed + Duration::from_millis(40)))
-        .unwrap());
+    assert!(
+        uplink
+            .accept(offset(9), untimed(resumed + Duration::from_millis(40)))
+            .unwrap()
+            .passes
+    );
 }
 
 #[test]
@@ -75,9 +85,12 @@ fn input_accepts_a_point_one_percent_fast_capture_clock_for_over_a_day() {
     let mut uplink = Uplink::new(started);
     for block in 0..2_200_000 {
         let at = started + Duration::from_nanos(block * 39_960_040);
-        assert!(uplink
-            .accept(block * BLOCK_SAMPLES as u64, untimed(at))
-            .unwrap());
+        assert!(
+            uplink
+                .accept(block * BLOCK_SAMPLES as u64, untimed(at))
+                .unwrap()
+                .passes
+        );
     }
 }
 

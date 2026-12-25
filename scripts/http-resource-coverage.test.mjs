@@ -41,6 +41,7 @@ const metadataUses = {
     ["build.resumed","; } , [\"build.resumed\"] ( frame )","c2cdb1402c11f69f2f91f09905711ab53cdbdb0b1b45af51f840553d55f1f91b"],
     ["build.speech_ignored","; } , [\"build.speech_ignored\"] ( frame )","f4218d89452022760167e39c97d3f4f27c4bef588e0db7b0326fb939900774da"],
     ["build.speech_resumed","; } , [\"build.speech_resumed\"] ( frame )","088a6f6e5b0cd71196f6d32e5faef5c59e1f9853c845cc88eae68178e201fa1d"],
+    ["build.speech_missed","; } , [\"build.speech_missed\"] ( frame )","1650cd186e721635530d00ada4507c728de0db8ca5d2d5ce1c2530766d99577d"],
     ["build.clock","; } , [\"build.clock\"] ( frame ,","d9bb6dd2157b65fc6f38a8e84203f1163be018213e7f40b6e86def2a18841993"],
     ["build.clock","{ kind : [\"build.clock\"] , id :","553a19e91e3a92e2c33560f97e4eaaa380e288cb4df6be194778451eb99c315f"],
     ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start ,","6eb312ac076f1642a0cf5d19575199e841d94054922d31a0cad345291c88aa5e"],
@@ -892,7 +893,7 @@ const sourceFingerprintParts = {
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.
-  "core/voiceAgent/toolFrames.js": ["5d894c88", "98d9c0ae", "78dc4013", "e1b0b5d6", "d2bfe20a", "b1310b7e", "a6cef4d9", "612da30b"],
+  "core/voiceAgent/toolFrames.js": ["ef3b0be2", "e7987ee9", "7a4e885d", "d06da5b2", "9562ffaa", "a38b31d5", "6cd4bde2", "bc22d1b2"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
   // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
@@ -900,7 +901,7 @@ const sourceFingerprintParts = {
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
   // #1976: passes that on; the ticket resource is unchanged.
   // #2002: says when sound was recorded; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["832be696", "5deaa5eb", "91f0216c", "7bade375", "779dc677", "abcd446e", "a2fd5163", "fa7a9a03"],
+  "core/voiceAgent/wss.js": ["0e9fa930", "1471ed28", "c21c9449", "d97ec170", "d6e0bd30", "90a73f62", "8576ddba", "fefd2048"],
   "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.

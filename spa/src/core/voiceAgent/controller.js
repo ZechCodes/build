@@ -230,6 +230,7 @@ export function createVoiceController({ connect } = {}) {
         ignored.ignored(speech, { mode: snapshot.mode, offer });
       },
       onSpeechResumed: () => ignored.withdrawOffer(),
+      onSpeechMissed: () => { if (current()) registration.onSpeechMissed?.(); },
       onToolCall: (call) => {
         const heard = { spokenSince: speech.began(), heardAt: opening.heardAt, ...(opening.unheard && { unheard: true }) };
         speech.replied();
@@ -240,9 +241,10 @@ export function createVoiceController({ connect } = {}) {
   }
 
   /** `onStopped` hears that a request reached a limit, and what it had done.
-   * `onResultsTooLong` hears that the model dropped one for the length of its answers. */
-  function setToolCallHandler(handler, { tools, startingMap, onStopped, onResultsTooLong } = {}) {
-    const registration = { handler, tools, startingMap, onStopped, onResultsTooLong };
+   * `onResultsTooLong` hears that the model dropped one for the length of its answers.
+   * `onSpeechMissed` hears that the model may have missed something the user said. */
+  function setToolCallHandler(handler, { tools, startingMap, onStopped, onResultsTooLong, onSpeechMissed } = {}) {
+    const registration = { handler, tools, startingMap, onStopped, onResultsTooLong, onSpeechMissed };
     attempt?.tools.cancelAll("cancelled");
     toolRegistration = registration;
     return () => {

@@ -603,6 +603,11 @@ until its own echo-aware microphone check or a press has heard the user since th
 Always. Approving one of those questions also ends the asking until the next update; declining,
 dismissing or ignoring it does not. Loud background speech is an accepted limit.
 
+A request that the model heard only a part of must not change anything either, whatever the saved
+permission (#2002). The bridge marks its tool calls as `incomplete`, and the app refuses marked calls
+outside Look things up and has the model ask for all of it again. A short complete "yes" after that
+counts as a new request, which is an accepted limit.
+
 ## Shared controls
 
 Install one `voiceAgent/controller.js` from `spa/src/main.js`, scoped to `App.accountEpoch`. Views

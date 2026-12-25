@@ -8,7 +8,7 @@ function requireCurrent(signal, authority) {
 /** The browser controls mic and playback before payloads reach the carrier. */
 export function connectVoiceSession({
   authority, signal, canSend, canPlay, onFailure, onMicLevel, onPlaybackLevel, onHeard,
-  takeover, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, stopWhenHidden, startAudio = startVoiceAudio,
+  takeover, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, stopWhenHidden, startAudio = startVoiceAudio,
 }) {
   requireCurrent(signal, authority);
   let stream;
@@ -30,7 +30,7 @@ export function connectVoiceSession({
     const [tools, map] = await prepared;
     requireCurrent(signal, authority);
     const opened = await authority.open({
-      signal, takeover, tools, startingMap: map, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, isCurrent: current,
+      signal, takeover, tools, startingMap: map, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, isCurrent: current,
       onAudio: (pcm, id, span) => current() && canPlay()
         ? audio.play(pcm, id, span) : (stream?.consumed(id, false, 0) ?? false),
       onCut: (turn) => { audio.cut(); return audio.heardPrefix(turn); },

@@ -19,14 +19,17 @@ const validArgs = (args) => args && typeof args === "object" && !Array.isArray(a
   && bytes(JSON.stringify(args)) <= MAX_PAYLOAD;
 
 const validBudget = (ms) => Number.isInteger(ms) && ms >= 1 && ms <= MAX_WORK_MS;
-const validUnprompted = (value) => value === undefined || value === true;
+/** Marks the bridge puts on a call. Neither kind may change anything. */
+const marks = ["unprompted", "incomplete"];
+const marksOf = (frame) => marks.filter((mark) => Object.hasOwn(frame, mark));
 
 function callOf(frame, offered) {
   if (!isId(frame.response_id) || !isId(frame.call_id) || !offered.has(frame.name)) invalid();
   if (!validArgs(frame.arguments) || !validBudget(frame.remaining_ms)) invalid();
-  if (!validUnprompted(frame.unprompted)) invalid();
+  const given = marksOf(frame);
+  if (given.some((mark) => frame[mark] !== true)) invalid();
   return { id: frame.call_id, responseId: frame.response_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms,
-    ...(frame.unprompted ? { unprompted: true } : {}) };
+    ...Object.fromEntries(given.map((mark) => [mark, true])) };
 }
 
 function outputOf(value) {
@@ -68,8 +71,7 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTo
       if (!seen.has(frame.call_id) || !reasons.has(frame.reason)) invalid();
       return retire(frame.call_id, reasons.get(frame.reason));
     }
-    only(frame, ["response_id", "call_id", "name", "arguments", "remaining_ms",
-      ...(Object.hasOwn(frame, "unprompted") ? ["unprompted"] : [])]);
+    only(frame, ["response_id", "call_id", "name", "arguments", "remaining_ms", ...marksOf(frame)]);
     const call = callOf(frame, offered);
     if (seen.has(call.id) || seen.size >= MAX_SEEN || pending.size >= MAX_CALLS) invalid();
     seen.add(call.id);

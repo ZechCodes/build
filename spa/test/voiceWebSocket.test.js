@@ -497,14 +497,14 @@ describe("Voice announcements", () => {
 });
 
 describe("Voice tool frames", () => {
-  it("tells the dispatcher which calls nobody asked for", async () => {
+  it.each(["unprompted", "incomplete"])("tells the dispatcher which calls are marked %s", async (mark) => {
     const onToolCall = vi.fn(async () => ({ ok: true }));
     const f = fixture({ tools: tools.definitions, onToolCall });
     const stream = await handshake(f);
-    f.socket.receive(frame(1, { ...tools.call, call_id: "one", unprompted: true }));
+    f.socket.receive(frame(1, { ...tools.call, call_id: "one", [mark]: true }));
     f.socket.receive(frame(2, { ...tools.call, call_id: "two" }));
-    expect(onToolCall.mock.calls.map(([call]) => call.unprompted)).toEqual([true, undefined]);
-    f.socket.receive(frame(3, { ...tools.call, call_id: "three", unprompted: false }));
+    expect(onToolCall.mock.calls.map(([call]) => call[mark])).toEqual([true, undefined]);
+    f.socket.receive(frame(3, { ...tools.call, call_id: "three", [mark]: false }));
     expect(f.onEnd).toHaveBeenCalledWith("protocol");
     stream.close();
   });
@@ -656,7 +656,8 @@ describe("Speech the model ignored", () => {
   it("reports it, and asks for an answer to the latest only", async () => {
     const onIgnored = vi.fn();
     const onSpeechResumed = vi.fn();
-    const f = fixture({ controls: true, onIgnored, onSpeechResumed });
+    const onSpeechMissed = vi.fn();
+    const f = fixture({ controls: true, onIgnored, onSpeechResumed, onSpeechMissed });
     const voice = await handshake(f);
     expect(voice.answer(1)).toBe(false);
     f.socket.receive(frame(1, { kind: "build.speech_ignored", id: 1, spoken: true }));
@@ -664,6 +665,8 @@ describe("Speech the model ignored", () => {
     f.socket.receive(frame(3, { kind: "build.speech_resumed" }));
     expect(onIgnored.mock.calls).toEqual([[{ id: 1, spoken: true }], [{ id: 2, spoken: false }]]);
     expect(onSpeechResumed).toHaveBeenCalledOnce();
+    f.socket.receive(frame(4, { kind: "build.speech_missed" }));
+    expect(onSpeechMissed).toHaveBeenCalledOnce();
     expect(voice.answer(1)).toBe(false);
     expect(voice.answer(2)).toBe(true);
     expect(f.socket.sent).toEqual([frame(0, { kind: "build.answer", id: 2 })]);
@@ -675,6 +678,7 @@ describe("Speech the model ignored", () => {
     [{ kind: "build.speech_ignored", id: 0, spoken: true }], [{ kind: "build.speech_ignored", id: 1.5, spoken: true }],
     [{ kind: "build.speech_ignored", id: 1 }], [{ kind: "build.speech_ignored", id: 1, spoken: "yes" }],
     [{ kind: "build.speech_ignored", id: 1, spoken: true, text: "" }], [{ kind: "build.speech_resumed", id: 1 }],
+    [{ kind: "build.speech_missed", id: 1 }],
   ])("ends voice on an invalid report: %o", async (body) => {
     const f = fixture({ controls: true });
     await handshake(f);

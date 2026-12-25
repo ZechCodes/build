@@ -329,6 +329,21 @@ it("passes on that the answers were too long, unless nobody asked for them", asy
   expect(onResultsTooLong).toHaveBeenCalledTimes(2);
 });
 
+it("passes on that speech was missed, while voice is on", async () => {
+  const { voice, ready, attempt } = fixture();
+  const onSpeechMissed = vi.fn();
+  voice.setToolCallHandler(vi.fn(), { onSpeechMissed });
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  const session = attempt();
+  session.onSpeechMissed();
+  expect(onSpeechMissed).toHaveBeenCalledOnce();
+  voice.stop();
+  session.onSpeechMissed();
+  expect(onSpeechMissed).toHaveBeenCalledOnce();
+});
+
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {
   const { voice, ready, announce, attempt } = fixture();
   const run = vi.fn(async () => ({ ok: true }));

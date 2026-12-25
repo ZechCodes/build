@@ -20,6 +20,7 @@ use tokio_tungstenite::{
 use super::announcement::{Announcement, Prompting};
 use super::endpoint::{Endpoint, ProviderStream};
 use super::heard::Heard;
+use super::missed::Missed;
 use super::passed_over::{Ignored, PassedOver};
 use super::plain_json::plain_json;
 use super::starting_map::StartingMap;
@@ -115,6 +116,7 @@ pub struct ProviderOutput {
     prompting: Prompting,
     passed_over: PassedOver,
     heard: Heard,
+    pub(super) missed: Missed,
     /// The results of the last turn did not fit, and its error is still to come.
     overflowed: bool,
 }
@@ -168,6 +170,7 @@ async fn connect_and_configure(
         tool_items: HashMap::new(),
         prompting: Prompting::default(),
         passed_over: PassedOver::default(),
+        missed: Missed::default(),
         heard: Heard::new(None),
         overflowed: false,
     };
@@ -428,6 +431,7 @@ impl ProviderOutput {
             "input_audio_buffer.speech_started" => {
                 let speech: SpeechStarted = decode(text)?;
                 self.prompting.speech_started();
+                self.missed.speech_started(speech.audio_start_ms);
                 let since_opening = self.heard.is_since_opening(speech.audio_start_ms);
                 let resumed = self.passed_over.speech_started(since_opening);
                 Ok(resumed.then_some(ProviderEvent::SpeechResumed))
@@ -531,6 +535,7 @@ impl ProviderOutput {
         if !settled {
             return None;
         }
+        self.missed.ignored();
         self.passed_over.ignored().map(ProviderEvent::Ignored)
     }
 
@@ -546,6 +551,9 @@ impl ProviderOutput {
         require(valid_id(event.item.id) && valid_id(event.response_id))?;
         self.last_turn = event.turn;
         self.heard.reply_began();
+        if !self.passed_over.awaits_results() {
+            self.missed.reply_began(!self.passed_over.is_requested());
+        }
         self.passed_over
             .turn_began(self.prompting.announcement_is_due());
         self.prompting.turn_began(event.turn);

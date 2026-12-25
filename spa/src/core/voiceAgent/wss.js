@@ -57,7 +57,7 @@ function nextOutput(frame, cursor) {
   return pcm;
 }
 
-function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, finish, controls, announcements, clock, watchPlayback }) {
+function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, controls, announcements, clock, watchPlayback }) {
   let inputNext = 0;
   // The end of the last sound sent since the microphone opened, by the audio clock.
   let inputEnd = null;
@@ -141,6 +141,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, finish, control
       onIgnored({ id, spoken });
     },
     "build.speech_resumed"(frame) { only(frame, []); onSpeechResumed(); },
+    "build.speech_missed"(frame) { only(frame, []); onSpeechMissed?.(); },
     heartbeat(frame) { only(frame, []); },
     "build.clock"(frame, send) {
       only(frame, ["id"]);
@@ -226,7 +227,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, notices = false, clock, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {} }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, notices = false, clock, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {}, onSpeechMissed }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -261,7 +262,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     clearTimeout(playbackWatchdog);
     if (pending) playbackWatchdog = setTimeout(() => finish("slow_peer"), PLAYBACK_STALL_MS);
   };
-  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, finish, controls, announcements, clock, watchPlayback });
+  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, controls, announcements, clock, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
   const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live });
   const abort = () => finish("scope_ended");

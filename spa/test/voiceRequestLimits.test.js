@@ -47,7 +47,7 @@ describe("refusals in a row", () => {
     expect(onStop).not.toHaveBeenCalled();
   });
 
-  it.each(["ambiguous", "open_chat_changed", "open_project_changed", "user_must_ask"])(
+  it.each(["ambiguous", "open_chat_changed", "open_project_changed", "user_must_ask", "part_not_heard"])(
     "lets the model be told once that the user has to settle %s, and counts calling again", async (error) => {
       const { call, onStop } = limits();
       const answers = await inTurn(4, () => call({ error }));

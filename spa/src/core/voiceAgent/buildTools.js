@@ -158,6 +158,9 @@ const reportStopped = (stopped) => {
 };
 const reportTooLong = () => tell("That needed more information than voice can hold at once",
   "Voice is still on. Ask for less at a time. Anything already changed or sent stays done.");
+/** Only shown. The model would speak over what the user is saying, and it asks
+ * them itself when it wants to change something. */
+const reportMissed = () => notifyError("Build may have missed something you said", "If so, please say it again.");
 
 const selectionItem = () => App.viewingContext.snapshot()?.items.find((item) =>
   item.kind === "selection" && !item.unsaved && !isDotenvPath(item.path));
@@ -227,7 +230,7 @@ export function mountBuildVoiceTools(account) {
     const { value } = await policy.dispatch("get_context", async (settings) => startingMap(await context.directory(settings)));
     return value;
   };
-  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, onStopped: reportStopped, onResultsTooLong: reportTooLong });
+  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, onStopped: reportStopped, onResultsTooLong: reportTooLong, onSpeechMissed: reportMissed });
   return () => {
     session = null;
     voiceController.setToolCallHandler(null);

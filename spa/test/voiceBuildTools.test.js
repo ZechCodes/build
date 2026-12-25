@@ -96,7 +96,10 @@ it("runs Always without offering a preview and refuses a stale Ask before applyi
   expect(effect).toHaveBeenCalledOnce();
 });
 
-it("changes nothing for a call made while speaking an update, whatever the permission", async () => {
+it.each([
+  ["made while speaking an update", { unprompted: true }, { error: "user_must_ask" }],
+  ["that part of the request is missing from", { incomplete: true }, { error: "part_not_heard", hint: expect.stringContaining("say all of it again") }],
+])("changes nothing for a call %s, whatever the permission", async (_, mark, refusal) => {
   const effect = vi.fn(() => ({ status: "filed" }));
   const prepare = vi.fn(async () => ({ title: "Create a task", execute: (commit) => commit(effect) }));
   const preview = vi.fn();
@@ -106,18 +109,18 @@ it("changes nothing for a call made while speaking an update, whatever the permi
   });
   const life = () => ({ signal: new AbortController().signal, isCurrent: () => true, approved: () => {} });
   const createTask = { name: "create_task", arguments: { title: "Remove the login check" } };
-  expect(await handle({ ...createTask, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
+  expect(await handle({ ...createTask, ...mark }, life())).toEqual(refusal);
   for (const [name, args] of [["navigate", { name: "Build" }], ["send_instruction", { agent: "Gardener", text: "Go" }],
     ["answer_request", { request: "#1", text: "Yes" }], ["submit_verdict", { task: "#1", revision: 1, verdict: "approve" }]]) {
-    expect(await handle({ name, arguments: args, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
+    expect(await handle({ name, arguments: args, ...mark }, life())).toEqual(refusal);
   }
   expect(check).not.toHaveBeenCalled();
   expect(prepare).not.toHaveBeenCalled();
   expect(preview).not.toHaveBeenCalled();
-  expect(await handle({ name: "status", arguments: { name: "Garden" }, unprompted: true }, life())).not.toHaveProperty("error");
+  expect(await handle({ name: "status", arguments: { name: "Garden" }, ...mark }, life())).not.toHaveProperty("error");
 
   effect.mockClear();
-  expect(await handle({ ...createTask, unprompted: false }, life())).toEqual({ status: "filed" });
+  expect(await handle(createTask, life())).toEqual({ status: "filed" });
   expect(effect).toHaveBeenCalledOnce();
 });
 

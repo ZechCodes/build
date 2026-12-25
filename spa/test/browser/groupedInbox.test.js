@@ -36,8 +36,8 @@ async function expectWholeBarFolds(page, group) {
   expect(bar.x).toBeCloseTo(scroller.left, 0);
   expect(bar.x + bar.width).toBeCloseTo(scroller.right, 0);
   expect(await heading.evaluate(node => getComputedStyle(node).borderRadius)).toBe("0px");
-  // A project has no count; its buttons lie over that end while the pointer is there.
-  const count = group.locator(".conversation-group-count");
+  // A project's buttons lie over its count while the pointer is there.
+  const count = group.locator(":scope:not([data-inbox-project]) > .conversation-group-count");
   const counted = await count.count() ? await count.boundingBox() : null;
   const points = [bar.x + 2, bar.x + bar.width / 2, ...(counted ? [counted.x + counted.width / 2] : []), bar.x + bar.width - 2];
   for (const x of points) {

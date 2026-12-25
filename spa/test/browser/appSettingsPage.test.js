@@ -414,7 +414,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     for (const [index, label] of rows.entries()) {
       const select = page.getByLabel(label, { exact: true });
       expect(await select.locator("option").allTextContents()).toEqual(["Always", "Ask", "Never"]);
-      expect(await select.inputValue()).toBe(index < 3 ? "always" : "ask");
+      expect(await select.inputValue()).toBe(index < 2 ? "always" : "ask");
     }
     for (const label of ["Approval requests", "Blocked and failed work", "Ready for review", "Finished work"]) {
       const select = page.getByLabel(label, { exact: true });

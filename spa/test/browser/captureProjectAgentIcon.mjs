@@ -1,5 +1,6 @@
-// Before and after evidence for #546: the project's own agent beside a
-// workspace agent, in the Inbox and in a task's discussion, each drawn by its
+// Before and after evidence for #546 and #568: the project's own agent beside a
+// workspace agent, in the Inbox, in the Agents menu (idle and working) and in a
+// task's discussion, each drawn by its
 // production mount over cached fixture data. The chats are captured by
 // captureAgentConversation.mjs. Run from spa/:
 //   CAPTURE_DIR=/some/dir node test/browser/captureProjectAgentIcon.mjs
@@ -7,12 +8,15 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { groupedInboxModules, mountGroupedInbox } from "./groupedInboxSeed.mjs";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { openAgentsMenu } from "./agentsMenuAccess.mjs";
+import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { mountNavigationPicker, navigationPickerModules, seedNavigationAgents } from "./navigationPickerSeed.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
 const directory = process.env.CAPTURE_DIR || "/tmp/project-agent-icon-evidence";
 await mkdir(directory, { recursive: true });
 
-const TASK_MODULES = { cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js" };
+const TASK_MODULES = { cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", theme: "src/core/theme.js" };
 const VIEWPORTS = [["desktop", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844, hasTouch: true }]];
 const NOW = "2026-12-10T15:10:00Z";
 
@@ -75,7 +79,11 @@ async function addWorkspaceAgent() {
 async function shootThemes(page, name) {
   await page.evaluate(() => document.fonts.ready);
   for (const theme of ["light", "dark"]) {
-    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    // The badge's colours are painted by the theme module, not by the stylesheet.
+    await page.evaluate((value) => {
+      const { theme: painter, appearance } = window.__layoutModules;
+      (painter || appearance).applyTheme(value);
+    }, theme);
     await page.screenshot({ path: join(directory, `${name}-${theme}.png`), animations: "disabled" });
   }
 }
@@ -102,3 +110,21 @@ try {
     }, viewport);
   }
 } finally { await tasks.close(); }
+const menu = await openLayoutSession({ plugins: [navigationAppShim],
+  moduleGroups: [navigationFixtureModules(true), navigationPickerModules].map(Object.values) });
+try {
+  for (const [label, viewport] of VIEWPORTS) {
+    for (const [state, working] of [["idle", false], ["working", true]]) {
+      await menu.withPage(async ({ page, basePath }) => {
+        await mountNavigationPicker(page, basePath);
+        await seedNavigationAgents(page, { rosters: {
+          project: [{ id: "lead", name: "Lead", project_role: "coordinator", ageMinutes: 1, working },
+            { id: "astra", name: "Astra", project_role: "worker", provider: "codex", ageMinutes: 3, working }],
+          current: [{ id: "builder", name: "Builder", ageMinutes: 5, working }],
+        } });
+        await openAgentsMenu(page);
+        await shootThemes(page, `agents-menu-${state}-${label}`);
+      }, viewport);
+    }
+  }
+} finally { await menu.close(); }

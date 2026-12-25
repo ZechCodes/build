@@ -7762,13 +7762,23 @@ that lists, opens or creates one uses that name. A button that creates one wears
 branch icon is for branches only, the folder for files, and the padlock for what
 is locked or private. Provider logos and task status marks are not in the set.
 
-A project's own agent, the one `core/projectPin.js` picks from the cached
-roster, wears `ICON_PROJECT` wherever the app draws an agent. Every other agent
-wears its provider's logo, or the robot where a surface shows no provider.
-`agentIconHtml` and `agentGlyph` in `core/harnessIcon.js` make that choice, so a
-surface passes them `isProjectAgent` rather than choosing itself. While the
-cached roster cannot say which agent is the project's, the logo stands. The
-provider the logo would have shown is in the project icon's tooltip.
+Where agents wear their provider's logo (Inbox rows, chat headers, message
+headings, task avatars and notices), a project's own agent, the one
+`core/projectPin.js` picks from the cached roster, wears its project's coloured,
+lettered badge instead. `agentIconHtml` in `core/harnessIcon.js` makes that
+choice, so a surface passes it `isProjectAgent` and `projectBadge` rather than
+choosing itself. The badge is `projectBadgeIdentity` in
+`core/environmentIdentity.js`, which the toolbar and the Inbox's project
+headings use too, so a project has the same letters and colour everywhere. While
+the cache cannot say which agent is the project's, or what the project is
+called, the logo stands. The provider the logo would have shown is in the
+badge's tooltip. A badge is never drawn under 16px, where its letters stop being
+readable: a smaller slot grows to fit it.
+
+Where agents wear the robot (the Agents menu, search, the update shade,
+settings), the project's own agent wears the robot too. The agent strip shows
+neither: there it wears its project's initial in a squared-off bubble. The
+project icon stands for projects, never for an agent.
 
 `test/thingIcons.test.js` fails when a surface picks its own icon for one of
 them.
@@ -7833,7 +7843,7 @@ management stay with that project. A new agent starts from the agent icon with a
 the project, which also offers a workspace, and on a workspace's row it opens a
 new chat there. At the end of each workspace's row, before its buttons, are its
 agent counts, foreground then background, which neither a search nor the
-checkbox changes. An agent's icon, a robot or the project's folders, is its status: `agentStanding.js` reads
+checkbox changes. An agent's robot is its status: `agentStanding.js` reads
 it from the roster record, and the row says it in words only in its accessible
 name and tooltip.
 `agentMenuView.js` draws the rows, read from the cached rosters through

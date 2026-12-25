@@ -7625,9 +7625,9 @@ describe("what the conversation points at", () => {
 // leads with. The setting is persistent, so no browser is asked at first use.
 // On the project's own page the bubbles ARE the project's agent, so they wear
 // what that agent wears above the line on a workspace's strip: the project's
-// icon in a squared-off bubble, not a work item's pattern.
+// initial in a squared-off bubble, not a work item's pattern.
 describe("the project's own page", () => {
-  it("dresses the project's agent in the project's icon", async () => {
+  it("dresses the project's agent in the project's initial", async () => {
     bridge.call = vi.fn(async (method, params) => {
       calls.push({ method, params });
       return method === "models.list" ? CATALOG : {};
@@ -7639,7 +7639,7 @@ describe("the project's own page", () => {
 
     const bubble = railHost().querySelector('[data-bubble="agent"]');
     expect(bubble.classList.contains("rail-bubble-project")).toBe(true);
-    expect(bubble.querySelector(".rail-bubble-label > svg.lucide-folders")).not.toBeNull();
+    expect(bubble.querySelector(".rail-bubble-label").textContent).toBe("B");
     expect(bubble.querySelector("canvas")).toBeNull();
   });
 
@@ -7652,7 +7652,7 @@ describe("the project's own page", () => {
 
     const ghost = railHost().querySelector('[data-bubble="ghost"]');
     expect(ghost.classList.contains("rail-bubble-project")).toBe(true);
-    expect(ghost.querySelector(".rail-bubble-label > svg.lucide-folders")).not.toBeNull();
+    expect(ghost.querySelector(".rail-bubble-label").textContent).toBe("B");
   });
 });
 

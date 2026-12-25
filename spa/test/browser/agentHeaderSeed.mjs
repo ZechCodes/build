@@ -52,7 +52,7 @@ export async function standHeaderChat(page, basePath, kind = "project") {
     contexts.knownDeviceContext("nav-device");
     shell.standShell({ ...app.App.route, agent: "header-agent" });
   }, kind);
-  // The lone agent of a project is its own agent, and wears the project's icon.
+  // The lone agent of a project is its own agent, and wears its project's badge.
   const icon = kind === "workspace" ? "claude_adk" : "project";
   await page.waitForSelector(`#conversation-host[data-conversation="agent"] .rail-head [data-harness-icon="${icon}"]`);
   await page.waitForFunction(() => document.querySelector(".rail-who-work")?.textContent === "Bridge roll and #564");

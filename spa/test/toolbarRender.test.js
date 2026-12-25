@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import * as renderer from "../src/core/toolbarRender.js";
 import { hashFromRoute } from "../src/core/router.js";
+import { identityBadgeHtml } from "../src/core/environmentIdentity.js";
 
 const project = { name: "project", deviceId: "device", projectId: "project", tab: "tasks" };
 const workspace = { ...project, name: "workspace", workspaceId: "workspace", tab: "changes" };
@@ -87,4 +88,13 @@ it("patches environment identity in place while retaining full accessible names 
   expect(link.querySelector(".identity-kind")).toBe(badge);
   expect(document.activeElement).toBe(switcher);
   host.remove();
+});
+
+it("wears the project's one badge, whether or not the device is known to have environments", () => {
+  const projectBadge = { key: "device/env-1", name: "Build" };
+  const environmentIdentity = { key: "device/env-1", environmentName: "Shared", projectName: "Build", showEnvironment: true };
+  const badgeOf = (html) => parse(html).querySelector(".tb-project .identity-badge").outerHTML;
+  const wanted = parse(identityBadgeHtml(projectBadge)).firstElementChild.outerHTML;
+  expect(badgeOf(renderer.toolbarHtml(show(project, { projectBadge })))).toBe(wanted);
+  expect(badgeOf(renderer.toolbarHtml(show(project, { projectBadge, environmentIdentity })))).toBe(wanted);
 });

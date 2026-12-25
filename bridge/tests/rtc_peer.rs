@@ -321,7 +321,15 @@ fn machine_has_ipv6() -> bool {
 /// not arrive first (asymmetric NAT, TURN-only) there was no pair at all and
 /// the device went blocked. The in-process peer here takes an empty mid
 /// happily, which is why this is asserted on the wire shape rather than on
-/// whether the session came up.
+/// whether the session came up. (Chromium 159 also takes one; the
+/// specification does not.)
+///
+/// Gathering starts with the local description, a moment before the bridge
+/// reads the mid off its answer. A candidate sent in that moment says `null`,
+/// which a browser places by the index. That can only be the first ones: once
+/// a candidate names the section, every later one does. The unit test
+/// `a_candidate_names_its_section_once_the_peer_has_answered` holds the bridge
+/// to naming it as soon as it has answered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_trickled_candidate_names_the_section_it_belongs_to() {
     let state_dir = tempfile::tempdir().expect("a state dir");
@@ -334,11 +342,16 @@ async fn every_trickled_candidate_names_the_section_it_belongs_to() {
 
     let trickled = recorded.trickled_by_the_device().await;
     assert!(!trickled.is_empty(), "the device gathered something");
-    for candidate in &trickled {
+    let named = trickled
+        .iter()
+        .skip_while(|candidate| candidate.get("sdpMid") == Some(&Value::Null));
+    for candidate in named {
         assert_eq!(
             candidate["sdpMid"], "0",
             "the mid of the one BUNDLE section the answer gave: {candidate}"
         );
+    }
+    for candidate in &trickled {
         assert_eq!(candidate["sdpMLineIndex"], 0, "{candidate}");
     }
 }

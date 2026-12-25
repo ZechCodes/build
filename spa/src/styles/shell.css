@@ -731,10 +731,9 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   .rail-bubble-tooltip-work { -webkit-line-clamp:1; line-clamp:1; }
 }
 /* The project's agent is not one of this work item's: it wears the project's
-   icon instead of a face off the same five tilings, and a squared-off
+   initial instead of a face off the same five tilings, and a squared-off
    bubble, so the strip says whose it is before the tip is read. */
 .rail-bubble-project { border-radius:9px; font:700 13px/1 var(--sans); }
-.rail-bubble-label svg { display:block; width:16px; height:16px; }
 /* The pulse follows the shape it rings. */
 .rail-bubble-project.working::after,
 .rail-bubble-project.starting::after { border-radius:12px; }
@@ -771,7 +770,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   pointer-events:none; }
 /* An alert covers the face: its colour is the mark's, not the number's. */
 .rail-count:is(.alert-ask, .alert-update) { inset:4px; border-radius:50%; font-size:14px; }
-/* A bubble that speaks in a glyph rather than a pattern — the project's icon
+/* A bubble that speaks in a glyph rather than a pattern — the project's initial
    — makes the same room: the count sits where the mark does, so the mark drops
    back under it the way a pattern does. */
 .rail-bubble:has(> .rail-count:not([hidden])) .rail-bubble-label { opacity:.25; }
@@ -1231,6 +1230,12 @@ select.console-source { width:100%; max-width:100%; }
 
 /* Identity glyphs occupy exactly their existing sixteen-pixel content slot. */
 .identity-kind { display:inline-block; flex:none; width:16px; height:16px; vertical-align:middle; }
+/* An agent's slot can be smaller than the badge its project's agent wears in
+   it. Two letters are not readable below 16px, so the slot gives way. */
+.identity-badge,
+:is(.rail-harness-icon, .conversation-icon, .task-avatar, .task-actor-icon, .thread-task-actor-mark):has(.identity-badge) {
+  min-width:16px; min-height:16px;
+}
 .identity-badge rect { fill:var(--identity-hue); }
 /* Generated letters stay visual: the badge contributes no label text. */
 .identity-badge .identity-letters { display:block; width:16px; height:16px; color:var(--badge-ink); font-family:inherit; font-size:8px; font-weight:700; line-height:16px; text-align:center; text-transform:none; letter-spacing:normal; }

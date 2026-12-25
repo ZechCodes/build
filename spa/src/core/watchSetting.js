@@ -44,7 +44,7 @@ export function watchSettingPanelHtml() {
 
 /** What stands here for a device that keeps levels, where this switch does nothing. */
 const LEVELS_NOTE = `<h3>What reaches you</h3>
-  <div class="dim" style="font-size:13px">Tasks and agents you create start on Messages. Ones an agent creates start muted. A task assigned to you switches to Messages unless you picked its level. Change any of them from its own menu.</div>`;
+  <div class="dim" style="font-size:13px">Tasks and agents you create start on Messages. Ones an agent creates start muted. A task assigned to you switches to Messages unless you picked its level. Change any of them from its own bell.</div>`;
 
 async function keepsLevels(deviceId) {
   if (!deviceId) return false;

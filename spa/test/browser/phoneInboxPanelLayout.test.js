@@ -44,7 +44,8 @@ function readInbox() {
     open: document.body.classList.contains("panel-open"),
     face: document.body.dataset.panelFace,
     panel: box("#side-panel"), rail: box("#inbox-rail"),
-    header: box("#inbox-header .inbox-title"), account: box("#nav-account"),
+    header: box("#inbox-header .inbox-title"),
+    end: Math.max(...[...document.querySelector("#inbox-rail").children].map((part) => part.getBoundingClientRect().bottom)),
     edges: [[0, 0], [right, 0], [0, bottom], [right, bottom], [right, bottom / 2], [right / 2, 0], [right / 2, bottom]]
       .map(([x, y]) => inPanel(x, y)),
     frame: { border: panel.borderTopWidth, shadow: panel.boxShadow, panel: panel.borderRadius, rail: rail.borderRadius },
@@ -164,9 +165,9 @@ for (const size of PHONES) {
       expect(inbox.rail).toMatchObject({ left: 0, top: 0, ...size });
       expect(inbox.header.top).toBeGreaterThanOrEqual(INSETS.top);
       expect(inbox.header.top).toBeLessThanOrEqual(INSETS.top + 24);
-      expect(size.height - INSETS.bottom - inbox.account.bottom).toBeGreaterThanOrEqual(0);
-      expect(size.height - INSETS.bottom - inbox.account.bottom).toBeLessThanOrEqual(10);
-      // The inset is cleared once, by the rail: the groups resting above the foot add none.
+      expect(size.height - INSETS.bottom - inbox.end).toBeGreaterThanOrEqual(0);
+      expect(size.height - INSETS.bottom - inbox.end).toBeLessThanOrEqual(10);
+      // The inset is cleared once, by the rail: the groups resting on it add none.
       expect(await page.evaluate(() => {
         const resting = document.querySelector("#inbox-list .inbox-anchored");
         return resting ? getComputedStyle(resting).paddingBottom : "0px";

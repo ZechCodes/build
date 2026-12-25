@@ -43,7 +43,7 @@
 .inbox-open { flex:none; display:flex; flex-direction:column; padding:8px 0 10px; }
 #inbox-list [data-inbox-group][hidden] { display:none; }
 .inbox-anchored { flex:none; position:sticky; bottom:0; z-index:2; margin-top:auto;
-  padding-bottom:env(safe-area-inset-bottom, 0px); background:var(--inbox, var(--panel)); }
+  background:var(--inbox, var(--panel)); }
 .inbox-anchored-in-flow { position:static; }
 .inbox-anchored:empty { display:none; }
 .inbox-anchored > [data-inbox-group] { border-top:1px solid var(--line); }

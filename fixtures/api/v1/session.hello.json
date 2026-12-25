@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.70.0",
+    "api_version": "3.72.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -314,6 +314,12 @@
       "threads.leanActivity",
       "threads.newestDeltaPagination",
       "threads.postOperations",
+      "transcription",
+      "transcription.cancel",
+      "transcription.configure",
+      "transcription.settings",
+      "transcription.start",
+      "transcription.status",
       "unread.watchScoped",
       "updates.replaceDevelopmentBuild",
       "user.present",

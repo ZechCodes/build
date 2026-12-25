@@ -23,7 +23,12 @@
     "project_asset_read",
     "project_library",
     "project_page",
-    "thread_user_messages"
+    "thread_user_messages",
+    "transcription_cancel",
+    "transcription_configure",
+    "transcription_settings",
+    "transcription_start",
+    "transcription_status"
   ],
   "bridge_withheld": [
     "alerts_answer",

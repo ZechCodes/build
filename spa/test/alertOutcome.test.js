@@ -90,6 +90,18 @@ describe("where it shows", () => {
     return host;
   };
 
+  // The words stay in the conversation; nothing says they are a question for
+  // the reader, before or after the alert moves to them.
+  it.each([["an agent", { kind: "agent", agent_id: "agent-2" }], ["the user", { kind: "user" }]])("leaves a message and a comment as plain words while %s holds the open alert", (_name, holder) => {
+    const open = { ...ask, id: `held-${holder.kind}`, holder };
+    const message = thread(open);
+    expect(message.textContent).toContain("Which one?");
+    expect(message.querySelector(".thread-option, .alert-outcome")).toBeNull();
+    const held = chat(DEVICE, { mentions_user: true, ask_pending: holder.kind === "user", alert: open });
+    expect(held.textContent).toContain("Which one?");
+    expect(held.querySelector(".is-question, [data-task-chat-dismiss], .alert-outcome")).toBeNull();
+  });
+
   it("stands under a task comment, without the older question and Dismiss", () => {
     const asked = { mentions_user: true, ask_pending: true };
     const held = chat(DEVICE, { ...asked, alert: answered });

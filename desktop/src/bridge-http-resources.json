@@ -196,6 +196,11 @@
       "thread_post",
       "thread_revision",
       "thread_user_messages",
+      "transcription_cancel",
+      "transcription_configure",
+      "transcription_settings",
+      "transcription_start",
+      "transcription_status",
       "user_present",
       "webhooks_calls",
       "webhooks_delete",
@@ -3765,6 +3770,100 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ThreadUserMessagesParams",
         "result": "UserMessageList"
+      }
+    },
+    {
+      "method": "transcription.cancel",
+      "operationId": "transcription_cancel",
+      "verb": "DELETE",
+      "path": "/v1/transcriptions/{job_id}",
+      "pathParams": [
+        "job_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription.rs",
+        "params": "TranscriptionJobParams",
+        "result": "TranscriptionCancelled"
+      }
+    },
+    {
+      "method": "transcription.configure",
+      "operationId": "transcription_configure",
+      "verb": "PATCH",
+      "path": "/v1/transcription-settings",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription.rs",
+        "params": "SettingsUpdate",
+        "result": "SettingsView"
+      }
+    },
+    {
+      "method": "transcription.settings",
+      "operationId": "transcription_settings",
+      "verb": "GET",
+      "path": "/v1/transcription-settings",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription.rs",
+        "params": "NoParams",
+        "result": "SettingsView"
+      }
+    },
+    {
+      "method": "transcription.start",
+      "operationId": "transcription_start",
+      "verb": "POST",
+      "path": "/v1/transcriptions",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 7056044,
+      "responseMaxBytes": 65536,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription.rs",
+        "params": "StartTranscriptionParams",
+        "result": "TranscriptionAnswer"
+      }
+    },
+    {
+      "method": "transcription.status",
+      "operationId": "transcription_status",
+      "verb": "GET",
+      "path": "/v1/transcriptions/{job_id}",
+      "pathParams": [
+        "job_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription.rs",
+        "params": "TranscriptionJobParams",
+        "result": "TranscriptionAnswer"
       }
     },
     {

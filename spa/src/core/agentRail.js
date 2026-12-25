@@ -84,7 +84,7 @@ import {
 } from "./optimistic.js";
 import { patchList, rekeyEntry } from "./patchList.js";
 import { createAwaitedAgent } from "./awaitedAgent.js";
-import { handOverAwaitedWords, hasAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
+import { caretIn, handOverAwaitedWords, hasAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
 import { forgetCreatedAgent, resetCreatedAgents, settleCreatedAgents, withCreatedAgents } from "./createdAgents.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
@@ -209,7 +209,7 @@ import { mountAgentTab } from "./surfaceTabs.js";
 import { projectBadgeAt, projectBadgeSignature } from "./environmentIdentity.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { PIN_CLASS, pinButtonHtml, syncPinButton } from "./pinControl.js";
-import { createWatchToggle, watchTitle } from "./watchToggle.js";
+import { createWatchToggle } from "./watchToggle.js";
 import {
   compactionLimitOfOptionId,
   compactionMenuGroup,
@@ -220,7 +220,9 @@ import { notifyCommandFailure } from "./commandRefusal.js";
 import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
 import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
-import { STARTING_LEVEL, levelMenuGroup, levelOfOptionId } from "./attentionLevel.js";
+import { STARTING_LEVEL } from "./attentionLevel.js";
+import { followDeviceLevels } from "./deviceLevels.js";
+import { levelBellHtml, mountLevelBell } from "./levelBell.js";
 import { levelFieldHtml, levelParam, mountLevelField } from "./levelField.js";
 import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
 import { alertsAt, alertsAtPlaces, bubbleOf } from "./attentionBubble.js";
@@ -271,9 +273,10 @@ const RAIL_OBSERVATION_ID = "rail-observation";
 const STATUS_TEXT_SELECTOR = ".rail-status-text";
 const SURFACE_MENU_CLASS = "rail-surface-menu";
 const SURFACE_MENU_SELECTOR = `.${SURFACE_MENU_CLASS}`;
+/// The bell and the …, kept as one through a rebuild of the head around them.
+const HEAD_MENUS_SELECTOR = "[data-chat-head-menus]";
 const SURFACE_MENU_LABEL = "⋯";
 /// The …'s conversation verbs, by the id their rows carry.
-const WATCH_OPTION = "conversation:watch";
 const SECRETS_OPTION = "conversation:secrets";
 const CLEAR_OPTION = "conversation:clear";
 const SURFACE_MENU_TITLE = "Conversation menu";
@@ -860,13 +863,14 @@ export function panelHeadHtml(who, mode, given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
   // The head's own markup is the conversation's (core/chatHeader.js); what the
   // rail adds to it are its controls, in the order they have always stood.
-  // Watching and the agent's secrets are in the … (`conversationMenuGroup`).
+  // The bell stands beside the … as it does in a task's head (#575); the
+  // agent's secrets are in the … (`conversationMenuGroup`).
   const controlsHtml = `
     ${railTuiButtonHtml(mode, head.hasTerminal)}
     ${railRemoveButtonHtml(head.removalWho || who, head.removable)}
     ${railProjectChipHtml(head.projectChip)}
     ${pinButtonHtml({ subject: PANEL_SUBJECT, pinned: head.pinned })}
-    ${surfaceMenuRegionHtml(head.menuGroups)}
+    <div class="chat-head-menus" data-chat-head-menus>${levelBellHtml()}${surfaceMenuRegionHtml(head.menuGroups)}</div>
   `;
   return chatHeaderHtml({
     ...head.place,
@@ -1226,8 +1230,7 @@ function mountRailOnContext(host, context, swap) {
     onChange: (next, addressed) => {
       if (!standing() || addressed.agent_id !== selectedId) return;
       watchState = next;
-      // The … shuts as the row is chosen; its tick moves once it has shut.
-      motionSettled().then(paintSurfaceMenu);
+      paintLevelBell();
       // The press moves the open bubble's unwatched mark at once (#105); the
       // row the bridge pushes after the verb is what keeps it there.
       repaintStrip();
@@ -1629,8 +1632,8 @@ function mountRailOnContext(host, context, swap) {
     composerSecrets.open({ scope: "environment" });
   };
   let closeSurfaceMenu = null; // shuts the head's ⋯, and with it its outside-press watch
+  let levelBell = null; // the head's bell, mounted anew with each head
   let panelMotion = null;
-
 
   const agentIdOf = (agent) => agent.id;
 
@@ -1658,6 +1661,7 @@ function mountRailOnContext(host, context, swap) {
     if (keepsAlerts(context.deviceId)) return atShownLevel(agent);
     return watchState ? { ...agent, watched: watchState.watching } : agent;
   });
+  const onDevice = followDeviceLevels(context.deviceId, () => paintLevelBell());
   /** The conversation a level is picked for, on a device that keeps levels. */
   const levelPlace = (agent) => (agent && entity.entityId && keepsAlerts(context.deviceId) ? {
     deviceId: context.deviceId, entityId: entity.entityId, agentId: agent.id,
@@ -2468,7 +2472,7 @@ function mountRailOnContext(host, context, swap) {
     if (recordDismissal && grantsAreShown()) replaceLinkedRailSelection({ agent: selectedId, agentView: "closed" });
     leaveUnreadMarker();
     const trigger = activeBubble();
-    closeSurfaceMenu?.();
+    closeHeadMenus();
     closeSurfaceOverlay();
     panelMotion.setVisible({
       panel: host.querySelector("#rail-panel"),
@@ -2626,8 +2630,7 @@ function mountRailOnContext(host, context, swap) {
       controller,
       // The tray reads its files when it is mounted, so it is mounted again.
       onFilesJoined: () => {
-        const writing = document.activeElement === input;
-        awaitedCaret = { agentKey, caret: writing ? { start: input.selectionStart, end: input.selectionEnd } : null };
+        awaitedCaret = { agentKey, caret: caretIn(input) };
         rebindConversationChrome(panel);
       },
     });
@@ -2648,7 +2651,7 @@ function mountRailOnContext(host, context, swap) {
     disposeSurfaces();
     disposeComposerClearance?.();
     disposeComposerClearance = null;
-    closeSurfaceMenu?.();
+    closeHeadMenus();
     composerControl?.dispose?.();
     releaseAwaitedComposer();
     composerSecrets?.dispose?.();
@@ -2789,7 +2792,7 @@ function mountRailOnContext(host, context, swap) {
     // Written onto the standing button rather than fingerprinted into the head:
     // a press moves this and nothing else, and rebuilding the head for it would
     // take the surface menu and the title's motion with it.
-    paintSurfaceMenu();
+    paintHeadMenus();
     syncSurfaceOverlay();
     syncAlertPanel(panel);
     if (shownMode === "chat") {
@@ -2799,18 +2802,19 @@ function mountRailOnContext(host, context, swap) {
     usageLimitBanner.sync();
   };
 
-  /** The … stays put through a rebuild for the same agent: whoever has it open,
-   *  or is pressing one of its rows, goes on doing so (#442). `paintSurfaceMenu`
-   *  brings its rows up to date after. Another agent's head shuts it. */
+  /** The bell and the … stay put through a rebuild for the same agent: whoever
+   *  has one open, or is pressing one of its rows, goes on doing so (#442).
+   *  `paintHeadMenus` brings their rows up to date after. Another agent's head
+   *  shuts them. */
   const rebuildHead = (panel, agent, markup) => {
     disposeTitleMotion();
     const head = panel.querySelector(".rail-head");
     const [shownAgentId] = JSON.parse(panel.dataset.head);
     if (shownAgentId === (agent?.id || "")) {
-      replaceAround(head, markup, SURFACE_MENU_SELECTOR);
+      replaceAround(head, markup, HEAD_MENUS_SELECTOR);
       return;
     }
-    closeSurfaceMenu?.();
+    closeHeadMenus();
     head.outerHTML = markup;
   };
 
@@ -4209,29 +4213,15 @@ function mountRailOnContext(host, context, swap) {
     surfaceMenuGroup(surfacesWithTasks(surfacesSeen().surfaces)),
     detailLevelMenuGroup(detailLevel()),
     compactionMenuGroupInFocus(),
-    levelMenuGroupInFocus(),
     conversationMenuGroup(),
   ].filter(Boolean);
 
-  /** The conversation's own verbs, in the order they are reached for: whether
-   *  the reader is told about it, what the agent may use, and starting over. */
+  /** The conversation's own verbs, in the order they are reached for: what the
+   *  agent may use, and starting over. */
   const conversationMenuGroup = () => {
-    const options = [watchMenuOption(), secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
+    const options = [secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
     return options.length ? { id: "conversation", label: "Conversation", options } : null;
   };
-
-  /** What this conversation brings the reader, where its device keeps levels. */
-  const levelMenuGroupInFocus = () => {
-    const agent = settledAgentInFocus();
-    return levelPlace(agent) && levelMenuGroup(atShownLevel(agent).level);
-  };
-
-  /** The watch switch (#65) as a row that is checked while the reader watches,
-   *  for a device that keeps no levels. */
-  const watchMenuOption = () => watchState && !keepsAlerts(context.deviceId) && ({
-    id: WATCH_OPTION, label: "Watch", toggled: watchState.watching, disabled: watchState.pending,
-    description: watchTitle(watchState),
-  });
 
   const secretsMenuOption = () => grantsCanOpen() && ({
     id: SECRETS_OPTION, label: "Secrets", description: "Secrets this agent can use",
@@ -4244,7 +4234,6 @@ function mountRailOnContext(host, context, swap) {
 
   /** The menu's fixed verbs, by the id their row carries. */
   const conversationVerbs = {
-    [WATCH_OPTION]: () => void watchSwitch.press(),
     [SECRETS_OPTION]: () => openGrants(),
     [CLEAR_OPTION]: () => void beginConversationReset(),
   };
@@ -4442,15 +4431,49 @@ function mountRailOnContext(host, context, swap) {
     });
   };
 
-  /** One menu, five kinds of choice: a conversation verb acts on it, its
-   *  attention level says what reaches the reader, a detail level is a way of reading what is already here, a compaction row is when the
-   *  conversation compacts, a surface kind opens what the agent made. */
+  /** What the open conversation brings the reader, as its bell draws it: null
+   *  where no level can be set, and undefined while the agent or its device's
+   *  record is still being read from the cache. */
+  const levelInFocus = () => {
+    const agent = settledAgentInFocus();
+    if (!agent) return rememberedConversationIsLoading() ? undefined : null;
+    return onDevice(() => (levelPlace(agent) ? atShownLevel(agent).level : null));
+  };
+
+  /** The watch switch (#65), for a device that keeps no levels. */
+  const watchInFocus = () => (settledAgentInFocus() && !keepsAlerts(context.deviceId) ? watchState : null);
+
+  const paintLevelBell = () => {
+    const region = standing() && host.querySelector(HEAD_MENUS_SELECTOR);
+    if (!region) return;
+    if (levelBell?.host !== region) {
+      levelBell?.close();
+      levelBell = mountLevelBell(region, {
+        onPick: chooseAttentionLevel,
+        onWatch: () => void watchSwitch.press(),
+        placement: { keepWithin: () => host.querySelector("#rail-panel") },
+      });
+    }
+    levelBell.update(levelInFocus(), watchInFocus());
+  };
+
+  const paintHeadMenus = () => {
+    paintLevelBell();
+    paintSurfaceMenu();
+  };
+
+  const closeHeadMenus = () => {
+    closeSurfaceMenu?.();
+    levelBell?.close();
+  };
+
+  /** One menu, four kinds of choice: a conversation verb acts on it, a detail
+   *  level is a way of reading what is already here, a compaction row is when
+   *  the conversation compacts, a surface kind opens what the agent made. */
   const chooseFromSurfaceMenu = (optionId) => {
     const level = detailLevelOfOptionId(optionId);
     const compaction = compactionLimitOfOptionId(optionId);
-    const attention = levelOfOptionId(optionId);
     if (Object.hasOwn(conversationVerbs, optionId)) conversationVerbs[optionId]();
-    else if (attention) chooseAttentionLevel(attention);
     else if (level) chooseDetailLevel(level);
     else if (compaction) return chooseCompaction(compaction.maxContextTokens);
     else openSurfaceOverlayForKind(optionId);
@@ -5214,18 +5237,17 @@ function mountRailOnContext(host, context, swap) {
     if (!firstPaintDone) return;
     paint();
   };
-  // The … shuts as a level is chosen; its mark moves once it has shut.
   const stopFollowingLevels = onLevelPicked((place) => {
     if (place.deviceId !== context.deviceId || place.agentId !== selectedId || !firstPaintDone) return;
     repaintStrip();
-    motionSettled().then(paintSurfaceMenu);
+    paintLevelBell();
   });
   const stopFollowingAlerts = onAlertsChanged((changed) => {
     if (changed !== context.deviceId || !firstPaintDone) return;
     alertPaints += 1;
     repaintStrip();
     paintChat(); // a message says how the alert it raised ended
-    paintSurfaceMenu(); // a device that has just said it keeps levels
+    paintLevelBell(); // a device that has just said it keeps levels
   });
   const unsubscribeFeed = subscribeFeed((feed) => {
     // One machine's rows, not the merge: this work item is on the machine its
@@ -5453,7 +5475,7 @@ function mountRailOnContext(host, context, swap) {
       disposeComposerClearance?.();
       disposeComposerClearance = null;
       alertPanel.dispose();
-      closeSurfaceMenu?.();
+      closeHeadMenus();
       composerControl?.dispose?.();
       disposeComposerModelMenu();
       releaseFaces();

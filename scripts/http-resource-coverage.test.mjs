@@ -396,7 +396,7 @@ const sourceFingerprintParts = {
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
   // #425: alerts.list, by its literal name.
-  "core/alertSync.js": ["e81fea8a", "db8c9e97", "2659f7a5", "43f902b3", "489cca54", "b8d3b013", "16992df8", "ad3f94c4"],
+  "core/alertSync.js": ["f53f5f3c", "f3b315a3", "abd6a822", "f34cac0f", "f700873e", "dd04cdaa", "2dfea143", "b795ba02"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
   // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
   "core/alertActions.js": ["3fb2a065", "45009f5b", "bfa97fd0", "744ee58b", "dbaf266a", "c01e3092", "c68c516a", "bcefc67f"],
@@ -474,7 +474,10 @@ const sourceFingerprintParts = {
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
   // #538: an alert's button goes to its message through the markers' jump; no RPC, parameter or producer changes.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
-  "core/agentRail.js": ["ba7811c8", "7c03076a", "64f5433f", "b8dd0b97", "ed089a4f", "18fbab87", "0d234eff", "c5ed2baf"],
+  // #581: reads the composer's caret through a shared helper; RPC calls are unchanged.
+  // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
+  // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
+  "core/agentRail.js": ["bd9ce450", "e4d86156", "240a15e0", "e35f3d7a", "a4085872", "c0c3a19b", "3cc6aa21", "9d643874"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -588,7 +591,8 @@ const sourceFingerprintParts = {
   // #410: the library reads join the operations an older opening may omit; dispatch is unchanged.
   // #425: the Opening may omit the five alert and level operations; no request added.
   // #462: thread.user_messages joins the paged thread reads.
-  "core/httpSession.js": ["16e6c23e", "3c54c5a6", "dde8802d", "3f59e4f9", "cd43c3e0", "8ae0c8f4", "f5be080a", "ca4201b6"],
+  // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
+  "core/httpSession.js": ["adbdc6ed", "492b8509", "de62c620", "45c2f8e3", "2275cdec", "f25de921", "559203f6", "99ea5598"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -811,7 +815,14 @@ const sourceFingerprintParts = {
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
-  "core/trackerTasksPane.js": ["7221291a", "05fd24ad", "c137b6b2", "5b13c5e3", "d301b822", "a475dc61", "36f0f911", "b9798fc7"],
+  // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
+  "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
+  // #556: literal transcription.start, status and cancel on the caller it is given.
+  "core/transcriptionJob.js": ["72b43e1a", "9a7248d4", "7aabfe9a", "144ff87b", "71d16fc9", "680cf6f5", "9de93396", "168d071a"],
+  // #556: literal transcription.configure for the mounted device; its Test goes through transcriptionJob.js.
+  "core/transcriptionPanel.js": ["9084d943", "99f596ef", "a8b78ee9", "c1bbafb5", "6c6d116c", "26e77d02", "41c03dd4", "c7cd1a32"],
+  // #556: literal transcription.settings, and one device-bound caller.
+  "core/transcriptionSettings.js": ["7f1674ef", "b2d331bf", "08dacc30", "52dd751f", "6ff040fa", "6dac9faa", "ada03c55", "5ffca8d4"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -827,9 +838,10 @@ const sourceFingerprintParts = {
   "core/voiceAgent/toolFrames.js": ["478c8c62", "ae6ffa6c", "9f6e6782", "11836f6d", "a7b10f14", "0219003e", "665ad3d5", "59433a6e"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   "core/voiceAgent/wss.js": ["07302426", "35b0bd80", "cd174cce", "28763d87", "d27249da", "9d9a5652", "073cc491", "f9bd6844"],
-  "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
+  "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
-  "core/watchSetting.js": ["c5ca38d9", "c5fafe39", "bb71399f", "8e2bda84", "6890fc9d", "ab3c0888", "3b6b0024", "4f4138dd"],
+  // #575: the note names the bell instead of the menu; the calls are unchanged.
+  "core/watchSetting.js": ["8a330c5f", "5fed6ffb", "31f0a36a", "5639fdc5", "83c851e7", "03ee20b8", "3c5ea624", "aa26f5fe"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],
@@ -958,6 +970,8 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // from literal collection. New/changed dynamic sites must be reviewed rather
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
+  // #556: machineCall binds one device; its callers name literal transcription methods.
+  "core/transcriptionSettings.js": ["context . rpc ( ... asked )"],
   // #1890: The typed voice tools use the existing task, thread, review and filing resources.
   "core/voiceAgent/actionTools.js": ["voiceRpc ( target )"],
   "core/voiceAgent/dataReads.js": ["context . rpc ( method )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( { deviceId } )"],
@@ -1842,7 +1856,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /205 explicit resource routes; generated artifacts current/);
+  assert.match(output, /210 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1869,7 +1883,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 205);
+  assert.equal(manifest.operations.length, 210);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

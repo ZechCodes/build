@@ -49,6 +49,8 @@
   background:var(--accent-fill); color:var(--accent-ink);
   font:700 8px/1 var(--mono); pointer-events:none;
 }
+/* A waiting bridge update, on the corner under the Dev bubble's. */
+.connection-status > .bridge-update-dot { z-index:1; top:auto; right:1px; bottom:1px; pointer-events:none; }
 .connection-status:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .connection-status::before {
   content:""; position:absolute; width:26px; height:26px; border-radius:50%;
@@ -212,7 +214,6 @@
      the pointer. */
   --row-hover:var(--hover);
   --inbox-hover-ink:var(--ink); --inbox-hover-weight:12%;
-  --progress-blue:#186dc8;
   /* A chart's bars: 3:1 or better on --panel, and no status colour. */
   --chart-bar:#257de0;
   --accent-fill:var(--mint); --accent-soft:var(--selected); --accent-ink:var(--on-mint);
@@ -270,7 +271,7 @@
   --inbox-hover-weight:70%;
   /* --green stays slightly quieter than mint so merged and passed states do
      not compete with actions. */
-  --progress-blue:#58a6ff; --chart-bar:#338ced;
+  --chart-bar:#338ced;
   --user-bubble:#20362e; --user-bubble-ink:#f0f0f0;
   --user-bubble-link:#8affd4; --user-bubble-muted:#b4b4b4;
   --user-bubble-warn:#ffd176; --user-bubble-error:#ffb8c4;
@@ -550,7 +551,6 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .alert-ask.alert-ask.alert-ask { background:var(--ask); color:var(--on-ask); }
 .alert-update.alert-update.alert-update { background:var(--mint); color:var(--on-mint); }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--green); display:inline-block; margin-right:5px; }
-.inbox-account.has-bridge-update { position:relative; }
 .bridge-update-dot { position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--amber); box-shadow:0 0 0 2px var(--panel); }
 .bridge-update-panel .row { max-width:520px; }
 .bridge-update-state { margin:12px 0 4px; font-weight:600; }
@@ -563,6 +563,16 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .bridge-update-command { margin:6px 0 0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel2); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
 .bridge-update-confirm { margin-top:14px; padding:12px 14px; border:1px solid var(--amber); border-radius:9px; max-width:520px; }
 .bridge-update-confirm p { margin:0; }
+.transcription-form { display:grid; gap:12px; max-width:560px; }
+.transcription-form .field { margin:0; }
+.transcription-form :is(input, select, textarea) { width:100%; }
+.transcription-fields { display:grid; gap:12px; }
+.transcription-form p { margin:0; font-size:13px; overflow-wrap:anywhere; }
+.transcription-form p:empty { display:none; }
+.transcription-key { display:flex; gap:8px; align-items:center; }
+.transcription-key input { flex:1 1 0; min-width:0; }
+.transcription-key .btn { flex:none; }
+.transcription-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .rift-install { margin-top:4px; max-width:520px; }
 .rift-install p { margin:0 0 8px; overflow-wrap:anywhere; }
 .rift-install p:empty { display:none; }

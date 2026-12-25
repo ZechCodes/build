@@ -5,11 +5,22 @@ import { ICON_SEND, ICON_SQUARE } from "../src/core/icons.js";
 import { voiceAvailability } from "../src/core/voiceAvailability.js";
 import { fakeRecorder, mockVoiceBrowser, READY, RECORDING, voiceFile } from "./voiceRecorderFake.js";
 
-const settings = vi.hoisted(() => ({ paint: null, dispose: vi.fn() }));
+const settings = vi.hoisted(() => ({ paint: null, transcription: null, dispose: vi.fn() }));
+const machine = vi.hoisted(() => ({ rpc: vi.fn(), serves: true }));
 vi.mock("../src/core/settingsRecords.js", () => ({
   deviceModelsAddress: (deviceId) => ({ deviceId, kind: "models" }),
-  watchSettingsRecord: (_address, paint) => { settings.paint = paint; return { dispose: settings.dispose }; },
+  watchSettingsRecord: ({ kind }, paint) => {
+    settings[kind === "transcription" ? "transcription" : "paint"] = paint;
+    return { dispose: settings.dispose, pull: async (fetch) => paint(await fetch()) };
+  },
 }));
+vi.mock("../src/core/deviceMethodSupport.js", () => ({
+  deviceMethodSupport: () => machine.serves,
+  onDeviceMethodSupportChanged: () => () => {},
+  readDeviceMethodSupport: async () => {},
+}));
+vi.mock("../src/core/deviceContexts.js", () => ({ contextFor: () => ({ rpc: machine.rpc }) }));
+vi.mock("../src/core/wavRecording.js", () => ({ TRANSCRIBED_MAX_MS: 150_000, recordingAsWav: async () => new Blob(["wav"]) }));
 vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
 vi.mock("../src/core/composerExpansion.js", () => ({
   composerExpansionOf: () => ({ expand: vi.fn(), hold: () => () => {}, focus: vi.fn() }),
@@ -28,6 +39,8 @@ const paint = (over) => { voice.paintSend(send, { ...EMPTY, ...over }); return [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  machine.serves = true;
+  machine.rpc.mockImplementation(async (method) => (method === "transcription.settings" ? { mode: "off", ready: false } : {}));
   mockVoiceBrowser();
   document.body.innerHTML = `<div id="root">${composerControlHtml({
     inputId: "chat", placeholder: "Message", attachable: true, voice: true,
@@ -116,5 +129,150 @@ describe("sending a recording", () => {
     expect(mic.hidden).toBe(true);
     paint();
     expect(mic.hidden).toBe(false);
+  });
+});
+
+describe("a recording that becomes text", () => {
+  const ALWAYS = { mode: "always", ready: true };
+  const NEEDED = { mode: "when_needed", ready: true };
+  const DEAF = { provider: "codex", model: "sol" };
+  const field = () => root.querySelector("#chat");
+  const panel = () => root.querySelector(`#${composerPartIds("chat").voice}`);
+  const mic = () => root.querySelector(`#${composerPartIds("chat").mic}`);
+  const press = (name) => panel().querySelector(`[data-voice=${name}]`).click();
+  const starts = () => machine.rpc.mock.calls.filter(([method]) => method === "transcription.start");
+  const answer = (...answers) => machine.rpc.mockImplementation(async (method) => {
+    if (method !== "transcription.start") return {};
+    const next = answers.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  });
+  const DONE = { job_id: "job", state: "done", text: "Run the tests again. " };
+  const FAILED = { job_id: null, state: "failed", code: "server_unreachable", message: "The server did not answer." };
+  /** Time for something to go wrong, before saying that it did not. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const reads = (text) => vi.waitFor(() => expect(field().value).toBe(text));
+  const failed = () => vi.waitFor(() => expect(panel().textContent).toContain("The server did not answer."));
+  const started = () => vi.waitFor(() => expect(starts()).toHaveLength(1));
+
+  it("turns the microphone on for a model that cannot take recordings", () => {
+    agent = DEAF;
+    settings.transcription(NEEDED);
+    expect(mic().getAttribute("aria-disabled")).toBe("false");
+    expect(mic().title).toBe("Dictate a message");
+    mic().click();
+    expect(recorder.start).toHaveBeenCalledWith({ maxMs: 150_000 });
+  });
+
+  it("adds the text after the draft and gives up the recording, sending nothing", async () => {
+    field().value = "First,";
+    const typed = vi.fn();
+    root.addEventListener("input", typed);
+    settings.transcription(ALWAYS);
+    answer(DONE);
+    recorder.move(READY);
+    await reads("First, Run the tests again.");
+    expect(typed).toHaveBeenCalledOnce();
+    expect(voice.active()).toBe(false);
+    expect(field().inert).toBe(false);
+    expect([upload.mock.calls, deliver.mock.calls]).toEqual([[], []]);
+  });
+
+  it("sends as sound to a model that takes recordings, unless it is always text", async () => {
+    settings.transcription(NEEDED);
+    recorder.move(READY);
+    await settled();
+    expect(starts()).toEqual([]);
+    expect(voice.ready()).toBe(true);
+    expect(mic().title).toBe("Record a voice message");
+  });
+
+  it.each([
+    ["is off", { mode: "off", ready: true }, true],
+    ["has no transcriber set up", { mode: "always", ready: false }, true],
+    ["runs an older bridge", ALWAYS, false],
+  ])("keeps today's behaviour on a machine that %s", async (_name, held, serves) => {
+    machine.serves = serves;
+    agent = DEAF;
+    settings.transcription(held);
+    recorder.move(READY);
+    await settled();
+    expect(starts()).toEqual([]);
+    expect(mic().title).toBe("Recordings can’t reach Sol.");
+  });
+
+  it("waits for the machine to say what its models take", async () => {
+    settings.paint(null);
+    settings.transcription(NEEDED);
+    recorder.move(READY);
+    await settled();
+    expect(starts()).toEqual([]);
+    agent = DEAF;
+    answer(DONE);
+    settings.paint(CATALOG);
+    await reads("Run the tests again.");
+  });
+
+  it("keeps a recording that failed, says why, and tries it again", async () => {
+    settings.transcription(ALWAYS);
+    answer(FAILED, DONE);
+    recorder.move(READY);
+    await failed();
+    expect(recorder.state().recording.file).toBe(voiceFile);
+    expect(paint({ hasText: true })).toEqual(["send", "Send message", true]);
+    press("retry");
+    expect(panel().textContent).toContain("Transcribing…");
+    await reads("Run the tests again.");
+  });
+
+  it("discards a failed recording and leaves the draft", async () => {
+    field().value = "a draft";
+    settings.transcription(ALWAYS);
+    answer(FAILED);
+    recorder.move(READY);
+    await failed();
+    press("discard");
+    expect(voice.active()).toBe(false);
+    expect(field().value).toBe("a draft");
+  });
+
+  it("drops text that arrives after the recording was discarded", async () => {
+    settings.transcription(ALWAYS);
+    const late = Promise.withResolvers();
+    machine.rpc.mockImplementation(async (method) => (method === "transcription.start" ? late.promise : {}));
+    recorder.move(READY);
+    await started();
+    press("discard");
+    late.resolve({ job_id: "job", state: "running" });
+    await vi.waitFor(() => expect(machine.rpc).toHaveBeenCalledWith("transcription.cancel", { job_id: "job" }));
+    await settled();
+    expect(field().value).toBe("");
+  });
+
+  it("offers a failed recording as an ordinary one once it need not be text", async () => {
+    settings.transcription(ALWAYS);
+    answer(FAILED);
+    recorder.move(READY);
+    await failed();
+    settings.transcription({ mode: "off", ready: true });
+    await vi.waitFor(() => expect(voice.ready()).toBe(true));
+  });
+
+  it("puts text that came while nobody looked into the next view, once", async () => {
+    settings.transcription(ALWAYS);
+    const late = Promise.withResolvers();
+    machine.rpc.mockImplementation(async (method) => (method === "transcription.start" ? late.promise : {}));
+    recorder.move(READY);
+    await started();
+    voice.dispose();
+    late.resolve(DONE);
+    await settled();
+    expect(field().value).toBe("");
+    voice = mountVoiceMessage(root, {
+      key: "chat-1", deviceId: "dev-1", inputId: "chat", noun: "message", availability: () => ({ enabled: true, reason: "" }),
+      upload, deliver, onChange: vi.fn(), recorder, tray: () => null,
+    });
+    await reads("Run the tests again.");
+    expect(voice.active()).toBe(false);
   });
 });

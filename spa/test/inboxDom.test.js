@@ -38,7 +38,7 @@ vi.mock("../src/core/taskFeed.js", () => ({
   dropFeedDevice: () => {},
   joinFeed: () => {},
 }));
-vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: (...args) => navigate(...args), paintBridgeUpdateMark: () => {} }));
+vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: (...args) => navigate(...args) }));
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: (...args) => createWorkspace(...args) }));
 const newRepoSheet = vi.fn();
 vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: (...args) => newRepoSheet(...args) }));

@@ -18,8 +18,6 @@ import { installAlertLinks } from "./core/alertWanted.js";
 import { createVersionWatcher, fetchServedVersion } from "./core/version.js";
 import { requestSheetDismiss } from "./core/sheetDismiss.js";
 import { installTheme } from "./core/theme.js";
-import { appSettingsRoute } from "./core/appSettingsRoute.js";
-import { goFromInbox } from "./core/inboxShell.js";
 import { initCompose } from "./core/composeView.js";
 import { boot, openPairingLink } from "./views/gate.js";
 import { watchPairLinks } from "./core/pairLink.js";
@@ -92,7 +90,6 @@ initCompose();
 mountConnectionStatus();
 mountHostedTransportNotice($("#hosted-transport-notice"));
 
-$("#nav-account").onclick = () => goFromInbox(appSettingsRoute());
 $("#scrim").onclick = (e) => {
   if (e.target === $("#scrim")) requestSheetDismiss();
 };

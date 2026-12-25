@@ -12,7 +12,6 @@
 
 import { knownContexts, noteAccountPresence } from "./core/deviceContexts.js";
 import { App } from "./app.js";
-import { paintBridgeUpdateMark } from "./core/inboxShell.js";
 import { fetchDevices } from "./api.js";
 import { rememberDeviceFilter } from "./core/deviceFilter.js";
 import { deviceWentAway, openDeviceSessions, retireDevice, syncDeviceRecoveryPresence, syncHome } from "./connection.js";
@@ -51,7 +50,6 @@ export function readCachedDevices({ clearMissing = false } = {}) {
     const devices = applyDeviceListing(record, policyRecord?.value, accountId);
     pairingsLandedIn(devices);
     trackBridgeUpdateDevices(devices);
-    paintBridgeUpdateMark();
     syncDeviceRecoveryPresence(devices);
     await forgetFilterOnMissingDevice();
     if (generation === deviceReadGeneration && epoch === App.accountEpoch) {

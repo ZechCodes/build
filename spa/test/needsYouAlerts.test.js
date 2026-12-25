@@ -64,6 +64,14 @@ describe("Needs you", () => {
     expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count').textContent).toBe("3");
   });
 
+  it("lists an agent's alert as soon as the user holds it, and not before", async () => {
+    const alert = onTask(1, { holder: { kind: "agent", agent_id: "owner" } });
+    await open([alert, onTask(2)]);
+    await settled(() => expect(titles()).toEqual(["#2 Task 2"]));
+    await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 100, holder: { kind: "user" } }]);
+    await settled(() => expect(titles().sort()).toEqual(["#1 Task 1", "#2 Task 2"]));
+  });
+
   it("previews an alert's words without their markdown marks", async () => {
     await open([onTask(8, { text: "**Zech: a check.** See [the page](https://example.com/a)" })]);
     await settled(() => expect(host.querySelector(".task-dashboard-detail").textContent).toBe("Zech: a check. See the page"));

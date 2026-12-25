@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.70.0");
+    expect(versions.current).toBe("3.72.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -480,12 +480,19 @@ const current = parse(versions.current);
 const manifestNames = readdirSync(apiDirectory).filter((name) => /^verbs-.*\.json$/.test(name));
 const manifest = manifestNames.length === 1 ? readJson(apiDirectory + manifestNames[0]) : null;
 
+/** Minors given to a change that has not landed: 3.71 is Voice's (#475). Take
+ *  one off once it has its manifest. `api_contract.rs` has the same list. */
+const HELD_MINORS = ["3.71"];
+const onlyHeldBetween = (was, now) => Array.from({ length: now.minor - was.minor - 1 }, (_, index) => `${now.major}.${was.minor + 1 + index}`)
+  .every((minor) => HELD_MINORS.includes(minor));
+
 /** Whether `previous` is the release right before `current`: the minor before
  *  it, or for a new major's first minor, any release of the major before — or,
- *  for a later patch of that first minor, its own first release. */
+ *  for a later patch of that first minor, its own first release. A held minor
+ *  is stepped over. */
 function directlyPrecedes(previous, current_) {
   const [was, now] = [parse(previous), parse(current_)];
-  if (now.minor !== 0) return was.major === now.major && was.minor + 1 === now.minor;
+  if (now.minor !== 0) return was.major === now.major && was.minor < now.minor && onlyHeldBetween(was, now);
   const firstRelease = was.major === now.major && was.minor === 0 && was.patch < now.patch;
   return was.major + 1 === now.major || firstRelease;
 }
@@ -535,10 +542,15 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(pages.capabilities).toEqual([...peerVoice.capabilities, ...library].sort());
     // 3.69.0 adds alerts and attention levels.
     const alerts = ["alerts.answer", "alerts.clear", "alerts.list", "alerts.v1", "conversation.set_level", "tasks.set_level"];
-    expect(manifest.api_version).toBe("3.69.0");
-    expect(manifest.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
+    const levels = readJson(`${apiDirectory}history/verbs-3.69.json`);
+    expect(levels.api_version).toBe("3.69.0");
+    expect(levels.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
     // 3.70.0 says where the user's own messages are.
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "thread.user_messages"].sort());
+    expect(manifest.api_version).toBe("3.70.0");
+    expect(manifest.capabilities).toEqual([...levels.capabilities, "thread.user_messages"].sort());
+    // 3.72.0 turns recordings into text on the device; 3.71.0 is Voice's.
+    const transcription = ["transcription", ...["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`)];
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...transcription].sort());
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

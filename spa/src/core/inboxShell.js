@@ -1,17 +1,15 @@
-// The side panel's chrome (#1661): the button that opens it where it floats,
-// the list's grouping preference and the account entry at its foot.
+// The side panel's chrome (#1661): the button that opens it where it floats
+// and the list's grouping preference.
 // Where the panel sits and which of its
 // panes is on screen is the layout controller's business; the entries are the
 // inbox view's, and the conversation is the conversation host's.
 
 import { $ } from "../dom.js";
-import { App, go } from "../app.js";
+import { go } from "../app.js";
 import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from "./inboxView.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { bubbleOf, hasAlerts } from "./attentionBubble.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
-import { ICON_SETTINGS } from "./icons.js";
-import { anyBridgeUpdateNotifies, onBridgeUpdatesChanged } from "./bridgeUpdates.js";
 import { initConversationHost } from "./conversationHost.js";
 import { initLayout, layoutFloats, layoutState, setPanelOpen, subscribeLayout, togglePanel } from "./layoutController.js";
 import { panelEndHtml } from "./hostedChatHead.js";
@@ -83,19 +81,6 @@ function watchGrouping() {
   viewRecord = watchUiState(VIEW_ADDRESS, (saved) => showView(saved?.view === "projects" ? "projects" : "inbox"));
 }
 
-export function paintBridgeUpdateMark() {
-  if (typeof document === "undefined") return;
-  const account = $("#nav-account");
-  if (!account) return;
-  const available = anyBridgeUpdateNotifies(App.devices);
-  account.classList.toggle("has-bridge-update", available);
-  account.setAttribute("aria-label", available ? "Settings; bridge update available" : "Settings");
-  account.querySelector(".bridge-update-dot")?.remove();
-  if (available) account.insertAdjacentHTML("beforeend", '<span class="bridge-update-dot" aria-hidden="true"></span>');
-}
-
-onBridgeUpdatesChanged(paintBridgeUpdateMark);
-
 /** The shared header can be mounted again after tearing down the list. */
 function keepLayoutSlotsFilled() {
   const head = $("#inbox-header");
@@ -128,9 +113,6 @@ export function initInboxRail() {
     return railReady;
   }
   mounted = true;
-  const account = $("#nav-account");
-  if (account) account.innerHTML = ICON_SETTINGS;
-  paintBridgeUpdateMark();
   const layoutReady = initLayout();
   mountLayoutMenu();
   initConversationHost({ showProjects });
@@ -146,9 +128,7 @@ export function initInboxRail() {
   return railReady;
 }
 
-/** Keep the chrome tracking the route: the account entry at the panel's foot
- *  and the entry the route stands on in the list. */
+/** Keep the list's standing entry on the route. */
 export function inboxRouteChanged() {
-  $("#nav-account")?.classList.toggle("active", App.route.name === "account");
   inboxListRouteChanged();
 }

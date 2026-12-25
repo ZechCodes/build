@@ -10,9 +10,10 @@
 //
 // Every project the rail lists is followed, whether or not its machine has
 // greeted this tab yet: what makes a row is the cached records, and a cold
-// reload paints them before any machine answers. The watch is proof enough of
-// the bridge — only one that carries watching ever marks a task `watched`,
-// and only watched tasks are rows or have their details read.
+// reload paints them before any machine answers. The record is proof enough of
+// the bridge — only one that carries watching ever marks a task `watched` or
+// gives it a level. Tasks at Messages or Alerts are rows (#578); only watched
+// ones, at Messages, have their details read, since only they count unread.
 
 import { subscribeCache } from "./localCache.js";
 import { contextFor } from "./deviceContexts.js";

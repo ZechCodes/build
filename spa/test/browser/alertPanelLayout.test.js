@@ -28,8 +28,8 @@ const several = alertOf({
   options: [{ id: "o1", label: "Project board" }, { id: "o2", label: "Workspace board" }, { id: "o3", label: "Archive" }],
 });
 const update = alertOf({ id: "al-update", kind: "update", source, place, created_at: at(50), text: "The preview deploy succeeded." });
-const owned = alertOf({ id: "al-owned", source, place, created_at: at(20), text: LONG, holder: { kind: "agent", agent_id: "agent-2" } });
-const FEW = [choice, several, owned, update];
+const wordy = alertOf({ id: "al-wordy", source, place, created_at: at(20), text: LONG });
+const FEW = [choice, several, wordy, update];
 const MANY = Array.from({ length: 30 }, (_, index) => alertOf({
   id: `al-many-${index}`, source, place, created_at: at(index), text: LONG, selection: "multi",
   options: Array.from({ length: 6 }, (_unused, option) => ({ id: `o${option}`, label: `Option ${option} with a long name to wrap` })),
@@ -237,7 +237,7 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
     await answerFirst(page);
     await page.getByRole("checkbox", { name: "Archive" }).click();
     await page.getByRole("button", { name: "Send answer" }).click();
-    await showing(page, owned);
+    await showing(page, wordy);
     await fail(page, choice.id, several.id);
     await notice(page).waitFor();
     expect(await unsent(page).isVisible()).toBe(true);
@@ -291,13 +291,15 @@ it("stays on a finished task, whose reply box is closed", async () => {
   }, { width: 390, height: 844 });
 }, 60_000);
 
-it("shows an alert its owner holds, subdued and still answerable", async () => {
+it("leaves out an alert its owner holds until it is the user's", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await open(page, basePath, { alerts: [owned], theme: "light" });
-    await captureLayout(page, "alert-panel-owner-phone.png");
-    expect(await page.locator("[data-alert-title]").innerText()).toBe("Question · With its owner");
-    await page.locator("[data-alert-words]").fill("Go ahead");
-    expect(await page.locator("[data-alert-send]").isEnabled()).toBe(true);
+    const held = { ...wordy, holder: { kind: "agent", agent_id: "agent-2" } };
+    await open(page, basePath, { alerts: [update, held], theme: "light" });
+    expect(await page.locator("[data-alert-title]").innerText()).toBe("Update");
+    expect(await page.locator("[data-alert-steps]").isVisible()).toBe(false);
+    await page.evaluate((next) => window.__writeAlerts([next]), { ...wordy, revision: held.revision + 1 });
+    await page.locator("[data-alert-position]").filter({ hasText: "of 2" }).waitFor();
+    await captureLayout(page, "alert-panel-now-yours-phone.png");
   }, { width: 390, height: 844 });
 }, 60_000);
 
@@ -310,7 +312,7 @@ const words = alertOf({ id: "al-words", source, place, created_at: at(46),
 const cut = alertOf({ id: "al-cut", source, place, created_at: at(47),
   text: "**Zech: a quick hands-on check of the Assets page.** It's published with all 62 files, and the stored copies match the originals exactly. I can't open the Build app myself, so **the buttons are only tested here".slice(0, 200) });
 const pair = [choice, update];
-const LOOKS = [["options", [choice]], ["field", [field]], ["update", [update]], ["pair", pair], ["markdown", [words]], ["cut", [cut]], ["owner", [owned]]];
+const LOOKS = [["options", [choice]], ["field", [field]], ["update", [update]], ["pair", pair], ["markdown", [words]], ["cut", [cut]], ["wordy", [wordy]]];
 
 /** Where each part of the card starts and ends, and how the card is dressed. */
 const look = (page) => page.evaluate(() => {
@@ -380,11 +382,11 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
     }, PHONE);
   }, 60_000);
 
-  it("stands out from the chat, and less so with its owner", async () => {
+  it("stands out from the chat", async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await open(page, basePath, { alerts: [choice, update, owned], theme });
+      await open(page, basePath, { alerts: [choice, update], theme });
       const dresses = {};
-      for (const kind of ["ask", "owner", "update"]) {
+      for (const kind of ["ask", "update"]) {
         dresses[kind] = (await look(page)).dress;
         await page.locator('[data-alert-step="1"]').click();
       }
@@ -400,7 +402,6 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
         expect(dresses[kind].boxShadow).not.toBe("none");
       }
       expect(dresses.ask.borderTopColor).not.toBe(dresses.update.borderTopColor);
-      expect(dresses.owner).toEqual({ ...line, boxShadow: "none" });
     }, PHONE);
   }, 60_000);
 });
@@ -454,7 +455,7 @@ describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
 
   it("keeps the header on one line beside the title and the steps", async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await open(page, basePath, { alerts: [behind("tc-003", { holder: { kind: "agent", agent_id: "agent-2" } }), update] });
+      await open(page, basePath, { alerts: [behind("tc-003"), update] });
       const parts = await page.evaluate(() => [".alert-panel-fold", "[data-alert-go]", "[data-alert-steps]"].map((selector) => {
         const { left, right, top, bottom } = document.querySelector(`.alert-panel ${selector}`).getBoundingClientRect();
         return { left, right, middle: (top + bottom) / 2 };

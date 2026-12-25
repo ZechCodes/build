@@ -83,10 +83,12 @@ digest, so it is refused until Build pins the new one.
 - Full bridge suite on Linux at `67ce7aeb2`: 10,862 passed, 0 failed, 80
   ignored. This work's bridge code has not changed since.
 - Clippy on all targets at `813020357`, formatting, eslint and the app build:
-  passed.
-- Full app suite on Linux at `e698241ff`: 20,677 passed, 1 failed, 7 skipped.
-  The failure was a fixed 20 ms wait in `voiceMessage.test.js`, since fixed in
-  part 1.
+  passed. The transcription tests passed again at `58026c55a`.
+- Full app suite on Linux at `58026c55a`: 20,754 passed, 12 failed, 7 skipped.
+  The 12 are in `projectsChatNavigation.test.js` and
+  `railComposerStillness.test.js`, and fail the same way on `6e05fcb59` without
+  this work. The composer, voice and transcription tests passed again after
+  merging that base.
 - Real install, transcription and removal: passed on Linux x64 and on an Apple
   silicon Mac.
 - Real speech through the whole path on Linux: a 29-second public domain

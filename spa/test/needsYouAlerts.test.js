@@ -86,6 +86,7 @@ describe("Needs you", () => {
     await settled(() => expect(rows()).toHaveLength(1));
     const link = rows()[0].querySelector("a");
     expect(link.getAttribute("href")).toContain("tc-7");
+    expect(JSON.parse(link.dataset.landsOn).target).toMatchObject({ kind: "task", commentId: "tc-7" });
     link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(takeWantedAlert(deviceId, () => true)).toBe(alert.id);
     expect(rows()).toHaveLength(1);

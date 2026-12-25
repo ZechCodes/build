@@ -139,12 +139,18 @@ export function createTaskChatReads(state, { host }) {
   }
 
   let olderRead = null;
+  let olderQuiet = false;
   /** One page of history before `cursor`, written to the record. Answers
    *  whether anything was written; the caller repaints from the cache. */
   function readOlder(cursor, { quiet = false } = {}) {
-    if (olderRead) return olderRead;
+    // Someone who asked shares a quiet read, and is told if it fails.
+    if (olderRead) {
+      olderQuiet &&= quiet;
+      return olderRead;
+    }
     if (state.disposed || !cursor) return Promise.resolve(false);
-    olderRead = olderPage(cursor).then(Boolean, (error) => olderFailure(error, quiet)).finally(() => { olderRead = null; });
+    olderQuiet = quiet;
+    olderRead = olderPage(cursor).then(Boolean, (error) => olderFailure(error, olderQuiet)).finally(() => { olderRead = null; });
     return olderRead;
   }
 

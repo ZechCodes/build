@@ -472,7 +472,8 @@ const sourceFingerprintParts = {
   // thread.activity call with the same arguments; no RPC, alias or producer edge changes.
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
-  "core/agentRail.js": ["a1cdb6af", "6b1a082e", "baa5ef03", "699b0fe4", "1980a2da", "be7525db", "908da952", "70bd5a4f"],
+  // #538: an alert's button goes to its message through the markers' jump; no RPC, parameter or producer changes.
+  "core/agentRail.js": ["6367d972", "5a30c310", "1ab4a5e2", "801433af", "6882074e", "ebe6a622", "61e753a9", "daa451f7"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -737,7 +738,8 @@ const sourceFingerprintParts = {
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
-  "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
+  // #538: a press that shares a quiet older read is told if it fails; the call is unchanged.
+  "core/taskChatReads.js": ["9dc2127b", "bb6cfe65", "bc5409c1", "e02b2dea", "5237751f", "bc0cad21", "9f14e041", "48d7e3d6"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
@@ -797,7 +799,8 @@ const sourceFingerprintParts = {
   // #467: status, priority and label writes moved to taskMetadataActions.js, shared with the task chat. They still go through dispatchMetadata
   // and taskActionDispatch.js as tasks.update, tasks.close or tasks.reopen.
   // #506: the level menu wiring moved to taskLevelControl.js, shared with the task chat. Picks still go through levelChanges.js.
-  "core/trackerTaskPage.js": ["a456b90d", "97b6e38c", "a67b2de5", "ebdcabd1", "8db1ceae", "d49469bf", "c1e158ff", "21b39684"],
+  // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
+  "core/trackerTaskPage.js": ["b14c9914", "6cf813fa", "d0d368e8", "121713a7", "8f2058a8", "25abf235", "82695288", "7f9b37fc"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

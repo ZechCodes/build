@@ -8964,7 +8964,9 @@ Words written beside a staged secret are never sent without it.
   A reset, the history floor and dismissals trim the list with the window. The
   lit marker is matched by message, never by position. Pressing a marker above
   the window reads full pages into the record without drawing them, then goes
-  there once (`core/userMarkJump.js`). Without the capability the markers cover
+  there once (`core/userMarkJump.js`). An alert's button shares that jump
+  (`core/messageJump.js`), so one of them runs at a time and the last press
+  wins. Without the capability the markers cover
   the loaded messages only.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
@@ -10146,7 +10148,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 
 | Part | Files in `spa/src/core/` |
 | --- | --- |
-| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`) |
+| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`, `alertTarget.js`, `messageJump.js`, `arrivalMark.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
 | Answers | `alertActions.js`, `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
@@ -10158,6 +10160,17 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   alerts leave the conversation in view. A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and green
   for an update; one with its owner stays plain.
+- **To its message.** The card has a button to the message or comment the alert
+  was raised with (`alertTarget.js`), when that is in the chat or task on
+  screen. Each surface passes its own jump as `goTo`: the markers' in a chat, the
+  reply quotes' on a task. It loads what is missing, marks the row for a moment
+  and says when there is none. Only the conversation moves. Build's own alerts
+  have no message and no button. An alert raised elsewhere has a link instead.
+  That link and a Needs you row carry the message in `data-lands-on`, because a
+  chat's address names no message. The panel that mounts there takes it
+  (`alertWanted.js`) for up to 20 seconds, so a link opened in a new tab opens
+  the chat only. A comment's address names it, so its page needs no wish unless
+  it already stands at that address.
 - **Words.** An alert's line is markdown. `alertText.js` gives it to the card as
   HTML and to a row as plain words. The bridge cuts a line it takes from the
   message at 200 characters, so this file also ends a cut line at a whole word

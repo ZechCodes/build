@@ -35,8 +35,14 @@
 }
 .alert-panel-fold:hover, .alert-panel-source:hover { background:var(--row-hover); }
 .alert-panel-steps { flex:none; display:flex; align-items:center; gap:2px; margin-inline-start:auto; }
-.alert-panel-steps .btn { display:grid; place-items:center; width:30px; height:30px; padding:0; }
-.alert-panel-steps svg { width:16px; height:16px; }
+.alert-panel-head .btn { flex:none; display:grid; place-items:center; width:30px; height:30px; padding:0; }
+.alert-panel-head .btn svg { width:16px; height:16px; }
+/* On its way to a message that is still loading: the app's small spinner. */
+.alert-panel-go[aria-busy="true"] { cursor:progress; }
+.alert-panel-go[aria-busy="true"] svg { display:none; }
+.alert-panel-go[aria-busy="true"]::after { content:""; width:14px; height:14px; box-sizing:border-box; border-radius:50%;
+  border:2px solid var(--line); border-top-color:var(--accent); animation:capture-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .alert-panel-go[aria-busy="true"]::after { animation:none; } }
 .alert-panel-position { min-width:44px; text-align:center; font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 /* Another alert's answer did not go through; the press leads back to it. */
 .alert-panel-notice {
@@ -96,8 +102,8 @@
 .alert-card-actions { flex:none; display:flex; justify-content:flex-end; gap:6px; padding:8px var(--alert-side) 10px; }
 
 @media (any-pointer: coarse) {
-  .alert-panel-fold, .alert-panel-steps .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:40px; }
-  .alert-panel-steps .btn { width:40px; }
+  .alert-panel-fold, .alert-panel-head .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:40px; }
+  .alert-panel-head .btn { width:40px; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }
 }

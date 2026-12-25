@@ -2532,6 +2532,11 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-message { margin-left:0; }
 .thread-comment-card { min-width:0; overflow:visible; border-radius:0; background:transparent; }
 .thread-body { padding:0; min-width:0; color:var(--text, var(--ink)); font-size:14px; line-height:1.65; }
+/* The message an alert led to: a moment's mark, as on a task's comment. */
+.thread-message-target { border-radius:8px; outline:2px solid var(--accent); outline-offset:6px;
+  animation:thread-message-arrival var(--motion-slow) var(--ease-out); }
+@keyframes thread-message-arrival { from { background:var(--accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .thread-message-target { animation:none; } }
 /* A row landing at the tail while the reader watches (core/chatArrival.js).
    Opacity only: the row fades in where it stands, so it never overlaps a
    neighbour and nothing being read moves. Not filled, so nothing is left on

@@ -2,8 +2,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { timelineRows } from "../src/core/trackerTimeline.js";
 import { timelineHtml } from "../src/core/trackerTaskRender.js";
+import { notifyError } from "../src/core/notify.js";
 import { createTaskReplyNavigation } from "../src/core/taskCommentReplies.js";
 import { patchElement } from "../src/core/domPatch.js";
+
+vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
 
 const parent = { type: "comment", id: "tc-parent", author: { kind: "agent", agent_id: "agent-one" },
   body: "# **Check** [the patch](https://example.com) with `care`.\n" + "More detail. ".repeat(20),
@@ -137,5 +140,30 @@ describe("deliberate reply navigation", () => {
     count.click();
     expect(host.scrollTo).toHaveBeenCalledTimes(1);
     expect(host.querySelector(".task-comment-target")).toBeNull();
+  });
+
+  it("goes to a comment by name, reading it first, and says how that ended", async () => {
+    const host = render([reply]);
+    host.scrollTo = vi.fn();
+    const answers = { "tc-parent": true, "tc-gone": false, "tc-told": null };
+    const reveal = vi.fn(async (id) => {
+      if (id === "tc-parent") host.prepend(render([parent]).firstElementChild.firstElementChild);
+      return answers[id];
+    });
+    const navigation = createTaskReplyNavigation(host, { reveal });
+    await navigation.go("tc-reply");
+    expect(reveal).not.toHaveBeenCalled();
+    await navigation.go("tc-parent");
+    expect(host.querySelector('[data-comment-id="tc-parent"]').classList.contains("task-comment-target")).toBe(true);
+    expect(host.scrollTo).toHaveBeenCalledTimes(2);
+    expect(notifyError).not.toHaveBeenCalled();
+    await navigation.go("tc-told");
+    expect(notifyError).not.toHaveBeenCalled();
+    await navigation.go("tc-gone");
+    expect(notifyError).toHaveBeenCalledExactlyOnceWith("Could not find that comment", "");
+    const late = navigation.go("tc-gone");
+    navigation.dispose();
+    await late;
+    expect(notifyError).toHaveBeenCalledTimes(1);
   });
 });

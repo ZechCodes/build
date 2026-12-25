@@ -2,6 +2,7 @@
 // deliberate press may jump there; ordinary cache paints keep their place.
 import { expect, it } from "vitest";
 import answer from "../../../fixtures/api/v1/tasks.get.json";
+import { alertOf } from "../alertsFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
@@ -41,13 +42,16 @@ async function settle(page) {
   await page.waitForTimeout(100);
 }
 
-async function mountReplyPage(page, basePath) {
+/** `alerts` are the task's, and `anchored` the older comments a paged history
+ *  answers with when one of them is asked for. */
+async function mountReplyPage(page, basePath, { alerts = null, anchored = null } = {}) {
   await mountLayout(page, SHELL, { basePath, styles: styles(basePath) });
   await loadBrowserModules(page, {
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", references: "src/core/referenceIndexFeed.js",
+    alerts: "src/core/alertCache.js", events: "src/core/changeEvents.js",
   }, basePath);
-  await page.evaluate(async (record) => {
-    const { cache, taskPage, references } = window.__layoutModules;
+  await page.evaluate(async ({ record, alerts, anchored }) => {
+    const { cache, taskPage, references, alerts: alertCache, events } = window.__layoutModules;
     const errors = [];
     window.addEventListener("error", (event) => errors.push(event.message));
     window.addEventListener("unhandledrejection", (event) => errors.push(String(event.reason)));
@@ -57,6 +61,11 @@ async function mountReplyPage(page, basePath) {
     await cache.writeTasksRecord(scope.deviceId, scope.projectId, { tasks: [record.task], columns: [] });
     await cache.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, record);
     const stopIndex = references.feedReferenceIndex({ subscribeFeed: (listener) => { listener(feed); return () => {}; } });
+    if (anchored) await events.greetBridge(async () => ({ api_version: "3.70.0", capabilities: ["tasks.timelinePaged"], push_events: false }), { deviceId: scope.deviceId });
+    if (alerts) {
+      await alertCache.rememberAlertSupport(scope.deviceId, { alerts: { v1: true } });
+      await alertCache.writeAlerts(scope.deviceId, alerts);
+    }
     const host = document.querySelector("#task-pane");
     const scrollCalls = [];
     const scrollTo = host.scrollTo.bind(host);
@@ -68,11 +77,11 @@ async function mountReplyPage(page, basePath) {
     };
     const mounted = taskPage.mountTaskPage(host, {
       ...scope, projectKey: `${scope.deviceId}/${scope.projectId}`, feed: () => feed,
-      callRpc: () => new Promise(() => {}), catalog: () => ({ providers: [] }),
+      callRpc: async (method, params) => (params?.timeline_anchor && anchored ? anchored : new Promise(() => {})), catalog: () => ({ providers: [] }),
       refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
     window.__replies = { record, scope, mounted, stopIndex, errors, scrollCalls };
-  }, replyRecord());
+  }, { record: { ...replyRecord(), ...(anchored && { has_more: true, next_cursor: "older", timeline_incarnation: "replies" }) }, alerts, anchored });
   await page.waitForFunction(() => document.querySelectorAll("#task-pane .task-comment").length === 30);
   await settle(page);
 }
@@ -186,5 +195,36 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       expect(await page.evaluate(() => window.__replies.errors)).toEqual([]);
       await page.evaluate(() => { window.__replies.mounted.dispose(); window.__replies.stopIndex(); });
     }, { width, height, plugins: [deviceShim] });
+  }, 60_000);
+}
+
+// #538: the alert's card leads to the comment it was raised with.
+const alertAt = (commentId) => alertOf({
+  source: { kind: "task", task_id: answer.result.task.id, number: answer.result.task.number, comment_id: commentId },
+  place: { project_id: "proj-1", task_ids: [answer.result.task.id] }, text: "Should the parent stay in view?",
+});
+/** Marked, with its top between the pinned head and the alert's card. */
+const landedOnComment = (page, id) => page.waitForFunction((wanted) => {
+  const row = document.querySelector(`[data-comment-id="${wanted}"].task-comment-target`);
+  if (!row) return false;
+  const top = row.getBoundingClientRect().top;
+  return top >= document.querySelector("#task-pane .task-page-head").getBoundingClientRect().bottom
+    && top < document.querySelector(".alert-panel").getBoundingClientRect().top - 80;
+}, id, { timeout: 10_000 });
+
+for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
+  it(`leads from an alert's card to its comment on the ${label} task page, loaded or not`, async () => {
+    const older = { ...replyRecord(), has_more: false, next_cursor: null, timeline_incarnation: "replies" };
+    older.timeline = [{ ...older.timeline[0], id: "tc-older", body: "An older comment, on a page not read yet." }];
+    for (const id of [PARENT, "tc-older"]) {
+      await withLayoutPage(async ({ page, basePath }) => {
+        await mountReplyPage(page, basePath, { alerts: [alertAt(id)], anchored: older });
+        await page.getByRole("button", { name: "Go to comment" }).click();
+        await landedOnComment(page, id);
+        if (id === PARENT) await captureLayout(page, `alert-go-task-page-${label}.png`);
+        expect(await page.evaluate(() => window.__replies.errors)).toEqual([]);
+        await page.evaluate(() => { window.__replies.mounted.dispose(); window.__replies.stopIndex(); });
+      }, { width, height, plugins: [deviceShim] });
+    }
   }, 60_000);
 }

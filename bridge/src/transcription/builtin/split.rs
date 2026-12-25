@@ -39,8 +39,10 @@ pub(super) fn pieces(samples: &[i16]) -> Vec<&[i16]> {
 
 fn quietest_moment(samples: &[i16]) -> usize {
     let candidates: Range<usize> = LONGEST_PIECE - LOOK_BACK..LONGEST_PIECE - PAUSE;
+    // Backwards, so equally quiet moments make the fewest pieces.
     candidates
         .step_by(STEP)
+        .rev()
         .min_by_key(|start| loudness(&samples[*start..start + PAUSE]))
         .map_or(LONGEST_PIECE, |start| start + PAUSE / 2)
 }
@@ -89,6 +91,11 @@ mod tests {
     fn a_short_recording_stays_whole() {
         let recording = tone(20.0, 5000);
         assert_eq!(pieces(&recording), [&recording[..]]);
+    }
+
+    #[test]
+    fn an_even_recording_is_cut_as_seldom_as_possible() {
+        assert_eq!(pieces(&tone(45.0, 5000)).len(), 3);
     }
 
     #[test]

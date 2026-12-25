@@ -199,7 +199,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_engine_gets_its_model_and_a_low_priority() {
-        let body = "printf '{\"text\": \"%s %s\", \"tokens\": []}' \"$(ps -o ni= -p $$ | tr -d ' ')\" \"$(echo $* | grep -o -- '--[a-z-]*' | tr '\\n' ' ')\"";
+        let body = "printf '{\"text\": \"%s %s\", \"tokens\": []}' \"$(nice)\" \"$(echo $* | grep -o -- '--[a-z-]*' | tr '\\n' ' ')\"";
         let text = transcribed(body, &sound(1)).await.unwrap();
         let (nice, options) = text.split_once(' ').unwrap();
         assert!(nice.parse::<i32>().unwrap() >= 10, "{nice}");

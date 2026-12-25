@@ -237,7 +237,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     const rail = page.locator("#inbox-rail");
     const grouping = head.getByRole("combobox", { name: "Group by" });
     const build = list.locator('[data-inbox-group="project:device/Build"]');
-    expect(await page.locator(".inbox-foot #nav-account").isVisible()).toBe(true);
+    expect(await rail.getByRole("button", { name: "Settings" }).count()).toBe(0);
     expect(await head.evaluate((node) => ({
       standaloneViews: node.querySelectorAll("[data-inbox-view]").length,
       title: node.querySelector(".inbox-title").textContent,

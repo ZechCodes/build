@@ -10,30 +10,31 @@ each one, so the inbox and the projects rail list all of your machines' work
 together. Where two machines hold projects with the same name, that name
 carries the machine beside it (on the rows themselves, in the rail's project
 headings and in the toolbar's project menu), so the two are never confused.
-The device dropdown at the foot of the rail, beside **Account**, **filters**
-that list (**All devices**, or one machine) and nothing else: it does not
-move where anything runs, and a branch or task you have open stays open
-whichever way the filter is set.
+The Inbox's **filter** narrows that list to the machines you choose and does
+nothing else: it does not move where anything runs, and a branch or task you
+have open stays open whichever way the filter is set.
 
 A machine that goes offline keeps its place: its rows stay in the rail, greyed
 and marked offline, and its verbs come back the moment it reconnects. When no
 machine can answer at all, Build waits for one rather than showing an empty
 app.
 
-Each device has its own settings page: the settings cog beside a device in the
-dropdown opens it. That page is everything that belongs to that machine: its
-projects folder, its projects list, **New environment…** (or **Add project…**
-on older devices), agent modes, the default harness, and its **Work isolation**
-choice (git worktrees or **Rift (copy-on-write)**, as below). The device must
-be online to open its page.
+Each device has its own settings page: open the connection menu, the ring at the
+bottom right of the page, and press the settings cog beside the device. That
+page is everything that belongs to that machine: its projects folder, its
+projects list, **New environment…** (or **Add project…** on older devices),
+agent modes, the default harness, and its **Work isolation** choice (git
+worktrees or **Rift (copy-on-write)**, as below). While a device is offline its
+page shows its last saved settings.
 
-**Settings** (the account page) holds what is not any one machine's: the
-**Creation device** ("New projects and captures go to"), plus agent defaults,
-appearance, notifications, downloads, and your devices and keys.
+**App settings**, at the end of the same menu, holds what is not any one
+machine's: the **Creation device** ("New projects and captures go to"), plus
+agent defaults, appearance, notifications, downloads, and your devices and keys.
+An amber dot on the ring means a device has a bridge update waiting.
 
 ## Connection paths
 
-The app connects to your bridge over WebRTC or verified HTTPS. Open **Settings** and
+The app connects to your bridge over WebRTC or verified HTTPS. Open **App settings** and
 look for **Who can read this connection?** to see the privacy details.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.

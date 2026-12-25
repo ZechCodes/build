@@ -9929,7 +9929,11 @@ screens in `spa/src/views/gate.js` set `App.gateScreen`, which lets
 over them. The page and anything typed in it stay when the gate hands the app
 back. The version gates set no `gateScreen` and still hold every route. The
 device menu always ends in App settings, and offline devices keep their settings
-cog.
+cog. That menu is the only standing way in: the Inbox has no settings control
+and ends at its own last part. The connection button carries an amber dot while
+a connected device has a bridge update waiting, and adds "bridge update
+available" to its name; the ring, its number and what it announces stay the
+connection's.
 
 The welcome screen and App settings share the quiet Sign out link from
 `spa/src/core/signOut.js`. In a browser it leaves the document for the server's

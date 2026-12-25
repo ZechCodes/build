@@ -70,7 +70,6 @@ vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed }));
 import { renderDeviceSettings } from "../src/views/deviceSettings.js";
 import { mountConnectionStatus, unmountConnectionStatus } from "../src/connectionStatus.js";
 import { readCachedDevices } from "../src/devices.js";
-import { paintBridgeUpdateMark } from "../src/core/inboxShell.js";
 import { DEVICES_ADDRESS, readCached, wipeCache, writeCached } from "../src/core/localCache.js";
 import { deviceSettingsAddress } from "../src/core/settingsRecords.js";
 import { bridgeUpdateAddress, bridgeUpdateStatus } from "../src/core/bridgeUpdates.js";
@@ -255,30 +254,27 @@ describe("the machine's own panels", () => {
     expect(document.querySelector(".bridge-update-state").textContent).toBe("The update failed.");
   });
 
-  it("marks the inbox settings cog and only the device that needs an update", async () => {
-    document.body.insertAdjacentHTML("beforeend", '<div id="connection-status"></div><button id="nav-account" aria-label="Settings"></button>');
+  it("marks the connection button and only the device that needs an update", async () => {
+    document.body.insertAdjacentHTML("beforeend", '<div id="connection-status"></div>');
     App.devices.push({ id: "second", name: "Server", status: "online" });
     mountConnectionStatus();
-    paintBridgeUpdateMark();
     expect(dispatchChangeEvent({ type: "bridge.update_status", ...UPDATE }, "other")).toBe(true);
-    await vi.waitFor(() => expect(document.querySelector("#nav-account .bridge-update-dot")).toBeTruthy());
+    await vi.waitFor(() => expect(document.querySelector("#connection-status-button > .bridge-update-dot")).toBeTruthy());
     expect(document.querySelector('[data-settings-device="other"] .bridge-update-dot')).toBeTruthy();
     expect(document.querySelector('[data-settings-device="second"] .bridge-update-dot')).toBeNull();
     App.devices[0].status = "offline";
-    paintBridgeUpdateMark();
-    expect(document.querySelector("#nav-account .bridge-update-dot")).toBeNull();
+    expect(document.querySelector("#connection-status-button > .bridge-update-dot")).toBeNull();
   });
 
   it("marks nothing for a development build, whatever its cached status says", async () => {
-    document.body.insertAdjacentHTML("beforeend", '<div id="connection-status"></div><button id="nav-account" aria-label="Settings"></button>');
+    document.body.insertAdjacentHTML("beforeend", '<div id="connection-status"></div>');
     mountConnectionStatus();
-    paintBridgeUpdateMark();
     const development = { type: "bridge.update_status", ...UPDATE, development_build: true, can_install: false, can_replace_development_build: true };
     expect(dispatchChangeEvent(development, "other")).toBe(true);
     // The status the marks are painted from has arrived.
     await vi.waitFor(() => expect(bridgeUpdateStatus("other")?.development_build).toBe(true));
-    expect(document.querySelector("#nav-account .bridge-update-dot")).toBeNull();
-    expect(document.querySelector("#nav-account").getAttribute("aria-label")).toBe("Settings");
+    expect(document.querySelector("#connection-status-button > .bridge-update-dot")).toBeNull();
+    expect(document.querySelector("#connection-status-button").getAttribute("aria-label")).not.toContain("update");
     expect(document.querySelector('[data-settings-device="other"] .bridge-update-dot')).toBeNull();
   });
 

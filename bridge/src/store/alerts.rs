@@ -27,6 +27,7 @@ mod posts;
 mod projection;
 mod raising;
 mod settle;
+mod surfacing;
 mod venue;
 
 pub(super) use conditions::agent_written;
@@ -144,6 +145,10 @@ pub(super) struct AlertContext {
     /// What the holder was chosen by. Absent until the first settle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     basis: Option<RouteBasis>,
+    /// Its holder passed it up in this transaction, and the settle before the
+    /// commit has yet to choose who has it next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    passed_up: bool,
 }
 
 /// The alert is handed on only when one of these changes.
@@ -187,7 +192,7 @@ pub(crate) enum AlertEnding {
     },
 }
 
-/// The alert as it stands, and whether this request is what ended it.
+/// The alert as it stands, and whether this request is what changed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedAlert {
     pub alert: Alert,
@@ -203,6 +208,10 @@ pub enum AlertRefusal {
     NotHeld,
     #[error("Only the agent that raised an alert can take it back")]
     NotRaiser,
+    #[error("You do not hold this alert, so you cannot pass it up")]
+    NotYoursToSurface,
+    #[error("The conversation this alert came from is gone, so the user could not open it there. Raise your own in your thread instead")]
+    SourceGone,
     #[error("{0}")]
     Invalid(String),
 }
@@ -210,6 +219,11 @@ pub enum AlertRefusal {
 impl AlertRow {
     fn decode(row: &Row<'_>) -> rusqlite::Result<(String, String, Option<String>, Option<String>)> {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    }
+
+    /// Whether its holder is still to be chosen before the commit.
+    fn is_unrouted(&self) -> bool {
+        self.is_open() && (self.context.basis.is_none() || self.context.passed_up)
     }
 
     fn is_open(&self) -> bool {
@@ -275,7 +289,7 @@ fn save(tx: &Transaction<'_>, row: &mut AlertRow) -> Result<(), StoreError> {
         alert.id,
         alert.revision as i64,
         state_name(alert.state),
-        row.context.basis.is_some() || !row.is_open(),
+        !row.is_unrouted(),
         alert.place.project_id,
         source_id,
         source_item,
@@ -383,6 +397,7 @@ pub(super) fn raise(tx: &Transaction<'_>, new: NewAlert) -> Result<(), StoreErro
                 options: new.draft.options,
                 selection: new.draft.selection,
                 holder: AlertHolder::User,
+                surfaced: Vec::new(),
                 created_at: new.created_at,
                 detached: None,
                 resolution: None,
@@ -409,7 +424,8 @@ fn close(
 ) -> Result<(), StoreError> {
     let by = resolution.by.clone();
     end(tx, row, state, resolution)?;
-    notices::queue_taken(tx, row, &row.alert.holder, &by)
+    notices::queue_taken(tx, row, &row.alert.holder, &by)?;
+    notices::queue_passed_up_ended(tx, row, &by, None)
 }
 
 /// End an alert for good, and tell its raiser and the agent that held it.

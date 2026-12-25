@@ -123,10 +123,38 @@ pub(super) fn queue_ending(tx: &Transaction<'_>, row: &AlertRow) -> Result<(), S
         if matches!(&row.alert.holder, AlertHolder::Agent { agent_id: holder } if holder == agent_id)
         {
             unqueue(tx, &row.alert.id, agent_id, AlertNoticeKind::Handed)?;
-            return Ok(());
+            return queue_passed_up_ended(tx, row, &resolution.by, recipient.as_deref());
         }
     }
-    queue_taken(tx, row, &row.alert.holder, &resolution.by)
+    queue_taken(tx, row, &row.alert.holder, &resolution.by)?;
+    queue_passed_up_ended(tx, row, &resolution.by, recipient.as_deref())
+}
+
+/// The agent has acted on what it was given, so it need not be told of it.
+pub(super) fn forget_handed(
+    tx: &Transaction<'_>,
+    alert_id: &str,
+    agent_id: &str,
+) -> Result<(), StoreError> {
+    unqueue(tx, alert_id, agent_id, AlertNoticeKind::Handed).map(|_| ())
+}
+
+/// Tell each agent that passed the alert up how it ended, except the one that
+/// ended it and one that hears it as the raiser's stand-in.
+pub(super) fn queue_passed_up_ended(
+    tx: &Transaction<'_>,
+    row: &AlertRow,
+    ended_by: &Actor,
+    told: Option<&str>,
+) -> Result<(), StoreError> {
+    for surfacer in &row.alert.surfaced {
+        let agent_id = surfacer.agent_id.as_str();
+        let knows = ended_by.agent_id() == Some(agent_id) || told == Some(agent_id);
+        if !knows && venue::available(tx, agent_id)? {
+            queue(tx, &row.alert.id, agent_id, AlertNoticeKind::Taken)?;
+        }
+    }
+    Ok(())
 }
 
 /// The agent an answer or a dismissal goes to: the raiser, or the nearest agent
@@ -305,6 +333,9 @@ pub(super) fn delivered(
     let Some(row) = load(tx, alert_id)? else {
         return Ok(());
     };
+    if row.alert.was_passed_up_by(agent_id) {
+        return Ok(());
+    }
     if row.alert.is_held_by(agent_id) {
         return queue(tx, alert_id, agent_id, AlertNoticeKind::Handed);
     }

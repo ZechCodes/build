@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { alertsAt, alertsAtPlaces, alertsOnDevices, bubbleHtml, bubbleOf } from "../src/core/attentionBubble.js";
 import { rememberAlertSupport, writeAlerts } from "../src/core/alertCache.js";
-import { loadAlerts, openAlertsOn } from "../src/core/alertStore.js";
+import { isPassedUpOn, loadAlerts, openAlertsOn } from "../src/core/alertStore.js";
 import { writeCached } from "../src/core/localCache.js";
 import { tasksAddress, tasksRecord } from "../src/core/trackerCache.js";
 import { conversationUnreadCount, rosterUnreadCount } from "../src/core/conversationUnread.js";
@@ -44,6 +44,8 @@ const agentAlert = (agentId, fields = {}) => alertOf({
   source: { kind: "agent", entity_id: "run-1", agent_id: agentId, message_id: "m-1" },
   place: { project_id: "project-1", workspace_id: "workspace-1", agent_id: agentId }, ...fields,
 });
+
+const passedUpBy = (agentId) => ({ agent_id: agentId, name: agentId, at: "2026-12-23T09:30:00Z" });
 
 beforeEach(() => { deviceId = `bubble-device-${++devices}`; });
 
@@ -127,6 +129,28 @@ describe("the bubble", () => {
     await vi.waitFor(() => expect(alertsOnDevices([deviceId])).toEqual(ONE));
   });
 
+  it("counts a muted agent's alert once other agents have passed it up to the user, and only on the one that asked", async () => {
+    await agentAt("muted");
+    const alert = agentAlert("a-1", { holder: { kind: "agent", agent_id: "owner" }, surfaced: [passedUpBy("a-2")] });
+    await put(alert);
+    expect(alertsOnDevices([deviceId])).toEqual(NOTHING);
+    expect(isPassedUpOn(deviceId, "agent", "a-1")).toBe(false);
+    await put({ ...alert, revision: alert.revision + 100, holder: { kind: "user" } });
+    await vi.waitFor(() => expect(everywhere("agent", "a-1")).toEqual([ONE, ONE, ONE, ONE]));
+    expect(alertsAt(deviceId, "agent", "a-2")).toEqual(NOTHING);
+    expect(["a-1", "a-2"].map((id) => isPassedUpOn(deviceId, "agent", id))).toEqual([true, false]);
+    await put({ ...alert, revision: alert.revision + 200, state: "answered", holder: { kind: "user" } });
+    await vi.waitFor(() => expect(everywhere("agent", "a-1")).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]));
+    expect(isPassedUpOn(deviceId, "agent", "a-1")).toBe(false);
+  });
+
+  it("gives a passed-up question to the task that asks, not its parent", async () => {
+    await tasksAt({ "task-1": "muted", "task-2": "muted" });
+    await put(taskAlert({ surfaced: [passedUpBy("a-2")] }));
+    await vi.waitFor(() => expect(isPassedUpOn(deviceId, "task", "task-2")).toBe(true));
+    expect(isPassedUpOn(deviceId, "task", "task-1")).toBe(false);
+  });
+
   it("leaves out what an owner holds", async () => {
     await hold(agentAlert("a-1", { holder: { kind: "agent", agent_id: "owner" } }));
     expect(alertsAt(deviceId, "agent", "a-1")).toEqual({ asks: 0, updates: 0 });
@@ -183,6 +207,25 @@ describe("the Inbox", () => {
     update([agent("Asks")]);
     expect(bubbleIn("Asks").textContent).toBe("?");
     expect(list.querySelector("#group-unread .conversation-context").textContent).not.toContain("Idle");
+  });
+
+  it("lists a muted agent under Unread while its passed-up question is open, with no unread number", async () => {
+    const alert = agentAlert("Asks", { surfaced: [passedUpBy("Lead")] });
+    const agents = [agent("Asks", { level: "muted", watched: false, unread_count: 7 }), agent("Lead", { level: "muted", watched: false })];
+    const unread = () => [...list.querySelectorAll("#group-unread .conversation-name")].map((name) => name.textContent);
+    await hold(alert);
+    update(agents);
+    expect(unread()).toEqual(["Asks"]);
+    expect(bubbleIn("Asks").textContent).toBe("?");
+    expect(heard.at(-1)).toEqual([0, { asks: 1, updates: 0 }]);
+    update(agents, { face: "projects", folds: new Map() });
+    expect([...list.querySelectorAll(".conversation-name")].map((name) => name.textContent)).toEqual(["Asks"]);
+    // It goes at once, even while the reader stands on it.
+    const activeKey = list.querySelector(".conversation-row").dataset.key;
+    await hold({ ...alert, revision: alert.revision + 100, state: "cleared" });
+    update(agents, { activeKey });
+    expect(list.querySelectorAll(".conversation-row")).toHaveLength(0);
+    expect(heard.at(-1)).toEqual([0, { asks: 0, updates: 0 }]);
   });
 
   it("shows a project's alerts on its heading, each with its row", async () => {

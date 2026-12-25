@@ -1,6 +1,6 @@
 //! What an agent does with alerts (#426): attach one to a message or comment,
-//! choose a level for what it creates, and list, answer and clear the alerts it
-//! raised or holds. `fixtures/api/alerts/agent-tools.json` holds the shapes.
+//! choose a level for what it creates, and list, answer, pass up and clear the
+//! alerts it raised or holds. `fixtures/api/alerts/agent-tools.json` holds the shapes.
 
 use super::{acted, refused, BridgeAction, Handled};
 use crate::alert::{AlertAnswer, MAX_ALERT_TEXT_CHARS};
@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 pub(super) const LIST: &str = "list_alerts";
 pub(super) const ANSWER: &str = "answer_alert";
+pub(super) const SURFACE: &str = "surface_alert";
 pub(super) const CLEAR: &str = "clear_alert";
 
 /// The `alert` a sending tool takes.
@@ -60,8 +61,8 @@ fn level_schema(description: &str) -> Value {
     })
 }
 
-pub(super) fn tools() -> [Value; 3] {
-    [list_tool(), answer_tool(), clear_tool()]
+pub(super) fn tools() -> [Value; 4] {
+    [list_tool(), answer_tool(), surface_tool(), clear_tool()]
 }
 
 fn list_tool() -> Value {
@@ -85,13 +86,29 @@ fn list_tool() -> Value {
 fn answer_tool() -> Value {
     json!({
         "name": ANSWER,
-        "description": "Answer an ask you hold, from an agent or task you own that is muted. Answer when the user already gave you an answer that covers it. Otherwise raise your own ask in your thread and link the original (#12/c/<comment-id>, or @agent:<agent-id>). When yours is answered, answer the one you hold: the agent below you is waiting for it, and Build does not pass answers down.",
+        "description": "Answer an ask you hold, from an agent or task you own that is muted. Answer when the user already gave you an answer that covers it. If not, pass it up with surface_alert.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "alert_id": { "type": "string" },
                 "option_ids": { "type": "array", "items": { "type": "string" } },
                 "text": { "type": "string" }
+            },
+            "required": ["alert_id"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn surface_tool() -> Value {
+    json!({
+        "name": SURFACE,
+        "description": "Pass an alert you hold up toward the user when you do not have the user's answer. It stays the same alert: the user answers the original question in the conversation it came from, and the answer goes straight to the agent that asked. If you are muted, your owner holds it next. Once it ends you get one notice, with nothing to relay. Raise your own ask instead when you need the user in your conversation, or when the question needs rewording or combining with others.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "alert_id": { "type": "string" },
+                "note": { "type": "string", "maxLength": MAX_ALERT_TEXT_CHARS, "description": "One short line of context from you, shown under the question as your words." }
             },
             "required": ["alert_id"],
             "additionalProperties": false
@@ -149,6 +166,14 @@ struct AnswerArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SurfaceArguments {
+    alert_id: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ClearArguments {
     alert_id: String,
     #[serde(default)]
@@ -160,6 +185,7 @@ pub(super) fn call(id: Value, name: &str, params: Option<&Value>) -> Option<Hand
     let parsed = match name {
         LIST => arguments(name, params).map(list_action),
         ANSWER => arguments(name, params).map(answer_action),
+        SURFACE => arguments(name, params).map(surface_action),
         CLEAR => arguments(name, params).map(clear_action),
         _ => return None,
     };
@@ -192,6 +218,13 @@ fn answer_action(given: AnswerArguments) -> BridgeAction {
             option_ids: given.option_ids.unwrap_or_default(),
             text: given.text,
         },
+    }
+}
+
+fn surface_action(given: SurfaceArguments) -> BridgeAction {
+    BridgeAction::SurfaceAlert {
+        alert_id: given.alert_id,
+        note: named(given.note),
     }
 }
 
@@ -245,7 +278,7 @@ mod tests {
 
     #[test]
     fn both_working_surfaces_have_the_tools_and_the_router_has_none() {
-        for tool in [LIST, ANSWER, CLEAR] {
+        for tool in [LIST, ANSWER, SURFACE, CLEAR] {
             let has = |surface| DoneServer::tool_names_of(surface).contains(&tool.to_string());
             assert!(
                 has(McpSurface::Coding) && has(McpSurface::Project),
@@ -282,6 +315,10 @@ mod tests {
             json!({"action": "answer_alert", "alert_id": "al-1", "answer": {"option_ids": ["option-1"]}})
         );
         assert_eq!(
+            action(SURFACE, json!({"alert_id": "al-1", "note": "Blocks #7."})),
+            json!({"action": "surface_alert", "alert_id": "al-1", "note": "Blocks #7."})
+        );
+        assert_eq!(
             action(CLEAR, json!({"alert_id": "al-1", "reason": "Settled."})),
             json!({"action": "clear_alert", "alert_id": "al-1", "reason": "Settled."})
         );
@@ -290,6 +327,7 @@ mod tests {
     #[test]
     fn what_a_tool_does_not_take_is_refused_by_name() {
         assert!(refusal(ANSWER, json!({"text": "Yes"})).contains("alert_id"));
+        assert!(refusal(SURFACE, json!({"alert_id": "al-1", "text": "x"})).contains("text"));
         assert!(refusal(CLEAR, json!({"alert_id": "al-1", "force": true})).contains("force"));
         assert!(refusal(LIST, json!({"state": "answered"})).contains("answered"));
     }

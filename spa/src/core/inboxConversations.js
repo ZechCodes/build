@@ -15,6 +15,7 @@
 //
 // No DOM, no app imports.
 
+import { isPassedUpOn } from "./alertStore.js";
 import { agentDisplayName, agentName } from "./agentName.js";
 import { agentIsRunning } from "./agentRunning.js";
 import { projectBadgeIdentity } from "./environmentIdentity.js";
@@ -108,6 +109,7 @@ function chatRow({ place, agent, isProjectAgent }, projectFacts) {
     standing: agentStanding(agent),
     watched: conversationIsWatched(agent),
     level: agent.level,
+    passedUp: isPassedUpOn(place.page.deviceId, "agent", agent.id),
     snooze: agent.snooze,
     ...doneFacts(agent),
     lastMessageMs: timeMs(agent.last_message_at),
@@ -133,7 +135,7 @@ function chatRows(input, isListed) {
   const projectFacts = new Map(input.projects.map((project) => [project.projectKey, projectFactsOf(project)]));
   const rows = new Map();
   for (const listed of listedAgents(input)) {
-    if (!listed.agent?.id || !isListed(listed.agent)) continue;
+    if (!listed.agent?.id || !isListed(listed)) continue;
     const row = chatRow(listed, projectFacts);
     if (!rows.has(row.key)) rows.set(row.key, row);
   }
@@ -147,10 +149,12 @@ export const everyAgentRow = ({ projects = [], workspaces = [], items = [], runs
 export const taskConversationKey = (task) => `task:${JSON.stringify([task.projectKey, task.taskId || task.key])}`;
 const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK_ROW });
 
-const listsAgent = (agent) => conversationIsWatched(agent) || snoozeActive(agent);
+const listsAgent = ({ agent, place }) => conversationIsWatched(agent) || snoozeActive(agent)
+  || isPassedUpOn(place.page.deviceId, "agent", agent.id);
 
 /**
- * Every unmuted or snoozed conversation and task as one row each: chats, then tasks.
+ * Every conversation and task that is unmuted, snoozed or has an alert passed up
+ * to the user (#579), as one row each: chats, then tasks.
  * `items`, `runs`, `projects` and `workspaces` are the inbox's cached feed;
  * `tasks` are the caller's task rows, finished ones included.
  */

@@ -97,6 +97,19 @@ describe.each(SIZES)("on a %s", (name, size) => {
     }, size);
   }, 60_000);
 
+  it.each(["light", "dark"])("shows what the agents that passed it up added, under the question, in %s", async (theme) => {
+    await session.withPage(async ({ page, basePath }) => {
+      const surfaced = [{ agent_id: "agent-2", name: "Release lead", note: "Friday's release waits for this. The preview is rebuilt each night.", at: at(41) }];
+      await open(page, basePath, { alerts: [{ ...choice, surfaced }], theme });
+      await captureLayout(page, `alert-passed-up-panel-${name}-${theme}.png`);
+      const boxes = await Promise.all(["text", "notes", "options"].map((part) => page.locator(`[data-alert-${part}]`).boundingBox()));
+      expect(await page.locator("[data-alert-notes]").innerText()).toBe(`Note from Release lead: ${surfaced[0].note}`);
+      expect(boxes[1].y).toBeGreaterThanOrEqual(boxes[0].y + boxes[0].height);
+      expect(boxes[2].y).toBeGreaterThanOrEqual(boxes[1].y + boxes[1].height);
+      expect((await seen(page)).sideways).toBe(false);
+    }, size);
+  }, 60_000);
+
   it("leaves the conversation most of the pane when thirty are open", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await open(page, basePath, { alerts: MANY });

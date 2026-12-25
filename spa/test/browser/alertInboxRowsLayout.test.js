@@ -1,6 +1,6 @@
 // A "?" on an Inbox heading always has a row beneath it that explains it
 // (#578): a task at Alerts is listed for its question, and a muted task's
-// question adds nothing. Drawn from the cache at phone and desktop widths.
+// question adds nothing until agents pass it up to the user (#579). Drawn from the cache at phone and desktop widths.
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertOf } from "../alertsFixture.js";
@@ -29,23 +29,35 @@ const writeTasks = (page, tasks) => page.evaluate((tasks) => {
   return tracker.writeTasksRecord("device", "Site", tracker.tasksRecord(tasks, []));
 }, tasks);
 
-async function mount(page, basePath, { theme, mobile, tasks = TASKS, alerts }) {
-  await mountLayout(page, body, { basePath });
-  await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async (theme) => {
-    const { app, cache, theme: themes, alerts: alertCache } = window.__layoutModules;
-    Object.assign(app.App, { route: { name: "inbox" }, devices: [{ id: "device", name: "Laptop" }], deviceFilter: null, selectedDeviceId: "device" });
-    themes.applyTheme(theme);
+async function mount(page, basePath, { theme, mobile, tasks = TASKS, alerts, agents = [] }) {
+  await open(page, basePath, theme);
+  await page.evaluate(async (agents) => {
+    const { cache, alerts: alertCache } = window.__layoutModules;
     await alertCache.rememberAlertSupport("device", { alerts: { v1: true } });
     const projects = [{ id: "Site", name: "Site", project_id: "Site", projectKey: "device/Site", deviceId: "device", entity_id: "run-Site" }];
     const items = [{ kind: "branch", project_id: "Site", deviceId: "device", projectKey: "device/Site", run_id: "run-Site",
-      agents: [{ id: "agent-1", name: "Site chat", watched: true, level: "messages", provider: "codex_app_server", unread_count: 0 }] }];
+      agents: [{ id: "agent-1", name: "Site chat", watched: true, level: "messages", provider: "codex_app_server", unread_count: 0 }, ...agents] }];
     await cache.writeCached({ kind: "projects", deviceId: "device", entityId: "" }, projects);
     await cache.writeCached({ kind: "workspaces", deviceId: "device", entityId: "" }, []);
     await cache.writeCached({ kind: "feed", deviceId: "device", entityId: "" }, { items, runs: [], projects, workspaces: [] });
-  }, theme);
+  }, agents);
   await writeTasks(page, tasks);
   await writeAlerts(page, alerts, 1);
+  await start(page, mobile);
+}
+
+async function open(page, basePath, theme) {
+  await mountLayout(page, body, { basePath });
+  await loadBrowserModules(page, modules, basePath);
+  await page.evaluate((theme) => {
+    const { app, theme: themes } = window.__layoutModules;
+    Object.assign(app.App, { route: { name: "inbox" }, devices: [{ id: "device", name: "Laptop" }], deviceFilter: null, selectedDeviceId: "device" });
+    themes.applyTheme(theme);
+  }, theme);
+}
+
+/** The Inbox as the cache alone has it. */
+async function start(page, mobile) {
   await page.evaluate(async () => {
     await window.__layoutModules.rail.initInboxRail();
     await window.__layoutModules.feed.startFeed();
@@ -77,6 +89,40 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await writeTasks(page, [task("task-asks", 12, "Preview databases", "muted"), ...TASKS.slice(1)]);
     await groupInboxBy(page, "projects");
     await expect.poll(() => taskRow(page, "Preview databases").count()).toBe(0);
+    await marks(heading(page)).toEqual([]);
+  }, viewport), 40_000);
+
+  it.each(["light", "dark"])("lists a muted task and a muted agent for what was passed up from them, until it ends, in %s", (theme) => session.withPage(async ({ page, basePath }) => {
+    const surfaced = [{ agent_id: "agent-lead", name: "Site lead", at: "2026-12-25T05:10:00Z" }];
+    const fromTask = { ...asks("task-muted"), surfaced };
+    const fromAgent = alertOf({ id: "al-agent", kind: "update", surfaced,
+      source: { kind: "agent", entity_id: "run-Site", agent_id: "agent-muted", message_id: "m-1" }, place: { project_id: "Site", agent_id: "agent-muted" } });
+    const muted = { watched: false, level: "muted", provider: "claude", unread_count: 6 };
+    const agents = [{ ...muted, id: "agent-muted", name: "Link checker" }, { ...muted, id: "agent-lead", name: "Site lead" }];
+    const listed = async () => {
+      await marks(taskRow(page, "Muted work")).toEqual(["?"]);
+      await expect.poll(() => taskRow(page, "Link checker").locator(".conversation-count.alert-update").allTextContents()).toEqual(["!"]);
+      expect(await taskRow(page, "Site lead").count()).toBe(0);
+    };
+    await mount(page, basePath, { theme, mobile, agents, alerts: [fromTask, fromAgent] });
+    await groupInboxBy(page, "inbox");
+    await listed();
+    expect(await page.locator("#group-unread .conversation-row").count()).toBe(2);
+    await captureLayout(page, `alert-passed-up-inbox-${name}-${theme}.png`);
+    // The cache alone brings the rows back, before any machine answers.
+    await page.reload();
+    await open(page, basePath, theme);
+    await start(page, mobile);
+    await listed();
+    await groupInboxBy(page, "projects");
+    await listed();
+    expect(await heading(page).locator(".conversation-count").getAttribute("aria-label")).toContain("1 question");
+    // One is answered, the other withdrawn: each row goes with its alert.
+    await page.evaluate((alerts) => window.__layoutModules.alerts.writeAlerts("device", alerts),
+      [{ ...fromTask, revision: fromTask.revision + 100, state: "answered" }]);
+    await expect.poll(() => taskRow(page, "Muted work").count()).toBe(0);
+    await writeAlerts(page, [], 1e6);
+    await expect.poll(() => taskRow(page, "Link checker").count()).toBe(0);
     await marks(heading(page)).toEqual([]);
   }, viewport), 40_000);
 

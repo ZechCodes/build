@@ -7,7 +7,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
-const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, contextFor, knownDeviceContext, refreshFeed, fetchDevices, renameDevice, revokeDevice, retireDevice, confirmAction } =
+const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, contextFor, knownDeviceContext, refreshFeed, fetchDevices, renameDevice, revokeDevice, retireDevice, confirmAction, canAnswer, stateListeners } =
   vi.hoisted(() => ({
     App: { devices: [], viewDispose: null },
     openSession: vi.fn(),
@@ -22,6 +22,8 @@ const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, context
     revokeDevice: vi.fn(),
     retireDevice: vi.fn(),
     confirmAction: vi.fn(),
+    canAnswer: vi.fn(() => false),
+    stateListeners: new Set(),
   }));
 vi.mock("../src/app.js", () => ({ App, render: () => {} }));
 // The connection menu reads the devices from the state itself.
@@ -57,13 +59,16 @@ vi.mock("../src/core/deviceContexts.js", () => ({
   contextFor,
   // The webhook panel asks through the account's context for this machine.
   knownDeviceContext,
-  canAnswer: () => false,
+  canAnswer,
   liveContexts: () => [],
   // Every context this suite hands out is a machine that has answered: it
   // carries a greeting's verdict or a catalog.
   awaitingFirstAnswer: () => false,
   openedContext: (deviceId) => contextFor(deviceId),
-  onDeviceStateChanged: () => () => {},
+  onDeviceStateChanged: (listener) => {
+    stateListeners.add(listener);
+    return () => stateListeners.delete(listener);
+  },
   routeContext: () => null,
 }));
 vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed }));
@@ -717,6 +722,55 @@ it("disables folder selection after disconnect and ignores old connection callba
   await vi.waitFor(() => expect(document.querySelector("#device-projects-change").disabled).toBe(false));
   onLost();
   expect(document.querySelector("#device-projects-change").disabled).toBe(false);
+});
+describe("a page drawn before its machine's session is up", () => {
+  const refuse = () => openSession.mockRejectedValueOnce(new Error("Other machine isn't connected."));
+  const machineState = (answers) => {
+    canAnswer.mockReturnValue(answers);
+    for (const listener of [...stateListeners]) listener();
+  };
+  const status = () => document.querySelector("#device-settings-status").textContent;
+  const change = () => document.querySelector("#device-projects-change");
+  afterEach(() => canAnswer.mockReturnValue(false));
+
+  it("asks once the machine can answer, without Retry, and only that first time", async () => {
+    refuse();
+    await renderDeviceSettings();
+    expect(status()).toContain("isn't connected");
+    machineState(false);
+    expect(openSession).toHaveBeenCalledTimes(1);
+
+    machineState(true);
+    await vi.waitFor(() => expect(change().disabled).toBe(false));
+    await vi.waitFor(() => expect(status()).toBe(""));
+    expect(document.querySelector("#device-settings-retry").hidden).toBe(true);
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks a machine that was listed offline when it comes up", async () => {
+    App.devices[0].status = "offline";
+    await renderDeviceSettings();
+    machineState(true);
+    await vi.waitFor(() => expect(change().disabled).toBe(false));
+    expect(openSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing after the page is left", async () => {
+    refuse();
+    await renderDeviceSettings();
+    App.viewDispose();
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a machine it had reached and lost to Retry", async () => {
+    await renderDeviceSettings();
+    openSession.mock.calls[0][1].onLost();
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(1);
+    expect(status()).toContain("then retry");
+  });
 });
 it("closes the connection when loading settings fails", async () => {
   session.call.mockImplementation(async (method) => {

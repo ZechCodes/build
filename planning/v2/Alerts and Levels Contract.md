@@ -426,7 +426,7 @@ as an alert. No level is raised to make up for that.
 | Watched agent | `messages` |
 | Unwatched agent | `muted`, set by `build` |
 | Watched task | `messages` |
-| Unwatched task | `muted`, set by `build` |
+| Unwatched task | `muted`, set by `build`; set by `user` if its latest watch event is the user's own `unwatched` (#559) |
 | Comment with `ask_pending` | Open ask, no options, held by the user, even on a task that becomes `muted` |
 | Newest unanswered message offer in a thread | Open `single` ask with its options |
 | Older offers, answered or dismissed asks | Nothing; history stays as it is |
@@ -596,7 +596,8 @@ The user did not decide these. Each is the smallest reading of what they did dec
    so does one raised by any agent above the task's owner.
 7. Alerts on reviews and finished tasks count in parents' bubbles.
 8. Work assigned to the user moves to `messages` unless they picked its level (the
-   user's decision, #533). An Unwatch from before the migration cannot be told from
-   a default, so it does not count as the user's choice.
+   user's decision, #533). A task's Unwatch from before the migration counts as
+   that choice while it is the latest watch event on the timeline (#559). An agent
+   has no such history, so its Unwatch reads as a default.
 9. Migration never hands anything to an owner.
 10. With no owner, a suppressed plain message stays where it was posted, silently.

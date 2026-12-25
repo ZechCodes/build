@@ -267,9 +267,17 @@ impl Store {
     /// assignment they have not read comes up unread, because the ask Build
     /// used to raise about it is gone. Run at boot, once per store.
     ///
+    /// An unwatch from before levels is written down as their pick first, on
+    /// every task, so a later assignment leaves those alone as well (#559).
+    ///
     /// `updated_at` stays where it was, as for the passes above.
     pub fn follow_work_for_the_user(&self) -> Result<usize, StoreError> {
         self.once_per_store(FOLLOWED_USER_WORK_KEY, |tx, now| {
+            for mut task in unwatched_by_the_user(tx)? {
+                if task.keep_unwatched_by_the_user() {
+                    write_tracker_task(tx, &task)?;
+                }
+            }
             let tasks = unfollowed_work_for_the_user(tx)?;
             for mut task in tasks.iter().cloned() {
                 let mut events: Vec<_> = task.follow_work_for_the_user(now).into_iter().collect();
@@ -645,6 +653,27 @@ fn finished_tracked_tasks(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
          AND json_array_length(record, '$.trackers') > 0",
     )?;
     let rows = statement.query_map([crate::tracker::DONE_STATUS], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    rows.map(|row| {
+        let (id, raw) = row?;
+        decode(&raw, "tracker_tasks", &id)
+    })
+    .collect()
+}
+
+/// The unwatched tasks whose latest `watched` or `unwatched` entry is the user
+/// unwatching them.
+fn unwatched_by_the_user(tx: &Transaction) -> Result<Vec<Task>, StoreError> {
+    let mut statement = tx.prepare(
+        "SELECT id, record FROM tracker_tasks AS task \
+         WHERE json_extract(record, '$.watched') IS NOT 1 \
+         AND (SELECT json_extract(record, '$.kind') || ' by ' || json_extract(record, '$.actor.kind') \
+             FROM tracker_events WHERE task_id = task.id \
+             AND json_extract(record, '$.kind') IN ('watched', 'unwatched') \
+             ORDER BY id DESC LIMIT 1) = 'unwatched by user'",
+    )?;
+    let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
     rows.map(|row| {

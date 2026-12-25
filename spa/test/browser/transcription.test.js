@@ -17,6 +17,16 @@ const SETTINGS = {
 const OFF = {
   ...SETTINGS, mode: "off", ready: false, server: { url: "", model: "", key_set: false },
 };
+const ENGINE = {
+  state: "not_installed", downloaded_bytes: 0, error: null,
+  offer: {
+    release: "engine-1", language: "English", download_bytes: 183_178_517, installed_bytes: 173_640_607, memory_bytes: 400_000_000,
+    notices: [
+      { name: "sherpa-onnx", licence: "Apache-2.0", url: "https://github.com/k2-fsa/sherpa-onnx" },
+      { name: "ONNX Runtime, © Microsoft Corporation, and the parts it lists", licence: "MIT", url: "https://github.com/microsoft/onnxruntime/blob/v1.28.2/ThirdPartyNotices.txt" },
+    ],
+  },
+};
 const MODULES = {
   app: "src/app.js", cache: "src/core/localCache.js", contexts: "src/core/deviceContexts.js",
   events: "src/core/changeEvents.js", page: "src/views/deviceSettingsPage.js",
@@ -27,11 +37,11 @@ const MODULES = {
 /** One machine that serves transcription. `window.__machine` is its script:
  *  `job` answers `transcription.status`, and `calls` is what it was asked. */
 function standUp(page, settings) {
-  return page.evaluate(async ({ deviceId, settings }) => {
+  return page.evaluate(async ({ deviceId, settings, engine }) => {
     const { cache, contexts, events, support } = window.__layoutModules;
-    const serves = ["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`);
-    const greeting = { api_version: "3.72.0", capabilities: ["transcription", ...serves], bridge_epoch: "fixture" };
-    const machine = window.__machine = { settings, job: { state: "running" }, calls: [] };
+    const serves = ["cancel", "configure", "engine_cancel", "engine_install", "engine_remove", "engine_status", "settings", "start", "status"].map((name) => `transcription.${name}`);
+    const greeting = { api_version: "3.73.0", capabilities: ["transcription", "transcription.engine", ...serves], bridge_epoch: "fixture" };
+    const machine = window.__machine = { settings, engine, job: { state: "running" }, calls: [] };
     const answers = {
       "session.hello": () => greeting,
       "project.list": () => ({ projects: [] }),
@@ -49,6 +59,10 @@ function standUp(page, settings) {
         };
         return machine.settings;
       },
+      "transcription.engine_status": () => machine.engine,
+      "transcription.engine_install": () => (machine.engine = { ...engine, state: "downloading", downloaded_bytes: 64_000_000 }),
+      "transcription.engine_cancel": () => (machine.engine = engine),
+      "transcription.engine_remove": () => (machine.engine = engine),
       "transcription.start": () => ({ job_id: "job-1", state: "running" }),
       "transcription.status": () => ({ job_id: "job-1", ...machine.job }),
       "transcription.cancel": () => ({}),
@@ -65,12 +79,13 @@ function standUp(page, settings) {
     // What its models take, as the app's own model picker keeps it.
     await cache.writeCached({ deviceId, entityId: "", kind: "models" }, answers["models.list"]());
     window.__greet = () => events.greetBridge(async () => greeting, { deviceId });
-  }, { deviceId: DEVICE, settings });
+  }, { deviceId: DEVICE, settings, engine: ENGINE });
 }
 
 const asked = (page, method) => page.evaluate((name) => window.__machine.calls
   .filter(([called]) => called === name).map(([, params]) => params), method);
 const answer = (page, job) => page.evaluate((next) => { window.__machine.job = next; }, job);
+const engineIs = (page, more) => page.evaluate((next) => Object.assign(window.__machine, { engine: { ...window.__machine.engine, ...next } }), more);
 const overflow = (page, selector) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().right - innerWidth);
 
 /** A picture of the state the composer settles in, not of the fade into it. */
@@ -208,6 +223,23 @@ for (const { label, ...size } of SIZES) {
       await page.locator("#transcription-program").fill("/usr/local/bin/transcribe");
       await page.locator("#transcription-args").fill("--language\nen\n{audio}");
       await shot("command");
+
+      await page.locator("#transcription-transcriber").selectOption("built_in");
+      await page.locator("[data-engine=cost]", { hasText: "The download is 183 MB." }).waitFor();
+      expect(await page.locator("[data-engine=cancel]").isVisible()).toBe(false);
+      await page.locator("[data-engine=licences] summary").click();
+      await shot("engine-offered");
+      await page.locator("[data-engine=install]").click();
+      await page.locator("[data-engine=received]", { hasText: "64 of 183 MB" }).waitFor();
+      expect(await overflow(page, panel)).toBeLessThanOrEqual(0);
+      await shot("engine-downloading");
+      await engineIs(page, { state: "not_installed", error: { code: "download_changed", message: "The download has changed since this version of Build was made, so it was thrown away. Use your own transcription server or command instead." } });
+      await page.locator("[data-engine=error]", { hasText: "The download has changed" }).waitFor();
+      await shot("engine-changed");
+      await page.locator("[data-engine=install]").click();
+      await engineIs(page, { state: "installed" });
+      await page.locator("[data-engine=message]", { hasText: "Installed on" }).waitFor();
+      await shot("engine-installed");
     }, size);
   }, 60_000);
 }

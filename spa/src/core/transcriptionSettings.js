@@ -12,6 +12,7 @@ import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupp
 import { watchSettingsRecord } from "./settingsRecords.js";
 
 export const transcriptionAddress = (deviceId = "") => ({ deviceId, entityId: "", kind: "transcription" });
+export const transcriptionEngineAddress = (deviceId = "") => ({ deviceId, entityId: "", kind: "transcription-engine" });
 
 /** true or false as the machine last said, undefined when it never has. */
 export const servesTranscription = (deviceId) => deviceMethodSupport(deviceId, "transcription.start");
@@ -41,20 +42,21 @@ export const machineCall = (deviceId) => async (...asked) => {
   return context.rpc(...asked);
 };
 
-/** Watch one machine's settings. `onChange()` hears everything that could move
- *  what `becomesText` answers, and `onError(error)` a read that failed: the
- *  settings held before it go on standing. */
-export function watchTranscription(deviceId, onChange, {
+/** Watch one cached answer, read again whenever the machine greets or changes
+ *  what it serves: `ask(call)` when it serves `method`. `onChange()` hears either move, and
+ *  `onError(error)` a read that failed: what was held goes on standing. */
+export function watchMachineAnswer(deviceId, { address, method, ask }, onChange, {
   call = machineCall(deviceId), onError = () => {},
 } = {}) {
-  let settings = null;
-  const record = watchSettingsRecord(transcriptionAddress(deviceId), (held) => {
-    settings = held || null;
+  const served = () => deviceMethodSupport(deviceId, method);
+  let value = null;
+  const record = watchSettingsRecord(address, (held) => {
+    value = held || null;
     onChange();
   });
   const refresh = async () => {
-    if (servesTranscription(deviceId) !== true) return;
-    await record.pull(() => call("transcription.settings", {})).catch(onError);
+    if (served() !== true) return;
+    await record.pull(() => ask(call)).catch(onError);
   };
   const stops = [
     onBridgeGreeted((id) => { if (id === deviceId) void refresh(); }),
@@ -66,12 +68,12 @@ export function watchTranscription(deviceId, onChange, {
   ];
   // The first read announces itself when it moves what is held; when the app
   // already held it, nothing would.
-  if (servesTranscription(deviceId) === undefined) void readDeviceMethodSupport(deviceId);
+  if (served() === undefined) void readDeviceMethodSupport(deviceId);
   else void refresh();
 
   return {
-    becomesText: (hears) => servesTranscription(deviceId) === true && recordingBecomesText(settings, hears),
-    settings: () => settings,
+    served,
+    value: () => value,
     /** Hold what the machine answered to a change. */
     write: record.write,
     refresh,
@@ -79,5 +81,19 @@ export function watchTranscription(deviceId, onChange, {
       for (const stop of stops) stop();
       record.dispose();
     },
+  };
+}
+
+/** Watch one machine's settings. `onChange()` hears everything that could move
+ *  what `becomesText` answers. */
+export function watchTranscription(deviceId, onChange, options) {
+  const { value: settings, served, ...held } = watchMachineAnswer(deviceId, {
+    address: transcriptionAddress(deviceId), method: "transcription.start",
+    ask: (asked) => asked("transcription.settings", {}),
+  }, onChange, options);
+  return {
+    ...held,
+    settings,
+    becomesText: (hears) => served() === true && recordingBecomesText(settings(), hears),
   };
 }

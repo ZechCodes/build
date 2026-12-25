@@ -110,7 +110,8 @@ use std::collections::BTreeSet;
 /// 3.69.0 adds alerts and attention levels (#423, #424, #426).
 /// 3.70.0 adds `thread.user_messages`: where the user's own messages are (#462).
 /// 3.72.0 adds transcription: a recording turned into text on the device (#556).
-pub const API_VERSION: &str = "3.72.0";
+/// 3.73.0 adds Build's own transcription engine, installed on request (#557).
+pub const API_VERSION: &str = "3.73.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -139,6 +140,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    // Since 3.73.0: installing Build's own transcription engine (#557).
+    v1::transcription_engine::ENGINE_CAPABILITY,
     // Since 3.72.0: recordings turned into text on the device (#556).
     v1::transcription::TRANSCRIPTION_CAPABILITY,
     // Since 3.69.0: alerts and levels (#423).

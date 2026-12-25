@@ -123,6 +123,7 @@ pub mod service;
 pub mod session_summary;
 pub mod snooze;
 pub mod source_sync;
+pub(crate) mod staged_install;
 pub mod staging_ledger;
 pub mod store;
 pub mod templates;

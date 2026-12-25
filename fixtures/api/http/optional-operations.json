@@ -28,7 +28,11 @@
     "transcription_configure",
     "transcription_settings",
     "transcription_start",
-    "transcription_status"
+    "transcription_status",
+    "transcription_engine_cancel",
+    "transcription_engine_install",
+    "transcription_engine_remove",
+    "transcription_engine_status"
   ],
   "bridge_withheld": [
     "alerts_answer",

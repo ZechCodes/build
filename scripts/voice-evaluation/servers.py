@@ -16,6 +16,12 @@ from bridge_api import REPO, BridgeApi  # noqa: E402
 HERE = Path(__file__).resolve().parent
 # No other command an agent could be is on it, so nothing here reaches a real model.
 SYSTEM_PATH = "/usr/bin:/bin"
+# Linux ends the command when the thread that started it ends, however that happens. So only the main thread may start one.
+ENDS_WITH_THE_SUITE = ("setpriv", "--pdeathsig", "TERM")
+
+
+def launch(stack, command, **where):
+    return run.launch(stack, [*ENDS_WITH_THE_SUITE, *command], **where)
 
 
 class Bridge:
@@ -55,8 +61,8 @@ class Bridge:
     def start(self):
         self.starts += 1
         log = self.servers.run_dir / f"bridge-{self.port}-{self.starts}.log"
-        self.process = run.launch(self.servers.stack, [self.servers.binary, "serve"],
-                                  env=self.environment(), cwd=self.home, log=log)
+        self.process = launch(self.servers.stack, [self.servers.binary, "serve"],
+                              env=self.environment(), cwd=self.home, log=log)
         run.wait_ready(self.process, self.origin + "/.well-known/build-bridge", self.servers.ca, log)
 
     def stop(self):
@@ -101,10 +107,10 @@ class Servers:
         command = [sys.executable, HERE / "issuer.py", "--repo", self.checkout, "--run-dir", self.run_dir,
                    "--port", self.issuer_port, *(f"--device={name}" for name in self.device_names)]
         prepare = [*command[:2], "prepare", *command[2:]]
-        run.run_logged(prepare, env=self.env, cwd=REPO, log=self.run_dir / "prepare.log")
+        run.run_logged([*ENDS_WITH_THE_SUITE, *prepare], env=self.env, cwd=REPO, log=self.run_dir / "prepare.log")
         self.account = json.loads((self.run_dir / "account.json").read_text())
         log = self.run_dir / "issuer.log"
-        issuer = run.launch(self.stack, [*command[:2], "serve", *command[2:]], env=self.env, cwd=REPO, log=log)
+        issuer = launch(self.stack, [*command[:2], "serve", *command[2:]], env=self.env, cwd=REPO, log=log)
         run.wait_ready(issuer, self.issuer + "/auth/dummy/login", self.ca, log)
         self.bridges = [Bridge(self, *pair) for pair in zip(self.account["devices"], self.bridge_ports)]
         for bridge in self.bridges:

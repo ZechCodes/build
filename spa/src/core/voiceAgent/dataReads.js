@@ -67,25 +67,39 @@ async function pullTask({ deviceId, projectId, taskId }, lifetime, commit) {
 
 const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && answer.task.project_id === projectId;
 
+/** The saved end of a chat, or null when it is of an earlier conversation. */
+async function savedWindow(target) {
+  if (!target.conversationId || !target.threadId) return null;
+  const window = (await readCached(threadCacheAddress(target)))?.value;
+  return window?.thread_id === target.threadId ? window : null;
+}
+
 /** The saved end of a chat, read from its device when it lacks what is needed. */
 async function threadWindow(target, lifetime, commit, hasNeeded = () => true) {
   if (!target.conversationId || !target.threadId) return null;
-  const address = threadCacheAddress(target);
-  const cached = async () => {
-    const window = (await readCached(address))?.value;
-    return window?.thread_id === target.threadId ? window : null;
-  };
-  const previous = await cached();
+  const previous = await savedWindow(target);
   if (previous && hasNeeded(previous)) return previous;
-  await syncThreadWindow({ ...target, address, active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
-  return cached();
+  await syncThreadWindow({ ...target, address: threadCacheAddress(target), active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
+  return savedWindow(target);
 }
+
+const messageIn = (window, messageId) =>
+  window?.items.find(({ type, data }) => type === "message" && data.id === messageId)?.data.body;
 
 /** The whole text of one message in a chat, or nothing when it is not at hand. */
 export async function threadMessage(target, messageId, lifetime, commit) {
-  const find = (window) => window.items.find(({ type, data }) => type === "message" && data.id === messageId);
-  const window = await threadWindow(target, lifetime, commit, find).catch(() => null);
-  return window ? find(window)?.data.body : undefined;
+  const has = (window) => messageIn(window, messageId) !== undefined;
+  return messageIn(await threadWindow(target, lifetime, commit, has).catch(() => null), messageId);
+}
+
+/** The whole text of one comment in a task's timeline. */
+export const commentIn = (detail, commentId) => detail?.timeline?.find(({ id }) => id === commentId)?.body;
+
+/** The whole comment or message a request was raised with, when the app has it
+ * saved. This asks no device. */
+export async function savedOriginal({ target, sourceId, chat }) {
+  if (target.taskId) return commentIn(await readTaskRecord(target.deviceId, target.projectId, target.taskId), sourceId);
+  return chat ? messageIn(await savedWindow(chat), sourceId) : undefined;
 }
 
 export async function recentMessages(target, lifetime, commit) {

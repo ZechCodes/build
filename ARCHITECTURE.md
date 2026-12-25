@@ -2072,11 +2072,13 @@ older bridge so must every other one on its task. Otherwise
 `request_not_heard` (`request_changed` on an older bridge). Only a whole request
 counts (`requestText.js`). A list gives the first 160 bytes and marks a longer
 one `request_cut`; `read_task`, by task or by the request's ID, and the refusal
-give it in full. The bridge cuts an alert's line at 200 characters without a
-mark, so a line that long, or one that ends in a colon, counts as cut until the
-message it was raised with has been read. If that can't be read, voice refuses
-(`request_cut_short`). An older bridge's request over 3,000 bytes is never given
-in full (`request_too_long`). The user answers either in Build. Opening a request on screen, a spoken update or approving a
+give it in full. An alert has only one line of the message it was raised with,
+or a line about it, so the line alone never counts as whole. Voice adds the
+original comment or message from the saved task or chat, or `read_task` reads it
+from the device. Until then the request is marked `request_cut`, and answering it
+is refused (`request_cut_short`). A request over 3,000 bytes is never given in
+full (`request_too_long`). The user answers in Build when the original can't be
+read or is too long. Opening a request on screen, a spoken update or approving a
 question does not count as hearing it. The model being given a request does not
 prove it was read aloud correctly.
 

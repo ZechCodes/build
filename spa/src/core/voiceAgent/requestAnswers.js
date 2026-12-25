@@ -12,6 +12,7 @@ import { taskDetail, voiceRpc } from "./dataReads.js";
 import { displayText } from "./displayText.js";
 import { sameOpenAsk } from "./readTools.js";
 import { refused } from "./refusals.js";
+import { wholeText } from "./requestText.js";
 import { sameWords } from "./resolve.js";
 
 const ANSWER_BYTES = 480;
@@ -92,7 +93,7 @@ function alertPlan(row, args) {
   const chosen = row.alert.options?.filter(({ id }) => said.optionIds.includes(id)).map(({ label }) => label) ?? [];
   const words = chosen.length ? `Chosen\n${chosen.join("\n")}` : `Reply\n${args.text}`;
   return {
-    title: "Answer a request", detail: `${row.text}\n\n${words}`, warning: "",
+    title: "Answer a request", detail: `${wholeText(row)}\n\n${words}`, warning: "",
     change: [row.key, JSON.stringify(answer)],
     execute: (commit) => answerAlertRequest(row, said, commit),
   };

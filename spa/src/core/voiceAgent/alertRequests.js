@@ -6,10 +6,6 @@ import { endingText, heldByUser, inAlertOrder, isAsk, isDetached } from "../aler
 import { alertSourceRoute } from "../alertSource.js";
 import { currentAlert, isResolving, keepsAlerts, loadAlerts, openAlertsOn } from "../alertStore.js";
 
-/** The bridge's own limit on an alert's line, bridge/src/alert.rs. A line this
- * long may have been cut from a longer one, and nothing marks it. */
-const LINE_CHARS = 200;
-
 /** Which task or agent something is about. */
 const sourceKey = ({ deviceId, taskId, agentId }) => JSON.stringify([deviceId, taskId ? "task" : "agent", taskId ?? agentId]);
 const alertPlace = ({ deviceId, alert: { source, place } }) => ({ deviceId, projectId: place?.project_id,
@@ -34,8 +30,9 @@ export async function alertsFor(deviceIds) {
   };
 }
 
-/** Whether the line may be only the start of what was asked. */
-const mayBeCut = ({ text }) => [...text].length >= LINE_CHARS || text.trimEnd().endsWith(":");
+/** The message behind an alert's one line, where the alert says. Build's own
+ * alerts have none, so their line is all of it. */
+const messageOf = ({ detached, raised_by: raiser }) => detached?.body ?? (raiser?.kind === "build" ? "" : undefined);
 
 /** Where an ask opens. One whose source is gone shows whole among its project's tasks. */
 const pageOf = (deviceId, alert) => isDetached(alert)
@@ -61,9 +58,8 @@ export function alertRequestRows(sources, { asks }) {
     const place = alertPlace({ deviceId, alert });
     const from = listed.get(sourceKey(place));
     const key = `request:${deviceId}:${alert.id}`;
-    const body = alert.detached?.body;
     return { ...(from ?? placeRow(sources, place, alert)), kind: "request", key, requestId: alert.id,
-      text: alert.text, ...(body && { body }), mayBeCut: !body && mayBeCut(alert), ...optionsOf(alert),
+      text: alert.text, body: messageOf(alert), ...optionsOf(alert),
       author: alert.raised_by?.kind, answeredBy: "alert", alert, page: pageOf(deviceId, alert),
       sourceId: alert.source.comment_id ?? alert.source.message_id, chat: from?.kind === "agent" ? from.target : null,
       target: { kind: "request", key, ...place } };

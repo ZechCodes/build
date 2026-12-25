@@ -175,12 +175,14 @@ const alertsCached = ({ alerts }) => vi.waitFor(async () => {
   if (!everywhere || asks.length !== open.length) throw new Error("the alerts are not cached yet");
 });
 
-/** Voice on a bridge whose task list the app holds, and none of the tasks. */
-export async function voiceOn(server, { transport = "https" } = {}) {
+/** Voice on a bridge whose task list the app holds. The app has the tasks
+ * themselves only where alerts are kept, and not with `saved: false`. */
+export async function voiceOn(server, { transport = "https", saved = Boolean(server.alerts) } = {}) {
   stopAlerts = startAlertSync();
   await bridge.connect({ transport, answer: server.answer, without: server.without });
   if (server.alerts) await alertsCached(server);
   await writeTasksRecord(deviceId, "relay", { tasks: [...server.tasks.values()].map(({ task }) => task), columns: columns() });
+  if (saved) await Promise.all([...server.tasks.values()].map((detail) => openPage(detail)));
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;

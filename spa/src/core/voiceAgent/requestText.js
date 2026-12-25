@@ -12,27 +12,37 @@ const START_BYTES = 480;
 const optionsOf = ({ options, choose }) => options ? { options, choose } : {};
 const cutTo = (text, limit) => ({ request: displayText(text, limit), request_cut: true });
 
+/** Whether only an alert's own line is at hand. It is one line of a message, or
+ * a line about it, and nothing in it says what the message goes on to ask. */
+export const lacksOriginal = ({ alert, body }) => Boolean(alert) && typeof body !== "string";
+
 /** The line that asks, then the message it was raised with, once. */
-function wholeText({ text, body }) {
+export function wholeText({ text, body }) {
   if (!body) return text;
   return body.includes(text) ? body : `${text}\n\n${body}`;
 }
 
-/** Whether voice can be given all of it. */
+/** Whether there is room for all of it. */
 export const fitsWhole = (row) => bytesAsRead([wholeText(row), optionsOf(row)]) <= WHOLE_BYTES;
 
 /** A request in a list, where many share the room. */
 export function listedRequest(row) {
-  const options = optionsOf(row);
-  const fits = displayText(row.text, LISTED_BYTES) === row.text && bytesAsRead(options) <= LISTED_BYTES;
-  return fits && !row.mayBeCut ? { request: row.text, ...options } : cutTo(row.text, LISTED_BYTES);
+  const [whole, options] = [wholeText(row), optionsOf(row)];
+  const fits = displayText(whole, LISTED_BYTES) === whole && bytesAsRead(options) <= LISTED_BYTES;
+  return fits && !lacksOriginal(row) ? { request: whole, ...options } : cutTo(row.text, LISTED_BYTES);
 }
 
-/** A request the user asked to hear. When its message is too long, the line
- * that asks is still the whole question, unless that line may be cut too. */
+/** A request the user asked to hear. */
 export function wholeRequest(row) {
-  const isWhole = row.body || !row.mayBeCut;
-  if (fitsWhole(row)) return { request: wholeText(row), ...optionsOf(row), ...(!isWhole && { request_cut: true }) };
-  if (row.body && !row.mayBeCut) return { request: row.text, ...optionsOf(row), message_start: displayText(row.body, START_BYTES) };
-  return { ...cutTo(wholeText(row), START_BYTES), ...optionsOf(row) };
+  const given = fitsWhole(row) && !lacksOriginal(row) ? { request: wholeText(row) } : cutTo(wholeText(row), START_BYTES);
+  return { ...given, ...optionsOf(row) };
 }
+
+const UNREAD = "Build could not read the message that a request marked request_cut comes from. The user has to open it in Build to answer it.";
+const TOO_LONG = "A request marked request_cut is too long for voice to read out whole. The user has to open it in Build to answer it.";
+
+/** Why requests that were read out are still cut, and what to do about it. */
+export const notesOnCut = (rows) => [
+  rows.some(lacksOriginal) && UNREAD,
+  rows.some((row) => !lacksOriginal(row) && !fitsWhole(row)) && TOO_LONG,
+].filter(Boolean);

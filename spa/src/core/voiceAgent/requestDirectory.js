@@ -2,7 +2,7 @@
 // knowing which of them the user has heard.
 import { requestEnding } from "./alertRequests.js";
 import { isRequest } from "./pendingRequests.js";
-import { fitsWhole } from "./requestText.js";
+import { fitsWhole, lacksOriginal } from "./requestText.js";
 import { resolveVoiceTarget } from "./resolve.js";
 
 const about = (code, rows = []) => ({ code, kinds: ["requests"], choices: rows });
@@ -16,10 +16,15 @@ const COMMENTS = {
   gone: (row, rows) => rows.length ? COMMENTS.unheard(rows) : about("request_unavailable"),
 };
 
+function whyUnheard(row) {
+  if (lacksOriginal(row)) return "request_cut_short";
+  return fitsWhole(row) ? "request_not_heard" : "request_too_long";
+}
+
 /** Requests kept as alerts: an answer ends the one it names and no other. */
 const ALERTS = {
   toHear: ({ row }) => [row],
-  unheard: (rows) => ({ ...about(rows.some(({ mayBeCut, body }) => mayBeCut && !body) ? "request_cut_short" : "request_not_heard", rows), whole: true }),
+  unheard: ([row]) => ({ ...about(whyUnheard(row), [row]), whole: true }),
   gone: (row) => ({ ...about("request_ended"), fact: requestEnding(row) }),
 };
 

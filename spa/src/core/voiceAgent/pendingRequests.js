@@ -7,7 +7,7 @@ import { readTaskRecord } from "../trackerCache.js";
 import { changedSince } from "../trackerModel.js";
 import { alertRequestRows, sameSource } from "./alertRequests.js";
 import { fromDevices } from "./context.js";
-import { askedExactly, pendingTaskAsks, taskDetail } from "./dataReads.js";
+import { askedExactly, pendingTaskAsks, savedOriginal, taskDetail } from "./dataReads.js";
 
 const MOST_READS = 40;
 /** Voice gives up on a whole request after 12 seconds. */
@@ -80,10 +80,14 @@ function commentRequests({ taskRows, taskLists, lifetime }) {
   };
 }
 
-/** The requests in the alert cache. Reading them asks no bridge. */
+const withOriginal = async (row) => ({ ...row, body: row.body ?? await savedOriginal(row) });
+
+/** The requests in the alert cache, each with the message it was raised with
+ * where that is saved too. Reading them asks no bridge. */
 function alertRequests(sources, alerts) {
   const rows = alertRequestRows(sources, alerts);
-  return { all: async () => rows, of: async (row) => rows.filter(sameSource(row)) };
+  const read = (wanted) => Promise.all(wanted.map(withOriginal));
+  return { all: () => read(rows), of: (row) => read(rows.filter(sameSource(row))) };
 }
 
 /**

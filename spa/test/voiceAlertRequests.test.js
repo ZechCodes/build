@@ -3,12 +3,14 @@
 // Requests on a device that keeps alerts (#1978). Voice reads them from the
 // alert cache the panel shows, and answers the one alert the user heard. A
 // comment ends nothing there.
-import { ask, askedOf, dialog, everyTransport, PERMISSIONS, press, taskBridge, voiceFeed, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
+import { ask, askedOf, dialog, everyTransport, openPage, PERMISSIONS, press, taskBridge, voiceFeed, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
 import { expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { readAlertRecord, writeAlerts } from "../src/core/alertCache.js";
 import { alertDraft, noteOnAlertDraft } from "../src/core/alertDrafts.js";
 import { takeWantedAlert } from "../src/core/alertWanted.js";
+import { threadCacheAddress } from "../src/core/conversationCache.js";
+import { writeCached } from "../src/core/localCache.js";
 import { deviceId } from "./voiceBridgeFixture.js";
 
 const TRIES = "Three tries or five?";
@@ -19,14 +21,22 @@ const refusedBy = (message) => Object.assign(new Error(message), { error_code: "
 const draftOn = (alert) => alertDraft(deviceId, alert.id);
 
 /** An ask an agent raised in its own chat, which is no task's. */
-const chatAsk = (over = {}) => ({ title: "Relay fixer", text: "May I drop the old index?",
+const DROP = "May I drop the old index?";
+const chatAsk = (over = {}) => ({ title: "Relay fixer", text: DROP,
   source: { kind: "agent", entity_id: "run-7", agent_id: "agent-7", message_id: "message-7" },
   place: { project_id: "relay", agent_id: "agent-7" }, raised_by: { kind: "agent", agent_id: "agent-7" }, ...over });
 
-/** The project's conversation, with the agent of `chatAsk` and another in it. */
-function agentsListed() {
-  voiceFeed().projects = voiceFeed().projects.map((project) => ({ ...project, entity_id: "run-7",
-    projectRoster: { agents: [{ id: "agent-7", name: "Relay fixer" }, { id: "agent-8", name: "Docs writer" }] } }));
+const CHAT = { deviceId, entityId: "run-7", agentId: "agent-7", conversationId: "conversation-7", threadId: "thread-7" };
+const windowWith = (body) => ({ thread_id: CHAT.threadId, deliveredSequence: 1,
+  items: [{ type: "message", data: { id: "message-7", role: "assistant", sequence: 1, body } }] });
+
+/** The project's conversation, with the agent of `chatAsk` and another in it.
+ * `message` is what the app has saved of the one that raised the ask, if anything. */
+async function agentsListed(message = DROP) {
+  voiceFeed().projects = voiceFeed().projects.map((project) => ({ ...project, entity_id: CHAT.entityId,
+    projectRoster: { agents: [{ id: CHAT.agentId, name: "Relay fixer", conversation_id: CHAT.conversationId, thread_id: CHAT.threadId },
+      { id: "agent-8", name: "Docs writer" }] } }));
+  if (message) await writeCached(threadCacheAddress(CHAT), windowWith(message));
 }
 
 /** Answers, pressing Continue when the user is asked first. Says what was on screen. */
@@ -90,6 +100,7 @@ it("doesn't answer an unheard request because the user heard another on its task
   const server = taskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   const { rows: [{ id }] } = await call.thenUserSpeaks("list_requests");
+  await openPage(retry(ask("tc-1", TRIES), ask("tc-9", SERVERS)));
   await writeAlerts(deviceId, [server.add({ ...chatAsk(), text: SERVERS, title: "Retry uploads",
     source: { kind: "task", task_id: "task-1", number: 1, comment_id: "tc-9" }, place: { project_id: "relay", task_ids: ["task-1"] } })]);
   await vi.waitFor(async () => expect((await call("list_requests")).rows).toHaveLength(2));
@@ -192,7 +203,7 @@ it.each([
 ])("sends the options the user chose, or their words: %s, %s", async (selection, text, sent, choose) => {
   const server = taskBridge(waitingTask(1, "Pick the logo", []));
   server.add(chatAsk({ options: OPTIONS, selection }));
-  agentsListed();
+  await agentsListed();
   const call = await voiceOn(server);
   const { rows: [row] } = await call.thenUserSpeaks("list_requests");
   expect(row).toMatchObject({ options: ["Blue", "Green", "Black and white"], choose });
@@ -207,7 +218,7 @@ it("lists every open ask the user holds, wherever it was raised", async () => {
   server.add(chatAsk());
   server.add(chatAsk({ text: "Muted", holder: { kind: "agent", agent_id: "agent-1" } }));
   server.add(chatAsk({ text: "The index is gone.", kind: "update" }));
-  agentsListed();
+  await agentsListed();
   const call = await voiceOn(server);
   const listed = await call("list_requests");
   expect(askedOf(listed).sort()).toEqual([["Relay fixer", "May I drop the old index?"], ["Rename the bucket", "Which name?"], ["Retry uploads", TRIES]]);
@@ -227,12 +238,14 @@ it("lists an ask whose agent the app has no row for", async () => {
   server.add(chatAsk());
   const call = await voiceOn(server);
   await expect(call("list_requests")).resolves.toMatchObject({ rows: [{ name: "Relay fixer", project: "Build Relay", request: "May I drop the old index?" }] });
+  const read = await call.thenUserSpeaks("read_task", { task: (await call("list_requests")).rows[0].id });
+  expect(read).toMatchObject({ requests: [{ request: DROP, request_cut: true }], note: expect.stringMatching(/could not read/iu) });
 });
 
 it("answers an ask in an agent's chat, named by the agent, and tells it from the agent who asks nothing", async () => {
   const server = taskBridge(waitingTask(1, "Pick the logo", []));
   const alert = server.add(chatAsk());
-  agentsListed();
+  await agentsListed();
   const call = await voiceOn(server);
   await call.thenUserSpeaks("list_requests");
   await expect(call("answer_request", { request: "Docs writer", text: "Yes." })).resolves.toMatchObject({ error: expect.any(String) });
@@ -241,21 +254,124 @@ it("answers an ask in an agent's chat, named by the agent, and tells it from the
   expect(server.answers).toEqual([expect.objectContaining({ alert_id: alert.id, text: "Yes." })]);
 });
 
-/** An asking comment whose first line is not all of it. */
-const LONG = "May I change these, in this order:\n\n1. The uploader\n2. The index";
-it("reads a request whole before it is answered, when its alert has only the first line", async () => {
-  const server = taskBridge(retry(ask("tc-1", LONG)));
-  const call = await voiceOn(server);
+/** Messages whose first line, all their alert has, is not all they ask. */
+const LONGER = [
+  "May I change these, in this order:\n\n1. The uploader\n2. The index",
+  "Can I ship it?\nIt deletes the production index first.",
+  "I found two problems with the upload.\nMay I delete the old bucket and everything in it?",
+];
+const firstOf = (message) => message.split("\n")[0];
+
+it.each(LONGER)("reads a request whole before it is answered, when only its first line is known: %s", async (message) => {
+  const server = taskBridge(retry(ask("tc-1", message)));
+  const call = await voiceOn(server, { saved: false });
   const { rows: [row], note } = await call.thenUserSpeaks("list_requests");
-  expect(row).toMatchObject({ request: "May I change these, in this order:", request_cut: true });
+  expect(row).toMatchObject({ request: firstOf(message), request_cut: true });
   expect(note).toMatch(/read_task/u);
+  const early = await call.thenUserSpeaks("answer_request", { request: row.id, text: "Yes." });
+  expect(early).toMatchObject({ error: "request_cut_short", choices: [{ request_cut: true }] });
+  // Hearing the first line twice is still not hearing the request.
   await expect(call("answer_request", { request: row.id, text: "Yes." })).resolves.toMatchObject({ error: "request_cut_short" });
   expect(server.answers).toEqual([]);
 
   const read = await call.thenUserSpeaks("read_task", { task: row.id });
-  expect(read.requests).toEqual([{ id: row.id, request: LONG }]);
+  expect(read.requests).toEqual([{ id: row.id, request: message }]);
   expect(read.comments).toEqual([]);
+  expect(read.note).toBeUndefined();
   await expect(call("answer_request", { request: row.id, text: "Yes." })).resolves.toEqual({ status: "answered" });
+});
+
+it.each(LONGER)("gives the whole message at once when the app has it saved: %s", async (message) => {
+  const server = taskBridge(retry(ask("tc-1", message)));
+  const call = await voiceOn(server);
+  const { rows: [row] } = await call.thenUserSpeaks("list_requests");
+  expect(row).toMatchObject({ request: message });
+  expect(row).not.toHaveProperty("request_cut");
+  expect(server.reads).toEqual([]);
+  await expect(call("answer_request", { request: row.id, text: "Yes." })).resolves.toEqual({ status: "answered" });
+});
+
+const DETAIL = "Everything in it goes, and there is no copy.";
+/** An ask that has its own short line, with the detail in the message. */
+const ownLine = (server) => { Object.assign(server.raisedWith("tc-1"), { text: "Delete the bucket?" }); return server; };
+it("gives the message with an alert's own line, which alone is not the request", async () => {
+  const unsaved = await voiceOn(ownLine(taskBridge(retry(ask("tc-1", DETAIL)))), { saved: false });
+  await expect(unsaved("list_requests")).resolves.toMatchObject({ rows: [{ request: "Delete the bucket?", request_cut: true }] });
+  await openPage(retry(ask("tc-1", DETAIL)));
+  const { rows: [row] } = await unsaved("list_requests");
+  expect(row.request).toBe(`Delete the bucket?\n\n${DETAIL}`);
+  expect(row).not.toHaveProperty("request_cut");
+});
+
+it("needs the whole message of an ask in an agent's own chat too", async () => {
+  const server = taskBridge(waitingTask(1, "Pick the logo", []));
+  server.add(chatAsk());
+  await agentsListed(null);
+  const call = await voiceOn(server);
+  const { rows: [row] } = await call.thenUserSpeaks("list_requests");
+  expect(row).toMatchObject({ request: DROP, request_cut: true });
+  await expect(call("answer_request", { request: "Relay fixer", text: "Yes." })).resolves.toMatchObject({ error: "request_cut_short" });
+  // The chat's end can't be read: this bridge serves none.
+  const unread = await call.thenUserSpeaks("read_task", { task: row.id });
+  expect(unread).toMatchObject({ requests: [{ request: DROP, request_cut: true }], note: expect.stringMatching(/could not read/iu) });
+  expect(unread.note).not.toMatch(/too long/iu);
+  await expect(call("answer_request", { request: row.id, text: "Yes." })).resolves.toMatchObject({ error: "request_cut_short" });
+  expect(server.answers).toEqual([]);
+
+  const message = `${DROP}\n${DETAIL}`;
+  await writeCached(threadCacheAddress(CHAT), windowWith(message));
+  await expect(call.thenUserSpeaks("read_task", { task: row.id })).resolves.toMatchObject({ requests: [{ id: row.id, request: message }] });
+  await expect(call("answer_request", { request: row.id, text: "Yes." })).resolves.toEqual({ status: "answered" });
+});
+
+it("says the message could not be read when a task's can't, and answers nothing", async () => {
+  const server = taskBridge(retry(ask("tc-1", LONGER[1])));
+  const older = structuredClone(server.tasks.get("task-1"));
+  older.timeline = [];
+  const call = await voiceOn(server, { saved: false });
+  await openPage(older);
+  server.failing.add("task-1");
+  const read = await call.thenUserSpeaks("read_task", { task: "#1" });
+  expect(read).toMatchObject({ requests: [{ request: "Can I ship it?", request_cut: true }], note: expect.stringMatching(/could not read.*open it in Build/iu) });
+  await expect(call("answer_request", { request: "#1", text: "Yes." })).resolves.toMatchObject({ error: "request_cut_short" });
+  expect(server.answers).toEqual([]);
+});
+
+it("shows the whole request on screen, not only its first line", async () => {
+  voiceSettings().permissions.answer = "ask";
+  const call = await voiceOn(taskBridge(retry(ask("tc-1", LONGER[1]))));
+  await call.thenUserSpeaks("list_requests");
+  const { answer, shown } = await answerShown(call, "#1", "Yes.");
+  expect(shown).toContain("It deletes the production index first.");
+  expect(answer).toEqual({ status: "answered" });
+});
+
+it("sends the user to Build for a message too long to read out, however plain its first line", async () => {
+  const server = taskBridge(retry(ask("tc-1", `Can I ship it?\n${"It changes the index. ".repeat(200)}`)));
+  const call = await voiceOn(server);
+  await expect(call.thenUserSpeaks("list_requests")).resolves.toMatchObject({ rows: [{ request: "Can I ship it?", request_cut: true }] });
+  const read = await call.thenUserSpeaks("read_task", { task: "#1" });
+  expect(read).toMatchObject({ requests: [{ request_cut: true }], note: expect.stringMatching(/too long.*open it in Build/iu) });
+  expect(read.note).not.toMatch(/could not read/iu);
+  await expect(call("answer_request", { request: "#1", text: "Yes." })).resolves.toMatchObject({
+    error: "request_too_long", hint: expect.stringMatching(/open it in Build/iu) });
+  expect(server.answers).toEqual([]);
+});
+
+it("doesn't take a new ask as heard because it arrived and the user spoke", async () => {
+  const server = taskBridge(retry());
+  const call = await voiceOn(server);
+  const asking = retry(ask("tc-1", LONGER[1]));
+  await openPage(asking);
+  await writeAlerts(deviceId, [server.add({ ...chatAsk(), text: "Can I ship it?", title: "Retry uploads",
+    source: { kind: "task", task_id: "task-1", number: 1, comment_id: "tc-1" }, place: { project_id: "relay", task_ids: ["task-1"] } })]);
+  await vi.waitFor(async () => expect(await call("get_context")).toMatchObject({ requests_waiting_on_user: 1 }));
+  call.userSpeaks();
+  await expect(call("answer_request", { request: "#1", text: "Yes." })).resolves.toMatchObject({
+    error: "request_not_heard", choices: [{ request: LONGER[1] }] });
+  expect(server.answers).toEqual([]);
+  call.userSpeaks();
+  await expect(call("answer_request", { request: "#1", text: "Yes." })).resolves.toEqual({ status: "answered" });
 });
 
 it("leaves an approval Build itself asks for to its own page", async () => {
@@ -271,7 +387,7 @@ it("leaves an approval Build itself asks for to its own page", async () => {
 it("opens the comment an ask was raised with, or the chat, standing on that ask", async () => {
   const server = taskBridge(retry(ask("tc-1", TRIES)));
   const inChat = server.add(chatAsk());
-  agentsListed();
+  await agentsListed();
   const call = await voiceOn(server);
   await expect(call("open_request", { request: "#1" })).resolves.toEqual({ status: "opened" });
   expect(App.route).toMatchObject({ name: "trackerTask", deviceId, projectId: "relay", taskId: "task-1", commentId: "tc-1" });
@@ -284,7 +400,7 @@ it("opens the comment an ask was raised with, or the chat, standing on that ask"
 it("counts what waits on the user the way the list does", async () => {
   const server = taskBridge(retry(ask("tc-1", TRIES), ask("tc-2", SERVERS)));
   server.add(chatAsk());
-  agentsListed();
+  await agentsListed();
   const call = await voiceOn(server);
   await expect(call("get_context")).resolves.toMatchObject({ requests_waiting_on_user: 3 });
 });

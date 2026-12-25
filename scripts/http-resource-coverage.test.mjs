@@ -825,12 +825,12 @@ const sourceFingerprintParts = {
   // #1950: answers only a request voice has been given; RPC call sites are unchanged.
   // #1968: says what makes two changes the same, so a request makes each once; RPC call sites are unchanged.
   // #1978: answering moved here from actionTools. alerts.answer goes through core/alertActions.js; tasks.comment serves older bridges.
-  "core/voiceAgent/requestAnswers.js": ["f4411fce", "1b2d130e", "ff0c166a", "67b0dfad", "b78a39bd", "ee413c8c", "7010d854", "1a4cc542"],
+  "core/voiceAgent/requestAnswers.js": ["5992130f", "e5585d74", "b28e3f4c", "0f1ae13d", "3b2a287b", "b07bbbf5", "00dd019c", "81c58d20"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
   // #1978: a request in an agent's chat is read with the thread window it already had; no new method.
-  "core/voiceAgent/dataReads.js": ["210f3e40", "70da709a", "a7855f53", "3ce130e8", "efb7054d", "79ce93c0", "e3455825", "f8e69085"],
+  "core/voiceAgent/dataReads.js": ["2abe8db4", "8fb425d1", "bfbc46e7", "d1a5e9c0", "825ac45c", "77b05eb4", "400fb38b", "8805ceda"],
   // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
   "core/voiceAgent/filing.js": ["26b2dc5f", "5d28df24", "e9163b75", "6db9db12", "b3f5c37f", "6367dc97", "48e9181d", "d3a881da"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.

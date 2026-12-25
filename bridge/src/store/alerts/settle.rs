@@ -5,10 +5,10 @@
 use super::super::StoreError;
 use super::venue::{self, Project, Standing};
 use super::{
-    conditions, current_revision, load, notices, posts, projection, save, withdraw, AlertPush,
-    AlertRow, RouteBasis,
+    conditions, current_revision, load, notices, posts, projection, save, surfacing, withdraw,
+    AlertPush, AlertRow, RouteBasis,
 };
-use crate::alert::{AlertHolder, AlertRoute, AlertSource, DetachedAlert, WithdrawReason};
+use crate::alert::{AlertHandover, AlertHolder, AlertSource, DetachedAlert, WithdrawReason};
 use crate::tracker::Actor;
 use rusqlite::{params, Params, Transaction};
 use std::cell::RefCell;
@@ -135,9 +135,9 @@ impl Settling<'_> {
         let source = &row.alert.source;
         match project.standing(source, &row.alert.raised_by)? {
             Some(standing) => {
-                self.follow(&mut row, &standing)?;
+                self.follow(&mut row, &standing, &project)?;
                 self.detach_from_reset_thread(&mut row)?;
-                self.watch(&row, standing.watches())?;
+                self.watch(&row, &standing.watches(&row.alert.holder))?;
             }
             None => match row.alert.source.clone() {
                 AlertSource::Task { .. } => return self.forget(&row),
@@ -169,27 +169,39 @@ impl Settling<'_> {
 
     /// Hand the alert on when its level or the thread it counts in changed, and
     /// otherwise leave it with whoever has it.
-    fn follow(&self, row: &mut AlertRow, standing: &Standing) -> Result<(), StoreError> {
+    fn follow(
+        &self,
+        row: &mut AlertRow,
+        standing: &Standing,
+        project: &Project<'_>,
+    ) -> Result<(), StoreError> {
         let route = standing.routing.route();
         let basis = RouteBasis {
             muted: standing.routing.counted_in_muted(),
             in_raiser_thread: route.in_raiser_thread,
         };
         row.alert.title = standing.title.clone();
-        row.alert.place = standing.place(route.in_raiser_thread).clone();
+        // Once passed up it shows where it was asked, whoever's thread it
+        // counted in before.
+        let in_raiser_thread = route.in_raiser_thread && row.alert.surfaced.is_empty();
+        row.alert.place = standing.place(in_raiser_thread).clone();
         if !standing.raiser_owners.is_empty() {
             row.context.raiser_owners = standing.raiser_owners.clone();
         }
         let previous = row.context.basis.replace(basis);
+        if let Some(next) = surfacing::handover(self.tx, row, project)? {
+            let unmuted = previous.is_some_and(|it| it.muted) && !basis.muted;
+            return self.follow_passed_up(row, next, unmuted);
+        }
         let holder = row.alert.holder.clone();
         match previous {
             None if row.context.migrated => {}
             None => {
-                row.alert.holder = self.holder(&route);
+                row.alert.holder = self.holder(&route.holder);
                 row.push = route.push.then_some(AlertPush::Raised);
             }
             Some(previous) if previous != basis => {
-                row.alert.holder = self.holder(&route);
+                row.alert.holder = self.holder(&route.holder);
                 let returned = holder != AlertHolder::User && row.alert.holder == AlertHolder::User;
                 if returned {
                     row.push = Some(AlertPush::Returned);
@@ -199,7 +211,7 @@ impl Settling<'_> {
             }
             Some(_) => {
                 if self.holder_gone(row)? {
-                    row.alert.holder = self.holder(&route);
+                    row.alert.holder = self.holder(&route.holder);
                 }
                 // The user muted work Build had muted already: the same basis,
                 // but now nothing of it goes to the phone.
@@ -214,9 +226,39 @@ impl Settling<'_> {
         Ok(())
     }
 
-    fn holder(&self, route: &AlertRoute) -> AlertHolder {
+    /// Agents passed it up, so it moves on only from an agent, and only towards
+    /// the user: once they have it, no level or removal takes it away again.
+    fn follow_passed_up(
+        &self,
+        row: &mut AlertRow,
+        next: AlertHandover,
+        unmuted: bool,
+    ) -> Result<(), StoreError> {
+        let holder = row.alert.holder.clone();
+        let passed_up = std::mem::take(&mut row.context.passed_up);
+        if passed_up || self.holder_gone(row)? {
+            row.alert.holder = self.holder(&next.holder);
+            row.push = next.push.then_some(AlertPush::Raised);
+        }
+        if unmuted && row.alert.holder != AlertHolder::User {
+            row.alert.holder = AlertHolder::User;
+            row.push = Some(AlertPush::Returned);
+        }
+        if row.alert.holder == holder {
+            return Ok(());
+        }
+        let changed_by = match row.alert.surfaced.last() {
+            Some(by) if passed_up => Actor::Agent {
+                agent_id: by.agent_id.clone(),
+            },
+            _ => Actor::User,
+        };
+        notices::queue_handover(self.tx, row, &holder, &changed_by)
+    }
+
+    fn holder(&self, holder: &AlertHolder) -> AlertHolder {
         if self.rerouting {
-            route.holder.clone()
+            holder.clone()
         } else {
             AlertHolder::User
         }
@@ -264,6 +306,7 @@ impl Settling<'_> {
     /// carries its own message.
     fn outlive_thread(&self, row: &mut AlertRow, project: &Project<'_>) -> Result<(), StoreError> {
         detach(row);
+        row.context.passed_up = false;
         row.alert.place.project_id = project.id().into();
         row.alert.place.agent_id = None;
         if let AlertSource::Agent { entity_id, .. } = &row.alert.source {
@@ -293,6 +336,9 @@ impl Settling<'_> {
         row: &AlertRow,
         project: &Project<'_>,
     ) -> Result<AlertHolder, StoreError> {
+        if let Some(next) = surfacing::handover(self.tx, row, project)? {
+            return Ok(next.holder);
+        }
         for agent_id in row.context.raiser_owners.iter().chain(&project.agent()) {
             if venue::available(self.tx, agent_id)? {
                 return Ok(AlertHolder::Agent {

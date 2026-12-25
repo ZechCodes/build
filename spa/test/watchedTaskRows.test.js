@@ -1,9 +1,11 @@
 // Watched unfinished tasks use the same anchor order and Recent rule as every row.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { writeAlerts } from "../src/core/alertCache.js";
 import { watchedTaskEntries } from "../src/core/watchedTaskRows.js";
 import { createInboxGroups, DONE_VISIBLE_MS } from "../src/core/inboxGroups.js";
 import { TRACKER_TASK, activeEntryKey, byAnchor, inboxRowHtml, workspaceIsRecent, RECENT_AFTER_MS } from "../src/core/inbox.js";
 import { workspaceProjectBlocks } from "../src/core/inboxProjects.js";
+import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
 import { comment, event, task, taskDetail } from "./trackerWireFixture.js";
 
 const project = { id: "p1", deviceId: "dev-1", projectKey: "dev-1|p1", name: "Build" };
@@ -52,6 +54,22 @@ describe("which watched tasks are rows", () => {
     const quiet = (id, level, over = {}) => task({ id, level, watched: level === "messages", unread_count: 4, ...over });
     const listed = rows([quiet("i-alerts", "alerts"), quiet("i-muted", "muted"), quiet("i-messages", "messages")]);
     expect(listed.map((row) => [row.taskId, row.unreadCount])).toEqual([["i-alerts", 0], ["i-messages", 4]]);
+  });
+
+  it("lists a muted task, finished or not, while an alert passed up to the user is open on it", async () => {
+    const deviceId = "passed-up-device";
+    const alertOn = (taskId, fields) => alertOf({ source: { kind: "task", task_id: taskId }, place: { project_id: "p1", task_ids: [taskId] }, ...fields });
+    const surfaced = [{ agent_id: "lead", name: "Lead", at: "2026-12-23T09:30:00Z" }];
+    const alerts = [alertOn("i-asks", { surfaced }), alertOn("i-done", { surfaced }), alertOn("i-only-the-users", {})];
+    const muted = (id, over) => task({ id, level: "muted", watched: false, unread_count: 4, ...over });
+    const tasks = [muted("i-asks"), muted("i-done", { status: "done" }), muted("i-only-the-users"), muted("i-quiet")];
+    const listed = () => watchedTaskEntries([{ project: { ...project, deviceId }, tasks }]);
+    await cacheAlertSupport(deviceId);
+    await writeAlerts(deviceId, alerts);
+    await vi.waitFor(() => expect(listed().map((row) => [row.taskId, row.unreadCount, row.passedUp]))
+      .toEqual([["i-asks", 0, true], ["i-done", 0, true]]));
+    await writeAlerts(deviceId, alerts.map((alert) => ({ ...alert, revision: alert.revision + 100, state: "withdrawn" })));
+    await vi.waitFor(() => expect(listed()).toEqual([]));
   });
 
   it("keeps the row quiet once the comment is read", () => {

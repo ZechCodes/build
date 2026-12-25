@@ -60,7 +60,7 @@ pub(crate) use reviews::TrackingExpectation;
 mod alerts;
 pub(crate) use alerts::{
     message_alert_id, AlertEnding, AlertFilter, AlertNotice, AlertNoticeKind, AlertPageBounds,
-    AlertParty, AlertPush, AlertRefusal, CarriedAlerts, HandedPost, UnsentAlert,
+    AlertParty, AlertPush, AlertRefusal, CarriedAlerts, HandedPost, ResolvedAlert, UnsentAlert,
 };
 #[cfg(test)]
 pub(crate) use alerts::{AlertPage, NewAlert};

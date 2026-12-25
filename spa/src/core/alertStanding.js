@@ -4,7 +4,7 @@
 // they are looked up there.
 
 import { readAlertRecord } from "./alertCache.js";
-import { heldByUser, isDetached, openAlerts, placeKey } from "./alertModel.js";
+import { heldByUser, isDetached, openAlerts, placeKey, wasPassedUp } from "./alertModel.js";
 import { isLevel, levelOf } from "./attentionLevel.js";
 import { cachedFeedSnapshotView } from "./cachedRows.js";
 import { readFeedCacheRecords } from "./feedCacheRecords.js";
@@ -68,10 +68,10 @@ async function readStanding(deviceId, alerts) {
 }
 
 /** Where the user's open alerts count but no cached record says the level:
- *  place key → place. */
+ *  place key → place. One that agents passed up counts at any level. */
 export async function placesWithoutLevel(deviceId) {
   const alerts = openAlerts(await readAlertRecord(deviceId))
-    .filter((alert) => heldByUser(alert) && !isDetached(alert) && placeKey(alert));
+    .filter((alert) => heldByUser(alert) && !isDetached(alert) && !wasPassedUp(alert) && placeKey(alert));
   if (!alerts.length) return new Map();
   const { levels } = await readStanding(deviceId, alerts);
   return new Map(alerts.map((alert) => [placeKey(alert), alert.place]).filter(([key]) => !levels.has(key)));

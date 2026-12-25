@@ -1,5 +1,5 @@
 {
-  "notes": "Who holds a new alert, how an ask climbs, what removing an agent does, and when the agent holding an alert is told it lost it (held). bridge/src/alert.rs runs every case. owner is already resolved: the creator or filer, else the project agent (project-1), else null. above_owner is the owner's owner and so on, ending with the project agent.",
+  "notes": "Who holds a new alert, how an ask climbs, what removing an agent does, and when the agent holding an alert is told it lost it (held). surfacing is who gets an alert the agent holding it passes up: above lists the agents over that agent that can be told, and passed the raiser and everyone who passed it up before. surfaced_later is what a change does to an alert agent-2 passed up for agent-3. bridge/src/alert.rs runs the cases that need no store, bridge/src/store/tests/alerts/rules.rs all of them. owner is already resolved: the creator or filer, else the project agent (project-1), else null. above_owner is the owner's owner and so on, ending with the project agent.",
   "routing": [
     {
       "case": "a thread at messages",
@@ -1074,6 +1074,217 @@
         "agent_id": "agent-2"
       },
       "told": null
+    }
+  ],
+  "surfacing": [
+    {
+      "case": "an agent at messages passes it to the user",
+      "surfacer": "agent-2",
+      "surfacing": {
+        "level": "messages",
+        "above": [
+          "agent-1",
+          "project-1"
+        ],
+        "passed": [
+          "agent-3"
+        ]
+      },
+      "next": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true
+      }
+    },
+    {
+      "case": "an agent at alerts passes it to the user",
+      "surfacer": "agent-2",
+      "surfacing": {
+        "level": "alerts",
+        "above": [
+          "agent-1",
+          "project-1"
+        ],
+        "passed": [
+          "agent-3"
+        ]
+      },
+      "next": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true
+      }
+    },
+    {
+      "case": "a muted agent passes it to its owner",
+      "surfacer": "agent-2",
+      "surfacing": {
+        "level": "muted",
+        "above": [
+          "agent-1",
+          "project-1"
+        ],
+        "passed": [
+          "agent-3"
+        ]
+      },
+      "next": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "push": false
+      }
+    },
+    {
+      "case": "the owner is muted too and passes it on",
+      "surfacer": "agent-1",
+      "surfacing": {
+        "level": "muted",
+        "above": [
+          "project-1"
+        ],
+        "passed": [
+          "agent-3",
+          "agent-2"
+        ]
+      },
+      "next": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "push": false
+      }
+    },
+    {
+      "case": "the second agent to pass it up is watched",
+      "surfacer": "agent-1",
+      "surfacing": {
+        "level": "messages",
+        "above": [
+          "project-1"
+        ],
+        "passed": [
+          "agent-3",
+          "agent-2"
+        ]
+      },
+      "next": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true
+      }
+    },
+    {
+      "case": "a muted project agent has nobody above it, so the user has it silently",
+      "surfacer": "project-1",
+      "surfacing": {
+        "level": "muted",
+        "above": [],
+        "passed": [
+          "agent-3",
+          "agent-2"
+        ]
+      },
+      "next": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": false
+      }
+    },
+    {
+      "case": "the agent that asked also created the one passing it up, and is skipped",
+      "surfacer": "agent-2",
+      "surfacing": {
+        "level": "muted",
+        "above": [
+          "agent-3",
+          "project-1"
+        ],
+        "passed": [
+          "agent-3"
+        ]
+      },
+      "next": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "push": false
+      }
+    }
+  ],
+  "surfaced_later": [
+    {
+      "case": "the source is unmuted while an agent holds it",
+      "held_by": "owner",
+      "change": "unmute the source",
+      "holder": {
+        "kind": "user"
+      },
+      "push": "returned"
+    },
+    {
+      "case": "the agent that passed it up is unmuted while its owner holds it",
+      "held_by": "owner",
+      "change": "unmute the surfacer",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "push": null
+    },
+    {
+      "case": "the agent that passed it up is removed while its owner holds it",
+      "held_by": "owner",
+      "change": "remove the surfacer",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "push": null
+    },
+    {
+      "case": "the holding agent is removed",
+      "held_by": "owner",
+      "change": "remove the holder",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "project-1"
+      },
+      "push": null
+    },
+    {
+      "case": "the source is unmuted once the user has it",
+      "held_by": "user",
+      "change": "unmute the source",
+      "holder": {
+        "kind": "user"
+      },
+      "push": "raised"
+    },
+    {
+      "case": "the agent that passed it up is muted once the user has it",
+      "held_by": "user",
+      "change": "mute the surfacer",
+      "holder": {
+        "kind": "user"
+      },
+      "push": "raised"
+    },
+    {
+      "case": "the agent that passed it up is removed once the user has it",
+      "held_by": "user",
+      "change": "remove the surfacer",
+      "holder": {
+        "kind": "user"
+      },
+      "push": "raised"
     }
   ]
 }

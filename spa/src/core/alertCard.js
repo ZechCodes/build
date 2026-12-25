@@ -21,6 +21,7 @@ let cardsMounted = 0;
 const frameHtml = (id) => `<p class="alert-card-unsent" data-alert-unsent hidden></p>
   <div class="alert-card-body" data-alert-body>
     <div class="alert-card-text markdown" id="${id}-text" data-alert-text></div>
+    <div class="alert-card-notes" data-alert-notes hidden></div>
     <div class="alert-card-options" data-alert-options aria-labelledby="${id}-text" hidden></div>
     <textarea class="alert-card-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" hidden></textarea>
     <div class="alert-card-ending" data-alert-ending role="status" hidden></div>
@@ -40,6 +41,10 @@ const optionHtml = (alert, name, chosen) => ({ id, label }) => `<label class="al
     <input type="${TYPES[alert.selection] || TYPES.single}" autocomplete="off" autocapitalize="off" name="${esc(name)}" value="${esc(id)}"${chosen.includes(id) ? " checked" : ""}>
     <span class="alert-option-mark" aria-hidden="true">${ICON_CHECK}</span><span>${esc(label)}</span>
   </label>`;
+
+/** What the agents that passed it up added (#579), each in its own name. */
+const notesHtml = (alert, nameOf) => (alert.surfaced || []).filter(({ note }) => note)
+  .map((by) => `<p><span class="sub">Note from ${esc(nameOf(by.agent_id) || by.name)}:</span> ${esc(by.note)}</p>`).join("");
 
 const saidHtml = (label, words) => (words ? `<p><span class="sub">${label}</span> ${esc(words)}</p>` : "");
 
@@ -63,12 +68,18 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
   host.classList.add("alert-card");
   host.innerHTML = frameHtml(id);
   const part = (name) => host.querySelector(`[data-alert-${name}]`);
-  const parts = Object.fromEntries(["unsent", "body", "text", "options", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
+  const parts = Object.fromEntries(["unsent", "body", "text", "notes", "options", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
   let alert = null;
   let shownId = null;
   let fitted = null; // the words and width the box was last sized for
 
   const draft = () => alertDraft(deviceId, alert.id);
+
+  function paintNotes() {
+    const notes = notesHtml(alert, nameOf);
+    setProps(parts.notes, { hidden: !notes });
+    patchInnerHtml(parts.notes, notes);
+  }
 
   function paintOptions(open, chosen) {
     const shown = open && Boolean(alert.options?.length);
@@ -118,6 +129,7 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     const written = draft();
     const { problem, answer } = answerOf(alert, written);
     patchInnerHtml(parts.text, alertWordsHtml(deviceId, alert));
+    paintNotes();
     paintOptions(open, written.optionIds || []);
     paintWords(open, written.text || "", Boolean(written.text?.trim() && answer && !answer.text));
     paintUnsent(written);

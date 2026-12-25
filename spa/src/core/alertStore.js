@@ -3,7 +3,7 @@
 // Needs you all draw from here, so they cannot disagree.
 
 import { alertsAddress, NO_ALERT_RECORD, readAlertRecord } from "./alertCache.js";
-import { attentionAlerts, countsInBubbles, endedByWrite, heldByUser, isOpen, mergeAlerts, openAlerts } from "./alertModel.js";
+import { attentionAlerts, countsInBubbles, endedByWrite, heldByUser, isOpen, mergeAlerts, openAlerts, placeKey, wasPassedUp } from "./alertModel.js";
 import { followAlertStanding } from "./alertStanding.js";
 import { createDeviceRecordMirror } from "./deviceRecordMirror.js";
 import { subscribeCache } from "./localCache.js";
@@ -50,8 +50,14 @@ export const openAlertsOn = (deviceId) => viewOf(deviceId).open;
 /** The open alerts that ask for the user now: held by them, source not snoozed. */
 export const attentionAlertsOn = (deviceId) => viewOf(deviceId).attention;
 
-/** Those of them that count in a bubble: not on a muted agent or task. */
+/** Those of them that count in a bubble: on a muted agent or task, only the
+ *  ones agents passed up. */
 export const bubbleAlertsOn = (deviceId) => viewOf(deviceId).bubble;
+
+/** Whether an agent or task (`kind`, `id`) has a question or update that agents
+ *  passed up to the user. The Inbox lists it for that even while it is muted. */
+export const isPassedUpOn = (deviceId, kind, id) =>
+  bubbleAlertsOn(deviceId).some((alert) => wasPassedUp(alert) && placeKey(alert) === `${kind}:${id}`);
 
 /** One alert as last heard, resolved or not. */
 export const heldAlert = (deviceId, alertId) => mirror.get(deviceId).alerts[alertId] || null;

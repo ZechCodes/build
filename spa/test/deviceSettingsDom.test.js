@@ -730,36 +730,85 @@ describe("a page drawn before its machine's session is up", () => {
     for (const listener of [...stateListeners]) listener();
   };
   const status = () => document.querySelector("#device-settings-status").textContent;
+  const retry = () => document.querySelector("#device-settings-retry");
   const change = () => document.querySelector("#device-projects-change");
-  afterEach(() => canAnswer.mockReturnValue(false));
+  const connected = async () => {
+    await vi.waitFor(() => expect(change().disabled).toBe(false));
+    await vi.waitFor(() => expect(status()).toBe(""));
+    expect(retry().hidden).toBe(true);
+  };
+  afterEach(() => {
+    App.viewDispose();
+    canAnswer.mockReturnValue(false);
+  });
 
-  it("asks once the machine can answer, without Retry, and only that first time", async () => {
+  it("says it is connecting, and asks once the machine can answer", async () => {
     refuse();
     await renderDeviceSettings();
-    expect(status()).toContain("isn't connected");
+    expect(status()).toBe("Connecting…");
+    expect(retry().hidden).toBe(true);
     machineState(false);
     expect(openSession).toHaveBeenCalledTimes(1);
 
     machineState(true);
-    await vi.waitFor(() => expect(change().disabled).toBe(false));
-    await vi.waitFor(() => expect(status()).toBe(""));
-    expect(document.querySelector("#device-settings-retry").hidden).toBe(true);
+    await connected();
     machineState(true);
     expect(openSession).toHaveBeenCalledTimes(2);
   });
 
-  it("asks a machine that was listed offline when it comes up", async () => {
-    App.devices[0].status = "offline";
+  it("keeps what is typed, and the focus, when the machine comes", async () => {
+    refuse();
     await renderDeviceSettings();
+    const field = await vi.waitFor(() => {
+      const found = document.querySelector('[data-settings-category="models"] input, [data-settings-category="workspaces"] input[type=number]');
+      expect(found).toBeTruthy();
+      return found;
+    });
+    field.disabled = false;
+    field.value = "7";
+    field.focus();
     machineState(true);
-    await vi.waitFor(() => expect(change().disabled).toBe(false));
-    expect(openSession).toHaveBeenCalledTimes(1);
+    await connected();
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("7");
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("offers Retry after a while, and clears it by itself when the machine comes", async () => {
+    refuse();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await renderDeviceSettings();
+    timers.mock.calls.find(([, after]) => after === 10_000)[0]();
+    timers.mockRestore();
+    expect(status()).toContain("isn't connected");
+    expect(retry().hidden).toBe(false);
+    machineState(true);
+    await connected();
+  });
+
+  it("says at once that a machine is blocked", async () => {
+    refuse();
+    contextFor.mockReturnValue({ blocked: "timeout" });
+    await renderDeviceSettings();
+    await vi.waitFor(() => expect(retry().hidden).toBe(false));
+  });
+
+  it("refuses a machine that turns out to speak a version it cannot read", async () => {
+    refuse();
+    await renderDeviceSettings();
+    openSession.mockRejectedValueOnce(new Error("Update the bridge."));
+    contextFor.mockReturnValue({ unsupported: true });
+    machineState(false);
+    await vi.waitFor(() => expect(status()).toBe("Update the bridge."));
+    machineState(true);
+    expect(openSession).toHaveBeenCalledTimes(2);
   });
 
   it("asks nothing after the page is left", async () => {
     refuse();
     await renderDeviceSettings();
     App.viewDispose();
+    expect(stateListeners.size).toBe(0);
     machineState(true);
     expect(openSession).toHaveBeenCalledTimes(1);
   });

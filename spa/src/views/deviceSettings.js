@@ -8,7 +8,7 @@
 import { $ } from "../dom.js";
 import { deviceOfflineText, esc } from "../core/text.js";
 import { deviceOfflineNotice } from "../core/deviceNotice.js";
-import { canAnswer, contextFor, knownDeviceContext, onDeviceStateChanged } from "../core/deviceContexts.js";
+import { contextFor, knownDeviceContext } from "../core/deviceContexts.js";
 import { mountWebhookSettings } from "../core/webhookPanel.js";
 import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
@@ -40,6 +40,10 @@ const pageHtml = ({ id, name }, embedded) => `
     ${categoryHtml("webhooks", '<div id="device-webhooks-panel"></div>')}
     ${categoryHtml("updates", '<div id="device-updates-panel"></div>')}
     ${categoryHtml("remove", deactivateDeviceHtml())}`;
+
+/** How long the page says it is connecting before it offers Retry. It goes on
+ *  waiting for the machine after that. */
+const CONNECTING_MS = 10_000;
 
 const NOT_FOUND = '<div class="board-head"><h1>Device not found</h1></div><p>This device is no longer paired with your account.</p><a class="btn" href="#/account/settings">Account settings</a>';
 
@@ -120,15 +124,24 @@ function mountDevice(root, device, { onDeviceDeactivated, registerDispose = (dis
   );
   registerDispose(release);
 
-  const connect = async () => {
-    const opened = connection.open();
+  /** `onWaiting` hears that the machine has no session to ask on yet. */
+  const connect = async (onWaiting) => {
+    let sayUnreached;
+    const opened = connection.open({
+      onWaiting: () => {
+        sayUnreached = setTimeout(() => {
+          folder.showMissing("Unavailable");
+          notice.say(deviceOfflineNotice(id), { retry: true });
+        }, contextFor(id)?.blocked ? 0 : CONNECTING_MS);
+        onWaiting();
+      },
+    }).finally(() => clearTimeout(sayUnreached));
     const current = connection.holding();
     notice.say("Connecting…");
     folder.allowChange();
     try {
       await opened;
       if (!current()) return;
-      stopAwaiting();
       folder.allowChange();
       await record.pull(async () => {
         const settings = await callRpc("settings.get");
@@ -145,21 +158,14 @@ function mountDevice(root, device, { onDeviceDeactivated, registerDispose = (dis
     }
   };
   // The panels ask as soon as they stand, and what they ask waits for the
-  // connection, so it is opened before them.
+  // connection, so it is opened before them. The page is drawn once the machine
+  // has answered, or has turned out to be one to wait for.
   const start = () => {
-    const connected = connect();
+    const drawn = new Promise((done) => { void connect(done).then(done); });
     panels.standUp();
-    return connected;
+    return drawn;
   };
   notice.onRetry(start);
-  // A reload draws this page before its machine's session is up, and the first
-  // ask is refused. The machine is asked again when it can first answer.
-  const stopAwaiting = onDeviceStateChanged(() => {
-    if (!canAnswer(contextFor(id))) return;
-    stopAwaiting();
-    void start();
-  });
-  stops.push(stopAwaiting);
   const refused = whyNothingCanBeAsked(device);
   if (!refused) return start();
   folder.showMissing(refused.path);

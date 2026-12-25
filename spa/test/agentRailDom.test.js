@@ -286,13 +286,10 @@ const bubbleTooltip = (bubble) => JSON.parse(bubble.dataset.railTooltip);
 const livePainters = () => painters.filter((painter) => !painter.destroyed);
 const countOn = (bubble) => bubble.querySelector(".rail-count");
 const panel = () => railHost().querySelector(".rail-panel");
-// #203: Watch is a checkbox in the panel's ⋮ menu, its description the old
-// switch's title ("Watching · 2", "Not watching").
-const watchItem = () => panel()?.querySelector('.rail-surface-menu .mi[data-action="conversation:watch"]') ?? null;
-const pressWatch = () => {
-  panel().querySelector(".rail-surface-menu .caret").click();
-  watchItem().click();
-};
+// #575: on a device that keeps no levels, the eye stands in the head as it does
+// in a task's, its title saying who watches ("Watching · 2", "Not watching").
+const watchItem = () => panel()?.querySelector(".rail-head .rail-watch:not([hidden])") ?? null;
+const pressWatch = () => watchItem().click();
 /** Whose conversation the head says is open. The head shimmers "Starting" until
  *  the agent names its work, so its title — the topic in full, or the harness
  *  while there is none — is what these cases pin. */
@@ -2103,13 +2100,13 @@ describe("the rail over a machine that is asked nothing", () => {
       payload = branchRow({ agents: [agent({ watched: false })] });
       await writeRailWorkItem(payload);
       rail = mountAgentRail(railHost(), railAddress());
-      await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-checked")).toBe("false"));
-      expect(watchItem().querySelector(".md").textContent).toBe("Not watching");
+      await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-pressed")).toBe("false"));
+      expect(watchItem().title).toBe("Not watching");
 
       payload = branchRow({ agents: [agent({ watched: true })] });
       await writeRailWorkItem(payload);
-      await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-checked")).toBe("true"));
-      expect(watchItem().querySelector(".md").textContent).toBe("Watching");
+      await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-pressed")).toBe("true"));
+      expect(watchItem().title).toBe("Watching");
 
       pressWatch();
       await vi.waitFor(() => expect(callsTo("conversation.unwatch")[0]?.params).toEqual({ entity_id: "run-3", agent_id: "ag-1" }));
@@ -2122,8 +2119,8 @@ describe("the rail over a machine that is asked nothing", () => {
     payload = branchRow({ agents: [agent({ watched: true, watchers: 2 })] });
     await mount();
     const switchButton = () => watchItem();
-    expect(switchButton()?.getAttribute("aria-checked")).toBe("true");
-    expect(switchButton()?.querySelector(".md")?.textContent).toBe("Watching · 2");
+    expect(switchButton()?.getAttribute("aria-pressed")).toBe("true");
+    expect(switchButton()?.title).toBe("Watching · 2");
 
     bridge.call = vi.fn(async (method, params) => {
       calls.push({ method, params });
@@ -2134,8 +2131,8 @@ describe("the rail over a machine that is asked nothing", () => {
     });
     pressWatch();
     await vi.waitFor(() => expect(callsTo("conversation.unwatch")).toHaveLength(1));
-    await vi.waitFor(() => expect(switchButton().getAttribute("aria-checked")).toBe("true"));
-    expect(switchButton().querySelector(".md").textContent).toBe("Watching · 2");
+    await vi.waitFor(() => expect(switchButton().getAttribute("aria-pressed")).toBe("true"));
+    expect(switchButton().title).toBe("Watching · 2");
     expect(notifyError).toHaveBeenCalledWith("This device does not support changing who watches this chat.");
   });
 
@@ -2151,28 +2148,28 @@ describe("the rail over a machine that is asked nothing", () => {
       payload = branchRow({ agents: [agent({ watched: false }), agent({ id: "ag-2", ordinal: 2, watched: true })] });
       await writeRailWorkItem(payload);
       rail = mountAgentRail(railHost(), railAddress({ openAgentId: "ag-1" }));
-      await waitForRailPaint(() => expect(watchItem()?.querySelector(".md")?.textContent).toBe("Not watching"));
+      await waitForRailPaint(() => expect(watchItem()?.title).toBe("Not watching"));
 
       pressWatch();
       await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("conversation.watch", { entity_id: "run-3", agent_id: "ag-1" }));
       railHost().querySelector('[data-bubble="agent"][data-agent="ag-2"]').click();
       await vi.waitFor(() => {
         expect(headWho()).toBe(TOPICS["ag-2"]);
-        expect(watchItem()?.querySelector(".md")?.textContent).toBe("Watching");
+        expect(watchItem()?.title).toBe("Watching");
       });
 
       refuseA(new Error("A's watch was refused"));
       await flush();
-      expect(watchItem().getAttribute("aria-checked")).toBe("true");
-      expect(watchItem().querySelector(".md").textContent).toBe("Watching");
-      expect(watchItem().hasAttribute("aria-disabled")).toBe(false);
+      expect(watchItem().getAttribute("aria-pressed")).toBe("true");
+      expect(watchItem().title).toBe("Watching");
+      expect(watchItem().disabled).toBe(false);
       expect(notifyError).not.toHaveBeenCalled();
       // A was left unwatched, so its bubble went with it (#105); a link
       // to it is the way back.
       expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]')).toBeNull();
       rail.dispose();
       rail = mountAgentRail(railHost(), railAddress({ openAgentId: "ag-1", panelOpen: true }));
-      await waitForRailPaint(() => expect(watchItem()?.querySelector(".md")?.textContent).toBe("Not watching"));
+      await waitForRailPaint(() => expect(watchItem()?.title).toBe("Not watching"));
     } finally {
       resetChangeEvents();
     }
@@ -2197,7 +2194,7 @@ describe("the rail over a machine that is asked nothing", () => {
       });
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", workspaceId: "ws-one",
         projectAgent: { projectId: "p1", entityId: "run-project" } }));
-      await waitForRailPaint(() => expect(watchItem()?.querySelector(".md")?.textContent).toBe("Not watching"));
+      await waitForRailPaint(() => expect(watchItem()?.title).toBe("Not watching"));
 
       pressWatch();
       await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("conversation.watch",
@@ -2205,14 +2202,14 @@ describe("the rail over a machine that is asked nothing", () => {
       railHost().querySelector('[data-bubble="project"]').click();
       await vi.waitFor(() => {
         expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent");
-        expect(watchItem()?.querySelector(".md")?.textContent).toBe("Watching");
+        expect(watchItem()?.title).toBe("Watching");
       });
 
       refuseWorkspace(new Error("Workspace watch was refused"));
       await flush();
-      expect(watchItem().getAttribute("aria-checked")).toBe("true");
-      expect(watchItem().querySelector(".md").textContent).toBe("Watching");
-      expect(watchItem().hasAttribute("aria-disabled")).toBe(false);
+      expect(watchItem().getAttribute("aria-pressed")).toBe("true");
+      expect(watchItem().title).toBe("Watching");
+      expect(watchItem().disabled).toBe(false);
       expect(notifyError).not.toHaveBeenCalled();
     } finally {
       resetChangeEvents();
@@ -2790,7 +2787,7 @@ describe("the strip's watched agents (#105)", () => {
     payload = threeAgents({ "ag-2": { watched: true } });
     await mountReady();
     bubbleOf("ag-2").click();
-    await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-checked")).toBe("true"));
+    await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-pressed")).toBe("true"));
     pressWatch();
     await vi.waitFor(() => expect(callsTo("conversation.unwatch")).toHaveLength(1));
     await pushRow(threeAgents());
@@ -3005,7 +3002,7 @@ describe("the strip's watched agents (#105)", () => {
       openProjectAgentNamed("ag-project");
       await vi.waitFor(() => {
         expect(projectBubble()?.classList.contains("rail-bubble-unwatched")).toBe(true);
-        expect(watchItem()?.getAttribute("aria-checked")).toBe("false");
+        expect(watchItem()?.getAttribute("aria-pressed")).toBe("false");
       });
       // A roster read still on its way would answer over the press.
       await flush();

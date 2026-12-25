@@ -11,6 +11,7 @@ import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 // cache and core/inboxView.js paints these beside the workspace rows.
 
 import { keepsAlerts } from "./alertStore.js";
+import { isMuted } from "./attentionLevel.js";
 import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute, taskRowName } from "./inbox.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { taskUnreadCount } from "./taskUnread.js";
@@ -140,7 +141,7 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     pullRequest: isPullRequestTask(task),
     reviewSummary: summaryFor(task, reviewFacts),
     reviewSupport,
-    // Attention, running, and unread are independent facts about a watched task.
+    // Attention, running, and unread are independent facts about a task.
     state: working ? "working" : unreadCount > 0 ? "unread" : "inactive",
     working,
     taskGroup: group,
@@ -166,12 +167,16 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
 const SOURCE_DEFAULTS = { tasks: [], columns: null, details: new Map(), askedOnly: false, runningAgentIds: new Set(),
   projectAgentId: null, unreadOf: taskUnreadCount, reviewSupport: {}, reviewFacts: new Map() };
 
+/** A task is a row at Messages or Alerts, or while it is snoozed. A record
+ *  that says neither a level nor a watch is nobody's. */
+const isListed = (task) => !isMuted({ level: task.level, watched: task.watched === true }) || snoozeActive(task);
+
 function entriesFromSource(source, includeFinished) {
   const { project, tasks, columns, details, askedOnly, runningAgentIds, projectAgentId, workspaces,
     unreadOf, reviewSupport, reviewFacts } = { ...SOURCE_DEFAULTS, ...source };
   const entries = [];
   for (const task of tasks) {
-    if (task.watched !== true && !snoozeActive(task)) continue;
+    if (!isListed(task)) continue;
     const detail = details.get(task.id) || null;
     const reasons = reasonsShown(project, watchedTaskReasons(task, detail, askedOnly, reviewSupport));
     if (!includeFinished && isFinished(task) && reasons.length === 0) continue;

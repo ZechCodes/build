@@ -263,7 +263,7 @@ it("removes a refused label edit without reviving it in the following label writ
 });
 
 describe("the task's level", () => {
-  const levelButton = () => query("[data-task-level]");
+  const levelButton = () => query("[data-level-bell]");
   const setSupport = async (supported) => (await import("./alertsFixture.js")).cacheAlertSupport(deviceId, supported);
   const sentLevels = () => call.mock.calls.filter(([method]) => method === "tasks.set_level").map(([, params]) => params);
 
@@ -287,7 +287,7 @@ describe("the task's level", () => {
     await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Messages"));
     const standing = levelButton();
     expect([bells(), standing.textContent.trim()]).toEqual([["lucide-bell"], ""]);
-    expect(query("[data-task-level-menu] .menu-group-title").textContent).toBe("Notify me about");
+    expect(query("[data-level-menu] .menu-group-title").textContent).toBe("Notify me about");
     for (const [level, label, bell] of [["alerts", "Alerts", "lucide-bell-alert"], ["muted", "Muted", "lucide-bell-off"]]) {
       await publish({ level, watched: level !== "muted" });
       await vi.waitFor(() => expect(levelButton().title).toBe(`Notify me about: ${label}`));

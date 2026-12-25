@@ -1,0 +1,15 @@
+<svg
+  class="lucide lucide-flag-checkered"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M4 22V3h16v12H4" />
+  <path fill="currentColor" stroke="none" d="M4 3h5.3v6H4zM14.7 3H20v6h-5.3zM9.3 9h5.4v6H9.3z" />
+</svg>

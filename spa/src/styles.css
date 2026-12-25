@@ -210,7 +210,6 @@
      the pointer. */
   --row-hover:var(--hover);
   --inbox-hover-ink:var(--ink); --inbox-hover-weight:12%;
-  --progress-blue:#186dc8;
   /* A chart's bars: 3:1 or better on --panel, and no status colour. */
   --chart-bar:#257de0;
   --accent-fill:var(--mint); --accent-soft:var(--selected); --accent-ink:var(--on-mint);
@@ -268,7 +267,7 @@
   --inbox-hover-weight:70%;
   /* --green stays slightly quieter than mint so merged and passed states do
      not compete with actions. */
-  --progress-blue:#58a6ff; --chart-bar:#338ced;
+  --chart-bar:#338ced;
   --user-bubble:#20362e; --user-bubble-ink:#f0f0f0;
   --user-bubble-link:#8affd4; --user-bubble-muted:#b4b4b4;
   --user-bubble-warn:#ffd176; --user-bubble-error:#ffb8c4;

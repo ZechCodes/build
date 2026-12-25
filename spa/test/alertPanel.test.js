@@ -37,12 +37,12 @@ const answered = (alert, applied = true, resolution = { by: { kind: "user" }, at
   applied, alert: { ...alert, revision: alert.revision + 100, state: "answered", resolution },
 });
 
-async function open(alerts, { place = AGENT, supported = true } = {}) {
+async function open(alerts, { place = AGENT, supported = true, shows = supported && alerts.length > 0 } = {}) {
   await rememberAlertSupport(deviceId, { alerts: { v1: supported } });
   await writeAlerts(deviceId, alerts);
   panel = createAlertPanelSlot({ deviceId, nameOf: (id) => ({ "agent-2": "Release manager" })[id] });
   panel.show(slot, place);
-  if (supported && alerts.length) await vi.waitFor(() => expect(slot.hidden).toBe(false));
+  if (shows) await vi.waitFor(() => expect(slot.hidden).toBe(false));
 }
 
 beforeEach(() => {
@@ -344,11 +344,32 @@ describe("moving between alerts", () => {
 });
 
 describe("which alerts belong here", () => {
-  it("shows an owner's alert as theirs, still answerable", async () => {
-    await open([free({ holder: { kind: "agent", agent_id: "agent-2" } })]);
-    expect(part("title").textContent).toBe("Question · With Release manager");
-    expect(slot.classList.contains("is-with-owner")).toBe(true);
+  const withAgent = { holder: { kind: "agent", agent_id: "agent-2" } };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  it.each([
+    ["the agent it was raised by", AGENT, {}],
+    ["the task it was raised on", TASK, { source: { kind: "task", task_id: "task-1", number: 12 }, place: { project_id: "proj-1", task_ids: ["task-1"] } }],
+  ])("hides an agent's alert on %s until the user holds it", async (_name, place, fields) => {
+    const alert = free({ ...withAgent, ...fields });
+    await open([alert], { place, shows: false });
+    await settled();
+    expect(slot.hidden).toBe(true);
+    await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 1, holder: { kind: "user" } }]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    expect(part("title").textContent).toBe("Question");
     expect(part("words").hidden).toBe(false);
+  });
+
+  it("leaves with an alert that moves to an agent, keeping what was typed for when it returns", async () => {
+    const alert = free();
+    await open([alert]);
+    write("Half an answer");
+    await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 1, ...withAgent }]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+    await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 2 }]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    expect(part("words").value).toBe("Half an answer");
   });
 
   it("names the task an agent's alert was raised on", async () => {

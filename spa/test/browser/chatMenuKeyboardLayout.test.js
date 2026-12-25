@@ -39,8 +39,8 @@ it("keeps the row the keyboard lands on inside the scrolling menu at 320×640", 
       [...document.querySelectorAll(`${selector} .mi, ${selector} [role="slider"]`)].map((row) => row.dataset.action), MENU);
     const first = actions[0];
     const last = actions.at(-1);
-    // #203: the Conversation group (Watch, then Clear) follows Compact at.
-    expect(actions.slice(-3)).toEqual(["compact:default", "conversation:watch", "conversation:clear"]);
+    // The Conversation group follows Compact at; Watch is in the head (#575).
+    expect(actions.slice(-2)).toEqual(["compact:default", "conversation:clear"]);
     await page.locator(CARET).focus();
 
     // Opening on the last row: the menu has more rows than room, and the

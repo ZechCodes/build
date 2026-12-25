@@ -28,7 +28,7 @@
 /* ── The bar ───────────────────────────────────────────────────────────── */
 :is(.chat-head-bar, .task-chat-bar) { flex:none; display:flex; align-items:center; gap:6px; min-width:0;
   min-height:var(--chat-head-row); }
-:is(.chat-head-actions, .task-chat-header-actions, .task-chat-bar .task-meta-actions) {
+:is(.chat-head-actions, .chat-head-menus, .task-chat-header-actions, .task-chat-bar .task-meta-actions) {
   flex:none; display:flex; align-items:center; gap:4px; }
 :is(.chat-head-actions, .task-chat-header-actions) { margin-inline-start:auto; }
 
@@ -56,16 +56,20 @@
   flex:1 1 0; min-width:0; max-inline-size:max-content; }
 
 /* The icon controls: the bell, More, and an agent's menu. */
-:is(.chat-head-actions > .rail-surface-menu, .task-chat-bar .task-meta-actions) .iconbtn {
+:is(.chat-head-actions > .chat-head-menus, .task-chat-bar .task-meta-actions) .iconbtn {
   display:grid; place-items:center; width:var(--chat-head-row); height:var(--chat-head-row); padding:0; }
-:is(.chat-head-actions > .rail-surface-menu, .task-chat-bar .task-meta-actions) .iconbtn svg {
+:is(.chat-head-actions > .chat-head-menus, .task-chat-bar .task-meta-actions) .iconbtn svg {
   display:block; width:16px; height:16px; }
-/* Lifted out of the head, the agent's menu would take the window's width. */
-.rail-head[data-hosted-chat-head] .rail-surface-menu .splitmenu { max-width:min(calc(100vw - 16px), 100cqw); }
+.chat-head-menus .splitbtn-icon { display:flex; }
+/* As wide as its words, whichever head it hangs from. */
+[data-level-menu] .splitmenu { width:max-content; }
+.chat-head-menus [data-level-menu] .splitmenu { top:calc(100% + 6px); bottom:auto; right:0; left:auto; overflow-wrap:anywhere; }
+/* Lifted out of the head, the agent's menus would take the window's width. */
+.rail-head[data-hosted-chat-head] .chat-head-menus .splitmenu { max-width:min(calc(100vw - 16px), 100cqw); }
 /* The bell and More arrive with the task, and the bell can come later still.
    Their places are there from the first paint, so nothing beside them moves. */
 .task-chat-bar [data-task-chat-actions]:empty { width:calc(2 * var(--chat-head-row) + 4px); }
-.task-chat .task-chat-bar [data-task-level-menu][data-level-unread] {
+:is(.task-chat .task-chat-bar, .chat-head-actions > .chat-head-menus) [data-level-menu][data-level-unread] {
   display:block !important; width:var(--chat-head-row); visibility:hidden; }
 /* A finger gets the bar's whole height and half of each gap. */
 @media (pointer:coarse) {

@@ -55,7 +55,7 @@ async function openChat(page, basePath, { width = 0, record, levels = false }) {
     window.__bar = [];
     new MutationObserver(() => {
       const [crumb, more] = [".task-chat-crumb", "[data-task-more]"].map((part) => document.querySelector(part)?.getBoundingClientRect());
-      window.__bar.push({ crumb: crumb.width, more: more ? more.left : null, bell: Boolean(document.querySelector("[data-task-level]")) });
+      window.__bar.push({ crumb: crumb.width, more: more ? more.left : null, bell: Boolean(document.querySelector("[data-level-bell]")) });
     }).observe(document.querySelector("#task-chat"), { childList: true, subtree: true });
     window.__chat = chat.mountTaskChat(document.querySelector("#task-chat"), {
       deviceId: ids.DEVICE, projectId: ids.PROJECT, projectKey: ids.PROJECT_KEY, taskId: ids.TASK,
@@ -132,11 +132,11 @@ it.each([
     await openChat(page, basePath, { width, record });
     await captureLayout(page, `task-chat-level-before-${name}.png`);
     without = await headerHeight(page);
-    expect(await page.locator("[data-task-level]").count()).toBe(0);
+    expect(await page.locator("[data-level-bell]").count()).toBe(0);
   }, viewport);
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { width, record, levels: true });
-    const button = page.locator("[data-task-level]");
+    const button = page.locator("[data-level-bell]");
     await button.waitFor();
     expect(await headerHeight(page)).toBe(without);
     // The bell comes later than the rest of the bar, into a place kept for it.
@@ -144,11 +144,11 @@ it.each([
     expect(new Set(seen.map(({ bell }) => bell))).toEqual(new Set([false, true]));
     expect(new Set(seen.map(({ crumb }) => crumb)).size, JSON.stringify(seen)).toBe(1);
     expect(new Set(seen.map(({ more }) => more).filter((left) => left !== null)).size, JSON.stringify(seen)).toBe(1);
-    const [level, more] = [await box(page, "[data-task-level]"), await box(page, "[data-task-more]")];
+    const [level, more] = [await box(page, "[data-level-bell]"), await box(page, "[data-task-more]")];
     expect(level.top).toBeCloseTo(more.top, 0);
     expect(level.right).toBeLessThanOrEqual(more.left);
     expect(level.height).toBe(more.height);
-    expect(await page.locator(".task-chat-details").locator("[data-task-level], [data-task-more]").count()).toBe(0);
+    expect(await page.locator(".task-chat-details").locator("[data-level-bell], [data-task-more]").count()).toBe(0);
     const chips = await box(page, "[data-task-status-chip]");
     expect(more.bottom).toBeLessThanOrEqual(chips.top);
     expect((await scroller(page)).sideways).toBe(false);

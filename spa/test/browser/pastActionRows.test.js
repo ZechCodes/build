@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { pastActionItems } from "../fixtures/pastActionItems.js";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 
-const modules = { thread: "src/core/thread.js", theme: "src/core/theme.js" };
+const modules = { thread: "src/core/thread.js", theme: "src/core/theme.js", index: "src/core/referenceIndex.js" };
 const { withPage } = await useLayoutSession([], [Object.values(modules)]);
 
 const ROW = ".thread-activity-line";
@@ -15,8 +15,10 @@ const DESKTOP = { width: 1180, height: 1240 };
 const SIZES = [{ width: 320, height: 1240, hasTouch: true }, PHONE, DESKTOP];
 
 function paint({ source, theme, open, items: chosen }) {
-  const { thread: { threadHtml }, theme: { applyTheme } } = window.__layoutModules;
+  const { thread: { threadHtml }, theme: { applyTheme }, index: { holdReferenceSources } } = window.__layoutModules;
   applyTheme(theme);
+  // The tasks Build's notices name in their own words, as the tracker lists them.
+  holdReferenceSources({ tasks: { "dev-1/proj-1": [1952, 1953, 38, 34].map((number) => ({ id: `task-${number}`, number, title: "Voice offer" })) } });
   const items = new Function(`return (${source})`)()(Date.now());
   document.querySelector(".rail-body").innerHTML = threadHtml({ id: "past-actions", items: chosen ? items.slice(...chosen) : items }, {
     place: { deviceId: "dev-1", projectId: "proj-1", projectName: "Build" },
@@ -41,26 +43,30 @@ async function mountRows(page, basePath, options = {}) {
  *  rows are indented under the call that made them. */
 function measure(selector) {
   return [...document.querySelectorAll(selector)].map((line) => {
-    const list = line.closest(".thread-activity-children, .thread-activity-run-list").getBoundingClientRect();
+    const holder = line.closest(".thread-activity-children, .thread-activity-run-list");
+    const list = holder.getBoundingClientRect();
+    const start = list.left + parseFloat(getComputedStyle(holder).paddingLeft) * holder.currentCSSZoom;
     const box = (element) => element?.getBoundingClientRect();
     const [icon, text, time] = [".thread-event-icon", ".thread-activity-text", "time"].map((part) => line.querySelector(`:scope > ${part}`));
     const inner = text.firstElementChild || text;
     const style = getComputedStyle(inner);
-    const number = line.querySelector("a.thread-task-number, .thread-task-number");
+    // A line with one place to go is a link whole; its number is a part of it.
+    const numbers = [...line.querySelectorAll(".thread-task-number, .md-ref-number")].filter((number) => number.closest("a"));
     const round = (value) => Math.round(value * 10) / 10;
     return {
       says: text.textContent.replace(/\s+/g, " ").trim(),
       height: round(box(line).height),
       lines: Math.round(box(text).height / (parseFloat(getComputedStyle(text).lineHeight) * text.currentCSSZoom)),
-      iconLeft: round(box(icon).left - list.left), iconWidth: round(box(icon).width),
+      iconLeft: round(box(icon).left - start), iconWidth: round(box(icon).width),
       iconCentre: round((box(icon).top + box(icon).bottom) / 2 - box(line).top),
       drawn: Boolean(icon.querySelector("svg")), circle: getComputedStyle(icon).backgroundColor,
-      textLeft: round(box(text).left - list.left),
+      textLeft: round(box(text).left - start),
       timeRight: time && round(list.right - box(time).right),
       timeText: time?.textContent, fullTime: time?.title,
       overlaps: Boolean(time) && box(text).right > box(time).left,
       look: [style.fontSize, style.fontFamily, style.color, style.opacity, style.fontWeight].join("|"),
-      numberWeight: number && getComputedStyle(number).fontWeight,
+      numbers: numbers.map((number) => [getComputedStyle(number).fontWeight, getComputedStyle(number).color].join("|")),
+      unlinked: (text.textContent.match(/#\d+/g) || []).length - numbers.length,
       ellipsis: [text, ...text.querySelectorAll("*")].filter((part) => part.scrollWidth > part.clientWidth && getComputedStyle(part).display !== "inline")
         .every((part) => getComputedStyle(part).textOverflow === "ellipsis"),
     };
@@ -77,7 +83,10 @@ function expectOneLayout(rows) {
   expect(rows.filter((row) => !row.drawn || row.circle !== "rgba(0, 0, 0, 0)").map((row) => row.says)).toEqual([]);
   expect(only(rows.filter((row) => row.timeText), "timeRight")).toEqual([0]);
   expect(rows.filter((row) => row.overlaps || !row.ellipsis).map((row) => row.says)).toEqual([]);
-  expect(rows.filter((row) => row.numberWeight && row.numberWeight !== "400").map((row) => row.says)).toEqual([]);
+  const numbers = [...new Set(rows.flatMap((row) => row.numbers))];
+  expect(numbers.length).toBeLessThan(2);
+  expect(numbers.every((number) => number.startsWith("400|"))).toBe(true);
+  expect(rows.filter((row) => row.unlinked).map((row) => row.says)).toEqual([]);
 }
 
 it.each(SIZES)("draws every kind of past action as one line of one layout at $width px", async (size) => {

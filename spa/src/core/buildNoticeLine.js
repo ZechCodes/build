@@ -131,7 +131,7 @@ function wordingOf(body, reading) {
 
 /** A notice about a task says which, even when its own words do not. */
 const withTask = (text, task) =>
-  (task?.number == null || new RegExp(`#${task.number}\\b`).test(text) ? text : `#${task.number}: ${text}`);
+  (task?.number == null || numbersIn(text, /#(\d+)/g).includes(`#${task.number}`) ? text : `#${task.number}: ${text}`);
 
 /**
  * One line for one of Build's notices, and the kind of notice it is.

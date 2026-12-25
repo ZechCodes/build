@@ -171,7 +171,9 @@ def earlier_results(folder, about):
     different = [name for name in ("version", "model", "mistake", "asked") if earlier["about"][name] != about[name]]
     if different:
         raise SystemExit(f"The earlier results have another {' and '.join(different)}.")
-    return earlier["runs"]
+    held_back = folder / "held-back.json"
+    shared = [run for run in earlier["runs"] if not run["held_back"]]
+    return shared + (json.loads(held_back.read_text()) if held_back.exists() else [])
 
 
 def choose(cases, options):

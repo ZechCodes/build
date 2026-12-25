@@ -10,6 +10,7 @@ import unittest
 from app import AppError
 import evaluate
 from evaluate import Evaluation, choose, earlier_results, keep_line, spoken_texts
+import report
 
 
 def case(name, group="Looking things up", **more):
@@ -42,7 +43,7 @@ class SpokenTextsTest(unittest.TestCase):
 
 class ContinueTest(unittest.IsolatedAsyncioTestCase):
     ABOUT = {"version": "abc", "model": "real", "mistake": None, "asked": "spoken", "repeats": 1, "started": "earlier"}
-    DONE = {"id": "devices", "repeat": 1}
+    DONE = {**case("devices"), "repeat": 1, "outcome": "correct", "took": 1}
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -52,6 +53,13 @@ class ContinueTest(unittest.IsolatedAsyncioTestCase):
 
     def test_adds_repeats_to_the_same_version_and_model(self):
         self.assertEqual(earlier_results(self.output, {**self.ABOUT, "repeats": 3, "started": "now"}), [self.DONE])
+
+    def test_brings_held_back_runs_back_whole(self):
+        """The shared results only say how those went, not which cases they were."""
+        held = {**self.DONE, "id": "secret", "held_back": True}
+        (self.output / "results.json").write_text(json.dumps({"about": self.ABOUT, "runs": report.shareable([self.DONE, held])}))
+        (self.output / "held-back.json").write_text(json.dumps([held]))
+        self.assertEqual(earlier_results(self.output, self.ABOUT), [self.DONE, held])
 
     def test_refuses_to_mix_two_versions_or_models(self):
         for difference in ({"version": "def"}, {"model": "stand-in"}, {"asked": "typed"}, {"mistake": "silent"}):

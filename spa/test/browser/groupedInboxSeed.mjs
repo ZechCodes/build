@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 export const groupedInboxModules = { app: "src/appState.js", feed: "src/core/taskFeed.js", cache: "src/core/localCache.js",
-  rail: "src/core/inboxShell.js", theme: "src/core/theme.js", tracker: "src/core/trackerCache.js" };
+  rail: "src/core/inboxShell.js", theme: "src/core/theme.js", tracker: "src/core/trackerCache.js",
+  layout: "src/core/layoutController.js" };
 const body = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 export async function mountGroupedInbox(page, basePath, mobile, extraProjects = []) {

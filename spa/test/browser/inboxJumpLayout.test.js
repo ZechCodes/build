@@ -147,13 +147,13 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     expect(await page.evaluate(() => document.activeElement.textContent)).toContain("Site chat 3");
   }), 40_000);
 
-  it("leads to an open project's heading only for an alert no row of it shows", withInbox({ alerts: [asks("Site-gone")] }, async (page) => {
-    await names(page).toEqual(["Jump to next question below"]);
-    await jump(page).click();
+  it("leads to an alert's row, and nowhere for one that no row of an open project shows", withInbox({ alerts: [asks("Site-gone")] }, async (page) => {
     await names(page).toEqual([]);
-    const heading = await within(projectGroup(page, "device/Site").locator(".conversation-heading"));
-    expect(heading.above).toBeGreaterThan(0);
-    expect(heading.below).toBeGreaterThan(0);
+    const heading = projectGroup(page, "device/Site").locator(".conversation-heading");
+    expect(await heading.locator(".conversation-count").count()).toBe(0);
+    await heading.evaluate((button) => button.click());
+    await expect.poll(() => heading.locator(".conversation-count").allTextContents()).toEqual(["?"]);
+    await heading.evaluate((button) => button.click());
     await page.evaluate((alerts) => window.__layoutModules.alerts.writeOpenAlerts("device", { alerts, revision: 2 }), [asks("Site-1")]);
     await expect.poll(() => row(page, "Site-1").locator(".conversation-count").count()).toBe(1);
     await showRow(page, "Site-1");

@@ -10727,8 +10727,9 @@ greeting, trying a failed read again with the next read of the alerts.
 - **Inbox.** Every agent and task at `messages` or `alerts` has a row, so each
   "?" and "!" on a heading or the Inbox icon has one that explains it, unless a
   filter hides it. A row with an alert stands in Unread, finished or not, and in
-  its project's group. A task at `alerts` never has an unread number. A project heading
-  always shows its alerts; a status heading does so only while folded. Mark all
+  its project's group. A task at `alerts` never has an unread number. A heading shows its
+  alerts only while folded. One that no row explains, because a filter hides the
+  row, is therefore seen only on a folded project. Mark all
   read touches unread messages only. A muted place has a row and a bubble only
   while an alert passed up from it is open (`isPassedUpOn`); any other alert the
   user holds there is in its panel and Needs you.
@@ -10737,8 +10738,8 @@ greeting, trying a failed read again with the next read of the alerts.
   stands on that alert. A `detached` alert is read and answered in its row, and
   one that ends while open there stays until Done.
 - **Levels.** The menu hangs from one bell beside the … in the head of a task's
-  page (finished tasks too), a task's chat and an agent's chat, and is in the
-  Inbox row's menu. Each level has its own bell wherever it is shown or picked;
+  page (finished tasks too), a task's chat and an agent's chat, and is
+  among an Inbox row's buttons. Each level has its own bell wherever it is shown or picked;
   the eye is for things that show or hide, and stands in the bell's place on a
   task's page and in an agent's chat when the device keeps no levels. Neither
   the bell nor the eye shows until the cache has said which one the device

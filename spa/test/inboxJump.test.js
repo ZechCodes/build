@@ -69,20 +69,20 @@ it("measures nothing again while the list only scrolls", () => {
 
 it("leaves out a collapsed project, its heading included", () => {
   model.expanded = new Set(["project:a"]);
-  model.metadata.set("project:b", { label: "B", headingCounts: true });
   model.headingAlerts.set("project:b", { asks: 1, updates: 0 });
   draw();
   expect(button().hidden).toBe(true);
 });
 
-it("counts an open project's heading only for what no row of it shows", () => {
+it("never leads to a project's heading, which has no bubble while open and says its own while folded", () => {
   model.groups["project:b"] = quiet("b", 5);
-  model.headingAlerts.set("project:b", { asks: 0, updates: 1 });
   draw();
   expect(button().hidden).toBe(true);
-  model.metadata.set("project:b", { label: "B", headingCounts: true });
+  model.expanded.delete("project:b");
+  model.headingAlerts.set("project:b", { asks: 0, updates: 1 });
   draw();
-  expect(button().getAttribute("aria-label")).toBe("Jump to next update below");
+  expect(list.querySelector('[data-inbox-group="project:b"] .conversation-heading-bubble').textContent).toBe("!");
+  expect(button().hidden).toBe(true);
 });
 
 it("scrolls and opens nothing, then hands the focus on when none is left", () => {

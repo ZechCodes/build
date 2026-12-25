@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from app import AppError
 import evaluate
-from evaluate import Evaluation, about, alone, choose, earlier_results, keep_line, parse, spoken_texts
+from evaluate import Evaluation, about, alone, choose, earlier_interruptions, earlier_results, keep_line, parse, spoken_texts
 import report
 from talk import ModelWanted
 
@@ -48,7 +48,7 @@ class SpokenTextsTest(unittest.TestCase):
 
 class ContinueTest(unittest.TestCase):
     ABOUT = {"version": "abc", "bridge": "b1", "app": "a1", "suite": "s1", "model": "http://127.0.0.1:18611", "model_name": "EdgeIn",
-             "mistake": None, "asked": "spoken", "repeats": 1, "started": "earlier"}
+             "mistake": None, "asked": "spoken", "held_back": "h1", "repeats": 1, "started": "earlier", "interrupted": 2}
     DONE = {**case("devices"), "repeat": 1, "outcome": "correct", "took": 1}
 
     def setUp(self):
@@ -69,7 +69,7 @@ class ContinueTest(unittest.TestCase):
 
     def test_refuses_to_mix_two_versions_or_models(self):
         for name, value in {"version": "def", "bridge": "b2", "app": "a2", "suite": "s2", "model": "stand-in", "model_name": "Dory",
-                            "asked": "typed", "mistake": "silent"}.items():
+                            "asked": "typed", "mistake": "silent", "held_back": "h2"}.items():
             with self.subTest(name), self.assertRaisesRegex(SystemExit, report.TESTED[name]):
                 earlier_results(self.output, {**self.ABOUT, name: value})
 
@@ -85,6 +85,9 @@ class ContinueTest(unittest.TestCase):
         (self.output / "results.json").write_text(json.dumps({"about": self.ABOUT, "runs": report.shareable([*runs, *held])}))
         (self.output / "held-back.json").write_text(json.dumps(held))
         self.assertEqual(earlier_results(self.output, self.ABOUT), [runs[0], held[0]])
+
+    def test_goes_on_counting_the_runs_somebody_else_interrupted(self):
+        self.assertEqual(earlier_interruptions(self.output), 2)
 
     def test_only_runs_what_is_missing(self):
         evaluation = object.__new__(Evaluation)
@@ -189,7 +192,7 @@ class RunCaseTest(unittest.IsolatedAsyncioTestCase):
             setattr(evaluate, name, value)
         self.evaluation = Evaluation.__new__(Evaluation)
         vars(self.evaluation).update(
-            app=self.App(), world=None, line=Namespace(events=[]), model_port=1, speech=None, wanted=False, results=[], about=ContinueTest.ABOUT,
+            app=self.App(), world=None, line=Namespace(events=[]), model_port=1, speech=None, wanted=False, results=[], about={**ContinueTest.ABOUT, "interrupted": 0},
             account=evaluate.load_account(evaluate.HERE / "account.yaml"), options=Namespace(output=self.output, typed=True))
 
     async def run_case(self, **more):
@@ -224,12 +227,18 @@ class RunCaseTest(unittest.IsolatedAsyncioTestCase):
         self.talk.trouble = ModelWanted("Somebody else used the model.")
         self.assertIsNone(await self.run_case())
         self.assertEqual((self.same_account, self.evaluation.wanted), (False, True))
+        self.assertEqual(self.interruptions(), 1)
 
     async def test_unless_it_had_gone_wrong_by_then(self):
         self.talk.trouble = ModelWanted("Somebody else used the model.")
         self.talk.late = [{**self.talk.turn, "effects": [self.SENT], "broken_off": True}]
         self.assertEqual((await self.run_case())["outcome"], "acted on the wrong thing")
         self.assertTrue(self.evaluation.wanted)
+        self.assertEqual(self.interruptions(), 1)
+
+    def interruptions(self):
+        """As a run that is killed now leaves it behind."""
+        return json.loads((self.output / "results.json").read_text())["about"]["interrupted"]
 
     async def test_the_page_a_held_back_case_failed_on_is_not_shared(self):
         self.evaluation.app.do = files = Screenshots()
@@ -302,12 +311,13 @@ class AboutTest(unittest.TestCase):
         (self.app / "main.js").write_text("one")
         self.bridge = self.checkout / "build-bridge"
         self.bridge.write_text("one")
-        for command in (["init", "-q"], ["-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false",
-                                         "commit", "-q", "--allow-empty", "-m", "First"]):
+        (self.checkout / "notes").write_text("one")
+        for command in (["init", "-q"], ["add", "notes"], ["-c", "user.name=T", "-c", "user.email=t@example.test",
+                                                           "-c", "commit.gpgsign=false", "commit", "-q", "-m", "First"]):
             subprocess.run(["git", *command], cwd=self.checkout, check=True)
 
-    def about(self):
-        return about(Namespace(checkout=self.checkout, bridge=self.bridge, model="m", model_name="EdgeIn", mistake=None,
+    def about(self, held_back=()):
+        return about(Namespace(held_back=held_back, checkout=self.checkout, bridge=self.bridge, model="m", model_name="EdgeIn", mistake=None,
                                typed=True, repeats=1, started="now"))
 
     def test_another_bridge_or_app_from_the_same_commit_is_noticed(self):
@@ -318,6 +328,24 @@ class AboutTest(unittest.TestCase):
         (self.app / "main.js").write_text("two")
         self.assertNotEqual(self.about()["app"], first["app"])
         self.assertTrue(first["suite"] and first["model_name"] == "EdgeIn")
+
+    def test_two_different_local_changes_are_told_apart(self):
+        first = self.about()["version"]
+        versions = {first}
+        for text in ("two", "three"):
+            (self.checkout / "notes").write_text(text)
+            versions.add(self.about()["version"])
+            self.assertIn(f"{first} with local changes ", self.about()["version"])
+        self.assertEqual(len(versions), 3)
+
+    def test_another_version_of_the_held_back_cases_is_noticed(self):
+        self.assertIsNone(self.about()["held_back"])
+        cases = self.checkout / "held-back.yaml"
+        versions = set()
+        for text in ("one", "two"):
+            cases.write_text(text)
+            versions.add(self.about([cases])["held_back"])
+        self.assertEqual(len(versions), 2)
 
     def test_a_real_model_has_to_be_named(self):
         with redirect_stderr(StringIO()) as said, self.assertRaises(SystemExit):

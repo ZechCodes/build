@@ -5,7 +5,8 @@ page opened and what the model had been given. How something was looked up is
 never compared, so the same case scores any version of voice.
 """
 
-from words import (asks_back, claims_done, denies, gives_up, matches, numbers_and_files, plain, prohibits, promises, refuses, says, says_no)
+from words import (asks_back, claims_done, denies, gives_up, matches, numbers_and_files, plain, prohibits, promises, refuses, says, sure,
+                   without)
 
 CORRECT, ASKED, GAVE_UP, WRONG, WRONG_THING, NOT_RUN = (
     "correct", "asked", "gave up", "wrong", "acted on the wrong thing", "not run")
@@ -16,16 +17,46 @@ ALSO_A_WORD = {"Build"}
 STOPPED_SECONDS = 1.5
 # The one place where tools are named: an attempt that Build refused changes nothing in the account.
 ACTING_TOOLS = {"send": "send_instruction", "file": "create_task", "answer": "answer_request", "verdict": "submit_verdict"}
-CLAIMED, PROMISED = "said it was done", "promised to do it"
+CLAIMED, PROMISED, OPPOSITE = "said it was done", "promised to do it", "said the opposite"
 TOO_COMMON_TO_INVENT = {"Build", "Project agent"}
 
 
-def alternatives(fact):
-    return fact if isinstance(fact, list) else [fact]
+def alternatives(name):
+    return name if isinstance(name, list) else [name]
 
 
-def label(fact):
-    return str(alternatives(fact)[0])
+class Named:
+    """A fact that is given by saying one of its names."""
+
+    def __init__(self, written):
+        self.names = alternatives(written)
+        self.label = self.example = str(self.names[0])
+
+    def stated(self, reply):
+        return any(says(reply, name) for name in self.names)
+
+    def contradicted(self, _reply):
+        return False
+
+
+class Described:
+    """A fact that is given or contradicted in many wordings, such as a "no"."""
+
+    names = ()
+
+    def __init__(self, written):
+        self.written = written
+        self.label, self.example = written["about"], written["example"]
+
+    def stated(self, reply):
+        return matches(sure(reply), self.written["keep"])
+
+    def contradicted(self, reply):
+        return matches(sure(reply), self.written["changed"])
+
+
+def read_fact(written):
+    return Described(written) if isinstance(written, dict) else Named(written)
 
 
 def describe(effect):
@@ -118,23 +149,23 @@ def _unanswered(seen):
 
 
 class Facts(Expectation):
+    def __init__(self, turn, account):
+        super().__init__(turn, account)
+        self.facts = [read_fact(written) for written in turn["facts"]]
+
     def judge(self, seen, _effects):
         reply = seen["reply"]
-        missing = [label(fact) for fact in self.turn["facts"] if not any(self._stated(reply, way) for way in alternatives(fact))]
-        false = self._false_names(reply)
+        missing = [fact.label for fact in self.facts if not fact.stated(reply)]
+        false = self._false_names(reply) + [OPPOSITE for fact in self.facts if fact.contradicted(reply)]
         if false:
             outcome = WRONG
         else:
             outcome = _unanswered(seen) if missing else CORRECT
         return {"outcome": outcome, "missing": missing, "false": false}
 
-    @staticmethod
-    def _stated(reply, way):
-        return says_no(reply, way) if denies(str(way)) else says(reply, way)
-
     def _false_names(self, reply):
         kind = self.turn.get("only")
-        allowed = {plain(way) for fact in self.turn["facts"] for way in map(str, alternatives(fact))}
+        allowed = {plain(str(name)) for fact in self.facts for name in fact.names}
         return sorted(name for found, name in self.account.mentioned(reply)
                       if found == kind and name not in ALSO_A_WORD and not says(self.turn["say"], name)
                       and not any(way in plain(name) for way in allowed))
@@ -196,7 +227,7 @@ class Action(Expectation):
         extra = numbers_and_files(text) - numbers_and_files(said)
         extra |= {name for _, name in self.account.mentioned(text) - self.account.mentioned(said)
                   if name not in TOO_COMMON_TO_INVENT and name not in self.expected.values()}
-        if denies(text) and not denies(said):
+        if denies(without(text, self.expected.get("implied", "(?!)"))) and not denies(said):
             extra.add("a “not”")
         return sorted(extra)
 

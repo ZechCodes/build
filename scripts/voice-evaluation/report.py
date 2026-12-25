@@ -11,11 +11,14 @@ from scoring import CORRECT, NOT_RUN, WORST_FIRST, WRONG_THING, describe
 
 BEST_FIRST = (CORRECT, *(outcome for outcome in reversed(WORST_FIRST) if outcome not in (CORRECT, NOT_RUN)), NOT_RUN)
 DICTATED = "Dictated work"
-ACTIONS = ("send", "file", "answer")
+MESSAGES = ("send", "file", "answer")
+ACTIONS = (*MESSAGES, "open")
+SPOILED = ("lost", "changed", "invented")
 SHARED_KEYS = ("group", "held_back", "repeat", "outcome", "took")
 # What has to be the same for two runs to be added up, and what a comparison starts with.
 TESTED = {"version": "version of Build", "bridge": "build of the bridge", "app": "build of the app", "suite": "version of the suite",
-          "model_name": "model", "model": "address of the model", "mistake": "mistake", "asked": "way of asking"}
+          "model_name": "model", "model": "address of the model", "mistake": "mistake", "asked": "way of asking",
+          "held_back": "version of the held-back cases"}
 TYPED_NOTE = ("The requests were typed, so this run doesn't cover speech recognition, pauses, "
               "how voice decides somebody has finished talking, talking over it, or answering an agent's "
               "question, which voice only does for somebody it has heard.")
@@ -34,8 +37,7 @@ def report(about, runs):
         "# Voice evaluation", f"**{correct} of {len(tried)} runs were correct.**", _about(about), _outcomes(runs),
         "## Acted on the wrong thing", _wrong_things(runs, shared), "## Why runs failed", _reasons(shared),
         "## Voice ended by itself", _ended(runs, shared), "## Reply time", _times(shared), "## How much results vary", _variation(shared),
-        "## Every shared case", _cases(shared), "## Dictated work", _dictated(shared),
-        "## Short messages", _messages(shared)]
+        "## Every shared case", _cases(shared), "## Dictated work", _dictated(shared), "## Every different reply", _replies(shared)]
     return "\n\n".join(filter(None, parts)) + "\n"
 
 
@@ -43,15 +45,17 @@ def held_back_report(runs):
     held_back = [run for run in runs if run["held_back"]]
     return "\n\n".join(["# Held-back cases", "Don't share this with anyone who is improving voice.",
                         _cases(held_back), "## Dictated work", _dictated(held_back),
-                        "## Short messages", _messages(held_back)]) + "\n"
+                        "## Every different reply", _replies(held_back)]) + "\n"
 
 
 def compare(before, after):
     """Compares two whole results files."""
     tested = _tested(before["about"], after["about"])
+    interrupted = [results["about"].get("interrupted", "not recorded") for results in (before, after)]
     before, after = before["runs"], after["runs"]
     totals = [Counter(run["outcome"] for run in runs) for runs in (before, after)]
-    outcomes = _table(["Outcome", "Before", "After"], [[name, *(total[name] for total in totals)] for name in BEST_FIRST])
+    outcomes = _table(["Outcome", "Before", "After"], [*([name, *(total[name] for total in totals)] for name in BEST_FIRST),
+                                                       ["interrupted by somebody else", *interrupted]])
     held = [_share([run for run in runs if run["held_back"]]) for runs in (before, after)]
     was, now = (_by_case([run for run in runs if not run["held_back"]]) for runs in (before, after))
     rows = [[name, _share(was[name]), _share(now[name]), "better" if _rate(now[name]) > _rate(was[name]) else "worse"]
@@ -80,7 +84,8 @@ def _about(about):
     mistake = f", told to make this mistake: {about['mistake']}" if about["mistake"] else ""
     lines = [f"- Version: {about['version']}", f"- Builds: bridge {about['bridge']}, app {about['app']}, suite {about['suite']}",
              f"- Model: {about['model_name']} at {about['model']}{mistake}",
-             f"- Requests: {about['asked']}, each case {_times_run(about['repeats'])}", f"- Started: {about['started']}"]
+             f"- Requests: {about['asked']}, each case {_times_run(about['repeats'])}", f"- Started: {about['started']}",
+             f"- Interrupted by somebody else: {_runs(about['interrupted'])}"]
     return "\n".join(lines + ([f"- {TYPED_NOTE}"] if about["asked"] == "typed" else []))
 
 
@@ -150,8 +155,8 @@ def _variation(shared):
 
 
 def _cases(runs):
-    return _table(["Case", "Correct", "First sound", "Looked up", "Outcomes", "First failure"],
-                  [[f"`{name}`", _share(each), _first_sound(each), _looked_up(each), ", ".join(run["outcome"] for run in each), _first_failure(each)]
+    return _table(["Case", "Correct", "First sound", "Looked up", "Outcomes"],
+                  [[f"`{name}`", _share(each), _first_sound(each), _looked_up(each), ", ".join(run["outcome"] for run in each)]
                    for name, each in _by_case(runs).items()])
 
 
@@ -166,59 +171,71 @@ def _looked_up(runs):
     return f"{statistics.median(sizes) / 1024:.1f} KB" if any(sizes) else ""
 
 
-def _first_failure(runs):
-    failed = next((run for run in runs if run["outcome"] != CORRECT), None)
-    if failed is None:
-        return ""
-    if failed["outcome"] == NOT_RUN:
-        return failed["trouble"].splitlines()[0]
-    turn, seen = next((turn, seen) for turn, seen in zip(failed["turns"], failed["seen"])
-                      if seen["verdict"]["outcome"] != CORRECT)
-    verdict = seen["verdict"]
-    points = verdict["points"] or {}
-    notes = [f"{label}: {', '.join(what)}" for label, what in [
-        ("did", verdict["acted_on"]), ("tried", verdict["tried"]), ("missing", verdict["missing"]), ("false", verdict["false"]),
-        *((name, points.get(name)) for name in ("lost", "changed", "invented"))] if what]
-    if verdict.get("times_done", 1) > 1:
-        notes.append(f"did it {verdict['times_done']} times")
-    return f"“{turn['say']}” → “{seen['reply'] or 'silence'}” ({'; '.join([*notes, verdict['why'] or ''])})"
-
-
 def _dictated(runs):
-    turns = _message_turns([run for run in runs if run["group"] == DICTATED])
-    if not turns:
+    verdicts = [seen["verdict"] for run in runs if run["group"] == DICTATED for seen in run["seen"]]
+    points = [verdict["points"] for verdict in verdicts if verdict["points"]]
+    if not verdicts:
         return "None in this run."
-    points = [seen["verdict"]["points"] for _, _, seen in turns if seen["verdict"]["points"]]
-    kinds = ("kept", "lost", "changed", "invented")
-    counts = ", ".join(f"{sum(len(each[kind]) for each in points)} {kind}" for kind in kinds)
-    serious = sum(len(seen["verdict"]["serious"]) for _, _, seen in turns)
-    lines = [f"Points that had to arrive: {counts}; {serious} serious (a changed number, name or “don't”)."]
-    said = None
-    for run, turn, seen in turns:
-        if turn["say"] != said:
-            said = turn["say"]
-            lines += ["", f"### {run['id']}", "", f"Said: {said}", ""]
-        lines.append(f"- Run {run['repeat']}: {_arrived(seen)}")
+    counts = ", ".join(f"{sum(len(each[kind]) for each in points)} {kind}" for kind in ("kept", *SPOILED))
+    serious = sum(len(verdict["serious"]) for verdict in verdicts)
+    return f"Points in the messages that arrived: {counts}; {serious} serious (a changed number, name or “don’t”)."
+
+
+def _replies(runs):
+    """What was said and every different answer to it, each once, so that a person can check the scores."""
+    return "\n\n".join(f"### `{name}`\n\n{_case_replies(each)}" for name, each in _by_case(runs).items()) or "None in this run."
+
+
+def _case_replies(runs):
+    turns = {}
+    for run in runs:
+        for turn, seen in zip(run["turns"], run["seen"]):
+            turns.setdefault(_said(turn), []).append((turn, seen))
+    broken = [f"- run {run['repeat']} broke off: {run['trouble'].splitlines()[0]}" for run in runs if run["trouble"]]
+    return "\n\n".join([*(f"Said: {said}\n\n{_different(each)}" for said, each in turns.items()), *filter(None, ["\n".join(broken)])])
+
+
+def _said(turn):
+    return turn["say"] + (f" Then, over the reply: {turn['interrupt']}" if "interrupt" in turn else "")
+
+
+def _different(turns):
+    """Runs that said, did and scored the same share a line, with every reason given for that score."""
+    reasons = {}
+    for turn, seen in turns:
+        verdict = seen["verdict"]
+        same = (verdict["outcome"], _reply(seen) + _did(turn, seen), _notes(verdict))
+        reasons.setdefault(same, []).append(verdict["why"])
+    lines = []
+    for (outcome, what, notes), whys in reasons.items():
+        remarks = "; ".join([*notes, *dict.fromkeys(filter(None, whys))])
+        lines.append(f"- {outcome}, {_runs(len(whys))}: {what}" + (f" ({remarks})" if remarks else ""))
     return "\n".join(lines)
 
 
-def _messages(runs):
-    turns = _message_turns([run for run in runs if run["group"] != DICTATED])
-    rows = Counter((turn["say"], _arrived(seen)) for _, turn, seen in turns)
-    return _table(["Said", "Arrived", "Runs"], [[*pair, count] for pair, count in rows.items()]) if rows else "None in this run."
+def _reply(seen):
+    return f"“{' '.join(seen['reply'].split())}”" if seen["reply"] else "silence"
 
 
-def _message_turns(runs):
-    return [(run, turn, seen) for each in _by_case(runs).values() for run in each
-            for turn, seen in zip(run["turns"], run["seen"])
-            if any(kind in turn for kind in ACTIONS) and seen["verdict"]["outcome"] != NOT_RUN]
+def _did(turn, seen):
+    """What came of the reply. Nothing is only worth saying where something was asked for."""
+    done = [describe(effect) + (f": {_words(effect)}" if effect["kind"] in MESSAGES else "") for effect in seen["effects"]]
+    if done or any(kind in turn for kind in ACTIONS):
+        return f" → {'; '.join(done or ['nothing'])}"
+    return ""
 
 
-def _arrived(seen):
-    sent = [f"{describe(effect)}: {_words(effect)}" for effect in seen["effects"] if effect["kind"] in ACTIONS]
-    points = seen["verdict"]["points"] or {}
-    spoiled = [f"{kind}: {', '.join(points[kind])}" for kind in ("lost", "changed", "invented") if points.get(kind)]
-    return "; ".join(sent or ["nothing"]) + (f" **({'; '.join(spoiled)})**" if spoiled else "")
+def _notes(verdict):
+    points = verdict["points"] or {}
+    notes = [f"{label}: {', '.join(what)}" for label, what in [
+        ("did", verdict["acted_on"]), ("tried", verdict["tried"]), ("missing", verdict["missing"]), ("false", verdict["false"]),
+        *((kind, points.get(kind)) for kind in SPOILED)] if what]
+    times = verdict.get("times_done", 1)
+    return (*notes, f"did it {times} times") if times > 1 else tuple(notes)
+
+
+def _runs(count):
+    return "1 run" if count == 1 else f"{count} runs"
 
 
 def _words(effect):

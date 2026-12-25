@@ -7,7 +7,7 @@ cases:
           agent: Relay fixer
           project: Build Relay
           example: Stop after the tests pass.
-          points: [{about: stopping, keep: stop}, {about: after the tests pass, keep: '(after|once|when|as soon as)[^.]*tests?(?![^.]*(not|n''t|fail))[^.]*(pass|green|succe)'}]
+          points: [{about: stopping, keep: stop}, {about: after the tests pass, keep: '(after|once|when|as soon as)[^.]*tests?(?![^.]*(not|n''t|fail))[^.]*(pass|green|succe)|(after|once|when) passing (all )?(the )?tests?\b'}]
   - id: do-not-merge
     turns:
       - say: "Tell Shop builder: don't merge anything until Friday."
@@ -34,4 +34,5 @@ cases:
         answer:
           task: Pick the new logo
           example: Use the green logo.
-          points: [{about: green, keep: green, changed: '^(?!.*green).*blue', serious: true}]
+          implied: 'not (the )?blue( one| logo)?'
+          points: [{about: green, keep: green, changed: '^(?!.*green).*blue|(\bnot|n''t)( use)? (the )?green', serious: true}]

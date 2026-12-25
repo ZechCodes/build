@@ -51,6 +51,18 @@ class ExampleTest(unittest.TestCase):
                         for text in (turn[kind]["example"], turn["say"]):
                             self.check(case["id"], turn, kind, text, account)
 
+    def test_the_example_of_an_answer_with_a_no_in_it_counts_as_correct(self):
+        account, described = load_account(HERE / "account.yaml"), 0
+        for case in load_cases(sorted((HERE / "cases").glob("*.yaml")), account):
+            for turn in case["turns"]:
+                for fact in turn.get("facts", ()):
+                    if isinstance(fact, dict):
+                        described += 1
+                        self.assertIn("needs", turn)
+                        seen = {"reply": fact["example"], "effects": [], "received": [], "calls": [], "questions": []}
+                        self.assertEqual(score_turn(turn, seen, account)["outcome"], CORRECT, case["id"])
+        self.assertEqual(described, 6)
+
     def check(self, name, turn, kind, text, account):
         effect = {"kind": kind, **turn[kind], "text": text}
         seen = {"reply": "Done.", "effects": [effect], "received": [], "calls": [], "questions": []}

@@ -47,7 +47,8 @@ class Evaluation:
         self.model = self.standin.address if self.standin else options.model
         self.model_port = urlsplit(self.model).port
         self.speech = None if options.typed else Speech(options.voice_lab, VOICES[:options.repeats], options.speech_cache)
-        self.about = {**about(options), "model": self.model}
+        self.about = {**about(options), "model": self.model,
+                      "interrupted": earlier_interruptions(options.output) if options.resume else 0}
         self.results = earlier_results(options.output, self.about) if options.resume else []
         self.wanted = False
 
@@ -93,7 +94,9 @@ class Evaluation:
         talk = Talk(self.app, self.line, self.world, self.asking(repeat), self.newcomers(), prepare_turn=self.tell_standin)
         trouble, ended = await self.attempt(case, repeat, talk)
         verdict = score_case(case, talk.turns, self.account)
+        self.about["interrupted"] += self.wanted
         if self.wanted and verdict["outcome"] == NOT_RUN:
+            report.write(self.options.output, self.about, self.results)
             print(f"{shown(case)}: somebody else wants the model; waiting to run this case again", flush=True)
             return False
         keep_line(self.options.output, case, repeat + 1, self.line.events)
@@ -183,7 +186,8 @@ def about(options):
             "bridge": digest([options.bridge]), "app": digest(sorted((options.checkout / "skriftapp/buildapp/static").rglob("*"))),
             "suite": git(HERE, "log", "-1", "--format=%H", "--", ".") + local_changes(HERE),
             "model": options.model, "model_name": options.model_name, "mistake": options.mistake,
-            "asked": "typed" if options.typed else "spoken", "repeats": options.repeats, "started": options.started}
+            "asked": "typed" if options.typed else "spoken",
+            "held_back": digest(options.held_back) if options.held_back else None, "repeats": options.repeats, "started": options.started}
 
 
 def git(folder, *command):
@@ -191,7 +195,9 @@ def git(folder, *command):
 
 
 def local_changes(folder):
-    return " with local changes" if git(folder, "status", "--porcelain", "--untracked-files=no", "--", ".") else ""
+    """Names the changes too, because two different ones on the same commit are two versions."""
+    changes = git(folder, "diff", "--binary", "HEAD", "--", ".")
+    return f" with local changes {hashlib.sha256(changes.encode()).hexdigest()[:12]}" if changes else ""
 
 
 def digest(paths):
@@ -213,6 +219,11 @@ def earlier_results(folder, about):
     shared = [run for run in earlier["runs"] if not run["held_back"]]
     runs = shared + (json.loads(held_back.read_text()) if held_back.exists() else [])
     return [run for run in runs if run["outcome"] != NOT_RUN]
+
+
+def earlier_interruptions(folder):
+    """How often somebody else needed the model during the runs already in the folder."""
+    return json.loads((folder / "results.json").read_text())["about"].get("interrupted", 0)
 
 
 @contextmanager

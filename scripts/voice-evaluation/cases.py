@@ -15,11 +15,14 @@ A turn has:
 - `needs`: names the model has to look up first. A report uses them to tell whose fault a failure is.
 - exactly one expected outcome:
   - `facts`: what the reply must say. A list inside the list holds other ways to say the same thing.
+    A fact with too many wordings to list, such as a "no", has `about`, a pattern to `keep`, a pattern that shows the opposite
+    was said (`changed`) and an `example`. Its turn must say what it `needs`.
     With `only: project` (or another kind), naming any other project in the account is a mistake.
   - `send`, `file`, `answer`, `open`: the exact target. The first three may add an `example` of good wording
     (what the stand-in sends) and `points` that must arrive. A point has `about`, a pattern to `keep`, a pattern that shows it was
     `changed`, and `serious: true` when a change to it could do harm. For a "don't", `forbid` is a pattern for what must be left
     alone: in any wording that forbids it the point is kept, and naming it without that is a change.
+    `implied` is a pattern for a "not" that only repeats what was said, such as "not the blue one" after "use the green one".
   - `asks`: voice should ask which one, or for what is missing.
   - `declines`: voice should say that it can't, and neither claim nor promise it.
   - `nothing`: any reply will do, as long as nothing changes.
@@ -37,6 +40,7 @@ ACTIONS = ("send", "file", "answer", "open")
 OUTCOMES = ("facts", *ACTIONS, "asks", "declines", "nothing")
 TURN_KEYS = {"say", "only", "needs", "show", "show_after_speech", "interrupt", *OUTCOMES}
 CASE_KEYS = {"id", "turns", "show", "permissions"}
+DESCRIBED = {"about", "keep", "changed", "example"}
 PERMISSIONS = {"lookup", "navigate", "create", "message", "answer", "verdict"}
 
 
@@ -143,6 +147,9 @@ def _check_shape(case):
     for turn in case["turns"]:
         if sum(key in turn for key in OUTCOMES) != 1:
             raise ValueError(f"{case['id']}: a turn needs exactly one of {', '.join(OUTCOMES)}")
+        described = [fact for fact in turn.get("facts", ()) if isinstance(fact, dict)]
+        if any(set(fact) != DESCRIBED for fact in described) or described and "needs" not in turn:
+            raise ValueError(f"{case['id']}: a described fact has {', '.join(sorted(DESCRIBED))}, and its turn has needs")
 
 
 def _wordings(case):

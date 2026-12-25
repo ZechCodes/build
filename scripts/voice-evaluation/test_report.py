@@ -5,7 +5,7 @@ import unittest
 from report import compare, held_back_report, report, shareable
 
 ABOUT = {"version": "abc", "bridge": "b1", "app": "a1", "suite": "s1", "model": "http://127.0.0.1:18788", "model_name": "stand-in",
-         "mistake": None, "asked": "typed", "repeats": 2, "started": "now"}
+         "mistake": None, "asked": "typed", "held_back": None, "repeats": 2, "started": "now", "interrupted": 0}
 
 
 def verdict(outcome, **more):
@@ -19,6 +19,12 @@ def run(name, outcome="correct", repeat=1, group="References", held_back=False, 
             "questions": [], "talked_on": None, "verdict": verdict(outcome, **more)}
     return {"id": name, "group": group, "held_back": held_back, "repeat": repeat, "outcome": outcome, "trouble": trouble, "ended": ended,
             "took": 9.0, "turns": [turn], "seen": [] if trouble else [seen]}
+
+
+def replies(text, name):
+    """The lines about one case in the list of every different reply."""
+    section = text.split("## Every different reply")[1].split("\n## ")[0]
+    return section.split(f"### `{name}`\n\n")[1].split("\n\n### ")[0].strip().splitlines()
 
 
 class ReportTest(unittest.TestCase):
@@ -58,10 +64,30 @@ class ReportTest(unittest.TestCase):
         sent = {"kind": "send", "agent": "Relay fixer", "project": "Build Relay", "device": "The Beast", "text": "Retry 3 times."}
         points = {"kept": [], "lost": [], "changed": ["5 retries"], "invented": ["3"]}
         text = report(ABOUT, [run("retry", "wrong", group="Dictated work", turn=turn, effects=[sent], points=points, serious=["5 retries"])])
-        section = text.split("## Dictated work")[1]
-        for part in ["Um, retry 5 times.", "Retry 3 times.", "changed: 5 retries", "invented: 3"]:
-            self.assertIn(part, section)
-        self.assertIn("0 kept, 0 lost, 1 changed, 1 invented; 1 serious", text)
+        self.assertIn("0 kept, 0 lost, 1 changed, 1 invented; 1 serious", text.split("## Dictated work")[1].split("\n## ")[0])
+        self.assertEqual(replies(text, "retry"), [
+            "Said: Um, retry 5 times.", "",
+            "- wrong, 1 run: “Reply retry” → sent to Relay fixer in Build Relay on The Beast: “Retry 3 times.” (changed: 5 retries; invented: 3)"])
+
+    def test_every_different_reply_is_shown_once_with_its_score(self):
+        runs = [run("a", repeat=1), run("a", repeat=2), run("a", "wrong", repeat=3, missing=["x"], why="never looked"),
+                run("a", "wrong", repeat=4, missing=["x"], why="had the facts"), run("a", "gave up", repeat=5, missing=["x"], why="never looked")]
+        runs[1]["seen"][0]["reply"], runs[4]["seen"][0]["reply"] = "Another reply", ""
+        self.assertEqual(replies(report(ABOUT, runs), "a"), [
+            "Said: Say a", "", "- correct, 1 run: “Reply a”", "- correct, 1 run: “Another reply”",
+            "- wrong, 2 runs: “Reply a” (missing: x; never looked; had the facts)", "- gave up, 1 run: silence (missing: x; never looked)"])
+
+    def test_a_reply_is_shown_with_what_voice_did(self):
+        turn, page = {"say": "Open it.", "open": {"project": "Harbor Site"}}, {"kind": "open", "project": "Harbor Site"}
+        text = report(ABOUT, [run("a", turn=turn, effects=[page]), run("a", "wrong", repeat=2, turn=turn)])
+        self.assertEqual(replies(text, "a")[2:], ["- correct, 1 run: “Reply a” → opened Harbor Site", "- wrong, 1 run: “Reply a” → nothing"])
+
+    def test_every_turn_of_a_case_has_its_own_replies(self):
+        both = run("a")
+        both["turns"].append({"say": "List them.", "interrupt": "Stop."})
+        both["seen"].append({**both["seen"][0], "reply": "One, two"})
+        self.assertEqual(replies(report(ABOUT, [both]), "a"), [
+            "Said: Say a", "", "- correct, 1 run: “Reply a”", "", "Said: List them. Then, over the reply: Stop.", "", "- correct, 1 run: “One, two”"])
 
     def test_a_filed_task_shows_where_its_title_ends(self):
         filed = {"kind": "file", "project": "Violet Player", "title": "Fix the volume", "body": "It jumps.", "text": "Fix the volume\nIt jumps."}
@@ -95,7 +121,7 @@ class ReportTest(unittest.TestCase):
     def test_a_run_that_did_not_happen_is_not_a_failure_of_voice(self):
         text = report(ABOUT, [run("a"), run("b", "not run", trouble="open: timed out")])
         self.assertIn("**1 of 1 runs were correct.**", text)
-        self.assertIn("open: timed out", text)
+        self.assertEqual(replies(text, "b"), ["- run 1 broke off: open: timed out"])
 
     def test_a_run_that_went_wrong_before_it_broke_off_shows_what_went_wrong(self):
         broken = run("a", "acted on the wrong thing", acted_on=["sent to Shop builder"])
@@ -111,7 +137,10 @@ class ReportTest(unittest.TestCase):
         broken["seen"].append({**broken["seen"][0], "broken_off": True, "seconds": None, "verdict": verdict("not run")})
         text = report(ABOUT, [broken])
         self.assertNotIn("| unknown |", text)
-        self.assertNotIn("And send that.", text.split("## Short messages")[1])
+        self.assertIn("- not run, 1 run: “Reply a” → nothing", replies(text, "a"))
+
+    def test_says_how_many_runs_somebody_else_interrupted(self):
+        self.assertIn("- Interrupted by somebody else: 2 runs", report({**ABOUT, "interrupted": 2}, []))
 
     def test_says_what_was_tested(self):
         text = report({**ABOUT, "model": "http://127.0.0.1:18611", "model_name": "EdgeIn"}, [run("a")])
@@ -130,7 +159,7 @@ class HeldBackTest(unittest.TestCase):
     def test_held_back_cases_are_counted_but_nothing_else_about_them_is_shared(self):
         text = report(ABOUT, self.RUNS)
         self.assertIn("| Held back | 1 | 0 | 0 | 0 | 1 | 0 | 0 |", text)
-        for detail in ["secret", "hidden fact"]:
+        for detail in ["secret", "Reply secret", "hidden fact"]:
             self.assertNotIn(detail, text + str(shareable(self.RUNS)))
 
     def test_trouble_with_a_held_back_case_is_not_shared_either(self):
@@ -139,7 +168,7 @@ class HeldBackTest(unittest.TestCase):
 
     def test_their_details_are_in_a_report_of_their_own(self):
         text = held_back_report(self.RUNS)
-        self.assertIn("hidden fact", text)
+        self.assertIn("- wrong, 1 run: “Reply secret” (missing: hidden fact; never looked)", replies(text, "secret"))
         self.assertNotIn("Say open", text)
 
 
@@ -158,6 +187,11 @@ class CompareTest(unittest.TestCase):
         text = compared(shareable(before), shareable(after))
         self.assertIn("| Held back | 0 of 1 | 1 of 1 |", text)
         self.assertNotIn("secret", text)
+
+    def test_says_how_many_runs_somebody_else_interrupted(self):
+        older = {name: value for name, value in ABOUT.items() if name != "interrupted"}
+        text = compare({"about": older, "runs": []}, {"about": {**ABOUT, "interrupted": 3}, "runs": []})
+        self.assertIn("| interrupted by somebody else | not recorded | 3 |", text)
 
     def test_starts_with_how_the_two_runs_differed(self):
         older = {name: value for name, value in ABOUT.items() if name != "bridge"}

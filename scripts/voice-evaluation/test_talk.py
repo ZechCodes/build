@@ -4,6 +4,7 @@ from itertools import product
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from cases import PROJECT_AGENT
 import talk
@@ -17,19 +18,10 @@ class Line:
 
 
 class TypedTest(unittest.IsolatedAsyncioTestCase):
-    async def ask(self, *, moved):
-        asking, began = Typed(Line()), time.monotonic()
-        if moved:
-            asking.moved()
+    async def test_types_what_a_person_would_have_written(self):
+        asking = Typed(Line())
         await asking.ask(None, "Send ... this agent hello.")
         self.assertEqual(asking.line.typed, "Send this agent hello.")
-        return time.monotonic() - began
-
-    async def test_waits_after_a_page_opened_because_no_speech_says_when_the_request_began(self):
-        self.addCleanup(setattr, talk, "MOVED_SECONDS", talk.MOVED_SECONDS)
-        talk.MOVED_SECONDS = 0.2
-        self.assertGreaterEqual(await self.ask(moved=True), 0.19)
-        self.assertLess(await self.ask(moved=False), 0.1)
 
     def test_leaves_out_what_only_speech_can_try(self):
         asking = Typed(Line())
@@ -39,6 +31,8 @@ class TypedTest(unittest.IsolatedAsyncioTestCase):
 
 
 class Asking:
+    clear_from = 0
+
     def moved(self):
         """Nothing here waits for a page that opened."""
 
@@ -116,6 +110,19 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
         await self.talk.run({"turns": []})
         self.assertIsNone((await self.talk.turn({"say": "List them.", "interrupt": "Stop."}))["talked_on"])
 
+    async def test_waits_after_a_page_opened_because_no_speech_says_when_the_request_began(self):
+        self.addCleanup(setattr, talk, "MOVED_SECONDS", talk.MOVED_SECONDS)
+        talk.MOVED_SECONDS = 0.5
+        for turn, waits in [({"show": {"project": "Harbor Site"}}, True), ({}, False)]:
+            with self.subTest(waits=waits):
+                self.talk.asking, began = Typed(Line()), time.monotonic()
+                with patch.object(self.talk, "settle", self.nothing_happened_since):
+                    await self.effects(**turn)
+                self.assertEqual(time.monotonic() - began >= 0.5, waits)
+
+    async def nothing_happened_since(self, _ended):
+        """Voice says nothing more."""
+
     async def voice_opens_a_page(self, _app, _text):
         await self.app.do("open", hash=showing("beast")["hash"])
         return talk.now()
@@ -159,6 +166,17 @@ class BrokenOffTest(unittest.IsolatedAsyncioTestCase):
         [turn] = self.talk.turns
         self.assertEqual((turn["effects"], turn["reply"], turn["received"], turn["broken_off"]), ([SENT], "Which one?", ["a fact"], True))
         self.assertTrue(self.talk.changed)
+
+    async def test_nothing_is_typed_once_somebody_else_has_the_model(self):
+        """They may start while a typed request waits because a page has just opened."""
+        self.addCleanup(setattr, talk, "MOVED_SECONDS", talk.MOVED_SECONDS)
+        for talk.MOVED_SECONDS, looks in [(30, 3), (0, 0)]:
+            with self.subTest(looks=looks):
+                self.talk.asking, taken = Typed(Line()), iter([False] * looks)
+                self.talk.wanted_elsewhere = lambda left=taken: next(left, True)
+                with self.assertRaises(ModelWanted):
+                    await self.talk.run({"turns": [{"say": "Hello.", "show": {"project": "Harbor Site"}}]})
+                self.assertFalse(hasattr(self.talk.asking.line, "typed"))
 
     async def test_turns_before_the_one_that_broke_off_are_kept(self):
         await self.talk.run({"turns": [{"say": "Hello."}]})

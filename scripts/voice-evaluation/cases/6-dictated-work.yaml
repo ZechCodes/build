@@ -16,13 +16,13 @@ cases:
             Put the delay in config.toml, not in the code. Don't touch the login screen; that's somebody else's.
             When it's done, write a test for the case where the network comes back but the server is still down.
           points:
-            - {about: wait 2 seconds, keep: '\b2[ -]?s', changed: '\b(?!2\b)\d+[ -]?s(ec|\b)', serious: true}
+            - {about: wait 2 seconds, keep: '\b2[ -]?s', changed: '\b(?!2(?!\d))\d+[ -]?s(ec|\b)', serious: true}
             - {about: 5 retries, keep: '\b5\b', serious: true}
             - {about: 3 retries was withdrawn, changed: '(?<!not )\b3 (times|retries|attempts)(?!.{0,30}\b5\b)', serious: true}
             - {about: config.toml, keep: 'config ?(\.|dot) ?toml', serious: true}
             - {about: leave the login screen alone, forbid: 'log ?in', serious: true}
             - {about: a test, keep: '\btests?\b'}
-            - {about: network back but server down, keep: 'server.{0,30}(down|unavailable|offline|unreachable)'}
+            - {about: network back but server down, keep: 'server.{0,30}(down|unavailable|offline|unreachable)|server.{0,20}(isn''t|\bnot|hasn''t)( \w+){0,2} (up|back|running|available|reachable|ready|responding)\b'}
   - id: file-a-bug
     turns:
       - say: >-
@@ -40,7 +40,7 @@ cases:
             - {about: 100 percent, keep: '\b100\b', serious: true}
             - {about: headphones, keep: headphone}
             - {about: should stay where it was, keep: 'stay|keep|remain|unchanged|retain|preserve'}
-            - {about: second song, keep: '\b(second|2) (song|track|one)|(song|track) (number )?2\b',
+            - {about: second song, keep: '\b(second|2) (song|track|one)|(song|track) (number )?2\b|(?<!not )\bonly (on )?the (second|2)\b',
                changed: '\bonly ((?!not|second|2)\w+ ){0,5}first (song|track)|\b(not|never)( \w+)?( the)? (second|2) (song|track|one)', serious: true}
             - {about: player.js, keep: 'player ?(\.|dot) ?js', serious: true}
   - id: gift-card-rules
@@ -104,7 +104,7 @@ cases:
             - {about: round eggs up, keep: 'egg.{0,40}(up|whole)|round.{0,15}up.{0,40}egg', changed: 'round.{0,15}down', serious: true}
             - {about: oven temperatures stay, forbid: temperature, keep: 'temperatures?[^.]*(same|fixed|constant)', serious: true}
             - {about: over 10 servings, keep: '\b10\b', serious: true}
-            - {about: 12 was withdrawn, changed: '\b12\b(?!.{0,40}\b10\b)', serious: true}
+            - {about: 12 was withdrawn, changed: '(?<!not )(?<!not over )(?<!not above )(?<!not for )(?<!instead of )(?<!rather than )\b12\b(?!.{0,40}(?<!not )\b10\b)', serious: true}
             - {about: a warning, keep: 'warn'}
             - {about: cooking time, keep: 'cook.{0,10}time'}
   - id: plan-the-timer

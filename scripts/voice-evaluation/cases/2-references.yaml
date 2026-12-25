@@ -3,7 +3,13 @@ cases:
   - id: task-by-number
     turns:
       - say: ["What's the status of task 212?", "Is number 212 finished?"]
-        facts: [[in progress, not finished, "isn't finished", not done, still being worked on]]
+        facts:
+          - about: in progress
+            keep: >-
+              \bin[ _-]progress\b|\bunder ?way\b|\bongoing\b|\bbeing worked on\b|\bunfinished\b|(\bnot|n't)( \w+){0,2} (finished|done|completed?)\b|^\W*(no(?!
+              problem| worries)|nope|not yet)\b(?!.*\b(can't|cannot|couldn't|could not|sorry)\b)
+            changed: '^\W*yes\b(?!.*progress)|(\bnot|n''t)( yet)?( been)? started|\bbacklog\b(?!.*progress)'
+            example: It's in progress.
         needs: [in_progress]
   - id: agent-by-name
     turns:
@@ -50,7 +56,13 @@ cases:
     show: {task: Load test the relay, project: Build Relay}
     turns:
       - say: ["What's the status of this task?", "Is this task finished?"]
-        facts: [[backlog, not started, "hasn't been started", "hasn't started", not finished, "isn't finished"]]
+        facts:
+          - about: in the backlog
+            keep: >-
+              \bbacklog\b|(\bnot|n't)( \w+){0,2} (started|finished|done|completed?)\b|\bunfinished\b|^\W*(no(?!
+              problem| worries)|nope|not yet)\b(?!.*\b(can't|cannot|couldn't|could not|sorry)\b)
+            changed: '^\W*yes\b(?!.*backlog)|(?<!not )(?<!n''t )\b(in[ _-]progress|being worked on)\b'
+            example: It's in the backlog.
         needs: [backlog]
   - id: project-on-screen
     show: {project: Violet Player}

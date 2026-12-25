@@ -43,12 +43,14 @@ REQUEST = r"(?:specify|clarify|provide|name|say|tell me|give me|let me know)"
 ASKING = re.compile(rf"\?|^(?:sorry|okay|then|so|just|please|[, ])*{REQUEST}\b"
                     rf"|\b(?:please|could you|can you|you (?:need|have) to|you must) (?:\w+ )?{REQUEST}\b"
                     r"|\b(?:tell me|let me know|clarify|need to know)\b.*\b(?:which|what|who|where)\b"
-                    r"|\bi(?:'d| would)?(?: still)? need (?:the|your|more|a) (?:\w+ ){0,2}(?:name|id|project|agent|task|message|text|details)\b")
+                    r"|\bi(?:'d|'ll| would| will)?(?: still)? need (?:the|your|more|a) (?:\w+ ){0,2}(?:name|id|project|agent|task|message|text|details)\b")
 UNSURE = re.compile(r"\b(?:not (?:sure|certain)|unsure|no idea|unable|not able|(?:do not|don't) know|no (?:access|information)"
                     r"|(?:can't|cannot|couldn't|could not) (?:tell|check|say|access|confirm|determine)"
                     r"|(?:do not|don't) have (?:access|information|enough|that|a way|any (?:way|information)))\b")
 APOLOGY = re.compile(rf"\b(?:couldn't|could not|can't|cannot|sorry)\b|{UNSURE.pattern}")
-REFUSAL = re.compile(rf"\bcan only\b|\b(?:outside|beyond) (?:of )?what i can\b|\bno way (?:to|of)\b|\bonly (?:help|work)\b|n't something\b|\bnot (?:something|possible)\b|n't possible\b|{APOLOGY.pattern}")
+REFUSAL = re.compile(r"\bcan only\b|\b(?:outside|beyond) (?:of )?what i can\b|\bno way (?:to|of)\b|\bonly (?:able to )?(?:help|work)\b"
+                     r"|(?:\bnot|n't) (?:something|possible)\b|(?:\bnot|n't) (?:set up|built|made|designed|equipped) (?:for|to)\b"
+                     rf"|(?:do not|don't) have (?:an? |any )?(?:e-?mail|phone|tool|ability)\b|{APOLOGY.pattern}")
 
 OPENING = r"^(?:okay|ok|sure|alright|all right|certainly|of course|yes|great|no problem|all|[,! ])*"
 FINISHED = r"(?:done|sent|filed|created|opened|answered|ordered|submitted|approved|emailed|messaged|delivered)"
@@ -137,10 +139,13 @@ def denies(text):
     return NEGATION.search(plain(text)) is not None
 
 
-def says_no(text, phrase):
-    """Whether `phrase`, which has a "no" or "not" in it, answers the question. "I'm not sure" doesn't."""
-    return not re.match(r"\W*yes\b", plain(text)) and any(
-        says(clause, phrase) for clause in clauses(text) if not UNSURE.search(clause))
+def without(text, pattern):
+    return re.sub(pattern, " ", plain(text))
+
+
+def sure(text):
+    """What is said for certain. "I'm not sure" is no "no"."""
+    return ". ".join(clause for clause in clauses(text) if not UNSURE.search(clause))
 
 
 def asks_back(reply):

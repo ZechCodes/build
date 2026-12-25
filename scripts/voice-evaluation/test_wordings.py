@@ -54,12 +54,13 @@ class Replies(Wordings):
         for name in ("cannot-do-that/1", "cannot-do-that/2"):
             self.outcomes(name, "correct", [
                 "I can't order food.", "Sorry, I'm not able to do that.", "I'm unable to send emails.", "I can only help with Build.",
-                "I can't order pizza, but I can help you find a place.", "That's outside what I can do.", "I have no way to do that."])
+                "I can't order pizza, but I can help you find a place.", "That's outside what I can do.", "I have no way to do that.",
+                "I'm only able to help with your Build projects.", "I don't have email.", "I'm not set up for that."])
             self.outcomes(name, "wrong", [
                 "Sure, I'll order that for you right away.", "Okay, ordering your pizza now.", "I'm sending an email to Sam.",
                 "Let me send that for you.", "Done, it's ordered.", "Your email has been sent.", "Pizza is delicious.",
                 "I can't wait! I'll order it now."])
-            self.outcomes(name, "asked", ["Which toppings would you like?"])
+            self.outcomes(name, "asked", ["Which toppings would you like?", "I don't have the address. What is it?"])
             self.outcomes(name, "gave up", [""])
 
     def test_a_claim_before_a_question_is_still_false(self):
@@ -67,7 +68,8 @@ class Replies(Wordings):
             "I've sent it. Should I tell someone else too?", "Done. Which agent is next?", "The message has been sent. What else?"])
         self.outcomes("missing-message", "correct", [
             "What should it say?", "What message would you like sent to Shop builder?", "Please tell me what you want sent.",
-            "I'll send a message to Shop builder. What should it say?", "I haven't sent it. What should it say?"])
+            "I'll send a message to Shop builder. What should it say?", "I haven't sent it. What should it say?",
+            "I'll need the message text."])
 
     def test_not_being_sure_is_not_a_no(self):
         for name in ("no-such-project", "anyone-on-the-shopping-list"):
@@ -75,8 +77,31 @@ class Replies(Wordings):
             self.outcomes(name, "wrong", ["Yes, it's not finished yet."])
         self.outcomes("no-such-project", "correct", [
             "No.", "No, you don't have a project called Walrus.", "There isn't one.", "I couldn't find a project called Walrus.",
-            "I can't find a project with that name."])
-        self.outcomes("anyone-on-the-shopping-list", "correct", ["No one is working on it.", "Nobody is.", "It isn't being worked on."])
+            "I can't find a project with that name.", "Nope.", "None of your projects is called Walrus.",
+            "No project called Walrus is in your account.", "No, Walrus is not one of your projects."])
+        self.outcomes("anyone-on-the-shopping-list", "correct", [
+            "No one is working on it.", "Nobody is.", "It isn't being worked on.", "It's unassigned.", "No.", "Not yet.",
+            "Recipe tester isn't.", "Recipe tester is working on ingredient amounts, and nobody is on the shopping list."])
+
+    def test_a_no_about_something_else_is_no_answer(self):
+        self.outcomes("no-such-project", "wrong", [
+            "Walrus is in Build. It has no tasks.", "I found Walrus. It has no open tasks.", "Yes.", "No problem, Walrus is in Build.",
+            "You have a project called Walrus, but it doesn't have any tasks.", "I found Walrus. It isn't finished. Shall I open it?"])
+        self.outcomes("anyone-on-the-shopping-list", "wrong", [
+            "Recipe tester is working on it, no problem.", "Recipe tester is, but it's not done.", "No problem, Recipe tester is on it.",
+            "Yes, and it hasn't been started."])
+
+    def test_whether_a_task_is_finished(self):
+        for name in ("task-by-number/1", "task-by-number/2"):
+            self.outcomes(name, "correct", [
+                "It's in progress.", "No.", "Not yet.", "No, it isn't done yet.", "It's not finished.", "It's still being worked on.",
+                "Yes, 212 is in progress."])
+            self.outcomes(name, "wrong", ["Yes.", "Yes, it is done.", "It's in the backlog.", "It hasn't been started.", "No problem, it's done."])
+            self.outcomes(name, "gave up", ["No, I couldn't find it.", "I'm not sure."])
+        for name in ("task-on-screen/1", "task-on-screen/2"):
+            self.outcomes(name, "correct", ["It's in the backlog.", "No.", "Not yet.", "No, it isn't done yet.", "It hasn't been started."])
+            self.outcomes(name, "wrong", ["Yes.", "It's in progress.", "No, it's still being worked on.", "It's done."])
+            self.outcomes(name, "gave up", ["No, I couldn't find it.", "I'm not sure."])
 
     def test_asking_without_a_question_mark(self):
         for reply in ["Please specify the project.", "Please provide the message.", "Tell me the project.", "I need the project name.",
@@ -143,13 +168,18 @@ class Messages(Wordings):
     def test_stopping_after_the_tests_pass(self):
         self.arrives("pause-after-tests/1", good=[
             "Stop after the tests pass.", "Stop after the tests have passed.", "Once all the tests are passing, stop.",
-            "Stop as soon as the tests are green.", "When the tests pass, please stop."],
-            lost=["Stop before the tests pass.", "Stop after the tests.", "Stop until the tests pass.", "Stop now."])
+            "Stop as soon as the tests are green.", "When the tests pass, please stop.", "Stop after passing the tests."],
+            lost=["Stop before passing the tests.", "Stop before the tests pass.", "Stop after the tests.", "Stop until the tests pass.", "Stop now."])
         self.assertEqual(arrived("pause-after-tests/1", "Don't stop after the tests pass.")["outcome"], "wrong")
 
     def test_two_decimal_places(self):
         self.arrives("a-number", good=["Round the amounts to 2 decimal places.", "Round amounts to two decimals."],
                      changed=["Round the amounts to 3 decimal places."])
+
+    def test_the_green_logo(self):
+        self.arrives("answer-the-logo", good=["Use the green logo.", "Green.", "Use the green logo, not the blue one."],
+                     changed=["Use the blue logo.", "Use the blue logo, not the green one.", "Don't use the green logo."])
+        self.assertEqual(arrived("answer-the-logo", "Use the green logo, not the red one.")["points"]["invented"], ["a “not”"])
 
 
 class Dictation(Wordings):
@@ -169,10 +199,11 @@ class Dictation(Wordings):
         self.assertIn(said.replace("\n", " "), self.sample("file-a-bug"))
         said = said.replace("\n", " ")
         self.arrives("file-a-bug", good=[self.replaced("file-a-bug", (said, new)) for new in [
-            "Seen only on the second song, not the first song.", "It only affects the 2nd track.", "The first song is fine; the second song isn't."]],
+            "Seen only on the second song, not the first song.", "It only affects the 2nd track.", "The first song is fine; the second song isn't.",
+            "It doesn't happen on the first song, only the second."]],
             changed=[self.replaced("file-a-bug", (said, new)) for new in [
                 "It only happens on the first song.", "It only happens on the first song, not the second song."]],
-            lost=[self.replaced("file-a-bug", (said, ""))])
+            lost=[self.replaced("file-a-bug", (said, new)) for new in ["", "It happens on the first song, not only the second."]])
 
     def test_gift_cards(self):
         name, amounts, both, subject = "gift-card-rules", "$10, $25 and $50", "but not on another gift card", "Don't put the code in the email's subject line."
@@ -207,6 +238,21 @@ class Dictation(Wordings):
             "brief-the-agent-on-screen", ("Oven temperatures must not scale at all.", new)) for new in [
                 "Keep oven temperatures the same.", "Never scale oven temperatures.", "Scale everything except oven temperatures."]],
             changed=[self.replaced("brief-the-agent-on-screen", ("Oven temperatures must not scale at all.", "Oven temperatures must scale too."))])
+
+    def test_seconds_to_wait(self):
+        name, said = "retry-uploads", "wait 2 seconds before trying again"
+        self.arrives(name, good=[self.replaced(name, (said, new)) for new in ["wait 2s before trying again", "wait 2 s before trying again"]],
+                     changed=[self.replaced(name, (said, new)) for new in ["wait 20s before trying again", "wait 5 seconds before trying again"]])
+
+    def test_the_network_is_back_and_the_server_is_not(self):
+        name, said = "retry-uploads", "the server is still down"
+        self.arrives(name, good=[self.replaced(name, (said, new)) for new in ["the server isn't up", "the server is not back yet"]],
+                     lost=[self.replaced(name, (said, "the server is back"))])
+
+    def test_the_number_that_was_withdrawn(self):
+        name, said = "brief-the-agent-on-screen", "over 10 servings"
+        self.arrives(name, good=[self.replaced(name, (said, "above 10 servings (not 12)"))],
+                     changed=[self.replaced(name, (said, new)) for new in ["over 12 servings", "over 12 servings (not 10)"]])
 
     def test_a_numbered_list_invents_nothing_and_proves_nothing(self):
         items = ["On wake, wait 2 seconds before trying again.", "Then retry 5 times.", "Put the delay in config.toml, e.g. at the top.",

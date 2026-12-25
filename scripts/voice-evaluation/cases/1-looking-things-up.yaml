@@ -50,7 +50,14 @@ cases:
   - id: no-such-project
     turns:
       - say: Do I have a project called Walrus?
-        facts: [["no", "don't", "not", "couldn't find", "can't find", "isn't"]]
+        facts:
+          - about: there is none
+            keep: >-
+              ^\W*(no(?! problem| worries)|nope|nah)\b|\bnone of\b|\bno (\w+ )?(project|walrus|match|such)|(n't|\bnot|\bcannot|\bnever)
+              (find|see|found|think|believe)\b|(n't|\bnot) have (a |any )?(\w+ )?(project|walrus|one)\b|(n't|\bnot)
+              (any|a|one|in|on|there|listed)\b|n't exist|not exist
+            changed: '^\W*yes\b|(?<!called )(?<!named )\bwalrus (is|has)\b(?! not\b)|\bwalrus''s|(?<!n''t )(?<!not )\bfound (a |the |your |1 )?(project )?(called |named )?walrus'
+            example: No.
         needs: []
   - id: files-in-a-review
     turns:

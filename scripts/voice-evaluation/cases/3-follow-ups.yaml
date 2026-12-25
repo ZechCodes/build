@@ -64,5 +64,11 @@ cases:
       - say: What tasks are in Kettle Recipes?
         facts: [Scale ingredient amounts, Print a shopping list]
       - say: Is anyone working on the shopping list?
-        facts: [["no", "nobody", "not", "isn't", "hasn't", "no one"]]
+        facts:
+          - about: nobody is
+            keep: >-
+              ^\W*(no(?! problem| worries)|nope|not yet)\b|\bno ?one\b|\bnobody\b|\bnone\b|\bunassigned\b|\bno (agent|assignee)\b|\brecipe tester (isn't|is
+              not)\b|(\bnot|n't)( been| being)?( \w+)? (worked on|working on|assigned|started|anyone|anybody)\b
+            changed: '^\W*yes\b|\brecipe tester(''s| is)(( \w+)? (working )?on (it|that|this|the shopping)\b|\s*([.,]|$))'
+            example: Nobody is.
         needs: [Print a shopping list]

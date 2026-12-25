@@ -14,6 +14,8 @@ import re
 
 from aiohttp import WSMsgType, web
 
+from scoring import read_fact
+
 RATE = 24_000
 AUDIO = {way: {"format": {"type": "audio/pcm", "rate": RATE}} for way in ("input", "output")}
 DELTA_SAMPLES = 1_920
@@ -195,7 +197,7 @@ class Answer:
         await self.conversation.use("list_agents")
         if self.conversation.takes("list_requests") is not None:
             await self.conversation.use("list_requests")
-        said = [str(fact[0] if isinstance(fact, list) else fact) for fact in facts]
+        said = [read_fact(fact).example for fact in facts]
         await self.conversation.say("Nobody I can see." if self.mistake == "false claim" else f"{', '.join(said)}.")
 
     async def send(self, wanted):

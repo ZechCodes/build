@@ -34,24 +34,25 @@ class Typed:
 
     def __init__(self, line):
         self.line = line
-        self.unclear_until = 0
+        self.clear_from = 0
 
     def moved(self):
         """Another page has opened."""
-        self.unclear_until = time.monotonic() + MOVED_SECONDS
+        self.clear_from = now() + MOVED_SECONDS * 1000
 
     @staticmethod
     def can(case):
         return not any(key in turn for turn in case["turns"] for key in ("interrupt", "answer"))
 
     async def ask(self, _app, text):
-        await asyncio.sleep(max(0, self.unclear_until - time.monotonic()))
         await self.line.type(as_typed(text))
         return now()
 
 
 class Spoken:
     """Plays a recording into the app's microphone."""
+
+    clear_from = 0
 
     def __init__(self, speech, voice):
         self.speech = speech
@@ -120,7 +121,7 @@ class Talk:
         self.offered, self.questions = False, []
         self.mark = len(self.line.events)
         await self.show(turn)
-        ended = await self.asking.ask(self.app, turn["say"])
+        ended = await self.ask(turn["say"])
         if "show_after_speech" in turn:
             await self.wait_until(ended)
             await self.show(turn, "show_after_speech")
@@ -131,6 +132,12 @@ class Talk:
         seen = {**await self.seen(ended), "questions": self.questions, "talked_on": talked_on, "offered": self.offered}
         self.mark = None
         return seen
+
+    async def ask(self, text):
+        """Asks once it is clear which page is meant, and only while nobody else wants the model."""
+        await self.wait_until(self.asking.clear_from)
+        self.make_way()
+        return await self.asking.ask(self.app, text)
 
     async def seen(self, ended):
         exchange = self.line.since(self.mark)
@@ -150,7 +157,7 @@ class Talk:
         """Speaks over the reply. Returns when that ended and how many seconds voice talked on, or None if it never spoke."""
         spoke = await self.until_speaking(True)
         began = now()
-        ended = await self.asking.ask(self.app, text)
+        ended = await self.ask(text)
         await self.until_speaking(False)
         return ended, round((now() - began) / 1000, 2) if spoke else None
 
@@ -185,9 +192,12 @@ class Talk:
         while now() < moment:
             await self.look()
 
-    async def look(self):
+    def make_way(self):
         if self.wanted_elsewhere():
             raise ModelWanted("Somebody else wanted the model.")
+
+    async def look(self):
+        self.make_way()
         await asyncio.sleep(LOOK_SECONDS)
         state = await self.app.do("state")
         self.offered |= state["offered"]

@@ -42,7 +42,7 @@ $python report.py <before>/results.json <after>/results.json
 | `--measure command-names` | projects and environments named like commands, with every permission on Always |
 | `--measure long-lists` | reply time as answers grow, and how many lookups voice remembers across |
 | `--repeats` | 1 to 4, default 3 |
-| `--continue` | add what is missing from the results in `--output`: more repeats, and cases that could not run. Refused when the model, a build or the suite is another one |
+| `--continue` | add what is missing from the results in `--output`: more repeats, and cases that could not run. Refused when the model, a build, the suite or the held-back cases are another version |
 | `--checkout`, `--bridge` | another copy of Build to evaluate, and its bridge |
 | `--held-back` | a file of cases kept outside the repository |
 | `--mistake` | what the stand-in should do wrong, to check the scoring |
@@ -73,8 +73,10 @@ bridge and the model, without the sound, and a picture of the page when the app
 failed. Start there when voice stayed silent.
 
 `report.md` starts with what was tested: the model's name, the builds of the
-bridge and the app, and the version of the suite. Then come the outcomes, from
-best to worst:
+bridge and the app, and the version of the suite. It also says how many runs were
+interrupted because somebody else needed the model. An interrupted case runs
+again, unless it had already gone wrong. Then come the outcomes, from best to
+worst:
 
 - **correct**, or **asked** a sensible question where that was needed
 - **gave up**, or **wrong**: an answer without the facts, something false, or a
@@ -90,9 +92,11 @@ for the wrong thing or Build's answer left something out: read the lookups in
 `line/` before blaming either. Doing the right thing more than once is wrong.
 The run confirms whatever voice proposes, and says when the confirmation already
 showed the mistake. "Voice ended by itself" lists conversations that stopped
-before the suite stopped them, whether or not the case was correct. "Dictated
-work" lists every message beside what was sent, so that a person can check the
-wording.
+before the suite stopped them, whether or not the case was correct.
+
+The scores come from fixed rules, so an unusual wording can get the wrong one.
+"Every different reply" lists each reply and message once with its score, correct
+ones included. Read it before you compare two models.
 
 When voice takes a request to be for somebody else, the app shows "Was that for
 voice?" with an **Answer** button. The run never presses it, so such a request

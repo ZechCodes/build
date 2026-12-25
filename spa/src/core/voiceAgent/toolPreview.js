@@ -8,7 +8,7 @@ function actionMarkup({ title, target, detail, warning, choices }) {
     ? choices.map((row, index) => `<button class="btn" data-voice-choice="${index}">${esc(row.qualified)}</button>`).join("")
     : '<button class="btn primary" data-voice-choice="0">Continue</button>';
   return `<h2 id="voice-action-title">${esc(title)}</h2>
-    <p>${esc(target)}</p>${detail ? `<pre class="voice-action-text">${esc(detail)}</pre>` : ""}
+    <p>${esc(target)}</p>${detail ? `<pre class="voice-action-text" tabindex="0">${esc(detail)}</pre>` : ""}
     ${warning ? `<p>${esc(warning)}</p>` : ""}
     <div class="voice-action-buttons">${buttons}<button class="btn" data-voice-cancel>Cancel</button></div>`;
 }

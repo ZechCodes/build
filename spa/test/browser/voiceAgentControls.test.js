@@ -857,3 +857,26 @@ it.each([1280, 375].flatMap((width) => cancellations.map((row) => [...row.slice(
       await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
     }, { width, height: 812, hasTouch: width === 375 });
   }, 40_000);
+
+it("lets the keyboard scroll the whole text that voice asks about", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT,
+      agentIdentities: { "project-pin": { thread_id: "thread-project-pin" } } });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { permissions: { create: "ask" }, ...writable });
+    await page.locator("[data-voice-toolbar]").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
+    await page.evaluate((body) => window.__voiceRuntimeEvidence.receive({
+      kind: "response.function_call_arguments.done", response_id: "response", call_id: "long", name: "create_task",
+      arguments: { title: "Water the plants", body }, remaining_ms: 12_000,
+    }), "Give every plant half a litre of water.\n".repeat(60));
+    const text = page.locator("#voice-action-scrim .voice-action-text");
+    await text.waitFor();
+    await page.keyboard.press("Tab");
+    expect(await text.evaluate((node) => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("End");
+    await expect.poll(() => text.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);
+    await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+  }, { width: 1280, height: 812 });
+}, 40_000);

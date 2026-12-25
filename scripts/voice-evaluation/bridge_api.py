@@ -16,6 +16,8 @@ REQUEST_SECONDS = 30
 WRITE_SECONDS = 30
 READ_SECONDS = 15
 CHECK_SECONDS = 10
+PROOF_SECONDS = 90
+PROOF_PAUSE_SECONDS = 15
 SIGNED_OUT = 401
 SESSION_GONE = 404
 
@@ -48,7 +50,10 @@ class BridgeApi:
         self.client.close()
 
     def sign_in(self):
-        self.headers = {"Origin": self.issuer, "Authorization": "Bearer " + self.bridge_token()}
+        self.headers = {"Origin": self.issuer, "Authorization": "Bearer " + patiently(self.bridge_token)}
+        self.open_session()
+
+    def open_session(self):
         self.session = self.send("POST", "/v1/sessions", {"api_range": "^3.0.0"})["session_id"]
         self.checked_at = time.monotonic()
 
@@ -78,7 +83,7 @@ class BridgeApi:
         except BridgeRefused as refusal:
             if refusal.status != SIGNED_OUT:
                 raise
-        self.sign_in()  # The bridge turned the call away without acting on it, so asking again is safe.
+        self.come_back()  # The bridge turned the call away without acting on it, so asking again is safe.
         return self._call(method, operation, params)
 
     def read(self, method, **params):
@@ -133,7 +138,30 @@ class BridgeApi:
         except BridgeRefused as refusal:
             if refusal.status not in (SIGNED_OUT, SESSION_GONE):
                 raise
+            self.come_back()
+
+    def come_back(self):
+        """A session ends after half a minute without a word. The token lasts longer, and a new one costs the bridge a proof."""
+        try:
+            self.open_session()
+        except BridgeRefused as refusal:
+            if refusal.status != SIGNED_OUT:
+                raise
             self.sign_in()
+
+
+def patiently(ask):
+    """Waits while a bridge has signed as many proofs as it will in a minute, for the app and the suite together.
+
+    Asks seldom, because the bridge counts what it refuses too, and starts over each time, because a challenge runs out."""
+    deadline = time.monotonic() + PROOF_SECONDS
+    while True:
+        try:
+            return ask()
+        except BridgeRefused as refusal:
+            if refusal.code != "overloaded" or time.monotonic() >= deadline:
+                raise
+        time.sleep(PROOF_PAUSE_SECONDS)
 
 
 def checked(response):

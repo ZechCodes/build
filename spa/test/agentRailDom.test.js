@@ -231,9 +231,13 @@ let calls = [];
 let rail = null;
 
 // The rail settles over the disk: its row, and the conversation in it —
-// every record it opens is a turn.
+// every record it opens is a turn. Each turn waits out a read of the cache
+// too: a timer turn alone can pass before the store has answered one.
 const flush = async () => {
-  for (let i = 0; i < 12; i++) await new Promise((done) => setTimeout(done, 0));
+  for (let i = 0; i < 12; i++) {
+    await new Promise((done) => setTimeout(done, 0));
+    await readCached({ deviceId: "dev-1", entityId: "", kind: "flush-probe" });
+  }
 };
 
 const finishTitleMotion = async (titleElement) => {

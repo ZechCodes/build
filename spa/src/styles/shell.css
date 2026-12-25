@@ -1228,7 +1228,7 @@ select.console-source { width:100%; max-width:100%; }
 /* An agent's slot can be smaller than the badge its project's agent wears in
    it. Two letters are not readable below 16px, so the slot gives way. */
 .identity-badge,
-:is(.rail-harness-icon, .conversation-icon, .task-avatar, .task-actor-icon, .thread-task-actor-mark):has(.identity-badge) {
+:is(.rail-harness-icon, .conversation-icon, .task-avatar, .task-actor-icon):has(.identity-badge) {
   min-width:16px; min-height:16px;
 }
 .identity-badge rect { fill:var(--identity-hue); }

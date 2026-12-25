@@ -9,11 +9,13 @@ const MARK_GLYPHS = {
   blocked: { glyph: "!", tone: "blocked" },
 };
 
-export function outcomeMarkHtml(markName, label) {
+/// With no label the row's words already say it, and the mark is only drawn.
+export function outcomeMarkHtml(markName, label = "") {
   const mark = MARK_GLYPHS[markName];
   if (!mark) return "";
+  const spoken = label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"';
   return `<span class="thread-activity-outcome ${mark.tone || ""}" data-outcome="${esc(markName)}"
-    role="img" aria-label="${esc(label)}">${mark.glyph}</span>`;
+    ${spoken}>${mark.glyph}</span>`;
 }
 
 /// The order a line says its troubles in.

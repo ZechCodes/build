@@ -6,7 +6,7 @@ import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { trackDraftInput } from "./draftEdits.js";
-import { referenceIndexVersion } from "./referenceIndex.js";
+import { referenceIndexVersion, referenceResolver } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
@@ -45,11 +45,14 @@ import { wireAttachmentTiles } from "./threadAttachments.js";
 import { setMotionRowHtml } from "./motion.js";
 import { setAttr } from "../dom.js";
 import { taskCardHtml } from "./trackerMessageCard.js";
-import { taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
-import { chatTaskNoticeOf, noticeLineText, noticeTrouble, taskNoticeLineHtml } from "./trackerNotice.js";
+import { actionHref, taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
+import { chatTaskNoticeOf, noticeTrouble, taskNoticeLineHtml } from "./trackerNotice.js";
+import { noticeLineText } from "./trackerNoticeWords.js";
 import { threadTaskEvents } from "./threadTaskEvents.js";
 import { scrollWithin } from "./scrollWithin.js";
-import { buildNoticeSummary, noticeHasMore } from "./buildNoticeLine.js";
+import { buildNoticeLine } from "./buildNoticeLine.js";
+import { activityLineHtml } from "./activityLine.js";
+import { eventIcon, noticeIcon, taskIcon } from "./activityIcons.js";
 import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
 import {
   chatAvatarHtml, chatDateDividerHtml, chatDayKey, chatMessageHeadHtml, chatTimeHtml, chatUnreadDividerHtml,
@@ -1072,28 +1075,42 @@ function noticeMessageHtml(message, context) {
   const row = (inner) =>
     `<article class="thread-message thread-task-line thread-notice thread-quiet-row"${sequenceAttribute(message)}${taskAliasAttribute(context.aliases)}>${inner}</article>`;
 
-  if (context.notice) {
-    return row(taskNoticeLineHtml(context.notice, {
-      place: context.place,
-      workspaces: context.workspaces,
-      agentLabels: context.agentLabels,
-      agentModels: context.agentModels,
-      projectName: context.place?.projectName || "",
-      projectBadge: context.place?.projectBadge,
-    }));
-  }
+  if (context.notice) return row(taskNoticeRowHtml(message, context));
 
-  const summary = buildNoticeSummary(message);
+  const { text, kind } = buildNoticeLine(message, context);
+  const line = (tag) => activityLineHtml({
+    tag, icon: noticeIcon(kind), createdAt: message.created_at, now: context.now,
+    textHtml: `<span class="thread-task-notice">${numberedHtml(text, message.from_task, context.place)}</span>`,
+  });
+  if (!message.body) return row(line("div"));
   // `<details>` and not a button: the browser owns the toggle, which is the
   // keyboard and the screen reader handled without this file re-implementing
-  // either. A notice with nothing more to say is a line and no press at all.
-  if (!noticeHasMore(message, summary)) {
-    return row(`<span class="thread-task-notice"><span class="thread-task-said">${esc(summary)}</span></span>`);
-  }
+  // either. Any notice can be cut off on a phone, so every one opens.
   return row(`<details class="thread-notice-more">
-      <summary class="thread-task-notice"><span class="thread-task-said">${esc(summary)}</span></summary>
-      <div class="thread-notice-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(message.body || "", { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>
+      ${line("summary")}
+      <div class="thread-notice-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(message.body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>
     </details>`);
+}
+
+/// A line of words with each task number it names a link, where the task is on
+/// record here.
+function numberedHtml(text, ownTask, place) {
+  const known = referenceResolver({ place });
+  const taskNumbered = (number) => (ownTask?.task_id && ownTask.number === number ? { taskId: ownTask.task_id } : known.task?.(number));
+  return text.split(/(#\d+)\b/).map((piece, index) => {
+    const found = index % 2 && taskNumbered(Number(piece.slice(1)));
+    const href = found && actionHref({ task_id: found.taskId }, place);
+    return href ? `<a class="thread-task-number" href="${esc(href)}">${esc(piece)}</a>` : esc(piece);
+  }).join("");
+}
+
+function taskNoticeRowHtml(message, { notice, place, workspaces, agentLabels, now }) {
+  const failed = noticeTrouble(notice);
+  return activityLineHtml({
+    icon: taskIcon(notice.action), createdAt: message.created_at, now,
+    textHtml: taskNoticeLineHtml(notice, { place, workspaces, agentLabels, projectName: place?.projectName || "" }),
+    outcomeHtml: failed ? outcomeMarkHtml("error") : "",
+  });
 }
 
 /// One message, drawn as whichever of the three things it is: what this agent
@@ -1113,13 +1130,13 @@ const taskAliasAttribute = (aliases) => aliases?.length ? ` data-thread-task-ali
 
 function taskActionMessageHtml(message, context) {
   return `<article class="thread-message thread-task-line thread-action thread-quiet-row"${sequenceAttribute(message)}${taskAliasAttribute(context.aliases)}>
-    ${taskActionLineHtml(message.task_action, {
-      place: context.place,
+    ${activityLineHtml({
+      icon: taskIcon(message.task_action.action), createdAt: message.created_at, now: context.now,
       // The same labels the notice line reads, so an agent named once is
       // named the same way in both.
-      agentLabels: context.agentLabels,
-      agentModels: context.agentModels,
-      projectName: context.place?.projectName || "",
+      textHtml: taskActionLineHtml(message.task_action, {
+        place: context.place, agentLabels: context.agentLabels, projectName: context.place?.projectName || "",
+      }),
     })}
   </article>`;
 }
@@ -1498,18 +1515,26 @@ function toolOutcomeHtml(outcome) {
 /// IS its content — the same line the collapsed run shows, through the same
 /// `activityMeat` — with the kind on the icon for a reader who cannot see it,
 /// and the mark riding the content it is a fact about.
-function activityHtml(event, meta, agentLabel, foldedChildrenHtml, place) {
+function activityHtml(event, meta, { agentLabel, foldedChildrenHtml, place, now }) {
   const summary = String(event.summary || "").trim();
-  const sequence = sequenceAttribute(event);
-  const head = `<span class="thread-event-icon" role="img" aria-label="${esc(eventLabel(meta, agentLabel))}">${esc(meta.icon)}</span>
-    <span class="thread-activity-preview">${esc(activityMeat(event, meta, agentLabel))}</span>
-    ${toolOutcomeHtml(event.outcome)}
-    ${timeHtml(event.created_at)}`;
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  const body = `${summary ? `<div class="thread-event-detail">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(summary, { place, taskLabelScope: `event:${messageKey(event)}` })}</div>` : ""}${linksHtml(event.links)}${foldedChildrenHtml}`;
-  if (!body) return `<div class="thread-event thread-activity thread-quiet-row"${sequence}>${head}</div>`;
-  return `<details class="thread-event thread-activity thread-quiet-row"${sequence}>
-    <summary class="thread-activity-head">${head}</summary>
+  const detail = summary ? /* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(summary, { place, taskLabelScope: `event:${messageKey(event)}` }) : "";
+  return eventRowHtml(event, "thread-activity", {
+    icon: eventIcon(event.event), iconLabel: eventLabel(meta, agentLabel), now,
+    textHtml: `<span class="thread-activity-preview">${esc(activityMeat(event, meta, agentLabel))}</span>`,
+    outcomeHtml: toolOutcomeHtml(event.outcome),
+  }, `${eventDetailHtml(detail)}${linksHtml(event.links)}${foldedChildrenHtml}`);
+}
+
+const eventDetailHtml = (detail) => (detail ? `<div class="thread-event-detail">${detail}</div>` : "");
+
+/// One event's row: its line, opening onto `body` when there is one.
+function eventRowHtml(event, look, line, body) {
+  const open = `class="thread-event ${look} thread-quiet-row"${sequenceAttribute(event)}`;
+  const lineHtml = (tag) => activityLineHtml({ tag, createdAt: event.created_at, ...line });
+  if (!body) return `<div ${open}>${lineHtml("div")}</div>`;
+  return `<details ${open}>
+    ${lineHtml("summary")}
     ${body}
   </details>`;
 }
@@ -1680,8 +1705,8 @@ function activityToggleLabel(count, open) {
   return `See ${count} past ${count === 1 ? "action" : "actions"}`;
 }
 
-/// Events print their own time, and task lines and Build's notices print none.
-const printsTime = (row) => row.item?.type !== "message" && Boolean(row.item?.data?.created_at);
+/// Every row prints the time it has stored.
+const printsTime = (row) => Boolean(row.item?.data?.created_at);
 
 /// A group with every row in view needs no line of its own. It says only the
 /// time, and only for rows that say none themselves.
@@ -1849,23 +1874,22 @@ const lifecycleLabel = (event, meta, agentLabel) =>
 /// The kinds whose name already says all their summary does here.
 const NAMED_WHOLE = new Set(["done", "compaction"]);
 
-function lifecycleDetailHtml(event, place) {
+function lifecycleDetailHtml(event, label, place) {
   if (event.revision_id) {
     return `<button class="thread-revision-link" data-revision="${esc(event.revision_id)}">${esc(event.revision_id)}</button>`;
   }
-  if (NAMED_WHOLE.has(event.event) || !event.summary) return "";
+  // The line can be cut off, so what it says is always there to read whole.
+  if (NAMED_WHOLE.has(event.event) || !event.summary) return esc(label);
   return markdownHtml(event.summary, { place, taskLabelScope: `event:${messageKey(event)}` });
 }
 
-function eventHtml(event, agentLabel = "Agent", foldedChildrenHtml = "", place = null) {
+function eventHtml(event, { agentLabel = "Agent", foldedChildrenHtml = "", place = null, now } = {}) {
   const meta = eventMetaOf(event);
-  if (meta.activity) return activityHtml(event, meta, agentLabel, foldedChildrenHtml, place);
-  const label = lifecycleLabel(event, meta, agentLabel);
-  const detail = lifecycleDetailHtml(event, place);
-  return `<div class="thread-event ${meta.tone || ""}"${sequenceAttribute(event)}>
-    <span class="thread-event-icon" aria-hidden="true">${esc(meta.icon)}</span>
-    <div class="thread-event-content"><div><strong>${esc(label)}</strong> ${timeHtml(event.created_at)}</div>${detail ? `<div class="thread-event-detail">${detail}</div>` : ""}${linksHtml(event.links)}</div>
-  </div>`;
+  if (meta.activity) return activityHtml(event, meta, { agentLabel, foldedChildrenHtml, place, now });
+  return eventRowHtml(event, meta.tone || "", {
+    icon: eventIcon(event.event), textHtml: `<span>${esc(lifecycleMeat(event, meta, agentLabel))}</span>`, now,
+    outcomeHtml: meta.trouble ? outcomeMarkHtml(meta.trouble === "failed" ? "error" : "blocked") : "",
+  }, `${eventDetailHtml(lifecycleDetailHtml(event, lifecycleLabel(event, meta, agentLabel), place))}${linksHtml(event.links)}`);
 }
 
 const TOOL_CALL_KIND = "tool_use";
@@ -1878,7 +1902,7 @@ const TOOL_CALL_KIND = "tool_use";
 /// sees is one row and several. Every reading comes from the same parent map:
 /// the html of what folds under a row, the rows that row stands for, and the
 /// calls among them.
-function threadFolding(items, agentLabel, place) {
+function threadFolding(items, agentLabel, { place, now }) {
   const eventItems = items.filter((item) => item.type !== "message");
   const sequenceOf = (item) => (item.data || {}).sequence;
   const parentSequenceOf = (item) => (item.data || {}).parent_sequence;
@@ -1900,9 +1924,11 @@ function threadFolding(items, agentLabel, place) {
     if (!children || alreadyDrawn.has(sequence)) return "";
     const drawn = new Set([...alreadyDrawn, sequence]);
     return `<div class="thread-activity-children">${children
-      .map((child) => eventHtml(child.data || {}, agentLabel, foldedChildrenHtmlOf(sequenceOf(child), drawn), place))
+      .map((child) => rowHtmlOf(child, drawn))
       .join("")}</div>`;
   };
+  const rowHtmlOf = (item, alreadyDrawn) =>
+    eventHtml(item.data || {}, { agentLabel, foldedChildrenHtml: foldedChildrenHtmlOf(sequenceOf(item), alreadyDrawn), place, now });
   /// A row and everything folded under it, at every depth, each visited once
   /// however the parent links happen to loop.
   const standingFor = (item, alreadyWalked) => {
@@ -1942,7 +1968,7 @@ function threadFolding(items, agentLabel, place) {
     }
     return at;
   };
-  return { foldedItems, foldedChildrenHtmlOf, rowsUnder, troublesUnder, toolCallsUnder, ownerSequenceOf, place };
+  return { foldedItems, rowHtmlOf, rowsUnder, troublesUnder, toolCallsUnder, ownerSequenceOf };
 }
 
 export function revealThreadSequence(scroller, sequence) {
@@ -1995,7 +2021,7 @@ function activityRow(item, index, agentLabel, folding) {
   const meta = eventMetaOf(event);
   const row = withLazyHtml(
     { key: rowKey(event, index), item },
-    () => eventHtml(event, agentLabel, folding.foldedChildrenHtmlOf(event.sequence), folding.place),
+    () => folding.rowHtmlOf(item),
   );
   return Object.assign(row, {
     activity: {
@@ -2036,7 +2062,7 @@ const isStatusLine = (message, notice) => Boolean(notice || message.task_action
 
 function statusLineText(message, notice, reading) {
   if (notice) return noticeLineText(notice, reading);
-  return message.task_action ? taskActionLineText(message.task_action, reading) : buildNoticeSummary(message);
+  return message.task_action ? taskActionLineText(message.task_action, reading) : buildNoticeLine(message, reading).text;
 }
 
 function statusLineActivity(message, { place, agentLabels, notice }) {
@@ -2083,9 +2109,9 @@ function timelineRowsOf(sourceItems, agentLabel, threadId, view) {
 /// The items that stand as rows of their own, read without drawing any: what
 /// is left once startup noise is dropped and the rows folded under the call
 /// that spawned them are taken out.
-function timelineOf(sourceItems, agentLabel, { place, taskEvents }) {
+function timelineOf(sourceItems, agentLabel, { place, now, taskEvents }) {
   const items = sourceItems.filter((item) => !isStartupEvent(item) && !isDismissedPost(item));
-  const folding = threadFolding(items, agentLabel, place);
+  const folding = threadFolding(items, agentLabel, { place, now });
   const topLevelItems = items.filter((item) => !folding.foldedItems.has(item) && !taskEvents.duplicates.has(item));
   // Which message may still be answered with a chip: the last one said, and
   // only that one. An event between it and now changes nothing — a commit

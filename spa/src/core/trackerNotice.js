@@ -1,4 +1,3 @@
-import { agentModelBadgeHtml } from "./agentModelBadge.js";
 // A tracking notice, as one line in the conversation it lands in.
 //
 // The maintainer, with a screenshot of a project-agent conversation: "Tracking
@@ -32,10 +31,9 @@ import { agentModelBadgeHtml } from "./agentModelBadge.js";
 
 import { esc } from "./text.js";
 import { hashFromRoute } from "./router.js";
-import { actionPhrase, actorName, columnName, quoted, shownName } from "./trackerLineWords.js";
-import { agentIconHtml } from "./harnessIcon.js";
+import { actionPhrase } from "./trackerLineWords.js";
+import { noticeLineText, noticeWords } from "./trackerNoticeWords.js";
 import { actorHref } from "./trackerIdentity.js";
-import { isProjectActor } from "./projectActor.js";
 
 export const NOTICE_CLASS = "thread-task-notice";
 
@@ -217,7 +215,9 @@ function trackingNotice(message) {
   const action = actionPhrase(notice.action);
   if (action && action !== "completed the review") return notice;
   const replacement = action ? "review completed" : legacyNoticeAction(String(message.body || ""), notice.number);
-  return { ...notice, action: replacement };
+  // Words this reader cannot name as a task event are Build's own notice about
+  // the task, whose body says what happened (core/buildNoticeLine.js).
+  return replacement === TASK_UPDATE && message.body ? null : { ...notice, action: replacement };
 }
 
 /** Where the line goes: the task's page, and the comment itself when the
@@ -234,138 +234,17 @@ export function noticeHref(notice, place) {
   return notice.comment_id ? `${base}#comment-${encodeURIComponent(notice.comment_id)}` : base;
 }
 
-/**
- * What happened, with the detail the verb needs.
- *
- * "assigned" on its own leaves the reader asking the obvious question, and the
- * notice already carries the answer. Every other verb either needs nothing or
- * arrives as a phrase that carries its own ("moved to In review").
- */
-export function noticeAction(notice, reading = {}) {
-  const did = actionPhrase(notice?.action);
-  // A phrase the bridge wrote already says where or to whom; saying it twice
-  // is worse than not saying it at all.
-  if (!did || /\bto\b/.test(did)) return did;
-  const target = actionTarget(notice, noticeReading(notice, reading));
-  return target ? `${did} to ${target}` : did;
-}
+/** Where each part a reader can press goes. */
+const PART_HREFS = Object.freeze({
+  task: (notice, { href }) => href,
+  who: (notice, { linkContext }) => linkContext && actorHref(notice.actor, linkContext),
+  target: (notice, { linkContext }) => linkContext && notice.assignee && actorHref(notice.assignee, linkContext),
+});
+const PART_CLASSES = Object.freeze({ task: "thread-task-number", who: "thread-task-by", target: "thread-task-to", said: "thread-task-said" });
 
-const noticeReading = (notice, reading) => {
-  const identity = notice?.assignee_identity;
-  return identity ? { ...reading, identities: { ...reading.identities, [identity.agent_id]: identity } } : reading;
-};
-
-/** What the verb points at: the column a move landed in (its own field on the
- *  notice; the maintainer, 21:15Z: "What does 'moved by' mean? Moved where?"),
- *  or the person an assignment went to. */
-function actionTarget(notice, reading) {
-  if (notice?.to) return columnName(notice.to);
-  if (!notice?.assignee) return "";
-  const toWhom = actorName(notice.assignee, reading);
-  if (!toWhom) return "";
-  return toWhom.toLowerCase() === "you" ? "you" : toWhom;
-}
-
-/**
- * What happened, apart from what it happened to. A phrase that carries its
- * target ("moved to Done", "assigned to Agent 2") is cut at its "to", because
- * a column is quoted and a person is a name with a mark and a link.
- */
-const TO = " to ";
-const actionParts = (did) => {
-  const at = did.indexOf(TO);
-  return at === -1 ? { verb: did, target: "" } : { verb: did.slice(0, at), target: did.slice(at + TO.length) };
-};
-
-/**
- * How a verb reads after the number, and the word that introduces who did it.
- * The maintainer (#323): "#111 comment from <actor>" — a comment is a thing
- * somebody sent, so it is FROM them; everything else was done BY them.
- */
-const NOTICE_VERBS = Object.freeze({ "commented on": Object.freeze({ said: "comment", by: "from" }) });
-const noticeVerb = (verb) => NOTICE_VERBS[verb] || { said: verb, by: "by" };
-
-/** Whom an assignment went to: a name, drawn as the actor's is. Anything
- *  else a verb points at — a column — is part of what happened. */
-const namesAnAssignee = (notice) => notice.action === "assigned" && Boolean(notice.assignee);
-
-/** What the verb points at, as the line says it: the column a move went to
- *  quoted, a person by the name the line shows for them. */
-const MOVED = "moved";
-const targetText = (verb, target) => (verb === MOVED ? quoted(target) : shownName(target));
-
-/** The whole line as words: "#41 moved to “In review” by Queue hardener". */
-export function noticeLineText(notice, reading = {}) {
-  const { verb, target } = actionParts(noticeAction(notice, reading));
-  const { said, by } = noticeVerb(verb);
-  const who = actorName(notice?.actor, reading);
-  return [`#${notice?.number ?? ""}`, said, target && `to ${targetText(verb, target)}`, who && `${by} ${shownName(who)}`]
-    .filter(Boolean).join(" ");
-}
-
-const taggedNoticeActor = (actor) => typeof actor === "string" ? { kind: "agent", agent_id: actor.trim() } : actor;
-const noticeAgentModel = (actor, reading) => reading.agentModels?.[taggedNoticeActor(actor)?.agent_id];
-
-const noticeActorMarkHtml = (actor, reading) => {
-  const tagged = taggedNoticeActor(actor);
-  const identity = tagged?.identity || reading.identities?.[tagged?.agent_id] || noticeAgentModel(actor, reading);
-  const isProjectAgent = isProjectActor({ ...tagged, identity }, reading);
-  const provider = identity?.provider;
-  return isProjectAgent || provider
-    ? `<span class="thread-task-actor-mark" aria-hidden="true">${agentIconHtml({ provider, isProjectAgent, projectBadge: reading.projectBadge })}</span>` : "";
-};
-
-/** One name: the harness mark, then the agent's own name, its whole name as
- *  hover text. One name, one link. */
-const namePartsHtml = (name, mark, agent) =>
-  `${mark}<span class="thread-task-agent-name" title="${esc(name)}">${esc(shownName(name))}</span>${agentModelBadgeHtml(agent)}`;
-const nameHtml = (name, mark, href, agent) => (href
-  ? `<a class="thread-task-name" href="${esc(href)}">${namePartsHtml(name, mark, agent)}</a>`
-  : `<span class="thread-task-name">${namePartsHtml(name, mark, agent)}</span>`);
-
-/** One name on the line — the assignee, who did it — with the word that
- *  introduces it ("to", "by", "from"). */
-const sectionHtml = (kind, word, name) =>
-  `<span class="thread-task-${kind}">${word} ${name}</span>`;
-
-/** What happened, with what it went to unless that is a name of its own:
- *  "moved to “Done”". */
-const noticeSaidHtml = (said, target) => {
-  const words = esc([said, target].filter(Boolean).join(" "));
-  if (!words) return "";
-  return `<span class="thread-task-said">${words}</span>`;
-};
-
-const noticeNumberHtml = (notice, taskHref) => {
-  const number = `#${esc(String(notice.number ?? ""))}`;
-  return taskHref
-    ? `<a class="thread-task-number" href="${esc(taskHref)}">${number}</a>`
-    : `<span class="thread-task-number">${number}</span>`;
-};
-
-const noticeAssigneeHtml = (notice, reading, linkContext) => {
-  const assigneeReading = noticeReading(notice, reading);
-  const assignee = actorName(notice.assignee, assigneeReading);
-  const mark = noticeActorMarkHtml(notice.assignee, assigneeReading);
-  return sectionHtml("to", "to", nameHtml(assignee, mark, linkContext && actorHref(notice.assignee, linkContext), noticeAgentModel(notice.assignee, reading)));
-};
-
-const noticeByHtml = (notice, word, who, reading, linkContext) => {
-  if (!who) return "";
-  const mark = noticeActorMarkHtml(notice.actor, reading);
-  return sectionHtml("by", word, nameHtml(who, mark, linkContext && actorHref(notice.actor, linkContext), noticeAgentModel(notice.actor, reading)));
-};
-
-const noticeSpansHtml = (notice, did, who, reading, taskHref = "", linkContext = null) => {
-  const { verb, target } = actionParts(did);
-  const { said, by } = noticeVerb(verb);
-  const toAssignee = Boolean(target) && namesAnAssignee(notice);
-  return [
-    noticeNumberHtml(notice, taskHref),
-    noticeSaidHtml(said, target && !toAssignee ? `to ${targetText(verb, target)}` : ""),
-    toAssignee ? noticeAssigneeHtml(notice, reading, linkContext) : "",
-    noticeByHtml(notice, by, who, reading, linkContext),
-  ].filter(Boolean).join(" ");
+const partHtml = (notice, links) => ({ kind, text }) => {
+  const href = links && PART_HREFS[kind]?.(notice, links);
+  return `<${href ? `a href="${esc(href)}"` : "span"} class="${PART_CLASSES[kind]}">${esc(text)}</${href ? "a" : "span"}>`;
 };
 
 const noticeLinkContext = (notice, place, workspaces) => {
@@ -386,26 +265,22 @@ const noticeWrapHtml = (notice, said, href, hover, split) => {
 };
 
 /**
- * The line: `#41 moved to “In review” by Queue hardener`.
+ * The line: `Queue hardener moved #41 to “In review”`.
  *
- * ONE line, always (#323). The maintainer, on notices that took three lines
- * each — the action, "by" and the agent, then the workspace: each notice is
- * exactly one line, and one too long for its width ends in an ellipsis
+ * ONE line, always (#323): one too long for its width ends in an ellipsis
  * (styles/tasks.css) rather than wrapping or stacking.
  *
- * The number leads and identifies the deep link. Then the line says what
- * happened, where it went, and who did it. The title is not on the line (#49):
- * it is the heading of the page the link opens, and it stays as hover text.
+ * It says who, what and which task, in names and words alone (#630). The title
+ * is not on the line (#49): it is the heading of the page the link opens, and
+ * it stays as hover text.
  */
-export function taskNoticeLineHtml(notice, { place = null, agentLabels = {}, agentModels = {}, projectName = "", projectBadge, workspaces } = {}) {
+export function taskNoticeLineHtml(notice, { place = null, agentLabels = {}, projectName = "", workspaces } = {}) {
   if (!notice?.task_id) return "";
-  const reading = { agentLabels, agentModels, projectName, projectBadge };
-  const did = noticeAction(notice, reading);
-  const who = actorName(notice.actor, reading);
+  const reading = { agentLabels, projectName };
   const hover = ` title="${esc([noticeLineText(notice, reading), notice.title].filter(Boolean).join(" — "))}"`;
   const href = noticeHref(notice, place);
   const linkContext = noticeLinkContext(notice, place, workspaces);
-  const splitNames = splitNoticeNames(notice, linkContext);
-  const said = noticeSpansHtml(notice, did, who, reading, splitNames ? href : "", splitNames ? linkContext : null);
-  return noticeWrapHtml(notice, said, href, hover, splitNames);
+  const split = splitNoticeNames(notice, linkContext);
+  const said = noticeWords(notice, reading).map(partHtml(notice, split ? { href, linkContext } : null)).join("");
+  return noticeWrapHtml(notice, said, href, hover, split);
 }

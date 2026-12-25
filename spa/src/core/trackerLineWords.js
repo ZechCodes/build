@@ -89,6 +89,9 @@ export const columnName = (slug) =>
  *  review”" reads as the column's name rather than as more of the sentence. */
 export const quoted = (text) => `“${text}”`;
 
+/** Words that open a line. */
+export const capitalised = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** An agent's name on a task line, without its workspace; names are
  *  mid-sentence, so the reader is "you". Full identities stay on hover. */
 export const shownName = (name) => {

@@ -93,6 +93,35 @@ export function chatTimeHtml(createdAt, now = new Date()) {
   return `<time class="chat-time" data-chat-clock datetime="${esc(createdAt)}" title="${esc(FULL_TIME.format(dateOf(createdAt)))}">${esc(label)}</time>`;
 }
 
+const DAY_MS = 24 * HOUR_MS;
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const MONTH_DAY_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+const ROW_TIME_STEPS = [
+  [MINUTE_MS, () => "Now"],
+  [HOUR_MS, (elapsed) => `${Math.floor(elapsed / MINUTE_MS)}m`],
+  [DAY_MS, (elapsed) => `${Math.floor(elapsed / HOUR_MS)}h`],
+  [7 * DAY_MS, (elapsed) => `${Math.floor(elapsed / DAY_MS)}d`],
+];
+
+/** How long ago a past action was, in the room a one-line row has for it
+ *  (#630): Now, 4m, 3h, 2d, then the date. */
+export function rowTimeLabel(value, now = new Date()) {
+  const date = dateOf(value);
+  const current = dateOf(now);
+  if (!date || !current) return "";
+  const elapsed = current.getTime() - date.getTime();
+  const step = ROW_TIME_STEPS.find(([limit]) => elapsed < limit);
+  if (step) return step[1](elapsed);
+  return (date.getFullYear() === current.getFullYear() ? MONTH_DAY : MONTH_DAY_YEAR).format(date);
+}
+
+/** A past action's time, with the whole of it on hover. */
+export function rowTimeHtml(createdAt, now = new Date()) {
+  const label = rowTimeLabel(createdAt, now);
+  if (!label) return "";
+  return `<time data-row-clock datetime="${esc(createdAt)}" title="${esc(FULL_TIME.format(dateOf(createdAt)))}">${esc(label)}</time>`;
+}
+
 const setOnlyText = (element, label) => {
   // The builders above give each of these one text child and nothing else.
   if (element.textContent !== label) element.firstChild.nodeValue = label;
@@ -103,6 +132,9 @@ const setOnlyText = (element, label) => {
 export function refreshChatTimes(root, now = Date.now()) {
   for (const element of root.querySelectorAll("time[data-chat-clock]")) {
     setOnlyText(element, chatClockLabel(element.getAttribute("datetime"), now));
+  }
+  for (const element of root.querySelectorAll("time[data-row-clock]")) {
+    setOnlyText(element, rowTimeLabel(element.getAttribute("datetime"), now));
   }
   for (const line of root.querySelectorAll("[data-chat-day]")) {
     setOnlyText(line.firstElementChild, chatDateLabel(line.dataset.chatDay, now));

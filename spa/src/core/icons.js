@@ -121,3 +121,11 @@ export { default as ICON_CALENDAR } from "lucide-static/icons/calendar.svg?raw";
 export { default as ICON_CHART } from "lucide-static/icons/chart-column.svg?raw";
 export { default as ICON_LIST } from "lucide-static/icons/list.svg?raw";
 export { default as ICON_BOOK } from "lucide-static/icons/book-open.svg?raw";
+/* What an agent did, one glyph a kind (core/activityIcons.js). */
+export { default as ICON_BRAIN } from "lucide-static/icons/brain.svg?raw";
+export { default as ICON_WRENCH } from "lucide-static/icons/wrench.svg?raw";
+export { default as ICON_GIT_COMMIT } from "lucide-static/icons/git-commit-horizontal.svg?raw";
+export { default as ICON_ARCHIVE } from "lucide-static/icons/archive.svg?raw";
+export { default as ICON_WEBHOOK } from "lucide-static/icons/webhook.svg?raw";
+export { default as ICON_FOLD_VERTICAL } from "lucide-static/icons/fold-vertical.svg?raw";
+export { default as ICON_INFO } from "lucide-static/icons/info.svg?raw";

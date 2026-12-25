@@ -20,6 +20,7 @@ const OFF = {
 const MODULES = {
   app: "src/app.js", cache: "src/core/localCache.js", contexts: "src/core/deviceContexts.js",
   events: "src/core/changeEvents.js", page: "src/views/deviceSettingsPage.js",
+  support: "src/core/deviceMethodSupport.js",
   composer: "src/core/composer.js", thread: "src/core/thread.js", voice: "src/core/voiceAvailability.js",
 };
 
@@ -27,8 +28,9 @@ const MODULES = {
  *  `job` answers `transcription.status`, and `calls` is what it was asked. */
 function standUp(page, settings) {
   return page.evaluate(async ({ deviceId, settings }) => {
-    const { cache, contexts, events } = window.__layoutModules;
-    const greeting = { api_version: "3.72.0", capabilities: ["transcription"], bridge_epoch: "fixture" };
+    const { cache, contexts, events, support } = window.__layoutModules;
+    const serves = ["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`);
+    const greeting = { api_version: "3.72.0", capabilities: ["transcription", ...serves], bridge_epoch: "fixture" };
     const machine = window.__machine = { settings, job: { state: "running" }, calls: [] };
     const answers = {
       "session.hello": () => greeting,
@@ -58,6 +60,7 @@ function standUp(page, settings) {
         return structuredClone((answers[method] || (() => ({})))(params));
       },
     });
+    await support.rememberDeviceMethodSupport(deviceId, serves);
     await cache.writeCached({ deviceId, entityId: "", kind: "transcription" }, settings);
     window.__greet = () => events.greetBridge(async () => greeting, { deviceId });
   }, { deviceId: DEVICE, settings });

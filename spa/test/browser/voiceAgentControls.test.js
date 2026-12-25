@@ -186,6 +186,8 @@ it("asks beside the desktop controls whether ignored speech was for voice", asyn
         ['[data-voice-action="answer"]', '[data-voice-action="mute"]', '[data-voice-action="stop"]']), { message: `${width}px` }).toEqual([]);
       expect(await action(controls, "stop").boundingBox(), `${width}px`).toEqual(before);
       expect(await header.evaluate((bar) => bar.scrollWidth - bar.clientWidth), `${width}px`).toBeLessThanOrEqual(0);
+      const cut = await controls.getByText(notice).evaluate((words) => words.scrollWidth - words.clientWidth);
+      if (width !== 901) expect(cut, `${width}px`).toBeLessThanOrEqual(0);
       await captureLayout(page, `voice-ignored-desktop-${width}.png`);
     }
     expect(await spokenStatus(page)).toBe("Was that for voice? Press Answer to get a reply.");

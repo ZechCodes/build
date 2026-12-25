@@ -26,6 +26,9 @@
 /* The controls keep their place, so the question takes the breadcrumbs' room for
    the few seconds it shows, and what still doesn't fit is cut from its words. */
 [data-voice-toolbar]:has(.voice-ignored:not([hidden])) { flex:0 1 auto; min-width:0; }
+@container view-head (max-width:759.98px) {
+  [data-voice-toolbar] .voice-ignored:not([hidden]) + .voice-wave { display:none; }
+}
 @container view-head (max-width:639.98px) {
   .toolbar:has(> [data-voice-toolbar] .voice-ignored:not([hidden])) > .tb-breadcrumbs { display:none; }
 }

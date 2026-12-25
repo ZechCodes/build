@@ -10306,7 +10306,11 @@ button carries the source it copies in one escaped attribute; code is read from
 its block at the press. `copyControls.js`, installed once at boot, answers every
 press from one document listener. `codeWrap.js` holds the wrap choice: one per
 device, in `localStorage`, mirrored on the root element for the stylesheet. A
-drawn Mermaid diagram hides its source and the source's buttons with it.
+drawn Mermaid diagram hides its source and the source's buttons with it. The
+icon, not the button, lines up with the edge of what it copies: the button
+reaches past it into the margin by `--copy-button-air` (`copyButtons.css`), so a
+finger's 44px target costs no room. A box that folds with `overflow:hidden` has
+to extend over that margin, or it cuts the target off.
 
 ### Mermaid fences (#889)
 

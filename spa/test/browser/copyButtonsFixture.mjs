@@ -74,3 +74,53 @@ export async function mountTask(page, basePath, theme = "light") {
   await mountTaskMarkdown(page, basePath, theme, BODY);
   await start(page, basePath, theme);
 }
+
+/** How far each visible copy icon is from the right edge of what holds it,
+ * beside how far that box's own first thing (the sender's icon, the label, the
+ * words) is from its left edge. Also what cuts the button off, and what scrolls
+ * sideways around it. */
+export const copyIconInsets = (page) => page.evaluate(() => {
+  const FRAMES = ".md-code-block, .md-quote, .md-alert, .task-comment-card, .from-agent > .thread-comment-card, .thread-sent .thread-body, .chat-msg.agent";
+  const LEADS = ".task-avatar, .chat-avatar, .md-code-label";
+  const shown = (element) => element.getClientRects().length > 0;
+  const nameOf = (element) => element.className || element.id || element.tagName;
+  const firstWords = (frame) => {
+    const words = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT);
+    while (words.nextNode()) if (words.currentNode.data.trim()) {
+      const range = document.createRange();
+      range.selectNodeContents(words.currentNode);
+      if (range.getClientRects().length) return range.getBoundingClientRect().left;
+    }
+    return NaN;
+  };
+  const leadInset = (frame) => {
+    // These have no edge drawn on the right, so the words' own edge is theirs.
+    if (frame.matches(".md-quote, .chat-msg.agent, .thread-body")) return 0;
+    // A code block with no language has the same place for it, empty.
+    const lead = [...frame.querySelectorAll(LEADS)].find(shown)?.getBoundingClientRect().left ?? firstWords(frame);
+    return lead - frame.getBoundingClientRect().left;
+  };
+  const around = (element) => {
+    const found = [];
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) found.push(parent);
+    return found.filter((one) => getComputedStyle(one).overflowX !== "visible");
+  };
+  return [...document.querySelectorAll(".copy-button:not(.md-code-wrap)")].filter(shown).map((button) => {
+    const frame = button.closest(FRAMES), box = button.getBoundingClientRect();
+    const icon = [...button.querySelectorAll("svg")].find(shown).getBoundingClientRect();
+    const holders = around(button);
+    return {
+      button: `${button.getAttribute("aria-label")} in ${nameOf(frame)}`,
+      avatar: Boolean(frame.matches(".task-comment-card")),
+      lead: leadInset(frame), icon: frame.getBoundingClientRect().right - icon.right, size: box.width,
+      cutBy: holders.filter((one) => { const edge = one.getBoundingClientRect(); return box.right > edge.right + .5 || box.left < edge.left - .5; }).map(nameOf),
+      scrolls: holders.filter((one) => /auto|scroll/.test(getComputedStyle(one).overflowX) && one.scrollWidth > one.clientWidth).map(nameOf),
+    };
+  });
+});
+
+/** The buttons whose icon is out of line, cut off or scrolls its box: none. An
+ * icon may stand a little nearer the edge than the words opposite, never
+ * further in; beside a sender's icon the two match. */
+export const misplacedCopyIcons = (insets) => insets.filter(({ avatar, lead, icon, cutBy, scrolls }) =>
+  !(icon - lead <= 1 && lead - icon <= (avatar ? 1 : 3.5)) || cutBy.length || scrolls.length);

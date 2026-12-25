@@ -378,6 +378,10 @@ it("stands the route's rail up again on the way back from settings to a machine 
   // No rail stands beside settings, so nothing asks the machine for its catalog.
   expect(askedOf(landed, "settings.get")).toBe(0);
 
+  // The router finishes the page's draw before it looks where the reader
+  // stands. One still reading its machine would do so after the file's
+  // document is gone ("location is not defined", full run).
+  await painted(() => document.querySelector("#device-settings-status")?.textContent === "");
   await closeSettings();
   await expectRestoodOnLanding(standing);
 });

@@ -256,11 +256,12 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await retry.click();
       await page.locator('#comment-posted-2 [data-verdict="request_changes"]').waitFor({ state: "attached" });
       await retry.waitFor({ state: "hidden" });
+      // The posted verdict shows before the saved draft is cleared.
+      await page.locator("[data-review-draft]").waitFor({ state: "detached" });
       expect(await page.evaluate(() => window.__reviewCommentCalls)).toMatchObject([
         { body: "Explain how this state survives a reload.", anchor: { line: 1 } },
         { body: "Please fix this first.", opinion: { snapshot_id: "revision-2", verdict: "request_changes" } },
       ]);
-      expect(await page.locator("[data-review-draft]").count()).toBe(0);
       await captureLayout(page, `review-refused-sent-${label}.png`);
       await page.evaluate(() => window.__reviewTaskPage.dispose());
     }, { width, height: 900 });

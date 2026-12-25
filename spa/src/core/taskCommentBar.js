@@ -5,10 +5,10 @@ import { writeScrollTop } from "./paintKeepingPlace.js";
 export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
   const view = scroller.ownerDocument.defaultView;
   const visual = view.visualViewport;
-  const fit = autoGrow(field);
   const expansion = mountComposerExpansion(field.form, {
-    box: field.closest(".composer"), input: field, onChange: (open) => { if (open) fit(); },
+    box: field.closest(".composer"), input: field, fit: autoGrow(field),
   });
+  const { fit } = expansion;
   const dock = bar.parentElement;
   let column;
   let width;

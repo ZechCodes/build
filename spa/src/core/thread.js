@@ -3081,11 +3081,11 @@ const mountThreadAttachments = (root, upload, options) => {
 
 /** The composer region's own opening and closing, or null for a surface that
  *  mounts a plain field. */
-function mountThreadExpansion(root, input, onOpen) {
+function mountThreadExpansion(input, fit) {
   const region = input.closest(".thread-composer");
   const box = input.closest(".composer");
   if (!region || !box) return null;
-  return mountComposerExpansion(region, { box, input, onChange: (open) => { if (open) onOpen(); } });
+  return mountComposerExpansion(region, { box, input, fit });
 }
 
 /// Wire a conversation's composer. `onSubmit(body, attachments, options)` sends;
@@ -3165,8 +3165,9 @@ export function wireThreadComposer(root, {
     if (!blocked) say("");
     paintAction();
   };
-  const fitToText = autoGrow(input);
-  const expansion = mountThreadExpansion(root, input, fitToText);
+  const grow = autoGrow(input);
+  const expansion = mountThreadExpansion(input, grow);
+  const fitToText = expansion?.fit || grow;
   /** A send that owns the draft has already cleared it. Clearing it again would
    *  count as a newer edit, and a refused message could not be put back. */
   const clearTray = () => {

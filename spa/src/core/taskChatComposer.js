@@ -106,10 +106,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const outbox = taskCommentOutbox(state);
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
-  const fit = autoGrow(field);
   const inputRange = trackDraftInput(field);
   const expansion = mountComposerExpansion(form, {
-    box: field.closest(".composer"), input: field, onChange: (open) => { if (open) fit(); },
+    box: field.closest(".composer"), input: field, fit: autoGrow(field),
   });
   const selection = createTaskChatSelection(field, session);
   let consuming = null;
@@ -160,7 +159,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (state.disposed) return;
     if (field.value !== reply.draft) {
       takeDraftInto(field, reply.draft);
-      fit();
+      expansion.fit();
       selection.drawn();
     }
     submitted.resolve();

@@ -380,11 +380,11 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
     }, PHONE);
   }, 60_000);
 
-  it("stands out from the chat, and less so with its owner", async () => {
+  it("stands out from the chat", async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await open(page, basePath, { alerts: [choice, update, wordy], theme });
+      await open(page, basePath, { alerts: [choice, update], theme });
       const dresses = {};
-      for (const kind of ["ask", "owner", "update"]) {
+      for (const kind of ["ask", "update"]) {
         dresses[kind] = (await look(page)).dress;
         await page.locator('[data-alert-step="1"]').click();
       }
@@ -400,7 +400,6 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
         expect(dresses[kind].boxShadow).not.toBe("none");
       }
       expect(dresses.ask.borderTopColor).not.toBe(dresses.update.borderTopColor);
-      expect(dresses.owner).toEqual({ ...line, boxShadow: "none" });
     }, PHONE);
   }, 60_000);
 });

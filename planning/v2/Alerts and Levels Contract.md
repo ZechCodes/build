@@ -44,7 +44,7 @@ back to it, because they decide when it is dealt with.
 - **Otherwise only the user changes a level** after creation. An agent sets one only
   on what it creates.
 - **Followed** means a task at `messages`. Lists and filters that ask for watched
-  tasks return those.
+  tasks return those. The app's Inbox lists tasks at `alerts` too (#578).
 
 | Created | Starts at |
 | --- | --- |
@@ -68,7 +68,7 @@ by Build with no message.
 | `id`, `revision` | `revision` rises across the device. A client keeps the higher copy. |
 | `kind`, `state` | `update`/`ask`; `open`, `answered`, `cleared`, `withdrawn` |
 | `source` | The agent and message, or the task and comment. It never changes. This is what a link opens. |
-| `place` | Where its bubble counts: project, workspace, then either one agent, or the task and its parents, nearest first |
+| `place` | Where its bubble counts, unless that place is muted: project, workspace, then either one agent, or the task and its parents, nearest first |
 | `title`, `text` | The agent's name or task's title, and one line of at most 200 characters |
 | `options`, `selection` | At most six options, `single` or `multi`. Both absent on an update or a free-text ask. |
 | `raised_by`, `holder` | Who raised it, and who has it now: `user`, or one `agent` |
@@ -113,7 +113,8 @@ An agent deleting a workspace, or Build cleaning one up, does not.
 
 An alert that stays open can outlive its thread. The transaction that removes the
 thread then copies the whole message into `detached.body`, and drops from `place` any
-row that is gone, so the project still counts it. Its Needs you row links nowhere. It
+row that is gone. No Inbox row could explain a bubble for it, so it has none (#578) and
+stays in Needs you. Its row there links nowhere. It
 expands in place, with the full message, options, custom answer and Clear.
 `fixtures/api/alerts/rules.json` has each kind of removal as a tested case.
 
@@ -262,7 +263,7 @@ the owner's chain. The rules are
 | --- | --- |
 | Muted agent comments on a task at `alerts` | The task decides: alert to the user, plain comment to the task's owner |
 | Agent at `messages` comments on a muted task | Everything goes to the task's owner |
-| Muted project agent raises an alert | Nobody owns it, so the user holds it. It shows in the panel, the bubble and Needs you, without a push. |
+| Muted project agent raises an alert | Nobody owns it, so the user holds it. It shows in the panel and Needs you, without a bubble or a push. |
 | Task the user filed, then muted | No agent filed it, so the project agent gets it |
 | Owner already gets the comment as the holder, a tracker or an addressee | One notice, not two |
 | The user's own comments and messages | Never rerouted |
@@ -284,8 +285,9 @@ the new holders commit together. An answer racing it applies if it commits first
 an owner that lost the alert is refused and told that the user has it.
 
 **The owner's powers.** While it holds an alert it may answer or clear it, if the user
-has already given it an answer that covers the case. The user can still answer an
-alert an owner holds, from its panel.
+has already given it an answer that covers the case. The app shows the user no alert
+an owner holds (#578), so they answer it only after it reaches them. The bridge still
+accepts the user's answer to it, as from an older app.
 
 **The seam for #426.** #424 puts one function between raising an item and
 delivering it: `AlertRouting::route` for alerts, `CommentDelivery::agents` for comments
@@ -320,12 +322,24 @@ they paint offline and never disagree. Rows carry only `level`.
 
 - **Panel.** Above the composer in an agent's thread, a task's chat and its page,
   finished tasks included. It shows open alerts whose `source` is that task, or whose
-  `place` names that agent. One
-  held by an owner is subdued and says "With <owner>".
+  `place` names that agent, and that the user holds.
+- **An alert an agent holds is hidden from the user everywhere** (the user's rule,
+  #578): no panel, even on the muted task or agent that raised it, no Needs you row,
+  no bubble, count or push. Its message or comment stays in the conversation as plain
+  text, with no controls and no open-question mark. It appears as soon as the user
+  becomes its holder. The agents' tools see it as before.
 - **Finished tasks** hide the composer but keep the panel, and answering there works.
 
-**A bubble** at any row counts the open alerts held by the user whose `place`
-includes that row, and shows the first of:
+**Muted means no bubble** (the user's rule, #578). An alert counts in bubbles by the
+level of its own place: the agent `place` names, else the first of its `task_ids`. On
+a muted place it counts nowhere: no row, project, workspace, device, Inbox icon or app
+icon. `source` does not matter, so an alert placed on an agent's thread counts by that
+agent, even when it was raised on a muted task. One the user still holds there, such as
+a migrated one or one with no owner, stays in its panel and Needs you. Until the app
+knows a place's level the alert counts, and the app reads that level at once.
+
+**A bubble** at any row counts the open alerts held by the user, on a place that is not
+muted, whose `place` includes that row, and shows the first of:
 
 1. Orange "?" when any is an ask.
 2. "!" in the green bubble when any is an update.
@@ -336,13 +350,16 @@ includes that row, and shows the first of:
 | Agent row | whose `place` names it | its thread, at `messages` |
 | Task row | the task and every sub-task beneath it | as today, at `messages` |
 | Workspace | its agents, and tasks held by an agent there | as today |
-| Project | everything in the project | as today |
-| Device, app icon | everything | as today |
+| Project | every such alert in the project | as today |
+| Device, Inbox icon, app icon | every such alert | as today |
 
 - `place` is computed by the bridge. Reassigning or reparenting a task sends its
   alerts again with the new one.
-- **Finished tasks and reviews count for alerts**, though not for the number. If the
-  task's row is hidden, its parents, project and Needs you still show the bubble.
+- **Finished tasks and reviews count for alerts**, though not for the number.
+- **Every "?" and "!" has a row that explains it** (#578). The Inbox lists every agent
+  and task at `messages` or `alerts`, and an open alert puts its row in Unread. A
+  finished one follows the rules for finished rows, except that an open alert brings it
+  up. Only a filter hides that row.
 - A place below `messages` adds nothing to the number.
 - Reading clears the number. "!" and "?" stay until the alert ends.
 - The phone's app icon can show only a number: unread items plus open alerts held by
@@ -350,7 +367,7 @@ includes that row, and shows the first of:
 - Accessible names say the kind and count: "2 questions", "1 update", "5 unread".
 
 **Needs you** lists every open ask, then every open update, newest first, that the
-user holds. That includes tasks they do not follow and finished tasks. Each row
+user holds. That includes muted places and finished tasks. Each row
 opens `source` at that message or comment, with the alert focused in the panel. A
 `detached` alert is read and answered in the row instead.
 Opening it does not remove it. Nothing else puts a row in Needs you.
@@ -434,8 +451,8 @@ as an alert. No level is raised to make up for that.
 | Build's open ask on assigned work, from an older bridge | Withdrawn, and no agent is told |
 
 - **No push** for anything migrated, and nothing is handed to an owner. An alert
-  migrated from a muted agent or task stays with the user, in Needs you and the
-  bubbles. Its next level change follows the normal rules.
+  migrated from a muted agent or task stays with the user, in its panel and
+  Needs you, without a bubble. Its next level change follows the normal rules.
 - Ids derive from the comment or message id. The backfill runs in checkpointed
   batches, like `task_asks_backfill`, so a restart repeats nothing.
 - **Going back to an older bridge and forward again** loses no question. An older
@@ -584,7 +601,7 @@ The user did not decide these. Each is the smallest reading of what they did dec
 
 1. **Needs you lists what the user holds.** Alerts on a muted place are with the
    owner, so they are not in it. Listing them would undo muting. A muted project
-   agent has no owner, so its alerts are listed.
+   agent has no owner, so its alerts are listed, without a bubble (#578).
 2. Only the user removing an agent withdraws alerts in its thread. This replaces that
    part of rule 4 on #422. Those it raised on tasks always stay.
 3. Replaced by the user in #533: Build raises no ask for a review or task assigned
@@ -594,7 +611,8 @@ The user did not decide these. Each is the smallest reading of what they did dec
 6. A plain comment by an agent on its own muted task is not handed on. The task's
    holder and trackers still get it. An alert there counts in that agent's thread, and
    so does one raised by any agent above the task's owner.
-7. Alerts on reviews and finished tasks count in parents' bubbles.
+7. Alerts on reviews and finished tasks count in parents' bubbles, unless the review or
+   task is muted.
 8. Work assigned to the user moves to `messages` unless they picked its level (the
    user's decision, #533). A task's Unwatch from before the migration counts as
    that choice while it is the latest watch event on the timeline (#559). An agent

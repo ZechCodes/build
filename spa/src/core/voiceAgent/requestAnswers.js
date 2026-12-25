@@ -20,21 +20,26 @@ import { sameWords } from "./resolve.js";
  * always fits in the room every call of a reply can have, replyRoom.js. */
 const QUOTED_BYTES = 240;
 
-async function replyToRequest(row, args, lifetime, commit) {
+const accepted = (answer) => Boolean(answer?.comment_id || answer?.comment?.id);
+
+async function replyToRequest(row, args, lifetime, account, commit) {
   const target = row.target;
   const latest = await taskDetail(target, lifetime, commit, { live: true });
   if (!latest) return refused("request_not_read");
   if (isFinished(latest.value.task) || !sameOpenAsk(latest.value, row)) return refused("request_changed");
-  const callRpc = voiceRpc(target, lifetime, sending(lifetime, commit), (support) => support?.reviews?.comments);
+  // `commit` sends only while the call lasts. The reply may come after it ended,
+  // and still says what became of the answer.
+  const callRpc = voiceRpc(target, account, sending(lifetime, commit), (support) => support?.reviews?.comments);
   const authority = captureTaskAction({ ...target, task: latest.value.task, callRpc });
   try {
     const answer = await dispatchTaskAction(authority, "tasks.comment", {
       task_id: target.taskId, reply_to: row.requestId, body: args.text,
     });
-    return answer?.comment_id || answer?.comment?.id ? { status: "answered" } : { status: "unknown" };
-  } catch {
+    return { status: accepted(answer) ? "answered" : "unknown" };
+  } catch (error) {
+    if (!lifetime.wasSent()) throw error;
     // A comment's result can be lost after the bridge commits. Recheck the
-    // timeline once. Never replay a reply from the model.
+    // timeline once, while the call lasts. Never replay a reply from the model.
     return findAcceptedReply(row, args, lifetime, commit);
   }
 }
@@ -46,11 +51,11 @@ async function findAcceptedReply(row, args, lifetime, commit) {
   return { status: matched ? "answered" : "unknown" };
 }
 
-const commentPlan = (row, args, lifetime) => ({
+const commentPlan = (row, args, lifetime, account) => ({
   title: "Answer an approval request", detail: `${row.text}\n\nReply\n${args.text}`,
   change: [row.key, args.text],
   warning: row.pendingSet.length > 1 ? `This reply also clears ${row.pendingSet.length - 1} earlier pending requests on this task.` : "",
-  execute: (commit) => replyToRequest(row, args, lifetime, commit),
+  execute: (commit) => replyToRequest(row, args, lifetime, account, commit),
 });
 
 const pieces = (text, separator) => text.split(separator).map((piece) => piece.trim()).filter(Boolean);
@@ -104,8 +109,8 @@ function alertPlan(row, args, lifetime) {
 
 const PLANS = Object.freeze({ alert: alertPlan, comment: commentPlan });
 
-export function requestPlan(row, args, lifetime, directory) {
+export function requestPlan(row, args, directory, lifetime, account) {
   if (row.author !== "agent") return { error: "open_request_in_build" };
-  const plan = PLANS[row.answeredBy](row, args, lifetime);
+  const plan = PLANS[row.answeredBy](row, args, lifetime, account);
   return plan.error ? plan : { ...plan, target: row.qualified, revalidate: () => directory.currentRow(row) };
 }

@@ -67,7 +67,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     if (!current()) return refusal("stale");
     if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate, owned.fit);
     const execute = () => executePlan({ call, gate, plan, initial, preview, report, reportLate, owned });
-    return plan.change ? call.request.change([call.name, ...plan.change], execute) : execute();
+    return plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime) : execute();
   };
 }
 

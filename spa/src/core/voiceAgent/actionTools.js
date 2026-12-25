@@ -177,9 +177,9 @@ export const ACTION_TOOL_PLANS = {
     const found = directory.addressee(args.agent);
     return found.row ? instructionPlan(found.row, args, directory, lifetime) : directory.refuse(found);
   },
-  async answer_request(args, directory, lifetime) {
+  async answer_request(args, directory, lifetime, account) {
     const found = await directory.heardRequest(args.request);
-    return found.row ? requestPlan(found.row, args, lifetime, directory) : directory.refuse(found);
+    return found.row ? requestPlan(found.row, args, directory, lifetime, account) : directory.refuse(found);
   },
   submit_verdict(args, directory, lifetime, account) {
     if (!verdicts.has(args.verdict)) return blocked("invalid_verdict");

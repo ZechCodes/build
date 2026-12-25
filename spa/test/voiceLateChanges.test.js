@@ -17,13 +17,12 @@ const asking = () => waitingTask(7, "Retry uploads", [ask("tc-1", "Three tries o
 const heardRequest = { args: { request: "#7", text: "Three." }, first: ["list_requests"] };
 
 /** What each change needs, the request of the bridge that makes it, and what
- * the page says when its reply does come. A comment's late reply isn't used, so
- * what became of that answer stays unknown. */
+ * the page says when its reply does come. */
 const CHANGES = {
   "an answer to an alert": { ...heardRequest, name: "answer_request", method: "alerts.answer",
     server: () => taskBridge(asking()), made: ({ answers }) => answers, done: /^Replied to /u },
   "an answer on an older bridge": { ...heardRequest, name: "answer_request", method: "tasks.comment",
-    server: () => olderTaskBridge(asking()), made: ({ comments }) => comments, done: UNKNOWN },
+    server: () => olderTaskBridge(asking()), made: ({ comments }) => comments, done: /^Replied to /u },
   "a verdict": {
     name: "submit_verdict", args: { task: "#7", revision: 1, verdict: "approve" }, method: "tasks.comment",
     server() {
@@ -59,7 +58,8 @@ async function started(kind, { transport, server = CHANGES[kind].server(), slowM
   server.operations[slowMethod] = slow.answer;
   const tools = timedTools(call.handler);
   const answer = tools.call(change.name, change.args, call.heard());
-  return { ...change, answer, server, slow, tools };
+  const again = () => tools.again(change.name, change.args, call.heard());
+  return { ...change, again, answer, server, slow, tools };
 }
 
 const kinds = Object.keys(CHANGES);
@@ -116,6 +116,91 @@ it.each(Object.entries(EARLIER_READ))("says %s ran out of time, and makes it no 
   slow.release();
   await new Promise((resolve) => { setTimeout(resolve, 30); });
   expect(made(server)).toEqual([]);
+  expect(notices()).toEqual([]);
+});
+
+/** Long enough for a repeat to get as far as waiting for the first try. */
+const settled = () => new Promise((resolve) => { setTimeout(resolve, 60); });
+
+it.each(kinds)("says %s may have been made to a repeat that was waiting for it", async (kind) => {
+  const { again, answer, approve, done, made, server, slow, tools } = await started(kind);
+  await approve?.();
+  await slow.asked;
+  const repeat = again();
+  await settled();
+  tools.timeUp();
+  await expect(Promise.all([answer, repeat])).resolves.toEqual([mayHaveHappened, mayHaveHappened]);
+  expect(notices()).toEqual([UNKNOWN]);
+  slow.release();
+  await vi.waitFor(() => expect(notices()).toEqual([expect.stringMatching(done)]));
+  expect(made(server)).toHaveLength(1);
+});
+
+it.each(kinds)("doesn't say %s was never made once the first try was answered with unknown", async (kind) => {
+  const { again, answer, approve, made, server, slow, tools } = await started(kind);
+  await approve?.();
+  await slow.asked;
+  tools.timeUp();
+  await expect(answer).resolves.toEqual(mayHaveHappened);
+  const repeat = again();
+  await settled();
+  tools.timeUp();
+  await expect(repeat).resolves.toEqual(mayHaveHappened);
+  slow.release();
+  await settled();
+  expect(made(server)).toHaveLength(1);
+});
+
+it.each(Object.entries(EARLIER_READ))("says a repeat of %s ran out of time when the first try was never sent", async (kind, read) => {
+  const { again, answer, made, server, slow, tools } = await started(kind, read);
+  await slow.asked;
+  const repeat = again();
+  await settled();
+  tools.timeUp();
+  await expect(Promise.all([answer, repeat])).resolves.toEqual([{ error: "expired" }, { error: "expired" }]);
+  slow.release();
+  await settled();
+  expect(made(server)).toEqual([]);
+  expect(notices()).toEqual([]);
+});
+
+it("says a repeat was never sent when the first try was refused and its own question was still open", async () => {
+  voiceSettings().permissions.answer = "ask";
+  const { again, answer, slow, tools } = await started("an answer to an alert");
+  await press("#voice-action-scrim [data-voice-choice]");
+  await slow.asked;
+  const repeat = again();
+  await settled();
+  slow.release({ lost: Object.assign(new Error("No."), { error_code: "invalid_params" }) });
+  await expect(answer).resolves.toMatchObject({ error: "answer_refused" });
+  await dialog("#voice-action-scrim");
+  tools.timeUp();
+  await expect(repeat).resolves.toEqual({ error: "expired" });
+});
+
+it("starts nothing more for an answer whose reply was lost after its call ended", async () => {
+  const { answer, server, slow, tools } = await started("an answer on an older bridge");
+  await slow.asked;
+  tools.timeUp();
+  await expect(answer).resolves.toEqual(mayHaveHappened);
+  const read = vi.fn(server.operations["tasks.get"]);
+  server.operations["tasks.get"] = read;
+  slow.release({ lost: lostReply });
+  await settled();
+  expect(read).not.toHaveBeenCalled();
+  expect(server.comments).toHaveLength(1);
+  expect(notices()).toEqual([UNKNOWN]);
+});
+
+it("says nothing on the page when time ran out just before an answer was sent", async () => {
+  const { answer, server, slow, tools } = await started("an answer on an older bridge", { slowMethod: "tasks.get" });
+  await slow.asked;
+  // The next thing Build reads is whether it may still send the answer.
+  Object.defineProperty(voiceSettings(), "enabled", { get() { tools.timeUp(); return true; } });
+  slow.release();
+  await expect(answer).resolves.toEqual({ error: "expired" });
+  await settled();
+  expect(server.comments).toEqual([]);
   expect(notices()).toEqual([]);
 });
 

@@ -865,7 +865,8 @@ const sourceFingerprintParts = {
   // #1950: answers only a request voice has been given; RPC call sites are unchanged.
   // #1968: says what makes two changes the same, so a request makes each once; RPC call sites are unchanged.
   // #1978: answering moved here from actionTools. alerts.answer goes through core/alertActions.js; tasks.comment serves older bridges.
-  "core/voiceAgent/requestAnswers.js": ["a4f622cc", "3801b019", "bd2fee08", "4e16a307", "c7d328db", "b66768c1", "2867eac3", "94e31cd0"],
+  // #2000: a comment's reply is still read once its call has ended; RPC call sites are unchanged.
+  "core/voiceAgent/requestAnswers.js": ["7c5497ad", "e567b341", "042e8a15", "d93ea565", "4d13c23b", "954fdacb", "b4ef9174", "acddfdc2"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.

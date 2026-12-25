@@ -80,6 +80,40 @@ impl Talk {
         self.session.ends("completed").await;
     }
 
+    /// "Don't" is lost, and the rest is heard.
+    async fn hears_half_a_request(&mut self) {
+        let began = self.heard();
+        self.loses(PART).await;
+        self.says(20).await;
+        self.is_heard_from(began).await;
+    }
+
+    async fn passes_over_what_it_hears(&mut self) {
+        self.session.hears("ignore").await;
+        self.session.shown("build.speech_ignored").await;
+    }
+
+    /// The user says "hello?" a while later, and the model calls a function.
+    /// Whether the page is told that a part is missing, and the user as well.
+    async fn calls_at_the_next_word(&mut self) -> (bool, bool) {
+        self.says(1200 / BLOCK_MS).await;
+        let began = self.heard();
+        self.says(PART).await;
+        self.is_heard_from(began).await;
+        self.session.model_calls_a_function().await;
+        let mut told = false;
+        loop {
+            self.says(1).await;
+            let next = Duration::from_millis(BLOCK_MS);
+            while let Ok(frame) = timeout(next, self.session.next_frame()).await {
+                told |= frame["kind"] == "build.speech_missed";
+                if frame["kind"] == "response.function_call_arguments.done" {
+                    return (frame["incomplete"] == json!(true), told);
+                }
+            }
+        }
+    }
+
     async fn asks_the_user_to_repeat(&mut self) {
         self.session.shown("build.speech_missed").await;
     }
@@ -237,6 +271,42 @@ async fn a_reply_that_was_only_asked_for_leaves_the_request_half_heard() {
         talk.session.answer(id).await;
         assert_eq!(talk.session.answers().await, 1);
         assert!(talk.calls_for_half_a_request().await, "the button");
+    })
+    .await;
+}
+
+/// The model still has "send that to Ana", and could act on it at any word.
+#[tokio::test]
+async fn half_a_request_that_the_model_passes_over_is_marked_at_the_next_word() {
+    within(async {
+        let mut talk = Talk::open().await;
+        talk.hears_half_a_request().await;
+        talk.passes_over_what_it_hears().await;
+        assert_eq!(talk.calls_at_the_next_word().await, (true, true));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn half_a_request_before_an_announcement_is_marked_at_the_next_word() {
+    within(async {
+        let mut talk = Talk::open().await;
+        talk.hears_half_a_request().await;
+        talk.session.announce("Task 7 is finished.").await;
+        talk.says_what_it_found().await;
+        assert_eq!(talk.calls_at_the_next_word().await, (true, true));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn half_a_request_before_a_noise_is_marked_at_the_next_word() {
+    within(async {
+        let mut talk = Talk::open().await;
+        talk.hears_half_a_request().await;
+        talk.says(1200 / BLOCK_MS).await;
+        talk.passes_over_what_it_hears().await;
+        assert_eq!(talk.calls_at_the_next_word().await, (true, true));
     })
     .await;
 }

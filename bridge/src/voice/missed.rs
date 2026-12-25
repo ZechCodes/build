@@ -14,16 +14,25 @@ pub(super) struct Missed {
     began: Option<u64>,
     /// The model chose not to reply to that speech.
     ignored: bool,
-    /// The model has replied since sound was last lost.
-    replied: bool,
+    /// The user spoke or the model replied since sound was last lost.
+    moved_on: bool,
 }
 
+#[derive(Default)]
 struct Loss {
     at: u64,
     length_ms: u64,
+    /// The model has speech that may lack this sound.
+    half_heard: bool,
     /// The model works on a request that may lack this sound.
     matters: bool,
     told: bool,
+}
+
+impl Loss {
+    fn is_clearly_before(&self, speech: u64) -> bool {
+        speech >= self.at + CLEARLY_AFTER_MS
+    }
 }
 
 impl Missed {
@@ -31,19 +40,13 @@ impl Missed {
         if length_ms == 0 {
             return;
         }
-        let new = self.loss.is_none() || self.replied;
-        self.replied = false;
-        if new {
-            self.loss = Some(Loss {
-                at,
-                length_ms,
-                matters: false,
-                told: false,
-            });
-        } else if let Some(loss) = &mut self.loss {
-            loss.at = at;
-            loss.length_ms += length_ms;
-        }
+        let moved_on = std::mem::take(&mut self.moved_on);
+        // Until the user is told, it stays one loss with what was lost before.
+        self.loss.take_if(|loss| loss.told && moved_on);
+        let loss = self.loss.get_or_insert_default();
+        loss.at = at;
+        loss.length_ms += length_ms;
+        loss.half_heard |= self.began.is_some();
     }
 
     /// The server reports 0 when it does not know where the speech began.
@@ -54,6 +57,10 @@ impl Missed {
             self.began
         };
         self.began = Some(earlier.map_or(at, |began| began.min(at)));
+        self.moved_on = true;
+        if let Some(loss) = &mut self.loss {
+            loss.half_heard |= !loss.is_clearly_before(at);
+        }
     }
 
     pub(super) fn ignored(&mut self) {
@@ -64,11 +71,14 @@ impl Missed {
     pub(super) fn reply_began(&mut self, heard: bool) {
         let began = self.began.take();
         self.ignored = false;
-        self.replied = true;
+        self.moved_on = true;
         let Some(loss) = &mut self.loss else {
             return;
         };
-        if heard && began.is_some_and(|began| began >= loss.at + CLEARLY_AFTER_MS) {
+        let whole = heard && began.is_some_and(|began| loss.is_clearly_before(began));
+        // The model may still act on what it heard half of before, so the user
+        // has to know first.
+        if whole && (loss.told || !loss.half_heard) {
             self.loss = None;
         } else {
             loss.matters |= heard;
@@ -122,6 +132,7 @@ mod tests {
         let mut missed = Missed::default();
         missed.lost(11_500, 80);
         assert!(answers_speech_from(&mut missed, 10_000));
+        assert!(missed.must_tell());
         assert!(!answers_speech_from(&mut missed, 15_000));
     }
 
@@ -141,6 +152,7 @@ mod tests {
         missed.reply_began(true);
         assert!(missed.mark_call());
         assert!(answers_speech_from(&mut missed, 0));
+        assert!(missed.must_tell());
         assert!(!answers_speech_from(&mut missed, 9_000));
     }
 
@@ -154,20 +166,58 @@ mod tests {
         missed.ignored();
         missed.reply_began(false);
         assert!(missed.mark_call());
+        assert!(missed.must_tell());
         assert!(!answers_speech_from(&mut missed, 20_000));
     }
 
     #[test]
-    fn speech_in_two_parts_counts_from_the_first_unless_that_was_ignored() {
-        for (ignored, half_heard) in [(false, true), (true, false)] {
-            let mut missed = Missed::default();
-            missed.speech_started(10_000);
-            missed.lost(11_000, 80);
-            if ignored {
-                missed.ignored();
+    fn speech_in_two_parts_counts_from_the_first() {
+        let mut missed = Missed::default();
+        missed.speech_started(10_000);
+        missed.lost(11_000, 600);
+        assert!(missed.must_tell());
+        assert!(answers_speech_from(&mut missed, 13_000));
+    }
+
+    /// The model still has it, and could act on it at the next word.
+    #[test]
+    fn half_a_request_without_a_reply_counts_until_the_user_is_told() {
+        let announces = |missed: &mut Missed| missed.reply_began(false);
+        let hears_a_noise = |missed: &mut Missed| {
+            missed.speech_started(14_000);
+            missed.ignored();
+        };
+        let loses_more = |missed: &mut Missed| {
+            missed.reply_began(false);
+            missed.lost(14_000, 80);
+        };
+        let between: [fn(&mut Missed); 4] = [Missed::ignored, announces, hears_a_noise, loses_more];
+        for (case, happens) in between.into_iter().enumerate() {
+            let mut lost_its_start = Missed::default();
+            lost_its_start.lost(10_000, 80);
+            lost_its_start.speech_started(10_000);
+            let mut lost_its_end = Missed::default();
+            lost_its_end.speech_started(10_000);
+            lost_its_end.lost(11_000, 80);
+            for mut missed in [lost_its_start, lost_its_end] {
+                happens(&mut missed);
+                assert!(answers_speech_from(&mut missed, 20_000), "{case}");
+                assert!(missed.must_tell(), "{case}");
+                assert!(!answers_speech_from(&mut missed, 30_000), "{case}");
             }
-            assert_eq!(answers_speech_from(&mut missed, 13_000), half_heard);
         }
+    }
+
+    #[test]
+    fn being_told_of_one_loss_does_not_cover_a_later_request() {
+        let mut missed = Missed::default();
+        missed.lost(5_000, 600);
+        assert!(missed.must_tell());
+        missed.speech_started(20_000);
+        missed.lost(20_500, 80);
+        missed.ignored();
+        assert!(answers_speech_from(&mut missed, 30_000));
+        assert!(missed.must_tell());
     }
 
     #[test]

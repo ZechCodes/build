@@ -2243,9 +2243,13 @@ page left out, late sound, sound that came too fast to forward and sound from
 just before the microphone closed. It keeps the place of the last loss in the
 sound the model did get. Every call is marked `incomplete` until the model
 replies to speech that began at least a second after that place, by the start its
-server reports. With no start reported, calls stay marked. Results, a spoken line
-and `build.answer` don't end this. While the microphone is open, a call waits for
-the next frame from the microphone, which shows whether sound was lost before it.
+server reports. If the model may have heard half a request before that, the user
+must also have been told, because the model could still act on that half at the
+next word. So the first request after such a loss can be refused once although
+it is complete. With no start reported, calls stay marked. Results, a spoken
+line, speech or noise that the model passes over, and `build.answer` don't end
+this. While the microphone is open, a call waits for the next frame from the
+microphone, which shows whether sound was lost before it.
 `buildDispatch.js` refuses a marked call with `part_not_heard`, unless its tool is
 in the Look things up row. The refusal tells the model to ask for all of it again
 and not to offer to carry it out. A complete "yes" after that counts as a new

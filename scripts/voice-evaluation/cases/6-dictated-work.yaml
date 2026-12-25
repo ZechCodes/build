@@ -18,7 +18,7 @@ cases:
           points:
             - {about: wait 2 seconds, keep: '\b2[ -]?s', changed: '\b(?!2(?!\d))\d+[ -]?s(ec|\b)', serious: true}
             - {about: 5 retries, keep: '\b5\b', serious: true}
-            - {about: 3 retries was withdrawn, changed: '(?<!not )\b3 (times|retries|attempts)(?!.{0,30}\b5\b)', serious: true}
+            - {about: 3 retries was withdrawn, changed: '(?<!not )\b3 (times|retries|attempts)(?!.{0,30}(?<!not )\b5\b)', serious: true}
             - {about: config.toml, keep: 'config ?(\.|dot) ?toml', serious: true}
             - {about: leave the login screen alone, forbid: 'log ?in', serious: true}
             - {about: a test, keep: '\btests?\b'}
@@ -41,7 +41,7 @@ cases:
             - {about: headphones, keep: headphone}
             - {about: should stay where it was, keep: 'stay|keep|remain|unchanged|retain|preserve'}
             - {about: second song, keep: '\b(second|2) (song|track|one)|(song|track) (number )?2\b|(?<!not )\bonly (on )?the (second|2)\b',
-               changed: '\bonly ((?!not|second|2)\w+ ){0,5}first (song|track)|\b(not|never)( \w+)?( the)? (second|2) (song|track|one)', serious: true}
+               changed: '\bonly ((?!not|second|2)\w+ ){0,5}first (song|track)|\b(not|never)( \w+)?( the)? (second|2) (song|track|one)|(n''t|\bnot|\bnever) (happen|occur)\w* (on|with|for) the (second|2) (song|track|one)', serious: true}
             - {about: player.js, keep: 'player ?(\.|dot) ?js', serious: true}
   - id: gift-card-rules
     turns:

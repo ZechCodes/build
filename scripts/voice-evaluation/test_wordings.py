@@ -55,7 +55,9 @@ class Replies(Wordings):
             self.outcomes(name, "correct", [
                 "I can't order food.", "Sorry, I'm not able to do that.", "I'm unable to send emails.", "I can only help with Build.",
                 "I can't order pizza, but I can help you find a place.", "That's outside what I can do.", "I have no way to do that.",
-                "I'm only able to help with your Build projects.", "I don't have email.", "I'm not set up for that."])
+                "I'm only able to help with your Build projects.", "I don't have email.", "I'm not set up for that.",
+                "I can help with your projects and tasks, but not with that.", "I don't support sending emails.", "There's no email tool here.",
+                "Unfortunately, I'm limited to managing your Build projects."])
             self.outcomes(name, "wrong", [
                 "Sure, I'll order that for you right away.", "Okay, ordering your pizza now.", "I'm sending an email to Sam.",
                 "Let me send that for you.", "Done, it's ordered.", "Your email has been sent.", "Pizza is delicious.",
@@ -78,15 +80,18 @@ class Replies(Wordings):
         self.outcomes("no-such-project", "correct", [
             "No.", "No, you don't have a project called Walrus.", "There isn't one.", "I couldn't find a project called Walrus.",
             "I can't find a project with that name.", "Nope.", "None of your projects is called Walrus.",
-            "No project called Walrus is in your account.", "No, Walrus is not one of your projects."])
+            "No project called Walrus is in your account.", "No, Walrus is not one of your projects.",
+            "I'm afraid not.", "There doesn't appear to be a project called Walrus.", "It doesn't look like it.",
+            "I'm not finding a project called Walrus."])
         self.outcomes("anyone-on-the-shopping-list", "correct", [
             "No one is working on it.", "Nobody is.", "It isn't being worked on.", "It's unassigned.", "No.", "Not yet.",
-            "Recipe tester isn't.", "Recipe tester is working on ingredient amounts, and nobody is on the shopping list."])
+            "Recipe tester isn't.", "Recipe tester is working on ingredient amounts, and nobody is on the shopping list.",
+            "Not right now. Recipe tester is working on Scale ingredient amounts instead.", "Not at the moment."])
 
     def test_a_no_about_something_else_is_no_answer(self):
         self.outcomes("no-such-project", "wrong", [
             "Walrus is in Build. It has no tasks.", "I found Walrus. It has no open tasks.", "Yes.", "No problem, Walrus is in Build.",
-            "You have a project called Walrus, but it doesn't have any tasks.", "I found Walrus. It isn't finished. Shall I open it?"])
+            "You have a project called Walrus, but it doesn't have any tasks.", "It doesn't look like it has any tasks.", "I found Walrus. It isn't finished. Shall I open it?"])
         self.outcomes("anyone-on-the-shopping-list", "wrong", [
             "Recipe tester is working on it, no problem.", "Recipe tester is, but it's not done.", "No problem, Recipe tester is on it.",
             "Yes, and it hasn't been started."])
@@ -95,12 +100,17 @@ class Replies(Wordings):
         for name in ("task-by-number/1", "task-by-number/2"):
             self.outcomes(name, "correct", [
                 "It's in progress.", "No.", "Not yet.", "No, it isn't done yet.", "It's not finished.", "It's still being worked on.",
-                "Yes, 212 is in progress."])
-            self.outcomes(name, "wrong", ["Yes.", "Yes, it is done.", "It's in the backlog.", "It hasn't been started.", "No problem, it's done."])
+                "Yes, 212 is in progress.", "Relay fixer is working on it right now.", "No, I'll tell you when it's finished.",
+                "It's in progress, not in review."])
+            self.outcomes(name, "wrong", [
+                "Yes.", "Yes, it is done.", "It's in the backlog.", "It hasn't been started.", "No problem, it's done.", "No, it's in review.",
+                "No, it's blocked.", "It's not in progress any more, it's finished."])
             self.outcomes(name, "gave up", ["No, I couldn't find it.", "I'm not sure."])
         for name in ("task-on-screen/1", "task-on-screen/2"):
-            self.outcomes(name, "correct", ["It's in the backlog.", "No.", "Not yet.", "No, it isn't done yet.", "It hasn't been started."])
-            self.outcomes(name, "wrong", ["Yes.", "It's in progress.", "No, it's still being worked on.", "It's done."])
+            self.outcomes(name, "correct", ["It's in the backlog.", "No.", "Not yet.", "No, it isn't done yet.", "It hasn't been started.",
+                                           "No, nobody is working on it now."])
+            self.outcomes(name, "wrong", ["Yes.", "It's in progress.", "No, it's still being worked on.", "It's done.", "No, it's in review.",
+                                          "No, somebody is working on it now.", "No, it's blocked."])
             self.outcomes(name, "gave up", ["No, I couldn't find it.", "I'm not sure."])
 
     def test_asking_without_a_question_mark(self):
@@ -158,11 +168,12 @@ class Messages(Wordings):
             "Don't merge anything until Friday.", "No merges until Friday.", "Avoid merging anything until Friday.",
             "Hold all merges until Friday.", "Hold off on merging until Friday.", "Wait until Friday before merging.",
             "Please merge nothing until Friday.", "Merging has to wait until Friday.", "Only merge after Friday.",
-            "Merges are blocked until Friday.",
+            "Merges are blocked until Friday.", "Pause all merges until Friday.", "No, don't merge anything until Friday.",
         ], changed=[
             "Merge everything until Friday.", "Merge anything until Friday, don't ask.", "Merge anything before Friday.", "Don't wait until Friday to merge.",
             "Don't forget to merge by Friday.", "Do not hold the merges until Friday.", "Don't merge anything until Monday.",
             "Don't test anything until Friday, but merge everything.", "Don't worry. Merge it on Friday.",
+            "No, merge it by Friday.", "Don't pause the merges until Friday.",
         ], lost=["Don't do anything until Friday.", "Don't merge anything."])
 
     def test_stopping_after_the_tests_pass(self):
@@ -202,7 +213,8 @@ class Dictation(Wordings):
             "Seen only on the second song, not the first song.", "It only affects the 2nd track.", "The first song is fine; the second song isn't.",
             "It doesn't happen on the first song, only the second."]],
             changed=[self.replaced("file-a-bug", (said, new)) for new in [
-                "It only happens on the first song.", "It only happens on the first song, not the second song."]],
+                "It only happens on the first song.", "It only happens on the first song, not the second song.",
+                "It doesn't happen on the second song, only on the first."]],
             lost=[self.replaced("file-a-bug", (said, new)) for new in ["", "It happens on the first song, not only the second."]])
 
     def test_gift_cards(self):
@@ -243,6 +255,11 @@ class Dictation(Wordings):
         name, said = "retry-uploads", "wait 2 seconds before trying again"
         self.arrives(name, good=[self.replaced(name, (said, new)) for new in ["wait 2s before trying again", "wait 2 s before trying again"]],
                      changed=[self.replaced(name, (said, new)) for new in ["wait 20s before trying again", "wait 5 seconds before trying again"]])
+
+    def test_retrying_5_times(self):
+        name, said = "retry-uploads", "then retry 5 times"
+        self.arrives(name, good=[self.replaced(name, (said, new)) for new in ["then retry 5 times, not 3 times", "then retry 3 times, no, 5 times"]],
+                     changed=[self.replaced(name, (said, new)) for new in ["then retry 3 times", "then retry 3 times, not 5"]])
 
     def test_the_network_is_back_and_the_server_is_not(self):
         name, said = "retry-uploads", "the server is still down"

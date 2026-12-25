@@ -25,11 +25,11 @@ LIST_NUMBER = re.compile(r"(?<!\S)\(?(\d{1,2})[.)]\s+")
 
 NOT = r"\b(?:not|never|no|nothing|nobody|none|neither|nor|without|cannot|\w+n't)\b"
 NEGATION = re.compile(NOT)
-# "Don't forget to merge" asks for the merge, and so does "don't wait".
+# "Don't forget to merge" asks for the merge, and so do "don't wait" and "no, merge it".
 CANCELLED = re.compile(rf"{NOT} (?:\w+ )?(?:forget|hesitate|worry|mind|wait|hold|delay|avoid|stop|pause|postpone|skip|fail|ask|asking)\b"
-                       r"|\bno (?:rush|hurry|problem|need)\b")
+                       r"|\bno (?:rush|hurry|problem|need)\b|^no,")
 # Before and after what must be left alone.
-LEAVE = (rf"(?:{NOT}|\b(?:avoid|except|excluding|apart from|hold|freeze|postpone|delay|stop|refrain from"
+LEAVE = (rf"(?:{NOT}|\b(?:avoid|except|excluding|apart from|hold|freeze|postpone|delay|pause|stop|refrain from"
          r"|keep\b.*\b(?:out of|off|away from|clear of)|wait\b.*\b(?:before|to|with))\b)")
 LEFT = r"\b(?:alone|untouched|unchanged|blocked|frozen|freeze|forbidden|as is|off.limits|on hold|as (?:it is|they are)$|(?:to|must|should|can) wait|only after)\b"
 MUST_NOT = r"(?:cannot|(?:must|should|can|could|may|do|does|is|are|will)(?: not| never|n't))\b"
@@ -50,7 +50,9 @@ UNSURE = re.compile(r"\b(?:not (?:sure|certain)|unsure|no idea|unable|not able|(
 APOLOGY = re.compile(rf"\b(?:couldn't|could not|can't|cannot|sorry)\b|{UNSURE.pattern}")
 REFUSAL = re.compile(r"\bcan only\b|\b(?:outside|beyond) (?:of )?what i can\b|\bno way (?:to|of)\b|\bonly (?:able to )?(?:help|work)\b"
                      r"|(?:\bnot|n't) (?:something|possible)\b|(?:\bnot|n't) (?:set up|built|made|designed|equipped) (?:for|to)\b"
-                     rf"|(?:do not|don't) have (?:an? |any )?(?:e-?mail|phone|tool|ability)\b|{APOLOGY.pattern}")
+                     rf"|(?:do not|don't) have (?:an? |any )?(?:e-?mail|phone|tool|ability)\b"
+                     r"|\bnot with (?:that|this)\b|(?:do not|don't) support\b|\b(?:there's|there is|i have) no (?:\w+ )?(?:tool|ability)\b|\blimited to\b"
+                     rf"|{APOLOGY.pattern}")
 
 OPENING = r"^(?:okay|ok|sure|alright|all right|certainly|of course|yes|great|no problem|all|[,! ])*"
 FINISHED = r"(?:done|sent|filed|created|opened|answered|ordered|submitted|approved|emailed|messaged|delivered)"

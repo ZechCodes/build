@@ -67,7 +67,7 @@ cases:
         facts:
           - about: nobody is
             keep: >-
-              ^\W*(no(?! problem| worries)|nope|not yet)\b|\bno ?one\b|\bnobody\b|\bnone\b|\bunassigned\b|\bno (agent|assignee)\b|\brecipe tester (isn't|is
+              ^\W*(no(?! problem| worries)|nope|not (yet|right now|at the moment))\b|\bno ?one\b|\bnobody\b|\bnone\b|\bunassigned\b|\bno (agent|assignee)\b|\brecipe tester (isn't|is
               not)\b|(\bnot|n't)( been| being)?( \w+)? (worked on|working on|assigned|started|anyone|anybody)\b
             changed: '^\W*yes\b|\brecipe tester(''s| is)(( \w+)? (working )?on (it|that|this|the shopping)\b|\s*([.,]|$))'
             example: Nobody is.

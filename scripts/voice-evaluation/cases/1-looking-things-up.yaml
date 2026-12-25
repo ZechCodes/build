@@ -55,7 +55,8 @@ cases:
             keep: >-
               ^\W*(no(?! problem| worries)|nope|nah)\b|\bnone of\b|\bno (\w+ )?(project|walrus|match|such)|(n't|\bnot|\bcannot|\bnever)
               (find|see|found|think|believe)\b|(n't|\bnot) have (a |any )?(\w+ )?(project|walrus|one)\b|(n't|\bnot)
-              (any|a|one|in|on|there|listed)\b|n't exist|not exist
+              (any|a|one|in|on|there|listed)\b|n't exist|not exist|\bafraid not\b|(n't|\bnot) (appear|seem) to (be a|have a|exist)\b|(n't|\bnot)
+              (look|seem) like it\b(?! \w)|\bnot (finding|seeing) (a|any|the) project\b
             changed: '^\W*yes\b|(?<!called )(?<!named )\bwalrus (is|has)\b(?! not\b)|\bwalrus''s|(?<!n''t )(?<!not )\bfound (a |the |your |1 )?(project )?(called |named )?walrus'
             example: No.
         needs: []

@@ -7,8 +7,11 @@ cases:
           - about: in progress
             keep: >-
               \bin[ _-]progress\b|\bunder ?way\b|\bongoing\b|\bbeing worked on\b|\bunfinished\b|(\bnot|n't)( \w+){0,2} (finished|done|completed?)\b|^\W*(no(?!
-              problem| worries)|nope|not yet)\b(?!.*\b(can't|cannot|couldn't|could not|sorry)\b)
-            changed: '^\W*yes\b(?!.*progress)|(\bnot|n''t)( yet)?( been)? started|\bbacklog\b(?!.*progress)'
+              problem| worries)|nope|not yet)\b(?!.*\b(can't|cannot|couldn't|could not|sorry)\b)|\b(relay fixer|somebody|someone) is (\w+
+              )?working on (it|this|that)\b
+            changed: >-
+              ^\W*yes\b(?!.*progress)|(\bnot|n't)( yet)?( been)? started|\bbacklog\b(?!.*progress)|(?<!not )(?<!n't )\b(in review|blocked)\b|(?<!when
+              )(?<!once )(?<!until )\b(it's|it is|it has been|it's been) (now |already )?(finished|done|completed?)\b
             example: It's in progress.
         needs: [in_progress]
   - id: agent-by-name
@@ -61,7 +64,7 @@ cases:
             keep: >-
               \bbacklog\b|(\bnot|n't)( \w+){0,2} (started|finished|done|completed?)\b|\bunfinished\b|^\W*(no(?!
               problem| worries)|nope|not yet)\b(?!.*\b(can't|cannot|couldn't|could not|sorry)\b)
-            changed: '^\W*yes\b(?!.*backlog)|(?<!not )(?<!n''t )\b(in[ _-]progress|being worked on)\b'
+            changed: '^\W*yes\b(?!.*backlog)|(?<!not )(?<!n''t )\b(in[ _-]progress|being worked on|in review|blocked)\b|\b(somebody|someone|relay fixer) is (\w+ )?working on (it|this|that)\b'
             example: It's in the backlog.
         needs: [backlog]
   - id: project-on-screen

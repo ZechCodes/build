@@ -562,8 +562,10 @@ async fn a_page_is_told_of_ignored_speech_once_it_takes_notices() {
 
     crate::voice::send_ignored_speech(&mut provider).await;
     crate::voice::send_synthetic_response(&mut provider, 97).await;
-    let after_ignored = talker.frame(&conversation.attempt).await;
-    assert_eq!(after_ignored["kind"], "response.output_audio.delta");
+    for _ in 0..2 {
+        let reply = talker.frame(&conversation.attempt).await;
+        assert_eq!(reply["kind"], "response.output_audio.delta");
+    }
 
     for (seq, kind) in ["build.notices", "heartbeat"].into_iter().enumerate() {
         let frame = json!({"v": 1, "stream": conversation.stream, "seq": seq, "kind": kind});

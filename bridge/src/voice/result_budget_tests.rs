@@ -213,7 +213,7 @@ async fn results_that_are_too_long_together_end_the_turn_and_not_the_session() {
 #[tokio::test]
 async fn an_earlier_page_keeps_voice_when_results_are_too_long() {
     timeout(DEADLINE, async {
-        let mut session = Session::open_earlier_page(fixture()["definitions"].clone()).await;
+        let mut session = Session::connect(fixture()["definitions"].clone()).await;
         let calls = answered_calls(&mut session, 1, 2).await;
         for event in overflow(1, calls.iter()) {
             tell(&mut session, event).await;

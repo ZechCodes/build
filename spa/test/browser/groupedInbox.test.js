@@ -13,9 +13,9 @@ const groupsIn = (list, stack) => list.locator(`.${stack} > [data-inbox-group]:n
   .evaluateAll(nodes => nodes.map(node => node.dataset.inboxGroup));
 
 // The shared pointer feedback paints a light inset shadow over buttons; inbox surfaces paint their own shade instead.
+// A heading's is its section's (inboxHeadingHover.test.js).
 async function expectOneHoverPaint(page, list) {
-  for (const selector of ["#group-unread .conversation-row button", "[data-inbox-group=unread] .conversation-heading",
-    "[data-inbox-mark-read]"]) {
+  for (const selector of ["#group-unread .conversation-row button", "[data-inbox-mark-read]"]) {
     const surface = list.locator(selector).first();
     await surface.hover();
     expect(await surface.evaluate(el => getComputedStyle(el).boxShadow), selector).toBe("none");

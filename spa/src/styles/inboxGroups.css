@@ -81,9 +81,26 @@
 .conversation-mark-read { display:flex; align-items:center; gap:5px; height:26px; padding:0 8px; border:0;
   border-radius:7px; background:none; font:inherit; font-size:11.5px; font-weight:500; white-space:nowrap;
   color:var(--secondary, var(--ink2)); cursor:pointer; }
-.conversation-mark-read:hover:not([aria-disabled=true]) { color:var(--text, var(--ink)); }
 .conversation-mark-read svg { width:14px; height:14px; }
 .conversation-mark-read[aria-disabled=true] { opacity:.55; cursor:progress; }
+/* The heading's hover is painted by its section, in a row's shape and shade, so it lasts while the pointer is on the
+   buttons lying over the bar. It stands a little wider than the rows: the count ends where they do. */
+[data-inbox-group]::before { content:""; grid-area:1 / 1 / 2 / -1; align-self:stretch; pointer-events:none;
+  margin:2px calc(var(--bar-end) - 6px) 2px calc(var(--bar-start) - 6px); border-radius:8px; }
+@media (hover:hover) {
+  [data-inbox-group]:has(> :is(.conversation-heading, .conversation-project-tools, .conversation-mark-read):hover)::before {
+    background-color:var(--inbox-hover-shade, var(--hover)); }
+  #inbox-list :is(.conversation-project-tools, .conversation-mark-read):hover:not([aria-disabled=true]) {
+    color:var(--text, var(--ink)); background:color-mix(in srgb, currentColor 12%, transparent); box-shadow:none; }
+}
+/* A tap leaves :hover standing where nothing hovers. */
+@media (hover:none) {
+  #inbox-list .conversation-project-tools:hover:not(:active) { color:var(--dim); background:none; box-shadow:none; }
+}
+/* The shared press feedback would fill the square bar, and its filter lifts the bar over the buttons and the count. */
+#inbox-list .conversation-heading:is(:hover, :active) { box-shadow:none; filter:none; }
+[data-inbox-group]:has(> .conversation-heading:active)::before { background-color:var(--inbox-hover-shade, var(--hover));
+  box-shadow:inset 0 0 0 999px var(--inbox-hover-shade, var(--hover)); }
 .conversation-fold { grid-column:1 / -1; min-width:0; padding:0 var(--bar-end) 4px var(--bar-start); }
 .conversation-fold[aria-hidden=true] { display:none; }
 .conversation-empty { margin:2px 0 10px 24px; color:var(--dim); font-size:12px; }
@@ -92,9 +109,8 @@
 .conversation-row [data-conversation-key] { display:grid; grid-template-columns:16px minmax(0,1fr) auto;
   grid-template-rows:auto auto; gap:3px 8px; align-items:center; padding:7px 8px; border:1px solid transparent; }
 /* One hover paint: the shared pointer feedback's light inset shade would otherwise sit over this one. */
-.conversation-row:hover [data-conversation-key]:not([aria-current]), .conversation-heading:hover,
-.conversation-mark-read:hover:not([aria-disabled=true]) { background-color:var(--inbox-hover-shade, var(--hover));
-  box-shadow:none; }
+.conversation-row:hover [data-conversation-key]:not([aria-current]) {
+  background-color:var(--inbox-hover-shade, var(--hover)); box-shadow:none; }
 .conversation-row [data-conversation-key][aria-current] { background-color:var(--selected, var(--accent-soft));
   border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
 .conversation-row [data-conversation-key][aria-current] :is(.conversation-name, .conversation-icon) { color:var(--selected-text, var(--accent)); }
@@ -143,7 +159,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
    nothing here plays at first paint or on a cache update. */
 @media (prefers-reduced-motion:no-preference) {
   .conversation-heading-label > svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
-  .conversation-row [data-conversation-key], .conversation-heading, .conversation-mark-read, .inbox-tool {
+  .conversation-row [data-conversation-key], [data-inbox-group]::before, .conversation-mark-read, .inbox-tool {
     transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
       border-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
       color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }

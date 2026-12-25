@@ -27,7 +27,7 @@ export const PDF_MAX_BYTES = 33_554_432;
 const PDF_NOT_LOADED = Object.freeze({ phase: "failed", reason: "The PDF viewer could not be loaded" });
 
 /** Nothing a PDF needs is loaded before one is opened. */
-const openPdf = (opening) => loadChunk(() => import("./pdfPreview.js"))
+const openPdf = (opening) => loadChunk("pdfPreview", () => import("./pdfPreview.js"))
   .then(({ openPdfPreview }) => openPdfPreview(opening))
   .catch(() => ({ refusal: PDF_NOT_LOADED }));
 

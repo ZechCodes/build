@@ -8647,7 +8647,11 @@ picture decoders are files of our own build and no part of the first load
 (`planning/v2/PDF.js Dependency Review.md`). A PDF is untrusted, so
 `pdfLibrary.js` starts the worker itself: where PDF.js would fall back to reading
 the file on the page, the preview says the viewer could not be loaded and offers
-Retry. Pages are pictures only. Links, forms and text have no layer, so nothing
+Retry. `loadChunk.js` makes Retry ask again for a script or stylesheet of the
+viewer that never arrived, which some browsers and the build's own loader
+otherwise refuse until the page is reloaded. It cannot do that for a file the
+viewer imports, so the viewer imports only files the app has already loaded.
+Pages are pictures only. Links, forms and text have no layer, so nothing
 in the file can be pressed, run or submitted, and nothing can be selected or
 searched either. `pdfPages.js` gives every page its place at once and a canvas
 only while it is near the view, one drawn at a time, at most 2^23 pixels each.

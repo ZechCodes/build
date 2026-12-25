@@ -32,11 +32,14 @@ const APPLIES = {
 export const recordingBecomesText = (settings, hears) =>
   settings?.ready === true && APPLIES[settings.mode]?.(hears) === true;
 
+/** This machine's calls, on whichever connection it has when each is made. */
+export const machineCall = (deviceId) => (...asked) => knownDeviceContext(deviceId).rpc(...asked);
+
 /** Watch one machine's settings. `onChange()` hears everything that could move
  *  what `becomesText` answers, and `onError(error)` a read that failed: the
  *  settings held before it go on standing. */
 export function watchTranscription(deviceId, onChange, {
-  call = (...asked) => knownDeviceContext(deviceId).rpc(...asked), onError = () => {},
+  call = machineCall(deviceId), onError = () => {},
 } = {}) {
   let settings = null;
   const record = watchSettingsRecord(transcriptionAddress(deviceId), (held) => {

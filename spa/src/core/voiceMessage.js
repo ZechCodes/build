@@ -10,11 +10,10 @@ import { composerExpansionOf } from "./composerExpansion.js";
 import { composerPartIds, paintPrimaryButton } from "./composer.js";
 import { mountComposerVoice } from "./composerVoice.js";
 import { primaryAction } from "./composerAction.js";
-import { knownDeviceContext } from "./deviceContexts.js";
 import { notifyError } from "./notify.js";
 import { addToDraft, recordingTextFor } from "./recordingText.js";
 import { deviceModelsAddress, watchSettingsRecord } from "./settingsRecords.js";
-import { watchTranscription } from "./transcriptionSettings.js";
+import { machineCall, watchTranscription } from "./transcriptionSettings.js";
 import { releaseVoiceRecorder, voiceRecorderFor } from "./voiceRecordings.js";
 import { TRANSCRIBED_MAX_MS } from "./wavRecording.js";
 
@@ -51,7 +50,7 @@ export function mountVoiceMessage(root, {
   const hears = () => (catalog ? canListen(catalog).enabled : null);
   const becomesText = () => transcription.becomesText(hears());
   const availability = () => (becomesText() ? DICTATES : canListen(catalog));
-  const transcribe = () => text.start((...asked) => knownDeviceContext(deviceId).rpc(...asked));
+  const transcribe = () => text.start(machineCall(deviceId));
 
   const TEXT_STEPS = {
     none: () => { if (recorder.state().phase === "ready" && !sending && becomesText()) void transcribe(); },

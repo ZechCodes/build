@@ -20,7 +20,7 @@ const pause = (milliseconds, signal) => new Promise((resolve, reject) => {
 });
 
 /** The machine's answer about a job, or null when it could not be asked. */
-async function ask(call, jobId) {
+async function jobAnswer(jobId, call) {
   try {
     return await call("transcription.status", { job_id: jobId });
   } catch (error) {
@@ -34,7 +34,7 @@ async function followed(call, started, { signal, pollMs }) {
   let lost = 0;
   while (answer?.state === "running" || (!answer && lost < LOST_ANSWERS_MAX)) {
     await pause(pollMs, signal);
-    answer = await ask(call, started.job_id);
+    answer = await jobAnswer(started.job_id, call);
     lost = answer ? 0 : lost + 1;
   }
   if (!answer) throw new Error(NO_ANSWER);

@@ -112,6 +112,11 @@ impl ProbedModel for BudgetedModel {
         if item["type"] == "function_call_output" {
             self.go_on(socket).await;
         }
+        // It says the line it was given.
+        if event["type"] == "response.create" {
+            self.begin(socket).await;
+            finish_synthetic_reply(socket, self.turn).await;
+        }
     }
 }
 

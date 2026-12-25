@@ -17,7 +17,7 @@ const TITLES = {
 
 /** Six projects, each with more tasks than one answer holds. */
 function longLists(title = TITLES.English) {
-  const feed = feedOf("beast", PLACES);
+  const feed = { ...feedOf("beast", PLACES), devices: world.account.feed.devices };
   world.account.feed = feed;
   world.account.tasks = Object.fromEntries(feed.projects.map(({ id }, at) =>
     [id, Array.from({ length: 90 }, (_, row) => task(`t${at}-${row}`, at * 100 + row + 1, `${title} ${row + 1}`))]));
@@ -102,5 +102,6 @@ it("says why a request was dropped when the results are too long anyway, and goe
   expect(document.querySelector("#notices").textContent).toContain("Ask for less at a time.");
   expect(document.querySelector("#notices").textContent).not.toMatch(/token|4096|unavailable/u);
   await vi.waitFor(() => expect(spoken()).toEqual([expect.stringContaining(`${line}.`)]));
+  await vi.waitFor(() => expect(toldModel().at(-1)).toMatchObject({ type: "response.create" }));
   await goesOn(live);
 });

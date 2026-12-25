@@ -5,7 +5,7 @@ const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
-const CAPTURE_STALL_MS = 1000;
+const CAPTURE_STALL_MS = 1500;
 // Chromium never frees a context that closes while its worklets still run.
 const WORKLET_END_MS = 100;
 const VOICE_BLOCKS = 2;
@@ -207,7 +207,8 @@ export function startVoiceAudio(options = {}) {
     listenForInterruption(data.level);
     // The serialized sender may still own its copy when the worklet reuses
     // the original transfer buffer for a subsequent capture block.
-    if (current() && onCapture?.(new Uint8Array(data.buffer.slice(0)), current) === false) fail("audio_stalled");
+    const recorded = { at: now - age * 1000, end: data.capturedAt };
+    if (current() && onCapture?.(new Uint8Array(data.buffer.slice(0)), current, recorded) === false) fail("audio_stalled");
   }
 
   function onCaptureMessage({ data }) {

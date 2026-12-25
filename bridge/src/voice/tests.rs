@@ -1,5 +1,5 @@
 use super::wire::{ClientFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
-use super::{Failure, Output, Uplink};
+use super::{uplink::Arrival, Failure, Output, Uplink};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 use std::time::Duration;
@@ -27,7 +27,7 @@ fn rejects_wrong_stream_replay_unknown_fields_and_noncanonical_audio() {
     assert!(wire.receive(&encode(&frame)).is_err());
     frame["audio"] = pcm;
     assert!(matches!(wire.receive(&encode(&frame)).unwrap(),
-        ClientFrame::Input { start: 0, pcm } if pcm == vec![27; BLOCK_BYTES]));
+        ClientFrame::Input { start: 0, pcm, at: None } if pcm == vec![27; BLOCK_BYTES]));
     assert!(wire.receive(&encode(&frame)).is_err());
 }
 
@@ -37,23 +37,35 @@ fn rejects_oversized_input_before_parsing() {
     assert!(wire.receive(&vec![b' '; 16 * 1024 + 1]).is_err());
 }
 
+/// What a page without a clock sends.
+fn untimed(now: Instant) -> Arrival {
+    Arrival {
+        at: None,
+        now,
+        now_ms: 0,
+    }
+}
+
 #[test]
 fn input_sheds_a_300ms_batch_and_accepts_the_next_live_block() {
     let started = Instant::now();
     let mut uplink = Uplink::new(started);
     let offset = |block| block * BLOCK_SAMPLES as u64;
-    assert!(uplink.accept(offset(0), started).unwrap());
+    assert!(uplink.accept(offset(0), untimed(started)).unwrap());
 
     let resumed = started + Duration::from_millis(300);
     for block in 1..=8 {
-        assert_eq!(uplink.accept(offset(block), resumed).unwrap(), block <= 3);
+        assert_eq!(
+            uplink.accept(offset(block), untimed(resumed)).unwrap(),
+            block <= 3
+        );
     }
     assert!(matches!(
-        uplink.accept(offset(8), resumed),
+        uplink.accept(offset(8), untimed(resumed)),
         Err(Failure::Protocol)
     ));
     assert!(uplink
-        .accept(offset(9), resumed + Duration::from_millis(40))
+        .accept(offset(9), untimed(resumed + Duration::from_millis(40)))
         .unwrap());
 }
 
@@ -63,7 +75,9 @@ fn input_accepts_a_point_one_percent_fast_capture_clock_for_over_a_day() {
     let mut uplink = Uplink::new(started);
     for block in 0..2_200_000 {
         let at = started + Duration::from_nanos(block * 39_960_040);
-        assert!(uplink.accept(block * BLOCK_SAMPLES as u64, at).unwrap());
+        assert!(uplink
+            .accept(block * BLOCK_SAMPLES as u64, untimed(at))
+            .unwrap());
     }
 }
 
@@ -74,7 +88,7 @@ fn persistent_input_flood_exhausts_the_separate_arrival_budget() {
     let mut denied = None;
     for block in 0..100 {
         let at = started + Duration::from_millis(block * 10);
-        if let Err(error) = uplink.accept(block * BLOCK_SAMPLES as u64, at) {
+        if let Err(error) = uplink.accept(block * BLOCK_SAMPLES as u64, untimed(at)) {
             assert!(matches!(error, Failure::SlowPeer));
             denied = Some(block);
             break;
@@ -124,6 +138,7 @@ async fn a_physically_stuck_voice_socket_still_hits_the_write_deadline() {
         wire: Wire::new(Uuid::new_v4()),
         is_live: || true,
         takes_notices: false,
+        patience: IO_DEADLINE,
     };
     let delta = STANDARD.encode([37; BLOCK_BYTES]);
     let started = Instant::now();

@@ -257,10 +257,10 @@ async function staysLiveThroughRenewal() {
   console.log("PASS voice stayed live through a session renewal");
 }
 
-// The bridge drops a voice session that goes six seconds without a sign of life.
+// The bridge drops a voice session that goes ten seconds without a sign of life.
 async function staysLivePastTheLease() {
   const { at } = await providerEvent("opened", { session: 1 });
-  await until("three leases of live voice", () => Date.now() - at > 18_000, 20_000);
+  await until("three leases of live voice", () => Date.now() - at > 30_000, 32_000);
   assert.equal(await page.locator('#toolbar .voice-active[data-connection="live"]').count(), 1);
   assert.equal((await providerEvents()).some(({ event }) => event === "closed"), false);
   console.log("PASS voice stayed live well past the bridge's lease");

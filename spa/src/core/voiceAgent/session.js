@@ -17,9 +17,9 @@ export function connectVoiceSession({
   const audio = startAudio({
     signal, onMicLevel, onPlaybackLevel, onHeard, onFailure, stopWhenHidden,
     onBargeIn: () => { if (current() && canPlay()) stream?.interrupt(); },
-    onCapture: (pcm, generationCurrent) => {
+    onCapture: (pcm, generationCurrent, recorded) => {
       const allowed = () => current() && canSend() && generationCurrent();
-      return !allowed() || stream?.sendAudio(pcm, allowed) === true;
+      return !allowed() || stream?.sendAudio(pcm, allowed, recorded) === true;
     },
     onConsumed: (id, played, samples) => stream?.consumed(id, played, samples) ?? false,
   });

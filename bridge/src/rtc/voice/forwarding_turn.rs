@@ -23,7 +23,9 @@ use ::rtc::turn::proto::lifetime::Lifetime;
 use ::rtc::turn::proto::peeraddr::PeerAddress;
 use ::rtc::turn::proto::relayaddr::RelayedAddress;
 use tokio::net::UdpSocket;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 pub(super) struct ForwardingTurn {
     pub(super) url: String,
@@ -33,23 +35,29 @@ pub(super) struct ForwardingTurn {
 
 impl ForwardingTurn {
     pub(super) async fn start() -> Self {
+        Self::with_upload(1_000_000_000).await
+    }
+
+    /// The client's upload takes this many bits a second.
+    pub(super) async fn with_upload(bits: u32) -> Self {
         let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let url = format!("turn:{}?transport=udp", socket.local_addr().unwrap());
         let stalled = Arc::new(AtomicBool::new(false));
         Self {
             url,
             stalled: stalled.clone(),
-            task: tokio::spawn(serve(socket, stalled)),
+            task: tokio::spawn(serve(socket, stalled, bits)),
         }
     }
 
-    /// Lose every datagram, both ways, until [`Self::restore`].
-    pub(super) fn stall(&self) {
+    /// Lose every datagram, both ways, for `time`.
+    pub(super) fn stall_for(&self, time: Duration) {
         self.stalled.store(true, Ordering::Relaxed);
-    }
-
-    pub(super) fn restore(&self) {
-        self.stalled.store(false, Ordering::Relaxed);
+        let stalled = self.stalled.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(time).await;
+            stalled.store(false, Ordering::Relaxed);
+        });
     }
 }
 
@@ -66,14 +74,36 @@ struct Allocation {
     channels: Channels,
 }
 
-async fn serve(socket: Arc<UdpSocket>, stalled: Arc<AtomicBool>) {
-    let mut allocations = HashMap::new();
-    let mut forwarders = JoinSet::new();
+/// The most that waits for a slow upload. What comes on top is lost.
+const QUEUE: Duration = Duration::from_millis(500);
+
+/// Each datagram the client sends, once its upload has carried it.
+async fn upload(
+    socket: Arc<UdpSocket>,
+    stalled: Arc<AtomicBool>,
+    bits: u32,
+    carried: UnboundedSender<(Instant, SocketAddr, Vec<u8>)>,
+) {
+    let mut free = Instant::now();
     let mut buffer = [0; 2048];
     while let Ok((length, client)) = socket.recv_from(&mut buffer).await {
-        if stalled.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        let begins = free.max(now);
+        if stalled.load(Ordering::Relaxed) || begins - now > QUEUE {
             continue;
         }
+        free = begins + Duration::from_secs(8) * u32::try_from(length).unwrap() / bits;
+        let _ = carried.send((free, client, buffer[..length].to_vec()));
+    }
+}
+
+async fn serve(socket: Arc<UdpSocket>, stalled: Arc<AtomicBool>, bits: u32) {
+    let mut allocations = HashMap::new();
+    let mut forwarders = JoinSet::new();
+    let (carried, mut arriving) = unbounded_channel();
+    forwarders.spawn(upload(socket.clone(), stalled.clone(), bits, carried));
+    while let Some((at, client, datagram)) = arriving.recv().await {
+        tokio::time::sleep_until(at).await;
         let allocation = match allocations.entry(client) {
             Entry::Occupied(held) => held.into_mut(),
             Entry::Vacant(free) => {
@@ -89,7 +119,7 @@ async fn serve(socket: Arc<UdpSocket>, stalled: Arc<AtomicBool>) {
                 free.insert(Allocation { relay, channels })
             }
         };
-        if let Some(reply) = allocation.take(&buffer[..length]).await {
+        if let Some(reply) = allocation.take(&datagram).await {
             let _ = socket.send_to(&reply.raw, client).await;
         }
     }

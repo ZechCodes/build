@@ -207,7 +207,7 @@ like `app/rtc.rs::PeersSlot`. Use a short slot reservation and isolated bounded 
 `AppMutex`, Device reservation, SQL credit, dispatch worker, ChangeBus, general carrier queue or
 shared lock across waits. Recheck cancellation before every effect and output. Only ordinary tools
 enter Build execution. Limit provider setup to 5 s from admission. Resolve mic permission before reserving a socket. Use connection liveness independent of mic traffic
-(e.g. WSS protocol ping every 2 s with a 6 s lease, allowing browser-managed pong in hidden tabs).
+(e.g. WSS protocol ping every 2 s with a 10 s lease, allowing browser-managed pong in hidden tabs).
 Release on teardown with generation checks against late cleanup.
 
 V1 reports anonymous busy without a waiting queue. From V2, offer **End the other session and start here**
@@ -231,14 +231,16 @@ IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff
   256 KiB. The capture worklet holds three transferable 40 ms blocks. It drops input when all
   credits are in use, and the renderer discards capture older than 120 ms. Bound browser outbound
   buffering at 12 KiB for media plus 1 KiB for controls. Drop new capture while media cannot fit.
-  The bridge accepts up to 26 input blocks/s with a 12-block burst and forwards up to 25.25 blocks/s
-  with a three-block burst. It consumes sequence and sample positions on valid dropped input without
+  The bridge accepts up to 26 input blocks/s with a 200-block burst and forwards up to 25.25 blocks/s
+  with a 12-block burst. It drops blocks that arrive too long after they were recorded (#2002). It
+  consumes sequence and sample positions on valid dropped input without
   retaining a catch-up queue. The forwarding rate leaves headroom for a capture clock 0.1% fast.
   The browser playback queue holds eleven blocks (440 ms) and renders a 300 ms delivery burst in
   order. Drop playback beyond the cap and clear the queue immediately on interruption. Keep the
   reported rendered prefix before any gap. End voice on oversized messages, arrival floods,
-  one second without fresh capture, one second without playback progress while audio is queued,
-  or a write or media send stalled for one second. Check cancellation before handoff.
+  1.5 seconds without fresh capture, one second without playback progress while audio is queued,
+  or eight seconds in which all speech arrived too late or a write or media send was stalled. Check
+  cancellation before handoff.
   Cap total application-owned voice buffers, including codecs and in-flight copies, at 2 MiB per
   endpoint per session. Track TLS/kernel memory separately. The bridge queues up to twenty-four
   40 ms blocks (960 ms, 46,080 PCM bytes) before the paced sender. Within a reply, each block is due

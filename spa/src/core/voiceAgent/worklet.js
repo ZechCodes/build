@@ -2,7 +2,7 @@ const PCM_RATE = 24_000;
 const BLOCK_SAMPLES = 960;
 const CAPTURE_BLOCKS = 3;
 const PLAYBACK_BLOCKS = 11;
-const CAPTURE_STALL_SECONDS = 1;
+const CAPTURE_STALL_SECONDS = 1.5;
 // A microphone delivers sound a little late, so what arrives first after an
 // unmute can still be from the mute.
 const CAPTURE_SETTLE_SECONDS = 0.05;

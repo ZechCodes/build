@@ -33,7 +33,7 @@ function voiceOpening(change = () => {}) {
     grant_expires_at: new Date(Date.now() + 30_000).toISOString(),
     greeting: {
       api_version: "3.41.0", bridge_epoch: "epoch-one", journal_incarnation: "journal",
-      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1"],
+      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1"],
       voice: { adapter: "edgeinstant", model: "Test voice", controls: 2 },
     },
     transport: {
@@ -366,14 +366,14 @@ for (const [name, data, options] of [
   await terminalWorks(h, terminal);
 });
 
-test("a page that stops reading ends voice after one second and nothing else", async (t) => {
+test("a page that stops reading ends voice after eight seconds and nothing else", async (t) => {
   const h = await connect(t);
   const terminal = await openTerminal(h);
   const closed = once(h.socket, "close");
   const started = performance.now();
   h.socket.send(frame({ kind: "heartbeat" }));
   const events = await h.waitForVoice(2);
-  assert.ok(performance.now() - started >= 900);
+  assert.ok(performance.now() - started >= 7900);
   assert.deepEqual(events.map(({ type }) => type), ["message", "close"]);
   assert.equal(closeCode(h), "slow_peer");
   await closed;
@@ -382,7 +382,7 @@ test("a page that stops reading ends voice after one second and nothing else", a
 });
 
 test("unread messages are limited by count and by size", async (t) => {
-  for (const [body, limit] of [[{ kind: "heartbeat" }, 64], [{ pad: "x".repeat(15 * 1024) }, 17]]) {
+  for (const [body, limit] of [[{ kind: "heartbeat" }, 128], [{ pad: "x".repeat(15 * 1024) }, 34]]) {
     const h = await connect(t);
     for (let count = 0; count <= limit; count += 1) h.socket.send(frame(body));
     while (closeCode(h) === undefined) await delay(5);
@@ -402,7 +402,7 @@ test("messages must be consumed once and in order", async (t) => {
   assert.equal((await h.invoke("voiceConsume", [attempt, second.sequence])).ok, true);
 });
 
-test("a bridge that stops reading ends voice after one second and nothing else", { timeout: 20_000 }, async (t) => {
+test("a bridge that stops reading ends voice after eight seconds and nothing else", { timeout: 20_000 }, async (t) => {
   const h = await connect(t);
   const terminal = await openTerminal(h);
   h.socket._socket.pause();
@@ -573,6 +573,7 @@ for (const [name, change] of [
   ["spoken updates", (value) => dropCapability(value, "voice.announcements.v1")],
   ["the starting map", (value) => dropCapability(value, "voice.context.v1")],
   ["voice notices", (value) => dropCapability(value, "voice.notices.v1")],
+  ["voice clock", (value) => dropCapability(value, "voice.clock.v1")],
   ["voice protocol", (value) => { delete value.transport.voice_websocket; }],
 ]) test("a renewal that changes the " + name + " ends voice for this Opening", { timeout: 5000 }, async (t) => {
   const h = await renewable(t);

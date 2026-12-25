@@ -4,6 +4,7 @@
 use std::sync::atomic::AtomicU64;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
@@ -28,9 +29,6 @@ type Provider = WebSocketStream<TcpStream>;
 
 /// Sooner than the 6 s lease that ends a session whose browser fell silent.
 const WELL_WITHIN_THE_LEASE: Duration = Duration::from_secs(2);
-
-/// The app ends a session once nothing has moved for this long.
-const APP_GIVES_UP_AFTER: Duration = Duration::from_secs(1);
 
 struct Bridge {
     intake: Arc<FrameIntake>,
@@ -298,9 +296,13 @@ impl Talker {
     }
 
     async fn say(&self, conversation: &Conversation, seq: u64, marker: u8) {
+        self.say_block(conversation, seq, seq, marker).await;
+    }
+
+    async fn say_block(&self, conversation: &Conversation, seq: u64, block: u64, marker: u8) {
         let frame = json!({
             "v": 1, "stream": conversation.stream, "seq": seq,
-            "kind": "input_audio_buffer.append", "start": seq * 960,
+            "kind": "input_audio_buffer.append", "start": block * 960,
             "audio": STANDARD.encode([marker; 1920]),
         });
         self.send_frame(conversation, frame).await;
@@ -407,20 +409,9 @@ async fn holds_a_conversation(bridge: &mut Bridge, talker: &mut Talker, marker: 
     bridge.idle().await;
 }
 
-/// The network drops everything for `stall`, and the app stops the session
-/// while it is down.
-async fn stalls_through(turn: &ForwardingTurn, talker: &Talker, attempt: &str, stall: Duration) {
-    turn.stall();
-    let restored = Instant::now() + stall;
-    sleep(APP_GIVES_UP_AFTER).await;
-    talker.stop(attempt).await;
-    tokio::time::sleep_until(restored).await;
-    turn.restore();
-}
-
-/// The network goes away while the model speaks, and the talker starts again on
-/// the same peer once it is back.
-async fn talks_again_after(stall: Duration) {
+/// The network goes away while the model speaks. The app stops the session
+/// `before` it comes back, and the talker starts again on the same peer.
+async fn talks_again_after(stopped: Duration, before: Duration) {
     let turn = ForwardingTurn::start().await;
     let mut bridge = Bridge::start().await;
     let mut talker = bridge.talker_over("s-stalled", across(&turn)).await;
@@ -429,7 +420,9 @@ async fn talks_again_after(stall: Duration) {
     let speech = tokio::spawn(crate::voice::send_synthetic_speech(provider, 51));
     hears(&mut talker, &cut_off, 51).await;
 
-    stalls_through(&turn, &talker, &cut_off.attempt, stall).await;
+    turn.stall_for(stopped + before);
+    sleep(stopped).await;
+    talker.stop(&cut_off.attempt).await;
     assert_eq!(talker.ended().await["attempt"], json!(cut_off.attempt));
     bridge.idle().await;
     within_patience(async { speech.await.ok() }).await;
@@ -729,14 +722,156 @@ async fn voice_works_when_every_byte_crosses_a_turn_server() {
     );
 }
 
-/// The app gave up while the bridge still waited for room.
+const BLOCK: Duration = Duration::from_millis(40);
+
+/// A page that says when it recorded its sound. It keeps talking at the same
+/// pace, whatever the network does.
+struct Page<'a> {
+    talker: &'a mut Talker,
+    conversation: Conversation,
+    began: Instant,
+    seq: u64,
+}
+
+impl Page<'_> {
+    async fn starts_talking(talker: &mut Talker) -> Page<'_> {
+        let mut page = Page {
+            conversation: talker.conversing().await,
+            talker,
+            began: Instant::now(),
+            seq: 0,
+        };
+        page.sends(json!({"kind": "build.clock", "id": 0})).await;
+        page.sends(json!({"kind": "build.input_gate", "open": true}))
+            .await;
+        page
+    }
+
+    async fn sends(&mut self, mut frame: Value) {
+        // Any point will do as long as it never moves.
+        let at = u64::try_from(self.began.elapsed().as_millis()).unwrap();
+        frame["v"] = json!(1);
+        frame["stream"] = self.conversation.stream.clone();
+        frame["seq"] = json!(self.seq);
+        frame["at"] = json!(at);
+        self.seq += 1;
+        self.talker.send_frame(&self.conversation, frame).await;
+    }
+
+    async fn says(&mut self, block: u8) {
+        let _ = tokio::time::timeout_at(self.began + BLOCK * u32::from(block), async {
+            loop {
+                self.answers().await;
+            }
+        })
+        .await;
+        self.sends(json!({
+            "kind": "input_audio_buffer.append", "start": u64::from(block) * 960,
+            "audio": STANDARD.encode([block; 1920]),
+        }))
+        .await;
+    }
+
+    async fn answers(&mut self) {
+        let frame = self.talker.frame(&self.conversation.attempt).await;
+        assert_ne!(frame["kind"], "error", "{frame}");
+        if frame["kind"] == "build.clock" {
+            self.sends(json!({"kind": "build.clock", "id": frame["id"]}))
+                .await;
+        }
+    }
+}
+
+/// A bridge and an app whose network can stall.
+struct Line {
+    talker: Talker,
+    bridge: Bridge,
+    turn: ForwardingTurn,
+}
+
+impl Line {
+    async fn across(turn: ForwardingTurn) -> Self {
+        let bridge = Bridge::start().await;
+        let talker = bridge.talker_over("s-line", across(&turn)).await;
+        Self {
+            talker,
+            bridge,
+            turn,
+        }
+    }
+
+    /// One for each stall that has to be survived. They connect one after
+    /// another, because connecting is slow on a computer with many networks.
+    async fn for_each_stall() -> Vec<(Duration, Self)> {
+        let mut lines = Vec::new();
+        for ms in [500, 1000, 2000, 3000] {
+            let line = Self::across(ForwardingTurn::start().await).await;
+            lines.push((Duration::from_millis(ms), line));
+        }
+        lines
+    }
+}
+
+/// The network drops everything for `stall` while the user speaks. What arrives
+/// late is not passed on, and speech is as prompt afterwards as it was before.
+async fn is_heard_through(stall: Duration, mut line: Line) {
+    let mut page = Page::starts_talking(&mut line.talker).await;
+    let provider = within_patience(line.bridge.providers.recv()).await;
+    let last = 250;
+    let model = tokio::spawn(hears_promptly(provider, page.began, last));
+
+    for block in 0..=last {
+        if block == 10 {
+            line.turn.stall_for(stall);
+        }
+        page.says(block).await;
+    }
+    let heard = model.await.unwrap();
+    assert!(heard < last, "{stall:?}: the network held nothing up");
+}
+
+/// How many blocks the model hears up to the `last`, each soon after it was said.
+async fn hears_promptly(mut provider: Provider, began: Instant, last: u8) -> u8 {
+    let mut heard = 0;
+    loop {
+        let audio = next_audio(&mut provider).await;
+        heard += 1;
+        let block = STANDARD.decode(audio.as_str().unwrap()).unwrap()[0];
+        let late = began.elapsed().saturating_sub(BLOCK * u32::from(block));
+        assert!(late < Duration::from_millis(600), "block {block}: {late:?}");
+        if block == last {
+            return heard;
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_short_network_stall_ends_the_session_and_not_voice() {
-    talks_again_after(Duration::from_millis(1500)).await;
+async fn speech_goes_on_after_a_network_stall() {
+    let lines = Line::for_each_stall().await;
+    join_all(
+        lines
+            .into_iter()
+            .map(|(stall, line)| is_heard_through(stall, line)),
+    )
+    .await;
+}
+
+/// After the stall the held up sound takes seconds to get through, and what is
+/// said meanwhile waits behind it.
+#[tokio::test(flavor = "multi_thread")]
+async fn speech_goes_on_after_a_stall_on_a_slow_upload() {
+    let turn = ForwardingTurn::with_upload(2_000_000).await;
+    is_heard_through(Duration::from_secs(1), Line::across(turn).await).await;
+}
+
+/// The user stopped while the bridge still waited for room.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_during_a_network_stall_leaves_voice_ready() {
+    talks_again_after(Duration::from_secs(1), Duration::from_millis(500)).await;
 }
 
 /// Both ends gave up before the network came back.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_network_stall_ends_the_session_and_not_voice() {
-    talks_again_after(Duration::from_secs(4)).await;
+    talks_again_after(crate::voice::LONGEST_STALL, Duration::from_secs(1)).await;
 }

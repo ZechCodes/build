@@ -344,18 +344,36 @@ it("drops expired capture without sending it or ending a briefly delayed session
   expect(onCapture).toHaveBeenCalledOnce();
 });
 
-it("ends after one second without fresh capture but disables the watchdog while muted", async () => {
+it("goes on after a page was busy for a second, and says when sound was recorded", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const [onCapture, onFailure] = [vi.fn(), vi.fn()];
+  await start({ onCapture, onFailure }).ready;
+  audio.startCapture();
+  const context = FakeContext.instance;
+  context.currentTime = 2;
+  vi.setSystemTime(0);
+  vi.advanceTimersByTime(1000);
+  // The recorder had room for three blocks. They come once the page is free, too late.
+  for (const capturedAt of [1.04, 1.08, 1.12]) captured({ capturedAt });
+  expect(onCapture).not.toHaveBeenCalled();
+  captured({ capturedAt: 1.97 });
+  expect(onCapture.mock.lastCall[2].at).toBeCloseTo(performance.now() - 30);
+  expect(onCapture.mock.lastCall[2].end).toBe(1.97);
+  expect(onFailure).not.toHaveBeenCalled();
+});
+
+it("ends after a second and a half without fresh capture but disables the watchdog while muted", async () => {
   vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
   const onFailure = vi.fn();
   await start({ onFailure }).ready;
   audio.startCapture();
-  await vi.advanceTimersByTimeAsync(999);
+  await vi.advanceTimersByTimeAsync(1499);
   expect(onFailure).not.toHaveBeenCalled();
   audio.setCapture(false);
   await vi.advanceTimersByTimeAsync(1500);
   expect(onFailure).not.toHaveBeenCalled();
   audio.setCapture(true);
-  await vi.advanceTimersByTimeAsync(999);
+  await vi.advanceTimersByTimeAsync(1499);
   expect(onFailure).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(onFailure).toHaveBeenCalledExactlyOnceWith("audio_stalled");

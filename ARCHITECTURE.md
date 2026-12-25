@@ -2201,11 +2201,39 @@ the proof is limited to the verified lab runtime.
 
 The capture worklet has three 40 ms transfer buffers. It drops samples when the
 pool is exhausted, and the browser discards capture older than 120 ms. The
-bridge allows 26 arriving blocks/s with a 12-block burst but forwards at most
-25.25 blocks/s with a three-block burst. Dropped input advances validated wire
-positions without adding a provider queue. The forwarding rate accommodates a
-capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
-of control headroom.
+bridge allows 26 arriving blocks/s with a 200-block burst, for what a stalled
+connection delivers at once, but forwards at most 25.25 blocks/s with a 12-block
+burst. Dropped input advances validated wire positions without adding a provider
+queue. The forwarding rate accommodates a capture clock 0.1% fast. Browser WSS
+buffering allows 12 KiB of media and 1 KiB of control headroom.
+
+**Late speech (#2002).** Voice goes on after the connection stalls, and speech
+that was held up is dropped, not heard late. `voice.clock.v1` offers this, and a
+page that takes it sends `build.clock` with ID 0 right after `session.created`.
+From then on it gives each block and each `build.input_gate` an `at`: when the
+sound was recorded, in milliseconds on a clock of its own that never jumps. The
+page may also leave out sound that it couldn't send, by moving `start` on.
+
+The two clocks can't be compared, so `page_clock.rs` works out how old sound can
+be at most. The bridge sends `build.clock` with a new ID after each ping and each
+time the microphone opens, and the page answers with that ID and its time. It
+read its clock after the bridge had asked, so a block is no older than the time
+since that question less the time between the two `at`s. The answer from the last
+minute that proves the most counts, so late answers do no harm. A block is late
+when this age is 400 ms or more above the shortest round trip of that minute, of
+which at most 700 ms count. Nothing older than 1.1 s is ever passed on. The
+bridge reads a clock that goes on while the computer sleeps
+(`CLOCK_BOOTTIME` on Linux). When all sound of an open microphone has been late
+or missing for eight seconds, voice ends with `slow_connection`.
+
+With this clock a blocked send may last eight seconds before voice ends, in the
+page, in the desktop app and in the bridge, and the lease is ten seconds instead
+of six. That is much longer than a stall that voice should survive, because a
+connection tries again less and less often: after 3 s without a network, sound
+stayed away for 6 s from real Chromium over WebRTC and for 5.2 s over TCP, and
+the bridge's own SCTP can wait for 7 s. Without the clock, the bridge allows 12
+arriving blocks at once, forwards three, takes no gap in `start` and ends voice
+after a write has been blocked for one second.
 
 Stop releases the microphone and disconnects both worklets at once, tells them
 to end, and closes the audio context 100 ms later. Chromium never frees a
@@ -2214,8 +2242,8 @@ context that closes while a worklet is still running.
 The bridge paces provider output, and the browser can retain eleven 40 ms
 playback blocks (440 ms) to play a delayed delivery burst in order. Excess
 output is dropped and interruption clears pending playback. The rendered prefix
-stops at the first gap. One second without fresh capture, playback progress
-while audio is queued, or progress on a blocked send ends voice.
+stops at the first gap. 1.5 seconds without fresh capture or one second without
+playback progress while audio is queued ends voice.
 
 In the desktop app, main owns the voice connection. `bridge-http-voice.mjs`
 requests the ticket and dials the WSS with the same Origin, certificate and
@@ -2223,8 +2251,8 @@ redirect checks as terminals (`bridge-http-websocket.mjs`). The page picks a
 random request ID and `spa/src/core/httpDesktopVoice.js` presents it to
 `wss.js` as a socket. The page receives audio and control frames, an opaque
 takeover ID and one public error code, never the ticket, the token or an
-address. Main holds at most 64 unread frames or 256 KiB for the page and 16 KiB
-unsent to the bridge, and one second without progress in either direction ends
+address. Main holds at most 128 unread frames or 512 KiB for the page and 16 KiB
+unsent to the bridge, and eight seconds without progress in either direction end
 voice. A frame is at most 16 KiB. Page navigation, exit or loss, a changed
 voice offer and Opening retirement end voice. A device token rotation keeps
 it, and ending voice leaves the Opening, events and terminals alone. A routine
@@ -2239,7 +2267,7 @@ until the user turns voice on in App settings.
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
 `voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`,
-`voice.notices.v1`, the `voice` description and
+`voice.notices.v1`, `voice.clock.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test

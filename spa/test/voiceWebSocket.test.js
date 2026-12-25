@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 import tools from "../../fixtures/api/voice/tools.json";
 import map from "../../fixtures/api/voice/starting-map.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
+import { voiceErrorMessage } from "../src/core/voiceAgent/status.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 
 const ticket = "A".repeat(43);
@@ -148,15 +149,148 @@ describe("Voice WSS", () => {
     stream.close();
   });
 
-  it("closes when physical output stays blocked", async () => {
-    const f = fixture();
-    const stream = await handshake(f);
-    f.socket.bufferedAmount = 13 * 1024;
-    expect(stream.sendAudio(new Uint8Array(1920))).toBe(true);
-    await pause(1050);
-    expect(stream.sendAudio(new Uint8Array(1920))).toBe(false);
-    expect(f.onEnd).toHaveBeenCalledWith("slow_peer");
-    expect(f.socket.sent).toHaveLength(0);
+  describe("on a connection that stalls", () => {
+    const sound = (block) => ({ at: 5000 + block * 40.4, end: 7 + block * 0.04 });
+    const speak = (stream, block) => stream.sendAudio(new Uint8Array(1920), () => true, sound(block));
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([500, 1000, 2000, 3000])("leaves out sound for %i ms and goes on", async (stalled) => {
+      const f = fixture({ clock: true });
+      const stream = await handshake(f);
+      f.socket.sent.length = 0;
+      expect(speak(stream, 0)).toBe(true);
+      f.socket.bufferedAmount = 13 * 1024;
+      const blocks = Math.round(stalled / 40);
+      for (let block = 1; block <= blocks; block += 1) {
+        expect(speak(stream, block)).toBe(true);
+        await vi.advanceTimersByTimeAsync(40);
+      }
+      expect(f.socket.sent).toHaveLength(1);
+      f.socket.bufferedAmount = 0;
+      expect(speak(stream, blocks + 1)).toBe(true);
+      expect(speak(stream, blocks + 2)).toBe(true);
+      expect(f.socket.sent.map(({ start }) => start)).toEqual([0, (blocks + 1) * 960, (blocks + 2) * 960]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f.onEnd).not.toHaveBeenCalledWith("slow_peer");
+      stream.close();
+    });
+
+    it.each([
+      ["eight seconds on a bridge that measures delay", { clock: true }, 8000],
+      ["one second on an earlier bridge", {}, 1000],
+    ])("ends voice after %s", async (_name, options, limit) => {
+      const f = fixture(options);
+      const stream = await handshake(f);
+      f.socket.sent.length = 0;
+      f.socket.bufferedAmount = 13 * 1024;
+      expect(speak(stream, 0)).toBe(true);
+      await vi.advanceTimersByTimeAsync(limit - 1);
+      expect(f.onEnd).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(speak(stream, 1)).toBe(false);
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("slow_peer");
+      expect(f.socket.sent).toHaveLength(0);
+    });
+
+    it.each([
+      ["ten seconds from a bridge that measures delay", { clock: true }, 10_000],
+      ["six seconds from an earlier bridge", {}, 6000],
+    ])("ends voice after hearing nothing for %s", async (_name, options, limit) => {
+      const f = fixture(options);
+      await handshake(f);
+      await vi.advanceTimersByTimeAsync(limit - 1);
+      expect(f.onEnd).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("connection_lost");
+    });
+  });
+
+  describe("telling the bridge when sound was recorded", () => {
+    let now;
+    beforeEach(() => { now = vi.spyOn(performance, "now").mockReturnValue(1234.6); });
+    afterEach(() => { now.mockRestore(); });
+
+    const timed = async () => {
+      const f = fixture({ clock: true, controls: true, notices: true });
+      const stream = await handshake(f);
+      return { ...f, stream, sound: (at, end) => stream.sendAudio(new Uint8Array(1920), () => true, { at, end }) };
+    };
+
+    it("starts with its own time and answers each question once", async () => {
+      const f = await timed();
+      expect(f.socket.sent).toMatchObject([{ kind: "build.clock", id: 0, at: 1235 }, { kind: "build.notices" }]);
+      now.mockReturnValue(3000);
+      f.socket.receive(frame(1, { kind: "build.clock", id: 1 }));
+      f.socket.receive(frame(2, { kind: "build.clock", id: 4 }));
+      expect(f.socket.sent.slice(2)).toMatchObject([
+        { kind: "build.clock", id: 1, at: 3000 }, { kind: "build.clock", id: 4, at: 3000 },
+      ]);
+      f.socket.receive(frame(3, { kind: "build.clock", id: 4 }));
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("protocol");
+    });
+
+    it("gives the recording time of each block, and the time of opening and closing the microphone", async () => {
+      const f = await timed();
+      f.stream.setInputGate(true);
+      f.sound(1200.4, 7);
+      now.mockReturnValue(1300);
+      f.stream.setInputGate(false);
+      expect(f.socket.sent.slice(2)).toMatchObject([
+        { kind: "build.input_gate", open: true, at: 1235 },
+        { kind: "input_audio_buffer.append", start: 0, at: 1200 },
+        { kind: "build.input_gate", open: false, at: 1300 },
+      ]);
+    });
+
+    it("counts sound that was left out, but not the time the microphone was closed", async () => {
+      const f = await timed();
+      const starts = () => f.socket.sent.filter(({ start }) => start !== undefined).map(({ start }) => start);
+      f.stream.setInputGate(true);
+      f.sound(1000, 7);
+      // The audio graph's steps move the end of a block by a few milliseconds.
+      f.sound(1040, 7.0453);
+      f.sound(1120, 7.12);
+      expect(starts()).toEqual([0, 960, 2753]);
+      f.stream.setInputGate(false);
+      f.stream.setInputGate(true);
+      f.sound(9000, 15);
+      expect(starts().at(-1)).toBe(2753 + 960);
+    });
+
+    it("counts sound that never got out after the microphone opened", async () => {
+      const f = await timed();
+      f.stream.setInputGate(true);
+      f.socket.bufferedAmount = 13 * 1024;
+      f.sound(1000, 7);
+      f.socket.bufferedAmount = 0;
+      f.sound(1040, 7.04);
+      expect(f.socket.sent.at(-1)).toMatchObject({ start: 960 });
+      f.stream.close();
+    });
+
+    it("sends an earlier bridge only what it knows", async () => {
+      const f = fixture({ controls: true });
+      const stream = await handshake(f);
+      stream.setInputGate(true);
+      stream.sendAudio(new Uint8Array(1920), () => true, { at: 1000, end: 7 });
+      stream.sendAudio(new Uint8Array(1920), () => true, { at: 1400, end: 7.4 });
+      const [gate, first, second] = f.socket.sent;
+      expect(f.socket.sent).toHaveLength(3);
+      expect(gate).not.toHaveProperty("at");
+      expect(Object.keys(first)).toEqual(["v", "stream", "seq", "kind", "start", "audio"]);
+      expect(second.start).toBe(960);
+      f.socket.receive(frame(1, { kind: "build.clock", id: 1 }));
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("protocol");
+    });
+
+    it("says that the connection is too slow", async () => {
+      const f = await timed();
+      f.socket.receive(frame(1, { kind: "error", code: "slow_connection" }));
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("slow_connection");
+      expect(voiceErrorMessage("slow_connection")).toMatch(/too slow/u);
+    });
   });
 
   it("plays every delayed block after a 300 ms downlink pause", async () => {

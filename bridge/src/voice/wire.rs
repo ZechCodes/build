@@ -16,12 +16,19 @@ pub(super) struct Protocol;
 #[serde(tag = "kind", deny_unknown_fields)]
 enum ClientBody {
     #[serde(rename = "input_audio_buffer.append")]
-    Input { start: u64, audio: String },
+    Input {
+        start: u64,
+        audio: String,
+        at: Option<u64>,
+    },
     // Build reports a conservative render prefix for the explicit local cut.
     #[serde(rename = "playback.cut_ack")]
     CutAck { turn: u64, samples: u64 },
     #[serde(rename = "build.input_gate")]
-    InputGate { open: bool },
+    InputGate { open: bool, at: Option<u64> },
+    // What the page's clock shows. Every `at` is a time on that clock, in ms.
+    #[serde(rename = "build.clock")]
+    Clock { id: u64, at: u64 },
     #[serde(rename = "build.hold")]
     Hold {
         held: bool,
@@ -69,6 +76,7 @@ pub(super) enum ClientFrame {
     Input {
         start: u64,
         pcm: Vec<u8>,
+        at: Option<u64>,
     },
     CutAck {
         turn: u64,
@@ -76,6 +84,11 @@ pub(super) enum ClientFrame {
     },
     InputGate {
         open: bool,
+        at: Option<u64>,
+    },
+    Clock {
+        id: u64,
+        at: u64,
     },
     Hold {
         held: bool,
@@ -136,6 +149,9 @@ pub(super) enum ServerFrame<'a> {
     SpeechIgnored { id: u64, spoken: bool },
     #[serde(rename = "build.speech_resumed")]
     SpeechResumed,
+    /// Asks the page for its time.
+    #[serde(rename = "build.clock")]
+    Clock { id: u64 },
     #[serde(rename = "heartbeat")]
     Heartbeat,
     #[serde(rename = "error")]
@@ -174,12 +190,14 @@ impl Wire {
         self.check_header(&mut object)?;
         let body = serde_json::from_value(Value::Object(object)).map_err(|_| Protocol)?;
         let frame = match body {
-            ClientBody::Input { start, audio } => ClientFrame::Input {
+            ClientBody::Input { start, audio, at } => ClientFrame::Input {
                 start,
                 pcm: decode(&audio)?,
+                at,
             },
             ClientBody::CutAck { turn, samples } => ClientFrame::CutAck { turn, samples },
-            ClientBody::InputGate { open } => ClientFrame::InputGate { open },
+            ClientBody::InputGate { open, at } => ClientFrame::InputGate { open, at },
+            ClientBody::Clock { id, at } => ClientFrame::Clock { id, at },
             ClientBody::Hold {
                 held,
                 turn,

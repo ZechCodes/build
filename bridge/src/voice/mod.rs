@@ -7,11 +7,13 @@ mod edgeinstant;
 mod endpoint;
 mod heard;
 mod output;
+mod page_clock;
 mod passed_over;
 mod plain_json;
 mod slot;
 mod starting_map;
 mod tools;
+mod uplink;
 mod wire;
 
 #[cfg(test)]
@@ -20,6 +22,8 @@ mod end_turn_tests;
 mod ignored_speech;
 #[cfg(test)]
 mod result_budget_tests;
+#[cfg(test)]
+mod stalls;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -45,6 +49,7 @@ use controls::Controls;
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
 use endpoint::Endpoint;
 use output::Output;
+use page_clock::PageClock;
 use passed_over::Ignored;
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
@@ -52,12 +57,22 @@ use starting_map::StartingMap;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
 use tools::{PendingCalls, ToolCall, ToolResult, MAX_OPEN_CALLS, TOOL_WORK_BUDGET_MS};
+use uplink::{Arrival, Rate, Uplink};
 use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_SAMPLES};
 
 /// The messages both the voice WebSocket and a peer's voice channel carry.
 pub(crate) const PROTOCOL: &str = "build.voice.v1";
 const LEASE: Duration = Duration::from_secs(6);
+/// A page with a clock is waited for this long. It greets the bridge every 2 s, and
+/// the last of that may have come just before the longest stall.
+const LEASE_WITH_CLOCK: Duration = LONGEST_STALL.saturating_add(Duration::from_secs(2));
+const BLOCK_PERIOD: Duration = Duration::from_millis(40);
+/// How long a page without a clock may hold the bridge up.
 const IO_DEADLINE: Duration = Duration::from_secs(1);
+/// How long a page with a clock may. A connection that was held up tries again
+/// less and less often: after 3 s without a network, sound can stay away for 7 s
+/// over WebRTC and for 6.5 s over a WebSocket.
+pub(crate) const LONGEST_STALL: Duration = Duration::from_secs(8);
 /// Every result of a turn can come at once, and other messages with them.
 const CONTROL_BURST: f64 = 2.0 * MAX_OPEN_CALLS as f64;
 
@@ -113,6 +128,7 @@ impl VoiceService {
             capabilities.push(json!("voice.announcements.v1"));
             capabilities.push(json!("voice.context.v1"));
             capabilities.push(json!("voice.notices.v1"));
+            capabilities.push(json!("voice.clock.v1"));
         }
         greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
     }
@@ -141,6 +157,7 @@ impl VoiceService {
             wire: Wire::new(Uuid::new_v4()),
             is_live,
             takes_notices: false,
+            patience: IO_DEADLINE,
         };
         if let Err(error) = connect_and_run(&mut peer, &self.config.endpoint, tools).await {
             if let Some(code) = error.notice() {
@@ -157,6 +174,7 @@ enum Failure {
     ProviderUnavailable,
     ModelNotReady,
     SlowPeer,
+    SlowConnection,
     Closed,
 }
 
@@ -167,6 +185,7 @@ impl Failure {
             Self::ProviderUnavailable => Some("provider_unavailable"),
             Self::ModelNotReady => Some("model_not_ready"),
             Self::SlowPeer => Some("slow_peer"),
+            Self::SlowConnection => Some("slow_connection"),
             Self::Protocol => Some("protocol"),
             Self::Closed => None,
         }
@@ -196,6 +215,8 @@ struct Peer<'a, S, F> {
     is_live: F,
     /// A page that has not said so ends voice when it gets a notice.
     takes_notices: bool,
+    /// How long it may take to take a message, or to answer one.
+    patience: Duration,
 }
 
 impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
@@ -220,7 +241,7 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
 
     async fn send_message(&mut self, message: Message) -> Result<(), Failure> {
         self.check()?;
-        timeout(IO_DEADLINE, self.socket.send(message))
+        timeout(self.patience, self.socket.send(message))
             .await
             .map_err(|_| Failure::Closed)?
             .map_err(|_| Failure::Closed)
@@ -240,8 +261,9 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
         _ = peer.socket.next() => return Err(Failure::Closed),
         result = edgeinstant::connect(endpoint, tools) => result?,
     };
+    let ready = page_clock::now_ms();
     peer.send(ServerFrame::Ready).await?;
-    drive(peer, &mut input, &mut output).await
+    drive(peer, &mut input, &mut output, ready).await
 }
 
 /// The model reads the map before it hears anything, so it is taken once and
@@ -259,79 +281,14 @@ async fn describe<S: VoiceSocket, F: Fn() -> bool>(
     Ok(())
 }
 
-#[derive(Clone)]
-struct Rate {
-    tokens: f64,
-    capacity: f64,
-    per_second: f64,
-    last: Instant,
-}
-
-impl Rate {
-    fn new(per_second: f64, capacity: f64, now: Instant) -> Self {
-        Self {
-            tokens: capacity,
-            capacity,
-            per_second,
-            last: now,
-        }
-    }
-
-    fn spend(&mut self, now: Instant) -> Result<(), Failure> {
-        self.take(now).then_some(()).ok_or(Failure::SlowPeer)
-    }
-
-    fn take(&mut self, now: Instant) -> bool {
-        self.tokens = (self.tokens + now.duration_since(self.last).as_secs_f64() * self.per_second)
-            .min(self.capacity);
-        self.last = now;
-        if self.tokens < 1.0 {
-            return false;
-        }
-        self.tokens -= 1.0;
-        true
-    }
-}
-
-struct Uplink {
-    next_sample: u64,
-    arrival: Rate,
-    forwarding: Rate,
-}
-
-impl Uplink {
-    fn new(now: Instant) -> Self {
-        Self {
-            next_sample: 0,
-            // Allow a delayed 300 ms batch of 40 ms blocks with headroom for
-            // scheduling jitter, and cap untrusted sustained arrivals.
-            arrival: Rate::new(26.0, 12.0, now),
-            // Cap accumulated provider credit at 120 ms. Both rates leave
-            // headroom above 25 blocks/sec for device drift.
-            forwarding: Rate::new(25.25, 3.0, now),
-        }
-    }
-
-    fn accept(&mut self, start: u64, now: Instant) -> Result<bool, Failure> {
-        if start != self.next_sample {
-            return Err(Failure::Protocol);
-        }
-        self.arrival.spend(now)?;
-        // Keep validating positions across discarded blocks without queuing
-        // the excess audio for the provider.
-        self.next_sample = start
-            .checked_add(BLOCK_SAMPLES as u64)
-            .ok_or(Failure::Protocol)?;
-        Ok(self.forwarding.take(now))
-    }
-}
-
 struct PendingCut {
     interruption: Interruption,
     deadline: Instant,
 }
 
 struct Flow {
+    /// When the page was told that voice is ready.
+    ready: i64,
     uplink: Uplink,
     control_rate: Rate,
     cut: Option<PendingCut>,
@@ -342,9 +299,10 @@ struct Flow {
 }
 
 impl Flow {
-    fn new() -> Self {
+    fn new(ready: i64) -> Self {
         let now = Instant::now();
         Self {
+            ready,
             uplink: Uplink::new(now),
             control_rate: Rate::new(20.0, CONTROL_BURST, now),
             cut: None,
@@ -387,7 +345,9 @@ impl Flow {
             self.control_rate.spend(Instant::now())?;
         }
         match frame {
-            ClientFrame::Input { start, pcm } => self.add_input(peer, input, start, &pcm).await,
+            ClientFrame::Input { start, pcm, at } => {
+                self.add_input(peer, input, start, at, &pcm).await
+            }
             ClientFrame::CutAck { turn, samples } => {
                 let cut = self.cut.take().ok_or(Failure::Protocol)?;
                 if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
@@ -395,15 +355,10 @@ impl Flow {
                 }
                 truncate(peer, input, &cut.interruption, samples).await
             }
-            ClientFrame::InputGate { open } => {
-                if self.controls.set_input_gate(open) {
-                    self.heartbeat = Instant::now();
-                }
-                if open {
-                    provider.input_opened(input.heard_ms());
-                }
-                Ok(())
+            ClientFrame::InputGate { open, at } => {
+                self.input_gate(peer, input, provider, open, at).await
             }
+            ClientFrame::Clock { id, at } => self.page_time(peer, id, at),
             ClientFrame::Interrupt { turn, samples } => {
                 self.local_cut(peer, input, provider, turn, samples).await
             }
@@ -433,6 +388,73 @@ impl Flow {
                 peer.send(ServerFrame::Heartbeat).await
             }
         }
+    }
+
+    async fn input_gate<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &ProviderInput,
+        provider: &mut ProviderOutput,
+        open: bool,
+        at: Option<u64>,
+    ) -> Result<(), Failure> {
+        self.uplink.check_time(at)?;
+        if self.controls.set_input_gate(open) {
+            self.heartbeat = Instant::now();
+        }
+        if open {
+            self.uplink.opened(Instant::now());
+            provider.input_opened(input.heard_ms());
+            // The page may have been slow to answer while it started.
+            self.ask_time(peer).await?;
+        }
+        Ok(())
+    }
+
+    /// The page's first time says that it has a clock, and comes before its sound.
+    fn page_time<S, F>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        id: u64,
+        at: u64,
+    ) -> Result<(), Failure> {
+        let now = page_clock::now_ms();
+        match self.uplink.page_clock() {
+            Some(clock) => clock.answered(id, at, now),
+            None if id == 0 => {
+                let clock = PageClock::new(self.ready, at, now);
+                self.uplink.follow(clock, Instant::now())?;
+                peer.patience = LONGEST_STALL;
+            }
+            None => return Err(Failure::Protocol),
+        }
+        Ok(())
+    }
+
+    async fn ask_time<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+    ) -> Result<(), Failure> {
+        let Some(clock) = self.uplink.page_clock() else {
+            return Ok(());
+        };
+        let id = clock.ask(page_clock::now_ms());
+        peer.send(ServerFrame::Clock { id }).await
+    }
+
+    fn lease(&self) -> Duration {
+        if self.uplink.has_clock() {
+            LEASE_WITH_CLOCK
+        } else {
+            LEASE
+        }
+    }
+
+    /// Voice ends when the open microphone has been behind for too long.
+    fn gives_up_at(&self) -> Option<Instant> {
+        self.uplink
+            .gives_up_at()
+            .filter(|_| self.controls.mic_is_open())
     }
 
     /// Holding to talk takes the place of an answer asked for with the button.
@@ -550,12 +572,18 @@ impl Flow {
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
         start: u64,
+        at: Option<u64>,
         pcm: &[u8],
     ) -> Result<(), Failure> {
         if !self.controls.can_send_mic() {
             return Err(Failure::Protocol);
         }
-        if self.uplink.accept(start, Instant::now())? {
+        let arrival = Arrival {
+            at,
+            now: Instant::now(),
+            now_ms: page_clock::now_ms(),
+        };
+        if self.uplink.accept(start, arrival)? {
             peer.check()?;
             input.send_audio(pcm).await?;
             self.controls.input_sent();
@@ -581,6 +609,7 @@ impl Flow {
         // Chromium replies to the protocol ping independently of JS timers.
         peer.send_message(Message::Ping(Vec::new())).await?;
         peer.send(ServerFrame::Heartbeat).await?;
+        self.ask_time(peer).await?;
         self.controls.ping_sent();
         Ok(())
     }
@@ -687,7 +716,7 @@ impl Flow {
                 .await?;
                 self.cut = Some(PendingCut {
                     interruption,
-                    deadline: Instant::now() + IO_DEADLINE,
+                    deadline: Instant::now() + peer.patience,
                 });
                 Ok(())
             }
@@ -796,8 +825,9 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     input: &mut ProviderInput,
     output: &mut ProviderOutput,
+    ready: i64,
 ) -> Result<(), Failure> {
-    let mut flow = Flow::new();
+    let mut flow = Flow::new(ready);
     loop {
         peer.check()?;
         flow.answer(peer, input, output).await?;
@@ -814,8 +844,9 @@ async fn step<S: VoiceSocket, F: Fn() -> bool>(
 ) -> Result<(), Failure> {
     output.sent(input.sent_ms());
     tokio::select! {
-        () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
+        () = sleep_until(flow.heartbeat + flow.lease()) => return Err(Failure::Closed),
         () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
+        () = at(flow.gives_up_at()) => return Err(Failure::SlowConnection),
         () = at(flow.calls.next_deadline()) => {
             send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
         }

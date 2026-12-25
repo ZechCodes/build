@@ -121,8 +121,9 @@ describe("voice in the desktop app", () => {
     ["an older one", ["voice.tools.v1"], []],
     ["one without tools", ["voice.context.v1"], []],
     ["one that sends notices", ["voice.notices.v1"], ["build.notices"]],
+    ["one that measures delay", ["voice.clock.v1"], ["build.clock"]],
     ["one that takes both", ["voice.tools.v1", "voice.context.v1", "voice.notices.v1"], ["build.notices", "build.context"]],
-  ])("sends the starting map, and takes notices, only when the bridge offers it: %s", async (_name, capabilities, kinds) => {
+  ])("sends the starting map, and takes notices and tells its time, only when the bridge offers it: %s", async (_name, capabilities, kinds) => {
     const f = await setup(opening({ capabilities, controls: 2 }));
     await f.talk({ tools: voiceTools.definitions, startingMap: map });
     const sent = f.api.voiceSend.mock.calls.map(([, bytes]) => JSON.parse(new TextDecoder().decode(bytes)).kind);

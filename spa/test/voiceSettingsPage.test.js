@@ -36,3 +36,15 @@ it("says the model is separate and noncommercial before the switch", () => {
   expect(precedes(licence, enableSwitch())).toBe(true);
   expect(describesSwitch(licence)).toBe(true);
 });
+
+it("says how unreliable voice is before anyone can pick Always", () => {
+  const reliability = root.querySelector("#voice-agent-reliability-note");
+  expect(reliability?.textContent).toMatch(/experimental/);
+  expect(reliability.textContent).toMatch(/often mishears/);
+  expect(reliability.textContent).toMatch(/sometimes acts on the wrong thing/);
+  expect(reliability.textContent).toMatch(/on Ask\./);
+  expect(reliability.textContent).not.toMatch(/\d/);
+  expect(reliability.closest(".panel")).toBe(enableSwitch().closest(".panel"));
+  expect(precedes(reliability, root.querySelector("#voice-agent-permissions"))).toBe(true);
+  expect(describesSwitch(reliability)).toBe(true);
+});

@@ -4,12 +4,18 @@
 use super::*;
 use crate::store::AlertRefusal;
 
-/// `agent-3` asked, muted agents 2 and 1 are above it, then the project agent.
-fn chain() -> (World, Alert) {
+/// Muted agents 2 and 1 are above `agent-3`, then the project agent.
+fn muted_chain() -> World {
     let mut world = World::new();
     world.agent("agent-1", Some("project-1"), AttentionLevel::Muted);
     world.agent("agent-2", Some("agent-1"), AttentionLevel::Muted);
     world.agent("agent-3", Some("agent-2"), AttentionLevel::Muted);
+    world
+}
+
+/// `agent-3` asked, and `agent-2` has it.
+fn chain() -> (World, Alert) {
+    let world = muted_chain();
     let alert = world.ask("agent-3");
     assert_eq!(alert.holder, agent_holder("agent-2"));
     world.deliver();
@@ -237,7 +243,7 @@ fn an_agent_removed_after_passing_it_up_is_told_nothing_and_nothing_fails() {
 
 #[test]
 fn one_asked_on_a_muted_task_shows_on_that_task_once_passed_up() {
-    let (mut world, _) = chain();
+    let mut world = muted_chain();
     let task = world.task(by("agent-3"), AttentionLevel::Muted, LevelSetBy::Build);
     let alert = world.raise(on_task(&task, by("agent-3"), ask()));
     assert_eq!(alert.holder, agent_holder("agent-2"));

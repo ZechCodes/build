@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
-import { mountConversation, mountTask } from "./copyButtonsFixture.mjs";
+import { copyIconInsets, misplacedCopyIcons, mountConversation, mountTask } from "./copyButtonsFixture.mjs";
 
 const session = await useLayoutSession([deviceShim]);
 const SURFACES = [["a conversation", mountConversation], ["a task", mountTask]];
@@ -48,6 +48,41 @@ for (const [surface, mount] of SURFACES) for (const [size, viewport] of SIZES) {
     }, viewport);
   });
 }
+
+for (const [surface, mount] of SURFACES) for (const [size, viewport] of SIZES) {
+  it(`sets each copy icon as far in as what stands opposite it in ${surface} on a ${size}`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await mount(page, basePath);
+      const insets = await copyIconInsets(page);
+      expect(insets.length).toBeGreaterThan(5);
+      expect(misplacedCopyIcons(insets)).toEqual([]);
+    }, viewport);
+  });
+}
+
+it.each(SIZES)("keeps a quote's copy button whole in a folded hand-off, and copy clear of Reply, on a %s", async (size, viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountConversation(page, basePath);
+    await page.addStyleTag({ url: `${basePath}src/styles/tasks.css` });
+    await page.evaluate(() => {
+      const quote = document.querySelector(".chat-msg.agent .md-quote").outerHTML;
+      document.querySelector("#conversation").innerHTML = `<div class="thread-task"><div class="thread-task-body thread-arrival-folded">
+        <div class="thread-task-text markdown">${quote}</div></div></div>`;
+    });
+    expect(await page.locator(".thread-task-text").evaluate((text) => getComputedStyle(text).overflowX)).toBe("hidden");
+    const folded = await copyIconInsets(page);
+    expect(folded.length).toBeGreaterThan(1);
+    expect(misplacedCopyIcons(folded)).toEqual([]);
+  }, viewport);
+  await session.withPage(async ({ page, basePath }) => {
+    await mountTask(page, basePath);
+    const gap = await page.locator(".task-entry-head > .message-copy:visible").first().evaluate((copy) => {
+      copy.insertAdjacentHTML("afterend", '<button class="task-comment-reply" type="button" aria-label="Reply"></button>');
+      return copy.nextElementSibling.getBoundingClientRect().left - copy.getBoundingClientRect().right;
+    });
+    expect(gap).toBeGreaterThanOrEqual(0);
+  }, viewport);
+});
 
 it("shows them to a mouse on hover and to the keyboard on focus, moving nothing", async () => {
   await session.withPage(async ({ page, basePath }) => {

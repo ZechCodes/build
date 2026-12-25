@@ -11,6 +11,8 @@
   --composer-border:1px;
   --composer-radius:25px;
   --composer-line:var(--composer-control-size);
+  --composer-stacked-top:10px;
+  --composer-stacked-leading:1.45;
   /* Under this the model's name shortens before the message does. */
   --composer-field-min:72px;
   display:grid; grid-template-columns:auto minmax(var(--composer-field-min), 1fr) auto; grid-template-rows:minmax(0, auto);
@@ -42,8 +44,13 @@
   -webkit-mask-image:linear-gradient(to right, var(--ink) calc(100% - 24px), transparent);
   mask-image:linear-gradient(to right, var(--ink) calc(100% - 24px), transparent);
 }
-/* At the top of its row, so its line stays under the box's edge as that moves. */
+/* At the top of its row, so its line stays under the box's edge as that moves.
+   Collapsed, it ends with its first line: what is under that would show in the
+   field's own bottom padding, so the gap to the controls is a margin. */
 .composer.composer-row.is-stacked > textarea { grid-area:1 / 1 / 2 / -1; align-self:start; }
+.composer.composer-row.is-stacked:not(.is-expanded) > textarea {
+  --composer-line:calc(var(--composer-stacked-top) + 1em * var(--composer-stacked-leading)); margin-bottom:4px;
+}
 .composer.composer-row.is-expanded > textarea {
   min-height:44px; max-height:100%; align-self:center;
   white-space:pre-wrap; overflow-y:auto;

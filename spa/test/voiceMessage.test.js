@@ -112,9 +112,15 @@ describe("sending a recording", () => {
 
   it("shows no microphone where nothing can be sent", () => {
     const mic = root.querySelector(`#${composerPartIds("chat").mic}`);
+    recorder.move({});
     paint({ offered: false });
     expect(mic.hidden).toBe(true);
     paint();
     expect(mic.hidden).toBe(false);
+  });
+
+  it("keeps the microphone in place while a recording waits to be sent", () => {
+    paint({ offered: false });
+    expect(root.querySelector(`#${composerPartIds("chat").mic}`).hidden).toBe(false);
   });
 });

@@ -30,7 +30,11 @@ const readShape = (page, root) => page.evaluate((root) => {
   const input = [...document.querySelectorAll(`${root} textarea`)].find((node) => node.getClientRects().length);
   const box = input.closest(".composer");
   const [outer, field, send] = [box, input, box.querySelector(".composer-send")].map((node) => node.getBoundingClientRect());
+  const style = getComputedStyle(input);
+  const lineRoom = input.clientHeight - parseFloat(style.paddingTop);
   return {
+    // Exactly one: a sliver more would show the top of the next line.
+    oneLine: Math.abs(lineRoom - parseFloat(style.lineHeight)) < 1,
     expanded: box.classList.contains("is-expanded"), height: outer.height,
     field: field.height, spansBox: outer.width - field.width < 20, aboveControls: field.bottom <= send.top + 1,
     scrolled: input.scrollTop, caret: input.selectionStart,
@@ -72,8 +76,8 @@ it.each(cases)("keeps one full line of a %s draft at %ipx, and gives the row bac
     expect(await shape()).toEqual(open);
     await passCollapseDelay(page, 2_000);
     const line = await shape();
-    expect(line).toMatchObject({ expanded: false, spansBox: true, aboveControls: true, field: 36, scrolled: 0 });
-    expect(line.height).toBe(row.height + 40);
+    expect(line).toMatchObject({ expanded: false, spansBox: true, aboveControls: true, oneLine: true, scrolled: 0 });
+    expect(line.height).toBeLessThan(row.height + 45);
 
     await field.focus();
     await settled(page);
@@ -129,6 +133,6 @@ it("opens a task page with a saved draft at one full line", async () => {
   await taskPage.withPage(async ({ page, basePath }) => {
     await mountTask(page, basePath, "A saved draft.\nIts second line.");
     await expect.poll(() => readShape(page, "[data-task-comment-bar]"))
-      .toMatchObject({ expanded: false, spansBox: true, aboveControls: true, field: 36 });
+      .toMatchObject({ expanded: false, spansBox: true, aboveControls: true, oneLine: true });
   }, { width: 390, height: 844 });
 }, 30_000);

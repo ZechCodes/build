@@ -72,7 +72,11 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       }),
       ...options,
     });
-    await vi.waitFor(() => expect(root.querySelector(".composer-mic")?.title).toBeTruthy());
+    // The paperclip stands from the task's first paint, the microphone only where it can be used.
+    await vi.waitFor(() => {
+      expect(root.querySelector(".composer-attach")?.hidden).toBe(false);
+      expect(root.querySelector(".composer-mic").hidden).toBe(model !== "astra" && recorder.state().phase === "idle");
+    });
     return mounted;
   }
   async function mount(over = {}) {

@@ -1,0 +1,69 @@
+//! Why a transcription answered no text.
+
+/// How a command that ran to its end failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Code(i32),
+    Signal(i32),
+}
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Code(code) => write!(formatter, "exit code {code}"),
+            Self::Signal(signal) => write!(formatter, "signal {signal}"),
+        }
+    }
+}
+
+/// Each variant has one stable code and a message for the person who recorded.
+/// None carries anything the transcriber wrote, so all are safe to show and log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TranscribeError {
+    #[error("No transcriber is set up on this machine.")]
+    NotConfigured,
+    #[error("Another recording is being transcribed. Try again when it finishes.")]
+    Busy,
+    #[error("Transcription took too long and was stopped.")]
+    TimedOut,
+    #[error("No speech was heard in the recording.")]
+    NoSpeech,
+    #[error("The transcription server could not be reached.")]
+    ServerUnreachable,
+    #[error("The transcription server refused the key.")]
+    ServerRefusedKey,
+    #[error("The transcription server redirected the request, which Build does not follow.")]
+    ServerRedirected,
+    #[error("The transcription server answered with error {0}.")]
+    ServerFailed(u16),
+    #[error("The transcription command was not found, or is not a program this machine can run.")]
+    CommandNotFound,
+    #[error("The transcription command failed with {0}.")]
+    CommandFailed(Exit),
+    #[error("The transcriber answered with too much text.")]
+    AnswerTooLarge,
+    #[error("The transcriber's answer was not text Build could read.")]
+    AnswerInvalid,
+    #[error("This machine could not run the transcription.")]
+    Internal,
+}
+
+impl TranscribeError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotConfigured => "not_configured",
+            Self::Busy => "busy",
+            Self::TimedOut => "timed_out",
+            Self::NoSpeech => "no_speech",
+            Self::ServerUnreachable => "server_unreachable",
+            Self::ServerRefusedKey => "server_refused_key",
+            Self::ServerRedirected => "server_redirected",
+            Self::ServerFailed(_) => "server_failed",
+            Self::CommandNotFound => "command_not_found",
+            Self::CommandFailed(_) => "command_failed",
+            Self::AnswerTooLarge => "answer_too_large",
+            Self::AnswerInvalid => "answer_invalid",
+            Self::Internal => "internal",
+        }
+    }
+}

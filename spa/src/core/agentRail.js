@@ -206,6 +206,7 @@ import { uiAddress, watchUiState } from "./localUiState.js";
 import { surfaceSessionGeneration } from "./surfacesCache.js";
 import { groupedMenuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { mountAgentTab } from "./surfaceTabs.js";
+import { projectBadgeAt, projectBadgeSignature } from "./environmentIdentity.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { PIN_CLASS, pinButtonHtml, syncPinButton } from "./pinControl.js";
 import { createWatchToggle, watchTitle } from "./watchToggle.js";
@@ -229,7 +230,7 @@ import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
-import { ICON_AGENT, ICON_ELLIPSIS, ICON_PROJECT } from "./icons.js";
+import { ICON_AGENT, ICON_ELLIPSIS } from "./icons.js";
 import { newIcon } from "./newIcon.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
@@ -671,13 +672,13 @@ const bubbleFaceHtml = (bubble) => {
   if (bubble.type === "add") return newIcon(ICON_AGENT);
   const count = bubbleCountHtml(bubble);
   if (bubble.pattern) return `<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
-  return `<span class="rail-bubble-label">${bubble.isProjectAgent ? ICON_PROJECT : esc(bubble.label)}</span>${count}`;
+  return `<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
 };
 
 const bubbleClasses = (bubble) => {
   const classes = ["rail-bubble", `rail-bubble-${bubble.type}`];
   // The project's own agent, on the project's own page: squared off and
-  // wearing the project's icon, the way it is above the line on a workspace's strip.
+  // wearing the initial, the way it is above the line on a workspace's strip.
   if (bubble.project && bubble.type !== "project") classes.push("rail-bubble-project");
   if (bubble.active) classes.push("active");
   if (bubble.working) classes.push("working");
@@ -842,6 +843,7 @@ const chipMark = (chip) => chip?.name || "";
 const HEAD_DEFAULTS = Object.freeze({
   provider: "",
   isProjectAgent: false,
+  projectBadge: null,
   removable: false,
   hasTerminal: true,
   menuGroups: [],
@@ -872,6 +874,7 @@ export function panelHeadHtml(who, mode, given = {}) {
     heading: head.heading,
     provider: head.provider,
     isProjectAgent: head.isProjectAgent,
+    projectBadge: head.projectBadge,
     controlsHtml,
   });
 }
@@ -2223,6 +2226,10 @@ function mountRailOnContext(host, context, swap) {
   /// half of the strip: its agents, and whether another can be added to it.
   const belowTheLine = () => (onProjectAgentRail ? alongsideEntity : entity);
 
+  /// The badge the cache gives this rail's project, which its own agent wears.
+  const standingProjectBadge = () =>
+    projectBadgeAt(feedView, deviceKey(context.deviceId, entity.projectId || context.projectId));
+
   /// The project's bubble, or null on a rail nobody asked for one on. Its
   /// agents are whichever side of the swap the project is on.
   const projectAgentEntry = () =>
@@ -2680,6 +2687,7 @@ function mountRailOnContext(host, context, swap) {
     const heading = agent ? agentHeading(agent) : null;
     const provider = agent?.provider || "";
     const isProjectAgent = isProjectPin(agent);
+    const projectBadge = standingProjectBadge();
     const settled = settledAgentInFocus();
     const removable = canRemoveAgent({
       agents: visibleAgents(),
@@ -2705,7 +2713,7 @@ function mountRailOnContext(host, context, swap) {
     const layout = chatHeaderLayout(context);
     const place = headPlace(agent);
     const headerPlace = { ...place, layout };
-    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, isProjectAgent, removable, hasTerminal, chipMark(chip), place]);
+    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, isProjectAgent, projectBadge, removable, hasTerminal, chipMark(chip), place]);
     const wantedTitle = JSON.stringify([who, heading?.text, heading?.starting]);
     // The body is rebuilt only when what it is showing changed — which face of
     // the agent, and which agent. Same reason as the panel itself.
@@ -2716,7 +2724,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, isProjectAgent, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, isProjectAgent, projectBadge, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${offersComposer() ? composerRowHtml() : ""}`
@@ -2743,6 +2751,7 @@ function mountRailOnContext(host, context, swap) {
       rebuildHead(panel, agent, panelHeadHtml(who, shownMode, {
         provider,
         isProjectAgent,
+        projectBadge,
         removable,
         hasTerminal,
         menuGroups: surfaceMenuGroupsInFocus(),
@@ -3464,6 +3473,7 @@ function mountRailOnContext(host, context, swap) {
     // What this project is called, for the one row that names Build's own
     // agent for it: "Build agent" rather than four characters of an id (#40).
     projectName: projectName || knownProjectName(context),
+    projectBadge: standingProjectBadge(),
   });
 
   /** What this project's agents are called, for the one row that names an
@@ -3502,7 +3512,7 @@ function mountRailOnContext(host, context, swap) {
       agentLabel,
       unreadFrom,
       detailLevel: detailLevel(),
-      agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}:${isProjectPin(agentOf(selectedId))}`,
+      agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}:${isProjectPin(agentOf(selectedId))}:${projectBadgeSignature(standingProjectBadge())}`,
       secretMetadata: secretMetadataSignature(),
       slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}:${userMarksSignature(thread)}`,
       ...threadOfferState(controller.threadState),
@@ -5220,6 +5230,7 @@ function mountRailOnContext(host, context, swap) {
     // One machine's rows, not the merge: this work item is on the machine its
     // link named, and every machine mints a `proj-1` — so the row is looked for
     // by the machine and the project together.
+    const shownBadge = projectBadgeSignature(standingProjectBadge());
     feedView = deviceFeedView(feed, context.deviceId);
     feedRow = toolbarIdentity(feedRoute(), feedView).row;
     learnBlockedWorkspaces();
@@ -5228,6 +5239,8 @@ function mountRailOnContext(host, context, swap) {
     // the feed — so a feed that moved can change a line already on screen.
     // The fingerprint decides whether it actually repaints.
     paintChat();
+    // The head wears the badge too, and nothing else here draws it.
+    if (firstPaintDone && projectBadgeSignature(standingProjectBadge()) !== shownBadge) paint();
   });
   // A reference in a message resolves against the app-wide index, which can
   // learn a name after the line is painted — another project's workspace, a

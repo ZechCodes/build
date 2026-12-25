@@ -19,7 +19,7 @@ vi.mock("../src/core/deviceMethodSupport.js", () => ({
   onDeviceMethodSupportChanged: () => () => {},
   readDeviceMethodSupport: async () => {},
 }));
-vi.mock("../src/core/deviceContexts.js", () => ({ knownDeviceContext: () => ({ rpc: machine.rpc }) }));
+vi.mock("../src/core/deviceContexts.js", () => ({ contextFor: () => ({ rpc: machine.rpc }) }));
 vi.mock("../src/core/wavRecording.js", () => ({ TRANSCRIBED_MAX_MS: 150_000, recordingAsWav: async () => new Blob(["wav"]) }));
 vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
 vi.mock("../src/core/composerExpansion.js", () => ({

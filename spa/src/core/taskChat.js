@@ -49,6 +49,7 @@ import { subscribeCache } from "./localCache.js";
 import { readTaskRecord, taskAddress, taskRecordAt } from "./trackerCache.js";
 import { projectColumnsAddress, readProjectColumns } from "./projectColumnsCache.js";
 import { columnsOf } from "./trackerModel.js";
+import { projectBadgeAt } from "./environmentIdentity.js";
 import { agentLabels, agentProviders, assignableAgents, projectName } from "./trackerAssignee.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { patchInnerHtml } from "./domPatch.js";
@@ -147,7 +148,7 @@ export function mountTaskChat(host, options) {
     const groups = assignableAgents(feed, state.projectKey);
     return {
       deviceId: state.deviceId, projectId: state.projectId, domId,
-      projectName: projectName(feed, state.projectKey),
+      projectName: projectName(feed, state.projectKey), projectBadge: projectBadgeAt(feed, state.projectKey),
       deviceName: projectDeviceName(state, App.devices),
       agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,

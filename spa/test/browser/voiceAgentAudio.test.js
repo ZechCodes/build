@@ -4,12 +4,34 @@ import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 const browser = await useLayoutSession();
 const BURST_BLOCKS = 11;
 const PLAYBACK_DELAY = 300;
+// Unmuting clears the capture filter, so its first 31 native samples ripple around zero.
+const CAPTURE_FILTER_TAPS = 31;
 
 it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium at %i Hz", async (nativeRate) => {
   await browser.withPage(async ({ page, basePath }) => {
     await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
-    await page.evaluate(({ sampleRate, burstBlocks, delay }) => {
+    await page.evaluate(({ sampleRate, burstBlocks, delay, filterTaps }) => {
       const { startVoiceAudio } = window.__layoutModules.voiceAudio;
+      const pcmRate = 24_000;
+      const blockSamples = 960;
+      const settling = sampleRate > pcmRate ? Math.ceil(filterTaps * pcmRate / sampleRate) : 0;
+
+      // Every period after the filter settles must be the live tone's. A count over the
+      // block would take the filter's ripple for old audio, and miss one old period.
+      const requireOnlyTone = (rising, hertz) => {
+        const period = pcmRate / hertz;
+        const edges = [settling, ...rising.filter((at) => at >= settling), blockSamples];
+        const spans = edges.slice(1).map((at, i) => ({ at: edges[i], length: at - edges[i] }));
+        const inner = spans.slice(1, -1);
+        const wrong = [
+          ...inner.filter(({ length }) => Math.abs(length - period) > 1),
+          ...[spans[0], spans.at(-1)].filter(({ length }) => length > period + 1),
+        ];
+        if (wrong.length) {
+          throw new Error(`Reopened capture block is not all ${hertz} Hz: ${rising.length} crossings, `
+            + `expected periods of ${period} samples, got ${JSON.stringify(wrong)}`);
+        }
+      };
       const button = document.createElement("button");
       button.textContent = "Start";
       document.body.append(button);
@@ -56,12 +78,12 @@ it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium
             onCapture(pcm) {
               captureCount++;
               const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-              let crossings = 0;
+              const rising = [];
               for (let offset = 2; offset < pcm.length; offset += 2) {
-                if (samples.getInt16(offset, true) > 0 && samples.getInt16(offset - 2, true) <= 0) crossings++;
+                if (samples.getInt16(offset, true) > 0 && samples.getInt16(offset - 2, true) <= 0) rising.push(offset / 2);
               }
-              if (reopened) { reopened.resolve(crossings); return; }
-              if (crossings < 38 || crossings > 42) return;
+              if (reopened) { reopened.resolve(rising); return; }
+              if (rising.length < 38 || rising.length > 42) return;
               if (playbackStarted && credits.length < burstBlocks) captureDuringPlayback = true;
               if (credits.length === burstBlocks) done.resolve();
             },
@@ -92,12 +114,10 @@ it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium
             if (captureCount !== countWhenClosed) throw new Error("Muted capture reached the renderer");
             reopened = Promise.withResolvers();
             audio.setCapture(true);
-            const firstLiveCrossings = await Promise.race([reopened.promise, new Promise((_, reject) => {
+            const firstLiveRising = await Promise.race([reopened.promise, new Promise((_, reject) => {
               setTimeout(() => reject(new Error("Capture did not reopen")), 500);
             })]);
-            if (firstLiveCrossings < 78 || firstLiveCrossings > 82) {
-              throw new Error("Pre-mute audio reached the reopened capture block");
-            }
+            requireOnlyTone(firstLiveRising, 2000);
             tone.stop();
             audio.stop();
             resolve({ captureDuringPlayback, observedOutput, credits, rate: context.sampleRate, trackState: track.readyState });
@@ -110,7 +130,7 @@ it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium
           }
         };
       });
-    }, { sampleRate: nativeRate, burstBlocks: BURST_BLOCKS, delay: PLAYBACK_DELAY });
+    }, { sampleRate: nativeRate, burstBlocks: BURST_BLOCKS, delay: PLAYBACK_DELAY, filterTaps: CAPTURE_FILTER_TAPS });
     await page.getByRole("button", { name: "Start" }).click();
     await expect(page.evaluate(() => globalThis.voiceTest)).resolves.toEqual({
       captureDuringPlayback: true, observedOutput: true,

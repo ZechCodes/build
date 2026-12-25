@@ -15,10 +15,12 @@ globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
 const feedSubscribers = new Set();
+const EMPTY_FEED = { items: [], projects: [], workspaces: [] };
+let feed = EMPTY_FEED;
 vi.mock("../src/core/taskFeed.js", () => ({
   subscribeFeed: (listener) => {
     feedSubscribers.add(listener);
-    listener({ items: [], projects: [], workspaces: [] });
+    listener(feed);
     return () => feedSubscribers.delete(listener);
   },
   refreshFeed: async () => [],
@@ -120,6 +122,11 @@ const headWho = () => host().querySelector(".rail-who")?.title || "";
 const panel = () => host().querySelector("#rail-panel");
 /** Whether the panel is on screen — which, unpinned, is the card being out. */
 const panelIsOpen = () => panel()?.getAttribute("aria-hidden") === "false";
+/** What the feed hands its readers next: the cached list has named the project. */
+const feedNamesTheProject = () => {
+  feed = { ...EMPTY_FEED, projects: [{ id: PROJECT_ID, name: "build", deviceId: DEVICE_ID, projectKey: `${DEVICE_ID}/${PROJECT_ID}`, environment_id: "env-1" }] };
+  for (const listener of feedSubscribers) listener(feed);
+};
 const callsTo = (method) => calls.filter((call) => call.method === method);
 
 let workspace;
@@ -150,6 +157,7 @@ beforeEach(async () => {
   resetOptimistic();
   resetChangeEvents();
   feedSubscribers.clear();
+  feed = EMPTY_FEED;
   notifyError.mockClear();
   workspace = workspacePayload();
   project = projectPayload();
@@ -195,7 +203,7 @@ describe("the project's agent on a workspace's strip", () => {
       "agent",
       "add",
     ]);
-    expect(projectBubble().querySelector(".rail-bubble-label > svg.lucide-folders")).not.toBeNull();
+    expect(projectBubble().querySelector(".rail-bubble-label").textContent).toBe("B");
   });
 
   it("is there before the project has a conversation, and says how to start it", async () => {
@@ -227,8 +235,9 @@ describe("the project's agent on a workspace's strip", () => {
 });
 
 describe("pressing the project's agent", () => {
-  it("heads its conversation with the project's icon, and the workspace agent's with its provider's logo", async () => {
+  it("heads its conversation with the project's badge, and the workspace agent's with its provider's logo", async () => {
     await mountWorkspaceRail();
+    feedNamesTheProject();
     const headIcon = () => host().querySelector(".rail-head [data-harness-icon]")?.dataset.harnessIcon;
     expect(headIcon()).toBe("claude_adk");
 
@@ -239,6 +248,18 @@ describe("pressing the project's agent", () => {
     agentBubble("wa-1").click();
     await painted(() => headWho() === "Fix login redirect");
     expect(headIcon()).toBe("claude_adk");
+  });
+
+  it("puts the badge on an open head once the cached list names the project, and the logo until then", async () => {
+    await mountWorkspaceRail();
+    projectBubble().click();
+    await painted(() => headWho() === "Sort the workspaces");
+    const icon = () => host().querySelector(".rail-head [data-harness-icon]");
+    expect(icon().dataset.harnessIcon).toBe("claude_adk");
+
+    feedNamesTheProject();
+    await painted(() => icon().dataset.harnessIcon === "project");
+    expect(icon().querySelector(".identity-letters").dataset.glyph).toBe("BU");
   });
 
   it("mints the conversation once and shows it in the same panel", async () => {

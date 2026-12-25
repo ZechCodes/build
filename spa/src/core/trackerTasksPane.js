@@ -54,6 +54,7 @@ import {
 import { isPullRequestTask, supportsClosedStatus, taskStatus, taskStatusChoices } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { boardColumns, movedTaskFields, nextColumn, withMovedTask, writeTaskStatus } from "./trackerBoardModel.js";
+import { projectBadgeAt } from "./environmentIdentity.js";
 import { agentLabels, assigneeOptions, projectName, selectedOptionId, assignableAgents } from "./trackerAssignee.js";
 import { BOARD_VIEW, DASHBOARD_VIEW, LATER_VIEW, LIST_VIEW, mountTasksChrome } from "./trackerPaneChrome.js";
 import { paintGroupedTaskRows, paintTaskBoard } from "./trackerTasksBody.js";
@@ -208,8 +209,12 @@ export function mountTasksPane(host, options) {
   const groups = () => assignableAgents(state.feed(), state.projectKey);
   const labelsOfAgents = () => agentLabels(groups());
   /** What every row on this tab names an actor from: the project's agents, and
-   *  the project itself, which its own agent is named after (#63). */
-  const reading = () => ({ agentLabels: labelsOfAgents(), projectName: projectName(state.feed(), state.projectKey) });
+   *  the project itself, whose name and badge its own agent has (#63). */
+  const reading = () => ({
+    agentLabels: labelsOfAgents(),
+    projectName: projectName(state.feed(), state.projectKey),
+    projectBadge: projectBadgeAt(state.feed(), state.projectKey),
+  });
   const nameActor = (actor) => actorName(actor, reading());
 
   /**

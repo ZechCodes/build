@@ -312,7 +312,7 @@ const noticeActorMarkHtml = (actor, reading) => {
   const isProjectAgent = isProjectActor({ ...tagged, identity }, reading);
   const provider = identity?.provider;
   return isProjectAgent || provider
-    ? `<span class="thread-task-actor-mark" aria-hidden="true">${agentIconHtml({ provider, isProjectAgent })}</span>` : "";
+    ? `<span class="thread-task-actor-mark" aria-hidden="true">${agentIconHtml({ provider, isProjectAgent, projectBadge: reading.projectBadge })}</span>` : "";
 };
 
 /** One name: the harness mark, then the agent's own name, its whole name as
@@ -397,9 +397,9 @@ const noticeWrapHtml = (notice, said, href, hover, split) => {
  * happened, where it went, and who did it. The title is not on the line (#49):
  * it is the heading of the page the link opens, and it stays as hover text.
  */
-export function taskNoticeLineHtml(notice, { place = null, agentLabels = {}, agentModels = {}, projectName = "", workspaces } = {}) {
+export function taskNoticeLineHtml(notice, { place = null, agentLabels = {}, agentModels = {}, projectName = "", projectBadge, workspaces } = {}) {
   if (!notice?.task_id) return "";
-  const reading = { agentLabels, agentModels, projectName };
+  const reading = { agentLabels, agentModels, projectName, projectBadge };
   const did = noticeAction(notice, reading);
   const who = actorName(notice.actor, reading);
   const hover = ` title="${esc([noticeLineText(notice, reading), notice.title].filter(Boolean).join(" — "))}"`;

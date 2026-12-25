@@ -2655,6 +2655,41 @@ mod trickle_tests {
         );
     }
 
+    /// Gathering starts with the local description, so a candidate can be sent
+    /// before the peer has read the mid off its answer. That one is placed by
+    /// the index. Once `answer` returns, every candidate names the section.
+    #[tokio::test]
+    async fn a_candidate_names_its_section_once_the_peer_has_answered() {
+        use rtc::peer_connection::RTCPeerConnectionBuilder;
+
+        let peer = superseded_tests::webrtc_peer("s-named");
+        let (signaling, mut pushes, key) = SessionSender::observable("s-named");
+        let mut trickled = |name: &str| {
+            peer.signaling
+                .trickle(json!({ "candidate": name, "sdpMid": "", "sdpMLineIndex": 0 }));
+            // The peer's own gathering pushes here too.
+            std::iter::from_fn(|| pushes.try_recv().ok())
+                .map(|push| SessionSender::decrypt_push(&key, &push)["candidate"].clone())
+                .find(|candidate| candidate["candidate"] == name)
+                .expect("the candidate was pushed")
+        };
+        peer.signaling.hold(signaling.clone());
+
+        let early = trickled("before the answer");
+        assert_eq!(early["sdpMid"], Value::Null, "{early}");
+        assert_eq!(early["sdpMLineIndex"], 0, "{early}");
+
+        let mut browser = RTCPeerConnectionBuilder::new().build().unwrap();
+        browser.create_data_channel("app", None).unwrap();
+        let offer = browser.create_offer(None).unwrap().sdp;
+        peer.answer(&offer, &[], signaling).await.unwrap();
+
+        let named = trickled("after the answer");
+        assert_eq!(named["sdpMid"], "0", "{named}");
+        assert_eq!(named["sdpMLineIndex"], 0, "{named}");
+        peer.close().await;
+    }
+
     /// The mid comes off the answer this peer sent, because that is the
     /// document the candidate belongs to. One m-section is all a data-only
     /// session has, and BUNDLE puts every candidate on it.

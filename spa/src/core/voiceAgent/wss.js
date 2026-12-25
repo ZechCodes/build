@@ -197,7 +197,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, notices = false, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {} }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, notices = false, screen, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {} }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -275,6 +275,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     answer: (id) => !closed && state.answer(id, send),
     // A bridge without notices ends voice on this frame.
     endTurn: (callId) => !closed && notices && send({ kind: "build.end_turn", call_id: callId }),
+    showScreen: (shown) => !closed && screen && send({ kind: "build.screen", screen: shown }),
     setTalking: (talking) => { if (!closed) state.setTalking(talking, send); },
     close: () => finish("stopped", false),
   };

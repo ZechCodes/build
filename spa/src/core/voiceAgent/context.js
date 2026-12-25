@@ -16,6 +16,7 @@ import { createOpenHistory } from "./openHistory.js";
 import { livesIn, placedRows } from "./voiceRows.js";
 
 const PROJECT_LIMIT = 120;
+const TASK_CHAT = "task:";
 
 /** What "this agent" and "this project" point at. What the user meant is the one
  * that was open while they spoke. */
@@ -93,12 +94,14 @@ function unloadedDevices(feed, devices, environmentLists) {
 /** Retain only in memory. Route, selection and conversation changes retire
  * pending previews independently of catalog refreshes. */
 export function createVoiceContext() {
+  const watchers = new Set();
+  const tellWatchers = (change) => watchers.forEach((watcher) => watcher(change));
   let feed = {};
   let revision = 1;
   let route = App.route;
   const histories = pointedAt.map(([kind, { openKey }]) => [kind, createOpenHistory(openKey)]);
-  const moved = () => { revision += 1; route = App.route; histories.forEach(([, history]) => history.note()); };
-  const stopFeed = subscribeFeed((value) => { feed = value; });
+  const moved = () => { revision += 1; route = App.route; histories.forEach(([, history]) => history.note()); tellWatchers("moved"); };
+  const stopFeed = subscribeFeed((value) => { feed = value; tellWatchers("feed"); });
   const stopView = App.viewingContext.subscribe(moved);
   const stopChat = subscribeConversation(moved);
   window.addEventListener("hashchange", moved);
@@ -138,7 +141,23 @@ export function createVoiceContext() {
   /** For each kind "this one" can point at, what was open since `time`. */
   const openSince = (time) => Object.fromEntries(histories.map(([kind, history]) => [kind, history.since(time)]));
 
-  return { revision: currentRevision, directory, dispose, openSince };
+  /** `watcher` hears "moved" when something else was opened, and "feed" when
+   * what Build knows about it may have changed. */
+  function watch(watcher) {
+    watchers.add(watcher);
+    return () => watchers.delete(watcher);
+  }
+
+  /** The same until something else is opened. */
+  const place = () => {
+    const { deviceId, projectId, workspaceId, taskId } = App.route ?? {};
+    return JSON.stringify([deviceId, projectId, workspaceId, taskId, selectedConversationKey()]);
+  };
+
+  /** Whether what is open could be a task, which takes longer to look up. */
+  const taskIsOpen = () => Boolean(App.route?.taskId || selectedConversationKey()?.startsWith(TASK_CHAT));
+
+  return { revision: currentRevision, directory, dispose, openSince, watch, place, taskIsOpen };
 }
 
 /** What is open on screen, by kind. A place voice cannot see has no row here. */
@@ -156,6 +175,9 @@ function openVoiceRows(sources) {
     agents: sources.agents.find((row) => row.key === selected),
   };
 }
+
+/** The task whose conversation is open, for when no task page is. */
+const taskInChat = ({ tasks }) => tasks.find((row) => row.key === selectedConversationKey());
 
 /** What is open, where "this agent" and "this project" are those open while the
  * user spoke. Once one changed there is no such row, only those it could be. */
@@ -179,9 +201,21 @@ function unsureContext(unsure, describe) {
     note: changed.map(([, { note }]) => note).join(" ") };
 }
 
+/** Everything open since `openSince`, and whether some of it has no row here:
+ * a place voice may not see, or one Build has yet to load. */
+export function shownOnScreen(sources, openSince) {
+  const { open, unsure } = openWhileSpeaking(sources, openSince);
+  const tasks = open.tasks ?? taskInChat(sources);
+  const { projectId, workspaceId, taskId } = App.route ?? {};
+  const seen = (kind, isOpen, ...rows) => unsure[kind] ? unsure[kind].length > 0 : !isOpen || rows.some(Boolean);
+  const known = seen("projects", projectId, open.projects) && seen("workspaces", workspaceId, open.workspaces)
+    && seen("tasks", taskId, open.tasks) && seen("agents", selectedConversationKey(), open.agents, tasks);
+  return { open: { ...open, tasks }, unsure, unseen: !known };
+}
+
 export function currentBuildContext({ sources, alerts, onScreen, unsure, describe, sharedSelection }) {
   const { projects: project, workspaces: workspace, tasks, agents: agent } = onScreen;
-  const task = tasks ?? sources.tasks.find((row) => row.key === selectedConversationKey());
+  const task = tasks ?? taskInChat(sources);
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
   const [waiting, asking] = [sources.tasks, sources.agents].map((rows) => rows.filter((row) => row.waiting));
   const describeCurrent = (row) => row ? describe(row) : null;

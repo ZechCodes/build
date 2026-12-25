@@ -104,7 +104,7 @@ async function pushToTalk() {
   await voice();
   const controller = createVoiceController({ connect: (callbacks) => {
     session = callbacks;
-    return { ready: callbacks.schema(), capture() {}, setTalking() {}, close() {} };
+    return { ready: callbacks.schema(), capture() {}, setTalking() {}, showScreen() {}, close() {} };
   } });
   controller.setToolCallHandler(world.handler, world.options);
   controller.configure({ enabled: true, providerDeviceId: "beast" });

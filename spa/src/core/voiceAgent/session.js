@@ -55,6 +55,7 @@ export function connectVoiceSession({
     announce: (text) => current() && canPlay() && stream?.announce(text) === true,
     answer: (id) => current() && stream?.answer(id) === true,
     endTurn: (callId) => stream?.endTurn(callId),
+    showScreen: (screen) => stream?.showScreen(screen),
     setTalking: (talking) => stream?.setTalking(talking),
     close: () => {
       closed = true;

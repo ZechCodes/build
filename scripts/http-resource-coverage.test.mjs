@@ -29,6 +29,7 @@ const metadataUses = {
     ["voice.announcements.v1","const VOICE_ANNOUNCEMENTS_CAPABILITY = [\"voice.announcements.v1\"] ; export const","b8e5409a609503fa33b98443cbed3595dc0b935636373bc6cad53ab5a2a64b25"],
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
     ["voice.notices.v1","const VOICE_NOTICES_CAPABILITY = [\"voice.notices.v1\"] ; export const","3e3d13fb2864b8f2f100579c39ffc11798f8512866b4c39e72646eb05a6d143c"],
+    ["voice.screen.v1","const VOICE_SCREEN_CAPABILITY = [\"voice.screen.v1\"] ; export const","625485ccc2eae91d28bfc0d4fbcf32e9c43279089e8329d4ad1f7f1f400f609b"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
   // #1888, #1891, #1893, #1941, #1968 and #1969: Media, control, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
@@ -45,7 +46,8 @@ const metadataUses = {
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
-    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","84e1189571d320546618d2ca97f008474d3674ca07153d35044b443edc032d12"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","dc95babf0d69f354b738ad54a8acc55bf82905bedb47e9cec0e18abbb5457ec8"],
+    ["build.screen","{ kind : [\"build.screen\"] , screen :","dc95babf0d69f354b738ad54a8acc55bf82905bedb47e9cec0e18abbb5457ec8"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.notices","{ kind : [\"build.notices\"] } ) ;","2dff3c036171b48ad24d5b34221c7293a5cdbd9210c3b02151eb18f9bbe6b400"],
     ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
@@ -857,7 +859,8 @@ const sourceFingerprintParts = {
   "core/voiceAgent/browserAccess.js": ["603d05af", "0f24d9a5", "999cad4a", "621fb7df", "1061c784", "c80d1e5c", "33c54c5d", "b862dbe8"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
-  "core/voiceAgent/descriptor.js": ["f6487068", "b2a3273a", "11b30275", "c5b70237", "d4340eeb", "f700a71b", "dee924bf", "adbf38a3"],
+  // #1974: names the screen capability; no method.
+  "core/voiceAgent/descriptor.js": ["ef175f3a", "28c10408", "9c2e9040", "c0e04f75", "414a77a6", "0463737a", "3a3e7427", "7b906e07"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
@@ -892,7 +895,8 @@ const sourceFingerprintParts = {
   // #1969: reports ignored speech and asks for its answer; the ticket resource is unchanged.
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
   // #1976: passes that on; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["0a35eef6", "150c20ba", "8ec8bc25", "d123567b", "709b6d0c", "f07890f1", "59d9fbb0", "9c53d22a"],
+  // #1974: tells the bridge what is open on screen; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["e51e49b0", "038cbe10", "2ee42a7e", "38bae57a", "9e73559e", "15f45852", "3291f498", "49bef360"],
   "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.

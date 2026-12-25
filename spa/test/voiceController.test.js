@@ -10,14 +10,15 @@ function fixture() {
   const announce = vi.fn(() => true);
   const setTalking = vi.fn();
   const endTurn = vi.fn();
+  const showScreen = vi.fn();
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, answer: () => true };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, showScreen, answer: () => true };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
-  return { voice, connect, ready, capture, hold, close, announce, setTalking, endTurn, attempt: () => attempt };
+  return { voice, connect, ready, capture, hold, close, announce, setTalking, endTurn, showScreen, attempt: () => attempt };
 }
 
 describe("voice session controller", () => {
@@ -303,6 +304,27 @@ it("tells each call when the user last spoke or pressed, which approving a quest
   voice.press("button");
   expect(await heardAt()).toBeGreaterThan(spoke);
   voice.stop();
+});
+
+it("keeps the screen shown while voice is live, and checks it when the user says something new", async () => {
+  const { voice, ready, attempt, showScreen } = fixture();
+  const check = vi.fn();
+  const screen = vi.fn(() => check);
+  voice.setToolCallHandler(vi.fn(), { screen });
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
+  onTestFinished(() => clock.mockRestore());
+  const start = voice.start();
+  expect(screen).not.toHaveBeenCalled();
+  ready.resolve();
+  await start;
+  const [{ signal, since, show }] = screen.mock.lastCall;
+  show({ unseen: true });
+  expect(showScreen).toHaveBeenCalledExactlyOnceWith({ unseen: true });
+  for (let now = 60_000; now <= 62_000; now += 40) { clock.mockReturnValue(now); attempt().onHeard(); }
+  expect(check).toHaveBeenCalledOnce();
+  expect(since()).toBe(60_000);
+  voice.stop();
+  expect(signal.aborted).toBe(true);
 });
 
 it("passes on that the answers were too long, unless nobody asked for them", async () => {

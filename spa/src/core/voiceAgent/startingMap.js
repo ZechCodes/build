@@ -1,4 +1,4 @@
-import { displayText } from "./displayText.js";
+import { nameText } from "./displayText.js";
 import { mostThatFit } from "./listAnswers.js";
 import { livesIn } from "./voiceRows.js";
 
@@ -6,7 +6,7 @@ import { livesIn } from "./voiceRows.js";
 const MAP_BYTES = 2048;
 const NAME_BYTES = 64;
 
-const nameOf = ({ name }) => displayText(name.replace(/\p{Cc}+/gu, " ").toWellFormed(), NAME_BYTES);
+const nameOf = ({ name }) => nameText(name, NAME_BYTES);
 
 function nested({ devices, environments, projects }) {
   const projectsIn = (home) => projects.filter((row) => livesIn(row, home)).map(nameOf);

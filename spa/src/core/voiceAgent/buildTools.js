@@ -2,13 +2,13 @@ import { App } from "../../appState.js";
 import { isDotenvPath } from "../secrets.js";
 import { readAloud } from "./announcement.js";
 import { bindVoiceSelectionSharing } from "./selectionShare.js";
-import { readVoiceSettings } from "./settings.js";
+import { readVoiceSettings, watchVoiceSettings } from "./settings.js";
 import { onBridgeGreeted } from "../changeEvents.js";
 import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
 import { notifyError, notifySuccess } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
-import { createVoiceContext, openWhileSpeaking, voiceDeviceName } from "./context.js";
+import { createVoiceContext, openWhileSpeaking, shownOnScreen, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
 import { displayText } from "./displayText.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
@@ -17,6 +17,8 @@ import { requestDirectory } from "./requestDirectory.js";
 import { createRequestMemory } from "./requestMemory.js";
 import { wholeRequest } from "./requestText.js";
 import { createVoicePolicy } from "./policy.js";
+import { screenFacts } from "./screenFacts.js";
+import { watchScreen } from "./screenWatch.js";
 import { stopSummary } from "./stopSummary.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
@@ -227,7 +229,18 @@ export function mountBuildVoiceTools(account) {
     const { value } = await policy.dispatch("get_context", async (settings) => startingMap(await context.directory(settings)));
     return value;
   };
-  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, onStopped: reportStopped, onResultsTooLong: reportTooLong });
+  /** What is open, when voice may look that up without asking, and otherwise nothing. */
+  const readScreen = async (signal, since) => {
+    const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted });
+    const { value = null } = await policy.dispatch("get_context", async (settings) => {
+      const { sources } = await context.directory(settings, { tasks: context.taskIsOpen() });
+      return screenFacts(shownOnScreen(sources, context.openSince(since())));
+    });
+    return value;
+  };
+  const screen = ({ signal, since, show }) => watchScreen({ context, signal, show, read: () => readScreen(signal, since),
+    watchSettings: (changed) => watchVoiceSettings(account, changed) });
+  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, screen, onStopped: reportStopped, onResultsTooLong: reportTooLong });
   return () => {
     session = null;
     voiceController.setToolCallHandler(null);

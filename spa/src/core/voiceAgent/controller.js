@@ -198,6 +198,8 @@ export function createVoiceController({ connect } = {}) {
       await session.ready;
       if (!opening.current()) return;
       updateInput({ connection: "live" });
+      opening.screenChanged = opening.registration.screen?.({ signal: opening.lifetime.signal, since: opening.speech.began,
+        show: session.showScreen });
     } catch (error) {
       if (opening.current()) finish(error ?? "voice_failed");
     }
@@ -222,7 +224,10 @@ export function createVoiceController({ connect } = {}) {
       onHeard: () => {
         if (!current() || !canSend()) return;
         heardUser(opening);
-        if (speech.heard()) limits.begin();
+        if (!speech.heard()) return;
+        limits.begin();
+        // What was open while they said something else no longer matters.
+        opening.screenChanged?.();
       },
       onIgnored: (speech) => {
         if (!current() || snapshot.hold) return;
@@ -240,9 +245,10 @@ export function createVoiceController({ connect } = {}) {
   }
 
   /** `onStopped` hears that a request reached a limit, and what it had done.
+   * `screen` keeps the model told what is open, from when voice is live.
    * `onResultsTooLong` hears that the model dropped one for the length of its answers. */
-  function setToolCallHandler(handler, { tools, startingMap, onStopped, onResultsTooLong } = {}) {
-    const registration = { handler, tools, startingMap, onStopped, onResultsTooLong };
+  function setToolCallHandler(handler, { tools, startingMap, screen, onStopped, onResultsTooLong } = {}) {
+    const registration = { handler, tools, startingMap, screen, onStopped, onResultsTooLong };
     attempt?.tools.cancelAll("cancelled");
     toolRegistration = registration;
     return () => {

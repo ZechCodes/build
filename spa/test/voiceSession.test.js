@@ -10,7 +10,7 @@ function fixture({ schema = async () => [], startingMap = async () => undefined,
   };
   const stream = {
     setInputGate: vi.fn((open) => { calls.push(["gate", open]); return true; }), setHold: vi.fn(), interrupt: vi.fn(),
-    sendAudio: vi.fn((_pcm, current) => current()), consumed: vi.fn(() => true), endTurn: vi.fn(), close: vi.fn(),
+    sendAudio: vi.fn((_pcm, current) => current()), consumed: vi.fn(() => true), endTurn: vi.fn(), showScreen: vi.fn(), close: vi.fn(),
   };
   const audioStart = vi.fn(() => audio);
   const open = vi.fn(() => openStream?.() ?? Promise.resolve(stream));
@@ -114,4 +114,13 @@ it("ends a turn on the open stream, and does nothing before there is one", async
   await session.ready;
   session.endTurn("call_1");
   expect(stream.endTurn).toHaveBeenCalledExactlyOnceWith("call_1");
+});
+
+it("shows the screen on the open stream, and nothing before there is one", async () => {
+  const { audioReady, stream, session } = fixture();
+  session.showScreen({ unseen: true });
+  audioReady.resolve();
+  await session.ready;
+  session.showScreen(null);
+  expect(stream.showScreen).toHaveBeenCalledExactlyOnceWith(null);
 });

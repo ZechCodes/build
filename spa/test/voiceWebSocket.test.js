@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 import tools from "../../fixtures/api/voice/tools.json";
 import map from "../../fixtures/api/voice/starting-map.json";
+import screenFixture from "../../fixtures/api/voice/screen.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
@@ -93,6 +94,16 @@ describe("Voice WSS", () => {
       stream.setInputGate(true);
       expect(f.socket.sent.map(({ kind }) => kind)).toEqual(kinds);
       expect(f.socket.sent[0]).toEqual(frame(0, notices ? { kind: "build.notices" } : { kind: "build.context", ...map }));
+    },
+  );
+
+  it.each([[true, [{ kind: "build.screen", screen: screenFixture }, { kind: "build.screen", screen: null }]], [false, []]])(
+    "tells what is on screen only to a bridge that keeps it: %s", async (screen, bodies) => {
+      const f = fixture({ controls: true, screen });
+      const stream = await handshake(f);
+      stream.showScreen(screenFixture);
+      stream.showScreen(null);
+      expect(f.socket.sent).toEqual(bodies.map((body, seq) => frame(seq, body)));
     },
   );
 

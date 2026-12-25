@@ -11,3 +11,6 @@ export function displayText(text, limit = 120) {
   }
   return result;
 }
+
+/** A name on one line that the bridge takes. */
+export const nameText = (name, limit) => displayText(name.replace(/\p{Cc}+/gu, " ").toWellFormed(), limit);

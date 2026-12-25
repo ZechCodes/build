@@ -1,0 +1,6 @@
+{
+  "project": { "name": "Harbor Site", "device": "The Beast" },
+  "workspace": { "name": "new-pier", "project": "Harbor Site", "device": "The Beast" },
+  "task": { "number": 12, "name": "Fix the tide table", "project": "Harbor Site", "device": "The Beast" },
+  "agent": { "name": "Project agent for Relay", "project": "Relay", "device": "Goblin" }
+}

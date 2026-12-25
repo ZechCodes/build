@@ -5,12 +5,14 @@ export const VOICE_TOOLS_CAPABILITY = "voice.tools.v1";
 export const VOICE_ANNOUNCEMENTS_CAPABILITY = "voice.announcements.v1";
 export const VOICE_CONTEXT_CAPABILITY = "voice.context.v1";
 export const VOICE_NOTICES_CAPABILITY = "voice.notices.v1";
+/** The bridge keeps what is open on screen for the model, #1974. */
+export const VOICE_SCREEN_CAPABILITY = "voice.screen.v1";
 export const VOICE_PROTOCOL = "build.voice.v1";
 
 /** The options a bridge may offer beside voice itself, by the name each has here. */
 const OPTIONAL_CAPABILITIES = {
   tools: VOICE_TOOLS_CAPABILITY, announcements: VOICE_ANNOUNCEMENTS_CAPABILITY, context: VOICE_CONTEXT_CAPABILITY,
-  notices: VOICE_NOTICES_CAPABILITY,
+  notices: VOICE_NOTICES_CAPABILITY, screen: VOICE_SCREEN_CAPABILITY,
 };
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
@@ -38,11 +40,11 @@ function voiceGreetingSupport(greeting) {
 /** What a session may use of what it was given, on a bridge that offered `support`.
  * The starting map explains the tools' answers, so it never goes without them. */
 export function supportedVoice(support, { tools, startingMap }) {
-  const offered = support?.tools && tools?.length ? tools : undefined;
+  const { controls, announcements, notices, screen, context, ...rest } = support ?? {};
+  const offered = rest.tools && tools?.length ? tools : undefined;
   return {
-    controls: support?.controls === 2, announcements: support?.announcements === true,
-    notices: support?.notices === true, tools: offered,
-    startingMap: offered && support.context ? startingMap : undefined,
+    controls: controls === 2, announcements: announcements === true, notices: notices === true, screen: screen === true,
+    tools: offered, startingMap: offered && context ? startingMap : undefined,
   };
 }
 

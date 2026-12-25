@@ -1949,6 +1949,17 @@ projects were not loaded or some did not fit; projects are dropped first. The ma
 stays as it was at Start, and the tools give current details. A bridge without
 the capability gets no map, and an app that sends none still gets the explanation.
 
+`voice.notices.v1` lets the bridge send frames that an earlier page doesn't know:
+`build.speech_ignored`, `build.speech_resumed` and `build.results_too_long`. Such
+a page would end voice when it got one. So the page sends one `build.notices`
+frame straight after `session.created`, and only if the bridge offers this. Until
+that frame comes, the bridge leaves the notices out. An earlier page keeps voice,
+and speech the model ignored gets silence, as before. That is also so for hold to
+talk: the page sends the same frames for it as for an open microphone that is
+muted and unmuted, so the bridge could not answer one without answering the
+other. The capability also covers `build.answer` and `build.end_turn`, which an
+earlier bridge would end voice on, so the page never sends it either.
+
 The model's vocabulary has markers such as `<|im_end|>`, and its server reads them
 wherever they appear in text. Every one starts with `<`, so the bridge escapes `<`
 in the map and in tool results, which are both JSON.
@@ -1978,8 +1989,8 @@ them all.
 
 If the provider still finds the results too long, for the reply or for the whole
 conversation, it drops the turn (`tool_result_too_large`) and keeps the session.
-So does the bridge. It sends the app `{"kind": "build.results_too_long"}` without
-the provider's words, and the app shows and speaks the reason and that voice is
+So does the bridge. It sends an app that takes notices
+`{"kind": "build.results_too_long"}` without the provider's words, and the app shows and speaks the reason and that voice is
 still on. Any other provider error still ends the session.
 
 Rows and choices carry an `id` such as `agent-k7p2`, and every tool that takes a
@@ -2040,7 +2051,8 @@ request's other calls finish first, and the browser then sends
 `{"kind": "build.end_turn", "call_id": …}`. The bridge retires that turn's calls,
 drops what it still says and asks the provider to cut it short with
 `conversation.item.truncate`, which names the turn, so a newer one is never
-stopped. Speech the browser already has plays to its end. The session, the
+stopped. A bridge without `voice.notices.v1` isn't sent the frame, and the call
+stays unanswered until it expires. Speech the browser already has plays to its end. The session, the
 microphone and Mute stay as they were. A notice says that voice stopped and what
 it had done (`stopSummary.js`), and the model is asked to read that line aloud.
 Until the user speaks or presses, nothing more is run.
@@ -2095,7 +2107,7 @@ agent has a Spoken or Off choice for each kind (`updateRows.js`). A kind with no
 saved choice is spoken, and an invalid saved choice counts as Off.
 
 The model judges what it hears and may ignore speech that was meant for it. The
-bridge then sends `build.speech_ignored` with an `id`, and `spoken: false` if the
+bridge then sends a page that takes notices `build.speech_ignored` with an `id`, and `spoken: false` if the
 provider's server reported no speech, only something the model ignored. The page
 decides (`ignoredSpeech.js`). After hold to talk it always sends `build.answer`
 with that `id`, once the button is released. With an open microphone the speech
@@ -2159,7 +2171,8 @@ until the user turns voice on in App settings.
 
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
-`voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`, the `voice` description and
+`voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`,
+`voice.notices.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
@@ -2231,11 +2244,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `3.71.0`. `fixtures/api/versions.json` (`"current"`) must match it.
   3.71.0 adds `voice.context.v1` to authorized Voice Openings and a verified
   peer's greeting, so voice can start with the names of the user's devices,
-  environments and projects (#1941). It also adds the app's `build.end_turn`
-  frame, which ends a turn that has reached a request limit (#1968), and
-  `build.speech_ignored`, `build.speech_resumed` and `build.answer`, for speech
-  the model ignored (#1969). Those have no capability of their own, because no
-  release has had 3.71.0 without them.
+  environments and projects (#1941). It also adds `voice.notices.v1`, for the
+  app's `build.end_turn` frame, which ends a turn that has reached a request
+  limit (#1968), `build.speech_ignored`, `build.speech_resumed` and
+  `build.answer`, for speech the model ignored (#1969), and
+  `build.results_too_long` (#1976).
   3.70.0 adds `thread.user_messages` (#462), its own capability and an optional
   operation; the opening lists all 205. See
   [Where the user's messages are](#where-the-users-messages-are).

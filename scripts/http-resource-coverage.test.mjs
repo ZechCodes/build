@@ -22,15 +22,16 @@ const baseCapabilitiesFingerprint = ["18187eb6", "7eacaa43", "12f78c6e", "f08eb8
 // #410: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["fa446acc", "da71518e", "c7846c69", "c6d3a10a", "edc611fa", "3d836d5c", "60a2f623", "53cd6d01"].join("");
 const metadataUses = {
-  // #1888, #1890, #1893 and #1941: Voice greeting capabilities and WebSocket subprotocol.
+  // #1888, #1890, #1893, #1941 and #1969: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
     ["voice.tools.v1","const VOICE_TOOLS_CAPABILITY = [\"voice.tools.v1\"] ; export const","c8d680f2ee4dc55baa9c054d7f0b26dd52cea564d2777f7a28d250fe77dba697"],
     ["voice.announcements.v1","const VOICE_ANNOUNCEMENTS_CAPABILITY = [\"voice.announcements.v1\"] ; export const","b8e5409a609503fa33b98443cbed3595dc0b935636373bc6cad53ab5a2a64b25"],
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
+    ["voice.notices.v1","const VOICE_NOTICES_CAPABILITY = [\"voice.notices.v1\"] ; export const","3e3d13fb2864b8f2f100579c39ffc11798f8512866b4c39e72646eb05a6d143c"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891, #1893, #1941, #1968 and #1969: Media, control, announcement, starting map, end-of-turn and ignored speech frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893, #1941, #1968 and #1969: Media, control, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
@@ -44,8 +45,9 @@ const metadataUses = {
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
-    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","1d0ddc114fd07c3d2e0ff9fe295b1e2a8109a6e1f3f1d95fa633981c2c632b97"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","84e1189571d320546618d2ca97f008474d3674ca07153d35044b443edc032d12"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
+    ["build.notices","{ kind : [\"build.notices\"] } ) ;","2dff3c036171b48ad24d5b34221c7293a5cdbd9210c3b02151eb18f9bbe6b400"],
     ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
   ],
   // #1890 and #1976: The call and result events use only the authorized Voice socket.
@@ -824,10 +826,10 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
-  "core/voiceAgent/browserAccess.js": ["dc90fb7f", "2be5a147", "db765262", "d4540542", "81158940", "4849dfde", "c7f3ebe6", "5a40537b"],
+  "core/voiceAgent/browserAccess.js": ["603d05af", "0f24d9a5", "999cad4a", "621fb7df", "1061c784", "c80d1e5c", "33c54c5d", "b862dbe8"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
-  "core/voiceAgent/descriptor.js": ["bb48960e", "61c92aee", "f7606c68", "6d4b3943", "9cce7b38", "1dcac9f1", "c629a70a", "1092154e"],
+  "core/voiceAgent/descriptor.js": ["f6487068", "b2a3273a", "11b30275", "c5b70237", "d4340eeb", "f700a71b", "dee924bf", "adbf38a3"],
   // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
@@ -859,7 +861,7 @@ const sourceFingerprintParts = {
   // #1969: reports ignored speech and asks for its answer; the ticket resource is unchanged.
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
   // #1976: passes that on; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["0c5bef59", "5b835966", "50f8d2d3", "6a9b8d8a", "a10af45a", "8b0a5552", "89215048", "35869c97"],
+  "core/voiceAgent/wss.js": ["0a35eef6", "150c20ba", "8ec8bc25", "d123567b", "709b6d0c", "f07890f1", "59d9fbb0", "9c53d22a"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   "core/watchSetting.js": ["e43d17b8", "73794171", "c1caf23e", "e08e6104", "dd7b9458", "cfca790f", "7c03e9ef", "25bc3e50"],

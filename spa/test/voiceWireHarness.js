@@ -106,7 +106,7 @@ function openStream({ tools, ...session }) {
   } });
   probe.send(tools);
   socket = new ProbeSocket(probe);
-  const ready = attachVoiceSocket(socket, { tools, controls: true, announcements: true, ...session });
+  const ready = attachVoiceSocket(socket, { tools, controls: true, announcements: true, notices: true, ...session });
   waiting.forEach((frame) => socket.receive(frame));
   return ready;
 }

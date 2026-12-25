@@ -25,8 +25,8 @@ mod tests;
 mod voicechat_contract;
 #[cfg(test)]
 pub(crate) use edgeinstant::tests::{
-    send_synthetic_call, send_synthetic_response, send_synthetic_speech, synthetic_provider,
-    synthetic_provider_sequence,
+    send_ignored_speech, send_synthetic_call, send_synthetic_response, send_synthetic_speech,
+    synthetic_provider, synthetic_provider_sequence,
 };
 
 use std::{path::Path, time::Duration};
@@ -111,6 +111,7 @@ impl VoiceService {
             capabilities.push(json!("voice.tools.v1"));
             capabilities.push(json!("voice.announcements.v1"));
             capabilities.push(json!("voice.context.v1"));
+            capabilities.push(json!("voice.notices.v1"));
         }
         greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
     }
@@ -138,6 +139,7 @@ impl VoiceService {
             socket,
             wire: Wire::new(Uuid::new_v4()),
             is_live,
+            takes_notices: false,
         };
         if let Err(error) = connect_and_run(&mut peer, &self.config.endpoint, tools).await {
             if let Some(code) = error.notice() {
@@ -191,6 +193,8 @@ struct Peer<'a, S, F> {
     socket: &'a mut S,
     wire: Wire,
     is_live: F,
+    /// A page that has not said so ends voice when it gets a notice.
+    takes_notices: bool,
 }
 
 impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
@@ -203,6 +207,14 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
         self.send_message(Message::Binary(bytes)).await?;
         self.wire.sent()?;
         Ok(())
+    }
+
+    /// Send what only a page that takes notices understands.
+    async fn notify(&mut self, notice: ServerFrame<'_>) -> Result<(), Failure> {
+        if !self.takes_notices {
+            return Ok(());
+        }
+        self.send(notice).await
     }
 
     async fn send_message(&mut self, message: Message) -> Result<(), Failure> {
@@ -347,11 +359,8 @@ impl Flow {
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
         provider: &mut ProviderOutput,
-        incoming: Option<Result<Message, SocketError>>,
+        message: Message,
     ) -> Result<(), Failure> {
-        let Some(Ok(message)) = incoming else {
-            return Err(Failure::Closed);
-        };
         peer.check()?;
         match message {
             Message::Binary(bytes) => self.client(peer, input, provider, &bytes).await,
@@ -409,6 +418,10 @@ impl Flow {
             ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
             ClientFrame::Announcement(line) => self.announce(peer, input, provider, &line).await,
             ClientFrame::StartingMap(map) => describe(peer, input, &map).await,
+            ClientFrame::Notices => {
+                peer.takes_notices = true;
+                Ok(())
+            }
             ClientFrame::Answer { id } => {
                 provider.ask_for_answer(id);
                 Ok(())
@@ -679,15 +692,15 @@ impl Flow {
                 )
                 .await
             }
-            ProviderEvent::ResultsTooLong => peer.send(ServerFrame::ResultsTooLong).await,
+            ProviderEvent::ResultsTooLong => peer.notify(ServerFrame::ResultsTooLong).await,
             ProviderEvent::Finished {
                 turn,
                 cancelled: true,
             } => self.retire_through(peer, turn).await,
             ProviderEvent::Ignored(Ignored { id, spoken }) => {
-                peer.send(ServerFrame::SpeechIgnored { id, spoken }).await
+                peer.notify(ServerFrame::SpeechIgnored { id, spoken }).await
             }
-            ProviderEvent::SpeechResumed => peer.send(ServerFrame::SpeechResumed).await,
+            ProviderEvent::SpeechResumed => peer.notify(ServerFrame::SpeechResumed).await,
             ProviderEvent::Finished {
                 cancelled: false, ..
             } if self.controls.held => end_wait(input, provider).await,
@@ -776,19 +789,33 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     loop {
         peer.check()?;
         flow.answer(peer, input, output).await?;
-        tokio::select! {
-            () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
-            () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
-            () = at(flow.calls.next_deadline()) => {
-                send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
-            }
-            incoming = peer.socket.next() => flow.inbound(peer, input, output, incoming).await?,
-            event = output.recv() => flow.provider(peer, input, output, event?).await?,
-            () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
-            () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
-            () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
-        }
+        step(&mut flow, peer, input, output).await?;
     }
+}
+
+/// Wait for the next thing to happen, from either side or a timer, and act on it.
+async fn step<S: VoiceSocket, F: Fn() -> bool>(
+    flow: &mut Flow,
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    output: &mut ProviderOutput,
+) -> Result<(), Failure> {
+    tokio::select! {
+        () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
+        () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
+        () = at(flow.calls.next_deadline()) => {
+            send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
+        }
+        incoming = peer.socket.next() => {
+            let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
+            flow.inbound(peer, input, output, message).await?;
+        }
+        event = output.recv() => flow.provider(peer, input, output, event?).await?,
+        () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
+        () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
+        () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
+    }
+    Ok(())
 }
 
 async fn at(deadline: Option<Instant>) {

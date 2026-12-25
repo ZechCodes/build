@@ -38,6 +38,10 @@ enum ClientBody {
     Item { item: ClientItem },
     #[serde(rename = "build.context")]
     StartingMap(StartingMap),
+    // The page takes the notices: `build.speech_ignored`, `build.speech_resumed`
+    // and `build.results_too_long`.
+    #[serde(rename = "build.notices")]
+    Notices {},
     #[serde(rename = "build.answer")]
     Answer { id: u64 },
     // The app stops the turn a call belongs to, instead of answering the call.
@@ -87,6 +91,7 @@ pub(super) enum ClientFrame {
     ToolResult(ToolResult),
     Announcement(Announcement),
     StartingMap(StartingMap),
+    Notices,
     Answer {
         id: u64,
     },
@@ -190,6 +195,7 @@ impl Wire {
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::Item { item } => item.validate()?,
             ClientBody::StartingMap(map) => ClientFrame::StartingMap(map.validate()?),
+            ClientBody::Notices {} => ClientFrame::Notices,
             ClientBody::Answer { id } => ClientFrame::Answer { id },
             ClientBody::EndTurn { call_id } if super::tools::call_id(&call_id) => {
                 ClientFrame::EndTurn(call_id)

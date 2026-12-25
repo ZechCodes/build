@@ -226,6 +226,18 @@ pub(crate) async fn synthetic_provider_sequence(
     (port, receive_socket)
 }
 
+/// Speech that the model decides not to answer.
+pub(crate) async fn send_ignored_speech(socket: &mut WebSocketStream<TcpStream>) {
+    for event in [
+        json!({"type":"input_audio_buffer.speech_started"}),
+        json!({"type":"input_audio_buffer.speech_stopped"}),
+        json!({"type":"edgeinstant.decision", "frame":9, "action":"ignore", "playback":false,
+            "waiting":false, "probabilities":[0.2, 0.1, 0.7]}),
+    ] {
+        send(socket, event).await;
+    }
+}
+
 pub(crate) async fn send_synthetic_response(socket: &mut WebSocketStream<TcpStream>, marker: u8) {
     assistant(socket).await;
     let pcm = STANDARD.encode([marker; 3840]);

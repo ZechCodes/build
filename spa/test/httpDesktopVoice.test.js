@@ -102,6 +102,14 @@ describe("voice in the desktop app", () => {
     expect(onSpeechResumed).toHaveBeenCalledOnce();
   });
 
+  it("reports results that were too long for the model", async () => {
+    const f = await setup();
+    const onResultsTooLong = vi.fn();
+    await f.talk({ onResultsTooLong });
+    f.frame({ kind: "build.results_too_long" });
+    expect(onResultsTooLong).toHaveBeenCalledOnce();
+  });
+
   it("offers tools only to a bridge that takes them", async () => {
     const f = await setup(opening({ capabilities: ["voice.tools.v1"], controls: 2 }));
     await f.talk({ tools: voiceTools.definitions });
@@ -112,7 +120,9 @@ describe("voice in the desktop app", () => {
     ["one that takes it", ["voice.tools.v1", "voice.context.v1"], ["build.context"]],
     ["an older one", ["voice.tools.v1"], []],
     ["one without tools", ["voice.context.v1"], []],
-  ])("sends the starting map only to a bridge that takes it: %s", async (_name, capabilities, kinds) => {
+    ["one that sends notices", ["voice.notices.v1"], ["build.notices"]],
+    ["one that takes both", ["voice.tools.v1", "voice.context.v1", "voice.notices.v1"], ["build.notices", "build.context"]],
+  ])("sends the starting map, and takes notices, only when the bridge offers it: %s", async (_name, capabilities, kinds) => {
     const f = await setup(opening({ capabilities, controls: 2 }));
     await f.talk({ tools: voiceTools.definitions, startingMap: map });
     const sent = f.api.voiceSend.mock.calls.map(([, bytes]) => JSON.parse(new TextDecoder().decode(bytes)).kind);

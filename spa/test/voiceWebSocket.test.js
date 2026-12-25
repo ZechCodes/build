@@ -86,6 +86,16 @@ describe("Voice WSS", () => {
     expect(f.socket.sent[0]).toEqual(frame(0, { kind: "build.context", ...map }));
   });
 
+  it.each([[true, ["build.notices", "build.context", "build.input_gate"]], [false, ["build.context", "build.input_gate"]]])(
+    "says that it takes notices only to a bridge that offers them: %s", async (notices, kinds) => {
+      const f = fixture({ controls: true, startingMap: map, notices });
+      const stream = await handshake(f);
+      stream.setInputGate(true);
+      expect(f.socket.sent.map(({ kind }) => kind)).toEqual(kinds);
+      expect(f.socket.sent[0]).toEqual(frame(0, notices ? { kind: "build.notices" } : { kind: "build.context", ...map }));
+    },
+  );
+
   it("waits for the reason while the socket is closing", async () => {
     const f = fixture();
     const stream = await handshake(f);
@@ -452,16 +462,29 @@ describe("Voice tool frames", () => {
 
   it("ends the turn of a call it doesn't answer, and answers the next one", async () => {
     const onToolCall = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce({ tasks: [] });
-    const f = fixture({ tools: tools.definitions, onToolCall });
+    const f = fixture({ tools: tools.definitions, onToolCall, notices: true });
     const voice = await handshake(f);
     f.socket.receive(frame(1, tools.call));
     await vi.waitFor(() => expect(onToolCall).toHaveBeenCalledOnce());
     voice.endTurn("call_1");
     f.socket.receive(frame(2, tools.retired));
     f.socket.receive(frame(3, { ...tools.call, call_id: "call_2" }));
-    await vi.waitFor(() => expect(f.socket.sent).toHaveLength(2));
-    expect(f.socket.sent).toEqual([frame(0, tools.end_turn),
-      frame(1, { ...tools.result, item: { ...tools.result.item, call_id: "call_2" } })]);
+    await vi.waitFor(() => expect(f.socket.sent).toHaveLength(3));
+    expect(f.socket.sent).toEqual([frame(0, { kind: "build.notices" }), frame(1, tools.end_turn),
+      frame(2, { ...tools.result, item: { ...tools.result.item, call_id: "call_2" } })]);
+    expect(f.onEnd).not.toHaveBeenCalled();
+  });
+
+  it("leaves a call unanswered on an earlier bridge, which would end voice on the frame that ends its turn", async () => {
+    const onToolCall = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce({ tasks: [] });
+    const f = fixture({ tools: tools.definitions, onToolCall });
+    const voice = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    await vi.waitFor(() => expect(onToolCall).toHaveBeenCalledOnce());
+    expect(voice.endTurn("call_1")).toBe(false);
+    f.socket.receive(frame(2, { ...tools.call, call_id: "call_2" }));
+    await vi.waitFor(() => expect(f.socket.sent).toHaveLength(1));
+    expect(f.socket.sent[0]).toMatchObject({ seq: 0, item: { call_id: "call_2" } });
     expect(f.onEnd).not.toHaveBeenCalled();
   });
 

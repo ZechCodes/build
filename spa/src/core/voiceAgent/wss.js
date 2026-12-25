@@ -197,7 +197,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {} }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, notices = false, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {} }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -273,7 +273,8 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     interrupt: () => !closed && state.interrupt(send),
     announce: (text) => !closed && state.announce(text, send),
     answer: (id) => !closed && state.answer(id, send),
-    endTurn: (callId) => !closed && send({ kind: "build.end_turn", call_id: callId }),
+    // A bridge without notices ends voice on this frame.
+    endTurn: (callId) => !closed && notices && send({ kind: "build.end_turn", call_id: callId }),
     setTalking: (talking) => { if (!closed) state.setTalking(talking, send); },
     close: () => finish("stopped", false),
   };
@@ -287,6 +288,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     if (frame.kind !== "session.created") badFrame();
     only(frame, []);
     stream = frame.stream;
+    if (notices) send({ kind: "build.notices" });
     // The bridge takes it only before the first audio.
     if (startingMap) send({ kind: "build.context", ...startingMap });
     if (!controls) heartbeat = setInterval(() => send({ kind: "heartbeat" }), 2000);

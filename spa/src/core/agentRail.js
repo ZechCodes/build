@@ -84,7 +84,7 @@ import {
 } from "./optimistic.js";
 import { patchList, rekeyEntry } from "./patchList.js";
 import { createAwaitedAgent } from "./awaitedAgent.js";
-import { handOverAwaitedWords, hasAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
+import { caretIn, handOverAwaitedWords, hasAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
 import { forgetCreatedAgent, resetCreatedAgents, settleCreatedAgents, withCreatedAgents } from "./createdAgents.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
@@ -2630,8 +2630,7 @@ function mountRailOnContext(host, context, swap) {
       controller,
       // The tray reads its files when it is mounted, so it is mounted again.
       onFilesJoined: () => {
-        const writing = document.activeElement === input;
-        awaitedCaret = { agentKey, caret: writing ? { start: input.selectionStart, end: input.selectionEnd } : null };
+        awaitedCaret = { agentKey, caret: caretIn(input) };
         rebindConversationChrome(panel);
       },
     });

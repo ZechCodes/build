@@ -12,7 +12,7 @@ import { acquireMicrophone } from "./microphoneLease.js";
 const FORMATS = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 const EXTENSIONS = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg" };
 const CHUNK_MS = 250;
-const IDLE = Object.freeze({ phase: "idle", recording: null, error: "", interrupted: false, startedAt: null });
+const IDLE = Object.freeze({ phase: "idle", recording: null, error: "", interrupted: false, startedAt: null, maxMs: null });
 
 const START_ERRORS = {
   NotAllowedError: "Build does not have microphone access. Allow it in your browser or system settings.",
@@ -79,6 +79,7 @@ export function createVoiceRecorder({
   function finish(session, interrupted) {
     if (live !== session || session.finishing) return session.finished;
     session.finishing = true;
+    clearTimeout(session.limit);
     const durationMs = now() - session.startedAt;
     session.finished = new Promise((resolve) => {
       session.recorder.addEventListener("stop", () => {
@@ -86,7 +87,7 @@ export function createVoiceRecorder({
           letGo();
           const file = recordingFile(session.chunks, session.recorder.mimeType, session.startedAt);
           move(file.size
-            ? { phase: "ready", recording: { file, durationMs }, interrupted }
+            ? { phase: "ready", recording: { file, durationMs }, interrupted, maxMs: session.maxMs }
             : { phase: "idle", error: "Nothing was recorded." });
         }
         resolve();
@@ -98,10 +99,10 @@ export function createVoiceRecorder({
     return session.finished;
   }
 
-  function record(stream, lease) {
+  function record(stream, lease, maxMs) {
     const mimeType = recordingMimeType(Recorder);
     const recorder = new Recorder(stream, mimeType ? { mimeType } : undefined);
-    const session = { stream, recorder, micLease: lease, chunks: [], bytes: 0, startedAt: now() };
+    const session = { stream, recorder, micLease: lease, chunks: [], bytes: 0, startedAt: now(), maxMs };
     live = session;
     recorder.addEventListener("dataavailable", ({ data }) => {
       if (live !== session || !data?.size) return;
@@ -117,20 +118,23 @@ export function createVoiceRecorder({
       track.addEventListener("ended", () => void finish(session, true), { once: true });
     }
     recorder.start(CHUNK_MS);
-    move({ phase: "recording", startedAt: session.startedAt });
+    if (maxMs) session.limit = setTimeout(() => void finish(session, true), maxMs);
+    move({ phase: "recording", startedAt: session.startedAt, maxMs });
   }
 
-  async function start() {
+  /** The microphone's lease, or null with the reason shown. */
+  function takeMicrophone() {
+    const lease = supported ? acquireMicrophone("voice message") : null;
+    if (lease && !lease.busy) return lease;
+    move({ phase: "idle", error: lease ? `Stop the ${lease.busy} to record a message.` : "This browser cannot record audio." });
+    return null;
+  }
+
+  /** `maxMs` ends the recording by itself after that long. */
+  async function start({ maxMs = null } = {}) {
     if (current.phase !== "idle") return;
-    if (!supported) {
-      move({ phase: "idle", error: "This browser cannot record audio." });
-      return;
-    }
-    const lease = acquireMicrophone("voice message");
-    if (lease.busy) {
-      move({ phase: "idle", error: `Stop the ${lease.busy} to record a message.` });
-      return;
-    }
+    const lease = takeMicrophone();
+    if (!lease) return;
     micLease = lease;
     const mine = ++attempt;
     move({ phase: "requesting" });
@@ -141,7 +145,7 @@ export function createVoiceRecorder({
         release(stream);
         return;
       }
-      record(stream, lease);
+      record(stream, lease, maxMs);
     } catch (error) {
       release(stream);
       if (mine !== attempt) return;
@@ -154,6 +158,7 @@ export function createVoiceRecorder({
   const abandon = () => {
     attempt += 1;
     const held = letGo();
+    clearTimeout(held?.limit);
     if (held && held.recorder.state !== "inactive") held.recorder.stop();
   };
 

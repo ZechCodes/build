@@ -40,6 +40,11 @@ describe("the composer's primary action", () => {
       .toEqual({ action: "send", label: "Send message", disabled: true });
   });
 
+  it.each(["transcribing", "failed"])("sends nothing while a recording's text is %s", (voice) => {
+    expect(actionFor({ voice, hasText: true, hasAttachments: true, agentRunning: true }))
+      .toEqual({ action: "send", label: "Send message", disabled: true });
+  });
+
   it("holds the action while the microphone is being requested", () => {
     expect(actionFor({ voice: "requesting", hasText: true, agentRunning: true }).disabled).toBe(true);
   });

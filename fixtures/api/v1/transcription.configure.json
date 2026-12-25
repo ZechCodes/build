@@ -1,0 +1,31 @@
+{
+  "method": "transcription.configure",
+  "since": "3.72.0",
+  "params": {
+    "mode": "when_needed",
+    "transcriber": "server",
+    "server": {
+      "url": "http://127.0.0.1:8000",
+      "model": "whisper-1",
+      "key": "example-key"
+    }
+  },
+  "result": {
+    "mode": "when_needed",
+    "transcriber": "server",
+    "ready": true,
+    "server": {
+      "url": "http://127.0.0.1:8000",
+      "model": "whisper-1",
+      "key_set": true
+    },
+    "command": {
+      "program": "",
+      "args": []
+    }
+  },
+  "errors": [
+    "invalid_params",
+    "unavailable"
+  ]
+}

@@ -614,7 +614,10 @@ fn construct_app(runtime: &RuntimePaths, identity: &DeviceIdentity) -> Result<Ap
         .map_err(|error| task_store_startup_error(&runtime.tasks_dir, &error))?
         .with_secret_vault(&config.state_root, &identity.device_id)
         .map_err(|error| format!("cannot open device secret vault: {error}"))
-        .map(|app| app.with_rift_installer(&config.home, &identity.device_id))
+        .map(|app| {
+            app.with_rift_installer(&config.home, &identity.device_id)
+                .with_transcription(&config.state_root)
+        })
 }
 
 fn register_environment_projects(mut app: AppState, config: &BridgeConfig) -> AppState {

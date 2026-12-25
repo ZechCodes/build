@@ -151,6 +151,8 @@ it.each(PLACES)("stands an agent's head where a task's stood, $preferred at $wid
     expect([agentMore.right - agentMore.left, agentMore.bottom - agentMore.top]).toEqual([28, 28]);
     expect(agentSize.right - agentSize.left).toBe(taskSize.right - taskSize.left);
     expect({ ...agent, more: null }).toEqual({ ...task, more: null });
+    // The task header keeps the sizes it had before the two shared a sheet.
+    expect([task.title.fontSize, task.title.left - task.head.left]).toEqual(width <= 720 ? ["19px", 14] : preferred === "two" ? ["17px", 20] : ["22px", 20]);
     expect(agent.background).toMatch(/^rgb\(/);
     expect(agent.blur).toBe("none");
     expect(agent.line[0]).toBe("1px");
@@ -234,3 +236,32 @@ it.each(["light", "dark"].flatMap((theme) => PLACES.slice(0, 4).map((place) => (
       }
     }, { width, height });
   }, 60_000);
+
+// The heads are solid, so nothing holds a menu to the head's own width.
+it.each(PLACES)("opens both menus over the panel they belong to, $preferred at $width px", async ({ preferred, width, height }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const opened = (more, menu) => async (head) => {
+      await head.locator(more).click();
+      await head.locator(menu).waitFor();
+      await settle(page);
+      await captureLayout(page, `chat-headers-menu-${preferred}-${width}-${menu.includes("task") ? "task" : "agent"}.png`);
+      const seen = await head.evaluate((node, menu) => {
+        const { left, right, width } = node.querySelector(menu).getBoundingClientRect();
+        const panel = node.getBoundingClientRect();
+        const rows = [...node.querySelectorAll(`${menu} .mi`)].filter((row) => row.getClientRects().length);
+        return { width, inside: left >= panel.left - 1 && right <= panel.right + 1, rows: rows.length,
+          first: rows[0].contains(document.elementFromPoint((left + right) / 2, rows[0].getBoundingClientRect().top + 8)) };
+      }, menu);
+      await page.keyboard.press("Escape");
+      return seen;
+    };
+    const { agent, task } = await openBoth(page, basePath, { preferred,
+      onAgent: opened(PARTS.agent.more, ".rail-surface-menu .splitmenu"),
+      onTask: opened(PARTS.task.more, ".task-meta-actions .splitbtn:has([data-task-more]) .splitmenu") });
+    for (const menu of [agent, task]) {
+      expect(menu).toMatchObject({ inside: true, first: true });
+      expect(menu.rows).toBeGreaterThan(0);
+      expect(menu.width).toBeLessThanOrEqual(400);
+    }
+  }, { width, height });
+}, 60_000);

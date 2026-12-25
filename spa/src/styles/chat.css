@@ -13,7 +13,9 @@
    the bar and the line under the title, and the title. */
 .rail-panel:has(> .rail-head[data-chat-header="compact"]) { --surface-head:60px; }
 .rail-panel:has(> .rail-head[data-hosted-chat-head]) {
-  --surface-head:calc(37px + 2 * var(--chat-head-row) + 1.25 * var(--chat-head-title)); }
+  --surface-head:calc(37px + 2 * var(--chat-head-row) + 1.25 * var(--chat-head-title));
+  /* The messages start where the title does, as a task's do. */
+  --chat-inline-inset:var(--chat-head-side); }
 
 /* On its own page the head is one row of glass. */
 .rail-head[data-chat-header="compact"] { border-bottom:1px solid var(--line);
@@ -30,7 +32,8 @@
 .rail-head .chat-head-title { display:block; min-width:0; min-height:22px; overflow:hidden;
   text-overflow:ellipsis; white-space:nowrap; font-size:16px; font-weight:650; line-height:22px;
   letter-spacing:-.01em; }
-.rail-head[data-hosted-chat-head] .chat-head-title { min-height:0; }
+/* A line high while its words are still being typed in. */
+.rail-head[data-hosted-chat-head] .chat-head-title { min-height:1.25em; }
 .rail-head .chat-head-title:not(.rail-who-starting) { color:var(--text, var(--ink)); }
 .rail-head .chat-head-title.rail-who-starting { --clock-ink:var(--secondary, var(--ink2)); }
 

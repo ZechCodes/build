@@ -13,6 +13,9 @@
   --chat-head-row:28px;
   --chat-head-title:22px;
 }
+@media (max-width:720px) {
+  :is(.rail-panel, .task-chat) { --chat-head-side:14px; --chat-head-title:19px; }
+}
 /* Beside the list the title is smaller. */
 .rail-panel:has(> [data-chat-header="compact"]), .task-chat[data-header="compact"] { --chat-head-title:17px; }
 
@@ -57,6 +60,8 @@
   display:grid; place-items:center; width:var(--chat-head-row); height:var(--chat-head-row); padding:0; }
 :is(.chat-head-actions > .rail-surface-menu, .task-chat-bar .task-meta-actions) .iconbtn svg {
   display:block; width:16px; height:16px; }
+/* Lifted out of the head, the agent's menu would take the window's width. */
+.rail-head[data-hosted-chat-head] .rail-surface-menu .splitmenu { max-width:min(calc(100vw - 16px), 100cqw); }
 /* The bell and More arrive with the task, and the bell can come later still.
    Their places are there from the first paint, so nothing beside them moves. */
 .task-chat-bar [data-task-chat-actions]:empty { width:calc(2 * var(--chat-head-row) + 4px); }

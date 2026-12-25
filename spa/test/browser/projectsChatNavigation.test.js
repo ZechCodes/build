@@ -473,7 +473,8 @@ it.each([
         }
         await back.focus();
         await page.keyboard.press("Tab");
-        const next = open;
+        // A task's bell and More stand before its "Open in project" (#548).
+        const next = kind === "agent" ? open : head.getByRole("button", { name: /^Notify me about/ });
         expect(await next.evaluate((node) => node === document.activeElement)).toBe(true);
       }
       if (split) continue;

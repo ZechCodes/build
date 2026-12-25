@@ -243,8 +243,3 @@
   transition: opacity var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
 }
 .task-chat-send:disabled { opacity: .4; cursor: default; }
-
-@media (max-width: 720px) {
-  .task-chat { --task-chat-side: 14px; }
-  .task-chat-title { font-size: 19px; }
-}

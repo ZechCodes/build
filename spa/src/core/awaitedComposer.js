@@ -69,8 +69,8 @@ export function handOverAwaitedWords(input, { agentKey, caret, controller, onFil
   else if (caret) placeCaret(input, caret);
   controller.onceDraftJoined(({ before, body: joined, bothHeldFiles }) => {
     if (!input.isConnected || input.value !== before) return;
-    const caret = caretIn(input);
-    show(input, joined, caret && caretAfter(joined.length - before.length, caret));
+    const writingAt = caretIn(input);
+    show(input, joined, writingAt && caretAfter(joined.length - before.length, writingAt));
     if (bothHeldFiles) onFilesJoined();
   });
 }

@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn a_start_time_holds_until_the_child_is_waited_for() {
-        let mut child = std::process::Command::new("cat")
+        let mut child = crate::core_dump::command("cat")
             .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();

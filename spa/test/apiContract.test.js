@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.69.0");
+    expect(versions.current).toBe("3.70.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -529,12 +529,16 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(peerVoice.verbs).toEqual(announcements.verbs);
     expect(peerVoice.capabilities).toEqual(announcements.capabilities);
     const library = ["project.asset_read", "project.library", "project.page"];
-    expect(manifest.api_version).toBe("3.68.0");
-    expect(manifest.verbs).toEqual([...peerVoice.verbs, ...library].sort());
-    expect(manifest.capabilities).toEqual([...peerVoice.capabilities, ...library].sort());
+    const pages = readJson(`${apiDirectory}history/verbs-3.68.json`);
+    expect(pages.api_version).toBe("3.68.0");
+    expect(pages.verbs).toEqual([...peerVoice.verbs, ...library].sort());
+    expect(pages.capabilities).toEqual([...peerVoice.capabilities, ...library].sort());
     // 3.69.0 adds alerts and attention levels.
     const alerts = ["alerts.answer", "alerts.clear", "alerts.list", "alerts.v1", "conversation.set_level", "tasks.set_level"];
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...alerts].sort());
+    expect(manifest.api_version).toBe("3.69.0");
+    expect(manifest.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
+    // 3.70.0 says where the user's own messages are.
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "thread.user_messages"].sort());
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

@@ -286,6 +286,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       attachmentChunks: names.has("thread.attachmentChunks"),
       leanActivity: names.has("threads.leanActivity"),
       dismissFailed: names.has("threads.dismissFailed"),
+      userMessages: names.has("thread.user_messages"),
     },
     branches: { finishDelete: names.has("branches.finishDelete") },
     push: { registerKey: names.has("push.registerKey"), revokeKey: names.has("push.revokeKey") },

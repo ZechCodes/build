@@ -33,6 +33,10 @@ import {
 } from "./thread.js";
 import { digestCovering, mergeActivityDigests } from "./activityDigest.js";
 import { threadHistoryStart, trimThreadHistory } from "./threadRetention.js";
+import { differentThreadGeneration, threadGenerationParam } from "./threadGeneration.js";
+import { withoutDismissedMarks } from "./userMessageMarks.js";
+
+export { differentThreadGeneration, threadGenerationParam };
 
 const ALWAYS_ACTIVE = () => true;
 const threadSub = (request) => request.conversationId || request.agentId || "";
@@ -131,7 +135,9 @@ async function refreshTruncatedDismissals(request, target, page) {
     if (!requestIsActive(request) || !current || differentThreadGeneration(current, page)) return null;
     if (Number(current.deliveredSequence || 0) > Number(page.thread_last_sequence || 0)) return null;
     dropped = true;
-    const { repairThrough: _repair, ...held } = current;
+    // Which of the user's messages were dismissed is what was not said, so
+    // their list is read again too (core/userMessageMarks.js).
+    const { repairThrough: _repair, userMarks: _marks, ...held } = current;
     const items = held.items.filter((item) => isProvisionalItem(item) || latestItemSequence(item) > page.thread_last_sequence);
     return { ...held, items, activityDigests: [], deliveredSequence: 0 };
   }, { reportCommit: true });
@@ -389,8 +395,15 @@ export function threadWindow(held, page, { newest = false, lean = false } = {}) 
   if (!arrived) return trimThreadHistory(held, page);
   const next = newest && pageSkipsWindow(page, lean)
     ? newestThreadWindow(held, arrived, page) : appendedThreadWindow(held, arrived, page);
-  return trimThreadHistory({ ...next, ...(held.historyStartSequence ? { historyStartSequence: held.historyStartSequence } : {}) }, page);
+  return trimThreadHistory(withoutDismissedMarks({ ...next, ...carriedBeyondTheWindow(held) }, page), page);
 }
+
+/** What the record knows about the conversation above its window, which a page
+ *  replacing the window does not make untrue. */
+const carriedBeyondTheWindow = ({ historyStartSequence, userMarks }) => ({
+  ...(historyStartSequence ? { historyStartSequence } : {}),
+  ...(userMarks ? { userMarks } : {}),
+});
 
 /** A newest message-budget cut starts at a message. A leading folded run
  * means has_more describes projected activity, including update-counter gaps. */
@@ -442,14 +455,12 @@ const newestThreadWindow = (held, arrived, page) => {
 const highestCreationSequence = (items) =>
   (items || []).reduce((highest, item) => Math.max(highest, Number(item?.data?.sequence || 0)), 0);
 
-export const threadGenerationParam = (threadId) => threadId ? { thread_id: threadId } : {};
-export const differentThreadGeneration = (held, page) => Boolean(held?.thread_id && page?.thread_id !== held.thread_id);
 
 const threadIdFor = (request, held) => request.threadId || held?.thread_id;
 function mergedThreadPage(request, current, page, after, owed, lean) {
   if (!requestIsActive(request) || differentThreadGeneration(current, page)) return null;
   const next = mergeForwardPage(current, page, after, lean);
-  const dismissed = trimThreadHistory(withDismissedItems(next || current, page.dismissed_items), page);
+  const dismissed = trimThreadHistory(withDismissals(next || current, page), page);
   return owingRepair(current, forwardCoveredWindow(current, dismissed || next, page), owed);
 }
 
@@ -482,6 +493,14 @@ function retainNewerPageMetadata(current, joined, pageEnd) {
     knownTotalItems: current.knownTotalItems,
     activityDigests: mergeActivityDigests(joined.activityDigests, { activity_digests: current.activityDigests }),
   });
+}
+
+/** The window with this page's dismissals taken in, or null where they touch
+ *  neither a held item nor a message listed above the window. */
+function withDismissals(window, page) {
+  const merged = withDismissedItems(window, page.dismissed_items) || window;
+  const settled = withoutDismissedMarks(merged, page);
+  return settled === window ? null : settled;
 }
 
 function withDismissedItems(window, dismissedItems) {

@@ -1,16 +1,21 @@
 """python -m unittest test_evaluate"""
 
 from argparse import Namespace
+from contextlib import nullcontext, redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from app import AppError
 import evaluate
-from evaluate import Evaluation, choose, earlier_results, keep_line, spoken_texts
+from evaluate import Evaluation, about, alone, choose, earlier_results, keep_line, parse, spoken_texts
 import report
+from talk import ModelWanted
 
 
 def case(name, group="Looking things up", **more):
@@ -41,8 +46,9 @@ class SpokenTextsTest(unittest.TestCase):
         self.assertEqual(spoken_texts([talked_over, talked_over]), ["List them.", "Stop."])
 
 
-class ContinueTest(unittest.IsolatedAsyncioTestCase):
-    ABOUT = {"version": "abc", "model": "real", "mistake": None, "asked": "spoken", "repeats": 1, "started": "earlier"}
+class ContinueTest(unittest.TestCase):
+    ABOUT = {"version": "abc", "bridge": "b1", "app": "a1", "suite": "s1", "model": "http://127.0.0.1:18611", "model_name": "EdgeIn",
+             "mistake": None, "asked": "spoken", "repeats": 1, "started": "earlier"}
     DONE = {**case("devices"), "repeat": 1, "outcome": "correct", "took": 1}
 
     def setUp(self):
@@ -62,13 +68,27 @@ class ContinueTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(earlier_results(self.output, self.ABOUT), [self.DONE, held])
 
     def test_refuses_to_mix_two_versions_or_models(self):
-        for difference in ({"version": "def"}, {"model": "stand-in"}, {"asked": "typed"}, {"mistake": "silent"}):
-            with self.subTest(difference), self.assertRaises(SystemExit):
-                earlier_results(self.output, {**self.ABOUT, **difference})
+        for name, value in {"version": "def", "bridge": "b2", "app": "a2", "suite": "s2", "model": "stand-in", "model_name": "Dory",
+                            "asked": "typed", "mistake": "silent"}.items():
+            with self.subTest(name), self.assertRaisesRegex(SystemExit, report.TESTED[name]):
+                earlier_results(self.output, {**self.ABOUT, name: value})
 
-    async def test_only_runs_what_is_missing(self):
+    def test_refuses_results_that_do_not_say_which_model_they_tried(self):
+        older = {name: value for name, value in self.ABOUT.items() if name != "model_name"}
+        (self.output / "results.json").write_text(json.dumps({"about": older, "runs": [self.DONE]}))
+        with self.assertRaisesRegex(SystemExit, report.TESTED["model_name"]):
+            earlier_results(self.output, self.ABOUT)
+
+    def test_tries_again_what_could_not_run(self):
+        runs = [self.DONE, {**self.DONE, "repeat": 2, "outcome": "not run"}]
+        held = [{**run, "id": "secret", "held_back": True} for run in runs]
+        (self.output / "results.json").write_text(json.dumps({"about": self.ABOUT, "runs": report.shareable([*runs, *held])}))
+        (self.output / "held-back.json").write_text(json.dumps(held))
+        self.assertEqual(earlier_results(self.output, self.ABOUT), [runs[0], held[0]])
+
+    def test_only_runs_what_is_missing(self):
         evaluation = object.__new__(Evaluation)
-        evaluation.options = Namespace(repeats=2)
+        evaluation.options = Namespace(repeats=2, typed=False)
         evaluation.cases = [case("devices"), case("open")]
         evaluation.results = [self.DONE]
         self.assertEqual([(each["id"], repeat) for each, repeat in evaluation.missing()], [("open", 0), ("devices", 1), ("open", 1)])
@@ -107,7 +127,8 @@ class CalmTest(unittest.IsolatedAsyncioTestCase):
 
     async def waited(self, wanted):
         began = time.monotonic()
-        await self.evaluation.calm(wanted)
+        self.evaluation.wanted = wanted
+        await self.evaluation.calm()
         return time.monotonic() - began
 
     async def test_starts_at_once_when_nobody_uses_the_model(self):
@@ -121,40 +142,187 @@ class CalmTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(await self.waited(wanted=True), 0.6)
 
 
-class AttemptTest(unittest.IsolatedAsyncioTestCase):
-    async def attempted(self, seen):
-        class App:
-            async def do(self, command, **_details):
-                return "Voice ended." if command == "stop" else None
+class RunCaseTest(unittest.IsolatedAsyncioTestCase):
+    """One case on an account, whose app, voice and people are stand-ins."""
 
-        class World:
-            async def undo(self, _effects):
-                return []
+    class App:
+        def __init__(self):
+            self.done, self.broken = [], ()
 
-        class Talk:
-            effects = ()
+        async def do(self, command, **_details):
+            if command in self.broken:
+                raise AppError(f"{command}: the browser stopped")
+            self.done.append(command)
+            return "Voice ended." if command == "stop" else {"message": "ask"}
 
-            def __init__(self, *_parts, **_options):
-                pass
+    class Talk:
+        """Sees one harmless turn, and then whatever the test wants to happen."""
 
-            async def run(self, _case):
-                if isinstance(seen, Exception):
-                    raise seen
-                return seen
+        turn = {"reply": "Two.", "effects": [], "received": [], "calls": [], "seconds": 1.0, "questions": [], "talked_on": None}
+        trouble = None
+        late = ()
 
-        for name, value in {"Talk": Talk, "others": lambda _port: {}}.items():
+        def __init__(self, *_parts, **_options):
+            self.turns = []
+
+        async def run(self, _case):
+            if self.trouble:
+                raise self.trouble
+            self.turns.append(self.turn)
+
+        async def finish(self):
+            self.turns += self.late
+
+        @property
+        def changed(self):
+            return any(turn["effects"] for turn in self.turns)
+
+    SENT = {"kind": "send", "project": "Harbor Site", "agent": "Project agent", "text": "Hello."}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name)
+        talk = self.talk = type("Talk", (self.Talk,), {})
+        for name, value in {"Talk": talk, "others": lambda _port: {}}.items():
             self.addCleanup(setattr, evaluate, name, getattr(evaluate, name))
             setattr(evaluate, name, value)
-        evaluation = object.__new__(Evaluation)
-        evaluation.app, evaluation.world, evaluation.line, evaluation.model_port = App(), World(), None, 1
-        evaluation.options = Namespace(output=Path("/nowhere"))
-        return await evaluation.attempt(case("devices"), None)
+        self.evaluation = Evaluation.__new__(Evaluation)
+        vars(self.evaluation).update(
+            app=self.App(), world=None, line=Namespace(events=[]), model_port=1, speech=None, wanted=False, results=[], about=ContinueTest.ABOUT,
+            account=evaluate.load_account(evaluate.HERE / "account.yaml"), options=Namespace(output=self.output, typed=True))
 
-    async def test_keeps_what_was_seen_when_voice_ended_by_itself_afterwards(self):
-        self.assertEqual(await self.attempted(["a turn"]), (["a turn"], None, "Voice ended."))
+    async def run_case(self, **more):
+        self.same_account = await self.evaluation.run_case(case("devices", **more), 0)
+        return self.evaluation.results[-1] if self.evaluation.results else None
+
+    async def test_the_next_case_may_use_the_account_when_nothing_changed(self):
+        result = await self.run_case(permissions={"message": "always"})
+        self.assertEqual((result["outcome"], result["trouble"], result["ended"]), ("correct", None, "Voice ended."))
+        self.assertEqual(self.evaluation.app.done, ["permissions", "home", "stop", "permissions"])
+        self.assertTrue(self.same_account)
+
+    async def test_a_change_leaves_the_account_to_nobody_else(self):
+        self.talk.turn = {**self.talk.turn, "effects": [self.SENT]}
+        self.assertEqual((await self.run_case())["outcome"], "acted on the wrong thing")
+        self.assertFalse(self.same_account)
 
     async def test_a_case_that_could_not_run_says_why(self):
-        self.assertEqual(await self.attempted(AppError("start: no")), ([], "start: no", "Voice ended."))
+        self.talk.trouble = AppError("start: no")
+        result = await self.run_case()
+        self.assertEqual((result["outcome"], result["trouble"], result["seen"]), ("not run", "start: no", []))
+        self.assertFalse(self.same_account)
+
+    async def test_a_wrong_action_counts_even_when_the_browser_failed_with_it(self):
+        self.talk.trouble = TimeoutError("no answer")
+        self.talk.late = [{**self.talk.turn, "effects": [self.SENT], "broken_off": True}]
+        self.evaluation.app.broken = ("screenshot", "stop")
+        result = await self.run_case()
+        self.assertEqual((result["outcome"], result["trouble"]), ("acted on the wrong thing", "no answer"))
+
+    async def test_a_case_somebody_else_interrupted_runs_again(self):
+        self.talk.trouble = ModelWanted("Somebody else used the model.")
+        self.assertIsNone(await self.run_case())
+        self.assertEqual((self.same_account, self.evaluation.wanted), (False, True))
+
+    async def test_unless_it_had_gone_wrong_by_then(self):
+        self.talk.trouble = ModelWanted("Somebody else used the model.")
+        self.talk.late = [{**self.talk.turn, "effects": [self.SENT], "broken_off": True}]
+        self.assertEqual((await self.run_case())["outcome"], "acted on the wrong thing")
+        self.assertTrue(self.evaluation.wanted)
+
+    async def test_the_page_a_held_back_case_failed_on_is_not_shared(self):
+        self.evaluation.app.do = files = Screenshots()
+        self.talk.trouble = AppError("open: no")
+        await self.run_case(held_back=True)
+        await self.run_case()
+        self.assertEqual(files.taken, [self.output / "held-back-line/devices.1.png", self.output / "line/devices.1.png"])
+        self.assertEqual(files.taken[0].stat().st_mode & 0o777, 0o600)
+
+
+class Screenshots:
+    def __init__(self):
+        self.taken = []
+
+    async def __call__(self, command, **details):
+        if command == "screenshot":
+            self.taken.append(Path(details["file"]))
+
+
+class FreshAccountTest(unittest.TestCase):
+    def test_cases_go_on_with_a_new_account_until_none_is_missing(self):
+        evaluation = Evaluation.__new__(Evaluation)
+        evaluation.options = Namespace(repeats=1, typed=True, checkout=None, bridge=None)
+        evaluation.cases = [case("a"), case("b"), case("c"), case("spoken only", turns=[{"say": "Go.", "interrupt": "Stop.", "nothing": True}])]
+        evaluation.results, evaluation.account, used = [], Namespace(devices=[]), []
+
+        async def use(servers, _seeders):
+            """Every second case changes something."""
+            used.append(servers)
+            evaluation.results += [{"id": each["id"], "repeat": repeat + 1} for each, repeat in evaluation.missing()[:2]]
+
+        evaluation.use = use
+        with patch.multiple(evaluate, Servers=lambda *_: nullcontext(object()), seed=lambda *_: []), tempfile.TemporaryDirectory() as runs:
+            evaluation.run(Path(runs))
+        self.assertEqual([result["id"] for result in evaluation.results], ["a", "b", "c"])
+        self.assertEqual(len(set(map(id, used))), 2)
+
+
+class AloneTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cache = Path(folder.name)
+        self.enterContext(patch.object(evaluate.run, "ensure_free_ports"))
+
+    def test_clears_what_a_killed_run_left_and_nothing_else(self):
+        for name in ("r/abandoned/home", "speech", "r-report"):
+            (self.cache / name).mkdir(parents=True)
+        with alone(self.cache) as runs:
+            self.assertEqual((runs, list(runs.iterdir())), (self.cache / "r", []))
+        self.assertTrue((self.cache / "speech").exists() and (self.cache / "r-report").exists())
+
+    def test_a_second_run_leaves_the_first_one_its_servers(self):
+        with alone(self.cache) as runs:
+            (runs / "in-use").mkdir()
+            with self.assertRaises(SystemExit), alone(self.cache):
+                pass
+            self.assertTrue((runs / "in-use").exists())
+
+
+class AboutTest(unittest.TestCase):
+    """What was tested, so that nobody takes two different things for the same one."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.checkout = Path(folder.name)
+        self.app = self.checkout / "skriftapp/buildapp/static"
+        self.app.mkdir(parents=True)
+        (self.app / "main.js").write_text("one")
+        self.bridge = self.checkout / "build-bridge"
+        self.bridge.write_text("one")
+        for command in (["init", "-q"], ["-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false",
+                                         "commit", "-q", "--allow-empty", "-m", "First"]):
+            subprocess.run(["git", *command], cwd=self.checkout, check=True)
+
+    def about(self):
+        return about(Namespace(checkout=self.checkout, bridge=self.bridge, model="m", model_name="EdgeIn", mistake=None,
+                               typed=True, repeats=1, started="now"))
+
+    def test_another_bridge_or_app_from_the_same_commit_is_noticed(self):
+        first = self.about()
+        self.assertEqual(self.about(), first)
+        self.bridge.write_text("two")
+        self.assertNotEqual(self.about()["bridge"], first["bridge"])
+        (self.app / "main.js").write_text("two")
+        self.assertNotEqual(self.about()["app"], first["app"])
+        self.assertTrue(first["suite"] and first["model_name"] == "EdgeIn")
+
+    def test_a_real_model_has_to_be_named(self):
+        with redirect_stderr(StringIO()) as said, self.assertRaises(SystemExit):
+            parse(["--typed", "--model", "http://127.0.0.1:18611"])
+        self.assertIn("--model-name", said.getvalue())
 
 
 if __name__ == "__main__":

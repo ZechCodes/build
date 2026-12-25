@@ -172,6 +172,12 @@ class ModelLineTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.model_heard[-1], {"type": "response.create"})
         self.assertNotIn("error", heard)
 
+    async def test_typing_after_voice_hung_up_reaches_nobody(self):
+        async with self.client.ws_connect(self.address + "/v1/realtime"):
+            pass
+        await self.until(lambda: self.line.bridge.closed and self.line.model.closed)
+        await self.line.type("Is anybody there?")
+
     async def until(self, true):
         import asyncio
         for _ in range(200):

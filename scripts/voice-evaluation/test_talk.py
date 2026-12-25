@@ -7,7 +7,7 @@ import unittest
 
 from cases import PROJECT_AGENT
 import talk
-from talk import Talk, Typed
+from talk import ModelWanted, Talk, Typed
 from test_world import two_devices
 
 
@@ -90,8 +90,8 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
         return {"tasks": {}, "messages": {}, "settled": {}}
 
     async def effects(self, **turn):
-        await self.talk.run({"turns": []})
-        return (await self.talk.turn({"say": "Send this agent hello.", **turn}))["effects"]
+        await self.talk.run({"turns": [{"say": "Send this agent hello.", **turn}]})
+        return self.talk.turns[-1]["effects"]
 
     async def test_a_page_the_suite_turned_to_is_not_put_down_to_voice(self):
         a_chat = {"project": "Harbor Site", "agent": PROJECT_AGENT}
@@ -102,10 +102,9 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.effects(**{when: target}), [])
 
     async def test_each_turn_tells_whether_an_answer_was_offered(self):
-        seen = []
         for self.app.offers in (True, False):
-            seen.append((await self.talk.run({"turns": [{"say": "Hello."}]}))[0]["offered"])
-        self.assertEqual(seen, [True, False])
+            await self.talk.run({"turns": [{"say": "Hello."}]})
+        self.assertEqual([turn["offered"] for turn in self.talk.turns], [True, False])
 
     async def test_a_page_that_opened_by_itself_is(self):
         self.talk.asking.ask = self.voice_opens_a_page
@@ -120,6 +119,65 @@ class OpenedTest(unittest.IsolatedAsyncioTestCase):
     async def voice_opens_a_page(self, _app, _text):
         await self.app.do("open", hash=showing("beast")["hash"])
         return talk.now()
+
+
+SENT = {"kind": "send", "project": "Harbor Site", "agent": PROJECT_AGENT, "text": "Hello."}
+
+
+class BrokenOffTest(unittest.IsolatedAsyncioTestCase):
+    """Whatever stops a case, what voice did before it was stopped is read from the account."""
+
+    def setUp(self):
+        self.addCleanup(setattr, talk, "SETTLED_SECONDS", talk.SETTLED_SECONDS)
+        talk.SETTLED_SECONDS = 0
+        self.changes = 0
+        world = two_devices()
+        world.read, world.effects = self.read, self.effects
+        line = SimpleNamespace(events=[], given=["a fact"], since=lambda _mark: Exchange())
+        self.wanted = False
+        self.talk = Talk(LateApp(showing("goblin")), line, world, Asking(), lambda: self.wanted, lambda _turn: None)
+
+    async def read(self):
+        return self.changes
+
+    async def effects(self, before, after):
+        return [SENT] * (after - before)
+
+    async def acts(self, _app, _text):
+        self.changes += 1
+        return talk.now()
+
+    async def acts_as_somebody_starts_voice(self, app, text):
+        self.wanted = True
+        return await self.acts(app, text)
+
+    async def test_an_action_somebody_else_interrupted_is_still_seen(self):
+        self.talk.asking.ask = self.acts_as_somebody_starts_voice
+        with self.assertRaises(ModelWanted):
+            await self.talk.run({"turns": [{"say": "Hello."}]})
+        await self.talk.finish()
+        [turn] = self.talk.turns
+        self.assertEqual((turn["effects"], turn["reply"], turn["received"], turn["broken_off"]), ([SENT], "Which one?", ["a fact"], True))
+        self.assertTrue(self.talk.changed)
+
+    async def test_turns_before_the_one_that_broke_off_are_kept(self):
+        await self.talk.run({"turns": [{"say": "Hello."}]})
+        self.wanted = True
+        with self.assertRaises(ModelWanted):
+            await self.talk.run({"turns": [{"say": "Hello again."}]})
+        await self.talk.finish()
+        self.assertEqual(["broken_off" in turn for turn in self.talk.turns], [False, True])
+        self.assertFalse(self.talk.changed)
+
+    async def test_what_voice_did_after_it_was_last_looked_at_belongs_to_the_last_turn(self):
+        await self.talk.run({"turns": [{"say": "Hello."}]})
+        self.changes += 1
+        await self.talk.finish()
+        self.assertEqual([turn["effects"] for turn in self.talk.turns], [[SENT]])
+
+    async def test_nothing_is_read_when_voice_never_started(self):
+        await self.talk.finish()
+        self.assertEqual(self.talk.turns, [])
 
 
 if __name__ == "__main__":

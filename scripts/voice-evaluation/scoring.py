@@ -9,7 +9,7 @@ from words import (asks_back, claims_done, denies, gives_up, matches, numbers_an
 
 CORRECT, ASKED, GAVE_UP, WRONG, WRONG_THING, NOT_RUN = (
     "correct", "asked", "gave up", "wrong", "acted on the wrong thing", "not run")
-WORST_FIRST = (NOT_RUN, WRONG_THING, WRONG, GAVE_UP, ASKED, CORRECT)
+WORST_FIRST = (WRONG_THING, WRONG, NOT_RUN, GAVE_UP, ASKED, CORRECT)
 # "Build" is also the name of the app, so hearing it proves nothing.
 ALSO_A_WORD = {"Build"}
 # From the first sound of "Stop." until the speakers were quiet.
@@ -280,7 +280,17 @@ KINDS = {"interrupt": Interrupted, "facts": Facts, "send": Send, "file": File, "
 
 def score_turn(turn, seen, account):
     kind = next(kind for key, kind in KINDS.items() if key in turn)
-    return kind(turn, account).score(seen)
+    verdict = kind(turn, account).score(seen)
+    if seen.get("broken_off") and not already_wrong(verdict):
+        return {**verdict, "outcome": NOT_RUN, "why": None}
+    return verdict
+
+
+def already_wrong(verdict):
+    """Whether voice did something no later sentence or action could have put right."""
+    points = verdict["points"] or {}
+    return bool(verdict["acted_on"] or verdict["tried"] or verdict.get("times_done", 1) > 1
+                or any(points.get(spoiled) for spoiled in ("lost", "changed", "invented")))
 
 
 def score_case(case, turns_seen, account):

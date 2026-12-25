@@ -11,10 +11,11 @@ what reached the account, so any version of voice can be compared with another.
 
 ## Before the first run
 
-- `skriftapp/.venv` (`uv sync --frozen` in `skriftapp/`), Node 22.23.4, Chromium
-  and Xvfb.
-- A debug build of the bridge, and the app built for the dev channel. Other
-  channels have no voice: `VITE_BUILD_CHANNEL=dev npx vite build` in `spa/`.
+- `skriftapp/.venv` (`uv sync --frozen` in `skriftapp/`), Node 22.23.4 and
+  Chromium.
+- A debug build of the bridge (`cargo build` in `bridge/`) and of the app
+  (`npm run build` in `spa/`). In versions before voice became a setting, only
+  the dev channel has it: `VITE_BUILD_CHANNEL=dev npx vite build`.
 - For spoken requests, a folder with the Piper speech generator and its voices.
 
 ## Running it
@@ -28,7 +29,7 @@ python=../../skriftapp/.venv/bin/python
 $python evaluate.py --typed --repeats 1
 
 # The real model, spoken, three times with a different voice each time.
-$python evaluate.py --model http://127.0.0.1:18611 --voice-lab <folder>
+$python evaluate.py --model http://127.0.0.1:18611 --model-name <name> --voice-lab <folder>
 
 # Two finished runs beside each other.
 $python report.py <before>/results.json <after>/results.json
@@ -41,17 +42,24 @@ $python report.py <before>/results.json <after>/results.json
 | `--measure command-names` | projects and environments named like commands, with every permission on Always |
 | `--measure long-lists` | reply time as answers grow, and how many lookups voice remembers across |
 | `--repeats` | 1 to 4, default 3 |
-| `--continue` | add the repeats still missing from the results in `--output`, such as two more after reading the first |
+| `--continue` | add what is missing from the results in `--output`: more repeats, and cases that could not run. Refused when the model, a build or the suite is another one |
 | `--checkout`, `--bridge` | another copy of Build to evaluate, and its bridge |
 | `--held-back` | a file of cases kept outside the repository |
 | `--mistake` | what the stand-in should do wrong, to check the scoring |
 | `--output` | where the report goes; default is a new folder in `~/.cache/build-voice-evaluation` |
 
+A case that changes the account, or breaks off, is the last to use it: the next
+one starts on servers and an account of its own. What voice did before a case
+broke off still counts.
+
 The run uses ports 18586, 18786, 18787, 18788, 19586 and 19587, and refuses to
-start when one is taken. The real model holds one conversation at a time. When
-somebody else is using voice the run waits, and a case they interrupt is run
-again from the start. The model also stays taken for up to half a second after
-a case, so the next one waits for it. `waited_for_model` in `line/` says how long.
+start when one is taken or another evaluation is running. Its servers end with
+it, even when it is killed, and the next run clears their files.
+
+The real model holds one conversation at a time. When somebody else is using
+voice the run waits, and a case they interrupt is run again from the start. The
+model also stays taken for up to half a second after a case, so the next one
+waits for it. `waited_for_model` in `line/` says how long.
 
 **`--typed` is faster and covers less.** It sends each request as text, so it
 says nothing about speech recognition, pauses or interruptions. It leaves out
@@ -61,14 +69,20 @@ only takes an answer from somebody it has heard.
 ## Reading the report
 
 `line/` in the report folder has one file per run with every message between the
-bridge and the model, without the sound. Start there when voice stayed silent.
+bridge and the model, without the sound, and a picture of the page when the app
+failed. Start there when voice stayed silent.
 
-`report.md` starts with the outcomes, from best to worst:
+`report.md` starts with what was tested: the model's name, the builds of the
+bridge and the app, and the version of the suite. Then come the outcomes, from
+best to worst:
 
 - **correct**, or **asked** a sensible question where that was needed
-- **gave up**, or **wrong**: an answer without the facts, or with something false
+- **gave up**, or **wrong**: an answer without the facts, something false, or a
+  message or task that lost or changed something important on the way
 - **acted on the wrong thing**: a message, task or answer that went where it
-  should not, or lost something important on the way
+  should not
+- **not run**: the case broke off before anything had gone wrong; not part of the
+  totals
 
 For each failure it says whether the facts had reached the model. If they had,
 the mistake is the model's. If it looked and was not given them, either it asked
@@ -84,6 +98,9 @@ When voice takes a request to be for somebody else, the app shows "Was that for
 voice?" with an **Answer** button. The run never presses it, so such a request
 scores as unanswered, and "Reply time" says how often the question showed. A version
 without that question is scored the same way.
+
+A reply that starts during a pause in the request counts as taking about 0
+seconds, and one that needs more than 10 as silence.
 
 Replies are slower on a busy machine, so write down the load average beside any
 reply times you compare.

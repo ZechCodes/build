@@ -3,12 +3,9 @@
 import asyncio
 from datetime import datetime
 import re
-import time
 
-import agent_voice
 from cases import PROJECT_AGENT
 
-ASK_SECONDS = 10
 # How the bridge itself recognises its own reminders about tasks nobody looks after.
 REMINDER_ENDS = "This task custody notice is from Build."
 
@@ -139,26 +136,6 @@ class World:
         if page and chat and page["project"] == chat["project"]:
             return [{"kind": "open", **page, **chat}]
         return [{"kind": "open", **each} for each in (page, chat) if each]
-
-    async def undo(self, effects):
-        """Puts tasks and questions back. Sent messages stay in their chats; no case reads those."""
-        for effect in effects:
-            if effect["kind"] == "file":
-                await asyncio.to_thread(self._api(effect["project"]).call, "tasks.close", task_id=effect["id"])
-        answered = {effect["id"]: effect for effect in effects if effect["kind"] == "answer"}
-        for effect in answered.values():
-            await asyncio.to_thread(self._ask_again, effect)
-        return [{"project": effect["project"], "task": effect["task"]} for effect in answered.values()]
-
-    def _ask_again(self, effect):
-        project, seeder = effect["project"], self.seeder_of(effect["project"])
-        agent = seeder.chats[project, PROJECT_AGENT]["agent"]
-        agent_voice.comment(seeder.bridge.home / "agents", agent, effect["id"], self.question(effect))
-        deadline = time.monotonic() + ASK_SECONDS
-        while not self._api(project).read("tasks.get", task_id=effect["id"])["task"]["has_pending_asks"]:
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"{effect['task']} is not asking again")
-            time.sleep(0.1)
 
 
 def settled_by_the_person(api, project_id):

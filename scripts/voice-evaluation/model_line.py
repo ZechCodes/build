@@ -5,6 +5,7 @@ unchanged; recordings keep the words, the calls and the times, never the sound.
 """
 
 import asyncio
+from contextlib import suppress
 import json
 import math
 from pathlib import Path
@@ -139,14 +140,17 @@ class ModelLine:
         return texts
 
     async def type(self, text):
-        """Asks in writing. The bridge is told somebody spoke, because to the model a person just did."""
+        """Asks in writing. The bridge is told somebody spoke, because to the model a person just did.
+
+        Once voice has hung up nobody hears it, as with speech."""
         self.typed = True
-        for kind in ("speech_started", "speech_stopped"):
-            await self._say(self.bridge, {"type": f"input_audio_buffer.{kind}"})
         content = [{"type": "input_text", "text": text}]
-        await self._say(self.model, {"type": "conversation.item.create",
-                                     "item": {"type": "message", "role": "user", "content": content}})
-        await self._say(self.model, ASK)
+        with suppress(ConnectionResetError):
+            for kind in ("speech_started", "speech_stopped"):
+                await self._say(self.bridge, {"type": f"input_audio_buffer.{kind}"})
+            await self._say(self.model, {"type": "conversation.item.create",
+                                         "item": {"type": "message", "role": "user", "content": content}})
+            await self._say(self.model, ASK)
 
     async def _say(self, socket, message):
         self._note("suite", message)

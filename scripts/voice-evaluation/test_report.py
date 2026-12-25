@@ -4,7 +4,8 @@ import unittest
 
 from report import compare, held_back_report, report, shareable
 
-ABOUT = {"version": "abc", "model": "stand-in", "mistake": None, "asked": "typed", "repeats": 2, "started": "now"}
+ABOUT = {"version": "abc", "bridge": "b1", "app": "a1", "suite": "s1", "model": "http://127.0.0.1:18788", "model_name": "stand-in",
+         "mistake": None, "asked": "typed", "repeats": 2, "started": "now"}
 
 
 def verdict(outcome, **more):
@@ -96,6 +97,27 @@ class ReportTest(unittest.TestCase):
         self.assertIn("**1 of 1 runs were correct.**", text)
         self.assertIn("open: timed out", text)
 
+    def test_a_run_that_went_wrong_before_it_broke_off_shows_what_went_wrong(self):
+        broken = run("a", "acted on the wrong thing", acted_on=["sent to Shop builder"])
+        broken["trouble"] = "stop: no answer"
+        broken["seen"][0] |= {"broken_off": True, "seconds": None}
+        text = report(ABOUT, [broken])
+        self.assertIn("did: sent to Shop builder", text)
+        self.assertIn("Voice never spoke.", text)
+
+    def test_a_turn_that_broke_off_is_no_reason_and_no_message(self):
+        broken = run("a", "wrong", why="had the facts")
+        broken["turns"].append({"say": "And send that.", "send": {}})
+        broken["seen"].append({**broken["seen"][0], "broken_off": True, "seconds": None, "verdict": verdict("not run")})
+        text = report(ABOUT, [broken])
+        self.assertNotIn("| unknown |", text)
+        self.assertNotIn("And send that.", text.split("## Short messages")[1])
+
+    def test_says_what_was_tested(self):
+        text = report({**ABOUT, "model": "http://127.0.0.1:18611", "model_name": "EdgeIn"}, [run("a")])
+        for part in ["EdgeIn at http://127.0.0.1:18611", "bridge b1", "app a1", "suite s1"]:
+            self.assertIn(part, text)
+
     def test_says_what_a_typed_run_does_not_try(self):
         for untried in ["speech recognition", "answering an agent's question"]:
             self.assertIn(untried, report(ABOUT, [run("a")]))
@@ -125,7 +147,7 @@ class CompareTest(unittest.TestCase):
     def test_names_what_got_better_and_worse(self):
         before = [run("a", "wrong"), run("a", "correct", repeat=2), run("b"), run("c")]
         after = [run("a"), run("a", repeat=2), run("b", "acted on the wrong thing"), run("c")]
-        text = compare(before, after)
+        text = compared(before, after)
         self.assertIn("| a | 1 of 2 | 2 of 2 | better |", text)
         self.assertIn("| b | 1 of 1 | 0 of 1 | worse |", text)
         self.assertNotIn("| c |", text)
@@ -133,9 +155,20 @@ class CompareTest(unittest.TestCase):
 
     def test_held_back_cases_are_compared_only_as_a_whole(self):
         before, after = ([run("secret", outcome, held_back=True)] for outcome in ["wrong", "correct"])
-        text = compare(shareable(before), shareable(after))
+        text = compared(shareable(before), shareable(after))
         self.assertIn("| Held back | 0 of 1 | 1 of 1 |", text)
         self.assertNotIn("secret", text)
+
+    def test_starts_with_how_the_two_runs_differed(self):
+        older = {name: value for name, value in ABOUT.items() if name != "bridge"}
+        text = compare({"about": older, "runs": []}, {"about": {**ABOUT, "model_name": "Dory"}, "runs": []})
+        self.assertIn("| model | stand-in | Dory | different |", text)
+        self.assertIn("| build of the bridge | not recorded | b1 | different |", text)
+        self.assertIn("| version of Build | abc | abc |  |", text)
+
+
+def compared(before, after):
+    return compare({"about": ABOUT, "runs": before}, {"about": ABOUT, "runs": after})
 
 
 if __name__ == "__main__":

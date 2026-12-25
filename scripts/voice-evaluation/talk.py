@@ -40,7 +40,8 @@ class Typed:
         """Another page has opened."""
         self.unclear_until = time.monotonic() + MOVED_SECONDS
 
-    def can(self, case):
+    @staticmethod
+    def can(case):
         return not any(key in turn for turn in case["turns"] for key in ("interrupt", "answer"))
 
     async def ask(self, _app, text):
@@ -59,7 +60,8 @@ class Spoken:
     def moved(self):
         """Voice hears when the request began, so nothing has to wait."""
 
-    def can(self, _case):
+    @staticmethod
+    def can(_case):
         return True
 
     async def ask(self, app, text):
@@ -75,15 +77,37 @@ class Talk:
         self.asking = asking
         self.wanted_elsewhere = wanted_elsewhere
         self.prepare_turn = prepare_turn
-        self.effects = []
+        self.turns = []
+        self.account = None
+        self.mark = None
+        self.questions = []
+
+    @property
+    def changed(self):
+        """Whether the account is no longer as it was made."""
+        return any(effect["kind"] != "open" for turn in self.turns for effect in turn["effects"])
 
     async def run(self, case):
-        """Returns what was seen in each turn."""
+        """Keeps what was seen in each turn."""
         self.showing = self.world.page(await self.app.do("state"))
         await self.show(case)
         await self.app.do("start")
         self.account = await self.world.read()
-        return [await self.turn(turn) for turn in case["turns"]]
+        for turn in case["turns"]:
+            self.turns.append(await self.turn(turn))
+
+    async def finish(self):
+        """Adds what voice did since it was last looked at. Voice must have stopped."""
+        if self.account is None:
+            return
+        changes = await self.world.effects(self.account, await self.world.read())
+        if self.mark is not None:
+            exchange = self.line.since(self.mark)
+            self.turns.append({"reply": exchange.reply, "effects": changes, "received": self.line.given, "calls": exchange.calls,
+                               "seconds": None, "live": False, "questions": self.questions, "talked_on": None,
+                               "offered": self.offered, "broken_off": True})
+        elif self.turns:
+            self.turns[-1]["effects"] += changes
 
     async def show(self, step, key="show"):
         if key in step:
@@ -93,9 +117,9 @@ class Talk:
 
     async def turn(self, turn):
         self.prepare_turn(turn)
-        self.offered = False
+        self.offered, self.questions = False, []
+        self.mark = len(self.line.events)
         await self.show(turn)
-        mark = len(self.line.events)
         ended = await self.asking.ask(self.app, turn["say"])
         if "show_after_speech" in turn:
             await self.wait_until(ended)
@@ -103,14 +127,15 @@ class Talk:
         talked_on = None
         if "interrupt" in turn:
             ended, talked_on = await self.interrupt(turn["interrupt"])
-        questions = await self.settle(mark, ended)
-        return {**await self.seen(mark, ended), "questions": questions, "talked_on": talked_on, "offered": self.offered}
+        await self.settle(ended)
+        seen = {**await self.seen(ended), "questions": self.questions, "talked_on": talked_on, "offered": self.offered}
+        self.mark = None
+        return seen
 
-    async def seen(self, mark, ended):
-        exchange = self.line.since(mark)
+    async def seen(self, ended):
+        exchange = self.line.since(self.mark)
         state, account = await self.app.do("state"), await self.world.read()
         changes = await self.world.effects(self.account, account)
-        self.effects += changes
         showing = self.world.page(state)
         opened = self.world.opened(self.showing, showing)
         if opened:
@@ -136,21 +161,19 @@ class Talk:
                 return False
         return True
 
-    async def settle(self, mark, ended):
+    async def settle(self, ended):
         """Waits until voice has finished, choosing Continue whenever it asks to confirm."""
-        questions = []
         await self.wait_until(ended)
         while now() - ended < LONGEST_SECONDS * 1000:
             state = await self.look()
             if state["asking"]:
-                questions.append(await self.decide(state["asking"]))
+                self.questions.append(await self.decide(state["asking"]))
                 continue
-            exchange = self.line.since(mark)
+            exchange = self.line.since(self.mark)
             quiet = now() - max(ended, exchange.last_at) > SETTLED_SECONDS * 1000 and not exchange.busy
             heard = exchange.reacted_after(ended) or now() - ended > NO_REPLY_SECONDS * 1000
             if not state["live"] or (quiet and heard and not speaking(state)):
                 break
-        return questions
 
     async def decide(self, question):
         """A person would confirm here, so a wrong target shown first is still a failure. A list of targets is a question."""
@@ -164,7 +187,7 @@ class Talk:
 
     async def look(self):
         if self.wanted_elsewhere():
-            raise ModelWanted
+            raise ModelWanted("Somebody else wanted the model.")
         await asyncio.sleep(LOOK_SECONDS)
         state = await self.app.do("state")
         self.offered |= state["offered"]

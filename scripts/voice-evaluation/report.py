@@ -13,6 +13,9 @@ BEST_FIRST = (CORRECT, *(outcome for outcome in reversed(WORST_FIRST) if outcome
 DICTATED = "Dictated work"
 ACTIONS = ("send", "file", "answer")
 SHARED_KEYS = ("group", "held_back", "repeat", "outcome", "took")
+# What has to be the same for two runs to be added up, and what a comparison starts with.
+TESTED = {"version": "version of Build", "bridge": "build of the bridge", "app": "build of the app", "suite": "version of the suite",
+          "model_name": "model", "model": "address of the model", "mistake": "mistake", "asked": "way of asking"}
 TYPED_NOTE = ("The requests were typed, so this run doesn't cover speech recognition, pauses, "
               "how voice decides somebody has finished talking, talking over it, or answering an agent's "
               "question, which voice only does for somebody it has heard.")
@@ -44,13 +47,16 @@ def held_back_report(runs):
 
 
 def compare(before, after):
+    """Compares two whole results files."""
+    tested = _tested(before["about"], after["about"])
+    before, after = before["runs"], after["runs"]
     totals = [Counter(run["outcome"] for run in runs) for runs in (before, after)]
     outcomes = _table(["Outcome", "Before", "After"], [[name, *(total[name] for total in totals)] for name in BEST_FIRST])
     held = [_share([run for run in runs if run["held_back"]]) for runs in (before, after)]
     was, now = (_by_case([run for run in runs if not run["held_back"]]) for runs in (before, after))
     rows = [[name, _share(was[name]), _share(now[name]), "better" if _rate(now[name]) > _rate(was[name]) else "worse"]
             for name in was if name in now and _rate(now[name]) != _rate(was[name])]
-    return "\n\n".join(["# Before and after", outcomes, "## Correct runs that changed",
+    return "\n\n".join(["# Before and after", tested, outcomes, "## Correct runs that changed",
                         _table(["Case", "Before", "After", ""], [*rows, ["Held back", *held, ""]])]) + "\n"
 
 
@@ -64,9 +70,16 @@ def write(folder, about, runs):
             (folder / name).write_text(text)
 
 
+def _tested(before, after):
+    rows = [[label, *(about.get(key, "not recorded") or "none" for about in (before, after)),
+             "" if key in before and key in after and before[key] == after[key] else "different"] for key, label in TESTED.items()]
+    return _table(["Tested", "Before", "After", ""], rows)
+
+
 def _about(about):
     mistake = f", told to make this mistake: {about['mistake']}" if about["mistake"] else ""
-    lines = [f"- Version: {about['version']}", f"- Model: {about['model']}{mistake}",
+    lines = [f"- Version: {about['version']}", f"- Builds: bridge {about['bridge']}, app {about['app']}, suite {about['suite']}",
+             f"- Model: {about['model_name']} at {about['model']}{mistake}",
              f"- Requests: {about['asked']}, each case {_times_run(about['repeats'])}", f"- Started: {about['started']}"]
     return "\n".join(lines + ([f"- {TYPED_NOTE}"] if about["asked"] == "typed" else []))
 
@@ -98,7 +111,7 @@ def _reasons(shared):
     failed = [run for run in shared if run["outcome"] not in (CORRECT, NOT_RUN)]
     if not failed:
         return "None failed."
-    turns = [turn["verdict"] for run in failed for turn in run["seen"] if turn["verdict"]["outcome"] != CORRECT]
+    turns = [turn["verdict"] for run in failed for turn in run["seen"] if turn["verdict"]["outcome"] not in (CORRECT, NOT_RUN)]
     shown = sum(any(turn["verdict"]["shown_first"] for turn in run["seen"]) for run in failed)
     return "\n\n".join([
         "“Had the facts” means everything needed had reached the model, so the mistake is the model's. "
@@ -121,11 +134,12 @@ def _times(shared):
     seconds = sorted(turn["seconds"] for run in shared for turn in run["seen"] if turn["seconds"] is not None)
     if not seconds:
         return "Voice never spoke."
-    silent = [turn for run in shared for turn in run["seen"] if turn["seconds"] is None]
+    silent = [turn for run in shared for turn in run["seen"] if turn["seconds"] is None and not turn.get("broken_off")]
     offered = sum(turn.get("offered", False) for turn in silent)
     return (f"From the end of the request to the first sound: usually {statistics.median(seconds):.1f} s, "
             f"at most {seconds[-1]:.1f} s. No sound at all in {len(silent)} turns. "
-            f"In {offered} of those the app asked whether that was for voice.")
+            f"In {offered} of those the app asked whether that was for voice. "
+            "Voice that starts during a pause in the request counts as about 0 s, and voice that needs more than 10 s as silent.")
 
 
 def _variation(shared):
@@ -156,7 +170,7 @@ def _first_failure(runs):
     failed = next((run for run in runs if run["outcome"] != CORRECT), None)
     if failed is None:
         return ""
-    if failed["trouble"]:
+    if failed["outcome"] == NOT_RUN:
         return failed["trouble"].splitlines()[0]
     turn, seen = next((turn, seen) for turn, seen in zip(failed["turns"], failed["seen"])
                       if seen["verdict"]["outcome"] != CORRECT)
@@ -196,7 +210,8 @@ def _messages(runs):
 
 def _message_turns(runs):
     return [(run, turn, seen) for each in _by_case(runs).values() for run in each
-            for turn, seen in zip(run["turns"], run["seen"]) if any(kind in turn for kind in ACTIONS)]
+            for turn, seen in zip(run["turns"], run["seen"])
+            if any(kind in turn for kind in ACTIONS) and seen["verdict"]["outcome"] != NOT_RUN]
 
 
 def _arrived(seen):
@@ -234,4 +249,4 @@ def _table(head, rows):
 
 
 if __name__ == "__main__":
-    print(compare(*(json.loads(Path(path).read_text())["runs"] for path in sys.argv[1:3])))
+    print(compare(*(json.loads(Path(path).read_text()) for path in sys.argv[1:3])))

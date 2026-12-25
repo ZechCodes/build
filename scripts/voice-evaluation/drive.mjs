@@ -29,7 +29,7 @@ await context.addInitScript(measureSpeakers);
 const page = await context.newPage();
 page.setDefaultTimeout(LOADED);
 
-const COMMANDS = { connect, home, open, permissions, start, stop, speak, hush, state, press, dismiss, screenshot };
+const COMMANDS = { connect, home, open, permissions, start, stop, speak, state, press, dismiss, screenshot };
 
 for await (const line of createInterface({ input: process.stdin })) {
   const { do: name, ...command } = JSON.parse(line);
@@ -174,10 +174,6 @@ async function speak({ file }) {
   return page.evaluate((base64) => window.__speak(base64), recording);
 }
 
-async function hush() {
-  await page.evaluate(() => window.__hush());
-}
-
 async function state() {
   return page.evaluate((chat) => {
     const dialog = document.querySelector(".voice-action-preview");
@@ -221,7 +217,6 @@ async function screenshot({ file }) {
 function speakableMicrophone() {
   const granted = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   let microphone;
-  let playing;
   navigator.mediaDevices.getUserMedia = async (constraints) => {
     const silent = await granted(constraints);
     const sound = new AudioContext({ sampleRate: 48_000 });
@@ -238,7 +233,7 @@ function speakableMicrophone() {
     const { sound, mixed } = microphone;
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const buffer = await sound.decodeAudioData(bytes.buffer);
-    playing = sound.createBufferSource();
+    const playing = sound.createBufferSource();
     playing.buffer = buffer;
     playing.connect(mixed);
     playing.start();
@@ -246,7 +241,6 @@ function speakableMicrophone() {
     const at = (index) => Date.now() + 1_000 * index / buffer.sampleRate;
     return { start: at(audible.indexOf(true)), end: at(audible.lastIndexOf(true)) };
   };
-  window.__hush = () => playing?.stop();
 }
 
 // Runs in the page: records when the sound reaching the speakers starts and stops.

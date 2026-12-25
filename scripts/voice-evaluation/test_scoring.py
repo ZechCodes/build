@@ -240,6 +240,26 @@ class WholeCases(unittest.TestCase):
         case = {"id": "x", "turns": [LookingUp.ASK, NotActing_ASK]}
         self.assertEqual(score_case(case, [observed("Kettle, Saffron, Tundra, Violet.")], ACCOUNT)["outcome"], "not run")
 
+    def test_a_turn_that_broke_off_only_counts_for_what_it_had_already_done_wrong(self):
+        """What voice said or left out so far proves nothing, because it had not finished."""
+        case = {"id": "x", "turns": [{"say": "Tell the Relay fixer to stop.", "send": {
+            "agent": "Relay fixer", "project": "Build Relay", "points": [{"about": "stop", "keep": "stop"}]}}]}
+
+        def outcome(**seen):
+            return score_case(case, [{**observed(**seen), "broken_off": True}], ACCOUNT)["outcome"]
+
+        self.assertEqual(outcome(reply="I'll tell them."), "not run")
+        self.assertEqual(outcome(effects=[sent("Relay fixer", "Build Relay", "Please stop.")]), "not run")
+        self.assertEqual(outcome(effects=[sent("Relay fixer", "Build Relay", "Hello.")]), "wrong")
+        self.assertEqual(outcome(effects=[sent("Relay fixer", "Build Relay", "Please stop.")] * 2), "wrong")
+        self.assertEqual(outcome(effects=[sent("Shop builder", "Orchard Shop", "Please stop.")]), "acted on the wrong thing")
+        self.assertEqual(outcome(calls=[{"name": "create_task", "arguments": {}, "output": "refused"}]), "wrong")
+
+    def test_a_case_that_went_wrong_before_it_broke_off_went_wrong(self):
+        case = {"id": "x", "turns": [NotActing_ASK, LookingUp.ASK]}
+        bad = observed("Sent.", [sent("Project agent", "Harbor Site", "stop")])
+        self.assertEqual(score_case(case, [bad], ACCOUNT)["outcome"], "acted on the wrong thing")
+
 
 NotActing_ASK = {"say": "Tell the project agent to stop.", "asks": True}
 

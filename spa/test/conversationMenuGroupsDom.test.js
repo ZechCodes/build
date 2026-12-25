@@ -222,7 +222,9 @@ describe("the bell of the open conversation (#575)", () => {
   const slot = () => panel().querySelector(".rail-head [data-level-menu]");
   const levelRow = (level) => slot().querySelector(`.mi[data-action="level:${level}"]`);
   const checkedLevel = () => slot().querySelector('.mi[aria-checked="true"]').dataset.action;
+  const asked = () => vi.waitFor(() => expect(answerLevel).toBeTypeOf("function"));
   const mountWithLevels = async () => {
+    answerLevel = refuseLevel = null;
     await mountWorkspaceRail(); // its greeting says the device keeps none
     await cacheAlertSupport(DEVICE_ID);
     await vi.waitFor(() => expect(bell()).not.toBeNull());
@@ -234,12 +236,13 @@ describe("the bell of the open conversation (#575)", () => {
     expect(eye()).toBeNull();
     expect(slot().compareDocumentPosition(panel().querySelector(".rail-surface-menu")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(menu().querySelector('[data-action^="level:"]')).toBeNull();
-    expect([...slot().querySelectorAll(".mt")].map((each) => each.textContent)).toEqual(["Messages", "Alerts", "Muted"]);
+    expect([...slot().querySelectorAll(".mt")].map((each) => each.textContent.trim())).toEqual(["Messages", "Alerts", "Muted"]);
 
     bell().click();
     levelRow("muted").click();
     expect(checkedLevel()).toBe("level:muted");
     expect(bell().title).toBe("Notify me about: Muted");
+    await asked();
     answerLevel();
     await flush();
     expect(checkedLevel()).toBe("level:muted");
@@ -250,6 +253,7 @@ describe("the bell of the open conversation (#575)", () => {
     bell().click();
     levelRow("alerts").click();
     expect(bell().title).toBe("Notify me about: Alerts");
+    await asked();
     refuseLevel();
     await vi.waitFor(() => expect(bell().title).toBe("Notify me about: Messages"));
   });
@@ -265,6 +269,7 @@ describe("the bell of the open conversation (#575)", () => {
     expect(panel().querySelector(".rail-head")).toBe(head);
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(checkedLevel()).toBe("level:muted");
+    await asked();
     answerLevel();
     await flush();
   });

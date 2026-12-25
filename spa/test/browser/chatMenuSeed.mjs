@@ -67,7 +67,8 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     ...agentOver,
   };
   if (olderBridge) delete agent.compaction;
-  await greetBridge(async () => ({ push_events: false, api_version: "3.24.0", ...(levels ? { alerts: { v1: true } } : {}), capabilities: ["changes.subscriptions", "requests.priority", "errors.codes", "diffs.perFile", "tasks.context", "tasks.attachments", "tasks.watching", "conversations.settings", ...(resetCapable ? ["conversation.reset"] : []), ...(harnessDefaultCapable ? ["compaction.harnessThresholds", "compaction.harnessDefault"] : [])] }), { deviceId });
+  await greetBridge(async () => ({ push_events: false, api_version: "3.24.0", capabilities: ["changes.subscriptions", "requests.priority", "errors.codes", "diffs.perFile", "tasks.context", "tasks.attachments", "tasks.watching", "conversations.settings", ...(resetCapable ? ["conversation.reset"] : []), ...(harnessDefaultCapable ? ["compaction.harnessThresholds", "compaction.harnessDefault"] : [])] }), { deviceId });
+  if (levels) await window.__layoutModules.alerts.rememberAlertSupport(deviceId, { alerts: { v1: true } });
   await writeCached({ deviceId, entityId: "menu-run", kind: "row", sub: "" }, {
     kind: "workspace", entity_id: "menu-run", project_id: projectId, workspace_id: "menu-workspace", agents: [agent],
   });
@@ -150,7 +151,8 @@ export const settled = (page) => page.waitForFunction(() => document.getAnimatio
 
 export const chatMenuModuleGroups = [{ app: "src/app.js" }, {
   rail: "src/core/agentRail.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
-  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js", contexts: "src/core/deviceContexts.js", ...hostedLayoutModule,
+  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js", contexts: "src/core/deviceContexts.js",
+  alerts: "src/core/alertCache.js", ...hostedLayoutModule,
 }];
 
 /** The rail on the page, its menu's controls painted and its motion settled.

@@ -1998,7 +1998,7 @@ project were open when.
 
 A model can repeat a call without end, so `requestLimits.js` bounds what one
 request may do (`REQUEST_LIMITS`). A request lasts from the user speaking (500 ms
-of new speech, as `speechClock.js` counts it) or pressing to talk until they next
+of new speech, as `speechClock.js` counts it), pressing to talk or pressing **Answer** until they next
 do. Once a request was stopped, 200 ms starts the next one (a reply of about 300 ms),
 because the user was just told to ask again and may only say "yes". A click is too short.
 A cough may start one, which then has the same limits. Such a short sound does
@@ -2076,6 +2076,26 @@ people's text, so they appear only in the notice, below the exact words. The
 notice appears even if the bridge can't speak the line. App settings → Voice
 agent has a Spoken or Off choice for each kind (`updateRows.js`). A kind with no
 saved choice is spoken, and an invalid saved choice counts as Off.
+
+The model judges what it hears and may ignore speech that was meant for it. The
+bridge then sends `build.speech_ignored` with an `id`, and `spoken: false` if the
+provider's server reported no speech, only something the model ignored. The page
+decides (`ignoredSpeech.js`). After hold to talk it always sends `build.answer`
+with that `id`, once the button is released. With an open microphone the speech
+may have been for someone else in the room, so if it was `spoken` the voice
+controls ask "Was that for voice?" with an Answer button for 12 s. The question
+also goes when the user speaks again (`build.speech_resumed`), and on Mute, Hold
+or a mode change. Pressing Answer or the talk button counts as the user asking,
+and permissions and confirmations stay the same.
+
+The bridge answers only the latest ignored speech, once, and waits until nothing
+is playing, running or being said. Later speech, a new reply or Hold ends the
+request. The provider's server drops one `response.create` for each reply that
+called functions, so `passed_over.rs` counts those and sends that many more.
+The model's report is the same for speech and for noise, and the server's own
+speech report misses sounds shorter than about 0.3 s. A noise without one is
+passed on only while no reply has taken in what was heard since the microphone
+opened, because then it may be all the user said.
 
 The adapter connects to the configured IPv4 loopback port and keeps media
 in small queues off the app mutex, RPC, sync, and terminals. It does not log
@@ -2195,8 +2215,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.70.0 adds `voice.context.v1` to authorized Voice Openings and a verified
   peer's greeting, so voice can start with the names of the user's devices,
   environments and projects (#1941). It also adds the app's `build.end_turn`
-  frame, which ends a turn that has reached a request limit (#1968). That has no
-  capability of its own, because no release has had 3.70.0 without it.
+  frame, which ends a turn that has reached a request limit (#1968), and
+  `build.speech_ignored`, `build.speech_resumed` and `build.answer`, for speech
+  the model ignored (#1969). Those have no capability of their own, because no
+  release has had 3.70.0 without them.
   3.69.0 adds alerts and attention levels (#423, #424): `alerts.list`, `alerts.answer`, `alerts.clear`,
   `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
   optional `level` and `alert` fields on the records that will carry them. All of

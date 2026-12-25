@@ -77,9 +77,9 @@ async function admit(peer, from = 0) {
   return { attempt, proof };
 }
 
-async function talking() {
+async function talking(options) {
   const stood = await greeted();
-  const voice = start(stood.session);
+  const voice = start(stood.session, options);
   await vi.waitFor(() => expect(stood.peer.channels).toHaveLength(1));
   stood.peer.channel().open();
   const admitted = await admit(stood.peer);
@@ -118,6 +118,20 @@ describe("what a peer session offers", () => {
 });
 
 describe("a voice session on a peer", () => {
+  it("carries ignored speech and the answer to it", async () => {
+    const onIgnored = vi.fn();
+    const onSpeechResumed = vi.fn();
+    const { peer, attempt, stream } = await talking({ onIgnored, onSpeechResumed });
+    const say = (seq, body) => peer.say({ domain: "voice_frame_v1", attempt, frame: JSON.stringify(voiceFrame(seq, body)) });
+    await say(1, { kind: "build.speech_ignored", id: 1, spoken: true });
+    await vi.waitFor(() => expect(onIgnored).toHaveBeenCalledExactlyOnceWith({ id: 1, spoken: true }));
+    expect(stream.answer(1)).toBe(true);
+    await vi.waitFor(async () => expect((await peer.heard()).filter(({ payload }) => payload.domain === "voice_frame_v1")
+      .map(({ payload }) => JSON.parse(payload.frame))).toMatchObject([{ v: 1, seq: 0, kind: "build.answer", id: 1 }]));
+    await say(2, { kind: "build.speech_resumed" });
+    await vi.waitFor(() => expect(onSpeechResumed).toHaveBeenCalledOnce());
+  });
+
   it("answers the bridge's challenge with all it is bound to, then speaks the shared protocol", async () => {
     const { peer, attempt, proof, stream, onAudio } = await talking();
     expect(proof).toEqual({ domain: "voice_proof_v1", role: "voice", device_id: DEVICE, session_id: "sess-1",

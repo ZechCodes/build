@@ -494,3 +494,41 @@ it("keeps an ordered playback burst and drops only overflow without inventing a 
   expect(f.socket.sent).toMatchObject([{ kind: "playback.interrupt", turn: 1, samples: 10_560 }]);
   stream.close();
 });
+
+describe("Speech the model ignored", () => {
+  it("reports it, and asks for an answer to the latest only", async () => {
+    const onIgnored = vi.fn();
+    const onSpeechResumed = vi.fn();
+    const f = fixture({ controls: true, onIgnored, onSpeechResumed });
+    const voice = await handshake(f);
+    expect(voice.answer(1)).toBe(false);
+    f.socket.receive(frame(1, { kind: "build.speech_ignored", id: 1, spoken: true }));
+    f.socket.receive(frame(2, { kind: "build.speech_ignored", id: 2, spoken: false }));
+    f.socket.receive(frame(3, { kind: "build.speech_resumed" }));
+    expect(onIgnored.mock.calls).toEqual([[{ id: 1, spoken: true }], [{ id: 2, spoken: false }]]);
+    expect(onSpeechResumed).toHaveBeenCalledOnce();
+    expect(voice.answer(1)).toBe(false);
+    expect(voice.answer(2)).toBe(true);
+    expect(f.socket.sent).toEqual([frame(0, { kind: "build.answer", id: 2 })]);
+    voice.close();
+    expect(voice.answer(2)).toBe(false);
+  });
+
+  it.each([
+    [{ kind: "build.speech_ignored", id: 0, spoken: true }], [{ kind: "build.speech_ignored", id: 1.5, spoken: true }],
+    [{ kind: "build.speech_ignored", id: 1 }], [{ kind: "build.speech_ignored", id: 1, spoken: "yes" }],
+    [{ kind: "build.speech_ignored", id: 1, spoken: true, text: "" }], [{ kind: "build.speech_resumed", id: 1 }],
+  ])("ends voice on an invalid report: %o", async (body) => {
+    const f = fixture({ controls: true });
+    await handshake(f);
+    f.socket.receive(frame(1, body));
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+  });
+
+  it("ends voice when a report repeats", async () => {
+    const f = fixture({ controls: true });
+    await handshake(f);
+    for (const seq of [1, 2]) f.socket.receive(frame(seq, { kind: "build.speech_ignored", id: 1, spoken: true }));
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+  });
+});

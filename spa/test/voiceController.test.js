@@ -13,7 +13,7 @@ function fixture() {
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, answer: () => true };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
@@ -435,6 +435,16 @@ describe("a request that reaches a limit", () => {
     expect(await calls(4)).toEqual([refused, refused, undefined, undefined]);
     voice.press("button");
     expect(await calls(1)).toEqual([refused]);
+  });
+
+  it("takes the request the user presses Answer for, however short it was", async () => {
+    const { voice, attempt, calls, speak } = await live();
+    speak();
+    await calls(2);
+    speak(400);
+    attempt().onIgnored({ id: 1, spoken: true });
+    voice.answerIgnored();
+    expect(await calls(2)).toEqual([refused, refused]);
   });
 
   it("is still the same request after a spoken update, a noise, Mute or Hold", async () => {

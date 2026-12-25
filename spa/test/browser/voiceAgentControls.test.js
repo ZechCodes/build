@@ -22,7 +22,7 @@ function mountVoiceFixture() {
   let state = {
     enabled: true, canStart: true, canTakeOver: false, connection: "off", mic: "released",
     playback: "idle", mode: "open", hold: false, muted: false, pressed: false, inputLevel: 0,
-    outputLevel: 0, error: null, shortcut: null, destination: null,
+    outputLevel: 0, error: null, shortcut: null, destination: null, ignored: false,
   };
   const update = (patch) => {
     state = { ...state, ...patch };
@@ -39,6 +39,7 @@ function mountVoiceFixture() {
     setMode(mode) { update({ mode, mic: mode === "ptt" ? "muted" : "ready" }); },
     setShortcut(shortcut) { update({ shortcut }); },
     setMuted(muted) { update({ muted, mic: muted || state.mode === "ptt" ? "muted" : "ready" }); },
+    answerIgnored() { events.push(["answer"]); update({ ignored: false }); },
     setHold(hold) { update({ hold, playback: "idle", outputLevel: 0 }); },
     press(owner) { events.push(["press", owner]); update({ pressed: true, mic: "ready" }); return true; },
     release(owner) {
@@ -162,6 +163,74 @@ it("keeps desktop voice beside cache-backed navigation and keeps a held press th
     await action(controls, "stop").click({ position: { x: 2, y: 3 } });
     expect(await events(page)).toEqual(["start", "press", "release", "press", "release", "stop"]);
   }, { width: 1280, height: 800 });
+}, 40_000);
+
+const notice = "Was that for voice?";
+const spokenStatus = (page) => page.locator('.sr-only[role="status"]').filter({ hasText: "Answer" }).textContent();
+
+it("asks beside the desktop controls whether ignored speech was for voice", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const header = page.locator("#toolbar .toolbar");
+    const controls = header.locator("[data-voice-toolbar]");
+    await action(controls, "start").click();
+    const answer = action(controls, "answer");
+    expect(await answer.isVisible()).toBe(false);
+    for (const width of [1280, 1024, 901]) {
+      await page.setViewportSize({ width, height: 800 });
+      await update(page, { ignored: false });
+      const before = await action(controls, "stop").boundingBox();
+      await update(page, { ignored: true });
+      expect(await controls.getByText(notice).isVisible()).toBe(true);
+      await expect.poll(() => header.evaluate(coveredControls,
+        ['[data-voice-action="answer"]', '[data-voice-action="mute"]', '[data-voice-action="stop"]']), { message: `${width}px` }).toEqual([]);
+      expect(await action(controls, "stop").boundingBox(), `${width}px`).toEqual(before);
+      expect(await header.evaluate((bar) => bar.scrollWidth - bar.clientWidth), `${width}px`).toBeLessThanOrEqual(0);
+      await captureLayout(page, `voice-ignored-desktop-${width}.png`);
+    }
+    expect(await spokenStatus(page)).toBe("Was that for voice? Press Answer to get a reply.");
+    expect(await page.evaluate(() => document.activeElement?.dataset.voiceAction)).not.toBe("answer");
+    await answer.click();
+    expect(await events(page)).toEqual(["start", "answer"]);
+    expect(await answer.isVisible()).toBe(false);
+    expect(await page.locator('.sr-only[role="status"]').filter({ hasText: "Answer" }).count()).toBe(0);
+  }, { width: 1280, height: 800 });
+}, 40_000);
+
+it("asks on a phone with the tray closed and open", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const phone = page.locator("#voice-mobile");
+    const strip = phone.locator(".voice-strip");
+    const tray = phone.getByRole("dialog", { name: "Voice controls" });
+    await strip.waitFor();
+    await update(page, { connection: "live", mic: "ready" });
+    const closed = phone.locator(".voice-strip + .voice-ignored");
+    const strips = [await strip.boundingBox(), await page.locator("#console-region").boundingBox()];
+    await update(page, { ignored: true });
+    expect(await closed.isVisible()).toBe(true);
+    expect([await strip.boundingBox(), await page.locator("#console-region").boundingBox()]).toEqual(strips);
+    const button = await action(closed, "answer").boundingBox();
+    expect(button.height).toBeGreaterThanOrEqual(38);
+    await captureLayout(page, "voice-ignored-phone-strip.png");
+    await closed.getByText(notice).evaluate((words) => {
+      const { left, top, height } = words.getBoundingClientRect();
+      document.elementFromPoint(left + 4, top + height / 2).click();
+    });
+    expect(await tray.isVisible()).toBe(true);
+    expect(await closed.isVisible()).toBe(false);
+    expect(await tray.getByText(notice).isVisible()).toBe(true);
+    await captureLayout(page, "voice-ignored-phone-tray.png");
+    await action(tray, "answer").tap();
+    expect(await events(page)).toEqual(["answer"]);
+    expect(await tray.getByText(notice).isVisible()).toBe(false);
+    await swipe(page, ".voice-tray-grip", 44);
+    await update(page, { ignored: true });
+    await action(closed, "answer").tap();
+    expect(await events(page)).toEqual(["answer", "answer"]);
+    expect(await tray.isVisible()).toBe(false);
+    expect(await closed.isVisible()).toBe(false);
+  }, { width: 375, height: 812, hasTouch: true, isMobile: true });
 }, 40_000);
 
 it("shares one phone tray between Workspace and the full-screen Inbox", async () => {

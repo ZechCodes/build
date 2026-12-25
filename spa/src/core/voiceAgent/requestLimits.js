@@ -125,7 +125,7 @@ export function createRequestLimits({ onStop }) {
   }
 
   return {
-    /** The user spoke or pressed to talk. Nothing else starts a new request. */
+    /** The user spoke, pressed to talk or pressed Answer. Nothing else starts a new request. */
     begin() { current = createRequest(); },
     /** Do a call's work, or return undefined when the turn ends instead. */
     async run(call, work) {

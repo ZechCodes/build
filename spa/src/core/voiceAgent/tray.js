@@ -1,5 +1,5 @@
 import { keyboardInset } from "../../terminal/touchKeys.js";
-import { mountControlView } from "./controlView.js";
+import { ignoredHtml, mountControlView } from "./controlView.js";
 
 const stripStatus = (state) => {
   if (state.connection === "off") return "stopped";
@@ -14,6 +14,7 @@ const stripStatus = (state) => {
 const markup = `<button type="button" class="voice-strip" aria-controls="voice-tray" aria-expanded="false">
     <span class="voice-strip-track" aria-hidden="true"></span>
   </button>
+  ${ignoredHtml}
   <section id="voice-tray" class="voice-tray" role="dialog" aria-label="Voice controls" hidden>
     <button type="button" class="voice-tray-grip" aria-label="Close voice controls"><span aria-hidden="true"></span></button>
     <div class="voice-tray-content"></div>
@@ -43,6 +44,7 @@ export function mountVoiceTray(host, controller, menu, allowed) {
   host.innerHTML = markup;
   const strip = host.querySelector(".voice-strip");
   const tray = host.querySelector(".voice-tray");
+  const ignored = host.querySelector(".voice-strip + .voice-ignored");
   const grip = host.querySelector(".voice-tray-grip");
   const view = mountControlView(tray.querySelector(".voice-tray-content"), controller, {
     phone: true, openMenu: menu.open,
@@ -75,6 +77,7 @@ export function mountVoiceTray(host, controller, menu, allowed) {
   window.visualViewport?.addEventListener("scroll", setInset, options);
   window.addEventListener("resize", setInset, options);
   strip.addEventListener("click", open, options);
+  ignored.querySelector("button").addEventListener("click", () => controller.answerIgnored(), options);
   grip.addEventListener("click", () => close(true), options);
   swipe(strip, -28, open, options.signal);
   swipe(grip, 28, () => close(true), options.signal);
@@ -97,6 +100,9 @@ export function mountVoiceTray(host, controller, menu, allowed) {
         host.dataset.status = status;
         strip.setAttribute("aria-label", `Voice ${status}. Open voice controls`);
       }
+      const focused = ignored.contains(document.activeElement);
+      ignored.hidden = !state.ignored;
+      if (focused && ignored.hidden) strip.focus({ preventScroll: true });
       view.paint(state);
     },
     dispose() {

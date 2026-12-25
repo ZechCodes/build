@@ -416,7 +416,8 @@ impl ScopeOwners {
     }
 
     /// Probe admission claims roots and checkouts observed to overlap the
-    /// managed boundary, including aliases owned by other projects.
+    /// managed boundary, including aliases owned by other projects, and the
+    /// records written when the agents working there end.
     pub(in crate::app) fn reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
         let index = &self.workspaces;
         if !self.registry_settled || !index.warmed || !index.unobserved_projects.is_empty() {
@@ -433,7 +434,35 @@ impl ScopeOwners {
                 claims = claims.exclusive(&owner, ScopeLevel::Workspace);
             }
         }
+        for record in self.records_within(&root)? {
+            let owner = self.resolve(Some(record), None).ok()?;
+            claims = claims.exclusive(&owner, ScopeLevel::Record);
+        }
         Some(claims.build())
+    }
+
+    /// Records whose agents work inside `root`, and the records that keep
+    /// those agents' conversations: ending a session writes them. None while
+    /// a checkout has no observed location.
+    fn records_within(&self, root: &Path) -> Option<BTreeSet<&ScopeKey>> {
+        let mut within = BTreeSet::new();
+        for (key, record) in &self.records {
+            let Some(checkout) = record.checkout.as_deref() else {
+                continue;
+            };
+            if !self.workspaces.root(checkout).ok()?.starts_with(root) {
+                continue;
+            }
+            within.insert(key);
+            within.extend(
+                record
+                    .agents
+                    .values()
+                    .filter_map(|conversation| self.by_agent.get(conversation))
+                    .flatten(),
+            );
+        }
+        Some(within)
     }
 
     pub(in crate::app) fn resolve(

@@ -701,7 +701,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   box-shadow:0 0 0 3px var(--accent-soft); }
 .rail-bubble.is-dropping > * { pointer-events:none; }
 .rail-bubble-ghost { border-style:dashed; color:var(--dim); }
-.rail-bubble-add { border-style:dashed; color:var(--dim); font-size:14px; }
+.rail-bubble-add { border-style:dashed; color:var(--dim); }
+.rail-bubble-add svg { width:16px; height:16px; }
 /* An agent the reader does not watch, on the strip only while its conversation
    is open (#105): a dashed ring and a face dropped back, so it reads as passing
    through rather than one of the watched. */
@@ -1169,6 +1170,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   background:var(--panel); }
 .console-tabs .console-new { position:sticky; right:0; flex:none;
   background:var(--panel); padding-left:6px; }
+.console-new svg { width:16px; height:16px; }
 .console-tabs .console-new:hover { color:var(--ink2); background:var(--line2); }
 .console-tab { display:flex; align-items:center; gap:2px; flex:none;
   border-radius:6px; padding-right:4px; }

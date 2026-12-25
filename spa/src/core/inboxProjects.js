@@ -33,7 +33,8 @@ import { deviceNameOf } from "./devicePolicy.js";
 import { projectDeviceName } from "./projectDevice.js";
 import { projectEnvironmentIdentity, projectIdentityHtml } from "./environmentIdentity.js";
 import { esc } from "./text.js";
-import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_EYE_OFF, ICON_PLUS, ICON_MESSAGE_CIRCLE } from "./icons.js";
+import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_EYE_OFF, ICON_WORKSPACE, ICON_CHAT } from "./icons.js";
+import { newIcon } from "./newIcon.js";
 import {
   PROJECT_AGENT,
   TRACKER_TASK,
@@ -275,7 +276,7 @@ const blockHideHtml = (block) =>
  *  opens (#1215). It stands on every head, listed agent or not, and carries no
  *  state: the agent's news is on its row, which is listed while it has any. */
 const blockChatHtml = (block) =>
-  `<button class="iconbtn inbox-project-chat" type="button" data-project-chat="${esc(block.projectKey)}" aria-label="Chat" title="Chat">${ICON_MESSAGE_CIRCLE}</button>`;
+  `<button class="iconbtn inbox-project-chat" type="button" data-project-chat="${esc(block.projectKey)}" aria-label="Chat" title="Chat">${ICON_CHAT}</button>`;
 
 /** The block's head: the chevron and name that fold its rows, Chat,
  *  Hide, the + that starts another workspace, and a folded status dot.
@@ -284,7 +285,7 @@ const blockChatHtml = (block) =>
 export function projectHeadHtml(block, ui = {}) {
   const folded = !!(ui.folded && ui.folded.has(block.projectKey));
   const dot = folded ? statusDotHtml({ running: block.running, unread: block.unread }) : "";
-  const create = `<button class="iconbtn inbox-project-create" type="button" data-project-create="${esc(block.projectKey)}" aria-label="New workspace in ${esc(block.name)}" title="New workspace in ${esc(block.name)}">${ICON_PLUS}</button>`;
+  const create = `<button class="iconbtn inbox-project-create" type="button" data-project-create="${esc(block.projectKey)}" aria-label="New workspace in ${esc(block.name)}" title="New workspace in ${esc(block.name)}">${newIcon(ICON_WORKSPACE)}</button>`;
   const name = block.environmentIdentity ? projectIdentityHtml(block.environmentIdentity) : esc(block.name);
   return `<div class="inbox-project-head">
     ${foldButtonHtml(block, folded)}

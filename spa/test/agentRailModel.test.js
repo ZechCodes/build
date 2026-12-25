@@ -550,8 +550,8 @@ describe("the pattern an agent wears", () => {
     });
     expect(bubbles.slice(0, 2).map((bubble) => bubble.pattern)).toEqual([agentPattern(1), agentPattern(2)]);
     expect(bubbles.slice(0, 2).map((bubble) => bubble.label)).toEqual(["", ""]);
-    // The `+` is a control, not an agent: it keeps its glyph and wears no pattern.
-    expect(bubbles[2].label).toBe("+");
+    // The control that adds an agent is not one: it wears no pattern.
+    expect(bubbles[2].type).toBe("add");
     expect(bubbles[2].pattern).toBe(null);
   });
 });

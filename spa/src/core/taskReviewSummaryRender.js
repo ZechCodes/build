@@ -2,7 +2,7 @@
 // Every row reads this same optional review_summary; labels and columns never
 // stand in for a review record.
 import { esc } from "./text.js";
-import { ICON_GIT_PULL_REQUEST } from "./icons.js";
+import { ICON_REVIEW } from "./icons.js";
 import "../styles/taskReviewSummary.css";
 
 const STATUS_LABELS = new Map([
@@ -23,5 +23,5 @@ export function taskReviewSummaryHtml(summary, support = {}) {
   if (summary?.status === "rejected" && !support.reject) return "";
   const label = taskReviewStatusLabel(summary?.status);
   if (!label) return "";
-  return `<span class="task-review-summary" data-review-status="${esc(summary.status)}" aria-label="Review: ${esc(label)}" title="Review: ${esc(label)}"><span class="task-review-icon" aria-hidden="true">${ICON_GIT_PULL_REQUEST}</span><span>${esc(label)}</span></span>`;
+  return `<span class="task-review-summary" data-review-status="${esc(summary.status)}" aria-label="Review: ${esc(label)}" title="Review: ${esc(label)}"><span class="task-review-icon" aria-hidden="true">${ICON_REVIEW}</span><span>${esc(label)}</span></span>`;
 }

@@ -12,7 +12,7 @@ import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { inboxBackHtml, panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
-import { ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
+import { ICON_PROJECT, ICON_WORKSPACE } from "./icons.js";
 import { deviceChipHtml } from "./deviceChip.js";
 
 const projectPageHref = (place) =>
@@ -29,8 +29,8 @@ const conversationPageHref = (place) =>
 /// What each kind of place says a conversation works in, and the word a screen
 /// reader hears before its name. A kind with no entry here has no scope to name.
 const SCOPES = Object.freeze({
-  project: { icon: ICON_FOLDERS, noun: "project", label: (place) => place.projectName || "" },
-  workspace: { icon: ICON_GIT_BRANCH, noun: "workspace", label: (place) => place.workspaceName || "" },
+  project: { icon: ICON_PROJECT, noun: "project", label: (place) => place.projectName || "" },
+  workspace: { icon: ICON_WORKSPACE, noun: "workspace", label: (place) => place.workspaceName || "" },
 });
 
 /** Where a conversation works, as a way to its page, or null where there is no

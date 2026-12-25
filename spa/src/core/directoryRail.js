@@ -33,7 +33,7 @@ import {
   ICON_PANEL_LEFT_CLOSE,
   ICON_PANEL_LEFT_OPEN,
   ICON_SETTINGS,
-  ICON_SQUARE_CHECK,
+  ICON_TASK,
 } from "./icons.js";
 import {
   changesTabLabel,
@@ -55,7 +55,7 @@ export const DIRECTORY_TABS = [
 /** A workspace's faces: the checkout's two, then the tasks its agents hold,
  *  which wears the count of the open ones (core/trackerWorkspaceTasksView.js
  *  fills it). */
-const TASKS_TAB = { id: "tasks", label: tasksTabLabel, icon: ICON_SQUARE_CHECK, badge: true };
+const TASKS_TAB = { id: "tasks", label: tasksTabLabel, icon: ICON_TASK, badge: true };
 export const WORKSPACE_TABS = [...DIRECTORY_TABS, TASKS_TAB];
 
 /** A project's faces: its tracker first because it is the page a project

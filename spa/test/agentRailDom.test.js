@@ -2600,9 +2600,9 @@ describe("the bubble strip", () => {
     expect(first.dataset.pattern).toBe("1");
     expect(second.dataset.pattern).toBe("2");
     expect(first.textContent.trim()).toBe("");
-    // The `+` speaks in a glyph, not a pattern, so it gets no canvas at all.
+    // A new agent is the agent's icon with a plus, not a pattern, so it gets no canvas at all.
     expect(add.querySelector("canvas")).toBe(null);
-    expect(add.textContent.trim()).toBe("+");
+    expect(add.querySelector(".new-icon > svg.lucide-bot")).not.toBeNull();
     // The name is still said where a name belongs — the tooltip and the
     // accessible name — and it is the work the agent named itself, not a
     // harness and a number.

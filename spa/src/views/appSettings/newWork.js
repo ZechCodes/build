@@ -119,7 +119,7 @@ export function mountNewWorkSettings({ root, registerDispose, isCurrent }) {
         <div class="dim" id="creationfallback" role="status"></div>
       </div>
     </div>
-    ${harnessDefaultsPanelHtml({ heading: "h2", title: "Browser agent defaults" })}`;
+    ${harnessDefaultsPanelHtml({ heading: "h2", title: "Browser agent defaults", icon: "" })}`;
   mountCreationDevice(root, registerDispose);
   const defaults = mountAgentDefaults(root, isCurrent);
   root.querySelector("#creationdev").addEventListener("change", defaults.follow);

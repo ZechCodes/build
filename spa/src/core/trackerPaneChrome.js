@@ -23,7 +23,8 @@
 // half typed into it, the row the arrow keys have walked to — is the reader's,
 // and `update` does not touch any of it (core/filterMenuControl.js).
 
-import { ICON_PLUS } from "./icons.js";
+import { ICON_TASK } from "./icons.js";
+import { newIcon } from "./newIcon.js";
 import { chosenOf, DEFAULT_FILTERS, filtersAreSet, NO_FILTERS } from "./trackerFilters.js";
 import { mountFilterMenu } from "./filterMenuControl.js";
 import { scopeLinkHtml } from "./scopeLink.js";
@@ -66,7 +67,7 @@ const viewButtonHtml = (view) =>
 const chromeHtml = (scopeLink) => `<div class="task-head">
     <div class="task-views" role="group" aria-label="How to lay the tasks out">${VIEWS.map(viewButtonHtml).join("")}</div>
     ${scopeLink ? scopeLinkHtml({ ...scopeLink, className: "task-scope-out" }) : ""}
-    <button class="btn mini primary task-new" type="button" data-task-new>${ICON_PLUS}<span>New task</span></button>
+    <button class="btn mini primary task-new" type="button" data-task-new>${newIcon(ICON_TASK)}<span>New task</span></button>
   </div>
   <div class="task-filters" role="group" aria-label="Filter tasks">
     <button class="btn mini" type="button" data-task-show-subtasks aria-pressed="false" hidden>Show sub-tasks</button>

@@ -455,7 +455,7 @@ for (const width of [1280, 390]) {
         await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + width + ".png", animations: "disabled" });
       }
       await list.locator('button[aria-controls="group-idle"]').press("Enter");
-      const fallbacks = list.locator('#group-idle .conversation-icon [data-harness-icon="unknown"] svg.lucide-circle-dot:visible');
+      const fallbacks = list.locator('#group-idle .conversation-icon [data-harness-icon="unknown"] svg.lucide-bot:visible');
       await expectIconSizes(fallbacks, 2);
     }, { width, height: 800, hasTouch: mobile });
   });

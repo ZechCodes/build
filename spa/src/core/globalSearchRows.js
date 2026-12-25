@@ -1,19 +1,17 @@
 // The result list of the global search as keyed entries: headings, rows, the
 // way to the rows held back, and the line for an empty list. Pure, no DOM.
 
-import { identityBadgeHtml } from "./environmentIdentity.js";
 import { deviceLineHtml, projectWithDeviceHtml } from "./deviceChip.js";
 import { ALL_TAB } from "./globalSearchModel.js";
-import { ICON_CIRCLE_DOT, ICON_MESSAGE_CIRCLE } from "./icons.js";
+import { ICON_AGENT, ICON_PROJECT, ICON_TASK, ICON_WORKSPACE } from "./icons.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
-import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 
 const KINDS = {
-  agent: { label: "Agent", icon: ICON_MESSAGE_CIRCLE },
-  task: { label: "Task", icon: ICON_CIRCLE_DOT },
-  project: { label: "Project", icon: "" },
-  workspace: { label: "Workspace", icon: workspaceIcon },
+  agent: { label: "Agent", icon: ICON_AGENT },
+  task: { label: "Task", icon: ICON_TASK },
+  project: { label: "Project", icon: ICON_PROJECT },
+  workspace: { label: "Workspace", icon: ICON_WORKSPACE },
 };
 
 export const optionId = (key) => `global-search-option-${encodeURIComponent(key)}`;
@@ -39,7 +37,7 @@ function rowHtml({ key, row }, active) {
   const kind = KINDS[row.kind];
   return `<a class="global-search-row${row.finished ? " is-finished" : ""}" role="option" tabindex="-1" id="${esc(optionId(key))}"
       data-search-row aria-selected="${active}" href="${esc(row.hash)}" title="${esc(row.name)}">
-    <span class="global-search-icon" aria-hidden="true">${kind.icon || identityBadgeHtml(row.badge)}</span>
+    <span class="global-search-icon" aria-hidden="true">${kind.icon}</span>
     <span class="global-search-text">${rowTextHtml(row, kind)}</span>
     ${unreadBadgeHtml(row.unreadCount, row.name, placeOf(row))}<span class="global-search-status">${esc(row.status)}</span></a>`;
 }

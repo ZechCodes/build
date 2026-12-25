@@ -3,6 +3,7 @@
 // pickers send their displayed provider and override it.
 // The bridge's provider catalog supplies this selector's choices and labels.
 
+import { ICON_AGENT } from "./icons.js";
 import { providerOptionsHtml } from "./modelPicker.js";
 import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
@@ -19,7 +20,7 @@ export function defaultHarnessOf(settings, providers) {
  *  account's. */
 export function defaultHarnessPanelHtml() {
   return `<div class="panel">
-      <h3>🖥️ Fallback agent</h3>
+      <h3>${ICON_AGENT}Fallback agent</h3>
       <div class="dim" style="font-size:13px;margin-bottom:10px">This device fallback is used only when a coding-agent creation request does not name a provider. Creation pickers send the displayed provider and override this fallback.</div>
       <div class="field-row" style="display:flex;gap:10px;flex-wrap:wrap">
         <div class="field" style="flex:1;min-width:180px"><label for="defaultharness">Fallback agent</label>

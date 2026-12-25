@@ -11,6 +11,7 @@
 // from whatever the bridge answers: the controls show what the device actually
 // holds, never what was merely attempted.
 
+import { ICON_AGENT } from "./icons.js";
 import {
   catalogForProvider,
   effortOptionsHtml,
@@ -45,7 +46,7 @@ export function projectAgentChoiceOf(settings) {
  *  is this machine's. */
 export function projectAgentPanelHtml() {
   return `<div class="panel">
-      <h3>🧭 Project agent</h3>
+      <h3>${ICON_AGENT}Project agent</h3>
       <div class="dim" style="font-size:13px;margin-bottom:10px">What a project's agent starts on. It is the one agent that talks about a project instead of working in a checkout, so it starts on its own choice rather than the fallback above. Agents already running keep what they were started on.</div>
       <div class="field-row" style="display:flex;gap:10px;flex-wrap:wrap">
         <div class="field" style="flex:1;min-width:150px"><label for="projectagentharness">Agent</label>

@@ -29,7 +29,7 @@ import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { taskCommentSecretsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
 import {
-  ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_GIT_BRANCH, ICON_TERMINAL,
+  ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_BRANCH, ICON_TERMINAL,
 } from "./icons.js";
 
 export const REPLY_PLACEHOLDER = "Reply to task…";
@@ -117,7 +117,7 @@ const assigneeHtml = (assignee, context) => (assignee
   ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>`
   : '<span class="task-chat-identity-nobody">Unassigned</span>');
 const branchHtml = (branch) => (branch
-  ? `<span class="task-chat-identity-branch"><span class="task-chat-identity-dot" aria-hidden="true">·</span>${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
+  ? `<span class="task-chat-identity-branch"><span class="task-chat-identity-dot" aria-hidden="true">·</span>${ICON_BRANCH}<span>${esc(branch)}</span></span>` : "");
 
 /** The branch the task's work is on, beside the controls that say the rest. */
 export const taskChatBranchHtml = (task) => branchHtml(task.links?.branches?.[0]);

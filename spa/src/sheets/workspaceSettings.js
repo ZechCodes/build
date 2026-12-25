@@ -203,7 +203,7 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
     bodyHtml: `${nameFieldHtml(workspace.name)}
       ${recordControlsHtml(directoriesHtml())}
       ${scopedCompactionEditorHtml({ scope: "workspace", prefix: "workspace-compaction" })}
-      ${harnessDefaultsPanelHtml({ prefix: PREFIX, title: "🤖 Agent defaults here", blurb: DEFAULTS_BLURB })}
+      ${harnessDefaultsPanelHtml({ prefix: PREFIX, title: "Agent defaults here", blurb: DEFAULTS_BLURB })}
       ${dangerZoneHtml()}`,
   });
   $("#scrim").classList.add("show");

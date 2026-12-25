@@ -2,6 +2,7 @@
 // preferences; this panel only paints confirmed values and sends one family at
 // a time so changing Codex cannot overwrite Claude Code (or vice versa).
 
+import { ICON_AGENT } from "./icons.js";
 import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 export const AGENT_MODE_FAMILIES = [
@@ -41,7 +42,7 @@ export function agentModesPanelHtml() {
           <div class="dim" data-agent-mode-status="${id}" style="font-size:12px;min-height:16px"></div>
         </div>`).join("");
   return `<div class="panel" data-agent-modes-panel>
-      <h3>🤖 Agent modes</h3>
+      <h3>${ICON_AGENT}Agent modes</h3>
       <div class="dim" style="font-size:13px;margin-bottom:10px">Choose whether each agent runs through its conversation interface or its terminal UI. Applies to new agents; existing agents keep their mode.</div>
       <div class="field-row" style="display:flex;gap:10px;flex-wrap:wrap">${fields}
       </div>

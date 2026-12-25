@@ -7696,6 +7696,18 @@ transport lock; Node resolves the binding's dependencies from `transport/js`.
 | `spa/src/styles.css`, `spa/src/styles/*.css` | tokens and styles |
 | `spa/public/` | `theme-boot.js`, service worker, manifest, icons |
 
+### One icon per thing
+
+`core/icons.js` names each kind of thing the app shows for the thing, not for
+its glyph: `ICON_PROJECT`, `ICON_WORKSPACE`, `ICON_AGENT`, `ICON_TASK`,
+`ICON_REVIEW`, `ICON_SECRET` and the rest of its first section. Every surface
+that lists, opens or creates one uses that name. A button that creates one wears
+`newIcon(ICON_…)` (`core/newIcon.js`), the same icon with a small plus. The Git
+branch icon is for branches only, the folder for files, and the padlock for what
+is locked or private. Provider logos and task status marks are not in the set.
+`test/thingIcons.test.js` fails when a surface picks its own icon for one of
+them.
+
 ### Header navigation
 
 `#view-head` in `spa/index.html` holds the breadcrumb toolbar and

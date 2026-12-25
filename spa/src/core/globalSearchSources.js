@@ -20,10 +20,9 @@ import { inboxTaskRoute } from "./watchedTaskRows.js";
 
 const inOrder = (...parts) => parts.filter(Boolean).join(" · ");
 
-/** Name, context, device and badge of each project, by its device-qualified key. */
+/** Name, context and device of each project, by its device-qualified key. */
 function projectFacts(projects) {
   return new Map(projects.map((project) => [project.key, {
-    badge: { key: project.badgeKey, name: project.name },
     project: inOrder(project.name, project.projectContext),
     device: project.shownDevice,
     archived: project.archived,
@@ -31,16 +30,14 @@ function projectFacts(projects) {
 }
 
 /** Where a row is. A project the list does not hold yet is only its name. */
-const placeOf = (facts, { key, name }) => ({
-  project: facts?.project ?? name, device: facts?.device ?? "", badge: facts?.badge ?? { key, name },
-});
+const placeOf = (facts, name) => ({ project: facts?.project ?? name, device: facts?.device ?? "" });
 
 function agentRow(agent, facts) {
   return {
     key: agent.key,
     kind: "agent",
     name: agent.name,
-    ...placeOf(facts, { key: agent.projectKey, name: agent.project }),
+    ...placeOf(facts, agent.project),
     context: agent.detail || "",
     status: agent.done ? "Ended" : agent.working ? "Working" : "",
     finished: agent.done,
@@ -66,7 +63,7 @@ function taskRow(task, { project, columns, facts, workspaces }) {
     kind: "task",
     number: task.number ?? null,
     name: task.title || "(untitled)",
-    ...placeOf(facts, { key: projectKey, name: project.name || projectId }),
+    ...placeOf(facts, project.name || projectId),
     context: "",
     status: columnName(columns, taskStatus(task)),
     finished: isFinished(task),
@@ -82,7 +79,6 @@ const destinationRow = (destination, words) => ({
   key: `${destination.kind}:${destination.key}`,
   kind: destination.kind,
   name: destination.name,
-  badge: { key: destination.badgeKey, name: destination.name },
   unreadCount: destination.unreadCount,
   current: destination.current,
   finished: destination.archived,

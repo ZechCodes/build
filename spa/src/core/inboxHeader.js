@@ -6,8 +6,9 @@
 // own header and creation anchor, and the filter and search stand in a row of
 // their own above the list.
 
-import { ICON_FOLDER_PLUS, ICON_SEARCH } from "./icons.js";
+import { ICON_PROJECT, ICON_SEARCH, ICON_WORKSPACE } from "./icons.js";
 import { createInboxFilterPanel } from "./inboxFilterPanel.js";
+import { newIcon } from "./newIcon.js";
 import { mountInboxAdd } from "./inboxGroupView.js";
 import { ICON_FILTER } from "./inboxIcons.js";
 import { inboxMotion } from "./inboxMotion.js";
@@ -39,8 +40,8 @@ function projectCreationAction(page, add) {
   // whose shared menu has yet to supply its own project action.
   const projectEntry = menu.querySelector('[data-inbox-create="project"]');
   const row = build(page, `<div class="mi" data-action="workspace" data-inbox-create="workspace"
-    role="menuitem" tabindex="-1">${ICON_FOLDER_PLUS}<span class="mt"></span></div>`).firstElementChild;
-  row.querySelector("svg").setAttribute("aria-hidden", "true");
+    role="menuitem" tabindex="-1"><span data-create-icon></span><span class="mt"></span></div>`).firstElementChild;
+  const icon = row.querySelector("[data-create-icon]");
   const label = row.querySelector(".mt");
 
   return (face, workspace) => {
@@ -50,7 +51,10 @@ function projectCreationAction(page, add) {
       return;
     }
     const text = workspace ? "New workspace" : "New project";
-    if (label.textContent !== text) label.textContent = text;
+    if (label.textContent !== text) {
+      label.textContent = text;
+      icon.innerHTML = newIcon(workspace ? ICON_WORKSPACE : ICON_PROJECT);
+    }
     if (row.parentNode !== menu) menu.append(row);
   };
 }

@@ -280,7 +280,7 @@ describe("what the icon animates between", () => {
 
 describe("a bridge update waiting on a device", () => {
   const mark = () => icon().querySelectorAll(":scope > .bridge-update-dot");
-  const update = (over = {}) => rememberBridgeUpdateStatus("a", { update_available: true, development_build: false, ...over });
+  const update = (over = {}) => rememberBridgeUpdateStatus("a", { running_version: "0.2.0", update_available: true, development_build: false, ...over });
   beforeEach(() => { App.devices = [{ id: "a", name: "Studio", status: "online" }, { id: "b", name: "Laptop", status: "online" }]; });
   afterEach(() => rememberBridgeUpdateStatus("a", null));
 

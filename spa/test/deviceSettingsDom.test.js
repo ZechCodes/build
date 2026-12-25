@@ -262,8 +262,8 @@ describe("the machine's own panels", () => {
     await vi.waitFor(() => expect(document.querySelector("#connection-status-button > .bridge-update-dot")).toBeTruthy());
     expect(document.querySelector('[data-settings-device="other"] .bridge-update-dot')).toBeTruthy();
     expect(document.querySelector('[data-settings-device="second"] .bridge-update-dot')).toBeNull();
-    App.devices[0].status = "offline";
-    expect(document.querySelector("#connection-status-button > .bridge-update-dot")).toBeNull();
+    await writeCached(DEVICES_ADDRESS, App.devices.map((device) => (device.id === "other" ? { ...device, status: "offline" } : device)));
+    await vi.waitFor(() => expect(document.querySelector("#connection-status-button > .bridge-update-dot")).toBeNull());
   });
 
   it("marks nothing for a development build, whatever its cached status says", async () => {

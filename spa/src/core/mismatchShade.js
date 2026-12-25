@@ -43,7 +43,9 @@ function focusPage() {
   root.focus({ preventScroll: true });
 }
 
-const FOCUS_SIDE = { [PAGE_SIDE]: focusPage, [CHAT_SIDE]: focusConversation };
+// Looked up when used: the conversation host imports its way back here, and may
+// not have run yet.
+const FOCUS_SIDE = { [PAGE_SIDE]: focusPage, [CHAT_SIDE]: () => focusConversation() };
 const otherSide = (side) => (side === PAGE_SIDE ? CHAT_SIDE : PAGE_SIDE);
 
 const OPEN_LIST = '[aria-expanded="true"]';

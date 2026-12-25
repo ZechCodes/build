@@ -9,6 +9,7 @@ import { startAlertSync } from "../src/core/alertSync.js";
 import { alertsFor } from "../src/core/voiceAgent/alertRequests.js";
 import { deviceKey } from "../src/core/deviceKey.js";
 import { writeCached } from "../src/core/localCache.js";
+import { dismissAllNotices } from "../src/core/notify.js";
 import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
@@ -166,6 +167,8 @@ beforeEach(() => {
 afterEach(() => {
   unmount?.();
   stopAlerts?.();
+  // A notice left up would go away on its own timer, after the page is gone.
+  dismissAllNotices();
   document.body.replaceChildren();
 });
 

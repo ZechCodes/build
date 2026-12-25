@@ -9,12 +9,9 @@
 // the project's own agent or one standing in a workspace.
 //
 // So the mark resolves from the author. The user keeps their own. The
-// project's agent wears the project's face — the initial in a squared-off box,
-// the same face the rail draws its bubble with (core/agentRailModel.js), so
-// the page and the strip say whose agent this is the same way. A workspace
-// agent wears the icon of the harness it runs on, drawn through the rail's own
-// `harnessIconHtml` rather than a second table of providers here: a copy of
-// that table is a copy that goes stale, and the artwork is already bundled.
+// project's agent wears the project's icon and a workspace agent the logo of
+// the harness it runs on, both through `agentIconHtml` (core/harnessIcon.js),
+// which every other surface draws an agent with.
 //
 // An agent this client has never read — one from a workspace it has not
 // opened, or one since gone — keeps the generic mark. A picture is a claim
@@ -23,8 +20,7 @@
 // Pure: HTML in, no DOM.
 
 import { esc } from "./text.js";
-import { harnessIconHtml } from "./harnessIcon.js";
-import { projectInitial } from "./agentRailModel.js";
+import { agentIconHtml } from "./harnessIcon.js";
 import { actorInitials } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { isProjectActor } from "./projectActor.js";
@@ -39,7 +35,7 @@ export { isProjectActor } from "./projectActor.js";
  * `agentProviders` is what this client knows of the project's agents — built
  * off the same workspace agents the assignee picker reads
  * (core/trackerAssignee.js), so an agent is drawn by the record it is named
- * by. `projectName` is what the project's initial is cut from.
+ * by.
  *
  * The surface sizes the icon alongside its author label.
  */
@@ -47,18 +43,18 @@ export function taskAvatarHtml(actor, context = {}) {
   // The label the card already shows in its head, as hover text: the picture
   // is a hint, and a hint nobody can resolve is a worse one.
   const title = ` title="${esc(actorName(actor, context))}"`;
-  if (isProjectActor(actor, context)) return projectMarkHtml(actor, title, context.projectName);
-  const provider = harnessOf(actor, context.agentProviders || {}, context.identities || {});
-  if (provider) return `<span class="task-avatar is-harness"${title} aria-hidden="true">${harnessIconHtml(provider)}</span>`;
+  const icon = authorIconHtml(actor, context);
+  if (icon) return `<span class="task-avatar is-harness"${title} aria-hidden="true">${icon}</span>`;
   return `<span class="task-avatar"${title} aria-hidden="true">${esc(actorInitials(actor))}</span>`;
 }
 
-/** The project's face: its initial, squared off by the CSS the way the rail
- *  squares its bubble. With no name for the project there is no initial to cut
- *  from, and the generic letter says more than a question mark does. */
-const projectMarkHtml = (actor, title, projectName) =>
-  `<span class="task-avatar is-project"${title} aria-hidden="true">${
-    esc(projectName ? projectInitial(projectName) : actorInitials(actor))}</span>`;
+/** An agent author's icon, or nothing where this client knows none. The mark
+ *  around it carries the tooltip, so the project's icon needs no second one. */
+function authorIconHtml(actor, context) {
+  if (isProjectActor(actor, context)) return agentIconHtml({ isProjectAgent: true });
+  const provider = harnessOf(actor, context.agentProviders || {}, context.identities || {});
+  return provider ? agentIconHtml({ provider }) : "";
+}
 
 /** The harness an agent author runs on, as far as this client knows. */
 const harnessOf = (actor, agentProviders, identities) =>

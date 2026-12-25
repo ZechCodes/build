@@ -1518,12 +1518,14 @@ describe("the agents in the menu", () => {
     expect([...row.children].map((part) => part.className)).toEqual(["tb-agent-icon", "mt", "tb-agent-unread"]);
   });
 
-  it("draws the agent icon on every agent, and with a + over it on every new-agent button", () => {
+  it("draws the project's icon on its own agent, the agent icon on every other, and that with a + on every new-agent button", () => {
     openPicker();
     checkbox().click();
     const agents = groupedRows(".tb-agent-row");
     expect(agents).toHaveLength(7);
-    for (const row of agents) expect(row.querySelector('[aria-hidden="true"] > svg.lucide-bot'), row.title).not.toBeNull();
+    const drawing = (icon) => agents.filter((row) => row.querySelector(`[aria-hidden="true"] > svg.lucide-${icon}`));
+    expect(drawing("folders").map((row) => row.title)).toEqual(["Coordinator, idle"]);
+    expect(drawing("bot")).toHaveLength(6);
     const adders = [newAgent(), ...groupedRows("[data-new-agent]")];
     expect(adders).toHaveLength(4);
     for (const control of adders) {

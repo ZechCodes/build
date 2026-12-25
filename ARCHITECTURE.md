@@ -7709,6 +7709,15 @@ that lists, opens or creates one uses that name. A button that creates one wears
 `newIcon(ICON_…)` (`core/newIcon.js`), the same icon with a small plus. The Git
 branch icon is for branches only, the folder for files, and the padlock for what
 is locked or private. Provider logos and task status marks are not in the set.
+
+A project's own agent, the one `core/projectPin.js` picks from the cached
+roster, wears `ICON_PROJECT` wherever the app draws an agent. Every other agent
+wears its provider's logo, or the robot where a surface shows no provider.
+`agentIconHtml` and `agentGlyph` in `core/harnessIcon.js` make that choice, so a
+surface passes them `isProjectAgent` rather than choosing itself. While the
+cached roster cannot say which agent is the project's, the logo stands. The
+provider the logo would have shown is in the project icon's tooltip.
+
 `test/thingIcons.test.js` fails when a surface picks its own icon for one of
 them.
 
@@ -7772,7 +7781,7 @@ management stay with that project. A new agent starts from the agent icon with a
 the project, which also offers a workspace, and on a workspace's row it opens a
 new chat there. At the end of each workspace's row, before its buttons, are its
 agent counts, foreground then background, which neither a search nor the
-checkbox changes. An agent's robot icon is its status: `agentStanding.js` reads
+checkbox changes. An agent's icon, a robot or the project's folders, is its status: `agentStanding.js` reads
 it from the roster record, and the row says it in words only in its accessible
 name and tooltip.
 `agentMenuView.js` draws the rows, read from the cached rosters through

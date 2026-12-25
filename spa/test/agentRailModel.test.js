@@ -65,6 +65,11 @@ describe("the conversation's cached model signature", () => {
     }
   });
 
+  it("changes when the roster learns which agent is the project's own", () => {
+    expect(agentModelsSignature({ ...models, "ag-1": { ...sender, project_role: "coordinator" } }))
+      .not.toBe(agentModelsSignature(models));
+  });
+
   it("follows active badge values and omits unrendered model changes", () => {
     const active = { ...sender, active_model: "gpt-6-astra", active_effort: "high" };
     expect(agentModelsSignature({ "ag-1": active })).toBe(agentModelsSignature({
@@ -413,16 +418,22 @@ describe("the project's own page", () => {
 
   // The page and the strip agree about whose agent this is: on the project's
   // own conversation the bubbles wear what the project's bubble wears above
-  // the line on a workspace — the initial, squared off — not a work item's face.
-  it("dresses the project's agents in the project's initial", () => {
+  // the line on a workspace — the project's icon, squared off — not a work item's face.
+  it("dresses the project's agent in the project's icon", () => {
     const bubbles = railBubbles({ agents: [agent()], selectedId: "ag-1", kind: "project", projectName: "build" });
     expect(bubbles.map((bubble) => bubble.type)).toEqual(["agent"]);
-    expect(bubbles[0]).toMatchObject({ label: "B", pattern: null, project: true, active: true });
+    expect(bubbles[0]).toMatchObject({ isProjectAgent: true, label: "", pattern: null, project: true, active: true });
+  });
+
+  it("keeps the initial on agents of which none is known to be the project's", () => {
+    const agents = [agent({ id: "a" }), agent({ id: "b" })];
+    const bubbles = railBubbles({ agents, kind: "project", projectName: "build" });
+    expect(bubbles.map(({ isProjectAgent, label }) => [isProjectAgent, label])).toEqual([[false, "B"], [false, "B"]]);
   });
 
   it("dresses the ghost the same way before the project's agent is born", () => {
     const [ghost] = railBubbles({ agents: [], kind: "project", projectName: "build" });
-    expect(ghost).toMatchObject({ type: "ghost", label: "B", pattern: null, project: true });
+    expect(ghost).toMatchObject({ type: "ghost", isProjectAgent: true, label: "", pattern: null, project: true });
   });
 
   it("leaves a work item's bubbles wearing their faces", () => {
@@ -446,9 +457,9 @@ describe("the project's agent on a workspace's strip", () => {
     expect(bubbles.map((bubble) => bubble.type)).toEqual(["project", "separator", "agent", "add"]);
   });
 
-  it("wears the project's initial rather than a face of its own", () => {
+  it("wears the project's icon rather than a face of its own", () => {
     const [bubble] = railBubbles({ agents: [agent()], kind: "workspace", projectAgent: projectAgent() });
-    expect(bubble.label).toBe("B");
+    expect(bubble).toMatchObject({ isProjectAgent: true, label: "" });
     expect(bubble.pattern).toBe(null);
   });
 

@@ -353,7 +353,7 @@ describe("project workers on task notices", () => {
     const section = line.querySelector(selector);
     expect(section.querySelector(".thread-task-agent-name").textContent).toBe(name);
     expect(section.querySelector('[data-harness-icon="codex_app_server"]')).toBeTruthy();
-    expect(section.querySelector(".is-project")).toBeNull();
+    expect(section.querySelector('[data-harness-icon="project"]')).toBeNull();
   };
 
   it("shows a named inline Codex worker's own name and harness", () => {
@@ -384,7 +384,6 @@ describe("project workers on task notices", () => {
     const line = html(stated("project-pin"), { place: PLACE, projectName: "Build",
       agentModels: { "project-pin": { project_role: "coordinator", provider: "codex_app_server" } } });
     expect(line.querySelector(".thread-task-agent-name").textContent).toBe("Build");
-    expect(line.querySelector(".thread-task-actor-mark.is-project").textContent).toBe("B");
-    expect(line.querySelector("[data-harness-icon]")).toBeNull();
+    expect(line.querySelector('.thread-task-actor-mark [data-harness-icon="project"] svg.lucide-folders')).not.toBeNull();
   });
 });

@@ -243,7 +243,7 @@ async fn only_an_overflow_excuses_an_error_and_only_one() {
         vec![error.clone()],
         vec![interrupted, error.clone()],
         vec![cancelled.clone(), other],
-        [&excused[..], &[error.clone()]].concat(),
+        [&excused[..], std::slice::from_ref(&error)].concat(),
         vec![cancelled, reply, error],
     ] {
         timeout(DEADLINE, async {

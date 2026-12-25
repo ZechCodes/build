@@ -324,6 +324,17 @@ it("needs the whole message of an ask in an agent's own chat too", async () => {
   await expect(call("answer_request", { request: row.id, text: "Yes." })).resolves.toEqual({ status: "answered" });
 });
 
+it("reads the task from its device when the saved one is older than the ask", async () => {
+  const server = taskBridge(retry(ask("tc-1", LONGER[1])));
+  const older = structuredClone(server.tasks.get("task-1"));
+  older.timeline = [];
+  const call = await voiceOn(server, { saved: false });
+  await openPage(older);
+  const read = await call.thenUserSpeaks("read_task", { task: "#1" });
+  expect(read.requests).toEqual([{ id: expect.any(String), request: LONGER[1] }]);
+  await expect(call("answer_request", { request: "#1", text: "Yes." })).resolves.toEqual({ status: "answered" });
+});
+
 it("says the message could not be read when a task's can't, and answers nothing", async () => {
   const server = taskBridge(retry(ask("tc-1", LONGER[1])));
   const older = structuredClone(server.tasks.get("task-1"));

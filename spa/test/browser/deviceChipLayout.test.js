@@ -67,13 +67,17 @@ async function showInbox(page, size) {
   await page.locator(".conversation-row").first().waitFor();
 }
 
-/** An alert's bubble stands whole beside the place line, whose long name gives way to the chip. */
-async function expectBubbleBesideChip(page, size) {
+const meet = (one, other) => one.x < other.x + other.width && other.x < one.x + one.width
+  && one.y < other.y + other.height && other.y < one.y + one.height;
+
+/** An alert's bubble stands whole, clear of the place line's chip, which may run below it to the row's end. */
+async function expectBubbleClearOfChip(page, size) {
   const row = page.locator(".conversation-row", { hasText: LONG });
   const bubble = row.locator(".conversation-count");
   await expect.poll(() => bubble.textContent()).toBe("?");
   const [chip, mark, edge] = await Promise.all([row.locator(CHIP), bubble, row].map((part) => part.boundingBox()));
-  expect(chip.x + chip.width).toBeLessThanOrEqual(mark.x);
+  expect(meet(chip, mark), JSON.stringify({ chip, mark })).toBe(false);
+  expect(chip.x + chip.width).toBeLessThanOrEqual(edge.x + edge.width);
   expect(mark.x + mark.width).toBeLessThanOrEqual(edge.x + edge.width);
   expect(mark.width).toBeGreaterThanOrEqual(17);
   if (size === PHONE) expect(edge.x + edge.width).toBeLessThanOrEqual(size.width);
@@ -100,7 +104,7 @@ it.each(cases)("follows each project with its device on a %s in %s", async (labe
     await raiseAlerts(page, basePath);
     await showInbox(page, size);
     await groupInboxBy(page, "inbox");
-    await expectBubbleBesideChip(page, size);
+    await expectBubbleClearOfChip(page, size);
     await shot("inbox-status");
     await groupInboxBy(page, "projects");
     await shot("inbox-project");
@@ -109,7 +113,7 @@ it.each(cases)("follows each project with its device on a %s in %s", async (labe
     await expectChips(page, ".conversation-heading", names);
 
     const heading = page.locator(`[data-inbox-group="project:${AWAY}/docs"] .conversation-heading`);
-    expect(await heading.getAttribute("aria-label")).toContain(`${LONG} · Laptop,`);
+    expect(await heading.getAttribute("aria-label")).toBe(`${LONG} · Laptop`);
     if (size === PHONE) expect(await heading.locator("b").evaluate((name) => name.scrollWidth > name.clientWidth)).toBe(true);
 
     await nameDevices(page, devices.map((device) => device.id === AWAY ? { ...device, name: "Studio" } : device));

@@ -97,9 +97,11 @@ async function openBoth(page, basePath, { preferred, names = SHORT, theme = "lig
 const PARTS = {
   agent: { bar: ".chat-head-bar", back: "[data-chat-back]", rule: ".chat-head-rule", project: ".chat-head-project",
     device: ".chat-head-device", title: ".chat-head-title", facts: ".chat-head-meta", more: ".rail-surface-menu .caret",
+    bell: "[data-level-bell]", watch: ".rail-watch",
     layout: "[data-layout-menu]", close: "[data-panel-close]" },
   task: { bar: ".task-chat-bar", back: "[data-task-chat-back]", rule: ".task-chat-rule", project: ".task-chat-crumb-project",
     device: ".chat-head-device", title: ".task-chat-title", facts: ".task-chat-facts", more: "[data-task-more]",
+    bell: "[data-level-bell]", watch: ".rail-watch",
     layout: "[data-layout-menu]", close: "[data-panel-close]" },
 };
 
@@ -135,22 +137,44 @@ const look = (head, parts) => head.evaluate((node, parts) => {
     project: { ...type(shown("project")), left: box(shown("project")).left, top: box(shown("project")).top },
     device: shown("device") && type(shown("device")),
     title: { ...type(shown("title")), ...at("title") }, facts: { fontSize: type(shown("facts")).fontSize, ...at("facts") },
-    more: icon("more"), layout: icon("layout"), close: icon("close"),
+    bell: icon("bell"), watch: icon("watch"), more: icon("more"), layout: icon("layout"), close: icon("close"),
   };
 }, parts);
+
+/** The task keeps "Open in project" between More and the layout control; the
+ *  agent's bell and More stand one place further along, for it has no such
+ *  button. Everything else about the pair is the same. */
+function expectSameMenus(agent, task) {
+  const alone = ({ box, size, ...icon }) => ({ ...icon, top: box.top,
+    drawn: [box.right - box.left, box.bottom - box.top, size.right - size.left, size.bottom - size.top, size.left - box.left] });
+  for (const name of ["bell", "more"]) {
+    expect(alone(agent[name]), name).toEqual(alone(task[name]));
+    expect(alone(agent[name]).drawn.slice(0, 2), name).toEqual([28, 28]);
+  }
+  const gaps = [agent, task].map((head) => head.more.box.left - head.bell.box.right);
+  expect(gaps).toEqual([4, 4]);
+}
+
+// A device that keeps no levels has the watch eye in the bell's place. A task
+// has its own on its page, not in its chat.
+it.each([PLACES[0], PLACES[3]])("stands the eye where the bell would be on an older device, $preferred at $width px", async ({ preferred, width, height }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const { agent, task } = await openBoth(page, basePath, { preferred, levels: false,
+      onAgent: (head) => look(head, PARTS.agent), onTask: (head) => look(head, PARTS.task) });
+    expect([agent.bell, task.bell, task.watch]).toEqual([null, null, null]);
+    const { left, right, top, bottom } = agent.watch.box;
+    expect([right - left, bottom - top, agent.more.box.left - right, top]).toEqual([28, 28, 4, agent.more.box.top]);
+    expect(agent.watch.size.right - agent.watch.size.left).toBe(16);
+  }, { width, height });
+}, 60_000);
 
 it.each(PLACES)("stands an agent's head where a task's stood, $preferred at $width px", async ({ preferred, width, height }) => {
   await session.withPage(async ({ page, basePath }) => {
     const { agent, task } = await openBoth(page, basePath, { preferred,
       onAgent: (head) => look(head, PARTS.agent), onTask: (head) => look(head, PARTS.task) });
-    // The task keeps "Open in project" between More and the layout control;
-    // the agent's More takes that place, for it has no such button.
-    const [{ box: agentMore, size: agentSize, ...agentIcon }, { box: taskMore, size: taskSize, ...taskIcon }] = [agent.more, task.more];
-    expect(agentIcon).toEqual(taskIcon);
-    expect(agentMore.top).toBe(taskMore.top);
-    expect([agentMore.right - agentMore.left, agentMore.bottom - agentMore.top]).toEqual([28, 28]);
-    expect(agentSize.right - agentSize.left).toBe(taskSize.right - taskSize.left);
-    expect({ ...agent, more: null }).toEqual({ ...task, more: null });
+    expectSameMenus(agent, task);
+    expect([agent.watch, task.watch]).toEqual([null, null]);
+    expect({ ...agent, bell: null, more: null }).toEqual({ ...task, bell: null, more: null });
     // The task header keeps the sizes it had before the two shared a sheet.
     expect([task.title.fontSize, task.title.left - task.head.left]).toEqual(width <= 720 ? ["19px", 14] : preferred === "two" ? ["17px", 20] : ["22px", 20]);
     expect(agent.background).toMatch(/^rgb\(/);
@@ -196,7 +220,8 @@ it.each([{ preferred: "workspace", width: 320, height: 700 }, ...PLACES])(
       const back = preferred === "two" ? [] : [expect.stringMatching(/^Back to Inbox/)];
       expect(task.pressed.map(({ name }) => name)).toEqual([...back,
         expect.stringMatching(/^Notify me about/), "More task actions", "Open in project", ...end]);
-      expect(agent.pressed.map(({ name }) => name).slice(-1 - end.length)).toEqual(["Conversation menu", ...end]);
+      expect(agent.pressed.map(({ name }) => name).slice(-2 - end.length)).toEqual([
+        expect.stringMatching(/^Notify me about/), "Conversation menu", ...end]);
       for (const head of [agent, task]) {
         expect(head).toMatchObject({ inside: true, sideways: false });
         expect(head.project).toBeGreaterThan(12);
@@ -238,6 +263,36 @@ it.each(["light", "dark"].flatMap((theme) => PLACES.slice(0, 4).map((place) => (
   }, 60_000);
 
 // The heads are solid, so nothing holds a menu to the head's own width.
+it.each(PLACES)("opens the same bell menu over both panels, $preferred at $width px", async ({ preferred, width, height }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const opened = (kind) => async (head) => {
+      const button = head.locator("[data-level-bell]");
+      await button.click();
+      await head.locator("[data-level-menu] .splitmenu").waitFor();
+      await settle(page);
+      await captureLayout(page, `chat-headers-bell-${preferred}-${width}-${kind}.png`);
+      const seen = await head.evaluate((node) => {
+        const menu = node.querySelector("[data-level-menu] .splitmenu");
+        const { left, right, top, width, height } = menu.getBoundingClientRect();
+        const panel = node.getBoundingClientRect();
+        const bell = node.querySelector("[data-level-bell]").getBoundingClientRect();
+        return { words: menu.innerText, icons: [...menu.querySelectorAll("svg")].map((icon) => icon.innerHTML),
+          width: Math.round(width), height: Math.round(height), drop: Math.round(top - bell.bottom),
+          inside: left >= panel.left - 1 && right <= panel.right + 1,
+          reached: [...menu.querySelectorAll(".mi")].every((row) => {
+            const box = row.getBoundingClientRect();
+            return row.contains(document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2));
+          }) };
+      });
+      await page.keyboard.press("Escape");
+      return { ...seen, tooltip: await button.getAttribute("title") };
+    };
+    const { agent, task } = await openBoth(page, basePath, { preferred, onAgent: opened("agent"), onTask: opened("task") });
+    expect(agent).toEqual(task);
+    expect(agent).toMatchObject({ inside: true, reached: true, tooltip: "Notify me about: Messages" });
+  }, { width, height });
+}, 60_000);
+
 it.each(PLACES)("opens both menus over the panel they belong to, $preferred at $width px", async ({ preferred, width, height }) => {
   await session.withPage(async ({ page, basePath }) => {
     const opened = (more, menu) => async (head) => {

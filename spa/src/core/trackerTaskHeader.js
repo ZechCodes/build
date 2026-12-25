@@ -1,8 +1,8 @@
 import { patchInnerHtml } from "./domPatch.js";
 import { patchParts } from "./partPatch.js";
 import { patchList } from "./patchList.js";
-import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
-import { patchSplitMenu } from "./splitMenuPatch.js";
+import { menuButtonMarkup } from "./splitButton.js";
+import { keepSplitMenu } from "./keptSplitMenu.js";
 import { columnName, isFinished, priorityLabel, taskStatus, taskStatusChoices } from "./trackerModel.js";
 import { assigneeHtml } from "./trackerChips.js";
 import { openTaskInfo, taskAssigneeName } from "./trackerTaskInfo.js";
@@ -14,10 +14,9 @@ import { notifyError, notifySuccess } from "./notify.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { taskReviewRequest } from "./taskWorkReview.js";
-import { LEVEL_COPY, LEVEL_ICONS, levelMenuGroup } from "./attentionLevel.js";
+import { levelBellHtml, mountLevelBell } from "./levelBell.js";
 import { ICON_ELLIPSIS, ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
-import { WATCH_BUTTON_SELECTOR, watchButtonHtml } from "./watchToggle.js";
 
 function assigneeChipContents(task, context) {
   const html = assigneeHtml(task.assignee, context);
@@ -48,15 +47,6 @@ function moreMenu(task, { canEditBody, review, subtaskSupport }, request) {
   return menuButtonMarkup("⋯", options, { title: "More task actions", iconHtml: ICON_ELLIPSIS });
 }
 
-/** What the task brings to the reader. `level` is null on a device that keeps
- *  no levels, which shows the Watch button instead, and undefined until the
- *  cache has said which kind the device is, when neither shows. */
-function levelMenu(level) {
-  if (!level) return "";
-  const label = `Notify me about: ${LEVEL_COPY[level].label}`;
-  return menuButtonMarkup(label, [levelMenuGroup(level)], { title: label, iconHtml: LEVEL_ICONS[level] });
-}
-
 const hasPriority = (task) => Boolean(task.priority && task.priority !== "none");
 const priorityWords = (task) => (hasPriority(task) ? priorityLabel(task.priority) : "No priority");
 const priorityChip = (task) =>
@@ -80,7 +70,7 @@ export function taskReviewRequestHtml(task, context) {
 }
 
 const taskMenuButtonsHtml = (task, context) =>
-  `${context.watch ? watchButtonHtml(context.watch) : ""}<div data-task-level-menu></div><div data-task-more-menu>${moreMenu(task, context)}</div>`;
+  `${levelBellHtml(context.watch)}<div data-task-more-menu>${moreMenu(task, context)}</div>`;
 
 /** The bell and the More menu alone, as the chat's bar holds them. */
 export const taskMenusHtml = (task, context) =>
@@ -100,51 +90,10 @@ function syncPriority(button, before, task, { keepPriority }) {
   button.setAttribute("aria-label", `Priority: ${label}`);
 }
 
-function keepTaskMenu(slot, buttonMarker, onChoose, { liftFromScroller = true } = {}) {
-  let markup = slot.innerHTML;
-  const button = slot.querySelector(".caret");
-  button.setAttribute(buttonMarker, "");
-  const menu = mountSplitMenu(slot, { followAnchor: true, liftFromScroller, onChoose: (action) => onChoose(action, button) });
-  return {
-    button,
-    update(next) {
-      if (next === markup) return;
-      patchSplitMenu(slot, markup, next);
-      markup = next;
-      menu.refreshMenu();
-    },
-    close: menu.closeMenu,
-    reposition() {
-      if (menu.isOpen()) menu.refreshMenu();
-    },
-  };
-}
-
-/** The level menu, mounted the first time the task has a level to show. */
-function keepLevelMenu(host, chooseLevel) {
-  const slot = host.querySelector("[data-task-level-menu]");
-  const watchButton = host.querySelector(WATCH_BUTTON_SELECTOR);
-  let menu = null;
-  return {
-    update(level) {
-      if (watchButton) watchButton.hidden = level !== null;
-      slot.hidden = !level;
-      // Until the cache answers, a bar can keep the bell's place (styles/chatHead.css).
-      slot.toggleAttribute("data-level-unread", level === undefined);
-      if (!level) return;
-      if (menu) { menu.update(levelMenu(level)); return; }
-      slot.innerHTML = levelMenu(level);
-      menu = keepTaskMenu(slot, "data-task-level", chooseLevel, { liftFromScroller: false });
-    },
-    reposition: () => menu?.reposition(),
-    close: () => menu?.close(),
-  };
-}
-
 export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, chooseAction, chooseLevel }) {
-  const status = keepTaskMenu(host.querySelector("[data-task-status-menu]"), "data-task-status-chip", changeStatus);
-  const more = keepTaskMenu(host.querySelector("[data-task-more-menu]"), "data-task-more", chooseAction, { liftFromScroller: false });
-  const levels = keepLevelMenu(host, chooseLevel);
+  const status = keepSplitMenu(host.querySelector("[data-task-status-menu]"), "data-task-status-chip", changeStatus);
+  const more = keepSplitMenu(host.querySelector("[data-task-more-menu]"), "data-task-more", chooseAction, { liftFromScroller: false });
+  const levels = mountLevelBell(host, { onPick: chooseLevel, placement: { liftFromScroller: false } });
   const priority = host.querySelector("[data-task-priority-chip]");
   const labels = host.querySelector("[data-task-label-chips]");
   const assignee = host.querySelector("[data-task-assign]");

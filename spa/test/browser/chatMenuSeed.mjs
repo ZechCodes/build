@@ -17,8 +17,9 @@ export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #ro
  *  are on (#203). `others` are the account's other machines: a project names its
  *  own only when there is one (#482). `models` is the machine's catalog, `agentOver` changes the
  *  agent's row and `extraItems` lengthens its transcript (#261). `holdPosts`
- *  leaves each post waiting until `__answerMenuPost(sequence)` takes it (#418). */
-export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, harnessDefaultCapable = false, names = {}, others = [], models = [], agentOver = {}, extraItems = [], holdPosts = false }) {
+ *  leaves each post waiting until `__answerMenuPost(sequence)` takes it (#418).
+ *  `levels` is a device that keeps notification levels (#575). */
+export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, levels = false, harnessDefaultCapable = false, names = {}, others = [], models = [], agentOver = {}, extraItems = [], holdPosts = false }) {
   document.documentElement.dataset.theme = theme;
   const { App } = window.__layoutModules.app;
   const { mountAgentRail } = window.__layoutModules.rail;
@@ -66,7 +67,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     ...agentOver,
   };
   if (olderBridge) delete agent.compaction;
-  await greetBridge(async () => ({ push_events: false, api_version: "3.24.0", capabilities: ["changes.subscriptions", "requests.priority", "errors.codes", "diffs.perFile", "tasks.context", "tasks.attachments", "tasks.watching", "conversations.settings", ...(resetCapable ? ["conversation.reset"] : []), ...(harnessDefaultCapable ? ["compaction.harnessThresholds", "compaction.harnessDefault"] : [])] }), { deviceId });
+  await greetBridge(async () => ({ push_events: false, api_version: "3.24.0", ...(levels ? { alerts: { v1: true } } : {}), capabilities: ["changes.subscriptions", "requests.priority", "errors.codes", "diffs.perFile", "tasks.context", "tasks.attachments", "tasks.watching", "conversations.settings", ...(resetCapable ? ["conversation.reset"] : []), ...(harnessDefaultCapable ? ["compaction.harnessThresholds", "compaction.harnessDefault"] : [])] }), { deviceId });
   await writeCached({ deviceId, entityId: "menu-run", kind: "row", sub: "" }, {
     kind: "workspace", entity_id: "menu-run", project_id: projectId, workspace_id: "menu-workspace", agents: [agent],
   });

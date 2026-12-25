@@ -193,7 +193,7 @@ it("writes nothing while the project is archived", async () => {
 });
 
 describe("the task's level (#506)", () => {
-  const levelButton = (root = host) => root.querySelector("[data-task-level]");
+  const levelButton = (root = host) => root.querySelector("[data-level-bell]");
   const level = (root) => levelButton(root)?.getAttribute("aria-label");
   const sentLevels = () => call.mock.calls.filter(([method]) => method === "tasks.set_level").map(([, params]) => params);
   const pick = (name, root = host) => {
@@ -251,7 +251,7 @@ describe("the task's level (#506)", () => {
   it("shows neither the levels nor Watch on a device that keeps no levels", async () => {
     await mountWithLevels({ supported: false, over: { watched: true } });
     expect(levelButton()).toBeNull();
-    expect(query("[data-task-level-menu]").hidden).toBe(true);
+    expect(query("[data-level-menu]").hidden).toBe(true);
     expect(query("[data-task-watch], .rail-watch")).toBeNull();
   });
 

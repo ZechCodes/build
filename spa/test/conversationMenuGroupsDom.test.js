@@ -99,14 +99,17 @@ const workspacePayload = () => ({
 
 let settingsAsked;
 
-let answerLevel; // lets the device answer a pick
+let answerLevel, refuseLevel; // let the device answer a pick, or refuse it
 const machineCall = async (method, params) => {
   if (method === "conversation.settings") {
     settingsAsked.push(params);
     return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000 };
   }
   if (method === "models.list") return CATALOG;
-  if (method === "conversation.set_level") return new Promise((resolve) => { answerLevel = () => resolve({ agent_id: params.agent_id, level: params.level }); });
+  if (method === "conversation.set_level") return new Promise((resolve, reject) => {
+    answerLevel = () => resolve({ agent_id: params.agent_id, level: params.level });
+    refuseLevel = () => reject(new Error("refused"));
+  });
   if (method === "workspace.get") return workspacePayload();
   return {};
 };
@@ -179,11 +182,11 @@ afterEach(() => {
 });
 
 describe("the sections of the conversation's menu", () => {
-  it("offers what the agent opened, then the two settings, then Watch, each under its own name", async () => {
+  it("offers what the agent opened, then the two settings, each under its own name", async () => {
     await mountWorkspaceRail();
 
     expect(menu().getAttribute("role")).toBe("menu");
-    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at", "Conversation"]);
+    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at"]);
     expect(rowsOf(groupNamed("Show")).map((each) => [each.dataset.action, rowLabel(each), each.querySelector(".md").textContent])).toEqual([
       ["shells", "Shells", "1 running"],
       ["checklist", "Todos", "1/2 completed"],
@@ -191,9 +194,6 @@ describe("the sections of the conversation's menu", () => {
     expect(rowsOf(groupNamed("Detail")).map(rowLabel)).toEqual(["All", "All messages", "Agent only"]);
     expect(rowsOf(groupNamed("Compact at"))).toEqual([]);
     expect([...groupNamed("Compact at").querySelectorAll(".mt")].map((each) => each.textContent)).toEqual(["Use inherited setting"]);
-    expect(rowsOf(groupNamed("Conversation")).map((each) => [each.dataset.action, rowLabel(each), each.getAttribute("role")])).toEqual([
-      ["conversation:watch", "Watch", "menuitemcheckbox"],
-    ]);
   });
 
   it("reads a surface as a thing to open and a setting as one answer of a set", async () => {
@@ -212,26 +212,92 @@ describe("the sections of the conversation's menu", () => {
 
     expect(menuCaret()).not.toBe(null);
     expect(groupNamed("Show")).toBe(null);
-    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Detail", "Compact at", "Conversation"]);
-    expect(rowsOf(groupNamed("Conversation")).map((each) => each.dataset.action)).toEqual(["conversation:watch"]);
+    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Detail", "Compact at"]);
   });
 });
 
-describe("the level of the open conversation", () => {
-  const levels = () => groupNamed("Notify me about");
-
-  it("replaces Watch on a device that keeps levels, and moves on a pick", async () => {
-    await mountWorkspaceRail();
+describe("the bell of the open conversation (#575)", () => {
+  const bell = () => panel().querySelector(".rail-head [data-level-bell]");
+  const eye = () => panel().querySelector(".rail-head .rail-watch:not([hidden])");
+  const slot = () => panel().querySelector(".rail-head [data-level-menu]");
+  const levelRow = (level) => slot().querySelector(`.mi[data-action="level:${level}"]`);
+  const checkedLevel = () => slot().querySelector('.mi[aria-checked="true"]').dataset.action;
+  const mountWithLevels = async () => {
+    await mountWorkspaceRail(); // its greeting says the device keeps none
     await cacheAlertSupport(DEVICE_ID);
-    await vi.waitFor(() => expect(levels()).not.toBeNull());
-    expect(checkedIn(levels())).toEqual(["level:messages"]);
-    expect(row("conversation:watch")).toBeNull();
+    await vi.waitFor(() => expect(bell()).not.toBeNull());
+  };
 
-    menuCaret().click();
-    row("level:muted").click();
-    await vi.waitFor(() => expect(checkedIn(levels())).toEqual(["level:muted"]));
+  it("stands beside the … instead of in it, and shows a pick at once", async () => {
+    await mountWithLevels();
+    expect(bell().getAttribute("aria-label")).toBe("Notify me about: Messages");
+    expect(eye()).toBeNull();
+    expect(slot().compareDocumentPosition(panel().querySelector(".rail-surface-menu")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(menu().querySelector('[data-action^="level:"]')).toBeNull();
+    expect([...slot().querySelectorAll(".mt")].map((each) => each.textContent)).toEqual(["Messages", "Alerts", "Muted"]);
+
+    bell().click();
+    levelRow("muted").click();
+    expect(checkedLevel()).toBe("level:muted");
+    expect(bell().title).toBe("Notify me about: Muted");
     answerLevel();
     await flush();
+    expect(checkedLevel()).toBe("level:muted");
+  });
+
+  it("goes back when the device refuses the pick", async () => {
+    await mountWithLevels();
+    bell().click();
+    levelRow("alerts").click();
+    expect(bell().title).toBe("Notify me about: Alerts");
+    refuseLevel();
+    await vi.waitFor(() => expect(bell().title).toBe("Notify me about: Messages"));
+  });
+
+  it("keeps an open bell and its head through a level another surface picked", async () => {
+    await mountWithLevels();
+    const [button, head] = [bell(), panel().querySelector(".rail-head")];
+    button.click();
+    const { pickLevel } = await import("../src/core/levelChanges.js");
+    void pickLevel({ deviceId: DEVICE_ID, entityId: WORKSPACE_OWNER, agentId: "wa-1", workspaceId: WORKSPACE_ID }, "muted");
+    await flush();
+    expect(bell()).toBe(button);
+    expect(panel().querySelector(".rail-head")).toBe(head);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(checkedLevel()).toBe("level:muted");
+    answerLevel();
+    await flush();
+  });
+
+  it("keeps an open bell while the head is rebuilt for the same agent", async () => {
+    await mountWithLevels();
+    const button = bell();
+    button.click();
+    const was = panel().dataset.head;
+    const renamed = workspacePayload();
+    renamed.agents[0].provider = "codex";
+    await writeRailWorkItem(renamed, { deviceId: DEVICE_ID });
+    await vi.waitFor(() => expect(panel().dataset.head).not.toBe(was));
+    expect(bell()).toBe(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("is the watch eye on a device that keeps no levels, and turns into the bell once it does", async () => {
+    await mountWorkspaceRail();
+    expect(bell()).toBeNull();
+    expect(eye().title).toBe("Watching");
+    expect(slot().hidden).toBe(true);
+    await cacheAlertSupport(DEVICE_ID);
+    await vi.waitFor(() => expect(bell()).not.toBeNull());
+    expect(eye()).toBeNull();
+  });
+
+  it("shows neither where a new agent is being made", async () => {
+    await mountWithLevels();
+    host().querySelector('[data-bubble="add"]').click();
+    await flush();
+    expect(slot().hidden).toBe(true);
+    expect(eye()).toBeNull();
   });
 });
 

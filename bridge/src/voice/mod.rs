@@ -347,11 +347,8 @@ impl Flow {
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
         provider: &mut ProviderOutput,
-        incoming: Option<Result<Message, SocketError>>,
+        message: Message,
     ) -> Result<(), Failure> {
-        let Some(Ok(message)) = incoming else {
-            return Err(Failure::Closed);
-        };
         peer.check()?;
         match message {
             Message::Binary(bytes) => self.client(peer, input, provider, &bytes).await,
@@ -776,19 +773,33 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     loop {
         peer.check()?;
         flow.answer(peer, input, output).await?;
-        tokio::select! {
-            () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
-            () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
-            () = at(flow.calls.next_deadline()) => {
-                send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
-            }
-            incoming = peer.socket.next() => flow.inbound(peer, input, output, incoming).await?,
-            event = output.recv() => flow.provider(peer, input, output, event?).await?,
-            () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
-            () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
-            () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
-        }
+        step(&mut flow, peer, input, output).await?;
     }
+}
+
+/// Wait for the next thing to happen, from either side or a timer, and act on it.
+async fn step<S: VoiceSocket, F: Fn() -> bool>(
+    flow: &mut Flow,
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    output: &mut ProviderOutput,
+) -> Result<(), Failure> {
+    tokio::select! {
+        () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
+        () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
+        () = at(flow.calls.next_deadline()) => {
+            send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
+        }
+        incoming = peer.socket.next() => {
+            let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
+            flow.inbound(peer, input, output, message).await?;
+        }
+        event = output.recv() => flow.provider(peer, input, output, event?).await?,
+        () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
+        () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
+        () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
+    }
+    Ok(())
 }
 
 async fn at(deadline: Option<Instant>) {

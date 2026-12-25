@@ -422,16 +422,31 @@ impl Request {
     }
 
     fn answer(&self, end: &End) -> ToolResult {
-        let recent = &self.told[self.told.len().saturating_sub(TOLD_CALLS)..];
-        let calls: Vec<_> = recent
-            .iter()
-            .map(|(name, outcome)| json!({"function":short(name, 48), "outcome":outcome}))
-            .collect();
-        let output = match end {
+        let calls = self.told_calls();
+        let left_out = self.told.len() - calls.len();
+        let mut output = match end {
             End::Said(text) => json!({"answer":short(text, ANSWER_BYTES), "calls":calls}),
             _ => json!({"unfinished":end.unfinished(), "calls":calls}),
         };
+        if left_out > 0 {
+            output["calls_left_out"] = left_out.into();
+        }
         ToolResult::new(self.call.call_id.clone(), output.to_string())
+    }
+
+    /// What may have changed something, and then the last of the other calls.
+    fn told_calls(&self) -> Vec<Value> {
+        let (changes, others): (Vec<_>, Vec<_>) = self
+            .told
+            .iter()
+            .partition(|(name, outcome)| may_have_changed(name, outcome));
+        let room = TOLD_CALLS.saturating_sub(changes.len());
+        changes
+            .iter()
+            .take(TOLD_CALLS)
+            .chain(&others[others.len().saturating_sub(room)..])
+            .map(|(name, outcome)| json!({"function":short(name, 48), "outcome":outcome}))
+            .collect()
     }
 
     /// What Dory needs to follow "and on the other one?". The screen has changed
@@ -456,6 +471,18 @@ impl Request {
 }
 
 const UNKNOWN: &str = "unknown_check_before_repeating";
+const REFUSED: &str = "refused: ";
+/// The page's functions that do more than look something up or open a page.
+const CHANGES: [&str; 4] = [
+    "create_task",
+    "send_instruction",
+    "answer_request",
+    "submit_verdict",
+];
+
+fn may_have_changed(name: &str, outcome: &str) -> bool {
+    CHANGES.contains(&name) && !outcome.starts_with(REFUSED)
+}
 
 fn arguments(wanted: &Wanted, tools: &ToolDefinitions) -> Result<Map<String, Value>, &'static str> {
     if !tools.offered(&wanted.name) {
@@ -470,10 +497,14 @@ fn arguments(wanted: &Wanted, tools: &ToolDefinitions) -> Result<Map<String, Val
 /// The page's word for what became of a call.
 fn outcome(output: &str) -> String {
     let said: Value = serde_json::from_str(output).unwrap_or_default();
-    let word = |key: &str| said[key].as_str().map(str::to_owned);
-    let outcome = match said.get("error") {
-        Some(_) => format!("refused: {}", word("error").unwrap_or_default()),
-        None => word("status").unwrap_or_else(|| "answered".into()),
+    let outcome = match said
+        .get("error")
+        .map(|error| error.as_str().unwrap_or_default())
+    {
+        // The page stopped waiting for the call, which may still go through.
+        Some("expired" | "cancelled") => UNKNOWN.into(),
+        Some(error) => format!("{REFUSED}{error}"),
+        None => said["status"].as_str().unwrap_or("answered").into(),
     };
     short(&outcome, 48)
 }

@@ -163,6 +163,7 @@ fn a_request_has_only_so_many_steps_and_calls() {
     let answer = output(handoffs.replied(wants(&[("find_tasks", "{}")])));
     assert_eq!(answer["unfinished"], "too_many_steps");
     assert_eq!(answer["calls"].as_array().unwrap().len(), TOLD_CALLS);
+    assert_eq!(answer["calls_left_out"], made - TOLD_CALLS);
 }
 
 #[test]
@@ -180,10 +181,68 @@ fn out_of_time_says_what_may_have_happened() {
     assert_eq!(
         answer,
         json!({"unfinished":"out_of_time", "calls":[
-            {"function":"find_tasks", "outcome":"answered"},
-            {"function":"create_task", "outcome":UNKNOWN}]})
+            {"function":"create_task", "outcome":UNKNOWN},
+            {"function":"find_tasks", "outcome":"answered"}]})
     );
     assert!(handoffs.next_deadline().is_none());
+}
+
+#[test]
+fn a_call_cut_short_may_have_gone_through() {
+    for error in ["expired", "cancelled"] {
+        let mut handoffs = started(1);
+        handoffs.replied(wants(&[("create_task", "{}")]));
+        handoffs.result(answered("dory_1", &json!({"error":error})));
+        assert_eq!(
+            output(handoffs.replied(Err(NoReply))),
+            json!({"unfinished":"failed", "calls":[{"function":"create_task", "outcome":UNKNOWN}]})
+        );
+    }
+}
+
+#[test]
+fn changes_are_told_first_and_what_is_left_out_is_counted() {
+    let mut handoffs = started(1);
+    let calls = [
+        ("find_tasks", json!({"error":"not_found"})),
+        ("create_task", json!({"error":"declined"})),
+        ("create_task", json!({"status":"filed"})),
+        ("create_task", json!({"error":"expired"})),
+    ];
+    let lookups = (0..9).map(|_| ("find_tasks", json!({"tasks":[]})));
+    for (made, (name, result)) in calls.into_iter().chain(lookups).enumerate() {
+        assert_eq!(handoffs.replied(wants(&[(name, "{}")])).calls.len(), 1);
+        handoffs.result(answered(&format!("dory_{}", made + 1), &result));
+        // A request has fewer steps than this makes calls.
+        handoffs.open[0].steps = 1;
+    }
+    let answer = output(handoffs.replied(Err(NoReply)));
+    let told: Vec<_> = answer["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|call| (call["function"].as_str(), call["outcome"].as_str()))
+        .collect();
+    let mut expected = vec![
+        (Some("create_task"), Some("filed")),
+        (Some("create_task"), Some(UNKNOWN)),
+    ];
+    expected.resize(TOLD_CALLS, (Some("find_tasks"), Some("answered")));
+    assert_eq!(told, expected);
+    assert_eq!(answer["calls_left_out"], 3);
+}
+
+/// The page's own list of what needs which permission.
+#[test]
+fn knows_which_functions_change_something() {
+    let rows = include_str!("../../../../spa/src/core/voiceAgent/permissionRows.js");
+    let changes: Vec<_> = rows
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("row(\"")?.strip_suffix("\"),"))
+        .filter(|row| !row.starts_with("navigate\""))
+        .flat_map(|row| row.split("\", \"").skip(3))
+        .collect();
+    assert_eq!(changes, CHANGES);
 }
 
 /// More than once, because a select without an order picks at random.

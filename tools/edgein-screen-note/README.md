@@ -4,11 +4,19 @@
 answer "What project is this?" without a tool call. It is a trial: Build's releases don't use it, and
 the server works as before when nothing sends a screen.
 
-It applies to EdgeIn-Omni-2B 2.0.1, commit `ce60d86f8f25127a1659fc9dfb05f5825c7750f4`:
+Apply it to a separate copy of EdgeIn, never to one that somebody is using. It is for EdgeIn-Omni-2B
+2.0.1, commit `ce60d86f8f25127a1659fc9dfb05f5825c7750f4`:
 
     git checkout ce60d86f8f25127a1659fc9dfb05f5825c7750f4
     git am <this folder>/screen-note.patch
     python -m unittest tests.runtime.test_screen_note
+
+Start that copy on this machine only, and on a port of its own. EdgeIn's default port, `18611`, may
+already belong to another server:
+
+    edgeinstant-server --bundle <model folder> --host 127.0.0.1 --port 18630
+
+Then put the same port in `voice.json`.
 
 ## Messages
 

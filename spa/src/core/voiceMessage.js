@@ -7,7 +7,7 @@
 // draft instead, and the recording is given up.
 
 import { composerExpansionOf } from "./composerExpansion.js";
-import { composerPartIds, paintPrimaryButton } from "./composer.js";
+import { paintPrimaryButton } from "./composer.js";
 import { mountComposerVoice } from "./composerVoice.js";
 import { primaryAction } from "./composerAction.js";
 import { notifyError } from "./notify.js";
@@ -39,10 +39,10 @@ export function mountVoiceMessage(root, {
   key, deviceId, inputId, noun, availability: canListen, upload, deliver, tray, queued = () => false, onChange, recorder: given,
 }) {
   const recorder = given || voiceRecorderFor(key);
-  const mic = root.querySelector(`#${composerPartIds(inputId).mic}`);
   const field = root.querySelector(`#${inputId}`);
   const text = recordingTextFor(recorder);
   let catalog = null;
+  let canSend = true;
   let sending = false;
   let left = false;
   /** Whether the recipient takes recordings, or null before the machine said
@@ -80,7 +80,7 @@ export function mountVoiceMessage(root, {
     advanceSoon();
   });
   const voice = mountComposerVoice(root, {
-    ids: { input: inputId }, recorder, availability, onChange: changed, text, retry: () => void transcribe(),
+    ids: { input: inputId }, recorder, availability, offered: () => canSend, onChange: changed, text, retry: () => void transcribe(),
     startOptions: () => (becomesText() ? { maxMs: TRANSCRIBED_MAX_MS } : undefined),
     expansion: composerExpansionOf(field),
     upload: async (file, base64) => {
@@ -141,7 +141,7 @@ export function mountVoiceMessage(root, {
      *  what its Send is called, and whether it can send at all right now.
      *  `offered` is false where nothing can be sent. */
     paintSend(send, { label, busy, hasText, hasAttachments, agentRunning = false, offered = true }) {
-      mic.hidden = !offered;
+      canSend = offered;
       voice.refresh();
       advanceSoon();
       const phase = voice.phase();

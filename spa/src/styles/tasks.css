@@ -1002,7 +1002,7 @@ a.thread-task-action:focus-visible, a.thread-task-notice:focus-visible {
 /* Clearing a conversation leaves the box one thing to say: what the fresh one
    runs on. */
 .rail-clearing .thread-composer textarea,
-.rail-clearing :is(.composer-actions, .composer-previews, .composer-runtime-room, .hint),
+.rail-clearing :is(.composer-actions > :not(.composer-model), .composer-previews, .composer-runtime-room, .hint),
 .rail-clearing :is(.rail-runtime, .rail-status) { display:none; }
 .rail-clearing .composer.composer-row { grid-template-columns:auto; justify-content:center; }
 

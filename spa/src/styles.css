@@ -510,10 +510,10 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 }
 .composer-glass textarea:focus { outline:none; border-color:transparent; box-shadow:none; }
 .composer.composer-row > textarea {
-  padding:0 6px; border:0; border-radius:8px; background:transparent; box-shadow:none;
+  padding:0 6px 0 10px; border:0; border-radius:8px; background:transparent; box-shadow:none;
   line-height:var(--composer-line);
 }
-.composer.composer-row.is-expanded > textarea { padding:10px 10px 4px; line-height:1.45; }
+.composer.composer-row.is-stacked > textarea { padding:var(--composer-stacked-top) 10px 4px; line-height:var(--composer-stacked-leading); }
 .csbox .csinput { line-height:1.45; }
 .comment-pop.cp-armed .cp-input { box-shadow:0 0 0 2px var(--pop-warn); }
 /* The source editor is a document canvas, with its existing monospace type

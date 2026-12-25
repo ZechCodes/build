@@ -1,7 +1,7 @@
 // Whether a recording can be sent to a recipient, and what to say when not.
 //
 // This is the one rule for recipients a recording cannot reach: the microphone
-// is off and says why. The bridge marks a model `audio_input` when the
+// is hidden, and a finished recording says why it cannot be sent. The bridge marks a model `audio_input` when the
 // installed CLI lists it with audio and Build's connection to that CLI passes
 // sound on. A missing mark says nothing about what the model itself can do, so
 // the reason never does either.

@@ -5,6 +5,8 @@
 // Run from spa/: node test/browser/captureComposerMotion.mjs <directory>
 import { join } from "node:path";
 import { openLayoutSession } from "./layoutHarness.mjs";
+import { installClock } from "./composerCollapse.mjs";
+import { COLLAPSE_DELAY_MS } from "../../src/core/composerExpansion.js";
 import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
 import { recordScreencast } from "./screencast.mjs";
 
@@ -45,15 +47,19 @@ function movement(frames, key) {
 }
 
 const focusInput = (page) => page.evaluate(() => document.querySelector("#railinput").focus());
-const blurInput = (page) => page.evaluate(() => document.activeElement.blur());
+/** Leave the field, with the delay before it closes already behind it. */
+async function closeComposer(page) {
+  await page.evaluate(() => document.activeElement.blur());
+  await page.clock.fastForward(COLLAPSE_DELAY_MS);
+}
 const toggle = (page) => page.evaluate(() => document.querySelector('[data-floating-panel="subagents"]').click());
 
 /** Each change, what it moves, and how many presses it takes. */
 const CHANGES = [
   ["composer opens", "box", 1, focusInput],
-  ["composer closes", "box", 1, blurInput],
-  ["composer reversed twice", "box", 3, async (page) => { await focusInput(page); await page.waitForTimeout(70); await blurInput(page); await page.waitForTimeout(50); await focusInput(page); }],
-  ["composer closes again", "box", 1, blurInput],
+  ["composer closes", "box", 1, closeComposer],
+  ["composer reversed twice", "box", 3, async (page) => { await focusInput(page); await page.waitForTimeout(70); await closeComposer(page); await page.waitForTimeout(50); await focusInput(page); }],
+  ["composer closes again", "box", 1, closeComposer],
   ["panel opens", "panel", 1, toggle],
   ["panel closes", "panel", 1, toggle],
   ["panel reversed twice", "panel", 3, async (page) => { await toggle(page); await page.waitForTimeout(70); await toggle(page); await page.waitForTimeout(50); await toggle(page); }],
@@ -67,6 +73,7 @@ try {
   for (const [name, width, height, reducedMotion] of cases) await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(8000);
     await page.emulateMedia({ reducedMotion });
+    await installClock(page);
     await mountChatMenu(page, basePath, name, seed);
     await recordScreencast(page, join(directory, name), async () => {
       for (const [change, key, presses, act] of CHANGES) {

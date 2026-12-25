@@ -125,10 +125,16 @@ describe("sending a recording", () => {
 
   it("shows no microphone where nothing can be sent", () => {
     const mic = root.querySelector(`#${composerPartIds("chat").mic}`);
+    recorder.move({});
     paint({ offered: false });
     expect(mic.hidden).toBe(true);
     paint();
     expect(mic.hidden).toBe(false);
+  });
+
+  it("keeps the microphone in place while a recording waits to be sent", () => {
+    paint({ offered: false });
+    expect(root.querySelector(`#${composerPartIds("chat").mic}`).hidden).toBe(false);
   });
 });
 
@@ -162,6 +168,41 @@ describe("a recording that becomes text", () => {
     expect(mic().title).toBe("Dictate a message");
     mic().click();
     expect(recorder.start).toHaveBeenCalledWith({ maxMs: 150_000 });
+  });
+
+  it("hides the microphone only while a recording could be neither heard nor made into text", () => {
+    agent = DEAF;
+    settings.paint(CATALOG);
+    expect(mic().hidden).toBe(true);
+    settings.transcription(NEEDED);
+    expect(mic().hidden).toBe(false);
+    settings.transcription({ mode: "off", ready: true });
+    expect(mic().hidden).toBe(true);
+    agent = { provider: "codex", model: "astra" };
+    settings.paint(CATALOG);
+    expect(mic().hidden).toBe(false);
+  });
+
+  it("keeps a recording being transcribed, or failed, in reach when neither way works any more", async () => {
+    settings.transcription(ALWAYS);
+    const late = Promise.withResolvers();
+    machine.rpc.mockImplementation(async (method) => (method === "transcription.start" ? late.promise : {}));
+    recorder.move(READY);
+    await started();
+    const inReach = () => [mic().hidden, panel().hidden, Boolean(panel().querySelector("[data-voice=discard]"))];
+    paint({ offered: false });
+    expect(inReach()).toEqual([false, false, true]);
+    late.resolve(FAILED);
+    await failed();
+    paint({ offered: false });
+    expect(inReach()).toEqual([false, false, true]);
+    expect(panel().querySelector("[data-voice=retry]")).not.toBeNull();
+    agent = DEAF;
+    settings.transcription({ mode: "off", ready: true });
+    await vi.waitFor(() => expect(voice.ready()).toBe(true));
+    expect(inReach()).toEqual([false, false, true]);
+    press("discard");
+    expect(mic().hidden).toBe(true);
   });
 
   it("adds the text after the draft and gives up the recording, sending nothing", async () => {

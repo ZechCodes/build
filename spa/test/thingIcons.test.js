@@ -15,7 +15,7 @@ import { harnessDefaultsPanelHtml } from "../src/core/harnessDefaults.js";
 import { harnessIcon } from "../src/core/harnessIcon.js";
 import * as icons from "../src/core/icons.js";
 import { isolationPanelHtml } from "../src/core/isolation.js";
-import { AGENT_CHOICE, PICK_CHOICE, PROJECT_CHOICE, TASK_CHOICE, WORKSPACE_CHOICE } from "../src/core/mismatchShadeModel.js";
+import { AGENT_CHOICE, PICK_CHOICE, PROJECT_CHOICE, TASK_CHOICE, TASKS_CHOICE, WORKSPACE_CHOICE } from "../src/core/mismatchShadeModel.js";
 import { shadeHtml } from "../src/core/mismatchShadeRender.js";
 import { projectAgentPanelHtml } from "../src/core/projectAgentSetting.js";
 import { pageTabs } from "../src/core/projectPages/faces.js";
@@ -32,7 +32,6 @@ const THINGS = {
   ICON_TASK: "square-check",
   ICON_REVIEW: "git-pull-request",
   ICON_CHAT: "message-circle",
-  ICON_CHAT_OVERVIEW: "messages-square",
   ICON_COMMENT: "message-square",
   ICON_TERMINAL: "terminal",
   ICON_BRANCH: "git-branch",
@@ -83,6 +82,7 @@ describe("a surface", () => {
     ["a project found by search", () => searchRow("project"), "folders"],
     ["a workspace found by search", () => searchRow("workspace"), "monitor"],
     ["a task on the shade", () => shadeChoice(TASK_CHOICE), "square-check"],
+    ["a choice of tasks on the shade", () => shadeChoice(TASKS_CHOICE), "square-check"],
     ["a project on the shade", () => shadeChoice(PROJECT_CHOICE), "folders"],
     ["a workspace on the shade", () => shadeChoice(WORKSPACE_CHOICE), "monitor"],
     ["an agent on the shade", () => shadeChoice(AGENT_CHOICE), "bot"],

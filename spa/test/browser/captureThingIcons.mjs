@@ -73,18 +73,14 @@ try {
         await page.screenshot({ path: join(directory, `surfaces-${label}-${theme}.png`), fullPage: true });
       }, viewport));
     }
-    await attempt(`overview ${label}`, () => session.withPage(async ({ page, basePath }) => {
+    await attempt(`strip ${label}`, () => session.withPage(async ({ page, basePath }) => {
       const shell = `<div id="shell"><div id="view"><div id="view-head"><header id="toolbar"></header><nav id="dir-rail"></nav></div>
         <div id="view-body"><main id="root"></main><aside id="agent-rail" aria-label="Agents"></aside></div></div></div>`;
       await mountLayout(page, shell, { basePath });
       await loadChatOverviewModules(page, basePath);
       await page.evaluate(seedChatOverview);
-      const toggle = page.locator(".rail-bubble-add + .rail-overview-toggle");
-      await toggle.waitFor();
+      await page.locator(".rail-bubble-add").waitFor();
       await page.screenshot({ path: join(directory, `strip-${label}.png`) });
-      await toggle.click();
-      await page.locator(".rail-overview-add").first().waitFor();
-      await page.screenshot({ path: join(directory, `overview-${label}.png`) });
     }, viewport));
   }
 } finally { await session.close(); }

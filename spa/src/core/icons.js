@@ -26,9 +26,6 @@ export { default as ICON_AGENT } from "lucide-static/icons/bot.svg?raw";
 export { default as ICON_TASK } from "lucide-static/icons/square-check.svg?raw";
 export { default as ICON_REVIEW } from "lucide-static/icons/git-pull-request.svg?raw";
 export { default as ICON_CHAT } from "lucide-static/icons/message-circle.svg?raw";
-// Every chat at once (#117): stacked conversations, not a maximize, because it
-// does not enlarge this one.
-export { default as ICON_CHAT_OVERVIEW } from "lucide-static/icons/messages-square.svg?raw";
 export { default as ICON_COMMENT } from "lucide-static/icons/message-square.svg?raw";
 export { default as ICON_TERMINAL } from "lucide-static/icons/terminal.svg?raw";
 // A Git branch itself, never the workspace that has one checked out.

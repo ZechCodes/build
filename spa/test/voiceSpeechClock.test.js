@@ -220,3 +220,13 @@ it("keeps the older start through a short sound after a stop, so a page opened s
   began(1_000);
   expect(speech.began()).toBe(next);
 });
+
+it("dates what is on screen from now until the user is heard, because nothing changed while they spoke", () => {
+  const { speech, say, wait, now } = clock();
+  expect(speech.beganIfHeard()).toBe(now());
+  expect(speech.began()).toBeLessThan(now());
+  const began = now();
+  say(1_000);
+  wait(1_000);
+  expect(speech.beganIfHeard()).toBe(began);
+});

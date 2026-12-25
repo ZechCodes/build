@@ -20,6 +20,11 @@ export function createSpeechClock(now = () => performance.now()) {
   let stopped = false;
   let restarted = false;
 
+  function began() {
+    const time = now();
+    return Math.max(started ?? time - UNHEARD_LOOKBACK_MS, time - LONGEST_LOOKBACK_MS);
+  }
+
   function begin(time) {
     started = time;
     answered = false;
@@ -63,9 +68,9 @@ export function createSpeechClock(now = () => performance.now()) {
       answered = true;
       restarted = false;
     },
-    began() {
-      const time = now();
-      return Math.max(started ?? time - UNHEARD_LOOKBACK_MS, time - LONGEST_LOOKBACK_MS);
-    },
+    began,
+    /** For telling the model what is open. A page opened before the user is heard
+     * did not change while they spoke. A call is still dated by `began`. */
+    beganIfHeard: () => started === null ? now() : began(),
   };
 }

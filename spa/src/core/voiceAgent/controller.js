@@ -198,7 +198,7 @@ export function createVoiceController({ connect } = {}) {
       await session.ready;
       if (!opening.current()) return;
       updateInput({ connection: "live" });
-      opening.screenChanged = opening.registration.screen?.({ signal: opening.lifetime.signal, since: opening.speech.began,
+      opening.screenChanged = opening.registration.screen?.({ signal: opening.lifetime.signal, since: opening.speech.beganIfHeard,
         show: session.showScreen });
     } catch (error) {
       if (opening.current()) finish(error ?? "voice_failed");

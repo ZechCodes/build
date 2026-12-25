@@ -320,6 +320,7 @@ it("keeps the screen shown while voice is live, and checks it when the user says
   const [{ signal, since, show }] = screen.mock.lastCall;
   show({ unseen: true });
   expect(showScreen).toHaveBeenCalledExactlyOnceWith({ unseen: true });
+  expect(since()).toBe(1_000);
   for (let now = 60_000; now <= 62_000; now += 40) { clock.mockReturnValue(now); attempt().onHeard(); }
   expect(check).toHaveBeenCalledOnce();
   expect(since()).toBe(60_000);

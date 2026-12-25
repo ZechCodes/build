@@ -60,6 +60,13 @@ class World:
                     if project["name"] == target["project"]
                     for task in project["tasks"] if task["title"] == target["task"])
 
+    def question_address(self, target):
+        """The page of a task that asks, and the comment that shows it has the question as it was last asked."""
+        task = self.seeder_of(target["project"]).tasks[target["project"], target["task"]]
+        timeline = self._api(target["project"]).call("tasks.get", task_id=task)["timeline"]
+        asked = [entry["id"] for entry in timeline if entry["type"] == "comment" and entry["body"] == self.question(target)]
+        return {"hash": self.address(target)["hash"], "comment": asked[-1]}
+
     async def read(self):
         each = await asyncio.gather(*(asyncio.to_thread(self._read, *pair) for pair in zip(self.apis, self.seeders)))
         return {kind: {key: value for device in each for key, value in device[kind].items()} for kind in ("tasks", "messages", "settled")}

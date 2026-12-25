@@ -75,7 +75,7 @@ class Evaluation:
     async def open_questions(self, targets):
         """Voice only knows about a question once its task has been opened, as it is for a person who saw it arrive."""
         for target in targets:
-            await self.app.do("open", hash=self.world.address(target)["hash"], sees=self.world.question(target))
+            await self.app.do("open", **await asyncio.to_thread(self.world.question_address, target))
 
     async def run_case(self, case, repeat):
         asking = Spoken(self.speech, VOICES[repeat % len(VOICES)]) if self.speech else Typed(self.line)

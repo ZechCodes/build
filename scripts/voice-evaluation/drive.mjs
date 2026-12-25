@@ -109,10 +109,11 @@ async function home() {
   await page.locator('#toolbar [data-voice-action="start"]:not([disabled])').waitFor({ timeout: LOADED });
 }
 
-/** Turns to a page of the app and waits until it shows the words in `sees` and the chat with `agent`. */
-async function open({ hash, sees, agent }) {
+/** Turns to a page of the app and waits until it shows the words in `sees`, that `comment` and the chat with `agent`. */
+async function open({ hash, sees, comment, agent }) {
   await page.evaluate((to) => { location.hash = to; }, hash);
   if (sees) await page.getByText(sees, { exact: true }).first().waitFor({ timeout: LOADED });
+  if (comment) await page.locator(`[data-comment-id="${comment}"]`).waitFor({ timeout: LOADED });
   if (agent) await page.waitForFunction(([chat, id]) => document.querySelector(chat)?.dataset.conversation.includes(id), [CHAT, agent], { timeout: LOADED });
 }
 

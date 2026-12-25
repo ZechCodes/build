@@ -73,6 +73,18 @@ def settled(name, state, by="user", **words):
             "resolution": {"by": {"kind": by}, **words}}
 
 
+class AskedAgainTest(unittest.TestCase):
+    def test_the_page_to_open_shows_the_question_as_it_was_last_asked(self):
+        one = seeder("goblin", "Kettle Recipes")
+        one.each_project = lambda: [{"name": "Kettle Recipes", "tasks": [{"title": "Fix it", "asks": "Which one?"}]}]
+        timeline = [{"type": "event", "id": "event-1"}, *({"type": "comment", "id": name, "body": body} for name, body in (
+            ("comment-1", "Which one?"), ("comment-2", "That one."), ("comment-3", "Which one?"), ("comment-4", "Thanks.")))]
+        one.bridge.api = lambda: SimpleNamespace(call=lambda *_, **__: {"timeline": timeline})
+        world = World(SimpleNamespace(bridges=[one.bridge]), [one], account=None)
+        self.assertEqual(world.question_address({"project": "Kettle Recipes", "task": "Fix it"}),
+                         {"hash": "#/device/goblin/project/proj-1/tasks/task-goblin", "comment": "comment-3"})
+
+
 class QuestionTest(unittest.TestCase):
     """Where Build has alerts, answering one leaves the task itself as it was."""
 

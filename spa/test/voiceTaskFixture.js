@@ -11,6 +11,7 @@ import { deviceKey } from "../src/core/deviceKey.js";
 import { writeCached } from "../src/core/localCache.js";
 import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
+import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 import { ownRequests } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
@@ -176,8 +177,9 @@ const alertsCached = ({ alerts }) => vi.waitFor(async () => {
 });
 
 /** Voice on a bridge whose task list the app holds. The app has the tasks
- * themselves only where alerts are kept, and not with `saved: false`. */
-export async function voiceOn(server, { transport = "https", saved = Boolean(server.alerts) } = {}) {
+ * themselves only where alerts are kept, and not with `saved: false`.
+ * `room` is how long an answer may be, when others share the reply. */
+export async function voiceOn(server, { transport = "https", saved = Boolean(server.alerts), room } = {}) {
   stopAlerts = startAlertSync();
   await bridge.connect({ transport, answer: server.answer, without: server.without });
   if (server.alerts) await alertsCached(server);
@@ -187,7 +189,7 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
   const call = (name, args = {}) => ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
+    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show(), ...(room && { fit: async (packed) => packed(room) }) });
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };
   /** Voice looks something up for the user, who then speaks. */
@@ -195,6 +197,15 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
     const answer = await call(name, args);
     call.userSpeaks();
     return answer;
+  };
+  const tools = createToolDispatch({ handler: ownRequests(world.handler), signal: new AbortController().signal,
+    isLive: () => true, isHeld: () => false, isRegistered: () => true });
+  let replies = 0;
+  /** Calls the model makes in one reply, whose answers share its room. */
+  call.together = (...calls) => {
+    const responseId = `resp_${replies += 1}`;
+    return Promise.all(calls.map(([name, args], at) =>
+      tools.dispatch({ id: `${responseId}-${at}`, responseId, name, arguments: args, heardAt, spokenSince: performance.now() })));
   };
   return call;
 }

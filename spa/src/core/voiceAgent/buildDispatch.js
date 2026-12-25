@@ -1,11 +1,13 @@
+import { onItsOwn } from "./listAnswers.js";
 import { voiceToolOnlyReads } from "./permissionRows.js";
 import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
-/** Names go to the model only where it may look things up without asking. */
-async function refusalOf(plan, gate) {
+/** Names go to the model only where it may look things up without asking. A
+ * plan's `packed` refuses with as many of them as there is room for. */
+async function refusalOf(plan, gate, fit = onItsOwn) {
   if (!plan?.choices) return plan || refusal("unavailable");
-  const { choices, onShared, ...answer } = plan;
+  const { choices, onShared, ...answer } = plan.packed ? await fit(plan.packed) : plan;
   if (!choices.length) return answer;
   const shared = await gate.dispatch("get_context", () => { onShared?.(); return choices; });
   return shared.status === "ran" ? { ...answer, choices: shared.value } : answer;
@@ -33,8 +35,8 @@ async function selectExecution({ call, gate, permission, asks, owned, ...rest })
   return owned.current() && latest.revision === permission.revision ? execute : refusal("stale");
 }
 
-async function runExecution(execute, commit) {
-  try { return await execute(commit) ?? refusal("failed"); }
+async function runExecution(execute, commit, fit) {
+  try { return await execute(commit, fit) ?? refusal("failed"); }
   catch { return refusal("failed"); }
 }
 
@@ -62,7 +64,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
     if (!allowed(initial)) return refusal("denied");
     const plan = await prepare(call.name, args, initial.settings, owned);
     if (!current()) return refusal("stale");
-    if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate);
+    if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate, owned.fit);
     const execute = () => executePlan({ call, gate, plan, initial, preview, report, owned });
     return plan.change ? call.request.change([call.name, ...plan.change], execute) : execute();
   };
@@ -80,7 +82,7 @@ async function executePlan({ call, gate, plan, initial, preview, report, owned }
   const asks = needsScreen(call, permission);
   const execute = await selectExecution({ call, gate, plan, permission, asks, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
-  const outcome = await runExecution(execute, commit);
+  const outcome = await runExecution(execute, commit, owned.fit);
   if (outcome.status || (outcome.error && (plan.confirm || asks))) report(plan, outcome);
   return outcome;
 }

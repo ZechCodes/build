@@ -37,6 +37,8 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
           ...supportedVoice(support, session),
           onAudio: session.onAudio, onCut: session.onCut, onEnd: session.onEnd,
           onToolCall: session.onToolCall, onToolRetired: session.onToolRetired,
+          onIgnored: session.onIgnored, onSpeechResumed: session.onSpeechResumed,
+          onResultsTooLong: session.onResultsTooLong,
         });
       });
     },

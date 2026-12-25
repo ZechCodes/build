@@ -12,6 +12,7 @@ import { captureTaskDetailRead, readTaskRecord, taskAddress, writeTaskRecord } f
 import { isDismissedPost, isProvisionalItem } from "../thread.js";
 import { syncThreadWindow } from "../threadSync.js";
 import { displayText } from "./displayText.js";
+import { leftOut, mostThatFit } from "./listAnswers.js";
 
 const LATEST = 5;
 
@@ -108,7 +109,8 @@ export async function recentMessages(target, lifetime, commit) {
   const messages = window.items.filter((item) => item.type === "message" && !isDismissedPost(item) && !isProvisionalItem(item))
     .slice(-LATEST).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
     .filter(({ text }) => text);
-  return { status: "looked_up", messages };
+  return (limit) => mostThatFit(messages.toReversed(), (latest) =>
+    ({ status: "looked_up", messages: latest.toReversed(), ...leftOut(messages.length - latest.length) }), limit);
 }
 
 /** Null when the review could not be read; `value` is null when the task has none. */

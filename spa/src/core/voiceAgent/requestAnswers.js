@@ -15,7 +15,9 @@ import { refused } from "./refusals.js";
 import { wholeText } from "./requestText.js";
 import { sameWords } from "./resolve.js";
 
-const ANSWER_BYTES = 480;
+/** Of an answer or a refusal repeated to voice, so that what an answer came to
+ * always fits in the room every call of a reply can have, replyRoom.js. */
+const QUOTED_BYTES = 240;
 
 async function replyToRequest(row, args, lifetime, commit) {
   const target = row.target;
@@ -70,13 +72,13 @@ function spokenAnswer(alert, words) {
   return optionIds ? { optionIds, text: "" } : { optionIds: [], text: words };
 }
 
-const quoted = (alert) => ({ standing_answer: displayText(resolutionWords(alert), ANSWER_BYTES) });
+const quoted = (alert) => ({ standing_answer: displayText(resolutionWords(alert), QUOTED_BYTES) });
 
 const OUTCOMES = Object.freeze({
   applied: () => ({ status: "answered" }),
   standing: (row, { alert }) => ({ ...refused("request_already_ended", requestEnding({ ...row, alert })), ...(resolutionWords(alert) && quoted(alert)) }),
   not_open: (row) => refused("request_already_ended", requestEnding(row)),
-  refused: (_, { error }) => refused("answer_refused", displayText(messageOf(error), ANSWER_BYTES)),
+  refused: (_, { error }) => refused("answer_refused", displayText(messageOf(error), QUOTED_BYTES)),
   unheard: () => ({ status: "unknown", hint: "Build could not tell whether the answer arrived. If the user asks again, sending the same answer is safe: it counts once." }),
 });
 

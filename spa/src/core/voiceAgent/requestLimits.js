@@ -9,7 +9,7 @@
 export const REQUEST_LIMITS = Object.freeze({ refusals: 3, changes: 10, calls: 30 });
 
 /** The user answered, or the call was cut short. The model did nothing wrong. */
-const NOT_REFUSED = new Set(["declined", "held", "cancelled", "interrupted"]);
+const NOT_REFUSED = new Set(["declined", "held", "cancelled", "interrupted", "no_room"]);
 /** The user has to settle these. Asking them once is right; calling again is not. */
 const ASK_THE_USER = new Set(["ambiguous", "open_chat_changed", "open_project_changed", "user_must_ask"]);
 
@@ -125,7 +125,7 @@ export function createRequestLimits({ onStop }) {
   }
 
   return {
-    /** The user spoke or pressed to talk. Nothing else starts a new request. */
+    /** The user spoke, pressed to talk or pressed Answer. Nothing else starts a new request. */
     begin() { current = createRequest(); },
     /** Do a call's work, or return undefined when the turn ends instead. */
     async run(call, work) {

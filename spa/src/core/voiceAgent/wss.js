@@ -51,7 +51,7 @@ function nextOutput(frame, cursor) {
   return pcm;
 }
 
-function wireState({ onAudio, onCut, finish, controls, announcements, watchPlayback }) {
+function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, finish, controls, announcements, watchPlayback }) {
   let inputNext = 0;
   let rendered = { turn: 0, end: 0 };
   let serverRetiredTurn = 0;
@@ -61,6 +61,7 @@ function wireState({ onAudio, onCut, finish, controls, announcements, watchPlayb
   let held = false;
   let suppressOutput = false;
   let holdGeneration = 0;
+  let ignoredId = 0;
   const pending = [];
   const output = { block: 0, turn: 0, end: 0 };
   const announcement = createAnnouncement();
@@ -115,6 +116,14 @@ function wireState({ onAudio, onCut, finish, controls, announcements, watchPlayb
       retiredTurn = Math.max(retiredTurn, turn);
       suppressOutput = false;
     },
+    "build.speech_ignored"(frame) {
+      only(frame, ["id", "spoken"]);
+      const { id, spoken } = frame;
+      if (!Number.isSafeInteger(id) || id <= ignoredId || typeof spoken !== "boolean") badFrame();
+      ignoredId = id;
+      onIgnored({ id, spoken });
+    },
+    "build.speech_resumed"(frame) { only(frame, []); onSpeechResumed(); },
     heartbeat(frame) { only(frame, []); },
     error(frame) {
       only(frame, ["code"]);
@@ -149,6 +158,7 @@ function wireState({ onAudio, onCut, finish, controls, announcements, watchPlayb
       return send({ kind: "build.hold", held, turn, samples, generation: holdGeneration });
     },
     interrupt,
+    answer: (id, send) => id === ignoredId && send({ kind: "build.answer", id }),
     announce(text, send) {
       if (!announcements || held || suppressOutput) return false;
       announcement.requested(output.turn);
@@ -187,7 +197,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, startingMap, onToolCall, onToolRetired }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {} }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -222,9 +232,9 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     clearTimeout(playbackWatchdog);
     if (pending) playbackWatchdog = setTimeout(() => finish("slow_peer"), MEDIA_STALL_MS);
   };
-  const state = wireState({ onAudio, onCut, finish, controls, announcements, watchPlayback });
+  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, finish, controls, announcements, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
-  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, live });
+  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live });
   const abort = () => finish("scope_ended");
   const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : "connection_lost");
   const watch = () => {
@@ -262,6 +272,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     setHold: (held) => !closed && state.setHold(held, send),
     interrupt: () => !closed && state.interrupt(send),
     announce: (text) => !closed && state.announce(text, send),
+    answer: (id) => !closed && state.answer(id, send),
     endTurn: (callId) => !closed && send({ kind: "build.end_turn", call_id: callId }),
     setTalking: (talking) => { if (!closed) state.setTalking(talking, send); },
     close: () => finish("stopped", false),

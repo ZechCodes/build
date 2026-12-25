@@ -38,6 +38,8 @@ enum ClientBody {
     Item { item: ClientItem },
     #[serde(rename = "build.context")]
     StartingMap(StartingMap),
+    #[serde(rename = "build.answer")]
+    Answer { id: u64 },
     // The app stops the turn a call belongs to, instead of answering the call.
     #[serde(rename = "build.end_turn")]
     EndTurn { call_id: String },
@@ -85,6 +87,9 @@ pub(super) enum ClientFrame {
     ToolResult(ToolResult),
     Announcement(Announcement),
     StartingMap(StartingMap),
+    Answer {
+        id: u64,
+    },
     EndTurn(String),
 }
 
@@ -117,8 +122,15 @@ pub(super) enum ServerFrame<'a> {
         call_id: &'a str,
         reason: &'static str,
     },
+    /// The results of a turn did not fit the model together, so nothing answers it.
+    #[serde(rename = "build.results_too_long")]
+    ResultsTooLong,
     #[serde(rename = "build.resumed")]
     Resumed { generation: u64, turn: u64 },
+    #[serde(rename = "build.speech_ignored")]
+    SpeechIgnored { id: u64, spoken: bool },
+    #[serde(rename = "build.speech_resumed")]
+    SpeechResumed,
     #[serde(rename = "heartbeat")]
     Heartbeat,
     #[serde(rename = "error")]
@@ -178,6 +190,7 @@ impl Wire {
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::Item { item } => item.validate()?,
             ClientBody::StartingMap(map) => ClientFrame::StartingMap(map.validate()?),
+            ClientBody::Answer { id } => ClientFrame::Answer { id },
             ClientBody::EndTurn { call_id } if super::tools::call_id(&call_id) => {
                 ClientFrame::EndTurn(call_id)
             }

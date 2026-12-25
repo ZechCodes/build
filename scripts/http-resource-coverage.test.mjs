@@ -30,25 +30,29 @@ const metadataUses = {
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891, #1893, #1941 and #1968: Media, control, announcement, starting map and end-of-turn frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893, #1941, #1968 and #1969: Media, control, announcement, starting map, end-of-turn and ignored speech frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
     ["output_audio_buffer.cleared","; } , [\"output_audio_buffer.cleared\"] ( frame ,","d0389bd3030fdac17e593d9fd894b372f95fa49088998ad2addbd9b2346cfc3b"],
     ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn ,","4eed38e43d71ac7787650a8322afa0a377d5f50956a4b39c1d9f6a0c5fa4f8c7"],
     ["build.resumed","; } , [\"build.resumed\"] ( frame )","c2cdb1402c11f69f2f91f09905711ab53cdbdb0b1b45af51f840553d55f1f91b"],
+    ["build.speech_ignored","; } , [\"build.speech_ignored\"] ( frame )","f4218d89452022760167e39c97d3f4f27c4bef588e0db7b0326fb939900774da"],
+    ["build.speech_resumed","; } , [\"build.speech_resumed\"] ( frame )","088a6f6e5b0cd71196f6d32e5faef5c59e1f9853c845cc88eae68178e201fa1d"],
     ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start :","011faf97e856b7009647e3c16661e4aaea725a415ff8d63ce24795616d4fbb3f"],
     ["build.input_gate","{ kind : [\"build.input_gate\"] , open }","b533d6fea875eb13587d83b92e80719835f439e013b5da94a5288b6fd4c0ee8f"],
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
+    ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
-    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","d6e5680f4a1566876e242b6820b1e47d5b24479c91989494afa30cdf1a06fc89"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","1d0ddc114fd07c3d2e0ff9fe295b1e2a8109a6e1f3f1d95fa633981c2c632b97"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
   ],
-  // #1890: The call and result events use only the authorized Voice socket.
+  // #1890 and #1976: The call and result events use only the authorized Voice socket.
   "core/voiceAgent/toolFrames.js": [
     ["response.function_call_arguments.done","const callKind = [\"response.function_call_arguments.done\"] ; const retireKind","95dccf1ad46270d28e17f69eea385c99939c5f6ea338952d62d64ce53461a91a"],
-    ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const invalid","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
+    ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const tooLongKind","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
+    ["build.results_too_long","const tooLongKind = [\"build.results_too_long\"] ; const invalid","5b84610d5fe4e1b0729074c9cbc0e543ab452278aa4b4515d5375b574e0a992f"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
   "core/projectPages/methods.js": [
@@ -825,12 +829,13 @@ const sourceFingerprintParts = {
   // #1950: answers only a request voice has been given; RPC call sites are unchanged.
   // #1968: says what makes two changes the same, so a request makes each once; RPC call sites are unchanged.
   // #1978: answering moved here from actionTools. alerts.answer goes through core/alertActions.js; tasks.comment serves older bridges.
-  "core/voiceAgent/requestAnswers.js": ["5992130f", "e5585d74", "b28e3f4c", "0f1ae13d", "3b2a287b", "b07bbbf5", "00dd019c", "81c58d20"],
+  "core/voiceAgent/requestAnswers.js": ["a61e3cb2", "511c75fb", "249afb41", "75acd77e", "b6992ca4", "0d93e026", "369e240f", "010200c9"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
+  // #1976: fits recent messages to the room there is; RPC call sites are unchanged.
   // #1978: a request in an agent's chat is read with the thread window it already had; no new method.
-  "core/voiceAgent/dataReads.js": ["2abe8db4", "8fb425d1", "bfbc46e7", "d1a5e9c0", "825ac45c", "77b05eb4", "400fb38b", "8805ceda"],
+  "core/voiceAgent/dataReads.js": ["8defdd53", "2778ed66", "131e843e", "be7aee4a", "ade83f17", "ad13cbc2", "fb606807", "7b104c72"],
   // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
   "core/voiceAgent/filing.js": ["26b2dc5f", "5d28df24", "e9163b75", "6db9db12", "b3f5c37f", "6367dc97", "48e9181d", "d3a881da"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
@@ -838,16 +843,20 @@ const sourceFingerprintParts = {
   // #1950: gives a request whole when it is read; RPC call sites are unchanged.
   // #1970: a search that finds nothing gives the closest names; RPC call sites are unchanged.
   // #1968: an empty list says what was searched; RPC call sites are unchanged.
+  // #1976: fits each lookup to the room there is; RPC call sites are unchanged.
   // #1978: requests come from the alert cache where a device keeps one; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["773901cc", "834e4597", "18dd3441", "be00d8e7", "a0be5ac3", "66841256", "1766ad75", "83e5b059"],
+  "core/voiceAgent/readTools.js": ["f5390a56", "30d01c5d", "c1e97e6a", "6b21f693", "3681e3ee", "39b9aeb5", "4a30d494", "a074892b"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
-  "core/voiceAgent/toolFrames.js": ["a9efe79a", "0781643b", "f343dc7e", "69215cd7", "22d0fa91", "f2ec1f88", "3cbf847a", "a8198728"],
+  // #1976: hears that the results of a reply were too long; no method.
+  "core/voiceAgent/toolFrames.js": ["5d894c88", "98d9c0ae", "78dc4013", "e1b0b5d6", "d2bfe20a", "b1310b7e", "a6cef4d9", "612da30b"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
   // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
+  // #1969: reports ignored speech and asks for its answer; the ticket resource is unchanged.
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["c54f94d7", "535a48fb", "3debf57e", "ca458c58", "7ce8d675", "499493fc", "8df5daac", "6a3bfc0c"],
+  // #1976: passes that on; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["0c5bef59", "5b835966", "50f8d2d3", "6a9b8d8a", "a10af45a", "8b0a5552", "89215048", "35869c97"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   "core/watchSetting.js": ["e43d17b8", "73794171", "c1caf23e", "e08e6104", "dd7b9458", "cfca790f", "7c03e9ef", "25bc3e50"],

@@ -19,6 +19,7 @@ use tokio_tungstenite::{
 
 use super::announcement::{Announcement, Prompting};
 use super::endpoint::{Endpoint, ProviderStream};
+use super::passed_over::{Ignored, PassedOver};
 use super::plain_json::plain_json;
 use super::starting_map::StartingMap;
 use super::tools::{
@@ -71,6 +72,12 @@ pub enum ProviderEvent {
         response_id: String,
         call_ids: Vec<String>,
     },
+    Ignored(Ignored),
+    /// The user is speaking again, so an earlier offer to answer is over.
+    SpeechResumed,
+    /// The results of a turn did not fit the model together, so it dropped
+    /// that turn. It takes the next one as usual.
+    ResultsTooLong,
 }
 
 #[derive(Clone)]
@@ -102,6 +109,9 @@ pub struct ProviderOutput {
     tools: ToolDefinitions,
     tool_items: HashMap<String, FunctionItem>,
     prompting: Prompting,
+    passed_over: PassedOver,
+    /// The results of the last turn did not fit, and its error is still to come.
+    overflowed: bool,
 }
 
 /// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
@@ -150,6 +160,8 @@ async fn connect_and_configure(
         tools,
         tool_items: HashMap::new(),
         prompting: Prompting::default(),
+        passed_over: PassedOver::default(),
+        overflowed: false,
     };
     verify_created(&output.next_text().await?)?;
     input.send(provider_setup(&schema)?).await?;
@@ -245,7 +257,16 @@ impl ProviderInput {
         self.takes_map = false;
         self.send(json!({"type":"conversation.item.create", "item":line.provider_item()}))
             .await?;
+        self.request_reply().await
+    }
+
+    pub(super) async fn request_reply(&mut self) -> Result<(), ProviderError> {
         self.send(json!({"type":"response.create"})).await
+    }
+
+    /// Drop the reply in progress, or the wait for its function results.
+    pub(super) async fn cancel_reply(&mut self) -> Result<(), ProviderError> {
+        self.send(json!({"type":"response.cancel"})).await
     }
 
     async fn send(&mut self, message: Value) -> Result<(), ProviderError> {
@@ -262,6 +283,45 @@ impl ProviderInput {
 impl ProviderOutput {
     pub(super) fn announced(&mut self) {
         self.prompting.announced();
+        self.passed_over.announced();
+    }
+
+    pub(super) fn input_opened(&mut self) {
+        self.passed_over.input_opened();
+    }
+
+    pub(super) fn ask_for_answer(&mut self, id: u64) {
+        self.passed_over.ask(id);
+    }
+
+    pub(super) fn withdraw_answer(&mut self) {
+        self.passed_over.withdraw();
+    }
+
+    pub(super) fn answer_is_asked(&self) -> bool {
+        self.passed_over.is_asked()
+    }
+
+    /// The user asked for this answer, so it is theirs. Returns how many
+    /// requests the model must be sent.
+    pub(super) fn answering(&mut self) -> usize {
+        self.prompting.user_asked();
+        self.passed_over.answered()
+    }
+
+    /// The model called functions and has not begun to answer their results. The
+    /// app may have ended that turn already.
+    pub(super) fn awaits_results_after(&self, ended_turn: u64) -> bool {
+        self.passed_over.awaits_results() && self.last_turn > ended_turn
+    }
+
+    /// It is waiting for those results and said nothing before it called.
+    pub(super) fn waits_silently(&self) -> bool {
+        self.passed_over.awaits_results()
+            && self
+                .last_finished
+                .as_ref()
+                .is_some_and(|last| !last.has_audio())
     }
 
     pub(super) fn user_is_speaking(&self) -> bool {
@@ -316,12 +376,14 @@ impl ProviderOutput {
             "response.done" => self.finish(decode(text)?).map(Some),
             // A replacement reply can already be playing after a zero cut.
             // Keep receiving its media on the newly opened turn.
-            "error" => check_provider_error(decode(text)?),
+            "error" => self.excuse(decode(text)?),
             "response.function_call_arguments.done" => self.tool_call(decode(text)?),
             "edgeinstant.function_calls.cancelled" => self.cancel_tools(decode(text)?).map(Some),
+            "edgeinstant.decision" => Ok(self.decided(&decode(text)?)),
             "input_audio_buffer.speech_started" => {
                 self.prompting.speech_started();
-                Ok(None)
+                let resumed = self.passed_over.speech_started();
+                Ok(resumed.then_some(ProviderEvent::SpeechResumed))
             }
             "input_audio_buffer.speech_stopped" => {
                 self.prompting.speech_stopped();
@@ -339,6 +401,7 @@ impl ProviderOutput {
             return self.begin(event);
         }
         let turn = self.active_turn(event.turn, event.response_id)?;
+        turn.called_functions = true;
         if turn.interrupted {
             return Ok(None);
         }
@@ -388,18 +451,33 @@ impl ProviderOutput {
 
     // Tool rounds finish their response before EdgeIn receives the results.
     // If the provider drops those calls later, it cancels the IDs separately.
-    fn cancel_tools(&self, event: CancelledTools<'_>) -> Result<ProviderEvent, ProviderError> {
+    fn cancel_tools(&mut self, event: CancelledTools<'_>) -> Result<ProviderEvent, ProviderError> {
         require(
             (1..=self.last_turn).contains(&event.turn)
                 && valid_id(event.response_id)
                 && (1..=MAX_OPEN_CALLS).contains(&event.call_ids.len())
                 && event.call_ids.iter().all(|id| call_id(id)),
         )?;
+        self.passed_over.functions_cancelled();
+        if event.reason == Some("tool_result_too_large") {
+            self.overflowed = true;
+            return Ok(ProviderEvent::ResultsTooLong);
+        }
         Ok(ProviderEvent::ToolsCancelled {
             turn: event.turn,
             response_id: event.response_id.into(),
             call_ids: event.call_ids.into_iter().map(str::to_owned).collect(),
         })
+    }
+
+    /// Any decision but `yield` settles speech heard during a wait for function
+    /// results. Otherwise only `ignore` does, and the rest is judged again.
+    fn decided(&mut self, decision: &Decision<'_>) -> Option<ProviderEvent> {
+        let settled = decision.action == "ignore" || decision.waiting && decision.action != "yield";
+        if !settled {
+            return None;
+        }
+        self.passed_over.ignored().map(ProviderEvent::Ignored)
     }
 
     fn begin(&mut self, event: ItemAdded<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
@@ -414,6 +492,8 @@ impl ProviderOutput {
         require(valid_id(event.item.id) && valid_id(event.response_id))?;
         self.last_turn = event.turn;
         self.prompting.turn_began(event.turn);
+        self.passed_over.turn_began();
+        self.overflowed = false;
         self.turn = Some(Turn {
             number: event.turn,
             item_id: event.item.id.to_owned(),
@@ -421,6 +501,7 @@ impl ProviderOutput {
             next_sample: 0,
             sealed: false,
             interrupted: false,
+            called_functions: false,
         });
         Ok(None)
     }
@@ -458,6 +539,18 @@ impl ProviderOutput {
         Ok(None)
     }
 
+    /// The errors that leave the session as it was. An overflow is followed by
+    /// one, and its code alone could mean any other bad request.
+    fn excuse(&mut self, event: ErrorEvent<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
+        let excused = match event.error.code {
+            "conversation_already_has_active_response" => true,
+            "invalid_input" => std::mem::take(&mut self.overflowed),
+            _ => false,
+        };
+        require(excused && event.error.kind == "invalid_request_error")?;
+        Ok(None)
+    }
+
     fn interrupt(&mut self, event: StopRequested<'_>) -> Result<ProviderEvent, ProviderError> {
         // A reply that waits for a call has finished, but may still be playing.
         if let Some(finished) = self
@@ -482,8 +575,13 @@ impl ProviderOutput {
     }
 
     fn finish(&mut self, event: ResponseDone<'_>) -> Result<ProviderEvent, ProviderError> {
-        self.active_turn(event.turn, event.response.id)?;
+        let called_functions = self
+            .active_turn(event.turn, event.response.id)?
+            .called_functions;
         require(matches!(event.response.status, "completed" | "cancelled"))?;
+        if called_functions && event.response.status == "completed" {
+            self.passed_over.functions_called();
+        }
         self.last_finished = self.current_interruption();
         self.turn = None;
         self.tool_items.clear();
@@ -516,6 +614,7 @@ struct Turn {
     next_sample: u64,
     sealed: bool,
     interrupted: bool,
+    called_functions: bool,
 }
 
 impl Turn {
@@ -600,14 +699,6 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-}
-
-fn check_provider_error(event: ErrorEvent<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
-    require(
-        event.error.kind == "invalid_request_error"
-            && event.error.code == "conversation_already_has_active_response",
-    )?;
-    Ok(None)
 }
 
 #[derive(Deserialize)]
@@ -704,6 +795,8 @@ struct CancelledTools<'a> {
     response_id: &'a str,
     #[serde(borrow)]
     call_ids: Vec<&'a str>,
+    #[serde(default)]
+    reason: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -746,6 +839,13 @@ struct StopRequested<'a> {
     response_id: &'a str,
     emitted_samples: u64,
     played_samples: u64,
+}
+
+#[derive(Deserialize)]
+struct Decision<'a> {
+    action: &'a str,
+    #[serde(default)]
+    waiting: bool,
 }
 
 #[derive(Deserialize)]

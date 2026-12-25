@@ -6,6 +6,7 @@ import { mountVoiceTray } from "./tray.js";
 import { mountControlView } from "./controlView.js";
 import "../../styles/voice-agent.css";
 
+const IGNORED = "Was that for voice? Press Answer to get a reply.";
 const modalSelector = '#scrim.show, dialog:modal, [aria-modal="true"]';
 
 function documentHasModal() {
@@ -42,6 +43,7 @@ function mountViews(controller) {
   live.className = "sr-only";
   live.setAttribute("role", "status");
   document.body.append(live);
+  let announced = "";
   let slot;
   let desktop;
   let tray;
@@ -82,6 +84,15 @@ function mountViews(controller) {
     if (slot) paint();
   });
 
+  function announce(state) {
+    const status = state.error ? voiceErrorMessage(state.error)
+      : ({ opening: "Starting voice", live: "Voice session started" }[state.connection] || "");
+    // Once announced, a status isn't repeated when the offer to answer ends.
+    const next = state.ignored ? IGNORED : status === announced ? live.textContent.replace(IGNORED, "") : status;
+    announced = status;
+    if (live.textContent !== next) live.textContent = next;
+  }
+
   function paint() {
     const state = controller.state();
     const visible = shown();
@@ -91,9 +102,7 @@ function mountViews(controller) {
     paintDesktop(state, visible && !phone.matches, blocked);
     paintPhone(state, visible && phone.matches, blocked);
     menu.closeIfStale();
-    const announcement = state.error ? voiceErrorMessage(state.error)
-      : ({ opening: "Starting voice", live: "Voice session started" }[state.connection] || "");
-    if (live.textContent !== announcement) live.textContent = announcement;
+    announce(state);
   }
 
   const unwatchModal = watchModalAvailability(() => { hasModal = documentHasModal(); paint(); });

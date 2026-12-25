@@ -92,8 +92,12 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
   function refuse({ kinds, rows, whole, ...found }) {
     const everyName = !found.choices.length && found.code !== "stale" && found.code !== "wrong_kind" && PLACE_KINDS.includes(kinds[0]);
     const offered = everyName ? rows : found.choices;
-    const refusal = voiceTargetRefusal({ ...found, choices: offered.map(whole ? describeWhole : describe) }, kinds);
-    return { ...refusal, onShared: () => memory.give(offered, refusal.choices) };
+    const choices = offered.map(whole ? describeWhole : describe);
+    const packed = (limit) => {
+      const refusal = voiceTargetRefusal({ ...found, choices }, kinds, limit);
+      return { ...refusal, onShared: () => memory.give(offered, refusal.choices) };
+    };
+    return { ...packed(), packed };
   }
 
   const requests = requestDirectory({ pending: requestsIn(info), resolve, ids, memory, lifetime,
@@ -142,11 +146,16 @@ function report(plan, result) {
 }
 
 /** Shown because the words may not be spoken: the user can be talking by now. */
-function reportStopped(stopped) {
-  const { text, detail } = stopSummary(stopped);
+function tell(text, detail) {
   notifyError(text, detail);
   voiceController.announce(readAloud(`${text}.`));
 }
+const reportStopped = (stopped) => {
+  const { text, detail } = stopSummary(stopped);
+  tell(text, detail);
+};
+const reportTooLong = () => tell("That needed more information than voice can hold at once",
+  "Voice is still on. Ask for less at a time. Anything already changed or sent stays done.");
 
 const selectionItem = () => App.viewingContext.snapshot()?.items.find((item) =>
   item.kind === "selection" && !item.unsaved && !isDotenvPath(item.path));
@@ -216,7 +225,7 @@ export function mountBuildVoiceTools(account) {
     const { value } = await policy.dispatch("get_context", async (settings) => startingMap(await context.directory(settings)));
     return value;
   };
-  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, onStopped: reportStopped });
+  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, onStopped: reportStopped, onResultsTooLong: reportTooLong });
   return () => {
     session = null;
     voiceController.setToolCallHandler(null);

@@ -13,7 +13,7 @@ function fixture() {
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, answer: () => true };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
@@ -305,6 +305,30 @@ it("tells each call when the user last spoke or pressed, which approving a quest
   voice.stop();
 });
 
+it("passes on that the answers were too long, unless nobody asked for them", async () => {
+  const { voice, ready, attempt } = fixture();
+  const onResultsTooLong = vi.fn();
+  voice.setToolCallHandler(vi.fn(), { onResultsTooLong });
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  const session = attempt();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledOnce();
+  expect(voice.state().connection).toBe("live");
+
+  voice.announce("Task 7 is finished.");
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledOnce();
+  session.onHeard();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledTimes(2);
+
+  voice.stop();
+  session.onResultsTooLong();
+  expect(onResultsTooLong).toHaveBeenCalledTimes(2);
+});
+
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {
   const { voice, ready, announce, attempt } = fixture();
   const run = vi.fn(async () => ({ ok: true }));
@@ -435,6 +459,16 @@ describe("a request that reaches a limit", () => {
     expect(await calls(4)).toEqual([refused, refused, undefined, undefined]);
     voice.press("button");
     expect(await calls(1)).toEqual([refused]);
+  });
+
+  it("takes the request the user presses Answer for, however short it was", async () => {
+    const { voice, attempt, calls, speak } = await live();
+    speak();
+    await calls(2);
+    speak(400);
+    attempt().onIgnored({ id: 1, spoken: true });
+    voice.answerIgnored();
+    expect(await calls(2)).toEqual([refused, refused]);
   });
 
   it("is still the same request after a spoken update, a noise, Mute or Hold", async () => {

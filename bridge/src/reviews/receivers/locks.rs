@@ -1,6 +1,7 @@
 //! Registered Git file locks whose dead owner's inode can be recovered safely.
 
 use super::write_owned_json;
+use crate::process_identity;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -306,25 +307,15 @@ fn same_lock_file(path: &Path, owner: &GitLockOwner) -> bool {
         .is_some_and(|(device, inode)| owner.device == Some(device) && owner.inode == Some(inode))
 }
 
-fn process_started(pid: u32) -> Option<String> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)
-        .map(str::to_owned)
-}
-
 fn owner_dead(owner: &GitLockOwner) -> bool {
-    if let (Some(saved_boot), Ok(boot)) = (
-        &owner.boot,
-        fs::read_to_string("/proc/sys/kernel/random/boot_id"),
-    ) {
-        if saved_boot != boot.trim() {
+    if let (Some(saved_boot), Ok(boot)) = (&owner.boot, process_identity::boot_id()) {
+        if saved_boot != &boot {
             return true;
         }
     }
-    if let (Some(saved_start), Some(current_start)) = (&owner.started, process_started(owner.pid)) {
+    if let (Some(saved_start), Some(current_start)) =
+        (&owner.started, process_identity::start_time(owner.pid))
+    {
         return saved_start != &current_start;
     }
     #[cfg(unix)]
@@ -559,10 +550,8 @@ pub(crate) fn acquire_git_lock_with_wait(
         git_directory: directory.clone(),
         relative_path: relative_path.into(),
         pid,
-        boot: fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .ok()
-            .map(|boot| boot.trim().into()),
-        started: process_started(pid),
+        boot: process_identity::boot_id().ok(),
+        started: process_identity::start_time(pid),
         device: identity.map(|(device, _)| device),
         inode: identity.map(|(_, inode)| inode),
     };

@@ -10,6 +10,7 @@ use super::{
     IsolationBackend, WorktreeError,
 };
 use crate::git_process::{git_failure, run_git, run_git_with_deadline};
+use crate::process_identity;
 use crate::workspace::StorageRoots;
 
 /// Materializes a checkout as a git linked worktree of the project repository.
@@ -32,23 +33,13 @@ pub fn mark_review_target_launch(path: &Path) -> Result<(), String> {
 
 pub fn record_review_target_process(path: &Path, pid: u32) -> Result<(), String> {
     let git_dir = super::checkout_git_dir(path).map_err(|error| error.to_string())?;
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .map_err(|error| error.to_string())?;
-    let started = process_start_time(pid).ok_or("cannot read merge child start time")?;
+    let boot = process_identity::boot_id().map_err(|error| error.to_string())?;
+    let started = process_identity::start_time(pid).ok_or("cannot read merge child start time")?;
     std::fs::write(
         git_dir.join(REVIEW_PROCESS_MARKER),
-        format!("{}\n{pid}\n{started}\n", boot.trim()),
+        format!("{boot}\n{pid}\n{started}\n"),
     )
     .map_err(|error| error.to_string())
-}
-
-fn process_start_time(pid: u32) -> Option<String> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)
-        .map(str::to_owned)
 }
 
 fn recorded_process_dead(git_dir: &Path) -> bool {
@@ -64,13 +55,13 @@ fn recorded_process_dead(git_dir: &Path) -> bool {
     let Ok(pid) = pid.parse::<u32>() else {
         return false;
     };
-    let Ok(current_boot) = std::fs::read_to_string("/proc/sys/kernel/random/boot_id") else {
+    let Ok(current_boot) = process_identity::boot_id() else {
         return false;
     };
-    if boot != current_boot.trim() {
+    if boot != current_boot {
         return true;
     }
-    if process_start_time(pid).as_deref() == Some(started) {
+    if process_identity::start_time(pid).as_deref() == Some(started) {
         return false;
     }
     unsafe {

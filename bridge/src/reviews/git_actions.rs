@@ -413,6 +413,17 @@ fn worktree_placements(repo: &Path) -> Result<Vec<(PathBuf, Option<String>)>, St
         .collect())
 }
 
+/// A new folder to hold one temporary checkout. Git registers a checkout by its
+/// real path, and Build proves it owns one by comparing against that, so a temp
+/// folder behind a link has to be resolved first. On macOS it always is: `/var`
+/// links to `/private/var`.
+fn temporary_target_owner(temp: &Path) -> Result<PathBuf, String> {
+    let temp = temp.canonicalize().map_err(|error| error.to_string())?;
+    let owner = temp.join(format!("build-review-merge-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&owner).map_err(|error| error.to_string())?;
+    Ok(owner)
+}
+
 fn looks_like_review_target(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
@@ -443,8 +454,7 @@ fn merge_in_target_with_before_add(
         return merge_checkout(&checkout, branch, head);
     }
     before_add();
-    let owner = std::env::temp_dir().join(format!("build-review-merge-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&owner).map_err(|error| error.to_string())?;
+    let owner = temporary_target_owner(&std::env::temp_dir())?;
     let checkout = owner.join(format!("review-{}", uuid::Uuid::new_v4()));
     match materialize_review_target(source, branch, &checkout) {
         Ok(_) => {}
@@ -1202,10 +1212,10 @@ mod tests {
             .join(format!("review-{}", uuid::Uuid::new_v4()));
         materialize_review_target(&repo, "target", &checkout).unwrap();
         let admin = crate::isolation::checkout_git_dir(&checkout).unwrap();
-        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let boot = crate::process_identity::boot_id().unwrap();
         std::fs::write(
             admin.join("build-review-process"),
-            format!("{}\n999999\n0\n", boot.trim()),
+            format!("{boot}\n999999\n0\n"),
         )
         .unwrap();
         std::fs::write(admin.join("index.lock"), "stale").unwrap();
@@ -1236,6 +1246,38 @@ mod tests {
             .contains("live merge child"));
         assert!(admin.join("index.lock").exists());
         assert!(checkout.exists());
+    }
+
+    /// The temp folder is behind a link, as it always is on macOS.
+    #[test]
+    fn recovery_waits_for_the_recorded_merge_child_to_die() {
+        let (temp, repo) = init_repo();
+        git_in(&repo, &["branch", "target"]);
+        let behind = temp.path().join("behind-the-link");
+        std::fs::create_dir(&behind).unwrap();
+        let link = temp.path().join("tmp");
+        std::os::unix::fs::symlink(&behind, &link).unwrap();
+        let owner = temporary_target_owner(&link).unwrap();
+        let checkout = owner.join(format!("review-{}", uuid::Uuid::new_v4()));
+        materialize_review_target(&repo, "target", &checkout).unwrap();
+        assert!(is_owned_review_target(&checkout, &checkout));
+
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        record_review_target_process(&checkout, child.id()).unwrap();
+        let running = recover_temporary_worktrees(&repo);
+        let kept = checkout.exists();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(running.unwrap_err().contains("live merge child"));
+        assert!(kept);
+
+        assert_eq!(recover_temporary_worktrees(&repo).unwrap(), 1);
+        assert!(!checkout.exists() && !owner.exists());
     }
 
     #[test]

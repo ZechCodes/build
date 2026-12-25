@@ -4,14 +4,16 @@ import { composerHtml, composerPartIds } from "../src/core/composer.js";
 import { clockText, mountComposerVoice } from "../src/core/composerVoice.js";
 import { READY, fakeRecorder, voiceFile as file } from "./voiceRecorderFake.js";
 
-let root, recorder, expansion, release, availability, upload, onChange, onError, unwatch, voice;
+let offered, root, recorder, expansion, release, availability, upload, onChange, onError, unwatch, voice;
 const part = (name) => root.querySelector(`#${composerPartIds("message")[name]}`);
 const input = () => root.querySelector("#message");
 const mount = () => mountComposerVoice(root, {
   ids: { input: "message" }, recorder, expansion, upload, onChange, onError,
-  availability: () => availability, now: () => 66_000, watch: () => unwatch,
+  availability: () => availability, offered: () => offered, now: () => 66_000, watch: () => unwatch,
   createUrl: () => "blob:test", revokeUrl: vi.fn(),
 });
+
+const OFF = { enabled: false, reason: "This model cannot listen." };
 
 beforeEach(() => {
   document.body.innerHTML = `<div id="root">${composerHtml({
@@ -24,6 +26,7 @@ beforeEach(() => {
   release = vi.fn();
   expansion = { expand: vi.fn(), hold: vi.fn(() => release), focus: vi.fn() };
   availability = { enabled: true, reason: "" };
+  offered = true;
   upload = vi.fn(async () => ({ path: "voice" }));
   onChange = vi.fn();
   onError = vi.fn();
@@ -43,14 +46,48 @@ describe("the composer's voice mode", () => {
     expect(recorder.start).toHaveBeenCalledOnce();
   });
 
-  it("says why the microphone is off, and records nothing", () => {
-    availability = { enabled: false, reason: "This model cannot listen." };
+  it("starts out hidden in the markup, so an unavailable microphone never flashes", () => {
+    expect(composerHtml({ inputId: "x", sendId: "s", hintId: "h", placeholder: "", voice: true })).toMatch(/class="composer-mic"[^>]* hidden>/);
+  });
+
+  it("shows the microphone only while it can be used", () => {
+    expect(part("mic").hidden).toBe(false);
+    availability = OFF;
     voice.refresh();
-    expect(part("mic").getAttribute("aria-label")).toBe("This model cannot listen.");
-    expect(part("mic").disabled).toBe(false);
+    expect(part("mic").hidden).toBe(true);
     part("mic").click();
     expect(recorder.start).not.toHaveBeenCalled();
-    expect(onError).toHaveBeenCalledWith("This model cannot listen.");
+    availability = { enabled: true, reason: "" };
+    voice.refresh();
+    expect(part("mic").hidden).toBe(false);
+    offered = false;
+    voice.refresh();
+    expect(part("mic").hidden).toBe(true);
+  });
+
+  it.each(["requesting", "recording", "ready"])("keeps the microphone while a recording is %s", (phase) => {
+    recorder.move(phase === "ready" ? READY : { phase, startedAt: 5_000 });
+    availability = OFF;
+    voice.refresh();
+    expect(part("mic").hidden).toBe(false);
+    expect(part("mic").getAttribute("aria-disabled")).toBe("true");
+    recorder.move({ phase: "idle" });
+    expect(part("mic").hidden).toBe(true);
+  });
+
+  it("gives a hidden microphone's focus to the message field", () => {
+    part("mic").focus();
+    availability = OFF;
+    voice.refresh();
+    expect(document.activeElement).toBe(input());
+  });
+
+  it("leaves the focus alone when it is elsewhere", () => {
+    part("attach").querySelector("button").focus();
+    const held = document.activeElement;
+    availability = OFF;
+    voice.refresh();
+    expect(document.activeElement).toBe(held);
   });
 
   it("covers the field while recording and keeps its draft", () => {

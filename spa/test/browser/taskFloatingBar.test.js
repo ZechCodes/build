@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { mountChatMenu } from "./chatMenuSeed.mjs";
 import { mountTask } from "./taskCommentPageFixture.mjs";
+import { installClock, passCollapseDelay } from "./composerCollapse.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountVerdictReviewTask } from "./taskReviewVerdictsFixture.mjs";
 
@@ -32,6 +33,7 @@ async function parkAtTail(page) {
 for (const width of [390, 1280]) {
   it(`pins a compact composer to the reading column at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
+      await installClock(page);
       await mountTask(page, basePath);
       await parkAtTail(page);
       const resting = await measure(page);
@@ -69,12 +71,19 @@ for (const width of [390, 1280]) {
       expect((await measure(page)).field.height).toBeCloseTo(844 * 0.4, 0);
       expect(await text.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
       await text.fill(message);
+      const open = await measure(page);
       await text.blur();
-      // Out of use it is one line again, with the draft still in it.
-      await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
+      await passCollapseDelay(page);
+      // Out of use the draft keeps one line, above the row of controls.
+      const kept = await measure(page);
+      expect(kept.field.height).toBeCloseTo(resting.field.height, 0);
+      expect(kept.field.width).toBeCloseTo(open.field.width, 0);
+      expect(kept.bar.height).toBeCloseTo(resting.bar.height + 40, 0);
+      expect(kept.bar.height).toBeLessThan(open.bar.height);
       expect(await text.inputValue()).toBe(message);
       await text.fill("");
       await text.blur();
+      await passCollapseDelay(page);
       await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
 
       const reading = await page.locator("#task-pane").evaluate((pane) => {

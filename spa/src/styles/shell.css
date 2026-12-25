@@ -951,7 +951,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    box being typed in, and reads out over the room the box keeps for it on its
    left. The offsets are the rows around it: the footer's padding (14 and 13),
    the box's border (1) and its inset (6). The room is kept while the clock
-   runs, however long it has run, so a tick never moves the model beside it. */
+   runs, however long it has run, so a tick never moves the message beside it. */
 .rail-footer { --composer-runtime-width:50px; }
 .rail-runtime { position:absolute; z-index:1; left:21px; bottom:20px; box-sizing:border-box;
   width:var(--composer-runtime-width); height:36px; padding-left:6px; display:flex; align-items:center;

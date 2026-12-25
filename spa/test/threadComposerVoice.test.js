@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { composerHtml } from "../src/core/composer.js";
+import { COLLAPSE_DELAY_MS } from "../src/core/composerExpansion.js";
 import { voiceAvailability } from "../src/core/voiceAvailability.js";
 import { fakeRecorder, mockVoiceBrowser, READY, RECORDING } from "./voiceRecorderFake.js";
 
@@ -205,14 +206,30 @@ describe("a recording in the chat composer", () => {
 
 describe("opening the chat composer", () => {
   const box = () => host.querySelector(".composer");
+  afterEach(() => vi.useRealTimers());
 
-  it("opens on focus and closes to the draft when the focus leaves", async () => {
+  it("starts at one full line with a saved draft, and gives it up once the draft is sent", async () => {
+    draft = "a saved draft";
+    await mount();
+    expect(box().className).toMatch(/is-stacked/);
+    expect(box().className).not.toMatch(/is-expanded/);
+    send().click();
+    await settle();
+    expect(field().value).toBe("");
+    expect(box().className).not.toMatch(/is-stacked/);
+  });
+
+  it("opens on focus and closes to the draft once it has been out of use for the delay", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     type("first line");
     field().focus();
     expect(box().classList.contains("is-expanded")).toBe(true);
     document.querySelector("#elsewhere").focus();
-    await settle();
+    await vi.advanceTimersByTimeAsync(COLLAPSE_DELAY_MS - 1);
+    expect(box().classList.contains("is-expanded")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
     expect(box().classList.contains("is-expanded")).toBe(false);
+    expect(box().classList.contains("is-stacked")).toBe(true);
     expect(field().value).toBe("first line");
   });
 

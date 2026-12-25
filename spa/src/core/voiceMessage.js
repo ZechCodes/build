@@ -5,7 +5,7 @@
 // without the words in the box: those stay a draft.
 
 import { composerExpansionOf } from "./composerExpansion.js";
-import { composerPartIds, paintPrimaryButton } from "./composer.js";
+import { paintPrimaryButton } from "./composer.js";
 import { mountComposerVoice } from "./composerVoice.js";
 import { primaryAction } from "./composerAction.js";
 import { notifyError } from "./notify.js";
@@ -32,11 +32,11 @@ export function mountVoiceMessage(root, {
   key, deviceId, inputId, noun, availability: canListen, upload, deliver, tray, queued = () => false, onChange, recorder: given,
 }) {
   const recorder = given || voiceRecorderFor(key);
-  const mic = root.querySelector(`#${composerPartIds(inputId).mic}`);
   let catalog = null;
+  let canSend = true;
   const availability = () => canListen(catalog);
   const voice = mountComposerVoice(root, {
-    ids: { input: inputId }, recorder, availability, onChange,
+    ids: { input: inputId }, recorder, availability, offered: () => canSend, onChange,
     expansion: composerExpansionOf(root.querySelector(`#${inputId}`)),
     upload: async (file, base64) => {
       const descriptor = await upload(file, base64);
@@ -85,7 +85,7 @@ export function mountVoiceMessage(root, {
      *  what its Send is called, and whether it can send at all right now.
      *  `offered` is false where nothing can be sent. */
     paintSend(send, { label, busy, hasText, hasAttachments, agentRunning = false, offered = true }) {
-      mic.hidden = !offered;
+      canSend = offered;
       voice.refresh();
       const phase = voice.phase();
       const { enabled, reason } = availability();

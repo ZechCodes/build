@@ -118,15 +118,12 @@ describe("a voice message in the conversation", () => {
     expect(recorder().state().phase).toBe("ready");
   });
 
-  it("says why the microphone is off, and records nothing when it is pressed", async () => {
+  it("hides the microphone from a model that cannot listen, and records nothing", async () => {
     await open(branchRow({ model: "sol" }));
     expect(mic().title).toBe("Recordings can’t reach Sol through Codex.");
-    expect(mic().hidden).toBe(false);
-    expect(mic().getAttribute("aria-label")).toBe("Recordings can’t reach Sol through Codex.");
-    expect(mic().getAttribute("aria-disabled")).toBe("true");
+    expect(mic().hidden).toBe(true);
     mic().click();
     expect(recorder().start).not.toHaveBeenCalled();
-    expect(notifyError).toHaveBeenCalledWith("Recordings can’t reach Sol through Codex.");
     expect(posts()).toEqual([]);
   });
 

@@ -211,7 +211,7 @@ describe("the panel's stylesheet", () => {
   const headRule = () => shellCss.match(/\.rail-head \{[^}]*\}/)[0];
   const bodyRule = () => shellCss.match(/\.rail-body \{[^}]*\}/)[0];
   const footerRule = () => shellCss.match(/\.rail-footer \{[^}]*\}/)[0];
-  const openComposerRule = () => composerCss.match(/\.composer\.composer-row\.is-expanded \{[^}]*\}/)[0];
+  const openComposerRule = () => composerCss.match(/\.composer\.composer-row\.is-stacked \{[^}]*\}/)[0];
 
   it("makes the panel a column whose middle row is the only scroller", () => {
     expect(panelRule()).toMatch(/display:flex/);

@@ -123,6 +123,7 @@ async fn a_physically_stuck_voice_socket_still_hits_the_write_deadline() {
         socket: &mut socket,
         wire: Wire::new(Uuid::new_v4()),
         is_live: || true,
+        takes_notices: false,
     };
     let delta = STANDARD.encode([37; BLOCK_BYTES]);
     let started = Instant::now();

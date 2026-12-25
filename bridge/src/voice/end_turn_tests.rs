@@ -35,6 +35,13 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) async fn open(tools: Value) -> Self {
+        let mut session = Self::open_earlier_page(tools).await;
+        session.send(json!({"kind":"build.notices"})).await;
+        session
+    }
+
+    /// A page from before there were notices ends voice on a frame it doesn't know.
+    pub(super) async fn open_earlier_page(tools: Value) -> Self {
         let tools: ToolDefinitions = serde_json::from_value(tools).unwrap();
         let (port, model) = synthetic_provider_offered(&tools).await;
         let (bridge, app) = tokio::io::duplex(32 * 1024);

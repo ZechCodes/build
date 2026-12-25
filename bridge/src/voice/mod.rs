@@ -25,8 +25,8 @@ mod tests;
 mod voicechat_contract;
 #[cfg(test)]
 pub(crate) use edgeinstant::tests::{
-    send_synthetic_call, send_synthetic_response, send_synthetic_speech, synthetic_provider,
-    synthetic_provider_sequence,
+    send_ignored_speech, send_synthetic_call, send_synthetic_response, send_synthetic_speech,
+    synthetic_provider, synthetic_provider_sequence,
 };
 
 use std::{path::Path, time::Duration};
@@ -111,6 +111,7 @@ impl VoiceService {
             capabilities.push(json!("voice.tools.v1"));
             capabilities.push(json!("voice.announcements.v1"));
             capabilities.push(json!("voice.context.v1"));
+            capabilities.push(json!("voice.notices.v1"));
         }
         greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
     }
@@ -138,6 +139,7 @@ impl VoiceService {
             socket,
             wire: Wire::new(Uuid::new_v4()),
             is_live,
+            takes_notices: false,
         };
         if let Err(error) = connect_and_run(&mut peer, &self.config.endpoint, tools).await {
             if let Some(code) = error.notice() {
@@ -191,6 +193,8 @@ struct Peer<'a, S, F> {
     socket: &'a mut S,
     wire: Wire,
     is_live: F,
+    /// A page that has not said so ends voice when it gets a notice.
+    takes_notices: bool,
 }
 
 impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
@@ -203,6 +207,14 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
         self.send_message(Message::Binary(bytes)).await?;
         self.wire.sent()?;
         Ok(())
+    }
+
+    /// Send what only a page that takes notices understands.
+    async fn notify(&mut self, notice: ServerFrame<'_>) -> Result<(), Failure> {
+        if !self.takes_notices {
+            return Ok(());
+        }
+        self.send(notice).await
     }
 
     async fn send_message(&mut self, message: Message) -> Result<(), Failure> {
@@ -406,6 +418,10 @@ impl Flow {
             ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
             ClientFrame::Announcement(line) => self.announce(peer, input, provider, &line).await,
             ClientFrame::StartingMap(map) => describe(peer, input, &map).await,
+            ClientFrame::Notices => {
+                peer.takes_notices = true;
+                Ok(())
+            }
             ClientFrame::Answer { id } => {
                 provider.ask_for_answer(id);
                 Ok(())
@@ -676,15 +692,15 @@ impl Flow {
                 )
                 .await
             }
-            ProviderEvent::ResultsTooLong => peer.send(ServerFrame::ResultsTooLong).await,
+            ProviderEvent::ResultsTooLong => peer.notify(ServerFrame::ResultsTooLong).await,
             ProviderEvent::Finished {
                 turn,
                 cancelled: true,
             } => self.retire_through(peer, turn).await,
             ProviderEvent::Ignored(Ignored { id, spoken }) => {
-                peer.send(ServerFrame::SpeechIgnored { id, spoken }).await
+                peer.notify(ServerFrame::SpeechIgnored { id, spoken }).await
             }
-            ProviderEvent::SpeechResumed => peer.send(ServerFrame::SpeechResumed).await,
+            ProviderEvent::SpeechResumed => peer.notify(ServerFrame::SpeechResumed).await,
             ProviderEvent::Finished {
                 cancelled: false, ..
             } if self.controls.held => end_wait(input, provider).await,

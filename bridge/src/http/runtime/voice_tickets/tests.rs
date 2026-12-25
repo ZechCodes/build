@@ -517,7 +517,8 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
             "voice.duplex.v1",
             "voice.tools.v1",
             "voice.announcements.v1",
-            "voice.context.v1"
+            "voice.context.v1",
+            "voice.notices.v1"
         ])
     );
     assert_eq!(
@@ -581,7 +582,8 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
             "voice.duplex.v1",
             "voice.tools.v1",
             "voice.announcements.v1",
-            "voice.context.v1"
+            "voice.context.v1",
+            "voice.notices.v1"
         ])
     );
 
@@ -604,6 +606,46 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
         Some(Ok(Message::Binary(_) | Message::Close(_)))
     ));
     assert!(!bridge.voice.is_busy());
+    bridge.join().await;
+}
+
+/// `rtc/voice/tests.rs` has the same test over a peer connection.
+#[tokio::test]
+async fn a_page_is_told_of_ignored_speech_once_it_takes_notices() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (provider_port, provider) = crate::voice::synthetic_provider().await;
+    let bridge = MountedTls::start(provider_port).await;
+    let owner = bridge.open("write").await;
+    let ticket: serde_json::Value = bridge.ticket(&owner).await.json().await.unwrap();
+    let (_, socket) = bridge
+        .upgrade(ticket["ticket"].as_str().unwrap(), APP)
+        .await;
+    let mut socket = socket.unwrap();
+    let mut provider = provider.await.unwrap();
+    let ready = voice_packet(&mut socket).await;
+
+    crate::voice::send_ignored_speech(&mut provider).await;
+    crate::voice::send_synthetic_response(&mut provider, 97).await;
+    let after_ignored = voice_packet(&mut socket).await;
+    assert_eq!(after_ignored["kind"], "response.output_audio.delta");
+
+    for (seq, kind) in ["build.notices", "heartbeat"].into_iter().enumerate() {
+        let frame = json!({"v":1, "stream":ready["stream"], "seq":seq, "kind":kind});
+        socket
+            .send(Message::Binary(serde_json::to_vec(&frame).unwrap()))
+            .await
+            .unwrap();
+    }
+    assert_eq!(voice_packet(&mut socket).await["kind"], "heartbeat");
+    crate::voice::send_ignored_speech(&mut provider).await;
+    let notice = voice_packet(&mut socket).await;
+    assert_eq!(
+        (&notice["kind"], &notice["spoken"]),
+        (&json!("build.speech_ignored"), &json!(true))
+    );
+    drop(socket);
     bridge.join().await;
 }
 

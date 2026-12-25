@@ -10,6 +10,7 @@ const VOICE = "voice.duplex.v1";
 const TOOLS = "voice.tools.v1";
 const ANNOUNCEMENTS = "voice.announcements.v1";
 const CONTEXT = "voice.context.v1";
+const NOTICES = "voice.notices.v1";
 // The bridge's close code when another device takes the session over.
 const TAKEN_OVER_CLOSE = 4001;
 const FRAME_BYTES = 16 * 1024;
@@ -48,7 +49,7 @@ function voiceBinding({ transport, greeting }) {
       typeof adapter === "string" && typeof model === "string",
     identity: JSON.stringify([
       greeting.bridge_epoch, version, protocol, adapter, model, controls,
-      ...[VOICE, TOOLS, ANNOUNCEMENTS, CONTEXT].map((capability) => capabilities.includes(capability)),
+      ...[VOICE, TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES].map((capability) => capabilities.includes(capability)),
     ]),
   };
 }

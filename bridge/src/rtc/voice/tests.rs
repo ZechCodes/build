@@ -552,6 +552,33 @@ async fn an_update_is_spoken_and_calls_after_it_are_marked_until_the_user_speaks
     assert_eq!(marks, [Some(json!(true)), Some(json!(true)), None, None]);
 }
 
+/// `voice_tickets/tests.rs` has the same test over HTTPS.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_told_of_ignored_speech_once_it_takes_notices() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-ignored").await;
+    let conversation = talker.conversing().await;
+    let mut provider = within_patience(bridge.providers.recv()).await;
+
+    crate::voice::send_ignored_speech(&mut provider).await;
+    crate::voice::send_synthetic_response(&mut provider, 97).await;
+    let after_ignored = talker.frame(&conversation.attempt).await;
+    assert_eq!(after_ignored["kind"], "response.output_audio.delta");
+
+    for (seq, kind) in ["build.notices", "heartbeat"].into_iter().enumerate() {
+        let frame = json!({"v": 1, "stream": conversation.stream, "seq": seq, "kind": kind});
+        talker.send_frame(&conversation, frame).await;
+    }
+    let beat = talker.frame(&conversation.attempt).await;
+    assert_eq!(beat["kind"], "heartbeat");
+    crate::voice::send_ignored_speech(&mut provider).await;
+    let notice = talker.frame(&conversation.attempt).await;
+    assert_eq!(
+        (&notice["kind"], &notice["spoken"]),
+        (&json!("build.speech_ignored"), &json!(true))
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_replayed_proof_is_refused_and_starts_nothing() {
     let mut bridge = Bridge::start().await;

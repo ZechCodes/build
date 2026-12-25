@@ -3,7 +3,7 @@
 // Needs you all draw from here, so they cannot disagree.
 
 import { alertsAddress, NO_ALERT_RECORD, readAlertRecord } from "./alertCache.js";
-import { attentionAlerts, endedByWrite, isOpen, mergeAlerts, openAlerts, sourceKey } from "./alertModel.js";
+import { attentionAlerts, endedByWrite, heldByUser, isOpen, mergeAlerts, openAlerts, sourceKey } from "./alertModel.js";
 import { followSnoozedSources } from "./alertSnoozes.js";
 import { createDeviceRecordMirror } from "./deviceRecordMirror.js";
 import { subscribeCache } from "./localCache.js";
@@ -32,7 +32,7 @@ function viewOf(deviceId) {
   const record = mirror.get(deviceId);
   const held = views.get(deviceId);
   if (held?.record === record) return held;
-  const open = openAlerts(record);
+  const open = openAlerts(record).filter(heldByUser);
   const view = { record, open, attention: attentionAlerts(open, snoozes.sources(deviceId)) };
   views.set(deviceId, view);
   return view;
@@ -41,7 +41,8 @@ function viewOf(deviceId) {
 /** Whether this device's bridge keeps levels and alerts, from the cache. */
 export const keepsAlerts = (deviceId) => mirror.get(deviceId).supported === true;
 
-/** Every open alert of the device, whoever holds it: what a panel shows. */
+/** Every open alert the user holds, snoozed or not: what a panel shows. One
+ *  an agent holds is the agent's to answer, and the user sees it nowhere. */
 export const openAlertsOn = (deviceId) => viewOf(deviceId).open;
 
 /** The open alerts that ask for the user now: held by them, source not snoozed. */

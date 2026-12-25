@@ -18,7 +18,7 @@
 import { mountAlertCard } from "./alertCard.js";
 import { alertDraft, alertDrafts, loadAlertDrafts, onAlertDraftsChanged } from "./alertDrafts.js";
 import { isAsk } from "./alertModel.js";
-import { hasSomethingToSay, holderLabel, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
+import { hasSomethingToSay, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
 import { heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn } from "./alertStore.js";
 import { alertLandsOn, alertSourceHref } from "./alertSource.js";
 import { alertTarget, isInPlace } from "./alertTarget.js";
@@ -93,11 +93,10 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   };
 
   function paintHead(parts, alert) {
-    const holder = holderLabel(alert, nameOf);
     setProps(parts.mark, { textContent: isAsk(alert) ? "?" : "!" });
     parts.mark.classList.toggle("alert-ask", isAsk(alert));
     parts.mark.classList.toggle("alert-update", !isAsk(alert));
-    setProps(parts.title, { textContent: state.folded ? panelSummary(alerts) : [kindLabel(alert), holder].filter(Boolean).join(" · ") });
+    setProps(parts.title, { textContent: state.folded ? panelSummary(alerts) : kindLabel(alert) });
     setAttribute(parts.fold, "aria-expanded", String(!state.folded));
     const elsewhere = !state.folded && !raisedHere(alert, place);
     setProps(parts.source, { hidden: !elsewhere });
@@ -111,7 +110,6 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     setProps(parts.position, { textContent: `${state.index + 1} of ${alerts.length}` });
     host.classList.toggle("is-ask", isAsk(alert));
     host.classList.toggle("is-update", !isAsk(alert));
-    host.classList.toggle("is-with-owner", Boolean(holder));
   }
 
   const targetHere = (alert) => {

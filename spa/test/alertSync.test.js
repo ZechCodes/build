@@ -77,6 +77,35 @@ describe("listing on greeting", () => {
   });
 });
 
+describe("an alert that ended while this page could not hear it", () => {
+  const answered = () => alertOf({ id: "answered-elsewhere", revision: 10 });
+  afterEach(() => vi.useRealTimers());
+
+  it("goes once the bridge can be read, however many tries that takes", async () => {
+    await cache.writeAlerts(deviceId, [answered()]);
+    expect(await openIds()).toEqual(["answered-elsewhere"]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let refusals = 6;
+    const call = await connect({ "alerts.list": () => { if (refusals-- > 0) throw new Error("busy"); return page([], 30); } });
+    const reads = () => call.mock.calls.filter(([method]) => method === "alerts.list").length;
+    for (let turn = 0; turn < 40 && reads() < 7; turn += 1) await vi.advanceTimersByTimeAsync(20_000);
+    expect(reads()).toBe(7);
+    vi.useRealTimers();
+    await vi.waitFor(async () => expect(await openIds()).toEqual([]));
+  });
+
+  it("goes with a bridge that keeps none, and is listed again when one does", async () => {
+    const kept = answered();
+    await cache.rememberAlertSupport(deviceId, { alerts: { v1: true } });
+    await cache.writeOpenAlerts(deviceId, { alerts: [kept], revision: 20 });
+    await connect({}, alertsGreeting({ capabilities: ["tasks"] }));
+    await vi.waitFor(async () => expect(await openIds()).toEqual([]));
+    await connect({ "alerts.list": () => page([kept], 12) });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["answered-elsewhere"]));
+  });
+});
+
 describe("alerts.changed", () => {
   it("lists the project again when the push was cut short", async () => {
     const other = alertOf({ id: "other", revision: 5, place: { project_id: "proj-2" } });

@@ -112,7 +112,6 @@ pub(in crate::store) fn comment_inserted(
             raised_by: comment.author.clone(),
             draft,
             body: Some(comment.body.clone()),
-            assigned_to_user: false,
             created_at: comment.created_at.clone(),
         },
     )

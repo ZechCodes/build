@@ -126,10 +126,6 @@ impl AlertVenue {
     fn muted(&self) -> bool {
         self.level == AttentionLevel::Muted
     }
-
-    fn muted_by_user(&self) -> bool {
-        self.muted() && self.level_set_by == LevelSetBy::User
-    }
 }
 
 /// Everything that decides who a new alert is with.
@@ -145,10 +141,6 @@ pub struct AlertRouting {
     /// The raising agent's own thread. Absent when Build raised it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raiser_thread: Option<AlertVenue>,
-    /// Build's ask on a task or review assigned to the user. It is with them at
-    /// any level, because the task is, and only their own mute silences it.
-    #[serde(default)]
-    pub assigned_to_user: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,18 +159,14 @@ impl AlertRouting {
         let own_thread = self.own_thread();
         let venue = own_thread.unwrap_or(&self.raised_in);
         let holder = match &venue.owner {
-            Some(agent_id) if venue.muted() && !self.assigned_to_user => AlertHolder::Agent {
+            Some(agent_id) if venue.muted() => AlertHolder::Agent {
                 agent_id: agent_id.clone(),
             },
             _ => AlertHolder::User,
         };
         AlertRoute {
             holder,
-            push: if self.assigned_to_user {
-                !venue.muted_by_user()
-            } else {
-                !venue.muted()
-            },
+            push: !venue.muted(),
             in_raiser_thread: own_thread.is_some(),
         }
     }

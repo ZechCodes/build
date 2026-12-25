@@ -177,9 +177,9 @@ describe("a watched task in the inbox, over the real wire", () => {
     const assignedTask = listedTask(assigned, taskId);
     expect(assigned.detail.task.dependencies).toMatchObject({ blocked: false });
     expect(assignedTask.assignee.kind).toBe("user");
-    // A review waiting for the user is Build's own ask, so the row wears its mark.
+    // Being assigned is no alert, so the row shows only its unread count (#533).
     await expectTaskInBothGroupings(assignedTask, {
-      group: "unread", unread: assignedTask.unread_count, mark: "?", facts: ["Assigned", "Assigned to you"],
+      group: "unread", unread: assignedTask.unread_count, facts: ["Assigned", "Assigned to you"],
     });
     expect(rowFor(taskId).querySelector(".conversation-name").textContent).toBe(assigned.detail.task.title);
 

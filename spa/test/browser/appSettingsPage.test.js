@@ -421,6 +421,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
       expect(await select.locator("option").allTextContents()).toEqual(["Spoken", "Off"]);
       expect(await select.inputValue()).toBe("spoken");
     }
+    await page.getByText("Approval requests also covers questions agents ask you.").waitFor();
     await voice.check();
     await page.getByLabel("Message an agent", { exact: true }).selectOption("never");
     await page.getByLabel("Finished work", { exact: true }).selectOption("off");

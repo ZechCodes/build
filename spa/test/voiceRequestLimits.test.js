@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRequestLimits, REQUEST_LIMITS } from "../src/core/voiceAgent/requestLimits.js";
 import { stopSummary } from "../src/core/voiceAgent/stopSummary.js";
+import { steadyCall } from "./voiceRequest.js";
 
 const refused = { error: "invalid_arguments" };
 const read = { status: "looked_up" };
@@ -14,7 +15,7 @@ function limits() {
     run({ id: `call_${made += 1}`, responseId, ...rest }, async () => typeof answer === "function" ? answer() : answer);
   /** A tool that changes something, as the dispatch runs one. */
   const change = (parts, effect, options) => {
-    const work = (request) => request.change(parts, effect);
+    const work = (request) => request.change(parts, effect, steadyCall());
     return run({ id: `call_${made += 1}`, responseId: `resp_${made}`, ...options }, work);
   };
   return { begin, call, change, onStop };

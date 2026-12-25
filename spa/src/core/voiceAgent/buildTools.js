@@ -6,7 +6,7 @@ import { readVoiceSettings } from "./settings.js";
 import { onBridgeGreeted } from "../changeEvents.js";
 import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
-import { notifyError, notifySuccess } from "../notify.js";
+import { notifyError, notifySuccess, notifyUnsettled } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
 import { createVoiceContext, openWhileSpeaking, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
@@ -135,17 +135,21 @@ const failureText = Object.freeze({
   stale: "The target or voice settings changed before Build could complete the action.",
 });
 
+const OUTCOME_UNKNOWN = "Voice action outcome unknown. Check before asking again.";
+
 function report(plan, result) {
   if (result.error) {
     notifyError(`Voice action could not finish · ${plan.target}`, result.hint ?? failureText[result.error]);
   } else if (result.status === "filed") {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {
-    notifyError("Voice action outcome unknown", plan.target);
+    notifyError(OUTCOME_UNKNOWN, plan.target);
   } else if (resultText[result.status]) {
     notifySuccess(`${resultText[result.status]} ${plan.target}`);
   }
 }
+
+const reportLate = (plan) => notifyUnsettled(OUTCOME_UNKNOWN, plan.target);
 
 /** Shown because the words may not be spoken: the user can be talking by now. */
 function tell(text, detail) {
@@ -212,7 +216,7 @@ export function mountBuildVoiceTools(account) {
     return lifetime.current() ? toolPlans[name](args, directory, lifetime, account, filings) : { error: "stale" };
   };
   const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent }),
-    prepare, preview, report, revision: context.revision, definitions });
+    prepare, preview, report, reportLate, revision: context.revision, definitions });
   const tools = async ({ signal }) => {
     const held = { ids: voiceTargetIds(), remembered: new Map(), memory: createRequestMemory(), revision: context.revision() };
     session = held;

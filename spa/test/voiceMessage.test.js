@@ -149,7 +149,11 @@ describe("a recording that becomes text", () => {
   });
   const DONE = { job_id: "job", state: "done", text: "Run the tests again. " };
   const FAILED = { job_id: null, state: "failed", code: "server_unreachable", message: "The server did not answer." };
+  /** Time for something to go wrong, before saying that it did not. */
   const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const reads = (text) => vi.waitFor(() => expect(field().value).toBe(text));
+  const failed = () => vi.waitFor(() => expect(panel().textContent).toContain("The server did not answer."));
+  const started = () => vi.waitFor(() => expect(starts()).toHaveLength(1));
 
   it("turns the microphone on for a model that cannot take recordings", () => {
     agent = DEAF;
@@ -167,8 +171,7 @@ describe("a recording that becomes text", () => {
     settings.transcription(ALWAYS);
     answer(DONE);
     recorder.move(READY);
-    await settled();
-    expect(field().value).toBe("First, Run the tests again.");
+    await reads("First, Run the tests again.");
     expect(typed).toHaveBeenCalledOnce();
     expect(voice.active()).toBe(false);
     expect(field().inert).toBe(false);
@@ -207,22 +210,19 @@ describe("a recording that becomes text", () => {
     agent = DEAF;
     answer(DONE);
     settings.paint(CATALOG);
-    await settled();
-    expect(field().value).toBe("Run the tests again.");
+    await reads("Run the tests again.");
   });
 
   it("keeps a recording that failed, says why, and tries it again", async () => {
     settings.transcription(ALWAYS);
     answer(FAILED, DONE);
     recorder.move(READY);
-    await settled();
-    expect(panel().textContent).toContain("The server did not answer.");
+    await failed();
     expect(recorder.state().recording.file).toBe(voiceFile);
     expect(paint({ hasText: true })).toEqual(["send", "Send message", true]);
     press("retry");
     expect(panel().textContent).toContain("Transcribing…");
-    await settled();
-    expect(field().value).toBe("Run the tests again.");
+    await reads("Run the tests again.");
   });
 
   it("discards a failed recording and leaves the draft", async () => {
@@ -230,7 +230,7 @@ describe("a recording that becomes text", () => {
     settings.transcription(ALWAYS);
     answer(FAILED);
     recorder.move(READY);
-    await settled();
+    await failed();
     press("discard");
     expect(voice.active()).toBe(false);
     expect(field().value).toBe("a draft");
@@ -241,22 +241,21 @@ describe("a recording that becomes text", () => {
     const late = Promise.withResolvers();
     machine.rpc.mockImplementation(async (method) => (method === "transcription.start" ? late.promise : {}));
     recorder.move(READY);
-    await settled();
+    await started();
     press("discard");
     late.resolve({ job_id: "job", state: "running" });
+    await vi.waitFor(() => expect(machine.rpc).toHaveBeenCalledWith("transcription.cancel", { job_id: "job" }));
     await settled();
     expect(field().value).toBe("");
-    expect(machine.rpc).toHaveBeenCalledWith("transcription.cancel", { job_id: "job" });
   });
 
   it("offers a failed recording as an ordinary one once it need not be text", async () => {
     settings.transcription(ALWAYS);
     answer(FAILED);
     recorder.move(READY);
-    await settled();
+    await failed();
     settings.transcription({ mode: "off", ready: true });
-    await settled();
-    expect(voice.ready()).toBe(true);
+    await vi.waitFor(() => expect(voice.ready()).toBe(true));
   });
 
   it("puts text that came while nobody looked into the next view, once", async () => {
@@ -264,7 +263,7 @@ describe("a recording that becomes text", () => {
     const late = Promise.withResolvers();
     machine.rpc.mockImplementation(async (method) => (method === "transcription.start" ? late.promise : {}));
     recorder.move(READY);
-    await settled();
+    await started();
     voice.dispose();
     late.resolve(DONE);
     await settled();
@@ -273,8 +272,7 @@ describe("a recording that becomes text", () => {
       key: "chat-1", deviceId: "dev-1", inputId: "chat", noun: "message", availability: () => ({ enabled: true, reason: "" }),
       upload, deliver, onChange: vi.fn(), recorder, tray: () => null,
     });
-    await settled();
-    expect(field().value).toBe("Run the tests again.");
+    await reads("Run the tests again.");
     expect(voice.active()).toBe(false);
   });
 });

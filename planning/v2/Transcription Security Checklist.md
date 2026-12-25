@@ -28,7 +28,31 @@ with that user's access.
 
 ## Validation record
 
-@@VALIDATION@@
+At `9757b1e50`, on `b1e7d9f68`:
+
+- Full bridge suite on Linux: 10,826 passed, 0 failed, 79 ignored. An earlier
+  run failed one secret-staging test (`stage_socket`), which this work does not
+  change; its group then passed three times alone.
+- Clippy on all targets, formatting, eslint and the app build: passed.
+- Full app suite on Linux: 20,662 passed, 2 failed, 7 skipped. The two failures,
+  `pushSealedChromium` and `terminalTransportLabelLayout`, timed out waiting on
+  the browser while the machine was heavily loaded. This work changes neither,
+  and both files passed when rerun alone. The only code change since is to the
+  waits in `voiceMessage.test.js`, whose 20 tests pass.
+- Desktop HTTP tests: 251 passed, 0 failed, 16 skipped. HTTP resource coverage,
+  the generated manifest and the repository's script tests: passed.
+- Semgrep on the 83 changed files and gitleaks on the branch: no findings. No
+  ratchet annotation added.
+- Audio: Chromium records WebM and WebKit on macOS decodes an AAC `audio/mp4`
+  file, each to 16 kHz mono 16-bit WAV at the right pitch.
+
+## Not verified
+
+- No real speech server or command was used. Tests use a stand-in server and
+  small programs, so how well a given model transcribes is untested.
+- No recording was made in Safari itself. The `audio/mp4` file WebKit decoded
+  was made with ffmpeg.
+- Build's own engine (#557) is not part of this work.
 
 ## #557 Build's own transcription engine
 

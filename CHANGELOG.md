@@ -6,46 +6,78 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
-## Unreleased
+## [0.2.16] - 2026-12-26
+
+Wire 3.73.0.
+
+### Before you update
+
+- **From any earlier version, back up first:** `build-bridge backup <new file>`.
+  This release changes the bridge's data, and earlier versions can't use it
+  afterwards. Reinstalling the old version is not enough to go back: the backup
+  must be restored too, which loses anything done since.
+
+### On a Mac
+
+- Recordings can become text with Build's own engine, as on Linux.
+- Processor, memory and drive readings are not available yet (#276).
+- As in 0.2.13, webhook scripts, direct HTTPS hosting and showing whether Claude
+  is signed in are not available either.
 
 ### Added
 
+- Alerts: when an agent asks you something, or a run fails, an alert stays open
+  until it is answered, cleared or no longer true. Set each task and chat to
+  alerts, messages or muted to choose what reaches you. What you mute goes to
+  the agent that owns the work. This replaces Watch and mentions (#422, wire
+  3.69.0).
+- An agent that holds another agent's question can pass it up to you with a note
+  (`surface_alert`). The question shows who passed it up, and your answer goes
+  straight to the agent that asked.
+- Work assigned to you is followed, so its messages reach you. After the update
+  this includes unfinished tasks you already had. Tasks you stopped watching stay
+  muted (#533, #559).
 - Recordings can become text. In a device's settings, Transcription picks when
   (off, when the model can't take audio, or always) and what does it: a server
   with OpenAI's `/v1/audio/transcriptions`, or a program on the machine. After
   Stop the text joins the draft to edit and send (#556, wire 3.72.0).
+- Build can download its own transcription engine, so recordings become text on
+  your machine with no server or program to set up. Install, cancel or remove it
+  in the device's Transcription settings. It understands English only, and the
+  download is over 140 MB (#557, wire 3.73.0).
+- Attachments open in a preview: PDFs, text, code, Markdown and HTML. A text file
+  over 1 MiB shows only its first part, and Download still gives the whole file
+  (#582, #583).
+- When an agent comments on a task, it is told who was notified, so it doesn't
+  tell them again (#530).
+- Install the Rift command line tool from a device's Work isolation settings
+  (#179, wire 3.57.0).
 - Experimental: talk to Build. A voice agent in the browser and desktop app
   answers questions about your work, moves around the app and acts through the
   same permissions and approvals as the screen. It is off until a machine runs a
   supported voice model and names it in `~/.build/voice.json`, and each user
   turns it on in App settings. Build ships no model, and the supported model's
   licence allows noncommercial use only. It often mishears, so leave actions
-  that change something on Ask. See the [setup guide](docs/voice-agent.md)
-  (#1883, wire 3.71.0). The entries under Changed and Fixed below apply whether
-  or not you use voice.
+  that change something on Ask. The model needs an NVIDIA GPU with about 9 GB of
+  free memory. See the [setup guide](docs/voice-agent.md) (#475, wire 3.71.0).
 - `thread.user_messages` lists where the user's own messages are in a
   conversation, without their text. The app marks every one of them at the
   chat's right edge before loading the history around it, and pressing a mark
   loads and opens that message (#462, wire 3.70.0).
-- Alerts and attention levels: an agent's question, or a run that failed,
-  raises an alert that stays open until it is answered, cleared or no longer
-  true. Each task and chat has a level (alerts, messages or muted) that decides
-  what reaches you (#423, #424, #426, wire 3.69.0).
 - Agents can publish files to a project's Assets page. Every version is kept
   apart from chats and workspaces, with its preview, source task and download.
   Request changes opens a task draft about that exact version (#410, wire
   3.68.0).
 - Agents can add their own pages to a project, shown beside Tasks, Changes and
   Files. `buildctl pages skill` has the guide, a starter and a preview (#410,
-  wire 3.68.0).
+  wire 3.68.0). A page can act in Build only after you press something on it.
 - Agents can attach any regular, nonempty file to a chat message, a task or a
   task comment, up to 50 MB each: PDFs, archives, office documents, binaries and
   files without an extension. The file keeps its own name and bytes. Images and
-  videos still preview when their contents match; anything else, HTML and SVG
-  included, is a download (#380).
+  videos preview when their contents match (#380).
 - Snooze a task or an agent until a time you pick, or until you end it. The
   bridge sends no push about it meanwhile, on any device, and does not send the
-  missed ones later. Messages, unread counts and Watch are unchanged (#344, wire
+  missed ones later. Messages and unread counts are unchanged (#344, wire
   3.62.0).
 - `conversation.complete` ends a chat by hand. The next message reopens it
   (#344, wire 3.62.0).
@@ -75,15 +107,19 @@ protocol versions; see
 
 - A bridge that can't reach the Build server for over an hour closes every
   direct (WebRTC) connection, and opens no new one until the server answers
-  again. It closes them at once when the server says the device no longer has
-  access (#1929).
+  again. The app then reconnects by itself. The bridge closes them at once when
+  the server says the device no longer has access.
 - A disabled account loses access everywhere its devices and sessions ask the
-  server: heartbeats, the relay and sign-in (#1929).
-- A project page can act in Build only after you press something on that page. A
-  page that reloads itself must be opened again (#1957).
+  server: heartbeats, the relay and sign-in. A bridge older than this release
+  keeps a direct connection that is already open until it closes.
 
 ### Fixed
 
+- An agent gets your answer to its question at once. Restarting the bridge no
+  longer loses the wake-up for a notice it was about to deliver (#502).
+- Updating the bridge no longer wakes project coordinators with notices about
+  tasks that were already still. A task sends them again once something happens
+  to it (#476).
 - Uncommitted files whose names are not UTF-8 show their own diff and line
   counts. When several files display as the same name, Changes says so instead of
   showing one file's diff as another's: `git.diff` marks that file `ambiguous`
@@ -91,19 +127,15 @@ protocol versions; see
 - Submitting a review from its page works. The app relied on a way of sending
   that no bridge offers for comments, so submitting failed. It now sends the
   comments one at a time, and checks the task after a lost reply before it offers
-  Retry or Edit (#1949).
-- Transcription settings and status, webhook lists and the Rift install status
-  can be read again. The bridge answered "unknown method" (#1995).
-- Checking a newly installed transcription engine on a busy machine waits for it
-  instead of calling it broken.
-- An answer to an alert can be sent again after the bridge refused it.
-- Opening another chat closes an open file preview, and Retry works after the PDF
-  viewer failed to load.
+  Retry or Edit.
 - Reloading a device's settings waits for the device instead of saying it isn't
   connected.
 
 ### Rolling back
 
+- No earlier release can use this release's data: 0.2.13 and 0.2.14 refuse to
+  start, and 0.2.15 can crash as it starts. Restore the backup from before the
+  update. The notes below are for development builds.
 - A bridge older than wire 3.68.0 shows no pages or assets and leaves them on
   disk; they return after upgrading. A project deleted while the older bridge
   runs leaves its files behind in `project-library/`. This comes from inspecting

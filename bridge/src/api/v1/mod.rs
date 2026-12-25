@@ -46,7 +46,8 @@
 //! [`workspace`] (`workspace.*`), [`updates`] (`bridge.update_status`,
 //! `bridge.check_update`, `bridge.install_update`), [`rift_install`]
 //! (`bridge.rift_install_status`, `bridge.install_rift`), [`transcription`]
-//! (`transcription.*`, recordings turned into text), [`push`] (`push.registerKey`,
+//! (`transcription.*`, recordings turned into text), [`transcription_engine`]
+//! (`transcription.engine_*`, installing Build's own transcriber), [`push`] (`push.registerKey`,
 //! `push.revokeKey`, the notification keys sealed push content goes to),
 //! [`tasks`] (`tasks.*`, the per-project
 //! tracker — NOT `lifecycle`'s singular `task.*`, which is the retired plan
@@ -71,6 +72,7 @@ pub mod sync;
 pub mod tasks;
 pub mod thread;
 pub mod transcription;
+pub mod transcription_engine;
 pub mod updates;
 pub mod webhooks;
 pub mod workspace;
@@ -295,6 +297,7 @@ answered_replies!(
     tasks::TasksFileResult,
     transcription::TranscriptionAnswer,
     transcription::TranscriptionCancelled,
+    crate::transcription::builtin::EngineStatus,
     crate::transcription::SettingsView,
     crate::api::writes::StatusResult,
     crate::api::writes::SubscribeResult,
@@ -487,7 +490,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 23] {
+fn families() -> [&'static [(&'static str, Handler)]; 24] {
     [
         alerts::methods(),
         board::methods(),
@@ -508,6 +511,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 23] {
         project_details::methods(),
         project_library::methods(),
         transcription::methods(),
+        transcription_engine::methods(),
         updates::methods(),
         webhooks::methods(),
         workspace::methods(),

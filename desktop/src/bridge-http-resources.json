@@ -198,6 +198,10 @@
       "thread_user_messages",
       "transcription_cancel",
       "transcription_configure",
+      "transcription_engine_cancel",
+      "transcription_engine_install",
+      "transcription_engine_remove",
+      "transcription_engine_status",
       "transcription_settings",
       "transcription_start",
       "transcription_status",
@@ -3808,6 +3812,78 @@
         "source": "bridge/src/api/v1/transcription.rs",
         "params": "SettingsUpdate",
         "result": "SettingsView"
+      }
+    },
+    {
+      "method": "transcription.engine_cancel",
+      "operationId": "transcription_engine_cancel",
+      "verb": "POST",
+      "path": "/v1/transcription-engine/cancellations",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_engine.rs",
+        "params": "NoParams",
+        "result": "EngineStatus"
+      }
+    },
+    {
+      "method": "transcription.engine_install",
+      "operationId": "transcription_engine_install",
+      "verb": "POST",
+      "path": "/v1/transcription-engine",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_engine.rs",
+        "params": "InstallEngineParams",
+        "result": "EngineStatus"
+      }
+    },
+    {
+      "method": "transcription.engine_remove",
+      "operationId": "transcription_engine_remove",
+      "verb": "DELETE",
+      "path": "/v1/transcription-engine",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_engine.rs",
+        "params": "NoParams",
+        "result": "EngineStatus"
+      }
+    },
+    {
+      "method": "transcription.engine_status",
+      "operationId": "transcription_engine_status",
+      "verb": "GET",
+      "path": "/v1/transcription-engine",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_engine.rs",
+        "params": "NoParams",
+        "result": "EngineStatus"
       }
     },
     {

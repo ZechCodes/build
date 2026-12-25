@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.72.0",
+    "api_version": "3.73.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -317,6 +317,11 @@
       "transcription",
       "transcription.cancel",
       "transcription.configure",
+      "transcription.engine",
+      "transcription.engine_cancel",
+      "transcription.engine_install",
+      "transcription.engine_remove",
+      "transcription.engine_status",
       "transcription.settings",
       "transcription.start",
       "transcription.status",

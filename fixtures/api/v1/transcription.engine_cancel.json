@@ -1,0 +1,27 @@
+{
+  "method": "transcription.engine_cancel",
+  "since": "3.73.0",
+  "params": {},
+  "result": {
+    "state": "not_installed",
+    "downloaded_bytes": 0,
+    "offer": {
+      "release": "sherpa-onnx-2.0.4-moonshine-base-en",
+      "language": "English",
+      "download_bytes": 183178517,
+      "installed_bytes": 173640607,
+      "memory_bytes": 400000000,
+      "notices": [
+        {
+          "name": "sherpa-onnx",
+          "licence": "Apache-2.0",
+          "url": "https://github.com/k2-fsa/sherpa-onnx"
+        }
+      ]
+    },
+    "error": null
+  },
+  "errors": [
+    "unavailable"
+  ]
+}

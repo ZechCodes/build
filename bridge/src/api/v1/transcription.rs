@@ -80,7 +80,7 @@ pub struct TranscriptionAnswer {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TranscriptionCancelled {}
 
-fn service(app: &AppState) -> Result<Arc<TranscriptionService>, ApiError> {
+pub(super) fn service(app: &AppState) -> Result<Arc<TranscriptionService>, ApiError> {
     app.transcription_service()
         .ok_or_else(|| ApiError::unavailable("this bridge cannot transcribe"))
 }

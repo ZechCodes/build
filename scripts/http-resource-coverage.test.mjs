@@ -738,7 +738,7 @@ const sourceFingerprintParts = {
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
-  "core/taskChatComposer.js": ["087d1b18", "661ab819", "e83e63a9", "dd990ca9", "392769b3", "73e2b951", "1ed5fa21", "5b48a6ca"],
+  "core/taskChatComposer.js": ["46602241", "5659f3c2", "39b83433", "34569161", "2740931d", "5d171e99", "1f377f40", "a1a89f68"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],

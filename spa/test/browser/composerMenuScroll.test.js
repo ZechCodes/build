@@ -1,8 +1,9 @@
-// What a scroll does to an open menu in the production chat (#261). Pressing ⋮
-// folds the composer, and the messages scroll to their end under a header that
-// stays put. A menu whose own button is carried away still shuts.
+// What a scroll does to an open menu in the production chat (#261). The
+// composer folds a while after ⋮ takes its focus, and the messages scroll to
+// their end under a header that stays put. A menu whose own button is carried away still shuts.
 import { expect, it } from "vitest";
 import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { installClock, passCollapseDelay } from "./composerCollapse.mjs";
 import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 
 const splitButtonModule = { splitButton: "src/core/splitButton.js" };
@@ -20,6 +21,7 @@ const top = (locator) => locator.evaluate((element) => element.getBoundingClient
 
 it("keeps the chat's ⋮ menu open while the composer folds under it", async () => {
   await session.withPage(async ({ page, basePath }) => {
+    await installClock(page);
     await mountChatMenu(page, basePath, "390", { theme: "dark", extraItems });
     const composer = page.locator("#rail-composer .composer");
     const caret = page.locator(".rail-head .rail-surface-menu .caret");
@@ -32,6 +34,9 @@ it("keeps the chat's ⋮ menu open while the composer folds under it", async () 
     await countScrolls(page);
 
     await caret.click();
+    await settled(page);
+    expect(await composer.evaluate((box) => box.classList.contains("is-expanded"))).toBe(true);
+    await passCollapseDelay(page);
     await page.waitForFunction(() => window.__scrolls > 0);
     await settled(page);
 

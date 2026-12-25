@@ -107,7 +107,8 @@ it.each([320, 390].flatMap((width) => [
 it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ width, extra }))))(
   "fits the bell beside every other control at $width px: $extra", async ({ width, extra }) => {
     await withLayoutPage(async ({ page, basePath }) => {
-      await mountChatMenu(page, basePath, `head-full-${extra}`, { theme: "light", bigCounts: false, levels: true, names, others });
+      await mountChatMenu(page, basePath, `head-full-${extra}`, { theme: "light", bigCounts: false, levels: true, names, others,
+        agentOver: { has_terminal: true } });
       page.setDefaultTimeout(5000);
       const head = page.locator(".rail-head");
       await head.locator("[data-level-bell]").waitFor();
@@ -129,10 +130,12 @@ it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ widt
           });
         return { controls, bar: box(bar).height, right: box(node).right, title: box(node.querySelector(".chat-head-title")).width,
           bell: box(node.querySelector("[data-level-bell]")).width, more: box(node.querySelector(".rail-surface-menu .caret")).width,
+          project: box(node.querySelector(".chat-head-project")).width,
           sideways: document.documentElement.scrollWidth > innerWidth };
       });
       const said = JSON.stringify(seen);
-      expect(seen.controls.map(({ name }) => name).slice(-3), said).toEqual(["Notify me about: Messages", "Conversation menu", "Close chat"]);
+      expect(seen.controls.map(({ name }) => name).slice(-5), said).toEqual(["TUI",
+        extra === "done" ? expect.stringMatching(/^Remove /) : names.project, "Notify me about: Messages", "Conversation menu", "Close chat"]);
       for (const [index, control] of seen.controls.entries()) {
         expect(control.reached, `${control.name}: ${said}`).toBe(true);
         expect(control.right).toBeLessThanOrEqual(seen.right + 0.5);
@@ -140,6 +143,10 @@ it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ widt
       }
       expect(seen).toMatchObject({ bell: 28, more: 28, sideways: false });
       expect(seen.bar, said).toBeLessThanOrEqual(30); // one line
+      // The chip repeats the project's name, so the name before it may shrink
+      // to a letter; one of the two is always readable.
+      const chip = seen.controls.find(({ name }) => name === names.project);
+      expect(Math.max(seen.project, chip ? chip.right - chip.left : 0), said).toBeGreaterThanOrEqual(30);
       expect(seen.title).toBeGreaterThan(width - 60);
     }, { width, height: 740 });
   }, 45_000);

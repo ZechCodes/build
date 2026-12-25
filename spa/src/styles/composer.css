@@ -21,7 +21,7 @@
   transition:border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
 }
 .composer.composer-row.is-stacked {
-  --composer-radius:18px;
+  --composer-radius:18px; --composer-field-min:0px;
   grid-template-rows:minmax(0, 1fr) auto; row-gap:4px;
   max-height:calc(var(--composer-text-max, 40dvh) + var(--composer-control-size) + 2 * var(--composer-inset) + 6px);
 }

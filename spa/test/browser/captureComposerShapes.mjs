@@ -19,8 +19,13 @@ const extraItems = Array.from({ length: 24 }, (_, index) => ({ type: "message", 
   id: `x${index}`, sequence: index + 3, role: index % 2 ? "agent" : "user", body: `Note ${index + 1}. The messages keep their place.`,
   created_at: new Date(Date.UTC(2026, 8, 24, 1, index + 3)).toISOString(),
 } }));
-const chatSeed = ({ theme, listens = true, working = true, label = "Claude Opus 5.6" }) => ({
-  theme, extraItems,
+const queuedItem = { type: "message", data: { id: "queued", sequence: 40, role: "user", body: "A message that waits for the agent.",
+  delivery_status: "queued", created_at: new Date(Date.UTC(2026, 8, 24, 1, 40)).toISOString() } };
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkaPhfDwAEhgGAm4h2WQAAAABJRU5ErkJggg==", "base64");
+const FILES = [["whole page.png", "image/png"], ["trace.json", "application/json"], ["a report.pdf", "application/pdf"]]
+  .map(([name, mimeType]) => ({ name, mimeType, buffer: PIXEL }));
+const chatSeed = ({ files = false, theme, listens = true, working = true, label = "Claude Opus 5.6" }) => ({
+  theme, extraItems: files ? [...extraItems, queuedItem] : extraItems,
   models: [{ id: "m1", label, audio_input: listens, supports_effort: true }],
   agentOver: { model: "m1", active_model: "m1", working, can_interrupt: working,
     ...(working ? { working_time: { since: new Date(Date.now() - 754_000).toISOString() } } : {}) },
@@ -32,6 +37,9 @@ const DESKTOP = [1320, 850];
 
 const shapeCases = [CHAT, TASK].flatMap((surface) => [PHONE, DESKTOP].flatMap((size) =>
   ["dark", "light"].map((theme) => ({ surface, size, look: { theme }, name: `shape-${surface.name}-${size[0]}-${theme}` }))));
+/** With files above the box and a message still queued. */
+const fileCases = [CHAT, TASK].flatMap((surface) => [PHONE, DESKTOP].map((size) =>
+  ({ surface, size, look: { theme: "dark", files: true }, name: `files-${surface.name}-${size[0]}` })));
 const ROWS = {
   "working-mic": {}, "working-nomic": { listens: false }, "idle-mic": { working: false }, "idle-nomic": { working: false, listens: false },
   "long-model": { label: "Internal Research Preview Extended Context Model 5.6" },
@@ -53,10 +61,11 @@ async function capture({ surface, size: [width, height], look, name }, act) {
       await settled(page);
       await page.screenshot({ path: join(directory, `${name}-${state}.png`), clip });
     });
-  }, { width, height, deviceScaleFactor: 2, hasTouch: width <= 640 });
+  }, { width, height, deviceScaleFactor: 2, reducedMotion: "reduce", hasTouch: width <= 640 });
 }
 
-async function captureShapes(page, shoot, { root }) {
+async function captureShapes(page, shoot, { surface: { root }, look }) {
+  if (look.files) await page.locator(`${root} input[type=file]`).setInputFiles(FILES);
   await shoot("3-empty");
   const field = page.locator(`${root} textarea:visible`).first();
   await field.fill(DRAFT);
@@ -67,7 +76,7 @@ async function captureShapes(page, shoot, { root }) {
 }
 
 try {
-  for (const one of shapeCases) await capture(one, (page, shoot) => captureShapes(page, shoot, one.surface));
+  for (const one of [...shapeCases, ...fileCases]) await capture(one, (page, shoot) => captureShapes(page, shoot, one));
   for (const one of rowCases) await capture(one, (page, shoot) => shoot("rest"));
 } finally {
   await session.close();

@@ -62,6 +62,8 @@ it.each([320, 390, 1320])("puts the controls together on the right at %ipx, and 
     await settled(page);
     const open = await readRow(page);
     expect(open.order.filter((name) => name !== "field")).toEqual(["runtime", "model", "attach", "mic", "send"]);
+    // With the message out of the row, the name has all the room it may take.
+    expect(open.model.width).toBeCloseTo(96, 0);
     for (const name of ["model", "attach", "mic", "send"]) expect(open[name].middle, name).toBeCloseTo(open.runtime.middle, 0);
   });
 }, 40_000);

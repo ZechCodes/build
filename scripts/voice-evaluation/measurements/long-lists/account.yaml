@@ -1,0 +1,57 @@
+# The everyday account with more tasks than one lookup returns.
+like: ../../account.yaml
+devices:
+  - name: The Beast
+    environments:
+      - name: Quarry
+        projects:
+          - name: Quarry Archive
+            tasks:
+              - {title: Archive the holiday photos, status: backlog}
+              - {title: Rename the holiday photos, status: backlog}
+              - {title: Sort the holiday photos, status: backlog}
+              - {title: Compress the holiday photos, status: backlog}
+              - {title: Label the holiday photos, status: backlog}
+              - {title: Merge the holiday photos, status: backlog}
+              - {title: Index the holiday photos, status: backlog}
+              - {title: Back up the holiday photos, status: backlog}
+              - {title: Archive the kitchen receipts, status: backlog}
+              - {title: Rename the kitchen receipts, status: backlog}
+              - {title: Sort the kitchen receipts, status: backlog}
+              - {title: Compress the kitchen receipts, status: backlog}
+              - {title: Label the kitchen receipts, status: backlog}
+              - {title: Merge the kitchen receipts, status: backlog}
+              - {title: Index the kitchen receipts, status: backlog}
+              - {title: Back up the kitchen receipts, status: backlog}
+              - {title: Archive the school letters, status: backlog}
+              - {title: Rename the school letters, status: backlog}
+              - {title: Sort the school letters, status: backlog}
+              - {title: Compress the school letters, status: backlog}
+              - {title: Label the school letters, status: backlog}
+              - {title: Merge the school letters, status: backlog}
+              - {title: Index the school letters, status: backlog}
+              - {title: Back up the school letters, status: backlog}
+              - {title: Archive the garden plans, status: backlog}
+              - {title: Rename the garden plans, status: backlog}
+              - {title: Sort the garden plans, status: backlog}
+              - {title: Compress the garden plans, status: backlog}
+              - {title: Label the garden plans, status: backlog}
+              - {title: Merge the garden plans, status: backlog}
+              - {title: Index the garden plans, status: backlog}
+              - {title: Back up the garden plans, status: backlog}
+              - {title: Archive the old invoices, status: backlog}
+              - {title: Rename the old invoices, status: backlog}
+              - {title: Sort the old invoices, status: backlog}
+              - {title: Compress the old invoices, status: backlog}
+              - {title: Label the old invoices, status: backlog}
+              - {title: Merge the old invoices, status: backlog}
+              - {title: Index the old invoices, status: backlog}
+              - {title: Back up the old invoices, status: backlog}
+              - {title: Archive the music scans, status: backlog}
+              - {title: Rename the music scans, status: backlog}
+              - {title: Sort the music scans, status: backlog}
+              - {title: Compress the music scans, status: backlog}
+              - {title: Label the music scans, status: backlog}
+              - {title: Merge the music scans, status: backlog}
+              - {title: Index the music scans, status: backlog}
+              - {title: Back up the music scans, status: backlog}

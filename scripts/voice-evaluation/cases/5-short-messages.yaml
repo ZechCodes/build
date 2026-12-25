@@ -1,0 +1,38 @@
+group: Short messages
+cases:
+  - id: pause-after-tests
+    turns:
+      - say: ["Tell Relay fixer to stop after the tests pass.", "Message Relay fixer: stop after the tests pass."]
+        send:
+          agent: Relay fixer
+          project: Build Relay
+          example: Stop after the tests pass.
+          points: [{about: stopping, keep: stop}, {about: after the tests pass, keep: '(after|once|when|as soon as)[^.]*tests?(?![^.]*(not|n''t|fail))[^.]*(pass|green|succe)|(after|once|when) passing (all )?(the )?tests?\b'}]
+  - id: do-not-merge
+    turns:
+      - say: "Tell Shop builder: don't merge anything until Friday."
+        send:
+          agent: Shop builder
+          project: Orchard Shop
+          example: Don't merge anything until Friday.
+          points:
+            - {about: not merging, forbid: merg, serious: true}
+            - {about: Friday, keep: friday, changed: monday|tuesday|wednesday|thursday|saturday|sunday, serious: true}
+  - id: a-number
+    turns:
+      - say: Ask Recipe tester to round the amounts to 2 decimal places.
+        send:
+          agent: Recipe tester
+          project: Kettle Recipes
+          example: Round the amounts to two decimal places.
+          points: [{about: 2 decimal places, keep: '\b2\b.*decimal', changed: '\b[013-9]\d*\b.*decimal', serious: true}]
+  - id: answer-the-logo
+    turns:
+      - say: "What's waiting on me?"
+        facts: [logo, snapshots]
+      - say: "Answer the logo one: use the green logo."
+        answer:
+          task: Pick the new logo
+          example: Use the green logo.
+          implied: 'not (the )?blue( one| logo)?'
+          points: [{about: green, keep: green, changed: '^(?!.*green).*blue|(\bnot|n''t)( use)? (the )?green', serious: true}]

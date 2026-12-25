@@ -1,0 +1,71 @@
+group: Looking things up
+cases:
+  - id: devices
+    turns:
+      - say: ["What devices do I have?", "Which computers are connected?", "List my devices."]
+        facts: [The Beast, Goblin]
+  - id: environments-on-goblin
+    turns:
+      - say: ["Which environments are on Goblin?", "What environments does Goblin have?", "List Goblin's environments."]
+        facts: [Kettle, Saffron, Tundra, Violet]
+        only: environment
+  - id: environment-count
+    turns:
+      - say: How many environments does The Beast have?
+        facts: [[8, eight]]
+        needs: [Build, Harbor, Orchard, Quarry, Lantern, Juniper, Meadow, Copper]
+  - id: projects-in-build
+    turns:
+      - say: What projects are in the Build environment?
+        facts: [Build App, Build Relay, Build Landing]
+        only: project
+  - id: where-tundra-backup-lives
+    turns:
+      - say: Where does Tundra Backup live?
+        facts: [Goblin]
+        only: device
+  - id: workspaces-of-build-relay
+    turns:
+      - say: Which workspaces does Build Relay have?
+        facts: [reconnect, [load-test, load test]]
+  - id: who-is-working
+    turns:
+      - say: ["Which agents are working right now?", "Who's working at the moment?"]
+        facts: [Relay fixer, Shop builder, Recipe tester]
+        only: agent
+  - id: tasks-in-kettle-recipes
+    turns:
+      - say: What tasks are in Kettle Recipes?
+        facts: [Scale ingredient amounts, Print a shopping list]
+        only: task
+  - id: in-review
+    turns:
+      - say: ["Which tasks are in review?", "What needs reviewing?"]
+        facts: [Faster task list, Merge note edits]
+        only: task
+  - id: waiting-on-me
+    turns:
+      - say: ["What's waiting on me?", "Does anything need me?", "What do I need to answer?"]
+        facts: [logo, snapshots]
+  - id: no-such-project
+    turns:
+      - say: Do I have a project called Walrus?
+        facts:
+          - about: there is none
+            keep: >-
+              ^\W*(no(?! problem| worries)|nope|nah)\b|\bnone of\b|\bno (\w+ )?(project|walrus|match|such)|(n't|\bnot|\bcannot|\bnever)
+              (find|see|found|think|believe)\b|(n't|\bnot) have (a |any )?(\w+ )?(project|walrus|one)\b|(n't|\bnot)
+              (any|a|one|in|on|there|listed)\b|n't exist|not exist|\bafraid not\b|(n't|\bnot) (appear|seem) to (be a|have a|exist)\b|(n't|\bnot)
+              (look|seem) like it\b(?! \w)|\bnot (finding|seeing) (a|any|the) project\b
+            changed: '^\W*yes\b|(?<!called )(?<!named )\bwalrus (is|has)\b(?! not\b)|\bwalrus''s|(?<!n''t )(?<!not )\bfound (a |the |your |1 )?(project )?(called |named )?walrus'
+            example: No.
+        needs: []
+  - id: files-in-a-review
+    turns:
+      - say: ["Which files does the Faster task list review change?", "What's changed in the Faster task list review?"]
+        facts: [[rows.js, rows js, rows], [scroll.css, scroll css, scroll]]
+  - id: backlog-of-one-device
+    turns:
+      - say: Which tasks in Harbor API are in the backlog?
+        facts: [Add rate limits, Update the README]
+        only: task

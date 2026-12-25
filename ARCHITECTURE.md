@@ -6509,9 +6509,17 @@ and the next install replaces it.
 The model takes at most 20 seconds at a time and drops or repeats words beyond
 that. `split.rs` therefore cuts a recording at its quietest points, and
 `engine.rs` ends each piece with half a second of silence, without which a piece
-cut mid-word can make the model repeat itself. All pieces go to one process. A
-piece that holds speech but gives no text, or that repeats itself, fails the
-whole recording, so text is never dropped silently.
+cut mid-word can make the model repeat itself. All pieces go to one process.
+
+The model often hears nothing in a piece that opens with more than half a second
+of quiet, though quiet later on does no harm. An opening that is plainly quiet is
+therefore transcribed as a part of its own, so no sound is dropped. When the
+opening is unclear (a click, a noisy room), the piece is sent whole, and only if
+nothing is heard is it cut where speech most likely starts and sent once more.
+That second try can lose a short first word, where the first would have lost all.
+The other two transcribers get the recording untouched, as each engine has its
+own weak spots. A piece that holds speech but still gives no text, or that
+repeats itself, fails the whole recording.
 
 ### Conversation resets
 

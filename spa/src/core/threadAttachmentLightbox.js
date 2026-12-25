@@ -102,7 +102,9 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   const doc = items[current]?.trigger?.ownerDocument || document;
   let unwireKeys = () => {};
   let onStage; // the view showing, to be let go of when it leaves
+  let opening; // tells a view still being opened that nobody waits for it
   const clearStage = () => {
+    opening?.abort();
     onStage?.dispose();
     onStage = null;
   };
@@ -137,21 +139,24 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   // already done with: nothing lands in it, and nothing is saved from it.
   const awaited = (turn) => turn === showing && !modal.isClosing();
   const bodyOf = (src) => src.body || createMediaBody(src.pages, src.mime);
+  const wholeOf = (item) => async () => bodyOf(await item.source());
   const land = async (item, turn, src) => {
     if (!awaited(turn)) return;
     // One body for the view and its download: reading raw pages empties them.
     const body = bodyOf(src);
-    if (src.partial) download.landedPart(async () => bodyOf(await item.source()));
+    if (src.partial) download.landedPart(wholeOf(item));
     else download.landed(body);
-    const { open, limit, undecodable } = attachmentView(item.kind);
-    const failed = () => {
-      if (awaited(turn)) put(item, undecodable);
+    const { open, undecodable, ...wanted } = attachmentView(item.kind);
+    const failed = (state = undecodable) => {
+      if (awaited(turn)) put(item, state);
     };
+    opening = new AbortController();
+    const { signal } = opening;
     // A view that breaks on a file has nothing to show of it either.
     const view = await Promise.resolve()
-      .then(() => open({ doc, item, kind: item.kind, body, partial: src.partial, limit, failed }))
+      .then(() => open({ ...wanted, doc, item, kind: item.kind, body, partial: src.partial, signal, failed }))
       .catch(() => null);
-    if (!view) return failed();
+    if (!view?.element) return failed(view?.refusal);
     if (!awaited(turn)) return view.dispose();
     clearStage();
     onStage = view;
@@ -180,12 +185,16 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     current = (at + items.length) % items.length;
     const item = items[current];
     const turn = ++showing;
-    const { reading, limit } = attachmentView(item.kind);
+    const { reading, limit, largest, tooLarge } = attachmentView(item.kind);
     dialog.classList.toggle("thread-lightbox-reading", Boolean(reading));
     dialog.setAttribute("aria-label", dialogLabel(item));
     download.showing(item);
     remove?.setAttribute("aria-label", `Remove ${item.name || "attachment"}`);
     if (count) count.textContent = `${current + 1} of ${items.length}`;
+    if (largest && item.size > largest) {
+      put(item, tooLarge);
+      return download.landedPart(wholeOf(item));
+    }
     put(item, LOADING);
     Promise.resolve()
       .then(() => item.source(limit && item.size > limit ? { ...how, firstPart: true } : how))

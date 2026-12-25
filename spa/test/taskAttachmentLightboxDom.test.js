@@ -200,14 +200,22 @@ describe("the lightbox on a task", () => {
     await vi.waitFor(() => expect(commentList()).toBeTruthy());
     await openedOn(commentList().querySelector("button.thread-attachment-preview"));
     const stage = lightbox().querySelector(".thread-lightbox-stage");
-    const touch = (type, x, y) => {
+    const touch = (type, x, y, fingers = 1) => {
       const touchEvent = new Event(type, { bubbles: true });
+      Object.defineProperty(touchEvent, "touches", { value: Array(fingers).fill({}) });
       Object.defineProperty(touchEvent, "changedTouches", { value: [{ clientX: x, clientY: y }] });
       stage.dispatchEvent(touchEvent);
     };
 
     touch("touchstart", 300, 200);
     touch("touchend", 290, 40);
+    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 2");
+
+    // Two fingers pinch: neither of them swipes.
+    touch("touchstart", 300, 200);
+    touch("touchstart", 200, 200, 2);
+    touch("touchend", 120, 210, 1);
+    touch("touchend", 120, 210, 0);
     expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 2");
 
     touch("touchstart", 300, 200);

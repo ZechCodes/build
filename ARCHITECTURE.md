@@ -10157,24 +10157,27 @@ Anything the records do not say yet counts as belonging. `focusedSide.js` holds
 which side the reader is on: the one last clicked, typed in or tabbed into, or
 the one they last asked for by opening a chat or moving the page. Hovering,
 scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
-lays a shade over the other side and makes everything under it inert without
-unmounting it. The shade blurs what it covers, and its tint alone keeps its words
-readable where blur is unsupported. Under "Jump To", its buttons bring the two
-sides back in line. Over the page they are the chat's project, its workspace and
-a list of its agent's unfinished tasks (`anchoredMenu.js`), or the task itself
-when the open chat is a task's discussion. Over the chat they are the page's
-project agent, its workspace's agent and the Agents menu. "Move back to …", and a
-press anywhere else on the shade, turn to the greyed side as it is; a press that
-shuts an open list does only that. A change of
-page, chat and side is answered once, after the turn that made it. A phone, and a
-floating panel under 740 px, show one side at a time and are never greyed.
+lays a shade over the other side, from the foot of its nav down. `shadeCover.js`
+measures that nav (`#view-head`, or the head of the open chat or task
+discussion) and follows it as it grows or is redrawn. It makes everything else
+in the side inert without unmounting it. The nav stays usable: a press anywhere
+on it turns to its side and does what the control pressed does, while focus only
+passing through leaves the sides alone, so the keyboard can reach the shade. The
+shade blurs what it covers, and its tint alone keeps its words readable where
+blur is unsupported. Under "Jump To", its buttons bring the two sides back in
+line. Over the page they are the chat's project, its workspace and a list of its
+agent's unfinished tasks (`anchoredMenu.js`), or the task itself when the open
+chat is a task's discussion. Over the chat they are the page's project agent,
+its workspace's agent and the Agents menu. "Move back to …", and a press
+anywhere else on the shade, turn to the greyed side as it is; a press that shuts
+an open list does only that. A change of page, chat and side is answered once,
+after the turn that made it. A phone, and a floating panel under 740 px, show
+one side at a time and are never greyed.
 
-A control marked `data-over-shade` stays usable over the shade, and using it is
-not turning to its side. The toolbar's voice controls carry the mark from when
-voice starts until it is off, so Mute and Stop always take the first press
-(#1967). `inert` cannot be undone on a child, so `shadeCover.js` makes inert what
-stands beside such a control instead of the part that holds it, and works that
-out again when the mark or the toolbar changes under a standing shade.
+Using a control marked `data-over-shade` is not turning to its side
+(`focusedSide.js`). The toolbar's voice controls carry the mark from when voice
+starts until it is off, so Mute and Stop take the first press and leave the
+reader where they are (#1967).
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and

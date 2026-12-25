@@ -91,8 +91,8 @@ fn merge_temporary_target(
     head: &str,
     expected: &str,
 ) -> Result<GitStepOutcome, GitActionError> {
-    let owner = std::env::temp_dir().join(format!("build-review-merge-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&owner).map_err(|error| GitActionError::Failed(error.to_string()))?;
+    let owner =
+        super::temporary_target_owner(&std::env::temp_dir()).map_err(GitActionError::Failed)?;
     let checkout = owner.join(format!("review-{}", uuid::Uuid::new_v4()));
     if let Err(error) = super::materialize_review_target(source, branch, &checkout) {
         let cleanup = fs::remove_dir(&owner);

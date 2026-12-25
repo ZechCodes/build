@@ -108,8 +108,9 @@ async function expectPageGreyed(page) {
   expect(await page.locator("#conversation-host > .mismatch-shade").isVisible()).toBe(false);
 }
 
-/** Every control of the page's head and body that a press at its middle reaches. */
+/** The page's controls a press at its middle reaches: voice's own, and any below the nav. */
 const pressable = (page) => page.evaluate(() => [...document.querySelectorAll("#view :is(button, a, input, select, textarea)")]
+  .filter((node) => node.dataset.voiceAction || !node.closest("#view-head"))
   .filter((node) => !node.closest(".mismatch-shade"))
   .filter((node) => {
     const { left, top, width, height } = node.getBoundingClientRect();
@@ -138,7 +139,7 @@ it.each([["laptop", "light", LAPTOP], ["laptop", "dark", LAPTOP], ["floating", "
       await press("stop");
       expect(await connection(page)).toBe("off");
       await expectPageGreyed(page);
-      expect(await pressable(page)).toEqual([]);
+      expect(await pressable(page)).toEqual(["start"]);
     });
   }, 60_000);
 
@@ -160,7 +161,7 @@ it("opens voice's settings and holds to talk over the greyed page", async () => 
   });
 }, 60_000);
 
-it("is walked by keyboard: Tab reaches the voice controls and nothing else under the shade", async () => {
+it("is walked by keyboard: Tab reaches the voice controls, then the shade, and nothing under it", async () => {
   await onPage(LAPTOP, async (page) => {
     await startVoice(page);
     await openChat(page, "Builder");
@@ -168,6 +169,7 @@ it("is walked by keyboard: Tab reaches the voice controls and nothing else under
       const shade = document.querySelector("#view > .mismatch-shade");
       return [...document.querySelectorAll("#view *")].filter((node) => {
         if (shade.contains(node) || node.tabIndex < 0) return false;
+        if (node.closest("#view-head") && !node.dataset.voiceAction) return false;
         node.focus({ preventScroll: true });
         return document.activeElement === node;
       }).map((node) => node.dataset.voiceAction || node.outerHTML);
@@ -175,14 +177,16 @@ it("is walked by keyboard: Tab reaches the voice controls and nothing else under
     expect(reached).toEqual(LIVE);
     await control(page, "mute").focus();
     const walked = [];
-    for (let step = 0; step < LIVE.length + 1; step += 1) {
+    for (let step = 0; step < 40 && walked.at(-1) !== "shade"; step += 1) {
       walked.push(await page.evaluate(() => {
         const { activeElement: node } = document;
-        return node.dataset.voiceAction || (node.closest(".mismatch-shade") ? "shade" : node.outerHTML);
+        if (node.dataset.voiceAction) return node.dataset.voiceAction;
+        if (node.closest(".mismatch-shade")) return "shade";
+        return node.closest("#view-head") ? "nav" : node.outerHTML;
       }));
       await page.keyboard.press("Tab");
     }
-    expect(walked).toEqual([...LIVE, "shade"]);
+    expect(walked.filter((stop) => stop !== "nav")).toEqual([...LIVE, "shade"]);
     await expectPageGreyed(page);
 
     await control(page, "mute").focus();
@@ -193,8 +197,8 @@ it("is walked by keyboard: Tab reaches the voice controls and nothing else under
     await page.keyboard.press("Enter");
     expect(await connection(page)).toBe("off");
     await expectPageGreyed(page);
-    // The bar holds no voice control to stand on now, so focus is with the live side.
-    expect(await page.evaluate(() => document.querySelector("#conversation-host").contains(document.activeElement))).toBe(true);
+    // Start takes the place of the controls, and the focus with it.
+    expect(await page.evaluate(() => document.activeElement.dataset.voiceAction)).toBe("start");
   });
 }, 60_000);
 
@@ -202,8 +206,7 @@ it("follows voice starting, failing and stopping, a redrawn toolbar and the shad
   await onPage(LAPTOP, async (page) => {
     await openChat(page, "Builder");
     await expectPageGreyed(page);
-    expect(await pressable(page)).toEqual([]);
-    expect(await page.evaluate(() => document.querySelector("#view-head").inert)).toBe(true);
+    expect(await pressable(page)).toEqual(["start"]);
 
     await startVoice(page);
     await expectPageGreyed(page);
@@ -222,12 +225,13 @@ it("follows voice starting, failing and stopping, a redrawn toolbar and the shad
     await expectPageGreyed(page);
     expect(await pressable(page)).toEqual(LIVE);
 
-    // A press beside them still turns to the page, and frees all of it.
+    // A press beside them turns to the page, frees all of it and does what it says.
     const agents = await page.locator('#toolbar [data-select="agents"]').boundingBox();
     await page.mouse.click(agents.x + agents.width / 2, agents.y + agents.height / 2);
     await settled(page);
     expect(await pageShade(page).isVisible()).toBe(false);
-    expect(await page.locator(".tb-picker").count()).toBe(0);
+    expect(await page.locator(".tb-picker").count()).toBe(1);
+    await page.keyboard.press("Escape");
     expect(await page.locator("#view [inert]:not(.mismatch-shade, .mismatch-shade *)").count()).toBe(0);
     expect(await page.locator("#conversation-host > .mismatch-shade").isVisible()).toBe(true);
     // A lost microphone stays muted until it is unmuted.

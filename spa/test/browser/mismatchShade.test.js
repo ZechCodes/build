@@ -92,6 +92,33 @@ const taskMenu = (page) => page.locator(".shade-tasks");
 const choicesSaid = async (shade) => (await shade.locator("[data-shade-choice]").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 const focusIn = (page, selector) => page.evaluate((at) => Boolean(document.querySelector(at)?.contains(document.activeElement)), selector);
 
+const HOST = { page: "#view", chat: "#conversation-host" };
+const NAV = { page: "#view-head", agent: "#rail-panel > .rail-head", task: "#task-chat > .task-chat-header" };
+
+/** The shade starts where the nav ends and runs to the foot of its side, every
+ *  control of the nav is on top and live, and nothing under the shade is. */
+async function expectNavClear(page, side, nav) {
+  const seen = await page.evaluate(({ at, navAt }) => {
+    const host = document.querySelector(at);
+    const bar = document.querySelector(navAt);
+    const shade = host.querySelector(":scope > .mismatch-shade");
+    const edges = (node) => { const { left, right, top, bottom } = node.getBoundingClientRect(); return { left, right, top, bottom }; };
+    const inWindow = (node) => { const box = edges(node); return box.right > box.left && box.top >= 0; };
+    const shown = (node) => node.checkVisibility({ visibilityProperty: true }) && inWindow(node);
+    const onTop = (node) => { const box = edges(node); return node.contains(document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2)); };
+    const controls = [...bar.querySelectorAll("a, button")].filter((node) => shown(node) && !node.disabled);
+    const beneath = [...host.querySelectorAll("a, button, textarea, input")].filter((node) => !bar.contains(node) && !shade.contains(node) && node.checkVisibility({ visibilityProperty: true }));
+    return { nav: edges(bar), shade: edges(shade), host: edges(host), controls: controls.length, blocked: controls.filter((node) => node.closest("[inert]") || !onTop(node)).map((node) => node.outerHTML),
+      live: beneath.filter((node) => !node.closest("[inert]")).map((node) => node.outerHTML) };
+  }, { at: HOST[side], navAt: nav });
+  expect(seen.nav.bottom - seen.nav.top).toBeGreaterThan(30);
+  expect(Math.abs(seen.shade.top - seen.nav.bottom)).toBeLessThan(1);
+  expect(seen.shade).toMatchObject({ bottom: seen.host.bottom, left: seen.host.left, right: seen.host.right });
+  expect(seen.controls).toBeGreaterThan(0);
+  expect(seen.blocked).toEqual([]);
+  expect(seen.live).toEqual([]);
+}
+
 async function onPage({ hash = LANDING, layoutMode, theme = "light", ...viewport }, check) {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(6000);
@@ -365,17 +392,15 @@ it.each([["Writer", LANDING], ["Checker", PAYMENTS]])("picks %s from the agent m
 it("takes the first press for itself, and only a press, typing or a tab turns to a side", async () => {
   await onPage(LAPTOP, async (page) => {
     await openChat(page, "Builder");
-    const agents = await page.locator('#toolbar [data-select="agents"]').boundingBox();
-    const [x, y] = [agents.x + agents.width / 2, agents.y + agents.height / 2];
+    const box = await pageShade(page).boundingBox();
+    const [x, y] = [box.x + 12, box.y + 12];
     await page.mouse.move(x, y);
     await page.mouse.wheel(0, 200);
     await settled(page);
     await expectGreyed(page, "page");
-    // Straight over the Agents button: the shade answers, the button does not.
     await page.mouse.click(x, y);
     await settled(page);
     await expectGreyed(page, "chat");
-    expect(await page.locator(".tb-picker").count()).toBe(0);
     // Under the live chat's own composer the same press only switches back.
     const chat = await page.locator("#conversation-host").boundingBox();
     await page.mouse.click(chat.x + chat.width / 2, chat.y + chat.height - 12);
@@ -387,8 +412,8 @@ it("takes the first press for itself, and only a press, typing or a tab turns to
 it("is walked by keyboard: the greyed side is out of reach and focus follows the switch", async () => {
   await onPage(LAPTOP, async (page) => {
     await openChat(page, "Builder");
-    const reached = await page.evaluate(() => [...document.querySelectorAll("#view > :not(.mismatch-shade)")].every((node) => node.inert));
-    expect(reached).toBe(true);
+    const inert = await page.evaluate(() => [...document.querySelectorAll("#view > :not(.mismatch-shade, #view-head)")].every((node) => node.inert));
+    expect(inert).toBe(true);
     expect(await pageShade(page).getAttribute("role")).toBe("group");
     await note(pageShade(page)).focus();
     await page.keyboard.press("Enter");
@@ -475,5 +500,146 @@ it("greys nothing on a phone, or while the panel is away", async () => {
     await page.locator("#inbox-open").click();
     await settled(page);
     await expectGreyed(page, "page");
+  });
+}, 60_000);
+
+const NARROW_PANEL = { width: 740, height: 1000, layoutMode: "workspace" };
+it.each([...FORMS, ["narrow floating panel", NARROW_PANEL]])("leaves each side's nav clear and usable at %s", async (_form, size) => {
+  await onPage(size, async (page) => {
+    for (const [nav, open] of [["agent", () => openChat(page, "Builder")], ["task", () => openTask(page, "spare")]]) {
+      await open();
+      await expectGreyed(page, "page");
+      await expectNavClear(page, "page", NAV.page);
+      await note(pageShade(page)).click();
+      await settled(page);
+      await expectGreyed(page, "chat");
+      await expectNavClear(page, "chat", NAV[nav]);
+    }
+  });
+}, 60_000);
+
+/** The bare middle of a nav: a point on it that no control takes. */
+const bareSpot = (page, selector) => page.evaluate((at) => {
+  const { left, right, top, bottom } = document.querySelector(at).getBoundingClientRect();
+  for (let y = top + 3; y < bottom; y += 4) for (let x = right - 4; x > left; x -= 4) {
+    const hit = document.elementFromPoint(x, y);
+    if (hit?.closest(at) && !hit.closest("a, button, input, [tabindex]:not(#conversation-host)")) return { x, y };
+  }
+  return null;
+}, selector);
+
+it.each([["laptop", LAPTOP, false], ["ipad", IPAD, true], ["ipad upright", IPAD_UPRIGHT, true]])(
+  "turns to a side on a press on its bare nav, on a %s", async (_form, size, hasTouch) => {
+    await onPage({ ...size, hasTouch }, async (page) => {
+      const press = async (selector) => {
+        const { x, y } = await bareSpot(page, selector);
+        await (hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+        await settled(page);
+      };
+      await openChat(page, "Builder");
+      await press(NAV.page);
+      await expectGreyed(page, "chat");
+      await press(NAV.agent);
+      await expectGreyed(page, "page");
+      await openTask(page, "spare");
+      await press(NAV.page);
+      await expectGreyed(page, "chat");
+      await press(NAV.task);
+      await expectGreyed(page, "page");
+    });
+  }, 60_000);
+
+it.each([["click", false], ["tap", true]])("answers a greyed nav's control with one %s, and turns to its side", async (press, hasTouch) => {
+  await onPage({ ...LAPTOP, hasTouch }, async (page) => {
+    await openChat(page, "Builder");
+    // The press finds a draft with the focus in it, as it would while writing.
+    await page.locator("#railinput").fill("half a thought");
+    await page.locator('#toolbar [data-select="agents"]')[press]();
+    await settled(page);
+    expect(await page.locator(".tb-picker").isVisible()).toBe(true);
+    await expectGreyed(page, "chat");
+    await page.keyboard.press("Escape");
+    await expectGreyed(page, "chat");
+    await page.locator(`${NAV.agent} .rail-surface-menu .caret`)[press]();
+    await settled(page);
+    await expectGreyed(page, "page");
+    expect(await page.locator(`${NAV.agent} .splitmenu`).isVisible()).toBe(true);
+  });
+  await onPage({ ...IPAD, hasTouch }, async (page) => {
+    await openChat(page, "Builder");
+    await note(pageShade(page)).click();
+    await settled(page);
+    await expectGreyed(page, "chat");
+    await page.locator(`${NAV.agent} [data-chat-back]`)[press]();
+    await settled(page);
+    expect(await page.evaluate(() => document.body.dataset.panelFace)).toBe("list");
+    await expectGreyed(page, null);
+  });
+}, 60_000);
+
+it("opens the layout menu from a greyed chat, wherever it is offered", async () => {
+  for (const [size, open, nav] of [[IPAD, () => openChat, "agent"], [IPAD_UPRIGHT, () => openTask, "task"]]) {
+    await onPage(size, async (page) => {
+      await open()(page, nav === "agent" ? "Builder" : "spare");
+      await note(pageShade(page)).click();
+      await settled(page);
+      await expectGreyed(page, "chat");
+      const button = page.locator(`${NAV[nav]} [data-layout-menu]`);
+      await button.click();
+      await settled(page);
+      expect(await button.getAttribute("aria-expanded")).toBe("true");
+      await expectGreyed(page, "page");
+    });
+  }
+}, 60_000);
+
+it("lets the keys pass through a greyed nav to the shade, and turns when a control is used", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openChat(page, "Builder");
+    const reach = async (selector) => {
+      for (let presses = 0; presses < 40; presses += 1) {
+        await page.keyboard.press("Tab");
+        if (await focusIn(page, selector)) return;
+      }
+      throw new Error(`Tab never reached ${selector}`);
+    };
+    await page.locator("#conversation-host").focus();
+    await reach(NAV.page);
+    await expectGreyed(page, "page");
+    await reach("#view > .mismatch-shade");
+    await expectGreyed(page, "page");
+    await page.locator('#toolbar [data-select="agents"]').focus();
+    await expectGreyed(page, "page");
+    await page.keyboard.press("Enter");
+    await settled(page);
+    await expectGreyed(page, "chat");
+    expect(await page.locator(".tb-picker").isVisible()).toBe(true);
+  });
+}, 60_000);
+
+it("follows a nav that grows, or is drawn again, while its side is greyed", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openTask(page, "spare");
+    await note(pageShade(page)).click();
+    await settled(page);
+    await page.locator(`${NAV.task} [data-task-chat-title]`).evaluate((title) => { title.textContent = "A long name that wraps ".repeat(20); });
+    await settled(page);
+    await expectNavClear(page, "chat", NAV.task);
+    await openChat(page, "Builder");
+    await note(pageShade(page)).click();
+    await settled(page);
+    await page.locator(NAV.agent).evaluate((head) => {
+      const next = head.cloneNode(true);
+      next.style.height = "160px";
+      head.replaceWith(next);
+      const late = document.createElement("div");
+      late.innerHTML = "<button>Drawn late</button>";
+      next.after(late);
+    });
+    await settled(page);
+    await expectNavClear(page, "chat", NAV.agent);
+    await note(chatShade(page)).click();
+    await settled(page);
+    expect(await page.evaluate(() => document.querySelectorAll("#conversation-host :is(#rail-panel, #rail-panel > *)[inert]").length)).toBe(0);
   });
 }, 60_000);

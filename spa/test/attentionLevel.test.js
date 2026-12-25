@@ -33,3 +33,24 @@ describe("a level", () => {
     for (const id of ["snooze:hour", "detail:messages", "level:loud", "", undefined]) expect(levelOfOptionId(id)).toBe(null);
   });
 });
+
+describe("the alerts-only bell", () => {
+  /** The drawing's paths as [d, stroke width], a path's own width or the icon's. */
+  function strokes(svg) {
+    const [icon, ...paths] = svg.split("<path");
+    const widthIn = (text) => text.match(/stroke-width="([\d.]+)"/)?.[1];
+    return paths.map((path) => [path.match(/\bd="([^"]+)"/)[1], Number(widthIn(path) ?? widthIn(icon))]);
+  }
+
+  it("is the bell left open, with a large exclamation mark for its clapper (#534)", () => {
+    const [clapper, bell] = strokes(ICON_BELL);
+    const [dome, stroke, dot, ...rest] = strokes(ICON_BELL_ALERT);
+    expect(rest).toEqual([]);
+    expect(clapper[0]).toContain("a2 2 0 0 0 3.464 0");
+    expect(ICON_BELL_ALERT).not.toContain(clapper[0]);
+    expect(bell[0]).toContain("h16");
+    expect(dome[0]).not.toMatch(/[hz]/i);
+    expect(dome[1]).toBe(bell[1]);
+    expect([stroke, dot]).toEqual([["M12 9v6", 3], ["M12 21h.01", 3]]);
+  });
+});

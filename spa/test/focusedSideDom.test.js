@@ -51,3 +51,30 @@ it("tells its listeners only of a change", () => {
   expect(listener).toHaveBeenCalledTimes(1);
   leave();
 });
+
+// #532: a greyed side keeps its nav, which the reader may pass through.
+it("turns to a greyed side on a press in its nav, not on focus passing through it", () => {
+  at("view").insertAdjacentHTML("afterbegin", '<div id="view-head"><button id="crumb"></button></div>');
+  setFocusedSide("chat");
+  at("view").toggleAttribute("data-greyed", true);
+  send("crumb", "focusin");
+  send("crumb", "keydown");
+  expect(focusedSide()).toBe("chat");
+  send("crumb", "click");
+  expect(focusedSide()).toBe("page");
+  at("view").toggleAttribute("data-greyed", false);
+  setFocusedSide("chat");
+  send("crumb", "focusin");
+  expect(focusedSide()).toBe("page");
+});
+
+// #1967: voice's Mute and Stop act for the whole window, wherever they stand.
+it.each(["click", "focusin", "keydown", "input"])("does not take a %s on a control marked to act for the window as a turn", (type) => {
+  at("tool").setAttribute("data-over-shade", "");
+  setFocusedSide("chat");
+  send("tool", type);
+  expect(focusedSide()).toBe("chat");
+  at("tool").removeAttribute("data-over-shade");
+  send("tool", type);
+  expect(focusedSide()).toBe("page");
+});

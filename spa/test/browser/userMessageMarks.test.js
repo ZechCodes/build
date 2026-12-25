@@ -2,116 +2,33 @@
 // loaded or not (#462). On a phone and on a desktop, over synthetic history.
 import { writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
-import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
+import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { LAYOUTS, mountLongChat, readsIn as reads } from "./longChatSeed.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
-const LAYOUTS = [
-  { layout: "phone", size: { width: 390, height: 844 } },
-  { layout: "desktop", size: { width: 1440, height: 900 } },
-];
-
-/** A conversation of `total` messages the user spoke in every `every`th of,
- *  with agents' and Build's messages between, and only the newest 20 held. */
-async function seedLongChat({ total, every, start = 1, capable = true, failing = 0, slow = 0 }) {
-  const { app: { App }, rail: { mountAgentRail }, cache: { writeCached, mergeCachedAtomically }, events: { greetBridge }, feed: { startFeed } } = window.__layoutModules;
-  const deviceId = "mark-device", entityId = "mark-run", projectId = "mark-project", agentId = "mark-agent";
-  const at = (sequence) => new Date(Date.UTC(2026, 0, 1) + sequence * 60_000).toISOString();
-  const words = (sequence) => {
-    if (sequence % every === 1) return { role: "user", body: `Question ${sequence}` };
-    if (sequence % 7 === 0) return { role: "user", from_agent: { id: "a-2" }, body: `Report ${sequence}` };
-    if (sequence % 11 === 0) return { role: "user", from_build: true, body: `Notice ${sequence}` };
-    return { role: "agent", body: `Reply ${sequence}. ${"Some detail about the work. ".repeat(4)}` };
+/** Runs in the page. */
+function countMarkers() {
+  // Every count the column shows once the conversation is drawn, so one that
+  // crept up, or fell back to nothing, is seen.
+  window.__counts = [];
+  const count = () => {
+    const source = document.querySelector("#rail-body .thread-user-nav-source");
+    const ticks = source?.content.childElementCount;
+    if (ticks !== undefined && ticks !== (window.__counts.at(-1) ?? 0)) window.__counts.push(ticks);
+    requestAnimationFrame(count);
   };
-  const spoken = (last) => Array.from({ length: last - start + 1 }, (_, index) => start + index)
-    .map((sequence) => ({ type: "message", data: { id: `m-${sequence}`, sequence, created_at: at(sequence), ...words(sequence) } }));
-  let threadId = null, history = spoken(total);
-  App.devices = [{ id: deviceId, name: "Fixture computer" }];
-  App.selectedDeviceId = deviceId;
-  await greetBridge(async () => ({ api_version: capable ? "3.70.0" : "3.69.0",
-    capabilities: ["threads.leanActivity", ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
-  const writeRow = () => writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
-    kind: "project", entity_id: entityId, run_id: entityId, project_id: projectId,
-    agents: [{ id: agentId, ordinal: 1, topic: "Long history", provider: "claude_adk", state: "idle", working: false,
-      unread_count: 0, read_through_sequence: total, ...(threadId && { thread_id: threadId }) }],
-  });
-  await writeRow();
-  await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: "Build fixture" }]);
-  await writeCached({ deviceId, entityId, kind: "thread", sub: agentId }, {
-    items: history.slice(-20), deliveredSequence: total, olderItemsRemain: total - start >= 20, knownTotalItems: null, activityDigests: [],
-    ...(start > 1 && { historyStartSequence: start }),
-  });
-  await startFeed();
-  window.__reads = [];
-  window.__failing = failing;
-  window.__append = (item) => mergeCachedAtomically({ deviceId, entityId, kind: "thread", sub: agentId },
-    (held) => ({ ...held, items: [...held.items, item], deliveredSequence: item.data.sequence }));
-  // A reset: the same chat, now another conversation of `last` messages.
-  window.__reset = async (last) => {
-    threadId = "thread-after-reset";
-    total = last;
-    history = spoken(last);
-    await writeCached({ deviceId, entityId, kind: "thread", sub: agentId }, {
-      items: history.slice(-20), thread_id: threadId, deliveredSequence: last, olderItemsRemain: last > 20, knownTotalItems: null, activityDigests: [],
-    });
-    await writeRow();
-  };
-  mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
-    call: async (method, params) => {
-      if (method === "models.list") return { providers: [] };
-      if (method === "thread.user_messages") {
-        window.__reads.push({ method, after: params.after_sequence });
-        const all = history.filter(({ data }) => data.sequence % every === 1 && data.sequence > params.after_sequence);
-        const page = all.slice(0, params.limit), more = all.length > page.length;
-        return { thread_id: threadId, messages: page.map(({ data: { id, sequence, created_at } }) => ({ id, sequence, created_at })),
-          through_sequence: more ? page.at(-1).data.sequence : total, has_more: more, history_start_sequence: start > 1 ? start : 0 };
-      }
-      if (method !== "thread.page") return {};
-      const { before_sequence: before = Infinity, after_sequence: after = 0, limit = 20 } = params;
-      if (before !== Infinity) {
-        window.__reads.push({ method, before, limit, at: Date.now() });
-        if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
-        if (window.__failing-- > 0) throw new Error("fixture read failed");
-      }
-      const eligible = history.filter(({ data }) => data.sequence < before && data.sequence > after);
-      const items = eligible.slice(-limit);
-      return { ...(threadId && { thread_id: threadId }), items, thread_last_sequence: total, thread_total: history.length, oldest_sequence: items[0]?.data.sequence,
-        has_more: eligible.length > items.length, activity_digests: [], ...(start > 1 && { history_start_sequence: start }) };
-    },
-  });
+  count();
 }
 
 const inLongChat = ({ size }, seed, check) => session.withPage(async ({ page, basePath }) => {
-  await mountLayout(page, shellHtml(), { basePath, styles: SHELL_STYLES });
-  await loadBrowserModules(page, {
-    app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
-    events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", ...hostedLayoutModule,
-  }, basePath);
-  await page.evaluate(standHostedLayout);
-  await page.evaluate(() => {
-    // Every count the column shows once the conversation is drawn, so one that
-    // crept up, or fell back to nothing, is seen.
-    window.__counts = [];
-    const count = () => {
-      const source = document.querySelector("#rail-body .thread-user-nav-source");
-      const ticks = source?.content.childElementCount;
-      if (ticks !== undefined && ticks !== (window.__counts.at(-1) ?? 0)) window.__counts.push(ticks);
-      requestAnimationFrame(count);
-    };
-    count();
-  });
-  await page.evaluate(seedLongChat, seed);
-  await page.waitForSelector("#rail-body .thread-items > [data-key]", { timeout: 8000 });
+  await mountLongChat(page, basePath, seed, { before: () => page.evaluate(countMarkers) });
   await check(page);
 }, size);
 
 const counts = (page) => page.evaluate(() => window.__counts);
-const reads = (page, method) => page.evaluate((wanted) => window.__reads.filter((read) => read.method === wanted), method);
 const waitForTicks = (page, count) => page.waitForFunction((wanted) =>
   document.querySelector("#rail-body .thread-user-nav-source")?.content.childElementCount === wanted, count, { timeout: 8000 });
 const active = (page) => page.evaluate(() => document.querySelector("#rail-body .thread-user-tick.active")?.dataset.key);

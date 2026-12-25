@@ -414,3 +414,57 @@ it("looks the same on a desktop", async () => {
     expect(seen.send.right).toBeCloseTo(seen.text.right, 0);
   }, { width: 1100, height: 800 });
 }, 60_000);
+
+// ─── To the comment behind the alert (#538) ─────────────────────────────────
+
+const behind = (commentId, fields = {}) => alertOf({ id: `al-${commentId}`, source: { ...source, comment_id: commentId }, place, created_at: at(40),
+  text: "Should the preview keep its own database?", ...fields });
+const goToComment = (page) => page.getByRole("button", { name: "Go to comment" });
+
+/** The comment's card, marked, from its top and above the alert's card. */
+const landedOnComment = (page, id) => page.waitForFunction((wanted) => {
+  const row = document.querySelector(`#task-chat [id$="-${wanted}"].task-comment-target`);
+  if (!row) return false;
+  const box = row.getBoundingClientRect(), list = document.querySelector("[data-task-chat-scroll]").getBoundingClientRect();
+  return box.top >= list.top && box.bottom <= document.querySelector(".alert-panel").getBoundingClientRect().top;
+}, id, { timeout: 15_000 });
+
+describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
+  it("goes there and leaves the card, its place and the answer alone", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await open(page, basePath, { alerts: [behind("tc-003"), update] });
+      await captureLayout(page, `alert-go-card-${name}.png`);
+      await page.locator("[data-alert-words]").fill("Half an ans");
+      await goToComment(page).click();
+      await landedOnComment(page, "tc-003");
+      await captureLayout(page, `alert-go-landed-${name}.png`);
+      expect(await page.locator("[data-alert-position]").innerText()).toBe("1 of 2");
+      expect(await page.locator("[data-alert-words]").inputValue()).toBe("Half an ans");
+      expect(await page.locator("[data-alert-words]").evaluate((element) => document.activeElement === element)).toBe(true);
+    }, size);
+  }, 60_000);
+
+  it("says when the comment is not to be found", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await open(page, basePath, { alerts: [behind("tc-missing")] });
+      await goToComment(page).click();
+      await page.getByText("Could not find that comment").first().waitFor();
+    }, size);
+  }, 60_000);
+
+  it("keeps the header on one line beside the title and the steps", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await open(page, basePath, { alerts: [behind("tc-003", { holder: { kind: "agent", agent_id: "agent-2" } }), update] });
+      const parts = await page.evaluate(() => [".alert-panel-fold", "[data-alert-go]", "[data-alert-steps]"].map((selector) => {
+        const { left, right, top, bottom } = document.querySelector(`.alert-panel ${selector}`).getBoundingClientRect();
+        return { left, right, middle: (top + bottom) / 2 };
+      }));
+      for (const [index, part] of parts.entries()) {
+        expect(Math.abs(part.middle - parts[0].middle)).toBeLessThan(2);
+        if (index) expect(part.left).toBeGreaterThanOrEqual(parts[index - 1].right - 1);
+      }
+      expect((await seen(page)).sideways).toBe(false);
+      await captureLayout(page, `alert-go-header-${name}.png`);
+    }, size);
+  }, 60_000);
+});

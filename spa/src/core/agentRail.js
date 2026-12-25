@@ -106,6 +106,8 @@ import { applyConversationReset, conversationResetSupportAddress, cachedConversa
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
 import { createUserMarksReader, userMarksAbove, userMarksSignature } from "./userMessageMarks.js";
 import { createUserMarkJump } from "./userMarkJump.js";
+import { createMessageJump } from "./messageJump.js";
+import { createArrivalMark } from "./arrivalMark.js";
 import {
   conversationRecordAddress,
   creationMessageHasArrived,
@@ -152,7 +154,7 @@ import {
   operationRowElement,
   paintThreadEntries,
   paintThreadKeepingPlace,
-  goToUserMessage,
+  goToMessage, goToUserMessage,
   jumpToUserMessage,
   showUserTickLoading,
   scheduleUserMessageTickSync,
@@ -2620,6 +2622,7 @@ function mountRailOnContext(host, context, swap) {
 
   const alertPanel = createAlertPanelSlot({
     deviceId: context.deviceId, nameOf: (agentId) => conversationAgentLabels()[agentId],
+    goTo: (target) => goToAlertMessage(target),
   });
   const syncAlertPanel = (panel) => {
     const awaitedId = rememberedConversationIsLoading() ? selectedId : null;
@@ -3219,6 +3222,23 @@ function mountRailOnContext(host, context, swap) {
     notify: notifyError,
   });
 
+  /// To the message an alert was raised with (#538), whoever sent it.
+  const messageArrival = createArrivalMark("thread-message-target");
+  const goToAlertMessage = createMessageJump({
+    jump: userMarkJump,
+    load: loadHistoryUntil,
+    land(sequence) {
+      const row = goToMessage(host.querySelector("#rail-body"), sequence, { reveal: drawDownTo });
+      if (row) messageArrival.show(row);
+      return Boolean(row);
+    },
+    holds: (sequence) => deliveredSequenceOf() >= sequence && Boolean(host.querySelector("#rail-body .thread-items > [data-key]")),
+    visit() {
+      const asked = selectedId;
+      return () => standing() && asked === selectedId;
+    },
+  });
+
   /// Learn where the reader's messages above the window are, where the record
   /// does not say yet. The list lands in the record, which repaints the panel.
   const readOwedMarks = createUserMarksReader();
@@ -3583,6 +3603,7 @@ function mountRailOnContext(host, context, swap) {
       }, { olderItemsPrepended, activityChanged, ...landing });
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
+      messageArrival.keep(body);
       outgoingSends.land(controller, (operationId) => operationRowElement(body, built, operationId));
     });
     paintedPreview = { digests: built.previewDigests, newest };
@@ -5291,6 +5312,7 @@ function mountRailOnContext(host, context, swap) {
     bubbleTooltip.dispose();
     unregisterSyncThread();
     chatLanding.dispose();
+    messageArrival.clear();
     activityRuns?.dispose();
     activityRuns = null;
     for (const record of detailRecords.values()) record.dispose();

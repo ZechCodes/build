@@ -68,6 +68,8 @@ import { createTaskChatControls } from "./taskChatControls.js";
 import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
+import { createTaskReplyNavigation } from "./taskCommentReplies.js";
+import { walkOlderPages, WALK } from "./olderPageWalk.js";
 import { onAlertsChanged } from "./alertStore.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
 import { taskChatSession } from "./taskChatSession.js";
@@ -170,6 +172,9 @@ export function mountTaskChat(host, options) {
   const transcript = createTaskChatTranscript(host, state, {
     visit, context, shown, session, message, onSettled: () => readMarks.schedule(),
   });
+  const comments = createTaskReplyNavigation(transcript.scroller, {
+    reveal: readBackTo, rowOf: (commentId) => document.getElementById(`${domId}-${commentId}`),
+  });
   const reads = createTaskChatReads(state, { host: transcript.scroller });
   const controls = createTaskChatControls(host, state, {
     reads, body: message, readOnly, catalog: options.catalog, refreshCatalog: options.refreshCatalog,
@@ -193,6 +198,7 @@ export function mountTaskChat(host, options) {
   const outgoing = watchTaskCommentOutbox(state, () => paint());
   const alertPanel = createAlertPanelSlot({
     deviceId: state.deviceId, nameOf: (agentId) => context().agentLabels[agentId],
+    goTo: ({ commentId }) => comments.go(commentId),
   });
   // A sent comment's secrets: what each may still do, and the ones a page of
   // comments arrived without.
@@ -225,6 +231,7 @@ export function mountTaskChat(host, options) {
     paintIdentity(drawn);
     relations.update(state.task, drawn);
     transcript.paint(how, drawn);
+    comments.wire();
     composer.sync();
     alertPanel.show(host.querySelector("[data-alert-panel]"), { kind: "task", taskId: state.taskId });
     commentSecrets.refresh();
@@ -259,6 +266,22 @@ export function mountTaskChat(host, options) {
     if (detailChanged) reads.succeeded();
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
     transcript.reachable();
+  }
+
+  /** Read earlier messages until the comment is among them. Null when a read
+   *  failed, which says so itself. */
+  async function readBackTo(commentId) {
+    const held = () => state.rows.some((row) => row.key === commentId);
+    if (!state.cursor) return held();
+    const ended = await walkOlderPages({
+      async readPage() {
+        if (!await reads.readOlder(state.cursor)) return false;
+        await repaintTask({ detailChanged: false });
+        return !state.disposed;
+      },
+      reached: held, floor: () => state.cursor, hasOlder: () => Boolean(state.cursor), limit: Infinity,
+    });
+    return ended === WALK.stopped ? null : held();
   }
 
   function toggleRun(key) {
@@ -358,6 +381,7 @@ export function mountTaskChat(host, options) {
       composer.dispose();
       outgoing.dispose();
       alertPanel.dispose();
+      comments.dispose();
       taskSecrets.dispose();
       readMarks.dispose();
       reads.dispose();

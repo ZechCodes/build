@@ -6,6 +6,8 @@ import { actorName } from "./trackerLineWords.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { ageText } from "./trackerChips.js";
 import { agentFromGroups, agentModelBadgeHtml } from "./agentModelBadge.js";
+import { createArrivalMark } from "./arrivalMark.js";
+import { notifyError } from "./notify.js";
 
 const replyModelBadgeHtml = (actor, context) => agentModelBadgeHtml(
   context.agentModels?.[actor?.agent_id] || agentFromGroups(context.agentGroups, actor?.agent_id),
@@ -54,52 +56,54 @@ export const commentRepliesHtml = (row, context) => {
     : '<div class="task-comment-replies" hidden></div>';
 };
 
+const commentRowIn = (host) => (id) => [...host.querySelectorAll(".task-comment[data-comment-id]")]
+  .find((candidate) => candidate.dataset.commentId === id);
+
 /** A page-owned activation handler. Stable buttons are wired after patching;
- *  no paint moves the scroller, and disposal cancels the arrival mark. */
-export function createTaskReplyNavigation(host, { reveal = () => false } = {}) {
-  let highlighted = null;
-  let timer = null;
+ *  no paint moves the scroller, and disposal cancels the arrival mark.
+ *
+ *  `host` scrolls the comments and `rowOf(id)` finds a drawn one. `reveal(id)`
+ *  reads one that is not drawn: whether it is there now, or null when it has
+ *  already told the reader why not. */
+export function createTaskReplyNavigation(host, { reveal = () => false, rowOf = commentRowIn(host) } = {}) {
+  const arrival = createArrivalMark("task-comment-target");
   let navigation = 0;
-  const clearHighlight = () => {
-    clearTimeout(timer);
-    if (highlighted) highlighted.classList.remove("task-comment-target");
-    highlighted = null;
-  };
   const focus = (id) => {
-    const row = [...host.querySelectorAll(".task-comment[data-comment-id]")]
-      .find((candidate) => candidate.dataset.commentId === id);
+    const row = rowOf(id);
     if (!row) return false;
-    clearHighlight();
-    // A routed-comment mark belongs to the route and outlives this brief one.
-    if (!row.classList.contains("task-comment-target")) highlighted = row;
-    row.classList.add("task-comment-target");
+    arrival.show(row);
     const head = host.querySelector(".task-page-head");
     const headroom = head?.getBoundingClientRect().height || 0;
     const top = host.scrollTop + row.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop - headroom - 12;
     host.scrollTo({ top: Math.max(0, top), behavior: "auto" });
-    timer = setTimeout(clearHighlight, 1800);
     return true;
   };
-  const activate = (event) => {
-    const id = event.currentTarget.dataset.commentJump;
+  /** False when the comment is not to be found; null when there is nothing to
+   *  say about it, as the reader was told or went elsewhere. */
+  const seek = async (id) => {
     const requested = ++navigation;
-    if (focus(id)) return;
-    void Promise.resolve(reveal(id)).then((found) => {
-      if (found && requested === navigation) focus(id);
-    }).catch(() => {});
+    if (focus(id)) return true;
+    const found = await reveal(id);
+    if (requested !== navigation) return null;
+    return found ? focus(id) : found;
   };
+  const activate = (event) => void seek(event.currentTarget.dataset.commentJump).catch(() => {});
   const buttons = () => host.querySelectorAll(".task-comment-card button[data-comment-jump]");
   return {
+    /** Go to a comment the reader asked for by name (core/alertPanel.js). */
+    async go(id) {
+      if (await seek(id) === false) notifyError("Could not find that comment", "");
+    },
     wire() {
       buttons().forEach((button) => { button.onclick = activate; });
       // The keyed painter owns class attributes; keep a still-live arrival
       // mark until its timer finishes, without repeating the navigation.
-      if (highlighted && host.contains(highlighted)) highlighted.classList.add("task-comment-target");
+      arrival.keep(host);
     },
     dispose() {
       navigation += 1;
       buttons().forEach((button) => { button.onclick = null; });
-      clearHighlight();
+      arrival.clear();
     },
   };
 }

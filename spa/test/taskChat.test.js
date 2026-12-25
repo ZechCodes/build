@@ -22,6 +22,7 @@ vi.mock("../src/core/scopedSyncRegistry.js", () => ({
   taskSyncScope: (taskId) => ({ kind: "task", task_id: taskId }),
 }));
 
+import { alertOf } from "./alertsFixture.js";
 import { columns, comment as wireComment, event as wireEvent, task as wireTask } from "./trackerWireFixture.js";
 
 let watchers = [];
@@ -1204,4 +1205,54 @@ it("fences an outstanding unread page when navigation leaves the task", async ()
   const next = await trackerCache.readTaskRecord("dev-1", "proj-1", "next");
   expect(next.task.read_through).toBe(nextComment.id);
   expect(listed("tasks.read_through")).toHaveLength(0);
+});
+
+describe("going to the comment behind an alert (#538)", () => {
+  const over = { watched: true, unread_count: 0, read_through: comment(5).id };
+  const page = (number, next) => ({ ...record(over, [comment(number, { body: `Note ${number}` })]), has_more: Boolean(next), next_cursor: next });
+  const target = (number) => [...host.querySelectorAll(".task-comment-target")].some((row) => row.id.endsWith(id("tc", number)));
+  const go = () => host.querySelector("[data-alert-go]");
+  beforeEach(() => { HTMLElement.prototype.scrollTo = vi.fn(); });
+  afterEach(() => { delete HTMLElement.prototype.scrollTo; });
+
+  async function openWith(number, earlier) {
+    carriesTimelinePaging = true;
+    const { writeCached } = await import("../src/core/localCache.js");
+    await writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), page(5, "before-5"));
+    const { rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
+    await rememberAlertSupport("dev-1", { alerts: { v1: true } });
+    await writeAlerts("dev-1", [alertOf({ source: { kind: "task", task_id: "task-1", number: 1639, comment_id: id("tc", number) },
+      place: { project_id: "proj-1", task_ids: ["task-1"] } })]);
+    call = vi.fn((method, params) => {
+      if (method !== "tasks.get") return Promise.resolve({});
+      return params.before ? earlier(params.before) : new Promise(() => {});
+    });
+    await mounted();
+    await vi.waitFor(() => expect(go()?.hidden).toBe(false));
+  }
+
+  it("reads earlier pages until it is there", async () => {
+    const earlier = vi.fn(async (before) => (before === "before-5" ? page(3, "before-3") : page(1, null)));
+    await openWith(1, earlier);
+    go().click();
+    expect(go().getAttribute("aria-busy")).toBe("true");
+    await vi.waitFor(() => expect(target(1)).toBe(true));
+    expect(earlier.mock.calls.map(([before]) => before)).toEqual(["before-5", "before-3"]);
+    await vi.waitFor(() => expect(go().hasAttribute("aria-busy")).toBe(false));
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it("says it is not there once the whole history is read", async () => {
+    await openWith(2, async () => page(3, null));
+    go().click();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledExactlyOnceWith("Could not find that comment", ""));
+  });
+
+  it("says only that the history could not be read when that is why", async () => {
+    await openWith(1, async () => { throw new Error("History unavailable"); });
+    go().click();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledExactlyOnceWith("Could not load earlier messages", "History unavailable"));
+    await vi.waitFor(() => expect(go().hasAttribute("aria-busy")).toBe(false));
+    expect(notifyError).toHaveBeenCalledTimes(1);
+  });
 });

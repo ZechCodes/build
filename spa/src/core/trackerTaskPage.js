@@ -492,6 +492,7 @@ export function mountTaskPage(host, options) {
 
   const alertPanel = createAlertPanelSlot({
     deviceId: state.deviceId, nameOf: (agentId) => agentLabels(groups())[agentId],
+    goTo: ({ commentId }) => replyNavigation.go(commentId),
   });
 
   /** Anything but a task: the missing notice, or nothing while the first
@@ -1198,7 +1199,7 @@ export function mountTaskPage(host, options) {
     const accepts = () => selection === anchorSelection;
     const pending = readSelectedComment(anchor, accepts).catch((error) => {
       if (!state.disposed) notifyError("Could not load this comment", messageOf(error));
-      return false;
+      return null;
     }).finally(() => { if (anchorReads.get(anchor) === pending) anchorReads.delete(anchor); });
     anchorReads.set(anchor, pending);
     return pending;

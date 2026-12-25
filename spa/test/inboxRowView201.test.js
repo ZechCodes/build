@@ -77,9 +77,10 @@ describe("no Inbox row shows a last-activity time (#201)", () => {
     expect(dom(chat()).querySelector(".conversation-meta")).toBeNull();
   });
 
-  it("keeps the unread badge, the working mark and the menu", () => {
+  it("keeps the unread badge, the working mark and the actions", () => {
     expect(dom(chat({ unreadCount: 3 })).querySelector(".conversation-meta .conversation-count").textContent).toBe("3");
     expect(dom(chat({ working: true })).querySelector(".conversation-meta .conversation-working")).not.toBeNull();
-    expect(dom(task(), { optionsFor: () => [{ id: "unwatch" }] }).parentElement.querySelector(".conversation-menu")).not.toBeNull();
+    expect(dom(task(), { optionsFor: () => [{ id: "unwatch", label: "Stop watching", icon: "" }] })
+      .querySelector('[data-row-action="unwatch"]')).not.toBeNull();
   });
 });

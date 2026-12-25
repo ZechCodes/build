@@ -475,7 +475,7 @@ describe("Turning Watch off on a task an agent asked the user about (#144)", () 
       .map((row) => row.dataset.task);
   };
   const pressStopWatching = async () => {
-    await vi.waitFor(() => expect(rowFor(asked.id)?.querySelector("[data-row-menu]")).toBeTruthy(), WAIT);
+    await vi.waitFor(() => expect(rowFor(asked.id)?.querySelector("[data-row-action=\"unwatch\"]")).toBeTruthy(), WAIT);
     turnOffWatch(rowFor(asked.id));
   };
   const heldList = async () => (await modules.cache.readCached(modules.tracker.tasksAddress(DEVICE, PROJECT))).value;

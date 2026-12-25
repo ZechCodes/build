@@ -68,7 +68,7 @@ async function mountInbox() {
   await runtime.feed.startFeed();
   const shownRow = () => document.querySelector(taskInboxSelector(project.projectKey, taskId));
   const unwatch = () => turnOffWatch(shownRow());
-  await vi.waitFor(() => expect(shownRow()?.querySelector("[data-row-menu]")).toBeTruthy());
+  await vi.waitFor(() => expect(shownRow()?.querySelector("[data-row-action=\"unwatch\"]")).toBeTruthy());
   return { row, address, pending, session, shownRow, unwatch };
 }
 

@@ -81,11 +81,6 @@ const sentVerbs = () => call.mock.calls.map(([method]) => method).filter((method
 
 const $ = (selector) => document.querySelector(selector);
 const block = () => $(`[data-inbox-group="project:${PROJECT_KEY}"]`);
-/** A project's ⋯ opens its actions as a menu over the list (#204). */
-const projectMenuItem = (action) => {
-  block().querySelector("[data-project-tools]").click();
-  return $(`.inbox-project-menu [data-action="${action}"]`);
-};
 const rowFor = (key) => [...document.querySelectorAll("#inbox-list :is(.inbox-entry, .conversation-row)")].find((row) => row.dataset.key === key) || null;
 const shown = (element) => Boolean(element && !element.hidden && element.textContent);
 
@@ -149,7 +144,7 @@ describe("a press on a machine that is away", () => {
   it("reports why turning Watch off did nothing", async () => {
     const key = taskInboxKey(PROJECT_KEY, watchedTask.id);
     await vi.waitFor(() => expect(rowFor(key)).not.toBe(null), WAIT);
-    await vi.waitFor(() => expect(rowFor(key).querySelector("[data-row-menu]")).not.toBe(null), WAIT);
+    await vi.waitFor(() => expect(rowFor(key).querySelector("[data-row-action=\"unwatch\"]")).not.toBe(null), WAIT);
     turnOffWatch(rowFor(key));
     await vi.waitFor(() => expect($("#notices .notice-detail")?.textContent)
       .toBe("Build cannot stop watching this task because this machine is away."), WAIT);
@@ -159,7 +154,8 @@ describe("a press on a machine that is away", () => {
   });
 
   it("says why a new workspace was not made, in the create dialog", async () => {
-    projectMenuItem("create").click();
+    const { openCreateWorkspaceWizard } = await import("../src/core/createWorkspaceWizard.js");
+    openCreateWorkspaceWizard({ projectId: PROJECT, deviceId: DEVICE, projectName: project.name, fixedProject: true, navigate: () => {} });
     await vi.waitFor(() => expect($("[data-create-go]")).not.toBe(null), WAIT);
     $("#create-work-input").value = "fix";
     $("#create-work-input").dispatchEvent(new Event("input"));
@@ -258,12 +254,13 @@ describe("a press on a machine that is away", () => {
     expect(sentVerbs()).toEqual([]);
   });
 
-  // Hide asks no machine anything, so it is the one press that works while the
-  // machine is away — from the head's menu, as on every block.
-  it("hides the block from its head", async () => {
-    const hide = projectMenuItem("hide");
-    expect(hide.getAttribute("aria-disabled")).toBeNull();
-    hide.click();
+  // Hide asks no machine anything, so it works while the machine is away. It
+  // is offered in the project's settings (projectSettingsHide.test.js).
+  it("drops the block when its project is hidden", async () => {
+    const { hideProject } = await import("../src/core/projectHide.js");
+    expect(block()).not.toBe(null);
+    await hideProject({ deviceId: DEVICE, projectKey: `${DEVICE}/${PROJECT}` });
     await vi.waitFor(() => expect(block()).toBe(null), WAIT);
+    expect(sentVerbs()).toEqual([]);
   });
 });

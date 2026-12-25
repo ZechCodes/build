@@ -248,8 +248,6 @@ export function unmountInboxList() {
   stopSubscriptions.forEach((stop) => stop());
   stopSubscriptions = [];
   foldRecord?.dispose();
-  watchedTasks?.dispose();
-  watchedTasks = null;
   environmentWatcher?.dispose();
   environmentWatcher = null;
   environmentNavigation = {};
@@ -257,6 +255,9 @@ export function unmountInboxList() {
   rowActions = null;
   conversations?.dispose();
   conversations = null;
+  // Last: putting away an open question paints its row once more.
+  watchedTasks?.dispose();
+  watchedTasks = null;
   scrollByView.clear();
   clock?.dispose();
   clock = null;

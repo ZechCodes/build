@@ -40,24 +40,10 @@ vi.mock("../src/core/taskFeed.js", () => ({
 }));
 vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: (...args) => navigate(...args) }));
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: (...args) => createWorkspace(...args) }));
+const newAgent = vi.fn();
+vi.mock("../src/core/inboxCreate.js", () => ({ openInboxCreate: (...args) => newAgent(...args) }));
 const newRepoSheet = vi.fn();
 vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: (...args) => newRepoSheet(...args) }));
-
-// What hiding a project does to the cache is core/projectHide.js's own business
-// (test/projectHide.test.js). What matters here is the half the rail can see:
-// the project's rows leave the snapshot the feed is serving, and the rail
-// repaints without them. So the mock prunes this file's snapshot exactly as the
-// real drop prunes the feed's, and delivers.
-let hidden = [];
-vi.mock("../src/core/projectHide.js", () => ({
-  hideProject: async (target) => {
-    hidden.push(target);
-    for (const field of ["items", "projects", "workspaces"]) {
-      snapshot[field] = (snapshot[field] || []).filter((row) => row.projectKey !== target.projectKey);
-    }
-    deliver();
-  },
-}));
 
 const key = (deviceId, id) => `${deviceId}/${id}`;
 
@@ -111,13 +97,7 @@ const rows = () => [...document.querySelectorAll("#inbox-list .conversation-row"
 const blocks = () => [...document.querySelectorAll('#inbox-list [data-inbox-group^="project:"]:not([data-inbox-group="project:unassigned"])')];
 const projectOf = (block) => block?.dataset.inboxGroup.slice("project:".length);
 const groupOf = (row) => row.closest("[data-inbox-group]");
-const toolsOf = (projectKey) => document.querySelector(`[data-inbox-group="project:${projectKey}"] [data-project-tools]`);
-const projectMenuItems = () => [...document.querySelectorAll(".inbox-project-menu [data-action]")];
-/** A project's ⋯ opens its actions as a menu over the list (#204). */
-const chooseProjectAction = (projectKey, action) => {
-  toolsOf(projectKey).click();
-  projectMenuItems().find((item) => item.dataset.action === action).click();
-};
+const projectButton = (projectKey, action) => document.querySelector(`[data-inbox-group="project:${projectKey}"] [data-project-action="${action}"]`);
 const rowOf = (rowKey) => rows().find(row => row.dataset.key === rowKey) || null;
 
 let App;
@@ -142,9 +122,9 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   subscribers = [];
-  hidden = [];
   navigate.mockReset();
   createWorkspace.mockReset();
+  newAgent.mockReset();
   newRepoSheet.mockReset();
   refreshFeed.mockClear();
   document.body.innerHTML = bodyHtml;
@@ -219,21 +199,16 @@ describe("project grouping controls", () => {
     ]);
     expect(blocks().map((block) => block.querySelector(".conversation-heading b").textContent)).toEqual(["Payments", "Website"]);
     expect(document.querySelector("#inbox-list .inbox-new-project")).toBeNull();
-    expect(blocks().map((block) => block.querySelector("[data-project-tools]").dataset.projectTools))
-      .toEqual(["dev-1/project-1", "dev-1/project-2"]);
+    expect(blocks().map((block) => [...block.querySelectorAll("[data-project-action]")].map((button) => button.getAttribute("aria-label"))))
+      .toEqual([["New agent in Payments · workshop", "Open project Payments · workshop"], ["New agent in Website · workshop", "Open project Website · workshop"]]);
   });
 
-  it("creates a workspace in the project named by its group, on that project's machine", () => {
+  it("opens the new agent form for the project named by its group, on that project's machine", async () => {
     feed([workspace()]);
-    setInboxView("projects");
-    chooseProjectAction("dev-1/project-2", "create");
-    expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "project-2",
-      deviceId: "dev-1",
-      projectName: "Website",
-      navigate: expect.any(Function),
-    }));
-    expect(createWorkspace.mock.calls[0][0]).not.toHaveProperty("kind");
+    projectButton("dev-1/project-2", "agent").click();
+    await vi.waitFor(() => expect(newAgent).toHaveBeenCalledTimes(1));
+    expect(newAgent).toHaveBeenCalledWith("agent", expect.objectContaining({ projectKey: "dev-1/project-2" }));
+    expect(createWorkspace).not.toHaveBeenCalled();
   });
 });
 
@@ -255,63 +230,38 @@ describe("an account with more than one device", () => {
     expect(projectOf(groupOf(rowOf("chat:[\"dev-2/project-1\",\"workspace-2\"]")))).toBe("dev-2/project-1");
   });
 
-  // Which controls a block has is what the cache holds: Hide is in every
-  // block's menu, whether its machine is answering, connecting or gone.
-  it("offers Hide in every block's menu, whatever its machine is doing", () => {
-    let tick = Date.now();
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => tick++);
-    try {
-      twoDevices();
-      setInboxView("projects");
-      /** Each block's project, with whether its menu offers Hide ready to take. */
-      const hides = () => blocks().map((block) => {
-        block.querySelector("[data-project-tools]").click();
-        const hide = projectMenuItems().find((item) => item.dataset.action === "hide");
-        document.body.click();
-        return [projectOf(block), Boolean(hide) && hide.getAttribute("aria-disabled") !== "true"];
-      });
-      const everyBlock = [["dev-1/project-1", true], ["dev-2/project-1", true]];
-      expect(hides()).toEqual(everyBlock);
-
-      setContextOffline("dev-2", { offline: true });
-      expect(hides()).toEqual(everyBlock);
-
-      setContextOffline("dev-2", { offline: false });
-      expect(hides()).toEqual(everyBlock);
-    } finally {
-      clock.mockRestore();
-    }
+  // Which controls a block has is what the cache holds, whether its machine is
+  // answering, connecting or gone. Hide is in the project's settings
+  // (test/projectSettingsHide.test.js).
+  it("offers a project's buttons whatever its machine is doing", () => {
+    twoDevices();
+    const offered = () => blocks().map((block) => [projectOf(block),
+      [...block.querySelectorAll("[data-project-action]:not([aria-disabled=true], :disabled)")].map((button) => button.dataset.projectAction)]);
+    const everyBlock = [["dev-1/project-1", ["agent", "open"]], ["dev-2/project-1", ["agent", "open"]]];
+    expect(offered()).toEqual(everyBlock);
+    setContextOffline("dev-2", { offline: true });
+    expect(offered()).toEqual(everyBlock);
+    setContextOffline("dev-2", { offline: false });
+    expect(offered()).toEqual(everyBlock);
   });
 
-  // Hide drops the project from the cache — which, on a machine that has gone,
-  // is everything it is. The block and its rows leave with it; the other
-  // machine's project of the same number is untouched.
-  it("takes the block and its rows off the rail when Hide is pressed", async () => {
+  it("opens the project on the machine its group names, though it is away", () => {
     twoDevices();
-    setInboxView("projects");
     setContextOffline("dev-2", { offline: true });
+    projectButton("dev-2/project-1", "open").click();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deviceId: "dev-2", projectId: "project-1" }));
+  });
 
-    chooseProjectAction("dev-2/project-1", "hide");
-
-    expect(hidden).toEqual([{ deviceId: "dev-2", projectKey: "dev-2/project-1" }]);
+  // Hide drops the project from the cache, which, on a machine that has gone,
+  // is everything it is. The other machine's project of the same number stays.
+  it("takes a hidden project's block and rows off the rail, and no other's", () => {
+    twoDevices();
+    for (const field of ["items", "projects", "workspaces"]) {
+      snapshot[field] = snapshot[field].filter((row) => row.projectKey !== "dev-2/project-1");
+    }
+    deliver();
     expect(blocks().map(projectOf)).toEqual(["dev-1/project-1"]);
     expect(rows().map((row) => row.dataset.key)).toEqual(["chat:[\"dev-1/project-1\",\"workspace-1\"]"]);
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
-  // Hide is a menu item: the arrows reach it and Enter takes it.
-  it("reaches Hide from the keyboard and takes it with Enter", () => {
-    twoDevices();
-    setInboxView("projects");
-    setContextOffline("dev-2", { offline: true });
-    const press = (element, key) => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-    press(toolsOf("dev-2/project-1"), "ArrowDown");
-    press(document.activeElement, "End");
-    expect(document.activeElement.getAttribute("role")).toBe("menuitem");
-    expect(document.activeElement.textContent).toBe("Hide");
-    press(document.activeElement, "Enter");
-    expect(hidden).toEqual([{ deviceId: "dev-2", projectKey: "dev-2/project-1" }]);
-    expect(blocks().map(projectOf)).toEqual(["dev-1/project-1"]);
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -388,7 +338,7 @@ describe("an account with more than one device", () => {
 // machine holding the capture.
 
 describe("cached environment inbox", () => {
-  it("routes project and Inbox creation to the wizard using cached support", async () => {
+  it("routes Inbox creation to the wizard using cached support", async () => {
     const { writeCached } = await import("../src/core/localCache.js");
     const projects = [project("project-1", "Payments", "dev-1", { environment_id: "env" }), project("project-2", "Website", "dev-1", { environment_id: "env" })];
     feed([workspace()], projects);
@@ -397,9 +347,6 @@ describe("cached environment inbox", () => {
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "environments" }, [{ environment_id: "env", name: "Shared", project_ids: ["project-1", "project-2"] }]);
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "environment-support" }, { list: true, createProject: true });
     await vi.waitFor(() => expect(document.querySelector("[data-inbox-create=workspace]")).not.toBeNull());
-    chooseProjectAction(projectOf(blocks()[0]), "create");
-    expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ projectId: "project-1", deviceId: "dev-1", fixedProject: true }));
-    createWorkspace.mockClear();
     document.querySelector("[data-inbox-create=workspace]").click();
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false }));
     expect(newRepoSheet).not.toHaveBeenCalled();

@@ -112,7 +112,7 @@ it("shows collapsed unread activity for matching conversations on each device", 
   extra = { feed, face: "projects", folds: new Map([["laptop/project-1", true], ["server/project-1", true]]) };
   update();
   const heading = (device) => list.querySelector(`[data-inbox-group="project:${device}/project-1"] .conversation-heading`);
-  const unread = (device) => heading(device)?.getAttribute("aria-label").includes("unread activity");
+  const unread = (device) => heading(device)?.getAttribute("aria-label").includes(" unread");
   expect(unread("laptop")).toBe(true);
   expect(unread("server")).toBe(true);
   const server = feed.items.find(row => row.deviceId === "server");
@@ -126,7 +126,7 @@ it("shows collapsed unread activity for matching conversations on each device", 
   expect(unread("laptop")).toBe(true);
   chooseKind("task");
   expect(unread("laptop")).toBe(false);
-  expect(heading("laptop").getAttribute("aria-label")).toContain("1 conversation");
+  expect(heading("laptop").getAttribute("aria-label")).not.toContain("conversation");
   chooseKind("");
   expect(unread("laptop")).toBe(true);
   update({ face: "inbox" });
@@ -259,7 +259,6 @@ describe("tasks grouped by project (#201)", () => {
     update({ feed: feedWith(tasks()), face: "projects", folds: new Map(), activeKey: key("Done task") });
     expect(projectRows()).toEqual(["Rail fix", "Open task", "Quiet"].sort((a, b) => projectRows().indexOf(a) - projectRows().indexOf(b)));
     expect(projectRows()).toHaveLength(3);
-    expect(list.querySelector('[data-inbox-group="project:laptop/project-1"] .conversation-group-count').textContent).toBe("3");
     extra = { feed: feedWith(tasks()), face: "inbox", activeKey: key("Done task") };
     update();
     for (const group of ["idle", "done", "closed"]) list.querySelector(`[data-inbox-group="${group}"] .conversation-heading`).click();

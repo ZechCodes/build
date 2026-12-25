@@ -62,6 +62,8 @@ function standUp(page, settings) {
     });
     await support.rememberDeviceMethodSupport(deviceId, serves);
     await cache.writeCached({ deviceId, entityId: "", kind: "transcription" }, settings);
+    // What its models take, as the app's own model picker keeps it.
+    await cache.writeCached({ deviceId, entityId: "", kind: "models" }, answers["models.list"]());
     window.__greet = () => events.greetBridge(async () => greeting, { deviceId });
   }, { deviceId: DEVICE, settings });
 }

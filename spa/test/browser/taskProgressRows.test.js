@@ -29,12 +29,14 @@ const rowBoxes = (page) => page.locator(".task-progress").evaluateAll((rows) => 
 
 const columnsOf = (rows, key) => new Set(rows.map((row) => Math.round(row[key] * 10)));
 
-/** What each row's mark reads: generated content, so only the snapshot has it. */
+/** What each row's mark reads: generated content, so only the snapshot has it,
+ *  with the plus and the counter as two texts. */
 async function overflowMarks(page) {
   const client = await page.context().newCDPSession(page);
   const { documents, strings } = await client.send("DOMSnapshot.captureSnapshot", { computedStyles: [] });
   await client.detach();
-  return documents[0].layout.text.map((index) => strings[index]).filter((text) => /^\+\d+$/.test(text ?? ""));
+  const texts = documents[0].layout.text.map((index) => strings[index]);
+  return texts.flatMap((text, index) => text === "+" ? [`+${texts[index + 1]}`] : []);
 }
 
 describe.each([["board", 320], ["board", 390], ["board", 1280], ["dashboard", 320], ["dashboard", 1280]])("on a %s at %ipx", (view, width) => {
@@ -83,10 +85,11 @@ it("draws every dash that fits and counts the rest, at any width", async () => {
 
 it("pulses every dash in step, those drawn later included", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    const first = progressTask(1, "First", MIXED);
+    const drawnWhole = { ...MIXED, subtasks: progressOf({ done: 2, in_progress: 2, in_review: 1 }) };
+    const first = progressTask(1, "First", drawnWhole);
     await mountProgress(page, basePath, { tasks: [first] });
     await page.waitForTimeout(400);
-    await page.evaluate((tasks) => window.__writeTasks(tasks), [first, progressTask(2, "Later", MIXED)]);
+    await page.evaluate((tasks) => window.__writeTasks(tasks), [first, progressTask(2, "Later", drawnWhole)]);
     await page.locator('.task-card[data-task="t-2"] .task-progress').first().waitFor();
     const starts = () => page.locator('[data-progress-state="under-way"]').evaluateAll((dashes) =>
       dashes.flatMap((dash) => dash.getAnimations().map((animation) => [animation.startTime, animation.effect.getTiming().duration])));

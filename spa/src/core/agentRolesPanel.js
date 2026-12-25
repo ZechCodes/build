@@ -8,6 +8,7 @@
 // and a patch protocol for "move this row up" is one nobody could guess from
 // the wire.
 
+import { ICON_AGENT } from "./icons.js";
 import { esc } from "./text.js";
 import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 import {
@@ -26,7 +27,7 @@ import { fieldTraits } from "./fieldTraits.js";
 /** The panel, empty. The bridge fills it. */
 export function agentRolesPanelHtml() {
   return `<div class="panel aroles">
-      <h3>🎭 Models and roles</h3>
+      <h3>${ICON_AGENT}Models and roles</h3>
       <div class="dim" style="font-size:13px;margin-bottom:10px">Which models fill which roles, and how much direction each needs. An agent making another agent asks for a role and gets your choice — and is told the capability, so it knows whether to write a goal, a scope or a list of steps. Order is preference: when two models can fill a role, the one nearer the top wins.</div>
       <table class="aroles-grid"><thead><tr>
         <th scope="col">Model</th>

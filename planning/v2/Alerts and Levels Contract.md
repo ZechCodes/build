@@ -25,7 +25,7 @@ back to it, because they decide when it is dealt with.
 | --- | --- | --- |
 | `messages` | messages or comments, and alerts | nothing |
 | `alerts` | alerts | messages or comments without an alert |
-| `muted` | nothing, except [work assigned to them](#alerts-build-raises) | everything |
+| `muted` | nothing | everything |
 
 - **Stored** on the agent record and the task record, in place of `watched`, with who
   set it: `user`, `agent` (asked for at creation) or `build` (a starting or migrated
@@ -38,9 +38,11 @@ back to it, because they decide when it is dealt with.
   user. The one exception is an agent on
   [a muted task that it, or an agent below it, owns](#an-agent-at-or-above-the-tasks-owner).
 - **Raising an alert never changes a level** and never makes a task followed.
-  Nor does commenting on, reading or assigning one.
-- **Only the user changes a level** after creation. An agent sets one only on
-  what it creates.
+  Nor does commenting on or reading one.
+- **Assigning a task or review to the user moves it to `messages`**, set by `build`,
+  unless the user picked its level. Handing it on leaves the level where it is.
+- **Otherwise only the user changes a level** after creation. An agent sets one only
+  on what it creates.
 - **Followed** means a task at `messages`. Lists and filters that ask for watched
   tasks return those.
 
@@ -51,6 +53,7 @@ back to it, because they decide when it is dealt with.
 | Agent, by an agent | `muted`, unless the creating agent sets `level` |
 | Task or review, by an agent | `muted`, unless the creating agent sets `level` |
 | Task, by Build | `muted` |
+| Task or review created for the user to do or decide | `messages`, unless the user picked a level |
 
 A sub-task has its own level and inherits nothing.
 
@@ -263,7 +266,7 @@ the owner's chain. The rules are
 | Task the user filed, then muted | No agent filed it, so the project agent gets it |
 | Owner already gets the comment as the holder, a tracker or an addressee | One notice, not two |
 | The user's own comments and messages | Never rerouted |
-| Build's own alert on a muted place | Goes to the owner, except an ask on something assigned to the user |
+| Build's own alert on a muted place | Goes to the owner |
 | Build's notices and task events | Never rerouted; their audiences do not change |
 | Owner is removed while holding open alerts | They move to the next owner by the same rule, which is woken with one notice listing them, or to the user without a push |
 | Owner is stopped but can be started | The notice waits and wakes it, like any message |
@@ -294,7 +297,7 @@ the item. Nothing is lost in between.
 
 Build raises these on the agent or task, with `raised_by: build` and a
 deterministic id, so a restart or a repeat raises nothing twice. They follow the
-level of their place, like any other, except the last two below.
+level of their place, like any other.
 
 | Condition | Kind | Place | Ends by itself when |
 | --- | --- | --- | --- |
@@ -302,17 +305,11 @@ level of their place, like any other, except the last two below.
 | An agent failed to start | update | agent, or the task when there is no agent | it starts, or the task is reassigned |
 | Usage is exhausted | update | agent | a turn succeeds, or the agent changes model or account |
 | A review could not be delivered | update | review task | it is delivered, or the review closes |
-| A review waits for the user | ask, no options | review task | a verdict is given, or it is reassigned or closed |
-| A hands-on task is assigned to the user | ask, no options | task | it is finished or reassigned |
 
-- The last two are the task itself. Finishing the task is what they ask for, so
-  Build then withdraws its own ask. No agent's alert ends that way.
-- **Those two are always held by the user**, whatever the level, because the work is
-  assigned to them. Agent-filed tasks start muted, so handing the ask to the owner
-  would send the review back to the agent that asked for it.
-- **They push on assignment**, muted or not, unless the user muted that task
-  themselves. Snooze still silences them.
-- Text on those two goes to the task's filer. It does not decide a review.
+- **An assignment raises no alert** (#533). A task or review assigned to the user is
+  at `messages`, so it comes up unread in their Inbox and the phone hears of the
+  assignment once. A task whose level the user picked follows that level instead.
+- An agent that needs an answer on assigned work still raises its own ask.
 - These replace the terminal failure comment only as a signal. The comment stays.
 
 ## The panel, bubbles and Needs you
@@ -368,7 +365,7 @@ alerts from its parents, not its sub-tasks'. Snooze reroutes nothing.
 | --- | --- |
 | `messages` | What a watched agent or task sends today, and alerts |
 | `alerts` | Alerts only |
-| `muted` | Only a review or hands-on task assigned to the user, unless the user muted it |
+| `muted` | Nothing |
 
 - A message carrying an alert sends one notification. The alert's text is the body.
 - It opens `source`, or Needs you when the alert is `detached`.
@@ -433,7 +430,8 @@ as an alert. No level is raised to make up for that.
 | Comment with `ask_pending` | Open ask, no options, held by the user, even on a task that becomes `muted` |
 | Newest unanswered message offer in a thread | Open `single` ask with its options |
 | Older offers, answered or dismissed asks | Nothing; history stays as it is |
-| Open review or task assigned to the user | Build's ask |
+| Unfinished review or task assigned to the user | `messages`, set by `build`, unless the user picked its level. Once per store (#533). |
+| Build's open ask on assigned work, from an older bridge | Withdrawn, and no agent is told |
 
 - **No push** for anything migrated, and nothing is handed to an owner. An alert
   migrated from a muted agent or task stays with the user, in Needs you and the
@@ -504,7 +502,7 @@ run through the bridge's own check.
 | --- | --- | --- |
 | `comment_task` | `mention_user`, `notify_user` | `alert` |
 | `create_task` | `mention_user`, `notify_user` | `level`, then a comment with an alert |
-| `assign_task` | `notify_user` | nothing; the level is the user's |
+| `assign_task` | `notify_user` | nothing; assigning to the user moves the task to `messages` unless they picked its level |
 | `add_workspace_agent`, `add_project_agent` | `notify_user` | `level` |
 | `post_thread_message` | top-level `options` | `alert.options` |
 
@@ -589,15 +587,16 @@ The user did not decide these. Each is the smallest reading of what they did dec
    agent has no owner, so its alerts are listed.
 2. Only the user removing an agent withdraws alerts in its thread. This replaces that
    part of rule 4 on #422. Those it raised on tasks always stay.
-3. Build withdraws its own review and hands-on asks once the task is finished.
+3. Replaced by the user in #533: Build raises no ask for a review or task assigned
+   to them.
 4. An answer on a task is never a comment, whether or not the task is finished.
 5. An alert moved back from an owner sends one push in total.
 6. A plain comment by an agent on its own muted task is not handed on. The task's
    holder and trackers still get it. An alert there counts in that agent's thread, and
    so does one raised by any agent above the task's owner.
 7. Alerts on reviews and finished tasks count in parents' bubbles.
-8. Build's asks on work assigned to the user are always held by the user, and
-   push unless the user muted the task. An Unwatch from before the
-   migration cannot be told from a default, so it does not count as the user's choice.
+8. Work assigned to the user moves to `messages` unless they picked its level (the
+   user's decision, #533). An Unwatch from before the migration cannot be told from
+   a default, so it does not count as the user's choice.
 9. Migration never hands anything to an owner.
 10. With no owner, a suppressed plain message stays where it was posted, silently.

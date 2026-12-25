@@ -79,4 +79,35 @@ describe("going to a message that is not loaded", () => {
     await settled();
     expect(notify.mock.calls[0][0]).toBe("That message is no longer in this conversation");
   });
+
+  it("tells whoever asked when it has ended, however it ended", async () => {
+    const { jump, loads, land } = standJump();
+    const ends = [];
+    const ask = (sequence, how) => jump.to(sequence, how).then((outcome) => ends.push([sequence, outcome]));
+    const elsewhere = vi.fn(() => true);
+    void ask(40);
+    void ask(10, { land: elsewhere });
+    await settled();
+    expect(ends).toEqual([[40, "left"]]);
+    loads[0].reach(5);
+    await settled();
+    loads[1]?.reach(5);
+    await settled();
+    expect(ends).toEqual([[40, "left"], [10, "loaded"]]);
+    expect(elsewhere).toHaveBeenCalledExactlyOnceWith(10);
+    expect(land).not.toHaveBeenCalled();
+    void ask(3);
+    jump.cancel();
+    await settled();
+    expect(ends.at(-1)).toEqual([3, "left"]);
+  });
+
+  it("marks no marker as loading for a jump that did not start at one", async () => {
+    const { jump, loads, showLoading, notify } = standJump();
+    void jump.to(40, { land: () => true, again: "Press the button to try again." });
+    expect(showLoading).not.toHaveBeenCalledWith(40);
+    loads[0].end("failed");
+    await settled();
+    expect(notify).toHaveBeenCalledExactlyOnceWith("Could not load that message", "Press the button to try again.");
+  });
 });

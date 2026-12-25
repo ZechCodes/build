@@ -14,6 +14,7 @@
 // what was merely attempted.
 
 import { keepsAlerts, loadAlerts } from "./alertStore.js";
+import { ICON_TASK } from "./icons.js";
 import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 /**
@@ -30,7 +31,7 @@ export const watchesAgentFiledTasks = (settings) => settings?.watch_agent_filed_
  *  it pre-checked would show a choice nobody has confirmed is this machine's. */
 export function watchSettingPanelHtml() {
   return `<div class="panel" data-watch-setting>
-      <h3>👀 Watching</h3>
+      <h3>${ICON_TASK}Watching</h3>
       <div class="dim" style="font-size:13px;margin-bottom:10px">Tasks you file, comment on or are assigned always reach your inbox. This is about the ones an agent files: leave it on and you see those too, which is what you want when you have asked an agent to open something for you.</div>
       <label class="field-row" style="display:flex;gap:8px;align-items:center">
         <input type="checkbox" id="watchagenttasks" disabled />
@@ -43,7 +44,7 @@ export function watchSettingPanelHtml() {
 
 /** What stands here for a device that keeps levels, where this switch does nothing. */
 const LEVELS_NOTE = `<h3>What reaches you</h3>
-  <div class="dim" style="font-size:13px">Tasks and agents you create start on Messages. Ones an agent creates start muted, and Build still tells you about work assigned to you. Change either from its own menu.</div>`;
+  <div class="dim" style="font-size:13px">Tasks and agents you create start on Messages. Ones an agent creates start muted. A task assigned to you switches to Messages unless you picked its level. Change any of them from its own menu.</div>`;
 
 async function keepsLevels(deviceId) {
   if (!deviceId) return false;

@@ -15,7 +15,7 @@ export const STARTING_LEVEL = "messages";
 export const LEVEL_COPY = Object.freeze({
   messages: Object.freeze({ label: "Messages", description: "New messages and alerts" }),
   alerts: Object.freeze({ label: "Alerts", description: "Only questions and updates for you" }),
-  muted: Object.freeze({ label: "Muted", description: "Nothing, except work assigned to you" }),
+  muted: Object.freeze({ label: "Muted", description: "Nothing" }),
 });
 
 /** The bell each level wears wherever it is shown or picked (#506). The eye is

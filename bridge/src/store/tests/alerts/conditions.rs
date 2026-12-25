@@ -36,18 +36,10 @@ impl World {
             .unwrap();
     }
 
-    /// A muted task an agent filed, assigned to the user.
-    fn users_task(&self, set_by: LevelSetBy) -> Task {
-        let mut task = Task::drafted(PROJECT, "Try the build", by("agent-1"), NOW);
-        task.set_level(AttentionLevel::Muted, set_by);
-        task.assignee = Some(Assignee::User);
-        self.store.create_tracker_task(task, &[]).unwrap()
-    }
-
-    fn save_task(&self, task: &Task) {
-        self.store
-            .save_tracker_task_activity(task, &[], &[])
-            .unwrap();
+    fn alerts_raised(&self) -> i64 {
+        let connection = self.store.connection();
+        let count = connection.query_row("SELECT COUNT(*) FROM alerts", [], |row| row.get(0));
+        count.unwrap()
     }
 
     /// Write a review's rows the way the review code does: touch, then write.
@@ -213,66 +205,18 @@ fn changing_the_agents_model_ends_its_usage_limit() {
 }
 
 #[test]
-fn a_task_assigned_to_the_user_is_theirs_on_a_muted_task_and_pushes() {
+fn work_assigned_to_the_user_raises_no_alert() {
     let world = watched_agent();
-    let task = world.users_task(LevelSetBy::Agent);
+    for level in [AttentionLevel::Muted, AttentionLevel::Messages] {
+        let mut task = Task::drafted(PROJECT, "Try the build", by("agent-1"), NOW);
+        task.set_level(level, LevelSetBy::Agent);
+        task.assignee = Some(Assignee::User);
+        let task = world.store.create_tracker_task(task, &[]).unwrap();
+        assert_eq!(world.alerts_raised(), 0);
 
-    let ask = world.alert(&format!("al-hands-on-{}-1", task.id));
-
-    assert_eq!(ask.kind, AlertKind::Ask);
-    assert!(ask.options.is_empty());
-    assert_eq!(ask.holder, AlertHolder::User);
-    assert_eq!(
-        world.store.alert_push(&ask.id).unwrap(),
-        Some(AlertPush::Raised)
-    );
-}
-
-#[test]
-fn a_task_the_user_muted_is_still_theirs_but_silent() {
-    let world = watched_agent();
-    let task = world.users_task(LevelSetBy::User);
-    let ask = world.alert(&format!("al-hands-on-{}-1", task.id));
-    assert_eq!(ask.holder, AlertHolder::User);
-    assert_eq!(world.store.alert_push(&ask.id).unwrap(), None);
-}
-
-#[test]
-fn finishing_or_reassigning_a_task_takes_builds_ask_back() {
-    let world = watched_agent();
-    for finish in [true, false] {
-        let mut task = world.users_task(LevelSetBy::Agent);
-        if finish {
-            task.status = "done".into();
-        } else {
-            task.assignee = Some(Assignee::Agent {
-                agent_id: "agent-1".into(),
-            });
-        }
-        world.save_task(&task);
-        let ask = world.alert(&format!("al-hands-on-{}-1", task.id));
-        assert!(withdrawn_because(&ask, WithdrawReason::ConditionEnded));
+        world.review_status(&task, "open");
+        assert_eq!(world.alerts_raised(), 0);
     }
-}
-
-#[test]
-fn a_review_waits_for_the_user_until_they_give_a_verdict() {
-    let world = watched_agent();
-    let task = world.users_task(LevelSetBy::Agent);
-    world.review_status(&task, "open");
-    let first = format!("al-review-waits-{}-1", task.id);
-    assert_eq!(world.state(&first), Some(AlertState::Open));
-    assert_eq!(
-        world.state(&format!("al-hands-on-{}-1", task.id)),
-        Some(AlertState::Withdrawn)
-    );
-
-    world.review_status(&task, "changes_requested");
-    assert_eq!(world.state(&first), Some(AlertState::Withdrawn));
-
-    world.review_status(&task, "open");
-    let second = format!("al-review-waits-{}-2", task.id);
-    assert_eq!(world.state(&second), Some(AlertState::Open));
 }
 
 #[test]

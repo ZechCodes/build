@@ -9,6 +9,7 @@
 //! and nothing else. Everything here is namespaced `tracker_*` in the store and
 //! `tasks.*` on the wire so the two can never be reached for each other.
 
+mod given_to_user;
 pub mod placement;
 pub(crate) mod summary;
 pub use placement::{record_parent_move, ParentChange, Placement};

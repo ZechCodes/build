@@ -21,7 +21,7 @@
   border-radius:7px; color:inherit; text-decoration:none; cursor:pointer; }
 .global-search-row[aria-selected="true"] { background:var(--accent-soft); }
 .global-search-icon { display:flex; flex:none; color:var(--dim); }
-.global-search-icon svg:not(.identity-kind) { width:16px; height:16px; }
+.global-search-icon svg { width:16px; height:16px; }
 .global-search-text { flex:1; min-width:0; }
 .global-search-name, .global-search-context { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .global-search-name { font-size:13.5px; line-height:1.35; }

@@ -387,10 +387,10 @@ fn watching_twice_writes_nothing_the_second_time() {
     assert_eq!(event_kinds(&mut state, &id), vec!["created"]);
 }
 
-/// Only the user's own choice of level changes it: neither saying something
-/// on a muted task nor being handed it does.
+/// A level the user picked is theirs: neither saying something on a task they
+/// muted nor being handed it changes that.
 #[test]
-fn commenting_or_being_handed_a_task_leaves_its_level() {
+fn commenting_or_being_handed_a_task_leaves_the_level_the_user_picked() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);

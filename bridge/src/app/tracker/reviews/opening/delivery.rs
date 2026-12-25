@@ -38,6 +38,7 @@ impl OpeningHooks for LiveOpeningHooks {
         Ok(())
     }
     fn review_published(&self, project_path: &str, review: &Review) {
+        self.published.set(true);
         if let Some(publication) = &self.publication {
             publication.saved(SyncResult {
                 project_path: project_path.to_owned(),

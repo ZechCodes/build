@@ -1,12 +1,11 @@
 // The markup of the shade over the side that does not match (#470).
-import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
-import { ICON_AGENT, ICON_CHEVRON_DOWN, ICON_FOLDERS, ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_AGENT, ICON_CHEVRON_DOWN, ICON_PROJECT, ICON_TASK, ICON_WORKSPACE } from "./icons.js";
 import { AGENT_CHOICE, PICK_CHOICE, PROJECT_CHOICE, TASK_CHOICE, TASKS_CHOICE, WORKSPACE_CHOICE } from "./mismatchShadeModel.js";
 import { esc } from "./text.js";
 
 const ICONS = {
-  [TASK_CHOICE]: ICON_SQUARE_CHECK, [TASKS_CHOICE]: ICON_SQUARE_CHECK, [PROJECT_CHOICE]: ICON_FOLDERS,
-  [WORKSPACE_CHOICE]: workspaceIcon, [AGENT_CHOICE]: ICON_AGENT, [PICK_CHOICE]: ICON_AGENT,
+  [TASK_CHOICE]: ICON_TASK, [TASKS_CHOICE]: ICON_TASK, [PROJECT_CHOICE]: ICON_PROJECT,
+  [WORKSPACE_CHOICE]: ICON_WORKSPACE, [AGENT_CHOICE]: ICON_AGENT, [PICK_CHOICE]: ICON_AGENT,
 };
 /** What the choices that open a list open, as `aria-haspopup` names it. */
 const OPENS = { [TASKS_CHOICE]: "menu", [PICK_CHOICE]: "dialog" };

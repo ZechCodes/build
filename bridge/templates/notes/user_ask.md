@@ -17,6 +17,6 @@ Post a new comment for a later ask.
 
 When the user's response is your next step, post the ask on the task as soon
 as you start waiting, then stop. Assign hands-on work to the user before you
-stop so the board shows who acts next. A `Waiting` message links to the task
-that carries the ask. When the user is on the task and nothing is needed yet,
-say so in one line and say what you expect to ask later, if anything.
+stop so the board shows who acts next. An ask on a task needs no `Waiting`
+message as well. When the user is on the task and nothing is needed yet, say so
+in one line and say what you expect to ask later, if anything.

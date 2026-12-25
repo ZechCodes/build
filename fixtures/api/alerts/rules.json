@@ -458,69 +458,6 @@
         "push": false,
         "in_raiser_thread": false
       }
-    },
-    {
-      "case": "a review assigned to the user on a task muted by default",
-      "alert": {
-        "raised_in": {
-          "level": "muted",
-          "level_set_by": "build",
-          "owner": "agent-1"
-        },
-        "raised_by": {
-          "kind": "build"
-        },
-        "assigned_to_user": true
-      },
-      "route": {
-        "holder": {
-          "kind": "user"
-        },
-        "push": true,
-        "in_raiser_thread": false
-      }
-    },
-    {
-      "case": "a review assigned to the user on a task its filer muted",
-      "alert": {
-        "raised_in": {
-          "level": "muted",
-          "level_set_by": "agent",
-          "owner": "agent-1"
-        },
-        "raised_by": {
-          "kind": "build"
-        },
-        "assigned_to_user": true
-      },
-      "route": {
-        "holder": {
-          "kind": "user"
-        },
-        "push": true,
-        "in_raiser_thread": false
-      }
-    },
-    {
-      "case": "a review assigned to the user on a task the user muted",
-      "alert": {
-        "raised_in": {
-          "level": "muted",
-          "level_set_by": "user",
-          "owner": "agent-1"
-        },
-        "raised_by": {
-          "kind": "build"
-        },
-        "assigned_to_user": true
-      },
-      "route": {
-        "holder": {
-          "kind": "user"
-        },
-        "push": false,
-        "in_raiser_thread": false
-      }
     }
   ],
   "comments": [

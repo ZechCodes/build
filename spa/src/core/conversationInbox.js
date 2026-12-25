@@ -4,7 +4,7 @@
 // the rows a filter hides.
 import { appIconCount, paintAppIcon } from "./appIconBadge.js";
 import { visibleProjectRows } from "./archivedProjectModel.js";
-import { alertsAt, alertsAtPlaces, alertsOnDevices } from "./attentionBubble.js";
+import { alertsAt, alertsAtPlaces, alertsOnDevices, hasAlerts } from "./attentionBubble.js";
 import { rowIdentityBadgeHtml } from "./environmentIdentity.js";
 import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
@@ -192,6 +192,13 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
 const foldedAlerts = (groups, expanded) => new Map(Object.entries(groups)
   .filter(([id]) => !expanded.has(id)).map(([id, rows]) => [id, alertsAtPlaces(rows.map(alertPlace))]));
 
+/** Whether the project's heading says an alert that no row listed in it does (#541). */
+function alertsBeyondRows(all, rows) {
+  if (!hasAlerts(all)) return false;
+  const listed = alertsAtPlaces(rows.map(alertPlace));
+  return all.asks > listed.asks || all.updates > listed.updates;
+}
+
 /** A project's heading counts everything in it, listed here or not. */
 const projectAlerts = (projects) => new Map(projects.map((project) =>
   [`project:${project.projectKey}`, alertsAt(project.deviceId, "project", project.id)]));
@@ -207,13 +214,15 @@ function projectProjection(status, catalog, projects, shell, options) {
   const names = new Map(projects.map(project => [project.key, project]));
   const cached = new Map(listed.map(project => [project.projectKey, project]));
   const metadata = new Map();
+  const headingAlerts = projectAlerts(listed);
   const expanded = new Set();
   for (const [id, groupRows] of Object.entries(result.groups)) {
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
     const label = projectGroupLabel(project, groupRows);
-    metadata.set(id, { projectKey, label, device: project?.shownDevice || "", tile: projectTile(cached.get(projectKey), project), actions: Boolean(project) });
+    metadata.set(id, { projectKey, label, device: project?.shownDevice || "", tile: projectTile(cached.get(projectKey), project), actions: Boolean(project),
+      headingCounts: alertsBeyondRows(headingAlerts.get(id), groupRows) });
     if (!shell.folds?.get(projectKey)) expanded.add(id);
   }
-  return { result, metadata, headingAlerts: projectAlerts(listed), options: { ...options, expanded } };
+  return { result, metadata, headingAlerts, options: { ...options, expanded } };
 }

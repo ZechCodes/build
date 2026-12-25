@@ -2,10 +2,10 @@
 // core/agentMenuModel.js decides what is listed and in what order;
 // core/toolbar.js mounts the menu and answers it.
 
-import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { alertsAt, bubbleOf } from "./attentionBubble.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH } from "./icons.js";
+import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH, ICON_WORKSPACE } from "./icons.js";
+import { newIcon } from "./newIcon.js";
 import { projectNameText } from "./projectDevice.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
@@ -15,7 +15,7 @@ const projectLabel = (group) => projectNameText(group.name, group.shownDevice);
 export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name ? projectLabel(group) : "this project"}`;
 const createLabel = (group) => (group ? `New workspace in ${projectLabel(group)}` : "New workspace…");
 
-const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
+const newAgentIcon = newIcon(ICON_AGENT);
 
 /** What stays put while the rows change: search, New agent and the footer. */
 export function agentMenuShellHtml(group, query) {
@@ -93,7 +93,7 @@ const currentMark = `<span class="tb-current" title="Current workspace"><span cl
 function workspaceEntry(group) {
   const open = esc(`Open workspace ${group.name}`);
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
-      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
+      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${ICON_WORKSPACE}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
       ${unreadBadgeHtml(0, group.name, { deviceId: group.deviceId, kind: "workspace", id: group.workspaceId })}
       ${group.current ? currentMark : ""}
       <span class="tb-workspace-tools">${agentCountsHtml(group.agentCounts)}

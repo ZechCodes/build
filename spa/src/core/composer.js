@@ -22,7 +22,7 @@ import {
   ICON_FILE_SPREADSHEET,
   ICON_FILE_TEXT,
   ICON_FILE_VIDEO,
-  ICON_LOCK,
+  ICON_SECRET,
   ICON_MIC,
   ICON_PAPERCLIP,
   ICON_SEND,
@@ -153,7 +153,7 @@ const chipHtml = (entry, index) => {
 const secretPlaceholderHtml = (entry, index) => {
   const label = esc(attachSecretAgainLabel(entry.name));
   return `<button type="button" class="composer-chip secret-chip ${esc(entry.status)}" data-index="${index}"
-    aria-haspopup="dialog" aria-expanded="false" aria-label="${label}"><span class="secret-chip-icon" aria-hidden="true">${ICON_LOCK}</span>
+    aria-haspopup="dialog" aria-expanded="false" aria-label="${label}"><span class="secret-chip-icon" aria-hidden="true">${ICON_SECRET}</span>
     <span class="secret-chip-label">${label}</span></button>`;
 };
 

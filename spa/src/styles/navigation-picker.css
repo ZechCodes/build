@@ -116,12 +116,8 @@
   :is([data-status="working"], [data-status="starting"]) > .tb-agent-icon { animation:tb-agent-pulse 1.8s ease-in-out infinite; }
 }
 @keyframes tb-agent-pulse { 50% { opacity:.5; } }
-/* An agent with a small + over its corner. That and a failed agent's ! are cut
-   out of the robot so the two never touch. */
-.tb-new-agent-icon { position:relative; display:flex; flex:none; color:var(--accent); }
-:is(.tb-new-agent-icon, [data-status="failed"] > .tb-agent-icon) > svg { mask-image:radial-gradient(circle at 15px 14px, transparent 5px, var(--ink) 5.5px); }
-.tb-new-agent-icon > span { position:absolute; right:-4px; bottom:-3px; }
-.tbmenu .tb-new-agent-icon > span > svg { width:10px; height:10px; stroke-width:4; }
+/* A failed agent's ! is cut out of the robot so the two never touch. */
+[data-status="failed"] > .tb-agent-icon > svg { mask-image:radial-gradient(circle at 15px 14px, transparent 5px, var(--ink) 5.5px); }
 .tb-background {
   display:flex; flex:1 1 auto; align-items:center; gap:8px; min-width:0; min-height:44px; padding-left:12px;
   color:var(--ink2); font-size:13px; cursor:pointer;

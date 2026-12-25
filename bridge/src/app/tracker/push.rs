@@ -130,10 +130,6 @@ fn moved_phrase(event: &TaskEvent) -> String {
     }
 }
 
-fn assigned_to_the_user(event: &TaskEvent) -> bool {
-    event.payload["assignee"]["kind"] == "user"
-}
-
 impl TaskWrite {
     /// Whether this write put news on the timeline that no alert announces,
     /// for a user who follows the task.
@@ -165,9 +161,6 @@ fn is_ordinary_news(comment: &TaskComment) -> bool {
     !matches!(comment.author, Actor::User) && !comment.raises_an_alert()
 }
 
-/// Work handed to the user is announced by Build's own ask about it.
 fn is_event_news(event: &TaskEvent) -> bool {
-    !matches!(event.actor, Actor::User)
-        && event_counts_as_unread(event)
-        && !assigned_to_the_user(event)
+    !matches!(event.actor, Actor::User) && event_counts_as_unread(event)
 }

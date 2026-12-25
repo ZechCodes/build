@@ -7,7 +7,11 @@
 // is shown, whether it is folded, and which unsent answers wait to be seen,
 // kept for the page's life.
 //
-//   const alerts = createAlertPanelSlot({ deviceId, nameOf });
+// Its button leads to the message or comment the alert was raised with (#538).
+// How to get there is the surface's: `goTo` is its own jump, which says itself
+// what went wrong.
+//
+//   const alerts = createAlertPanelSlot({ deviceId, nameOf, goTo });
 //   alerts.show(slot, place);
 //   place: { kind: "agent", agentId } | { kind: "task", taskId }
 
@@ -16,11 +20,15 @@ import { alertDraft, alertDrafts, loadAlertDrafts, onAlertDraftsChanged } from "
 import { isAsk } from "./alertModel.js";
 import { hasSomethingToSay, holderLabel, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
 import { heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn } from "./alertStore.js";
-import { alertSourceHref } from "./alertSource.js";
+import { alertLandsOn, alertSourceHref } from "./alertSource.js";
+import { alertTarget, isInPlace } from "./alertTarget.js";
 import { waitingText } from "./alertUnsent.js";
-import { onAlertWanted, takeWantedAlert } from "./alertWanted.js";
+import { landingDone, onAlertWanted, takeWantedAlert, wantedLanding } from "./alertWanted.js";
 import { setAttribute, setProps } from "./domPatch.js";
-import { ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT } from "./icons.js";
+import { ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_LOCATE } from "./icons.js";
+
+/** How long after landing a panel may still be replaced by the one it was for. */
+const REPLACED_WITHIN_MS = 1500;
 
 let panelsMounted = 0;
 const remembered = new Map(); // place → { id, index, folded, asked, noticed, waiting }
@@ -34,6 +42,7 @@ const frameHtml = (cardId) => `<div class="alert-panel-head">
       <span class="alert-panel-chevron" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
     </button>
     <a class="alert-panel-source" data-alert-source hidden></a>
+    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_LOCATE}</button>
     <div class="alert-panel-steps" data-alert-steps>
       <button type="button" class="btn mini ghost" data-alert-step="-1" aria-label="Previous alert" title="Previous alert">${ICON_CHEVRON_LEFT}</button>
       <span class="alert-panel-position" data-alert-position aria-live="polite"></span>
@@ -45,14 +54,19 @@ const frameHtml = (cardId) => `<div class="alert-panel-head">
   </button>
   <div id="${cardId}" data-alert-card></div>`;
 
+const GO_NAMES = { agent: "Go to message", task: "Go to comment" };
+
 const raisedHere = ({ source }, place) => (place.kind === "task" || source?.kind !== "task");
 
-function mountAlertPanel(host, { deviceId, place, nameOf }) {
+function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   const key = placeKey(deviceId, place);
   const cardId = `alert-panel-${++panelsMounted}`;
   let state = remembered.get(key) || { id: null, index: 0, folded: false };
   let alerts = [];
   let disposed = false;
+  let going = null; // { alertId }, while the surface is on its way there
+  let landing = null; // the wish this panel last took up (core/alertWanted.js)
+  let landedTimer = null;
 
   host.classList.add("alert-panel");
   host.setAttribute("role", "region");
@@ -63,7 +77,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf }) {
   function standFrame() {
     host.innerHTML = frameHtml(cardId);
     const part = (name) => host.querySelector(`[data-alert-${name}]`);
-    const parts = Object.fromEntries(["fold", "mark", "title", "source", "steps", "position", "back", "notice", "card"].map((name) => [name, part(name)]));
+    const parts = Object.fromEntries(["fold", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"].map((name) => [name, part(name)]));
     return { parts, card: mountAlertCard(parts.card, { deviceId, nameOf }) };
   }
 
@@ -90,12 +104,53 @@ function mountAlertPanel(host, { deviceId, place, nameOf }) {
     if (elsewhere) {
       setProps(parts.source, { textContent: `On #${alert.source.number}`, title: alert.title || "" });
       setAttribute(parts.source, "href", alertSourceHref(deviceId, alert));
+      setAttribute(parts.source, "data-lands-on", alertLandsOn(deviceId, alert));
     }
+    paintGo(parts.go, alert);
     setProps(parts.steps, { hidden: state.folded || alerts.length < 2 });
     setProps(parts.position, { textContent: `${state.index + 1} of ${alerts.length}` });
     host.classList.toggle("is-ask", isAsk(alert));
     host.classList.toggle("is-update", !isAsk(alert));
     host.classList.toggle("is-with-owner", Boolean(holder));
+  }
+
+  const targetHere = (alert) => {
+    const target = alertTarget(alert);
+    return isInPlace(target, place) ? target : null;
+  };
+
+  function paintGo(button, alert) {
+    const target = state.folded ? null : targetHere(alert);
+    setProps(button, { hidden: !target });
+    if (!target) return;
+    setProps(button, { title: GO_NAMES[target.kind] });
+    setAttribute(button, "aria-label", GO_NAMES[target.kind]);
+    if (going?.alertId === alert.id) setAttribute(button, "aria-busy", "true");
+    else button.removeAttribute("aria-busy");
+  }
+
+  /** Only the conversation moves: the card, its place and any answer stay. */
+  async function goToSource(alert) {
+    if (going?.alertId === alert.id) return;
+    const mine = { alertId: alert.id };
+    going = mine;
+    paint();
+    try { await goTo(targetHere(alert)); } finally {
+      if (going === mine) going = null;
+      paint();
+    }
+  }
+
+  /** A link that opened this place asked for one of its messages. Not within
+   *  the paint that found it, since going there paints the surface too. */
+  async function takeLanding() {
+    const wanted = wantedLanding(deviceId, place);
+    if (!wanted || wanted === landing) return;
+    landing = wanted;
+    await Promise.resolve();
+    if (disposed) return;
+    await goTo(wanted.target);
+    if (!disposed) landedTimer = setTimeout(() => landingDone(deviceId, wanted), REPLACED_WITHIN_MS);
   }
 
   function takeWanted() {
@@ -127,6 +182,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf }) {
       held: (id) => heldAlert(deviceId, id), resolving: (id) => isResolving(deviceId, id),
     }) : [];
     takeWanted();
+    void takeLanding();
     if (alerts.length) keep(standOnUnsent(alerts, state, { drafts: alertDrafts(deviceId), busy: isBusy() }));
     setProps(host, { hidden: !alerts.length });
     const alert = alerts[state.index];
@@ -139,6 +195,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf }) {
   }
 
   host.addEventListener("click", (event) => {
+    if (event.target.closest("[data-alert-go]")) return void goToSource(alerts[state.index]);
     const step = event.target.closest("[data-alert-step]");
     if (step) keep({ ...stepFrom(alerts, state, Number(step.dataset.alertStep)), asked: null });
     else if (event.target.closest("[data-alert-back]")) showWaiting();
@@ -160,6 +217,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf }) {
     refresh: paint,
     dispose() {
       disposed = true;
+      clearTimeout(landedTimer);
       stops.forEach((stop) => stop());
       clearFrame();
       host.hidden = true;
@@ -171,8 +229,10 @@ function mountAlertPanel(host, { deviceId, place, nameOf }) {
  * The panel of one surface. `show(slot, place)` stands it in `slot` for that
  * place, and only refreshes it while neither has changed, so a surface can say
  * it on every paint. `nameOf(agentId)` names an agent as the surface does.
+ * `goTo(target)` goes to a message or comment of this place
+ * (core/alertTarget.js), and settles once it is there or cannot be.
  */
-export function createAlertPanelSlot({ deviceId, nameOf = () => null }) {
+export function createAlertPanelSlot({ deviceId, nameOf = () => null, goTo = async () => {} }) {
   let shown = null; // { slot, key, panel }
 
   function dispose() {
@@ -186,7 +246,7 @@ export function createAlertPanelSlot({ deviceId, nameOf = () => null }) {
       const key = placeKey(deviceId, place);
       if (shown?.slot === slot && shown.key === key) return shown.panel.refresh();
       dispose();
-      shown = { slot, key, panel: mountAlertPanel(slot, { deviceId, place, nameOf }) };
+      shown = { slot, key, panel: mountAlertPanel(slot, { deviceId, place, nameOf, goTo }) };
     },
     dispose,
   };

@@ -11,6 +11,7 @@
 // panel and the project sheet both read it, so neither learns a variant name, a
 // label, an RPC shape or a locked look.
 
+import { ICON_WORKSPACE } from "./icons.js";
 import { watchSheetLifetime } from "./sheetLifetime.js";
 import { retainMarkup } from "./retainedMarkup.js";
 import { mountRiftInstall, riftInstallHtml } from "./riftInstall.js";
@@ -85,7 +86,7 @@ export function isolationFieldHtml(id) {
  *  sentence naming what each isolation gives you. */
 export function isolationPanelHtml() {
   return `<div class="panel">
-      <h3>🗂️ Work isolation</h3>
+      <h3>${ICON_WORKSPACE}Work isolation</h3>
       <div class="dim" style="font-size:13px;margin-bottom:10px">Rift uses copy-on-write checkouts that preserve the project's build caches. It needs the Rift CLI on this device. A git worktree shares the project's repository and starts empty.</div>
       ${isolationFieldHtml()}
       ${riftInstallHtml()}

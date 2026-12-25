@@ -10,7 +10,7 @@ scratch docs directory for this task:
 {docs_dir}
 
 For a task request that needs the user, follow the ask note below. Put the
-request on the task and link to it in the `Waiting` message.
+request on the task. An ask on a task needs no `Waiting` message as well.
 
 Settle the conversation before you plan. First answer, with `post_thread_message`,
 every question the reviewer has asked — in the goal above and in any unread

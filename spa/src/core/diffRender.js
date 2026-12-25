@@ -4,7 +4,7 @@
 // line is escaped.
 
 import { esc } from "./text.js";
-import { ICON_CHECK, ICON_EXTERNAL_LINK, ICON_MESSAGE_SQUARE } from "./icons.js";
+import { ICON_CHECK, ICON_EXTERNAL_LINK, ICON_COMMENT } from "./icons.js";
 import { highlightCode, langForPath } from "./highlight.js";
 import { isDotenvPath, maskedDiffCellHtml } from "./secrets.js";
 import { fileKey, firstLineOf, untouchedFold } from "./diff.js";
@@ -101,7 +101,7 @@ function foldClassOf(file, options) {
 
 function commentButtonHtml(commentable) {
   return commentable
-    ? `<button class="fcmt" title="Comment on this file" aria-label="Comment on this file">${ICON_MESSAGE_SQUARE}</button>`
+    ? `<button class="fcmt" title="Comment on this file" aria-label="Comment on this file">${ICON_COMMENT}</button>`
     : "";
 }
 

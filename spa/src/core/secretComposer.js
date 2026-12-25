@@ -4,7 +4,7 @@
 // one after submission or dismissal.
 
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_EYE, ICON_EYE_OFF, ICON_LOCK, ICON_PLUS, ICON_X } from "./icons.js";
+import { ICON_EYE, ICON_EYE_OFF, ICON_SECRET, ICON_PLUS, ICON_X } from "./icons.js";
 import { modalDialogHtml, openModal } from "./modal.js";
 import { secretExpiryButtonHtml, secretExpiryOptionsHtml, wireSecretExpiry } from "./secretExpiry.js";
 import { secretChipLabel } from "./secretLabels.js";
@@ -26,7 +26,7 @@ const secretChipHtml = (metadata, removable) => {
     ? `<button type="button" class="composer-chip-remove" data-secret-remove="${esc(id)}" aria-label="Remove ${esc(metadata.name || "secret")}">${ICON_X}</button>`
     : "";
   return `<div class="composer-chip secret-chip" data-secret-id="${esc(id)}">
-    <span class="secret-chip-icon" aria-hidden="true">${ICON_LOCK}</span>
+    <span class="secret-chip-icon" aria-hidden="true">${ICON_SECRET}</span>
     <span class="secret-chip-label">${esc(label)}</span>${remove}
   </div>`;
 };

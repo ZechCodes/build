@@ -546,7 +546,8 @@ fn conversation_prompt_says_where_the_user_is_talked_to() {
         REQUEST_ASK,
         "If the user must do the work themselves, also assign the task to kind: user.",
         "Use numbered steps with the exact URL or screen",
-        "A Waiting message links to the task that carries the ask.",
+        COMMENT_RESULT,
+        ASK_NEEDS_NO_WAITING,
     ] {
         assert!(says(&prompt, rule), "{rule:?} missing: {prompt}");
     }

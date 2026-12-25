@@ -371,10 +371,10 @@ fn an_agents_comment_on_a_watched_task_pushes_a_task_notify() {
     assert_eq!(pushed, vec![(id, TASK)]);
 }
 
-/// A move counts on the badge (#183), so it pushes. Handing the user the task
-/// raises Build's alert, whose own push says so once.
+/// A move counts on the badge (#183), so it pushes, and so does handing the
+/// user the task.
 #[test]
-fn a_move_on_a_watched_task_pushes_and_an_assignment_to_the_user_does_not() {
+fn a_move_and_an_assignment_on_a_watched_task_push() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, who, id) = watched_task(&root);
@@ -393,7 +393,7 @@ fn a_move_on_a_watched_task_pushes_and_an_assignment_to_the_user_does_not() {
             track: Some(false),
         },
     );
-    assert!(!sent(&mut state).contains(&(id, TASK)), "an assignment");
+    assert_eq!(sent(&mut state), [(id, TASK)], "an assignment");
 }
 
 /// A task the user is not watching has no badge to add to.
@@ -619,10 +619,9 @@ fn a_comment_pushes_the_task_title_and_the_first_line_said() {
     assert_eq!(content.url, format!("/app/#/tasks/{id}"));
 }
 
-/// No comment, so the news is the event, in a phrase. Work handed to the user
-/// is an alert's to announce.
+/// No comment, so the news is the event, in a phrase.
 #[test]
-fn a_move_pushes_a_phrase_and_an_assignment_to_the_user_nothing() {
+fn a_move_and_an_assignment_to_the_user_push_a_phrase() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, who, id) = watched_task(&root);
@@ -644,8 +643,8 @@ fn a_move_pushes_a_phrase_and_an_assignment_to_the_user_nothing() {
             track: Some(false),
         },
     );
-    // Build's ask about it is the one notification (`app::tests::alerts`).
-    assert_eq!(sealed(&mut state, TASK), Vec::new());
+    let assigned = sealed(&mut state, TASK).pop().flatten().expect("content");
+    assert_eq!(assigned.body, "Rail scroll assigned it");
 }
 
 /// The phrase table: every event that counts as news has words, and one

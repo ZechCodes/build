@@ -43,7 +43,7 @@ it("tells conversations from tasks by icon and says a row's status", () => {
   renderInboxGroups(list, model);
   const [chat, task] = list.querySelectorAll(".conversation-row");
   expect(chat.querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Chat, Idle");
-  expect(chat.querySelector(".conversation-icon svg").getAttribute("class")).toContain("lucide-circle-dot");
+  expect(chat.querySelector(".conversation-icon svg").getAttribute("class")).toContain("lucide-bot");
   expect(task.querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Idle");
   expect(task.querySelector(".conversation-icon svg").getAttribute("class")).toContain("lucide-square-check");
   expect(task.querySelector(".conversation-name").textContent).toBe("Ship it");
@@ -62,7 +62,7 @@ it("updates provider artwork without replacing the focused row", () => {
   const icon = (key) => list.querySelector(`[data-conversation-key="${key}"] .conversation-icon [data-harness-icon]`);
   expect(icon("a").dataset.harnessIcon).toBe("claude_adk");
   expect(icon("codex").dataset.harnessIcon).toBe("codex_app_server");
-  expect(icon("unknown").querySelector(".lucide-circle-dot")).not.toBeNull();
+  expect(icon("unknown").querySelector(".lucide-bot")).not.toBeNull();
   model.groups.unread[0] = { ...row, provider: "opencode" };
   renderInboxGroups(list, model);
   expect(document.activeElement).toBe(button);
@@ -95,7 +95,7 @@ it("offers three creation actions through a keyboard menu", () => {
   const actions = [...anchor.querySelectorAll('[role=menuitem]')];
   expect(actions.map(item => item.textContent.trim())).toEqual(["New Agent", "New Task", "New Project"]);
   expect(anchor.querySelector("button").getAttribute("aria-label")).toBe("Create an agent, task, or project");
-  expect(actions[2].querySelector(".lucide-folder-plus")).not.toBeNull();
+  expect(actions.map(item => item.querySelector(".new-icon > svg").classList[1])).toEqual(["lucide-bot", "lucide-square-check", "lucide-folders"]);
   actions[1].click();
   expect(change).toHaveBeenCalledWith("task");
   vi.unstubAllGlobals();

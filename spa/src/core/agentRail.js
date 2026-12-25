@@ -106,6 +106,8 @@ import { applyConversationReset, conversationResetSupportAddress, cachedConversa
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
 import { createUserMarksReader, userMarksAbove, userMarksSignature } from "./userMessageMarks.js";
 import { createUserMarkJump } from "./userMarkJump.js";
+import { createMessageJump } from "./messageJump.js";
+import { createArrivalMark } from "./arrivalMark.js";
 import {
   conversationRecordAddress,
   creationMessageHasArrived,
@@ -152,7 +154,7 @@ import {
   operationRowElement,
   paintThreadEntries,
   paintThreadKeepingPlace,
-  goToUserMessage,
+  goToMessage, goToUserMessage,
   jumpToUserMessage,
   showUserTickLoading,
   scheduleUserMessageTickSync,
@@ -227,6 +229,8 @@ import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
+import { ICON_AGENT } from "./icons.js";
+import { newIcon } from "./newIcon.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
@@ -655,16 +659,16 @@ const stripRunsAcross = () => chatOverlaysPage();
 /** The count over a bubble's face, hidden while nothing is waiting. The `+` is
  *  a control rather than a conversation, so nothing is ever waiting on it. */
 const bubbleCountHtml = (bubble) => {
-  if (bubble.type === "add") return "";
   const says = bubbleOf(bubble);
   if (!says) return `<span class="rail-count" hidden></span>`;
   return `<span class="rail-count${says.className}">${esc(says.mark)}</span>`;
 };
 
 /** A pattern IS the bubble's face, so it takes the label's place: a canvas for
- *  core/agentCanvas.js to paint into. The `+`, and the project's own initial,
- *  speak in a glyph and keep a label. */
+ *  core/agentCanvas.js to paint into. The project's own initial keeps a label,
+ *  and the bubble that adds an agent wears the agent's icon with a plus. */
 const bubbleFaceHtml = (bubble) => {
+  if (bubble.type === "add") return newIcon(ICON_AGENT);
   const count = bubbleCountHtml(bubble);
   if (bubble.pattern) return `<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
   return `<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
@@ -2618,6 +2622,7 @@ function mountRailOnContext(host, context, swap) {
 
   const alertPanel = createAlertPanelSlot({
     deviceId: context.deviceId, nameOf: (agentId) => conversationAgentLabels()[agentId],
+    goTo: (target) => goToAlertMessage(target),
   });
   const syncAlertPanel = (panel) => {
     const awaitedId = rememberedConversationIsLoading() ? selectedId : null;
@@ -3217,6 +3222,23 @@ function mountRailOnContext(host, context, swap) {
     notify: notifyError,
   });
 
+  /// To the message an alert was raised with (#538), whoever sent it.
+  const messageArrival = createArrivalMark("thread-message-target");
+  const goToAlertMessage = createMessageJump({
+    jump: userMarkJump,
+    load: loadHistoryUntil,
+    land(sequence) {
+      const row = goToMessage(host.querySelector("#rail-body"), sequence, { reveal: drawDownTo });
+      if (row) messageArrival.show(row);
+      return Boolean(row);
+    },
+    holds: (sequence) => deliveredSequenceOf() >= sequence && Boolean(host.querySelector("#rail-body .thread-items > [data-key]")),
+    visit() {
+      const asked = selectedId;
+      return () => standing() && asked === selectedId;
+    },
+  });
+
   /// Learn where the reader's messages above the window are, where the record
   /// does not say yet. The list lands in the record, which repaints the panel.
   const readOwedMarks = createUserMarksReader();
@@ -3581,6 +3603,7 @@ function mountRailOnContext(host, context, swap) {
       }, { olderItemsPrepended, activityChanged, ...landing });
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
+      messageArrival.keep(body);
       outgoingSends.land(controller, (operationId) => operationRowElement(body, built, operationId));
     });
     paintedPreview = { digests: built.previewDigests, newest };
@@ -5289,6 +5312,7 @@ function mountRailOnContext(host, context, swap) {
     bubbleTooltip.dispose();
     unregisterSyncThread();
     chatLanding.dispose();
+    messageArrival.clear();
     activityRuns?.dispose();
     activityRuns = null;
     for (const record of detailRecords.values()) record.dispose();

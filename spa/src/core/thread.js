@@ -1410,9 +1410,31 @@ export function goToUserMessage(within, key, { reveal = null, behavior = "smooth
   return true;
 }
 
-function scrollToUserMessage(thread, row, behavior) {
+function scrollToUserMessage(thread, row, behavior, room = 0) {
   const scroller = thread.closest(".rail-body, #tabbody") || thread.parentElement;
-  if (scroller) scrollWithin(scroller, row, { behavior, insets: { top: userMessageTopInset(scroller), bottom: 0 } });
+  if (scroller) scrollWithin(scroller, row, { behavior, insets: { top: userMessageTopInset(scroller) + room, bottom: 0 } });
+}
+
+/** Bring any message to the top, by its place in the thread (#538). Answers
+ *  its row, or null when it has none. */
+export function goToMessage(within, sequence, { reveal } = {}) {
+  const thread = within?.querySelector(".review-thread");
+  const drawn = () => thread?.querySelector(`.thread-items article.thread-message[data-sequence="${Number(sequence)}"]`) ?? null;
+  if (thread && !drawn()) reveal?.(sequence);
+  const row = drawn();
+  if (!row) return null;
+  openAround(row, thread);
+  scrollToUserMessage(thread, row, "auto", MESSAGE_ROOM);
+  return row;
+}
+
+/// Room above a message gone to, for the outline that marks it.
+const MESSAGE_ROOM = 12;
+
+function openAround(row, within) {
+  for (let node = row; node && node !== within; node = node.parentElement) {
+    if (node.tagName === "DETAILS") node.open = true;
+  }
 }
 
 /// A tick's row, drawn down to first when it is above the slice and the caller
@@ -1926,9 +1948,7 @@ export function revealThreadSequence(scroller, sequence) {
   if (!scroller || !Number.isFinite(wanted)) return false;
   const row = scroller.querySelector(`[data-sequence="${wanted}"], [data-thread-task-aliases~="${wanted}"]`);
   if (!row) return false;
-  for (let node = row; node && node !== scroller; node = node.parentElement) {
-    if (node.tagName === "DETAILS") node.open = true;
-  }
+  openAround(row, scroller);
   scrollWithin(scroller, row, { block: "center" });
   return true;
 }

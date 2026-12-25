@@ -1294,7 +1294,7 @@ mod tests {
             "Bring unresolved choices about irreversible actions, user-facing behavior or taste to the user as `Waiting`",
             "one question with the options and your recommendation",
             "Everything else stays on the task.",
-            "A `Waiting` thread message points to the task carrying the ask.",
+            "An ask on a task needs no `Waiting` message as well.",
             "`Working` is only for",
             "`Blocked` for when you cannot proceed",
         ] {
@@ -1412,6 +1412,7 @@ mod tests {
                 "when the user asks you directly in your thread and no task holds it yet, file it with `later: false`",
                 "**Who answers.** When the user comments on a task an agent holds, that agent answers.",
                 "**What starts muted.** A task you file, and an agent you create, starts muted",
+                crate::test_support::user_involvement::ASSIGNING_FOLLOWS,
                 // Rule 3: ask where both readers are.
                 "When a task came from outside this conversation, ask ON the task.",
                 "not this thread and not a message to whoever assigned it",
@@ -1504,7 +1505,8 @@ mod tests {
                 "Post a new comment for a later ask.",
                 "post the ask on the task as soon as you start waiting, then stop",
                 "When the user is on the task and nothing is needed yet, say so in one line",
-                "A Waiting message links to the task that carries the ask.",
+                COMMENT_RESULT,
+                ASK_NEEDS_NO_WAITING,
             ] {
                 assert!(says(template, rule), "{name} does not say {rule:?}");
             }

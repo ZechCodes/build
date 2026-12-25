@@ -21,13 +21,13 @@ import {
   WORKFLOW_ENTRY_KIND,
 } from "./agentSurfacesModel.js";
 import { mountFloatingPanels } from "./floatingPanels.js";
-import { ICON_CLIPBOARD, ICON_LIST_CHECKS, ICON_TERMINAL, ICON_USERS, ICON_WORKFLOW } from "./icons.js";
+import { ICON_AGENT, ICON_LIST_CHECKS, ICON_TASK, ICON_TERMINAL, ICON_WORKFLOW } from "./icons.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 
 const ICONS = {
-  [AGENT_ENTRY_KIND]: ICON_USERS,
+  [AGENT_ENTRY_KIND]: ICON_AGENT,
   [SHELL_ENTRY_KIND]: ICON_TERMINAL,
-  [TASKS_ENTRY_KIND]: ICON_CLIPBOARD,
+  [TASKS_ENTRY_KIND]: ICON_TASK,
   [WORKFLOW_ENTRY_KIND]: ICON_WORKFLOW,
   [CHECKLIST_ENTRY_KIND]: ICON_LIST_CHECKS,
 };

@@ -13,6 +13,7 @@
 // the fields, and the panel says so in a sentence instead of offering controls
 // it cannot save.
 
+import { ICON_WORKSPACE } from "./icons.js";
 import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 const PINNED_BY = Object.freeze({
@@ -55,7 +56,7 @@ const pinnedSentence = (pinned, setting) => (pinned ? `${PINNED_BY[setting]} set
  *  device last cached of it, has said. */
 export function workspaceLifecyclePanelHtml() {
   return `<div class="panel" data-workspace-lifecycle-setting>
-      <h3>🧹 Quiet workspaces</h3>
+      <h3>${ICON_WORKSPACE}Quiet workspaces</h3>
       <div class="dim" style="font-size:13px;margin-bottom:10px">A workspace with no agent turn, commit or file change for this long is quiet. The project agent is told, and merges it, deletes it or asks you.</div>
       <div data-lifecycle-controls>
         <label class="field-row" style="display:flex;gap:8px;align-items:center">

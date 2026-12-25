@@ -7,6 +7,7 @@
 // asked on its own page. Saved on every change: a preference with a Save button
 // is one people forget to press.
 
+import { ICON_AGENT } from "./icons.js";
 import { esc } from "./text.js";
 import { chosenProviderId } from "./agentChoice.js";
 import { harnessDefaultsFor, loadHarnessDefaults, saveDefaultHarness, saveHarnessDefault } from "./agentDefaults.js";
@@ -34,11 +35,12 @@ const ACCOUNT_BLURB =
 export function harnessDefaultsPanelHtml({
   prefix = "def",
   heading = "h3",
-  title = "🤖 Browser agent defaults",
+  title = "Browser agent defaults",
+  icon = ICON_AGENT,
   blurb = ACCOUNT_BLURB,
 } = {}) {
   return `<div class="panel" data-harness-defaults="${esc(prefix)}">
-      <${heading}>${esc(title)}</${heading}>
+      <${heading}>${icon}${esc(title)}</${heading}>
       <div class="dim" style="font-size:13px;margin-bottom:10px">${esc(blurb)}</div>
       <div id="${esc(prefix)}harnesses"><span class="dim" style="font-size:13px">loading…</span></div>
       <div class="field" style="max-width:340px;margin-top:12px">

@@ -1,18 +1,20 @@
 // The grouped Inbox owns no connection state. Its frame and its controls stay
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
-import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_AGENT, ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_PLUS, ICON_PROJECT, ICON_TASK } from "./icons.js";
 import { bubbleHtml, bubbleOf } from "./attentionBubble.js";
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
+import { createInboxJump } from "./inboxJump.js";
 import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
 import { deviceChipHtml, syncDeviceChip } from "./deviceChip.js";
 import { projectNameText } from "./projectDevice.js";
+import { newIcon } from "./newIcon.js";
 import { claimSurface, releaseSurface } from "./openSurface.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
@@ -30,9 +32,9 @@ const frames = new WeakMap(); // #inbox-list -> its mounted frame
 const paintedTiles = new WeakMap(); // tile slot -> the markup it shows
 
 const CREATE_ACTIONS = [
-  { id: "agent", label: "New Agent", icon: ICON_MESSAGE_CIRCLE },
-  { id: "task", label: "New Task", icon: ICON_SQUARE_CHECK },
-  { id: "project", label: "New Project", icon: ICON_FOLDER_PLUS },
+  { id: "agent", label: "New Agent", icon: newIcon(ICON_AGENT) },
+  { id: "task", label: "New Task", icon: newIcon(ICON_TASK) },
+  { id: "project", label: "New Project", icon: newIcon(ICON_PROJECT) },
 ];
 
 const CREATE_MENU_EDGE = 8;
@@ -55,7 +57,6 @@ export function mountInboxAdd(host, onChoose) {
     const option = host.querySelector(`[data-action="${id}"]`);
     option.dataset.inboxCreate = id;
     option.insertAdjacentHTML("afterbegin", icon);
-    option.querySelector("svg").setAttribute("aria-hidden", "true");
   }
   const menu = host.querySelector(".splitmenu");
   // The fourth action can arrive from a cache paint while the menu is open.
@@ -132,6 +133,7 @@ const eachMenu = (frame, act) => MENUS.forEach((name) => frame?.[name][act]());
 
 function mount(list) {
   eachMenu(frames.get(list), "dispose");
+  frames.get(list)?.jump.dispose();
   list.innerHTML = FRAME;
   const scroll = list.firstElementChild;
   const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
@@ -142,6 +144,7 @@ function mount(list) {
   for (const name of MENUS) scroll.addEventListener("keydown", frame[name].onKey);
   walkInboxWithArrows(scroll);
   watchTheFoot(frame);
+  frame.jump = createInboxJump(list, frame);
   frames.set(list, frame);
   return frame;
 }
@@ -291,4 +294,5 @@ export function renderInboxGroups(list, model) {
   eachMenu(frame, "settle");
   restoreFocus();
   restoreView();
+  frame.jump.sync();
 }

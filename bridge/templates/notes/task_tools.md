@@ -144,7 +144,9 @@ and do not reply unless the user replied to their comment.
 
 **What starts muted.** A task you file, and an agent you create, starts muted:
 its messages and alerts come to you, and you decide what the user needs. Pass
-`level` when you create it only if the user asked to hear from it directly. A
+`level` when you create it only if the user asked to hear from it directly.
+Assigning a task or review to the user switches it to messages, unless they
+picked its level. A
 task filed from something the user reported is not one they asked to follow.
 
 When a task came from outside this conversation, ask ON the task. A question
@@ -165,6 +167,11 @@ only to announce or forward that comment to anyone notified. Still read it
 with `read_comment` when it matters to you, act on the task, reply there when
 an answer is needed, and share meaningful new information. If you have none,
 end the turn without posting.
+The `comment_task` result says whether the user was notified and lists the
+agents notified. Do not post in your thread or message anyone it lists about
+the same comment, not even as `Waiting`: an ask on a task needs no thread
+message. A question the user asked in your thread is still answered there, and
+finished work still gets its one `Complete` or `Blocked`.
 A notice does not carry the comment. Read the words with
 `read_comment` when you care, or the whole timeline with `get_task`; ignore
 the line entirely when it is not about what you are waiting for. A comment on

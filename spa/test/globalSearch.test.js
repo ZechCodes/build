@@ -7,7 +7,7 @@ import { createGlobalSearch } from "../src/core/globalSearch.js";
 
 const at = (selector) => document.querySelector(selector);
 const row = (kind, key, name, more = {}) => ({
-  kind, key, name, context: "Build", status: "", badge: { key: "one/p", name: "Build" },
+  kind, key, name, context: "Build", status: "",
   finished: false, at: 0, hash: `#/${key}`, target: { key }, ...more,
 });
 const agents = (count) => Array.from({ length: count }, (_, index) => row("agent", `a${index}`, `Agent ${index}`, { at: 100 - index }));

@@ -1,4 +1,5 @@
 //! Reference-bearing comments share the ordinary tracker writer and the task claim receipt.
+use super::comment_audience::CommentAudience;
 use super::secret_receipts::{claim_descriptors, task_secret_store_message};
 use super::TaskWrite;
 use crate::api::{
@@ -77,6 +78,9 @@ impl AppState {
         let observation = snapshot.tracker_task_observation(task)?;
         let task = self.observed_task_json(request.project_id(), &observation);
         let mut reply = json!({"task":task, "comment":comment});
+        if comment.author.agent_id().is_some() {
+            reply["already_notified"] = CommentAudience::repeated_reply();
+        }
         reply["comment"]["secrets"] = json!(acceptance.secrets);
         Ok(with_opinion_guidance(reply, advisory))
     }
@@ -175,7 +179,11 @@ impl AppState {
             ..saved.clone()
         };
         let comment = json!(saved);
-        let mut reply = self.finish_task_write(project_id, write, observation, events);
+        let (mut reply, audience) =
+            self.finish_comment_write(project_id, write, observation, events);
+        if let Some(audience) = audience {
+            reply["already_notified"] = audience.reply();
+        }
         reply["comment"] = comment;
         if let Some(accepted) = acceptance {
             reply["comment"]["secrets"] = json!(accepted.secrets);

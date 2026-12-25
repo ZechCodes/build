@@ -341,7 +341,7 @@ function projectWorkerBubbles({ agents, selectedId, selectedKind, canAdd, projec
 }
 
 const addBubble = (kind, selectedKind) => ({
-  type: "add", id: "", label: "+", pattern: null, title: addAgentTitle(kind),
+  type: "add", id: "", label: "", pattern: null, title: addAgentTitle(kind),
   active: selectedKind === "add", unread: 0, working: false,
 });
 

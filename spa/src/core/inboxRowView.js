@@ -4,7 +4,7 @@
 // say no time: the name takes the space a clock would (#201).
 
 import { bubbleHtml, hasAlerts } from "./attentionBubble.js";
-import { ICON_ELLIPSIS, ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_ELLIPSIS, ICON_TASK } from "./icons.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { snoozeLabel } from "./snooze.js";
 import { deviceLineHtml } from "./deviceChip.js";
@@ -24,7 +24,7 @@ const taskPlace = (row, heldStatus) => [taskNumbers(row), row.statusLabel !== he
 const chatPlace = (row) => [row.detail || "Project", row.facts];
 
 const KINDS = Object.freeze({
-  task: { noun: "Task", icon: () => ICON_SQUARE_CHECK, name: (row) => row.title || row.name, place: taskPlace },
+  task: { noun: "Task", icon: () => ICON_TASK, name: (row) => row.title || row.name, place: taskPlace },
   chat: { noun: "Chat", icon: harnessIconHtml, name: (row) => row.name, place: chatPlace },
 });
 

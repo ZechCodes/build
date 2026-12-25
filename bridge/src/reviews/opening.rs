@@ -22,7 +22,7 @@ use super::records::Review;
 use super::{publication, receivers};
 use crate::api::v1::reviews::errors;
 use crate::store::{Store, StoreError};
-use crate::tracker::{Task, TaskEvent, TaskEventKind};
+use crate::tracker::{Actor, Assignee, Task, TaskEvent, TaskEventKind};
 use crate::workspace::Workspace;
 use std::path::PathBuf;
 

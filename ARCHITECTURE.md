@@ -3053,9 +3053,13 @@ store tests both run.
   (`RecordedLevel`; the setter never goes on the wire). The older `watched` is
   kept in step: true above `muted` for an agent, at `messages` only for a task.
   A record without a level reads it from `watched`, so no migration pass has to
-  finish before it is right. Only the user changes a level after creation. No
-  comment, assignment or mention follows a task any more. A level picked for a
-  conversation nobody is on yet waits on its roster (`first_agent_level`) for
+  finish before it is right. No comment or mention follows a task any more.
+  Only the user changes a level after creation, with one exception: a task or
+  review assigned to the user moves to `messages`, set by Build, unless they
+  picked its level (`bridge/src/tracker/given_to_user.rs`). It then comes up
+  unread and the phone hears of the assignment. Handing it on leaves the level
+  alone. `Store::follow_work_for_the_user` does the same once, silently, for
+  unfinished work assigned before #533. A level picked for a conversation nobody is on yet waits on its roster (`first_agent_level`) for
   the first agent.
 - **The table is the truth.** `bridge/src/store/alerts.rs` and its modules own
   the alert rows. A thread message or comment never stores its alert; reads add
@@ -3082,9 +3086,9 @@ store tests both run.
   workspace or project passes the `Actor` to the delete, which records it in the
   same transaction.
 - **Build's own alerts.** `alerts/conditions.rs` keeps one row per condition and
-  episode: a crash, a failed start, exhausted usage, an undelivered review, a
-  review or hands-on task waiting for the user. The last two reach the user
-  unless they muted that task themselves. A start that failed before there was
+  episode: a crash, a failed start, exhausted usage and an undelivered review.
+  Being assigned to the user raises nothing; every open takes back the asks an
+  older bridge raised for that, telling no agent. A start that failed before there was
   an agent is raised on the task. A failed start or delivery stays open while
   the same hand-off is retried, and ends when it arrives or the task goes to
   somebody else. A crash is an agent's process going away mid-turn on its own. A
@@ -7286,6 +7290,15 @@ level lets it through (any comment at `messages`, one with an alert at
 goes to, each by the name conversations use, plus its id when two share one.
 The line asks the reader not to announce or forward the comment to anyone
 notified. It is worked out when the comment is written and adds no notices.
+`comment_task` answers its author from the same audience as `already_notified`:
+`user`, the `agents` (id and name) and a `summary` that says, when the level
+kept the comment from the user, who got it or holds its alert instead.
+"Notified" means the notice was accepted for delivery, so an agent whose notice
+was refused is left out. An alert the raiser's own unmuted thread announces
+counts as notifying the user though the task is muted
+(`CommentDelivery::alert_announced`). A repeated call that finds its comment
+saved has only a `summary`: who the first call notified is not stored. The
+device's `tasks.comment` reply carries none of this.
 Each recipient still gets one notice per
 write through `post_from_build_and_wake`, with its session-generation check.
 `create_task` tracks by default, assignment tracks the assignee, and every
@@ -7943,6 +7956,18 @@ transport lock; Node resolves the binding's dependencies from `transport/js`.
 | `spa/src/terminal/` | ghostty-web terminal panes; `manager.js` owns the terminal session |
 | `spa/src/styles.css`, `spa/src/styles/*.css` | tokens and styles |
 | `spa/public/` | `theme-boot.js`, service worker, manifest, icons |
+
+### One icon per thing
+
+`core/icons.js` names each kind of thing the app shows for the thing, not for
+its glyph: `ICON_PROJECT`, `ICON_WORKSPACE`, `ICON_AGENT`, `ICON_TASK`,
+`ICON_REVIEW`, `ICON_SECRET` and the rest of its first section. Every surface
+that lists, opens or creates one uses that name. A button that creates one wears
+`newIcon(ICON_…)` (`core/newIcon.js`), the same icon with a small plus. The Git
+branch icon is for branches only, the folder for files, and the padlock for what
+is locked or private. Provider logos and task status marks are not in the set.
+`test/thingIcons.test.js` fails when a surface picks its own icon for one of
+them.
 
 ### Header navigation
 
@@ -9200,7 +9225,9 @@ Words written beside a staged secret are never sent without it.
   A reset, the history floor and dismissals trim the list with the window. The
   lit marker is matched by message, never by position. Pressing a marker above
   the window reads full pages into the record without drawing them, then goes
-  there once (`core/userMarkJump.js`). Without the capability the markers cover
+  there once (`core/userMarkJump.js`). An alert's button shares that jump
+  (`core/messageJump.js`), so one of them runs at a time and the last press
+  wins. Without the capability the markers cover
   the loaded messages only.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
@@ -10389,7 +10416,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 
 | Part | Files in `spa/src/core/` |
 | --- | --- |
-| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`) |
+| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`, `alertTarget.js`, `messageJump.js`, `arrivalMark.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
 | Answers | `alertActions.js` (the voice agent's too), `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
@@ -10401,6 +10428,17 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   alerts leave the conversation in view. A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and green
   for an update; one with its owner stays plain.
+- **To its message.** The card has a button to the message or comment the alert
+  was raised with (`alertTarget.js`), when that is in the chat or task on
+  screen. Each surface passes its own jump as `goTo`: the markers' in a chat, the
+  reply quotes' on a task. It loads what is missing, marks the row for a moment
+  and says when there is none. Only the conversation moves. Build's own alerts
+  have no message and no button. An alert raised elsewhere has a link instead.
+  That link and a Needs you row carry the message in `data-lands-on`, because a
+  chat's address names no message. The panel that mounts there takes it
+  (`alertWanted.js`) for up to 20 seconds, so a link opened in a new tab opens
+  the chat only. A comment's address names it, so its page needs no wish unless
+  it already stands at that address.
 - **Words.** An alert's line is markdown. `alertText.js` gives it to the card as
   HTML and to a row as plain words. The bridge cuts a line it takes from the
   message at 200 characters, so this file also ends a cut line at a whole word

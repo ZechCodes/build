@@ -316,7 +316,6 @@ impl<'a> Project<'a> {
         &self,
         source: &AlertSource,
         raised_by: &Actor,
-        assigned_to_user: bool,
     ) -> Result<Option<Standing>, StoreError> {
         let raiser = match raised_by.agent_id() {
             Some(id) => self.thread(id)?,
@@ -355,7 +354,6 @@ impl<'a> Project<'a> {
                     above_owner: owners.collect(),
                     raised_by: raised_by.clone(),
                     raiser_thread,
-                    assigned_to_user,
                 },
                 title: found.title,
                 raiser_owners,

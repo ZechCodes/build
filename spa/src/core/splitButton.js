@@ -60,7 +60,7 @@ function menuItemsHtml(options) {
 
 /** A menu in sections. Each group `{ id, label, options }` is headed by what
  *  it holds, and named for assistive tech by the group itself, so the heading
- *  is read once rather than twice. The conversation head's ⋮
+ *  is read once rather than twice. The conversation head's …
  *  (core/agentRail.js) is one: what the agent opened, then the conversation's
  *  settings, each of those a radio set. */
 function menuGroupsHtml(groups) {

@@ -50,7 +50,7 @@ it.each([
     const agentHead = page.locator(`${host}[data-conversation="agent"] .rail-head[data-hosted-chat-head]`);
     const message = page.locator(`${host} .thread-timeline > .chat-msg.user`).nth(10);
     await message.waitFor();
-    // Put a tinted message behind the glass near its upper edge.
+    // Put a tinted message under the solid head, near its upper edge.
     const overlap = await message.evaluate((row) => {
       const scroller = row.closest(".rail-body");
       const header = scroller.parentElement.querySelector(".rail-head").getBoundingClientRect();

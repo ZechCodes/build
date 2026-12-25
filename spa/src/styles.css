@@ -1343,7 +1343,7 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
    reader is, whichever hand put it there. */
 .splitmenu .mi:focus-visible { background:var(--accent-soft); outline:none; }
 /* ---- a menu in sections (core/splitButton.js `groupedMenuButtonMarkup`) ----
-   The conversation head's ⋮ (#124): what the agent opened, then the
+   The conversation head's … (#124): what the agent opened, then the
    conversation's settings. Each group is headed by what it holds — the
    heading says what the setting IS, so its rows can be bare values — and a
    rule stands between one group and the next. */

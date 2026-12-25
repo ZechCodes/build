@@ -99,11 +99,11 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
 }
 
 for (const width of [761, 1280]) {
-  it(`retains main's 16px desktop inset for the conversation at ${width}px`, async () => {
+  it(`gives the conversation's head the task head's 20px inset at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountAgentHeader(page, basePath);
-      expect(await page.locator(".rail-head").evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft))).toBe(16);
+      expect(await page.locator(".rail-head").evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft))).toBe(20);
     }, { width, height: 844 });
   }, 30_000);
 }

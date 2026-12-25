@@ -73,15 +73,22 @@ export function taskMetaHtml(task, context, live) {
 
 const requestLabel = (request) => `Request review from @${request.label}`;
 
-export function taskHeaderActionsHtml(task, context) {
-  const watch = context.watch ? watchButtonHtml(context.watch) : "";
+export function taskReviewRequestHtml(task, context) {
   const request = isFinished(task) ? null : taskReviewRequest(task, context);
   const requestAttrs = request ? ` aria-label="${esc(requestLabel(request))}" title="${esc(requestLabel(request))}"` : " hidden";
-  return `<div class="task-meta-actions">
-    <button type="button" class="btn mini task-review-request" data-task-request-review${requestAttrs}>Request review</button>
-    ${watch}<div data-task-level-menu></div><div data-task-more-menu>${moreMenu(task, context)}</div>
-  </div>`;
+  return `<button type="button" class="btn mini task-review-request" data-task-request-review${requestAttrs}>Request review</button>`;
 }
+
+const taskMenuButtonsHtml = (task, context) =>
+  `${context.watch ? watchButtonHtml(context.watch) : ""}<div data-task-level-menu></div><div data-task-more-menu>${moreMenu(task, context)}</div>`;
+
+/** The bell and the More menu alone, as the chat's bar holds them. */
+export const taskMenusHtml = (task, context) =>
+  `<div class="task-meta-actions">${taskMenuButtonsHtml(task, context)}</div>`;
+
+/** The full page's controls, in one row. */
+export const taskHeaderActionsHtml = (task, context) =>
+  `<div class="task-meta-actions">${taskReviewRequestHtml(task, context)}${taskMenuButtonsHtml(task, context)}</div>`;
 
 /** The page leaves out a priority nobody set; the chat keeps the chip as the
  *  way to set one. */
@@ -122,6 +129,8 @@ function keepLevelMenu(host, chooseLevel) {
     update(level) {
       if (watchButton) watchButton.hidden = level !== null;
       slot.hidden = !level;
+      // Until the cache answers, a bar can keep the bell's place (styles/chatHead.css).
+      slot.toggleAttribute("data-level-unread", level === undefined);
       if (!level) return;
       if (menu) { menu.update(levelMenu(level)); return; }
       slot.innerHTML = levelMenu(level);

@@ -2117,10 +2117,31 @@ also goes when the user speaks again (`build.speech_resumed`), and on Mute, Hold
 or a mode change. Pressing Answer or the talk button counts as the user asking,
 and permissions and confirmations stay the same.
 
+Nothing said before Mute, Hold or a mode change may be answered after it, even if
+the provider reports it later. Its server names the frame in which speech began,
+so the bridge compares that with where the microphone's audio last ended before it
+opened again (`heard.rs`), and gives earlier speech `spoken: false`. Speech over a
+running function or a reply can be over before the server reports it. It then
+gives no start, and the frame that the model last judged is used instead. Speech
+that went on across the mute counts as earlier. An open microphone never offers
+a report without speech, and hold to talk leaves one out for 5 s, so a short word
+in that time may go unanswered. The provider keeps all it heard, so an answer may
+still take earlier words into account.
+
 The bridge answers only the latest ignored speech, once, and waits until nothing
-is playing, running or being said. Later speech, a new reply or Hold ends the
-request. The provider's server drops one `response.create` for each reply that
-called functions, so `passed_over.rs` counts those and sends that many more.
+is playing, running or being said. A request sent during Hold is ignored, and
+later speech, a new reply or Hold ends one. The provider reports speech over a
+function or a reply a second time, and never that it ended, so for the bridge it
+ends when the model judges it.
+
+The text of a spoken update takes in what was heard before it, so it ends an
+earlier offer. Speech passed over before the update's reply begins is answered
+after that reply. The reply stays `unprompted`, and so does the answer, because
+the user spoke before they had heard the update. If the provider was too busy for
+the update, it adds it to the next answer, which is then `unprompted` too.
+
+The provider's server drops one `response.create` for each reply that called
+functions, so `passed_over.rs` counts those and sends that many more.
 The model's report is the same for speech and for noise, and the server's own
 speech report misses sounds shorter than about 0.3 s. A noise without one is
 passed on only while no reply has taken in what was heard since the microphone

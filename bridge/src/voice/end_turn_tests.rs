@@ -20,7 +20,7 @@ use tokio_tungstenite::{
 use super::edgeinstant::tests::{
     begin_synthetic_call, finish_synthetic_reply, send_synthetic_call, synthetic_provider_offered,
 };
-use super::{ToolDefinitions, VoiceService, BLOCK_BYTES};
+use super::{wire::BLOCK_BYTES, ToolDefinitions, VoiceService};
 
 const DEADLINE: Duration = Duration::from_secs(5);
 

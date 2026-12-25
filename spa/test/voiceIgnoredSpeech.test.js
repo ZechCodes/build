@@ -160,6 +160,35 @@ it.each([
   }
 });
 
+it.each([
+  ["Mute", ({ voice }) => { voice.setMuted(true); voice.setMuted(false); }],
+  ["Hold", ({ voice }) => { voice.setHold(true); voice.setHold(false); }],
+  ["a change of microphone mode", ({ voice }) => { voice.setMode("open"); voice.setMode("ptt"); }],
+])("takes no late report of what was said before %s for the next press", async (_reason, act) => {
+  // The bridge calls that report a noise, as it does a short word.
+  for (const reported of ["during", "after"]) {
+    const session = await live("ptt");
+    const { voice, bridge, answers } = session;
+    voice.press("button");
+    act(session);
+    voice.press("button");
+    if (reported === "during") bridge.onIgnored(noise(1));
+    voice.release("button");
+    if (reported === "after") bridge.onIgnored(noise(1));
+    expect(answers()).toEqual([]);
+
+    voice.press("button");
+    voice.release("button");
+    bridge.onIgnored(speech(2));
+    expect(answers()).toEqual([2]);
+    vi.advanceTimersByTime(5_000);
+    voice.press("button");
+    voice.release("button");
+    bridge.onIgnored(noise(3));
+    expect(answers()).toEqual([2, 3]);
+  }
+});
+
 it("answers nothing in Push to talk that was said with the microphone open", async () => {
   const { voice, bridge, answers } = await live();
   voice.setMode("ptt");

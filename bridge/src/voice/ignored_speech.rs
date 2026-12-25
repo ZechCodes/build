@@ -2,7 +2,7 @@
 //! drops one `response.create` for each reply that called functions, as the
 //! real one does.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
@@ -16,10 +16,16 @@ use tokio_tungstenite::{
 use super::edgeinstant::tests::{
     begin_assistant, send, send_synthetic_call, synthetic_provider_offered,
 };
-use super::{ToolDefinitions, VoiceService, BLOCK_BYTES, BLOCK_SAMPLES};
+use super::{wire::BLOCK_BYTES, ToolDefinitions, VoiceService, BLOCK_SAMPLES};
 
 const SPOKEN: &str = "speech_started speech_stopped ignore";
 const NOISE: &str = "ignore";
+/// Speech over a function or a reply is judged first, and reported afterwards.
+/// If it is over by then, the report has no start and its end is never reported.
+const OVER_A_FUNCTION: &str = "yield speech_started@0";
+const WORD_OVER_A_REPLY: &str = "yield speech_started speech_stopped speech_started@0";
+/// The length of the frames that the server hears.
+const FRAME_MS: u64 = 160;
 
 /// Both ends of one voice session, with the bridge between them.
 struct Session {
@@ -27,6 +33,7 @@ struct Session {
     model: WebSocketStream<TcpStream>,
     stream: Value,
     sent: u64,
+    opened: Instant,
     blocks: u64,
     turn: u64,
     dropped_requests: u64,
@@ -65,6 +72,7 @@ impl Session {
             model,
             stream: ready["stream"].clone(),
             sent: 0,
+            opened: Instant::now(),
             blocks: 0,
             turn: 0,
             dropped_requests: 0,
@@ -143,14 +151,23 @@ impl Session {
         )
     }
 
+    /// The server names the frame that each event is about. It is the latest
+    /// unless the event names one, as in `speech_started@2`.
     async fn hears(&mut self, events: &str) {
+        let latest = self.opened.elapsed().as_millis() as u64 / FRAME_MS + 1;
         for event in events.split(' ') {
+            let (event, frame) = event
+                .split_once('@')
+                .map_or((event, latest), |(event, at)| (event, at.parse().unwrap()));
             let event = match event {
-                "speech_started" | "speech_stopped" => {
-                    json!({"type":format!("input_audio_buffer.{event}")})
-                }
+                "speech_started" => json!({
+                    "type":"input_audio_buffer.speech_started", "audio_start_ms":frame * FRAME_MS,
+                }),
+                "speech_stopped" => json!({
+                    "type":"input_audio_buffer.speech_stopped", "audio_end_ms":frame * FRAME_MS,
+                }),
                 action => json!({
-                    "type":"edgeinstant.decision", "frame":9, "action":action,
+                    "type":"edgeinstant.decision", "frame":frame, "action":action,
                     "playback":self.waiting || self.replying, "waiting":self.waiting,
                     "probabilities":[0.2, 0.1, 0.7],
                 }),
@@ -165,13 +182,23 @@ impl Session {
     }
 
     async fn calls_a_function(&mut self) {
+        self.calls_a_function_and_shows().await;
+    }
+
+    async fn calls_a_function_and_shows(&mut self) -> Value {
         self.turn += 1;
         let arguments = json!({"query":"Layout"});
         send_synthetic_call(&mut self.model, self.turn, "find_tasks", &arguments).await;
         self.dropped_requests += 1;
         self.waiting = true;
         self.replying = false;
-        self.shown("response.function_call_arguments.done").await;
+        self.shown("response.function_call_arguments.done").await
+    }
+
+    /// The model calls a function in the reply it was last asked for. Returns
+    /// whether the page is told that nobody asked for it.
+    async fn calls_unprompted(&mut self) -> bool {
+        self.calls_a_function_and_shows().await.get("unprompted") == Some(&json!(true))
     }
 
     async fn begins(&mut self) {
@@ -222,6 +249,19 @@ impl Session {
                 _ => {}
             }
         }
+    }
+
+    /// Speech in frame 1 is over by the end of this.
+    async fn speaks_a_while(&mut self) {
+        for _ in 0..12 {
+            self.speak(1).await;
+        }
+    }
+
+    async fn mutes_and_unmutes(&mut self) {
+        self.opens_microphone(false).await;
+        self.opens_microphone(true).await;
+        assert_eq!(self.answers().await, 0);
     }
 
     async fn speak(&mut self, mark: u8) {
@@ -348,14 +388,66 @@ async fn an_answer_is_given_exactly_once_after_an_interruption() {
 
         // The user speaks while a function runs, and the model drops it.
         session.calls_a_function().await;
-        session.hears("yield").await;
+        session.hears(OVER_A_FUNCTION).await;
         session.drops_the_calls().await;
-        let id = session.ignores(SPOKEN).await;
+        assert_eq!(session.answers().await, 0);
+        session.hears(NOISE).await;
+        let (id, spoken) = session.ignored().await;
+        assert!(spoken);
         session.answer(id).await;
         assert_eq!(session.answers().await, 1);
         assert_eq!(session.dropped_requests, 0);
+        session.begins().await;
+
+        // One word stops this reply.
+        session.hears(WORD_OVER_A_REPLY).await;
+        session.ends("cancelled").await;
+        session.hears(NOISE).await;
+        let (id, spoken) = session.ignored().await;
+        assert!(spoken);
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 1);
     })
     .await;
+}
+
+/// Hold to talk asks for the answer after the button is let go, which can be
+/// before or after the model passes the speech over.
+#[tokio::test]
+async fn speech_over_a_function_or_a_reply_is_answered_in_hold_to_talk() {
+    for (over_a_function, let_go_first) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        within(async {
+            let mut session = Session::open().await;
+            if over_a_function {
+                session.calls_a_function().await;
+            } else {
+                session.begins().await;
+            }
+            session.opens_microphone(false).await;
+            session.opens_microphone(true).await;
+            session.speaks_a_while().await;
+            if let_go_first {
+                session.opens_microphone(false).await;
+            }
+            if over_a_function {
+                session.hears(OVER_A_FUNCTION).await;
+                session.drops_the_calls().await;
+            } else {
+                session.hears(WORD_OVER_A_REPLY).await;
+                session.ends("cancelled").await;
+            }
+            let id = session.ignores(NOISE).await;
+            if !let_go_first {
+                session.opens_microphone(false).await;
+            }
+            session.answer(id).await;
+            session.opens_microphone(true).await;
+            assert_eq!(session.answers().await, 1);
+        })
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -375,15 +467,77 @@ async fn an_answer_is_given_exactly_once_after_an_announcement() {
         session.ends("completed").await;
         assert_eq!(session.answers().await, 0);
 
+        // What the model passes over before the reply begins is answered after it.
+        session.announce("Task 8 is finished.").await;
+        assert_eq!(session.answers().await, 1);
+        let id = session.ignores(SPOKEN).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 0, "the announcement goes first");
+        session.begins().await;
+        assert_eq!(session.answers().await, 0);
+        session.ends("completed").await;
+        assert_eq!(session.answers().await, 1);
+        session.begins().await;
+        session.ends("completed").await;
+        assert_eq!(session.answers().await, 0);
+
         let id = session.ignores(SPOKEN).await;
         session.answer(id).await;
         assert_eq!(session.answers().await, 1);
         // The user asked for this one, so it may do what they say.
-        session.turn += 1;
-        let arguments = json!({"query":"Layout"});
-        send_synthetic_call(&mut session.model, session.turn, "find_tasks", &arguments).await;
-        let call = session.shown("response.function_call_arguments.done").await;
-        assert_eq!(call.get("unprompted"), None);
+        assert!(!session.calls_unprompted().await);
+    })
+    .await;
+}
+
+/// Until the user speaks, nothing may change after an announcement.
+#[tokio::test]
+async fn asking_for_an_answer_does_not_let_an_announcement_change_anything() {
+    within(async {
+        let mut session = Session::open().await;
+        session.hears("speech_started speech_stopped").await;
+        assert_eq!(session.answers().await, 0);
+        session.announce("Task 7 is finished.").await;
+        assert_eq!(session.answers().await, 1);
+        let id = session.ignores(NOISE).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 0);
+        assert!(session.calls_unprompted().await, "the announcement's reply");
+        session.result().await;
+        session.begins().await;
+        session.ends("completed").await;
+        assert_eq!(session.answers().await, 1);
+        assert!(
+            session.calls_unprompted().await,
+            "the user had spoken before they heard the announcement"
+        );
+        session.result().await;
+        session.begins().await;
+        session.ends("completed").await;
+
+        let id = session.ignores(SPOKEN).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 1);
+        assert!(!session.calls_unprompted().await);
+    })
+    .await;
+}
+
+/// The server keeps the text of an announcement that it is too busy for, and
+/// the next reply it is asked for speaks it.
+#[tokio::test]
+async fn an_answer_that_speaks_a_late_announcement_cannot_change_anything() {
+    within(async {
+        let mut session = Session::open().await;
+        session.announce("Task 7 is finished.").await;
+        assert_eq!(session.answers().await, 1);
+        let busy = json!({"type":"error", "error":{"type":"invalid_request_error",
+            "code":"conversation_already_has_active_response", "message":"busy"}});
+        send(&mut session.model, busy).await;
+        let id = session.ignores(SPOKEN).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 1);
+        assert!(session.calls_unprompted().await);
     })
     .await;
 }
@@ -422,6 +576,57 @@ async fn speech_from_before_the_microphone_was_muted_cannot_be_answered() {
         session.opens_microphone(true).await;
         session.answer(id).await;
         assert_eq!(session.answers().await, 0);
+    })
+    .await;
+}
+
+/// The model can take seconds to pass speech over, and its server can report
+/// that speech after the microphone has opened again.
+#[tokio::test]
+async fn speech_from_before_the_mute_is_not_offered_when_it_is_reported_late() {
+    for (before, after) in [
+        ("speech_started@1 speech_stopped@3", "ignore"),
+        ("speech_started@1", "speech_stopped@3 ignore"),
+        ("listen@1", "speech_started@1 speech_stopped@3 ignore"),
+        ("yield@3", "speech_started@0 ignore"),
+        (
+            "yield@3",
+            "speech_started@1 speech_stopped@3 speech_started@0 ignore",
+        ),
+    ] {
+        within(async {
+            let mut session = Session::open().await;
+            session.speaks_a_while().await;
+            session.hears(before).await;
+            assert_eq!(session.answers().await, 0);
+            session.mutes_and_unmutes().await;
+            session.hears(after).await;
+            assert_eq!(session.ignored().await, (1, false), "{before}, {after}");
+
+            session.speaks_a_while().await;
+            session.hears(SPOKEN).await;
+            assert_eq!(session.ignored().await, (2, true), "said since");
+            session.answer(2).await;
+            assert_eq!(session.answers().await, 1);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn speech_over_a_function_can_be_answered_long_after_a_mute() {
+    within(async {
+        let mut session = Session::open().await;
+        session.speaks_a_while().await;
+        session.mutes_and_unmutes().await;
+        session.calls_a_function().await;
+        session.speaks_a_while().await;
+        session.hears(OVER_A_FUNCTION).await;
+        session.drops_the_calls().await;
+        session.hears(NOISE).await;
+        assert_eq!(session.ignored().await, (1, true));
+        session.answer(1).await;
+        assert_eq!(session.answers().await, 1);
     })
     .await;
 }
@@ -495,6 +700,20 @@ async fn hold_withdraws_the_answer_and_ends_a_wait_for_dropped_functions() {
 }
 
 #[tokio::test]
+async fn an_answer_asked_for_while_voice_is_on_hold_is_not_given_after_it() {
+    within(async {
+        let mut session = Session::open().await;
+        session.hold(true, 1).await;
+        let id = session.ignores(SPOKEN).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 0);
+        session.hold(false, 2).await;
+        session.mutes_and_unmutes().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_announcement_waits_for_the_answer_and_for_function_results() {
     within(async {
         let mut session = Session::open().await;
@@ -537,8 +756,9 @@ async fn words_before_a_function_can_be_interrupted_while_they_still_play() {
         session
             .tell(json!({"kind":"playback.cut_ack", "turn":1, "samples":960}))
             .await;
+        session.hears("speech_started@0").await;
         session.drops_the_calls().await;
-        let id = session.ignores(SPOKEN).await;
+        let id = session.ignores(NOISE).await;
         session.answer(id).await;
         assert_eq!(session.answers().await, 1);
     })

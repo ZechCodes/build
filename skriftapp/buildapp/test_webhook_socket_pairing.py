@@ -10,7 +10,7 @@ import pytest_asyncio
 from buildapp.db_test_support import (
     create_skrift_tables,
     engine_for,
-    file_session_maker,
+    live_session_maker,
 )
 from buildapp.models import Device
 from buildapp.webhook_queue import AckResult, FinalOutcome, HookNotFound
@@ -57,7 +57,7 @@ REPLACEMENTS = [repair_device, recreate_device, recreate_a_microsecond_later]
 
 @pytest_asyncio.fixture
 async def sessions(tmp_path):
-    maker = file_session_maker(tmp_path / "queue.db")
+    maker = live_session_maker(tmp_path / "queue.db")
     await create_skrift_tables(engine_for(maker))
     yield maker
     await engine_for(maker).dispose()

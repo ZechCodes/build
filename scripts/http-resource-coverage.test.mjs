@@ -486,7 +486,8 @@ const sourceFingerprintParts = {
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
   // #538: an alert's button goes to its message through the markers' jump; no RPC, parameter or producer changes.
-  "core/agentRail.js": ["86cccb41", "6498a2de", "31c5bb6c", "4893afb4", "ec3dbdb3", "fe0a7f71", "d28a7adf", "d99fd945"],
+  // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
+  "core/agentRail.js": ["c854b274", "b4bc481f", "174bfd34", "830e02e5", "76c1b73e", "b9c33d97", "62310690", "d3166e5a"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -653,7 +654,8 @@ const sourceFingerprintParts = {
   "core/peerLink.js": ["5e5d7e8e", "f37c5c05", "b61c695e", "d2bf7059", "b5a26e01", "a44753aa", "10d98108", "0e6618a9"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   "core/projectAgentsCache.js": ["a7c5f4b5", "321ecafb", "b30fd292", "07302c6b", "1f62638a", "c16708ff", "94bfaa24", "4e46db17"],
-  "core/projectAgentSetting.js": ["534ea16c", "1951c0d2", "9bc6eae4", "30975f66", "173eaa77", "b01708ca", "368f4717", "c02488e1"],
+  // #568: the heading draws the robot again; its reads and writes are unchanged.
+  "core/projectAgentSetting.js": ["d7a730e9", "89492a02", "6caa5c03", "de70ec63", "aa3d5947", "63ede5d1", "a7cf9938", "6d46faa8"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   "core/projectConsole.js": ["0fa4c64d", "37fc0269", "c7ad6375", "319a8233", "cd85e0f0", "7370e348", "880d723b", "8f2adcfa"],
   // #277: calls the reading function its view hands it; names no method.
@@ -760,7 +762,8 @@ const sourceFingerprintParts = {
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
   // #467: wires the files of the task's own message as well as its comments'; the forwarded read is still only tasks.attachment.
-  "core/taskChatTranscript.js": ["0cc50bb6", "22feed30", "864493b1", "d9c625a6", "8e0cd5ce", "86c1aa6c", "1896c5e6", "204d4e40"],
+  // #568: compares the project's badge before repainting; RPC calls are unchanged.
+  "core/taskChatTranscript.js": ["7ae190b5", "dbc1cb05", "c2e621a3", "4b1080be", "8636e168", "2445f857", "5407858e", "12f1c8a3"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
@@ -820,13 +823,15 @@ const sourceFingerprintParts = {
   // and taskActionDispatch.js as tasks.update, tasks.close or tasks.reopen.
   // #506: the level menu wiring moved to taskLevelControl.js, shared with the task chat. Picks still go through levelChanges.js.
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
-  "core/trackerTaskPage.js": ["b14c9914", "6cf813fa", "d0d368e8", "121713a7", "8f2058a8", "25abf235", "82695288", "7f9b37fc"],
+  // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
+  "core/trackerTaskPage.js": ["224b55d3", "43b0f91f", "68d09b08", "3ee6b027", "e655086f", "d721504d", "01dfd035", "91e4042f"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
-  "core/trackerTasksPane.js": ["acc5716a", "b4803c56", "3120dca5", "701a25a2", "3e95e931", "ed741998", "5f5ccd9c", "cc74caeb"],
+  // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
+  "core/trackerTasksPane.js": ["7221291a", "05fd24ad", "c137b6b2", "5b13c5e3", "d301b822", "a475dc61", "36f0f911", "b9798fc7"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.

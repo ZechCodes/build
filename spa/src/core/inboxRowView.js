@@ -73,6 +73,7 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
     kind: row.kind,
     provider: row.kind === "task" ? null : row.provider,
     isProjectAgent: Boolean(row.isProjectAgent),
+    projectBadge: row.projectBadge ?? null,
     name: kindOf(row.kind).name(row),
     status,
     place: placeOf(row, { group, showProject, now }, status),

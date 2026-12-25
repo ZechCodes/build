@@ -213,12 +213,15 @@ async function expectHeaderSpacing(head, controlGap) {
   expect(gaps).toEqual({ filterToSearch: controlGap, searchToAdd: controlGap });
 }
 
+/** Icons are 15px and a badge 16px, the smallest its letters stay readable at. */
 async function expectIconSizes(icons, count) {
   const sizes = await icons.evaluateAll(nodes => nodes.map(node => {
     const { width, height } = node.getBoundingClientRect();
-    return [width, height];
+    const due = node.matches(".identity-badge") ? 16 : 15;
+    return { width, height, due };
   }));
-  expect(sizes).toEqual(Array.from({ length: count }, () => [15, 15]));
+  expect(sizes).toHaveLength(count);
+  for (const { width, height, due } of sizes) expect([width, height]).toEqual([due, due]);
 }
 
 it.each([1280, 390, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
@@ -351,8 +354,8 @@ for (const width of [1280, 390]) {
         .toBe(await page.locator("#inbox-rail").evaluate(background));
       const unreadIcons = list.locator("#group-unread .conversation-icon");
       expect(await unreadIcons.nth(0).locator("svg.lucide-square-check").isVisible()).toBe(true);
-      expect(await unreadIcons.nth(1).locator('[data-harness-icon="project"] svg.lucide-folders').isVisible()).toBe(true);
-      expect(await unreadIcons.nth(2).locator('[data-harness-icon="project"] svg.lucide-folders').isVisible()).toBe(true);
+      expect(await unreadIcons.nth(1).locator('[data-harness-icon="project"] .identity-badge').isVisible()).toBe(true);
+      expect(await unreadIcons.nth(2).locator('[data-harness-icon="project"] .identity-badge').isVisible()).toBe(true);
       expect(await list.locator("#group-unread .conversation-count").allTextContents()).toEqual(["3", "1", "2"]);
       expect(await list.locator("#group-unread .conversation-context").allTextContents())
         .toEqual(["Build · #12 · Ready", "Build · Project", "Notes · Project"]);

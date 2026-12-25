@@ -8,6 +8,7 @@ import { timelineRows } from "../src/core/trackerTimeline.js";
 import { taskPageHtml } from "../src/core/trackerTaskRender.js";
 import { taskInfoHtml } from "../src/core/trackerTaskInfo.js";
 import { taskLinkRows } from "../src/core/trackerLinks.js";
+import { projectBadgeAt } from "../src/core/environmentIdentity.js";
 import { taskNoticeLineHtml } from "../src/core/trackerNotice.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { taskCardHtml } from "../src/core/trackerBoardRender.js";
@@ -16,6 +17,7 @@ const DEVICE = "dev-1";
 const PROJECT = "proj-1";
 const AGENT = "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E";
 const place = { deviceId: DEVICE, projectId: PROJECT, projectKey: "dev-1|proj-1" };
+const project = { id: PROJECT, name: "Build", deviceId: DEVICE, projectKey: place.projectKey };
 const workspace = { workspace_id: "ws-3f2a91c4", id: "ws-3f2a91c4", name: "spa-flaky-tests", projectKey: place.projectKey };
 
 const renderCached = async (feed = { workspaces: [workspace] }) => {
@@ -24,6 +26,7 @@ const renderCached = async (feed = { workspaces: [workspace] }) => {
   const context = {
     ...place,
     projectName: "Build",
+    projectBadge: projectBadgeAt(feed, place.projectKey),
     identities: record.task.identities,
     rows: timelineRows(record.timeline),
     links: taskLinkRows(record.task, place, feed),
@@ -127,15 +130,15 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelector(".task-comment .task-entry-head strong").textContent).toBe("spa-flaky-tests · Agent 1");
   });
 
-  it("links the project agent to the project and draws the project icon", async () => {
+  it("links the project agent to the project and draws the project's badge", async () => {
     const task = structuredClone(answer.result.task);
     task.assignee = { kind: "agent", agent_id: "project-01M2SCB" };
     const timeline = [{ type: "comment", id: "tc-project", author: task.assignee, body: "Ready.", created_at: "2026-09-19T10:12:00Z" }];
     await writeTaskRecord(DEVICE, PROJECT, answer.params.task_id, taskRecord(task, timeline));
-    const host = await renderCached();
+    const host = await renderCached({ workspaces: [workspace], projects: [project] });
     expect(host.querySelector(".task-comment .task-entry-head a").textContent).toBe("Build");
     expect(host.querySelector(".task-comment .task-entry-head a").getAttribute("href")).toContain("/project/proj-1");
-    expect(host.querySelector('.task-comment .task-avatar [data-harness-icon="project"]')).not.toBeNull();
+    expect(host.querySelector('.task-comment .task-avatar [data-harness-icon="project"] .identity-badge')).not.toBeNull();
   });
 
   it("names a deleted project agent without an agent route", async () => {

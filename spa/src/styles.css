@@ -2552,6 +2552,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
   color:var(--text, var(--ink)); font-size:9px; font-weight:700; line-height:1; text-transform:uppercase; }
 .chat-avatar :is(.rail-harness-icon, svg) { width:12px; height:12px; }
+/* The badge is a filled square already, and takes the whole slot. */
+.chat-avatar:has(.identity-badge) { border:0; border-radius:3px; background:none; }
 .chat-avatar.is-user { background:var(--mint); border-color:var(--mint); color:var(--on-mint); }
 /* Paint through both gutters and keep the grid at the shared text edge. The
    block inset keeps the head and the delivery line off the tint's edges. The
@@ -2565,7 +2567,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   background:color-mix(in srgb, var(--mint) 12%, var(--chat));
 }
 .chat-msg.user > .thread-comment-card { margin-inline:-6px; padding:4px 6px; }
-/* An agent standing in the project, known only by name: a squared initial. */
+/* An agent that wrote in from the project: a squared initial. */
 .chat-avatar.is-project { border-radius:4px; }
 .chat-msg > :is(.chat-msg-head, .thread-from) { grid-column:2; grid-row:1; }
 .chat-msg-head { display:flex; align-items:baseline; gap:8px; min-width:0; min-height:20px; line-height:20px; }

@@ -20,7 +20,7 @@ from buildapp.db_test_support import (
     asgi_app,
     create_skrift_tables,
     engine_for,
-    file_session_maker,
+    live_session_maker,
 )
 from buildapp.models import Device
 from buildapp.clock import utc_now
@@ -67,7 +67,7 @@ def client(tmp_path, monkeypatch):
         "dependencies",
         {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
     )
-    maker = file_session_maker(tmp_path / "app.db")
+    maker = live_session_maker(tmp_path / "app.db")
     app = asgi_app([WebhookSocketController], session_maker=maker)
     app.state.webhook_queue = queue_over(maker, FakeClock())
     with TestClient(app=app, raise_server_exceptions=False) as test_client:
@@ -242,7 +242,7 @@ def test_the_proof_must_be_fresh(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_startup_runs_the_sweep_and_shutdown_stops_it(tmp_path, monkeypatch):
     swept = asyncio.Event()
-    maker = file_session_maker(tmp_path / "app.db")
+    maker = live_session_maker(tmp_path / "app.db")
 
     async def sweep(sessions, _now):
         assert sessions is maker
@@ -271,7 +271,7 @@ async def test_startup_during_a_rotation_keeps_checking_the_key_and_shutdown_sto
     tmp_path, monkeypatch, app_secret
 ):
     monkeypatch.setattr(provider, "ROTATION_CHECK_EVERY", 0.01, raising=False)
-    maker = file_session_maker(tmp_path / "app.db")
+    maker = live_session_maker(tmp_path / "app.db")
     await create_skrift_tables(engine_for(maker))
     restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
     app = Litestar(route_handlers=[WebhookSocketController])
@@ -293,7 +293,7 @@ async def test_startup_during_a_rotation_keeps_checking_the_key_and_shutdown_sto
 
 @pytest.mark.asyncio
 async def test_startup_with_one_app_secret_schedules_no_key_check(tmp_path, app_secret):
-    maker = file_session_maker(tmp_path / "app.db")
+    maker = live_session_maker(tmp_path / "app.db")
     await create_skrift_tables(engine_for(maker))
     app = Litestar(route_handlers=[WebhookSocketController])
     app.state.session_maker_class = maker
@@ -348,7 +348,7 @@ def test_first_socket_use_authenticates_and_queues_in_its_own_apps_database(
         "dependencies",
         {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
     )
-    makers = [file_session_maker(tmp_path / f"{name}.db") for name in "ab"]
+    makers = [live_session_maker(tmp_path / f"{name}.db") for name in "ab"]
     apps = [socket_app(app_over, maker) for maker in makers]
     with TestClient(app=apps[0]) as first, TestClient(app=apps[1]) as second:
         _user, device, key = run(first, paired)
@@ -376,7 +376,7 @@ def cold_client(tmp_path, monkeypatch, app_secret):
         "dependencies",
         {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
     )
-    maker = file_session_maker(tmp_path / "app.db")
+    maker = live_session_maker(tmp_path / "app.db")
     with TestClient(app=socket_app(default_key_app, maker)) as test_client:
         yield test_client
 
@@ -423,7 +423,7 @@ async def test_startup_expires_calls_in_each_apps_own_database_without_the_finge
     tmp_path, monkeypatch, app_over
 ):
     monkeypatch.delenv("SECRET_KEY", raising=False)  # nothing to open a key with
-    makers = [file_session_maker(tmp_path / f"{name}.db") for name in "ab"]
+    makers = [live_session_maker(tmp_path / f"{name}.db") for name in "ab"]
     apps = [
         app_over(maker, route_handlers=[WebhookSocketController]) for maker in makers
     ]

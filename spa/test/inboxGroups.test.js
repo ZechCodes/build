@@ -39,6 +39,28 @@ describe("unread conversations (#303)", () => {
   });
 });
 
+describe("levels and alerts (#578)", () => {
+  const asks = { asks: 1, updates: 0 };
+  const task = (key, over = {}) => row(key, { kind: "task", level: "alerts", watched: false, ...over });
+  const old = { done: true, doneAtMs: NOW - DONE_VISIBLE_MS };
+
+  it("lists a task at Alerts, in Unread while its alert is open, and never a muted one", () => {
+    const rows = [task("asking", { alerts: asks }), task("quiet"), task("muted", { level: "muted" }), row("unwatched", { watched: false })];
+    const result = createInboxGroups().project(rows, opts());
+    expect(keys(result)).toMatchObject({ unread: ["asking"], idle: ["quiet"] });
+    expect(result.matchCount).toBe(2);
+    expect(result.totalUnread).toBe(0);
+  });
+
+  it.each(["alerts", "messages"])("brings a finished task at %s up only while its alert is open", (level) => {
+    const at = { level, watched: level === "messages" };
+    const rows = [task("asks", { ...old, ...at, alerts: asks }), task("aged", { ...old, ...at }), task("recent", { ...at, done: true, doneAtMs: NOW })];
+    const result = createInboxGroups().project(rows, opts());
+    expect(keys(result)).toMatchObject({ unread: ["asks"], idle: [], done: ["recent"] });
+    expect(projectInboxGroups(result, [], opts()).matchedRows.map((r) => r.key)).toEqual(["asks"]);
+  });
+});
+
 describe("classification", () => {
   it("keeps a discarded task out of Done and Unread while retaining recent history", () => {
     const closed = row("closed", { kind: "task", closed: true, closedAtMs: NOW, unreadCount: 3 });

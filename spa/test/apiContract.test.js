@@ -480,12 +480,19 @@ const current = parse(versions.current);
 const manifestNames = readdirSync(apiDirectory).filter((name) => /^verbs-.*\.json$/.test(name));
 const manifest = manifestNames.length === 1 ? readJson(apiDirectory + manifestNames[0]) : null;
 
+/** Minors given to a change that has not landed: 3.71 is Voice's (#475). Take
+ *  one off once it has its manifest. `api_contract.rs` has the same list. */
+const HELD_MINORS = ["3.71"];
+const onlyHeldBetween = (was, now) => Array.from({ length: now.minor - was.minor - 1 }, (_, index) => `${now.major}.${was.minor + 1 + index}`)
+  .every((minor) => HELD_MINORS.includes(minor));
+
 /** Whether `previous` is the release right before `current`: the minor before
  *  it, or for a new major's first minor, any release of the major before — or,
- *  for a later patch of that first minor, its own first release. */
+ *  for a later patch of that first minor, its own first release. A held minor
+ *  is stepped over. */
 function directlyPrecedes(previous, current_) {
   const [was, now] = [parse(previous), parse(current_)];
-  if (now.minor !== 0) return was.major === now.major && was.minor + 1 === now.minor;
+  if (now.minor !== 0) return was.major === now.major && was.minor < now.minor && onlyHeldBetween(was, now);
   const firstRelease = was.major === now.major && was.minor === 0 && was.patch < now.patch;
   return was.major + 1 === now.major || firstRelease;
 }

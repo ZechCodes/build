@@ -1137,15 +1137,24 @@ fn previous_release_manifest() -> Value {
 
 /// Whether `previous` is the release right before `current`: the minor before
 /// it, or for a new major's first minor, any release of the major before — or,
-/// for a later patch of that first minor, its own first release.
+/// for a later patch of that first minor, its own first release. A minor held
+/// for another change ([`HELD_MINORS`]) is stepped over.
 fn directly_precedes(previous: (u64, u64, u64), current: (u64, u64, u64)) -> bool {
     match current {
         (major, 0, patch) => {
             previous.0 + 1 == major || (previous.0, previous.1) == (major, 0) && previous.2 < patch
         }
-        (major, minor, _) => (previous.0, previous.1 + 1) == (major, minor),
+        (major, minor, _) => {
+            previous.0 == major
+                && previous.1 < minor
+                && (previous.1 + 1..minor).all(|skipped| HELD_MINORS.contains(&(major, skipped)))
+        }
     }
 }
+
+/// Minors given to a change that has not landed: 3.71 is Voice's (#475). Take
+/// one off once it has its manifest. `apiContract.test.js` has the same list.
+const HELD_MINORS: [(u64, u64); 1] = [(3, 71)];
 
 /// Whether `current` may serve less than `previous` did: only the first
 /// release of a new major, which is what makes it one. A later patch of it
@@ -1159,6 +1168,8 @@ fn a_new_major_follows_any_release_of_the_one_before() {
     assert!(directly_precedes((1, 30, 0), (2, 0, 0)));
     assert!(directly_precedes((1, 29, 2), (1, 30, 0)));
     assert!(!directly_precedes((1, 28, 0), (1, 30, 0)));
+    assert!(directly_precedes((3, 70, 0), (3, 72, 0)), "3.71 is held");
+    assert!(!directly_precedes((3, 69, 0), (3, 72, 0)));
     assert!(!directly_precedes((1, 30, 0), (3, 0, 0)));
     assert!(!directly_precedes((1, 30, 0), (2, 1, 0)));
     assert!(directly_precedes((2, 0, 0), (2, 0, 1)));

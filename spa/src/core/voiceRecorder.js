@@ -122,18 +122,19 @@ export function createVoiceRecorder({
     move({ phase: "recording", startedAt: session.startedAt, maxMs });
   }
 
+  /** The microphone's lease, or null with the reason shown. */
+  function takeMicrophone() {
+    const lease = supported ? acquireMicrophone("voice message") : null;
+    if (lease && !lease.busy) return lease;
+    move({ phase: "idle", error: lease ? `Stop the ${lease.busy} to record a message.` : "This browser cannot record audio." });
+    return null;
+  }
+
   /** `maxMs` ends the recording by itself after that long. */
   async function start({ maxMs = null } = {}) {
     if (current.phase !== "idle") return;
-    if (!supported) {
-      move({ phase: "idle", error: "This browser cannot record audio." });
-      return;
-    }
-    const lease = acquireMicrophone("voice message");
-    if (lease.busy) {
-      move({ phase: "idle", error: `Stop the ${lease.busy} to record a message.` });
-      return;
-    }
+    const lease = takeMicrophone();
+    if (!lease) return;
     micLease = lease;
     const mine = ++attempt;
     move({ phase: "requesting" });

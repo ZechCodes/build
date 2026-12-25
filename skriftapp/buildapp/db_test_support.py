@@ -10,8 +10,9 @@ these live in ``conftest.py``."""
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -59,6 +60,17 @@ def file_session_maker(database: Path) -> async_sessionmaker[AsyncSession]:
     """Independent connections to one throwaway file, for competing transactions."""
     engine = _new_engine(f"sqlite+aiosqlite:///{database}")
     return session_maker_for(engine)
+
+
+def live_session_maker(database: Path) -> async_sessionmaker[AsyncSession]:
+    """``file_session_maker`` for tests that hang up on a live socket session.
+
+    Hanging up can cancel a query, and SQLite then holds its read lock until the
+    dead cursor is garbage collected. WAL mode keeps a reader from blocking a commit,
+    as in production's PostgreSQL. Two writers still conflict."""
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+    return file_session_maker(database)
 
 
 def postgres_proof_engine(url: str | URL) -> AsyncEngine:

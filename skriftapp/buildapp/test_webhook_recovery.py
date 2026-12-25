@@ -15,8 +15,8 @@ from sqlalchemy.exc import OperationalError
 from buildapp.db_test_support import (
     create_skrift_tables,
     engine_for,
-    file_session_maker,
     in_memory_session_maker,
+    live_session_maker,
 )
 from buildapp.test_webhook_crypto import _decode_plaintext, _open
 from buildapp.test_webhook_intake import BODY, World, app_for, post
@@ -40,7 +40,7 @@ pytestmark = pytest.mark.asyncio
 async def replicas(tmp_path):
     """Two replicas: separate engines and queues over one database file."""
     database = tmp_path / "shared.db"
-    first, second = file_session_maker(database), file_session_maker(database)
+    first, second = live_session_maker(database), live_session_maker(database)
     await create_skrift_tables(engine_for(first))
     yield first, second
     await engine_for(first).dispose()

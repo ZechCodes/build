@@ -2,6 +2,7 @@
 // reader, shown and set in one place (#575). A task's page, a task's chat and
 // an agent's chat all wear this one. A device that keeps no levels has the
 // watch eye here instead.
+import { setHidden } from "../dom.js";
 import { LEVEL_COPY, LEVEL_ICONS, levelMenuGroup, levelOfOptionId } from "./attentionLevel.js";
 import { keepSplitMenu } from "./keptSplitMenu.js";
 import { menuButtonMarkup } from "./splitButton.js";
@@ -42,14 +43,14 @@ export function mountLevelBell(host, { onPick, onWatch, placement }) {
   const paintEye = (level, watch) => {
     const wanted = level === null && watch !== null;
     if (wanted && watch) standEye(watch);
-    if (eye) eye.hidden = !wanted;
+    if (eye) setHidden(eye, !wanted);
   };
 
   return {
     host,
     update(level, watch) {
       paintEye(level, watch);
-      slot.hidden = !level;
+      setHidden(slot, !level);
       // Until the cache answers, a bar can keep the bell's place (styles/chatHead.css).
       slot.toggleAttribute("data-level-unread", level === undefined);
       if (!level) return;

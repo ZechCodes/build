@@ -30,7 +30,7 @@ describe("whether a recipient can take a recording", () => {
   });
 
   it("refuses until the machine has said what it offers", () => {
-    expect(voiceAvailability(null, agent()).enabled).toBe(false);
+    expect(voiceAvailability(null, agent())).toMatchObject({ enabled: false, unknown: true });
   });
 });
 
@@ -51,6 +51,13 @@ describe("who hears a recording left on a task", () => {
 
   it("reads the project's own agent as its pinned one", () => {
     expect(on({ kind: "project_agent" }).enabled).toBe(true);
+  });
+
+  it("needs no list of models to know that nobody listens", () => {
+    const task = { assignee: { kind: "user" } };
+    expect(taskVoiceAvailability({ catalog: null, feed, projectKey: "dev-1:proj-1", task }).unknown).toBeUndefined();
+    const held = { assignee: { kind: "project_agent" } };
+    expect(taskVoiceAvailability({ catalog: null, feed, projectKey: "dev-1:proj-1", task: held }).unknown).toBe(true);
   });
 
   it.each([[null], [{ kind: "user" }], [{ kind: "agent", agent_id: "agent-gone" }]])("needs an agent on the task: %j", (assignee) => {

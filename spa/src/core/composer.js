@@ -285,10 +285,10 @@ export function paintPrimaryButton(send, { action, label, disabled }) {
 }
 
 /// Hidden until `core/composerVoice.js` knows the recipient can listen.
-const voiceControlHtml = (parts) =>
+export const voiceControlHtml = (parts) =>
   `<button type="button" class="composer-mic" id="${esc(parts.mic)}" hidden>${ICON_MIC}</button>`;
 
-const voicePanelHtml = (parts) => `<div class="composer-voice" id="${esc(parts.voice)}" role="group" aria-label="Voice message" tabindex="-1" hidden></div>
+export const voicePanelHtml = (parts, label = "Voice message") => `<div class="composer-voice" id="${esc(parts.voice)}" role="group" aria-label="${esc(label)}" tabindex="-1" hidden></div>
     <span class="sr-only" id="${esc(parts.voiceStatus)}" role="status"></span>`;
 
 /// The field and its controls, also used by the task comment forms. One line

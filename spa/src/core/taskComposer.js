@@ -29,6 +29,13 @@
 // a filter chooses from what is, and a composer has to be able to name a label
 // nobody has used yet.
 //
+// `mountVoiceMessage` (core/voiceMessage.js) — the microphone, where the
+// machine the task is filed on turns recordings into text. A task being filed
+// has nobody to listen, so the text joins the description and the recording is
+// given up; it is never one of the task's files. Leaving the form stops the
+// microphone and keeps the recording with the draft, and Cancel throws both
+// away.
+//
 // The assignee keeps its own control (core/trackerAssigneeControl.js) and is
 // deliberately not a filter menu: two of its five kinds open forms, and one of
 // them cuts a checkout. Filing a task and starting an agent on a new
@@ -36,7 +43,9 @@
 // and a pick-one-of-a-list cannot say it.
 
 import { esc, messageOf } from "./text.js";
-import { composerPartIds, composerPreviewsHtml, autoGrow, mountComposerAttachments } from "./composer.js";
+import {
+  composerPartIds, composerPreviewsHtml, autoGrow, mountComposerAttachments, voiceControlHtml, voicePanelHtml,
+} from "./composer.js";
 import { mountFilterMenu } from "./filterMenuControl.js";
 import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
 import { confirmAction } from "./confirm.js";
@@ -59,6 +68,7 @@ import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
 import { contextFor } from "./deviceContexts.js";
 import { mountTaskSecretForm } from "./taskSecretForm.js";
 import { taskSecretFormStatusHtml } from "./taskSecretRender.js";
+import { mountVoiceMessage } from "./voiceMessage.js";
 
 const PREFIX = "task-new";
 const INPUT_ID = `${PREFIX}-body`;
@@ -71,6 +81,15 @@ export function clearAcceptedFilingDraft(scope, attempt, current) {
     JSON.stringify(held) === JSON.stringify(attempt.formDraft) ? emptyFilingDraft() : held, current);
 }
 const FAILED_ATTACHMENT_NOTE = "Remove the failed attachment before filing this task.";
+const KEPT_RECORDING_NOTES = {
+  failed: "Retry or delete the recording before filing this task.",
+  ready: "Delete the recording before filing this task.",
+};
+const VOICE_WORDS = {
+  dictate: "Dictate the description", ready: "Recording stopped.", added: "The text was added to the description.",
+};
+/** What the File press says while a recording's text is still to come. */
+const VOICE_WAITS = { requesting: "recording…", recording: "recording…", transcribing: "transcribing…" };
 
 /**
  * What a priority menu offers.
@@ -174,11 +193,13 @@ const savedDraftFields = (saved) => ({
 const bodyBoxHtml = () => `${composerPreviewsHtml(INPUT_ID)}
   <div class="composer attachable task-compose-body">
     <textarea id="${INPUT_ID}" rows="3" ${fieldTraits("prose")} placeholder="Anything the title leaves out (markdown)"></textarea>
+    ${voicePanelHtml(ids, "Dictation")}
     <div class="composer-bar">
       <span class="hint task-compose-hint"></span>
       <div class="composer-actions">
         <input type="file" id="${ids.file}" class="composer-file" multiple hidden>
         <div class="composer-attach" id="${ids.attach}"></div>
+        ${voiceControlHtml(ids)}
       </div>
     </div>
     <div class="composer-dropmask" aria-hidden="true"><span>Drop to attach</span></div>
@@ -253,6 +274,7 @@ export function openTaskComposer(host, {
   const root = host.querySelector(".task-compose");
   const title = root.querySelector(`#${PREFIX}-summary`);
   const body = root.querySelector(`#${INPUT_ID}`);
+  const fitBody = autoGrow(body);
   const facets = root.querySelector(".task-compose-facets");
   const assigneeHost = root.querySelector(".task-compose-assignee");
   const errorLine = root.querySelector(".task-compose-error");
@@ -277,7 +299,7 @@ export function openTaskComposer(host, {
   function paintWords() {
     if (title.value !== draft.title) title.value = draft.title;
     if (body.value !== draft.body) body.value = draft.body;
-    autoGrow(body);
+    fitBody();
   }
   const saveDraft = (debounced = false) => {
     if (debounced) draftRecord.schedule(snapshot());
@@ -295,6 +317,7 @@ export function openTaskComposer(host, {
   // the tray calls `onChange` while it is still being mounted, so everything it
   // can reach has to exist before the mount rather than after it.
   let attachments = null;
+  let voice = null;
   function makeSecrets() {
     return mountTaskSecretForm({ deviceId, projectId, target: "new_body", call: callRpc,
       eligible: () => !state.closed, onChange: syncSecrets,
@@ -398,19 +421,45 @@ export function openTaskComposer(host, {
   function pressLabel() {
     if (state.busy) return waitingOnAWorkspace() ? "cutting the workspace…" : "filing…";
     if (attachments?.busy()) return "attaching…";
+    if (voiceWait()) return voiceWait();
     return draftStartsWork(options, state.draft) ? "File and start" : "File task";
   }
 
   function paintPress() {
     filePress.textContent = pressLabel();
     const pending = secrets.pending();
-    filePress.disabled = state.busy || Boolean(attachments?.busy()) || secrets.busy() || Boolean(pending);
+    filePress.disabled = [state.busy, attachments?.busy(), secrets.busy(), pending, voiceWait()].some(Boolean);
     cancelPress.disabled = state.busy || secrets.busy();
     const held = state.busy || Boolean(pending);
     title.disabled = held;
     body.disabled = held;
     levelChoice.disable(held);
+    voice?.offer(!held);
     waitingLine.hidden = !(state.busy && waitingOnAWorkspace());
+  }
+
+  // ---- dictating the description -------------------------------------------
+
+  // Declared, because the tray paints the press while it is being mounted.
+  function voiceWait() {
+    return VOICE_WAITS[voice?.phase()] || "";
+  }
+
+  function onVoice() {
+    if (!voice) return; // still being mounted
+    if (Object.values(KEPT_RECORDING_NOTES).includes(errorLine.textContent) && !voice.active()) say("");
+    fitBody();
+    paintPress();
+  }
+
+  /** Once the saved words are in, so text that is ready joins them. */
+  function mountVoice() {
+    if (state.closed) return;
+    voice = mountVoiceMessage(root, {
+      key: JSON.stringify(["task-new", deviceId, projectId, starting?.sub || ""]),
+      deviceId, inputId: INPUT_ID, words: VOICE_WORDS, onChange: onVoice,
+    });
+    onVoice();
   }
 
   function say(message) {
@@ -428,9 +477,17 @@ export function openTaskComposer(host, {
     }
   }
 
+  const cannotFileYet = () => [state.busy, state.closed, secrets.busy(), secrets.pending(), voiceWait()].some(Boolean);
+
+  /** The attachment or recording that has to be settled first. */
+  function unsettledNote() {
+    if (attachments?.hasFailed()) return FAILED_ATTACHMENT_NOTE;
+    return KEPT_RECORDING_NOTES[voice?.phase()] || "";
+  }
+
   /** Ready to be filed, or the reason it is not. */
   function refuses() {
-    if (state.busy || state.closed || secrets.busy() || secrets.pending()) return "busy";
+    if (cannotFileYet()) return "busy";
     draft.title = title.value;
     draft.body = body.value;
     if (!draft.title.trim()) {
@@ -442,11 +499,9 @@ export function openTaskComposer(host, {
       say("");
       return "worker-name";
     }
-    if (attachments?.hasFailed()) {
-      say(FAILED_ATTACHMENT_NOTE);
-      return "failed-attachment";
-    }
-    return "";
+    const unsettled = unsettledNote();
+    if (unsettled) say(unsettled);
+    return unsettled;
   }
 
   /** What the answer did not say for itself. Both of these are silent
@@ -497,6 +552,7 @@ export function openTaskComposer(host, {
     if (state.closed) return;
     state.closed = true;
     stopCatalog?.();
+    voice?.dispose();
     closeSecrets();
     draftRecord.dispose();
     menus.forEach((menu) => menu.dispose());
@@ -521,11 +577,14 @@ export function openTaskComposer(host, {
   /// Escape throws the draft away, so it asks first — but only when there is a
   /// draft to throw. An empty form shuts on the first press, because making
   /// somebody confirm that they typed nothing is the confirm nobody reads.
+  const holdsAnything = () =>
+    composerHasContent(asOpened() ? {} : draft, attachments) || secrets.hasContent() || Boolean(voice?.active());
+
   async function confirmDiscard() {
-    if (composerHasContent(asOpened() ? {} : draft, attachments) || secrets.hasContent()) {
+    if (holdsAnything()) {
       const sure = await confirmAction({
         title: "Throw this task away?",
-        intro: "Nothing has been filed. The title, the description and anything attached go with it.",
+        intro: `Nothing has been filed. The title, the description${voice?.active() ? ", the recording" : ""} and anything attached go with it.`,
         confirmLabel: "Discard",
         cancelLabel: "Keep writing",
         danger: true,
@@ -543,6 +602,7 @@ export function openTaskComposer(host, {
       try { await secrets.discard(); }
       catch (error) { say(messageOf(error)); return; }
     }
+    voice?.discard();
     await draftRecord.write(emptyFilingDraft());
     close();
   }
@@ -590,9 +650,9 @@ export function openTaskComposer(host, {
   paintMenus();
   paintAssignee();
   syncSecrets();
-  autoGrow(body);
   title.focus();
   if (starting) void draftRecord.ready.then(openOnStartingWords);
+  void draftRecord.ready.then(mountVoice);
 
   function showCatalog(offered) {
     if (state.closed || state.catalog === offered) return;

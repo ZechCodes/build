@@ -49,12 +49,16 @@
 }
 /* The body box is the chat composer's, so the paperclip, the tray, the drop
    mask and the paste all look and behave the way they do in a conversation. */
-.task-compose-body { background:var(--panel); }
-/* The bar under the body holds only the paperclip here — there is no model to
-   pick and no arrow to send — so it hugs the box instead of sitting on a row
+.task-compose-body { --composer-control-size:36px; background:var(--panel); }
+/* A recording stands where the description does, framed like it. */
+.task-compose-body.has-voice { display:grid; grid-template-columns:minmax(0, 1fr); }
+.task-compose-body.has-voice > textarea { grid-area:1 / 1; }
+.task-compose-body > .composer-voice { box-sizing:border-box; padding:4px 6px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
+/* The bar under the body holds only the paperclip and the microphone here —
+   there is no model to pick and no arrow to send — so it hugs the box instead of sitting on a row
    of its own. */
 .task-compose-body .composer-bar { padding:2px 0 0; min-height:0; }
-.task-compose-body .composer-actions { margin-left:auto; }
+.task-compose-body .composer-actions { margin-left:auto; gap:2px; }
 .task-compose-facets { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 /* The assignee keeps its own control (five kinds, two of which open forms), so
    it cannot be a filter menu — but it can read like one. */

@@ -4,7 +4,8 @@
 // A recording is sent as a message of its own, with the files in the tray and
 // without the words in the box: those stay a draft. Where the machine turns
 // recordings into text (core/transcriptionSettings.js), the text joins that
-// draft instead, and the recording is given up.
+// draft instead, and the recording is given up. A form with nobody to send a
+// recording to (core/taskComposer.js) has only that second way.
 
 import { composerExpansionOf } from "./composerExpansion.js";
 import { paintPrimaryButton } from "./composer.js";
@@ -20,7 +21,21 @@ import { TRANSCRIBED_MAX_MS } from "./wavRecording.js";
 /** The bridge's cap on one message's or comment's attachments. */
 const ATTACHMENTS_MAX = 10;
 
-const DICTATES = Object.freeze({ enabled: true, reason: "", title: "Dictate a message" });
+const MESSAGE_WORDS = Object.freeze({
+  dictate: "Dictate a message", ready: "Recording stopped. Play, discard or send it.", added: "The text was added to your message.",
+});
+const NOBODY_LISTENS = Object.freeze({ enabled: false, reason: "This machine isn’t turning recordings into text." });
+const RECORDS = Object.freeze({ enabled: true, reason: "" });
+
+/** A field with no expansion of its own always stands open. */
+const standing = (field) => ({
+  expand() {},
+  hold: () => () => {},
+  focus() {
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+  },
+});
 
 /** Where each recording was uploaded. Kept past a view, like the recording:
  *  a failed message must still be known as the one that carried it. */
@@ -33,10 +48,14 @@ const uploads = new WeakMap();
  * upload, its way of sending and its attachments. `deliver` settles once the
  * message is taken; `queued(error)` says whether one that threw is still in a
  * write queue, which may yet deliver it. `noun` is what the surface sends.
+ * Without `deliver` nobody can be sent a recording: each one becomes text, and
+ * one that fails is kept until it is tried again or discarded. `words` is what
+ * the surface calls dictating, a stopped recording and text that arrived.
  * `recorder` is for tests.
  */
 export function mountVoiceMessage(root, {
-  key, deviceId, inputId, noun, availability: canListen, upload, deliver, tray, queued = () => false, onChange, recorder: given,
+  key, deviceId, inputId, noun, availability: canListen = () => NOBODY_LISTENS, upload, deliver = null, tray, queued = () => false, onChange,
+  words = MESSAGE_WORDS, recorder: given,
 }) {
   const recorder = given || voiceRecorderFor(key);
   const field = root.querySelector(`#${inputId}`);
@@ -45,22 +64,32 @@ export function mountVoiceMessage(root, {
   let canSend = true;
   let sending = false;
   let left = false;
-  /** Whether the recipient takes recordings, or null before the machine said
-   *  what its models take. */
-  const hears = () => (catalog ? canListen(catalog).enabled : null);
+  const dictates = { enabled: true, reason: "", title: words.dictate };
+  /** Whether the recipient takes recordings, or null while that waits for the
+   *  machine to list its models. */
+  const hears = () => {
+    const { enabled, unknown } = canListen(catalog);
+    return unknown ? null : enabled;
+  };
   const becomesText = () => transcription.becomesText(hears());
-  const availability = () => (becomesText() ? DICTATES : canListen(catalog));
+  /** Sound or text, a recording made now can be used whatever the models
+   *  turn out to take. */
+  const eitherWay = () => hears() === null && transcription.becomesText(false);
+  const availability = () => {
+    if (becomesText()) return dictates;
+    return eitherWay() ? RECORDS : canListen(catalog);
+  };
   const transcribe = () => text.start(machineCall(deviceId));
 
   const TEXT_STEPS = {
     none: () => { if (recorder.state().phase === "ready" && !sending && becomesText()) void transcribe(); },
     /** A failed one is an ordinary recording again once it need not be text. */
-    failed: () => { if (!becomesText()) text.reset(); },
+    failed: () => { if (deliver && !becomesText()) text.reset(); },
     done() {
-      if (field.readOnly) return; // asked again when the composer repaints
+      if (field.readOnly || field.disabled) return; // asked again when the composer repaints
       addToDraft(field, text.take());
       recorder.discard();
-      voice.say("The text was added to your message.");
+      voice.say(words.added);
     },
   };
   /** Move the recording's text along, if there is anything to do. */
@@ -80,9 +109,9 @@ export function mountVoiceMessage(root, {
     advanceSoon();
   });
   const voice = mountComposerVoice(root, {
-    ids: { input: inputId }, recorder, availability, offered: () => canSend, onChange: changed, text, retry: () => void transcribe(),
-    startOptions: () => (becomesText() ? { maxMs: TRANSCRIBED_MAX_MS } : undefined),
-    expansion: composerExpansionOf(field),
+    ids: { input: inputId }, recorder, availability, offered: () => canSend, readyWords: words.ready, onChange: changed, text, retry: () => void transcribe(),
+    startOptions: () => (becomesText() || eitherWay() ? { maxMs: TRANSCRIBED_MAX_MS } : undefined),
+    expansion: composerExpansionOf(field) || standing(field),
     upload: async (file, base64) => {
       const descriptor = await upload(file, base64);
       uploads.set(file, descriptor);
@@ -94,6 +123,13 @@ export function mountVoiceMessage(root, {
     catalog = value || null;
     recipientChanged();
   });
+
+  /** Whether a recording can be started at all here, right now. */
+  const offer = (offered) => {
+    canSend = offered;
+    voice.refresh();
+    advanceSoon();
+  };
 
   /** Whether these attachments include the recording still held here. */
   const holds = (attachments = []) => {
@@ -131,17 +167,18 @@ export function mountVoiceMessage(root, {
   }
 
   return {
+    phase: voice.phase,
     active: () => voice.phase() !== "idle",
     ready: () => voice.phase() === "ready",
+    offer,
+    discard: voice.discard,
     holds,
     landed: settle,
     /** Paint the primary button. `label` and `busy` are the composer's own:
      *  what its Send is called, and whether it can send at all right now.
      *  `offered` is false where nothing can be sent. */
     paintSend(send, { label, busy, hasText, hasAttachments, agentRunning = false, offered = true }) {
-      canSend = offered;
-      voice.refresh();
-      advanceSoon();
+      offer(offered);
       const phase = voice.phase();
       const { enabled, reason } = canListen(catalog);
       const blocked = phase === "ready" && !enabled;

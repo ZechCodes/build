@@ -67,11 +67,24 @@ describe("cleared conversation content", () => {
     const source = async () => ({ pages: ["aGVsbG8="], mime: "image/png" });
     const closed = lightboxes.openAttachmentLightbox([preview("old image", source)], 0, ownership);
     const retained = lightboxes.openAttachmentLightbox([preview("other image", source)], 0, other);
-    await flush();
+    await vi.waitFor(() => [closed, retained].forEach(({ body }) => expect(body.querySelector("img")).not.toBeNull()));
     lightboxes.closeConversationAttachmentLightboxes(ownership);
     expect(document.body.contains(closed.body)).toBe(false);
     expect(document.body.contains(retained.body)).toBe(true);
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases a preview that is cleared at any step of its opening", async () => {
+    for (let steps = 0; steps < 12; steps += 1) {
+      const source = async () => ({ pages: ["aGVsbG8="], mime: "image/png" });
+      lightboxes.openAttachmentLightbox([preview(`image ${steps}`, source)], 0, ownership);
+      for (let step = 0; step < steps; step += 1) await Promise.resolve();
+      lightboxes.closeConversationAttachmentLightboxes(ownership);
+      await flush();
+      await flush();
+      expect(URL.revokeObjectURL.mock.calls, `cleared after ${steps} steps`).toHaveLength(URL.createObjectURL.mock.calls.length);
+    }
+    expect(URL.createObjectURL).toHaveBeenCalled();
   });
 
   it("never displays a late attachment after reset closes its preview", async () => {

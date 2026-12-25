@@ -265,10 +265,19 @@ export async function captureLayout(page, name) {
   await page.screenshot({ path: join(directory, name) });
 }
 
+/** A script at an address of the page's own, which a policy without inline
+ *  scripts allows. */
+async function servedScript(page, body) {
+  const url = new URL("/layout-module-loader.js", page.url()).href;
+  await page.route(url, (route) => route.fulfill({ contentType: "text/javascript", body }));
+  return { url };
+}
+
 /** Load production ES modules in the browser itself. Vitest rewrites dynamic
  * import expressions in test callbacks, so page.evaluate must read these from
- * window rather than importing within its serialized callback. */
-export async function loadBrowserModules(target, modules, basePath = "/app/static/", { timeoutMs = 15_000 } = {}) {
+ * window rather than importing within its serialized callback. `strictPolicy` is
+ * for a page served with a policy that refuses inline scripts. */
+export async function loadBrowserModules(target, modules, basePath = "/app/static/", { timeoutMs = 15_000, strictPolicy = false } = {}) {
   const page = target.page?.() ?? target;
   const names = Object.keys(modules);
   const paths = Object.values(modules);
@@ -291,11 +300,12 @@ export async function loadBrowserModules(target, modules, basePath = "/app/stati
   try {
     // A preceding load must not satisfy readiness for this module set.
     await target.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
-    await target.addScriptTag({ type: "module", content: `
+    const content = `
       ${imports}
         .then((loaded) => { window.__layoutModules = Object.fromEntries(${JSON.stringify(names)}.map((name, index) => [name, loaded[index]])); })
         .catch((error) => { window.__layoutModuleError = String(error); });
-    ` });
+    `;
+    await target.addScriptTag({ type: "module", ...(strictPolicy ? await servedScript(page, content) : { content }) });
     // A full renderer graph needs its own bound, independent of field/action
     // timeouts when several browser suites compile modules on the same host.
     await target.waitForFunction(() => window.__layoutModules || window.__layoutModuleError, null, { timeout: timeoutMs });

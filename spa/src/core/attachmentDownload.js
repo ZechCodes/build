@@ -45,7 +45,7 @@ function markBusy(button, busy) {
 /** Chromium leaves a chip that is partly in view where it is when it takes
  *  focus, so the keyboard would stand on one whose end is cut off. A press
  *  focuses too, and must not move the chip out from under itself. */
-function revealForKeyboard({ currentTarget: chip }) {
+export function revealForKeyboard({ currentTarget: chip }) {
   if (chip.matches(":focus-visible")) chip.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
@@ -76,14 +76,16 @@ export function wireDownloadChip(chip, { read, active }) {
   };
 }
 
-const NO_DOWNLOAD = Object.freeze({ showing() {}, landed() {}, refused() {} });
+const NO_DOWNLOAD = Object.freeze({ showing() {}, landed() {}, landedPart() {}, refused() {} });
 
 /**
  * The preview's Download, which follows whatever the preview is showing. A
  * press before the bytes are here is kept and answered when they land, unless
  * the reader has moved on by then; one after a failed load calls `reload`.
- * Answers what the preview tells it: `showing(item)`, then `landed(body)` or
- * `refused()`. A preview without the button gets one that does nothing.
+ * Answers what the preview tells it: `showing(item)`, then `landed(body)`,
+ * `landedPart(readWhole)` when only the start of the file was read, or
+ * `refused()`. A press on a part reads the whole file, once.
+ * A preview without the button gets one that does nothing.
  */
 export function wirePreviewDownload(button, reload) {
   if (!button) return NO_DOWNLOAD;
@@ -91,6 +93,7 @@ export function wirePreviewDownload(button, reload) {
   let body;
   let failed;
   let wanted;
+  let readWhole;
   const want = (value) => {
     wanted = value;
     markBusy(button, value);
@@ -101,21 +104,39 @@ export function wirePreviewDownload(button, reload) {
       return;
     }
     if (failed) reload();
+    if (readWhole && !wanted) void fetchWhole();
     want(true);
+  };
+  const landed = (landedBody) => {
+    body = landedBody;
+    if (!wanted) return;
+    want(false);
+    saveMediaBody(body, fileName);
+  };
+  const fetchWhole = async () => {
+    const reading = readWhole;
+    try {
+      const whole = await reading();
+      if (reading === readWhole) landed(whole);
+    } catch (error) {
+      if (reading !== readWhole) return;
+      want(false);
+      notifyError(`Could not download ${fileName}`, error?.message || String(error));
+    }
   };
   return {
     showing(item) {
       fileName = safeDownloadName(item.name);
       body = null;
       failed = false;
+      readWhole = null;
       want(false);
       button.setAttribute("aria-label", `Download ${item.name || "attachment"}`);
     },
-    landed(landedBody) {
-      body = landedBody;
-      if (!wanted) return;
-      want(false);
-      saveMediaBody(body, fileName);
+    landed,
+    landedPart(read) {
+      readWhole = read;
+      if (wanted) void fetchWhole();
     },
     refused() {
       failed = true;

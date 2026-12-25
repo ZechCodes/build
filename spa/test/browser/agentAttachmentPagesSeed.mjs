@@ -27,8 +27,8 @@ export async function mountPagedAgentAttachments(page, basePath, payload, canPag
       if (!reply?.ok) throw new Error("Unexpected attachment range in fixture");
       return reply.result;
     };
-    thread.wireThreadAttachments(root, (path) => pages.fetchThreadAttachment(
-      call, payload.entity_id, path, canPage, { agentId: payload.agent_id },
+    thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(
+      call, payload.entity_id, path, canPage, { agentId: payload.agent_id }, how,
     ), state);
   }, { payload, canPage });
 }

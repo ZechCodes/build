@@ -486,9 +486,11 @@ const sourceFingerprintParts = {
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
   // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
   // #538: an alert's button goes to its message through the markers' jump; no RPC, parameter or producer changes.
+  // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #581: reads the composer's caret through a shared helper; RPC calls are unchanged.
   // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
-  "core/agentRail.js": ["d5a3083e", "ee4f2780", "415619b5", "0c389b3b", "565a9dc0", "eb8265aa", "e4244b77", "7e259084"],
+  // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
+  "core/agentRail.js": ["bd9ce450", "e4d86156", "240a15e0", "e35f3d7a", "a4085872", "c0c3a19b", "3cc6aa21", "9d643874"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -769,7 +771,7 @@ const sourceFingerprintParts = {
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
-  "core/taskAttachmentBodies.js": ["0cf108d3", "0a9d471c", "872a7e82", "0e13dd51", "57b36a35", "05fc23a6", "05b75fc7", "10c6056a"],
+  "core/taskAttachmentBodies.js": ["800fad62", "bfdb09c3", "6eb74d30", "4181f6bd", "8e20b9a7", "d2bf1ff2", "3b806df6", "30628825"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
@@ -807,7 +809,7 @@ const sourceFingerprintParts = {
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
-  "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
+  "core/threadAttachmentPages.js": ["841d7f00", "02588762", "2d287b03", "51112f4a", "a46f1c5c", "f58f2633", "a4196654", "97b8544a"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],

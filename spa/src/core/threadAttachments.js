@@ -4,8 +4,8 @@
 // kept in the surface's states (core/attachmentStates.js), and the tile is
 // redrawn from there: the same markup the next repaint will ask for.
 
-import { wireDownloadChip } from "./attachmentDownload.js";
-import { attachmentOfTile, attachmentTileHtml } from "./attachmentTiles.js";
+import { revealForKeyboard, wireDownloadChip } from "./attachmentDownload.js";
+import { attachmentOfChip, attachmentOfTile, attachmentTileHtml, OPENS_PREVIEW } from "./attachmentTiles.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { patchElement } from "./domPatch.js";
 import { attachMediaSource, createMediaBody, releaseMediaSource } from "./mediaBlob.js";
@@ -32,12 +32,16 @@ const drawnAs = (figure, next) => figure.className === next.className
 /** The row of tiles scrolls sideways, so the scroller to hold is above it. */
 const keepPlaceAroundRow = (figure, paint) => paintKeepingPlaceAround(figure.closest(".thread-attachments") || figure, paint);
 
+/** Where the start of a large file is kept, apart from the whole of it. */
+const firstPartOf = (path) => `${path}\0first`;
+const heldAs = (path, how) => (how?.firstPart ? firstPartOf(path) : path);
+
 /** The attachment body for a path: held, on its way already, or asked for. */
-const reading = (states, load) => (path, how) => states.loadAttachment(path, async () => {
+const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async () => {
   const answer = await load(path, how);
   const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, answer.onBlob);
-  const value = { mime: answer.mime, size: answer.size, body };
-  states.rememberAttachment(path, value);
+  const value = { mime: answer.mime, size: answer.size, body, partial: Boolean(answer.partial) };
+  states.rememberAttachment(heldAs(path, how), value);
   return value;
 });
 
@@ -155,22 +159,22 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
   });
 
   /// One tile as the lightbox shows it. The source is the bytes already held,
-  /// or a fetch, which also fills the thumbnail.
+  /// or a fetch, which also fills the thumbnail if there is one.
   const lightboxItem = (preview) => {
     const { attachmentPath: path, attachmentKind: kind } = preview.dataset;
     const figure = preview.closest(FIGURE);
-    const { name, size } = attachmentOfTile(figure);
+    const { name, size } = figure ? attachmentOfTile(figure) : attachmentOfChip(preview);
     return {
       trigger: preview, path, kind, name, size,
       released: () => states.attachmentReleased(path),
       source: async (how) => {
-        if (how?.fresh) states.retryAttachment(path);
-        const held = states.attachment(path);
+        if (how?.fresh) [path, firstPartOf(path)].forEach(states.retryAttachment);
+        const held = states.attachment(path) || states.attachment(heldAs(path, how));
         if (held) return held;
         try {
           const attachment = await attachmentFor(path, how);
           redraw(path);
-          attach(mediaIn(figure), attachment);
+          if (figure) attach(mediaIn(figure), attachment);
           return attachment;
         } catch (error) {
           failed(path, error);
@@ -184,16 +188,17 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
   /// files, one comment's — and nothing past it.
   const openFrom = (preview) => {
     const list = preview.closest(".thread-attachments");
-    const previews = list ? [...list.querySelectorAll("button.thread-attachment-preview")] : [preview];
+    const previews = list ? [...list.querySelectorAll(OPENS_PREVIEW)] : [preview];
     openAttachmentLightbox(previews.map(lightboxItem), Math.max(0, previews.indexOf(preview)), {
       ...states.ownerId, downloadable: true,
     });
   };
-  root.querySelectorAll("button.thread-attachment-preview").forEach((preview) => {
+  root.querySelectorAll(OPENS_PREVIEW).forEach((preview) => {
     preview.onclick = () => openFrom(preview);
   });
 
   root.querySelectorAll("button.thread-attachment").forEach((chip) => {
-    wireDownloadChip(chip, { read: attachmentFor, active: states.active });
+    if (chip.matches(OPENS_PREVIEW)) chip.onfocus = revealForKeyboard;
+    else wireDownloadChip(chip, { read: attachmentFor, active: states.active });
   });
 }

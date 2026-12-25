@@ -19,9 +19,10 @@ const TEST_CLIP: &[u8] = include_bytes!("test-clip.wav");
 const TEST_WORDS: [&str; 2] = ["nature", "kindly"];
 const TEST_LIMIT: Duration = Duration::from_secs(60);
 /// What `nice` answers when it cannot run a program. For a moment after the
-/// engine is written, another thread's fork can hold it open and cause that.
+/// engine is written, another thread's fork can hold it open and cause that. On
+/// a busy machine that moment can last over a second.
 const CANNOT_RUN: Exit = Exit::Code(126);
-const TEST_ATTEMPTS: u32 = 5;
+const TEST_ATTEMPTS: u32 = 60;
 
 /// What an install is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

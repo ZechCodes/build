@@ -7,7 +7,7 @@
 // another open app is therefore seen here the next time either happens.
 
 import { onBridgeGreeted } from "./changeEvents.js";
-import { knownDeviceContext } from "./deviceContexts.js";
+import { contextFor } from "./deviceContexts.js";
 import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { watchSettingsRecord } from "./settingsRecords.js";
 
@@ -32,8 +32,14 @@ const APPLIES = {
 export const recordingBecomesText = (settings, hears) =>
   settings?.ready === true && APPLIES[settings.mode]?.(hears) === true;
 
-/** This machine's calls, on whichever connection it has when each is made. */
-export const machineCall = (deviceId) => (...asked) => knownDeviceContext(deviceId).rpc(...asked);
+/** This machine's calls, on whichever connection it has when each is made. One
+ *  the app holds no context for is refused, not given a context: an empty one
+ *  tells other pages that the machine is known and offline. */
+export const machineCall = (deviceId) => async (...asked) => {
+  const context = contextFor(deviceId);
+  if (!context) throw new Error("Device offline");
+  return context.rpc(...asked);
+};
 
 /** Watch one machine's settings. `onChange()` hears everything that could move
  *  what `becomesText` answers, and `onError(error)` a read that failed: the

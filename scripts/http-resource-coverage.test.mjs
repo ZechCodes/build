@@ -818,7 +818,7 @@ const sourceFingerprintParts = {
   // #556: literal transcription.configure for the mounted device; its Test goes through transcriptionJob.js.
   "core/transcriptionPanel.js": ["9084d943", "99f596ef", "a8b78ee9", "c1bbafb5", "6c6d116c", "26e77d02", "41c03dd4", "c7cd1a32"],
   // #556: literal transcription.settings, and one device-bound caller.
-  "core/transcriptionSettings.js": ["83513b53", "decde017", "caea044d", "73bd7de1", "e5764b18", "5868a870", "74125445", "db02319c"],
+  "core/transcriptionSettings.js": ["7f1674ef", "b2d331bf", "08dacc30", "52dd751f", "6ff040fa", "6dac9faa", "ada03c55", "5ffca8d4"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -966,7 +966,7 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
   // #556: machineCall binds one device; its callers name literal transcription methods.
-  "core/transcriptionSettings.js": [") . rpc ( ... asked )"],
+  "core/transcriptionSettings.js": ["context . rpc ( ... asked )"],
   // #1890: The typed voice tools use the existing task, thread, review and filing resources.
   "core/voiceAgent/actionTools.js": ["voiceRpc ( target )"],
   "core/voiceAgent/dataReads.js": ["context . rpc ( method )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( { deviceId } )"],

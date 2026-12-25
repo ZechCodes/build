@@ -10,7 +10,7 @@ import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 // No DOM, no app imports — the wiring (core/watchedTaskFollower.js) reads the
 // cache and core/inboxView.js paints these beside the workspace rows.
 
-import { keepsAlerts } from "./alertStore.js";
+import { isPassedUpOn, keepsAlerts } from "./alertStore.js";
 import { isMuted } from "./attentionLevel.js";
 import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute, taskRowName } from "./inbox.js";
 import { isFinished } from "./trackerAgentTasks.js";
@@ -137,6 +137,7 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     statusLabel: columnName(columns, status),
     watched: task.watched === true,
     level: task.level,
+    passedUp: isPassedUpOn(project.deviceId, "task", task.id),
     snooze: task.snooze,
     pullRequest: isPullRequestTask(task),
     reviewSummary: summaryFor(task, reviewFacts),
@@ -167,19 +168,21 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
 const SOURCE_DEFAULTS = { tasks: [], columns: null, details: new Map(), askedOnly: false, runningAgentIds: new Set(),
   projectAgentId: null, unreadOf: taskUnreadCount, reviewSupport: {}, reviewFacts: new Map() };
 
-/** A task is a row at Messages or Alerts, or while it is snoozed. A record
+/** A task is a row at Messages or Alerts, while it is snoozed, or
+ *  while it has an alert that agents passed up to the user (#579). A record
  *  that says neither a level nor a watch is nobody's. */
-const isListed = (task) => !isMuted({ level: task.level, watched: task.watched === true }) || snoozeActive(task);
+const isListed = (project, task) => !isMuted({ level: task.level, watched: task.watched === true }) || snoozeActive(task)
+  || isPassedUpOn(project.deviceId, "task", task.id);
 
 function entriesFromSource(source, includeFinished) {
   const { project, tasks, columns, details, askedOnly, runningAgentIds, projectAgentId, workspaces,
     unreadOf, reviewSupport, reviewFacts } = { ...SOURCE_DEFAULTS, ...source };
   const entries = [];
   for (const task of tasks) {
-    if (!isListed(task)) continue;
+    if (!isListed(project, task)) continue;
     const detail = details.get(task.id) || null;
     const reasons = reasonsShown(project, watchedTaskReasons(task, detail, askedOnly, reviewSupport));
-    if (!includeFinished && isFinished(task) && reasons.length === 0) continue;
+    if (!includeFinished && isFinished(task) && reasons.length === 0 && !isPassedUpOn(project.deviceId, "task", task.id)) continue;
     entries.push(toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf,
       reviewSupport, reviewFacts, askParentOf(task, detail, tasks), columns));
   }

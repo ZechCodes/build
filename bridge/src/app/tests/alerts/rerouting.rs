@@ -281,3 +281,73 @@ fn nothing_is_handed_over_while_rerouting_is_off() {
     assert!(owned.owner_hears("Tests pass").is_empty());
     assert!(owned.owner_hears("The disk is full.").is_empty());
 }
+
+impl Owned {
+    fn owner_surfaces(&self, alert: &str, note: Option<&str>) -> Value {
+        let surface = surface(alert, note);
+        self.scene.asks_as(&self.owner, surface).unwrap()
+    }
+}
+
+fn surface(alert: &str, note: Option<&str>) -> BridgeAction {
+    BridgeAction::SurfaceAlert {
+        alert_id: alert.into(),
+        note: note.map(str::to_owned),
+    }
+}
+
+/// A muted agent's ask, handed to its owner: the world, the alert and what the
+/// owner was told.
+fn ask_with_its_owner() -> (Owned, String, Vec<ThreadMessage>) {
+    let mut owned = Owned::at("muted");
+    owned.scene.offer("Shall I ship it?");
+    let alert = owned.scene.only();
+    let handed = owned.owner_hears("Shall I ship it?");
+    (owned, alert, handed)
+}
+
+#[test]
+fn an_ask_passed_up_reaches_the_user_once() {
+    let (mut owned, alert, handed) = ask_with_its_owner();
+    assert!(handed[0].body.contains("surface_alert"), "{handed:?}");
+    assert_eq!(owned.scene.sent_to_phone(), []);
+
+    let passed = owned.owner_surfaces(&alert, Some("The release waits for this."));
+    assert_eq!(passed["applied"], true);
+    assert_eq!(passed["alert"]["id"], alert);
+    assert_eq!(passed["alert"]["holder"]["kind"], "user");
+    let by = &passed["alert"]["surfaced"][0];
+    assert_eq!(by["agent_id"], owned.owner.1);
+    assert_eq!(by["note"], "The release waits for this.");
+    assert_eq!(owned.owner_surfaces(&alert, None)["applied"], false);
+    owned.scene.step();
+    assert_eq!(owned.scene.sent_to_phone().len(), 1, "one push");
+    let open = owned.scene.open();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["surfaced"], passed["alert"]["surfaced"]);
+    assert_eq!(open[0]["place"]["agent_id"], owned.scene.who.1);
+}
+
+#[test]
+fn the_answer_to_an_ask_passed_up_goes_straight_back() {
+    let (mut owned, alert, _) = ask_with_its_owner();
+    owned.owner_surfaces(&alert, None);
+    owned.scene.step();
+    owned.scene.answer(&alert, "Yes, today.", "op-1");
+    let over = owned.owner_hears("the user answered: Yes, today.");
+    assert_eq!(over.len(), 1);
+    assert!(over[0].body.contains("nothing to relay"), "{over:?}");
+    let told = owned.scene.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].body.contains("Yes, today."), "{told:?}");
+}
+
+#[test]
+fn an_agent_cannot_pass_up_what_it_does_not_hold() {
+    let (owned, alert, _) = ask_with_its_owner();
+    let refused = owned.scene.asks(surface(&alert, None)).unwrap_err();
+    assert!(refused.contains("do not hold"), "{refused}");
+    let unknown = owned.scene.asks_as(&owned.owner, surface("al-none", None));
+    assert!(unknown.is_err());
+    assert_eq!(owned.scene.open()[0]["holder"]["kind"], "agent");
+}

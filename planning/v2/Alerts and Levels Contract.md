@@ -15,7 +15,7 @@ Types: `bridge/src/alert.rs`, `bridge/src/api/v1/alerts.rs`. Fixtures:
 and `fixtures/api/alerts/{agent-tools,rules}.json`.
 
 Three goals decide anything unclear below. Asks climb the chain of agents, one
-agent's decision at a time, until one the user watches raises it. No ask adds a task
+agent's decision at a time, until the user has them or an agent has their answer. No ask adds a task
 to the ones the user follows. The user can read an alert, leave, and find their way
 back to it, because they decide when it is dealt with.
 
@@ -68,10 +68,11 @@ by Build with no message.
 | `id`, `revision` | `revision` rises across the device. A client keeps the higher copy. |
 | `kind`, `state` | `update`/`ask`; `open`, `answered`, `cleared`, `withdrawn` |
 | `source` | The agent and message, or the task and comment. It never changes. This is what a link opens. |
-| `place` | Where its bubble counts, unless that place is muted: project, workspace, then either one agent, or the task and its parents, nearest first |
+| `place` | Where its bubble counts, [unless that place is muted](#the-panel-bubbles-and-needs-you): project, workspace, then either one agent, or the task and its parents, nearest first |
 | `title`, `text` | The agent's name or task's title, and one line of at most 200 characters |
 | `options`, `selection` | At most six options, `single` or `multi`. Both absent on an update or a free-text ask. |
 | `raised_by`, `holder` | Who raised it, and who has it now: `user`, or one `agent` |
+| `surfaced` | Optional. The agents that [passed it up](#climbing-the-chain), in order: `agent_id`, `name`, `note` when one was given, and `at`. Left out when nobody did. |
 | `detached` | Only when `source` can no longer be opened. Its `body` is the whole message, if there was one. |
 | `created_at`, `resolution` | `resolution` holds who, when, option ids, `text`, and a fixed `reason` when withdrawn. `text` is the custom answer, or why an agent cleared it or took it back. |
 
@@ -153,7 +154,8 @@ app's Clear sends none.
 
 ### Telling the agent that holds it
 
-An owner may have raised its own ask about an alert it holds. So **whenever somebody
+An owner may have raised its own ask about an alert it holds, and an agent that passed
+one up may be waiting to hear how it ended. So **whenever somebody
 else ends that alert or takes it away, the holder gets one notice**, saying what
 happened and to withdraw any ask it raised about it:
 
@@ -166,6 +168,9 @@ happened and to withdraw any ask it raised about it:
 | Build's condition is over | That |
 | The user unmuted the agent or task | The user has it now |
 
+- **Each agent that passed the alert up gets one notice when it ends**, with the answer
+  or how it ended, and nothing to relay. The words are `passed_up_ended`. One that was
+  removed meanwhile is not told, and nothing fails.
 - One change that takes several alerts from a holder sends it one notice listing them.
 - An agent is not told of what it did itself. A holder that was removed is not told.
 - Withdrawing its ask tells that ask's holder in turn, so a whole chain is cleaned up.
@@ -203,22 +208,51 @@ owner.
 | `alerts`, no owner | stays in the thread or task, silent | user | user |
 | `muted`, no owner | stays in the thread or task, silent | user, no push | user, no push |
 
+This is who gets an item when it is posted. An alert its holder passes up goes on as
+below.
+
 ### Climbing the chain
 
-An owner that gets an ask does one of two things:
+An owner that gets an ask does one of three things:
 
 1. **It has an answer from the user that covers the case:** it answers the ask.
-2. **It does not:** it raises its own ask in its own thread, linking the original
-   (`#12/c/<comment-id>` for a task, `@agent:<agent-id>` for a thread).
+2. **It does not, and the user can answer the question where it was asked:** it passes
+   the alert up with `surface_alert`.
+3. **It needs the user in its own conversation, or the question needs rewording or
+   combining with others:** it raises its own ask in its own thread, linking the
+   original (`#12/c/<comment-id>` for a task, `@agent:<agent-id>` for a thread). Once
+   that is answered, it answers the alert it holds.
 
-Its thread's level then decides who gets that ask. If it is muted too, the ask goes to
-the agent that created it, and so on. The user sees it at the first agent on
-`messages` or `alerts`, or at the project agent.
-
-Answers come down the same way. Each agent, once its own ask is answered, answers the
-alert it holds. The notice that brings it the answer names the alerts it still holds.
-**Build never forwards an ask up or an answer down.** The tool descriptions and
+Nothing is passed up unless the agent holding it decides so. The tool descriptions and
 notices say all this, in `agent-tools.json`.
+
+**Passing an alert up** (#579) works for an ask or an update. It stays the same alert:
+`id`, `source`, `raised_by`, `text` and `options` do not change. Only the holder
+does, and the agent is added to `surfaced`. `place` is that of `source`.
+
+| The agent passing it up | Who has it next |
+| --- | --- |
+| At `messages` or `alerts` | The user, with the usual push |
+| `muted` | Its owner, which is woken and can answer it or pass it up again |
+| `muted`, with nobody above it | The user, without a push |
+
+- **It only moves towards the user.** The agent that raised it, the one whose thread it
+  is in, and any that already passed it up are skipped.
+- **It shows only where it was asked.** The bubble, Inbox row, panel, push link and Needs
+  you row belong to `source`. The agents that passed it up show nothing for it.
+- **`note`** is one optional line of at most 200 characters. The panel shows it under the
+  question, with the name of the agent that wrote it. It is never part of `text`.
+- **The answer goes straight to the agent that asked.** So do a dismissal and a
+  withdrawal. Each agent that passed it up [is told](#telling-the-agent-that-holds-it).
+- **Refused** for an agent that does not hold the alert, and when `source` can no longer be
+  opened. There is no conversation to show it in then, so the agent raises its own ask.
+- The new holder, `surfaced` and the notices commit together. Whichever commits first of
+  this, an answer, a withdrawal and a level change stands. A retry, or passing up an alert
+  that has ended, returns `applied: false` and does nothing.
+- An app that does not know `surfaced` still shows the alert in the panel and Needs you,
+  and answers it. No wire version changes.
+
+The rule is `AlertSurfacing`, and its cases are `surfacing` in `rules.json`.
 
 ### An agent at or above the task's owner
 
@@ -241,6 +275,8 @@ The alert then counts as raised in the raiser's own thread:
 - Later changes to the agent's level move it. If the task leaves `muted`, or the agent
   is removed, it counts on the task again.
 - An alert already open when the task becomes `muted` follows the same rule.
+- Once an agent passes it up, `place` is the task again, because it shows where it was
+  asked.
 
 Plain comments do not change. The filer still gets one from an agent above it, and its
 own is handed to nobody.
@@ -279,6 +315,20 @@ the owner's chain. The rules are
 | To `muted` | Move to the owner, which is woken with one notice listing them. With no owner they stay with the user. |
 | From `muted` | Unresolved ones return to the user. One push says how many, not one each. The owner [is told](#telling-the-agent-that-holds-it). |
 | Between `messages` and `alerts` | No change |
+
+**After an alert was passed up,** the last agent that did so decides who has it, not the
+level of `source`. These are `surfaced_later` in `rules.json`:
+
+| Change | While an agent holds it | Once the user holds it |
+| --- | --- | --- |
+| The source leaves `muted` | The user has it, and the holder is told | No change |
+| The agent that passed it up leaves `muted` | No change: it was already handed on | No change |
+| The agent that passed it up is muted | No change | No change |
+| The agent that passed it up is removed | No change | No change |
+| The agent holding it is removed | The next owner above has it, or the user | Does not apply |
+| The source is removed | It becomes [detached](#alerts), like any other | The same, with no bubble or Inbox row |
+
+**Once the user holds it, it stays with them until it ends.**
 
 Messages sent before a change are not rerouted or replayed. The level change and
 the new holders commit together. An answer racing it applies if it commits first;
@@ -330,7 +380,8 @@ they paint offline and never disagree. Rows carry only `level`.
   becomes its holder. The agents' tools see it as before.
 - **Finished tasks** hide the composer but keep the panel, and answering there works.
 
-**Muted means no bubble** (the user's rule, #578). An alert counts in bubbles by the
+**Muted means no bubble** (the user's rule, #578), except for an alert passed up to the
+user (below). An alert counts in bubbles by the
 level of its own place: the agent `place` names, else the first of its `task_ids`. On
 a muted place it counts nowhere: no row, project, workspace, device, Inbox icon or app
 icon. `source` does not matter, so an alert placed on an agent's thread counts by that
@@ -338,8 +389,19 @@ agent, even when it was raised on a muted task. One the user still holds there, 
 a migrated one or one with no owner, stays in its panel and Needs you. Until the app
 knows a place's level the alert counts, and the app reads that level at once.
 
-**A bubble** at any row counts the open alerts held by the user, on a place that is not
-muted, whose `place` includes that row, and shows the first of:
+**An alert passed up to the user shows at its source, muted or not** (the user's rule,
+#579). The app knows it by `holder: user` and a `surfaced` that is not empty.
+
+- It counts in bubbles, and its agent or task gets an Inbox row in Unread, finished or
+  not. The row goes when the alert ends in any way.
+- The level stays `muted`, so the row brings no messages, unread number or pushes, and
+  does not make a task followed. A level the user picks meanwhile decides from then on.
+- It is one alert, so a project, a device and the Inbox icon count it once.
+- Without `surfaced`, an alert the user holds on a muted place is one no agent could take.
+  It still gets no bubble or row.
+
+**A bubble** at any row counts the open alerts held by the user, passed up or on a place
+that is not muted, whose `place` includes that row, and shows the first of:
 
 1. Orange "?" when any is an ask.
 2. "!" in the green bubble when any is an update.
@@ -357,7 +419,8 @@ muted, whose `place` includes that row, and shows the first of:
   alerts again with the new one.
 - **Finished tasks and reviews count for alerts**, though not for the number.
 - **Every "?" and "!" has a row that explains it** (#578). The Inbox lists every agent
-  and task at `messages` or `alerts`, and an open alert puts its row in Unread. A
+  and task at `messages` or `alerts`, and a muted one while an alert passed up from it is
+  open. An open alert puts its row in Unread. A
   finished one follows the rules for finished rows, except that an open alert brings it
   up. Only a filter hides that row.
 - A place below `messages` adds nothing to the number.
@@ -382,7 +445,7 @@ alerts from its parents, not its sub-tasks'. Snooze reroutes nothing.
 | --- | --- |
 | `messages` | What a watched agent or task sends today, and alerts |
 | `alerts` | Alerts only |
-| `muted` | Nothing |
+| `muted` | Nothing, except an alert [passed up](#climbing-the-chain) to the user |
 
 - A message carrying an alert sends one notification. The alert's text is the body.
 - It opens `source`, or Needs you when the alert is `detached`.
@@ -500,6 +563,7 @@ run through the bridge's own check.
 | `create_task`, `add_workspace_agent`, `add_project_agent` | Gain `level` |
 | `list_alerts` | Alerts you raised and alerts you hold. `held: true` lists only those you hold; naming an agent or task you own lists those raised there. |
 | `answer_alert` | An ask you hold as owner |
+| `surface_alert` | Passes an alert you hold up towards the user, with an optional `note` |
 | `clear_alert` | Your own (withdrawn) or one you hold as owner (cleared), with an optional `reason` |
 
 - These work on finished tasks. An agent can withdraw an ask there, but cannot raise

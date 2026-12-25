@@ -29,6 +29,8 @@ mod posts;
 mod refreshing;
 #[path = "alerts/rules.rs"]
 mod rules;
+#[path = "alerts/surfacing.rs"]
+mod surfacing;
 
 const PROJECT: &str = "/repo";
 const RUN: &str = "run-7";
@@ -149,6 +151,11 @@ impl World {
             .store
             .end_alert(&alert.id, operation, by, &ending, NOW)?;
         Ok((ended.alert, ended.applied))
+    }
+
+    fn surface(&self, alert: &Alert, agent_id: &str) -> Ended {
+        let passed = self.store.surface_alert(&alert.id, agent_id, None, NOW)?;
+        Ok((passed.alert, passed.applied))
     }
 
     fn told(&self, kind: AlertNoticeKind) -> Vec<String> {

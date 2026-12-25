@@ -2887,6 +2887,14 @@ store tests both run.
 - **Unread.** At `messages` an item counts as before. At `alerts` it counts the
   open alerts the user holds. At `muted` it counts nothing. Needs you and the
   panel still show an ask on a muted task when the user holds it.
+- **Passed up.** `surface_alert` hands an alert from the agent holding it towards
+  the user (`store/alerts/surfacing.rs`). It stays the same alert, placed
+  where it was asked; the optional `surfaced` list says who passed it up, with their notes.
+  From then on `AlertSurfacing::next` chooses the holder instead of
+  `AlertRouting::route`: the user when the last agent to pass it up is above
+  `muted`, else the nearest owner that has not had it. Once the user holds it no
+  level change takes it back. When it ends, the agent that asked gets the answer
+  and each agent that passed it up gets one notice.
 - **Older apps.** `ask_pending`, `mentions_user` and `has_pending_asks` come from
   the open asks the user holds. `tasks.dismiss_ask` clears the alert, and the
   watch verbs set `messages` or `muted`.
@@ -2895,8 +2903,8 @@ store tests both run.
   asks `venue::available` whether that agent can still be told).
   `AlertRouting::route` decides who holds an alert. There is one owner, its own
   level does not matter, and mutual creators do not loop: everything an owner
-  hears is a notice from Build, and no notice is ever rerouted. Build never
-  passes an ask up or an answer down.
+  hears is a notice from Build, and no notice is ever rerouted. Build passes no
+  alert up by itself.
 - **What an owner is told.** `alert_notices` queues a `handed` or `taken` row
   when an alert changes hands, and one notice lists every alert that moved
   together. `alert_posts` (`alerts/posts.rs`) queues a plain message the level
@@ -2911,8 +2919,9 @@ store tests both run.
   turn at once and any notice still settling goes with it. Everything the
   courier tells an owner waits out the 30-second settle window.
 - **Agent tools.** `post_thread_message` and `comment_task` take an `alert`.
-  `list_alerts`, `answer_alert` and `clear_alert` (`mcp/alert_tools.rs`,
-  `app/alerts/agent_tools.rs`) work on alerts the caller raised or holds. The
+  `list_alerts`, `answer_alert`, `surface_alert` and `clear_alert`
+  (`mcp/alert_tools.rs`, `app/alerts/agent_tools.rs`) work on alerts the caller
+  raised or holds. Only the agent holding an alert can surface it. The
   first resolution wins and records who gave it. `Waiting` is refused without an
   ask attached or already open. An agent or task made by an agent starts
   `muted` unless its creator passes `level`; a project agent starts at
@@ -10313,7 +10322,10 @@ muted place's leave the bubbles only. Both stay in the panel. `countsInBubbles`
 in `alertModel.js` is the one check of whether an alert counts, and every bubble
 and the app icon go through `bubbleAlertsOn`. It asks the level of the alert's own
 place (its agent, else its first task), never the source's, and drops a `detached`
-alert, which no row can explain. An alert on a place with no cached level counts,
+alert, which no row can explain. An alert that agents passed up to the user
+(`wasPassedUp`: the user holds it and `surfaced` is not empty) counts at its
+source even when that is muted, and `alertCard.js` shows their notes under the
+question. An alert on a place with no cached level counts,
 and `alertLevelDemand.js` reads that task or agent into the cache once for each
 greeting, trying a failed read again with the next read of the alerts.
 
@@ -10369,8 +10381,9 @@ greeting, trying a failed read again with the next read of the alerts.
   filter hides it. A row with an alert stands in Unread, finished or not, and in
   its project's group. A task at `alerts` never has an unread number. A project heading
   always shows its alerts; a status heading does so only while folded. Mark all
-  read touches unread messages only. A muted place has no row and no bubble; an
-  alert the user holds there is in its panel and Needs you.
+  read touches unread messages only. A muted place has a row and a bubble only
+  while an alert passed up from it is open (`isPassedUpOn`); any other alert the
+  user holds there is in its panel and Needs you.
 - **Needs you** lists every open alert the user holds, asks first, whatever the
   task's level or status. A row opens the message or comment, and the panel there
   stands on that alert. A `detached` alert is read and answered in its row, and

@@ -65,6 +65,8 @@
 .alert-card-body > * { flex:none; }
 .alert-card-text { font-size:14px; line-height:1.45; }
 .alert-card-text :is(h1, h2, h3, h4, h5, h6) { font-size:1.05em; }
+.alert-card-notes:not([hidden]) { display:grid; gap:4px; }
+.alert-card-notes p { margin:0; font-size:13px; line-height:1.4; overflow-wrap:anywhere; }
 .alert-card-options { display:flex; flex-wrap:wrap; gap:6px; }
 .alert-option {
   position:relative; box-sizing:border-box; display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:32px;

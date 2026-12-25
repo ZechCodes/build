@@ -51,6 +51,17 @@
   :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-back, .chat-head-back, .task-chat-back) {
     margin-left:0;
   }
+  /* The narrowest column has the native controls in its bar as well. The rule,
+     the gaps and the air around the menus' icons give way there, so the
+     project keeps its place. */
+  @container chat-header (width < 360px) {
+    :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host .chat-head-bar {
+      gap:4px;
+      & > .chat-head-rule { display:none; }
+      & .chat-head-menus { gap:2px; }
+      & .chat-head-menus :is(.iconbtn, [data-level-unread]) { width:24px; }
+    }
+  }
 }
 :root[data-window-controls-overlay] #verbar {
   min-height:44px; padding-left:env(titlebar-area-x, var(--window-controls-x));

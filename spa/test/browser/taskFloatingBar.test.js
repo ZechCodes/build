@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { mountChatMenu } from "./chatMenuSeed.mjs";
 import { mountTask } from "./taskCommentPageFixture.mjs";
+import { installClock, passCollapseDelay } from "./composerCollapse.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountVerdictReviewTask } from "./taskReviewVerdictsFixture.mjs";
 
@@ -23,6 +24,12 @@ function measure(page) {
 const settleMotion = (locator) => locator.evaluate((node) =>
   Promise.all(node.getAnimations().map((animation) => animation.finished.catch(() => {}))));
 
+/** The height of a field cut off right under its first line. */
+const oneLine = (locator) => locator.evaluate((node) => {
+  const style = getComputedStyle(node);
+  return parseFloat(style.paddingTop) + parseFloat(style.lineHeight);
+});
+
 async function parkAtTail(page) {
   await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
   await page.getByRole("button", { name: "Jump to bottom" }).click();
@@ -32,6 +39,7 @@ async function parkAtTail(page) {
 for (const width of [390, 1280]) {
   it(`pins a compact composer to the reading column at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
+      await installClock(page);
       await mountTask(page, basePath);
       await parkAtTail(page);
       const resting = await measure(page);
@@ -69,12 +77,20 @@ for (const width of [390, 1280]) {
       expect((await measure(page)).field.height).toBeCloseTo(844 * 0.4, 0);
       expect(await text.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
       await text.fill(message);
+      const open = await measure(page);
       await text.blur();
-      // Out of use it is one line again, with the draft still in it.
-      await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
+      await passCollapseDelay(page);
+      // Out of use the draft keeps one line, above the row of controls.
+      const kept = await measure(page);
+      expect(kept.field.height).toBeCloseTo(await oneLine(text), 0);
+      expect(kept.field.width).toBeCloseTo(open.field.width, 0);
+      // Its gap to the controls is a 4px margin there, and padding while open.
+      expect(kept.bar.height - kept.field.height).toBeCloseTo(open.bar.height - open.field.height + 4, 0);
+      expect(kept.bar.height).toBeLessThan(open.bar.height);
       expect(await text.inputValue()).toBe(message);
       await text.fill("");
       await text.blur();
+      await passCollapseDelay(page);
       await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
 
       const reading = await page.locator("#task-pane").evaluate((pane) => {

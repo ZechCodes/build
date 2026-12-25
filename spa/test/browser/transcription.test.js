@@ -142,6 +142,15 @@ for (const { label, ...size } of SIZES) {
       await page.locator(".composer-voice-words.is-error", { hasText: "could not be reached" }).waitFor();
       expect(await overflow(page, ".composer")).toBeLessThanOrEqual(0);
       await captureSettled(page, `transcription-failed-${label}.png`);
+      // Nobody touches the composer, but it does not close over the recording.
+      await page.clock.install();
+      const shape = () => page.locator(".composer").evaluate(({ classList }) => ["is-expanded", "is-stacked"].filter((name) => classList.contains(name)));
+      await page.evaluate(() => document.activeElement.blur());
+      await page.mouse.click(5, 5);
+      await page.clock.fastForward(20_000);
+      expect(await shape()).toEqual(["is-expanded", "is-stacked"]);
+      expect(await page.locator("[data-voice=retry]").isVisible()).toBe(true);
+      expect(await page.locator("[data-voice=discard]").isVisible()).toBe(true);
 
       await answer(page, { state: "done", text: "The build fails on the second step." });
       await page.locator("[data-voice=retry]").click();
@@ -150,6 +159,12 @@ for (const { label, ...size } of SIZES) {
       expect(await page.locator(".composer-voice").isVisible()).toBe(false);
       expect(await page.locator("#send").isEnabled()).toBe(true);
       await captureSettled(page, `transcription-text-${label}.png`);
+      // The text it added is a draft, which keeps a line of its own.
+      await page.evaluate(() => document.activeElement.blur());
+      await page.mouse.click(5, 5);
+      await page.clock.fastForward(20_000);
+      await page.waitForFunction(() => !document.querySelector(".composer").classList.contains("is-expanded"));
+      expect(await shape()).toEqual(["is-stacked"]);
 
       // Both attempts sent the one format the machine takes, and nothing was sent as a message.
       const starts = await asked(page, "transcription.start");

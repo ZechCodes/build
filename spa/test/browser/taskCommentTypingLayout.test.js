@@ -5,6 +5,7 @@
 
 import { expect, it } from "vitest";
 import answer from "../../../fixtures/api/v1/tasks.get.json";
+import { installClock, passCollapseDelay } from "./composerCollapse.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
@@ -59,6 +60,7 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
     await withLayoutPage(async ({ page, basePath }) => {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
+      await installClock(page);
       await mountLayout(page, SHELL, { basePath, styles: STYLES(basePath) });
       await loadBrowserModules(page, { cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js" }, basePath);
       await page.evaluate(async (record) => {
@@ -164,6 +166,7 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       await field.fill("");
       expect(await composerLayout(field)).toEqual(open);
       await field.blur();
+      await passCollapseDelay(page);
       await expect.poll(() => composerLayout(field)).toEqual(empty);
 
       // Start an upload at rest. Composition in the same live editor goes on

@@ -19,17 +19,18 @@ const readerMotion = new WeakMap();
 const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 
 /// Listen for the reader moving `scroller`: a finger on it, a wheel, and the
-/// scroll events that follow either. Idempotent.
+/// scroll events that follow either. Idempotent. `nested` hears every scroller
+/// inside it as well: a scroll event does not bubble.
 ///
 /// On iOS, writing scrollTop during a fling ends the fling and lands the reader
 /// where the write said — so a paint that "keeps the reader's place" while they
 /// are flinging keeps sending them back to it. The policies below ask here
 /// before writing, and write nothing while the list is moving under the reader.
-export function wireReaderMotion(scroller) {
+export function wireReaderMotion(scroller, { nested = false } = {}) {
   if (!scroller || readerMotion.has(scroller)) return;
   const state = { touching: false, lastScrollAt: 0, lastInputAt: -Infinity };
   readerMotion.set(scroller, state);
-  const passive = { passive: true };
+  const passive = { passive: true, capture: nested };
   const input = () => {
     state.lastInputAt = now();
   };

@@ -86,6 +86,7 @@ describe("the primary button beside a recording", () => {
     expect(upload).not.toHaveBeenCalled();
     expect(voice.ready()).toBe(true);
     expect(mic().getAttribute("aria-disabled")).toBe("true");
+    expect(mic().hidden).toBe(false);
   });
 
   it("offers no microphone on a task that takes no comments", () => {

@@ -24,7 +24,7 @@ const styles = (basePath) => `@import url("${basePath}src/styles/tasks.css");
  */
 export async function mountPostedAttachments(page, basePath, surface, files, { theme = "dark", preserveDocument = false } = {}) {
   await mountLayout(page, '<main class="task-surface" id="surface"></main>', { basePath, styles: styles(basePath), preserveDocument });
-  await loadBrowserModules(page, MODULES, basePath);
+  await loadBrowserModules(page, MODULES, basePath, { strictPolicy: preserveDocument });
   await page.evaluate(({ surface, files, theme }) => {
     document.documentElement.dataset.theme = theme;
     const { thread, pages, bodies, taskRender, timeline, copy } = window.__layoutModules;

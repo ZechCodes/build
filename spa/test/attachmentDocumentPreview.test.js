@@ -193,6 +193,17 @@ describe("a file that is not what its name says", () => {
   });
 });
 
+describe("a view that breaks on a file", () => {
+  it("says so, and still offers the download", async () => {
+    mount(posted("odd.txt", "Odd"));
+    vi.spyOn(TextDecoder.prototype, "decode").mockReturnValue(5); // has no lines to draw
+    tile("odd.txt").click();
+    await shown(".media-card[data-media-phase='failed']");
+    press(".thread-lightbox-download");
+    await vi.waitFor(() => expect(saved.map(({ name }) => name)).toEqual(["odd.txt"]));
+  });
+});
+
 describe("markdown too large to render", () => {
   it("opens whole, as its source, and says why", async () => {
     mount(posted("long.md", `# Long\n${"word ".repeat(MARKDOWN_MAX_BYTES / 5)}`));

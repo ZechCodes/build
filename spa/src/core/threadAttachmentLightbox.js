@@ -147,7 +147,10 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     const failed = () => {
       if (awaited(turn)) put(item, undecodable);
     };
-    const view = await open({ doc, item, kind: item.kind, body, partial: src.partial, limit, failed });
+    // A view that breaks on a file has nothing to show of it either.
+    const view = await Promise.resolve()
+      .then(() => open({ doc, item, kind: item.kind, body, partial: src.partial, limit, failed }))
+      .catch(() => null);
     if (!view) return failed();
     if (!awaited(turn)) return view.dispose();
     clearStage();

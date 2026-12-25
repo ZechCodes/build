@@ -22,7 +22,10 @@
 .attachment-document-size { flex:none; color:var(--ink2); font:12px var(--mono); }
 .attachment-document-controls { display:flex; align-items:center; gap:4px; min-height:32px; }
 .attachment-document-action { --copy-button-size:32px; --copy-button-air:0px; justify-items:center; opacity:1; }
-.attachment-document-action[hidden] { display:none; }
+/* Copy and wrap belong to the source, and keep their room beside the switch so
+   it stays under the finger that presses it. */
+.attachment-document-action[hidden] { visibility:hidden; }
+.attachment-document .file-mode { min-height:28px; font:13px/1.4 var(--sans); }
 .attachment-document-action:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .attachment-document-notice { flex:none; margin:0; padding:8px 16px; border-bottom:1px solid var(--line);
   background:var(--panel2); color:var(--ink2); font:13px/1.4 var(--sans); }
@@ -45,6 +48,7 @@
 
 @media (pointer:coarse) {
   .attachment-document-action { --copy-button-size:44px; }
+  .attachment-document .file-mode { min-height:44px; padding-inline:12px; }
 }
 @media (max-width: 720px) {
   .modal-scrim:has(> .thread-lightbox-reading) { padding:0; }

@@ -1,0 +1,12 @@
+/* The Preview/Source/Edit switch (core/fileViewer.js), in Files and in the
+   attachment preview. */
+.file-mode-tray { display:flex; align-items:center; gap:4px; }
+.file-mode { border:1px solid var(--line); border-radius:7px; padding:3px 8px;
+  background:transparent; color:var(--dim); font:inherit; cursor:pointer;
+  transition:color var(--motion-fast), border-color var(--motion-fast), background var(--motion-fast); }
+.file-mode:hover { border-color:var(--line3); color:var(--ink); background:var(--panel2); }
+.file-mode:focus-visible { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--focus-ring); }
+.file-mode.active { border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
+@media (max-width: 720px) {
+  .file-mode-tray { flex:1 1 auto; min-width:0; }
+}

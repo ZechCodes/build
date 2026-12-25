@@ -130,7 +130,7 @@
   display:flex; align-items:center; justify-content:flex-end; max-width:100%; padding-inline:16px 4px;
   border-radius:0 7px 7px 0; opacity:0; pointer-events:none;
   background:linear-gradient(var(--row-shade), var(--row-shade)) var(--inbox, var(--panel));
-  -webkit-mask-image:linear-gradient(to right, transparent, #000 14px); mask-image:linear-gradient(to right, transparent, #000 14px); }
+  -webkit-mask-image:linear-gradient(to right, transparent, black 14px); mask-image:linear-gradient(to right, transparent, black 14px); }
 [data-actions-shown] > .row-actions { opacity:1; pointer-events:auto; }
 [data-actions-shown=hold] > .row-actions { --row-action:40px; }
 .conversation-row > .row-actions { position:absolute; inset:1px 1px 1px auto; }

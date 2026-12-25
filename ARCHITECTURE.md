@@ -7880,8 +7880,8 @@ the project, which also offers a workspace, and on a workspace's row it opens a
 new chat there. At the end of each workspace's row, before its buttons, are its
 agent counts, foreground then background, which neither a search nor the
 checkbox changes. An agent's robot icon is its status: `agentStanding.js` reads
-it from the roster record, for this menu and the Agents overview, and the row
-says it in words only in its accessible name and tooltip.
+it from the roster record, and the row says it in words only in its accessible
+name and tooltip.
 `agentMenuView.js` draws the rows, read from the cached rosters through
 `everyAgentRow`. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
@@ -8009,11 +8009,10 @@ after a queued greeting. Stale source writes refuse instead of following a move.
 
 ### Project agents and rosters
 
-The Agents overview (`agentView=overview` in the page's route) is the page's
-roster in the conversation pane. Nothing in the header opens it: the Agents menu
-took its place, and the view is to be removed.
-The Agents overview lists the project's protected agent and its workers,
-including unwatched workers. The Inbox lists watched conversations.
+The Agents menu lists the project's protected agent and its workers, with
+unwatched workers under Show background agents. The Inbox lists watched
+conversations. There is no separate roster view: the router ignores the
+`agentView=overview` that older links carry, so they open the page they name.
 The pin's identity comes from `pinned_agent_id`, independently of roster
 ordering. The assignee picker includes workers
 from that exact project's complete cached roster, with new-worker assignment
@@ -8042,9 +8041,8 @@ composer or thread, and never waits for connection state.
 
 `cachedFeedView()` projects complete rosters onto `projects[].projectRoster`;
 `projectRosterRows()` supplies complete owner rows to lineage, task activity,
-attention and sync without replacing pinned-only inbox summaries. Overview
-reads the same complete roster directly. Overview, lineage and the task feed
-hear both roster and support invalidations; task activity follows canonical
+attention and sync without replacing pinned-only inbox summaries. Lineage and
+the task feed hear both roster and support invalidations; task activity follows canonical
 conversation addresses, and watched-task running state follows the exact
 worker or persisted pin. Route discovery keeps its separate legacy owner-list
 path, so reading every worker roster never delays finding the selected
@@ -8110,7 +8108,7 @@ When a project/workspace host changes while the route explicitly selects
 the same canonical pin, the shell retargets the mounted rail instead of
 disposing it. The composer, thread and focus remain mounted throughout
 navigation; the viewing
-workspace and host-specific Overview/console change with the host. A different
+workspace and host-specific console change with the host. A different
 agent, device or repository still selects its own controller.
 
 `projectActor.js` supplies shared purpose checks for task rows, comments,
@@ -9157,7 +9155,7 @@ Words written beside a staged secret are never sent without it.
   as `agentRail.reportRead` (`syncVisibleScopes.js`). While that conversation
   is being read, a newly cached count is suppressed on every feed paint,
   including before `entity.seen` answers. Presence changes synchronously
-  rederive the held feed; hidden, collapsed, TUI, overview and absent-reader
+  rederive the held feed; hidden, collapsed, TUI and absent-reader
   states restore normal cached unread. This is a display-only symbol on
   derived agent digests, keyed by device, owner, canonical conversation and
   thread generation. Raw counts remain unchanged for history landing and read
@@ -9880,7 +9878,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
 | Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `shadeCover.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
-| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
+| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
@@ -9988,7 +9986,7 @@ Usage limits remain cached per device in `spa/src/core/usageLimits.js`. The
 conversation banner filters those records by the selected agent's provider
 family from `providerCatalog.js`, so Claude headless and TUI carriers share
 their limits without displaying them on Codex sessions. Rail switches reread
-the provider in focus; the overview and new-agent chooser show no session limit.
+the provider in focus; the new-agent chooser shows no session limit.
 
 Unread counters count only watched conversations and tasks: those at the
 `messages` [level](#alerts-and-levels-in-the-app), where the device keeps levels. A workspace's
@@ -10254,7 +10252,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 | Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
-| Answers | `alertActions.js`, `alertDrafts.js` |
+| Answers | `alertActions.js`, `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
 | Levels | `attentionLevel.js` (names, bells and menu), `levelChanges.js` (sending), `taskLevelControl.js` (a task's menu on its page and in its chat), `levelField.js` (the choice on create forms) |
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
@@ -10267,14 +10265,21 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   HTML and to a row as plain words. The bridge cuts a line it takes from the
   message at 200 characters, so this file also ends a cut line at a whole word
   with "…" and closes or drops the markdown left open.
-- **Answers.** The alert leaves every surface at once. A refusal brings it back
-  with the draft and the reason, and a retry of the same answer reuses its
-  operation id. If someone settled it first, the panel says how. Half-written
+- **Answers.** The alert leaves every surface at once. A failure brings it back
+  with the draft and says it was not sent, and a retry of the same answer reuses
+  its operation id. If someone settled it first, the panel says how. Half-written
   answers are kept per alert in this browser. `alerts.changed` can end the alert
   before the reply arrives, and does not say whose operation did it, so the
   panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
   same operation id again after the next greeting, or the next push that ends an
   alert, and takes `applied` from that.
+- **Unsent answers.** When an answer or a clear fails or loses, its draft holds
+  `unsent` and the panel returns to that alert. A reader who has begun another
+  answer, has focus in its field, or came to that alert from Needs you is left
+  there: a notice in the panel leads back (`standOnUnsent` in
+  `alertPanelModel.js`). The words are in `alertUnsent.js` and never carry the
+  error's own text. `announcer.js` tells a screen reader once, from
+  `alertActions.js`; the panel's own copies are not live regions.
 - **Bubbles.** Orange "?" for an ask, else "!" for an update, else the unread
   number. The accessible name always says the kind and count. Reading clears
   only the number.

@@ -47,6 +47,13 @@ export async function connectDevice(page, stage) {
   }, { stage, methods: METHODS });
 }
 
+/** The account's second device: only then does the header say which one a project is on. */
+const addSecondDevice = (page) => page.evaluate(async () => {
+  const { app, cache } = window.__layoutModules;
+  app.App.devices = [...app.App.devices, { id: "second-device", name: "Second computer", status: "offline" }];
+  await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
+});
+
 /** What the bridge's push does: the library is another one now. */
 export const publish = (page, stage) => page.evaluate((stage) => {
   window.__stage = stage;
@@ -60,6 +67,7 @@ export async function openProject(page, basePath, stage, { theme = "light", hash
     beforeApp: async () => {
       await serveHtmlPreviewShell(page);
       await connectDevice(page, stage);
+      await addSecondDevice(page);
     },
   });
 }

@@ -73,13 +73,4 @@ describe("the head a conversation is given", () => {
     expect(scope.getAttribute("href")).toBe("#/project/p1/workspace/w1/changes?agent=a1");
     expect(head.querySelector("[data-chat-open-project]")).toBeNull();
   });
-
-  it("leaves a list's head the one row it was", () => {
-    const host = document.createElement("div");
-    host.innerHTML = panelHeadHtml("Agents", "chat", { hasTerminal: false, showHarnessIcon: false });
-    const head = host.querySelector(".rail-head");
-    expect(head.dataset.chatHeader).toBe("plain");
-    expect(head.querySelector(".rail-who-name").textContent).toBe("Agents");
-    expect(head.querySelector(".rail-harness-icon")).toBeNull();
-  });
 });

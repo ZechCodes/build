@@ -1,7 +1,7 @@
 // One line of plain text out of a markdown body, for the rows that preview a
 // conversation (#186): no table pipes, no heading marks, no emphasis stars,
-// no link brackets, and every run of whitespace folded to one space. The
-// overview's rows are one line each, and a line that opens with
+// no link brackets, and every run of whitespace folded to one space. Those
+// rows are one line each, and a line that opens with
 // "| Issue | Verdict |" says nothing about what the agent said.
 //
 // This is a reduction, not a parser: it takes the marks off and keeps the

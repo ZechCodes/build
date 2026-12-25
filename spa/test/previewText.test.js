@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
+import { agentStanding } from "../src/core/agentStanding.js";
 import { markdownHtml } from "../src/core/markdown.js";
 
 /** The one renderer's plain mode (#229), which is what #186's preview became. */
 const plainPreview = (text, limit) => markdownHtml(text, { mode: "plain", ...(limit === undefined ? null : { limit }) });
-import { modelWord, overviewHtml, overviewRows, overviewState } from "../src/core/agentOverview.js";
 
 describe("plainPreview (#186)", () => {
   it("turns a markdown table into its words, rule row and pipes gone", () => {
@@ -76,89 +76,31 @@ describe("plainPreview (#186)", () => {
   });
 });
 
-describe("modelWord", () => {
-  it("keeps the versioned model label used to derive a badge and tooltip", () => {
-    expect(modelWord({ active_model: "claude-opus-5" })).toBe("Opus 5");
-    expect(modelWord({ model: "claude-fable-5-1" })).toBe("Fable 5.1");
-    expect(modelWord({ active_model: "claude-haiku-4-5-20251001" })).toBe("Haiku 4.5");
-    expect(modelWord({ active_model: "gpt-6-astra" })).toBe("6 Astra");
-    // The label helper retains unknown ids; the badge renderer omits them.
-    expect(modelWord({ active_model: "llama-3-70b" })).toBe("llama-3-70b");
-    expect(modelWord({ active_model: "", model: "", provider: "codex" })).toBe("Codex TUI");
-    expect(modelWord({ provider: "claude_adk" })).toBe("Claude Code");
-  });
-});
-
-describe("an overview row's model", () => {
-  const html = (model) => overviewHtml(overviewRows([{ agent: { id: "a1", active_model: model }, source: "project" }], [null]), { showProjectAgents: true });
-  it.each([
-    ["claude-opus-5-5", "Opus", "Opus 5.5"],
-    ["gpt-6-astra", "Astra", "6 Astra"],
-  ])("shows only the family for %s with its versioned tooltip", (model, family, title) => {
-    expect(html(model)).toContain(`class="agent-model-badge rail-overview-model" title="${title}">${family}</span>`);
-  });
-
-  it("omits an unknown family without an empty badge or tooltip", () => {
-    const unknown = html("house-research-model");
-    expect(unknown).not.toContain("agent-model-badge");
-    expect(unknown).not.toContain("rail-overview-model");
-  });
-});
-
-describe("overviewState", () => {
+describe("agentStanding", () => {
   it("ranks a failed start over a failed run over working over unread over starting over idle", () => {
-    expect(overviewState({ start_error: "boom", working: true, unread_count: 1 }).state).toBe("error");
-    expect(overviewState({ unread_count: 1, unread_reason: "run_failed" })).toMatchObject({ state: "error", word: "Failed" });
-    expect(overviewState({ unread_count: 1, unread_reason: "run_failed", working: true })).toMatchObject({ state: "error", word: "Failed" });
-    expect(overviewState({ unread_count: 1, unread_reason: "blocked", working: true })).toMatchObject({ state: "working", word: "Working" });
-    expect(overviewState({ unread_count: 1, unread_reason: "blocked" })).toMatchObject({ state: "waiting", word: "Blocked" });
-    expect(overviewState({ unread_count: 2 })).toMatchObject({ state: "waiting", word: "Unread", detail: "2 unread" });
-    expect(overviewState({ working: true })).toMatchObject({ state: "working", word: "Working" });
-    expect(overviewState({ state: "starting" })).toMatchObject({ state: "starting", word: "Starting" });
-    expect(overviewState({ state: "live" })).toMatchObject({ state: "idle", word: "Idle" });
-  });
-});
-
-describe("overviewHtml workspace summary", () => {
-  const entry = (id, state) => ({ agent: { id, name: id, watched: true,
-    unread_count: state.unread_count, unread_reason: state.unread_reason }, state: { ...state, id },
-    source: { slot: "current" }, workspaceId: "ws-1", section: "workspace", sectionName: "Workspace one" });
-  const summary = (rows) => {
-    const template = document.createElement("template");
-    template.innerHTML = overviewHtml(rows, { showProjectAgents: false, scope: { kind: "project" },
-      workspaces: [{ workspaceId: "ws-1", name: "Workspace one" }], tasks: [] });
-    return template.content.querySelector('[aria-label="Workspace one"] .rail-overview-sum');
-  };
-
-  it("pulses while an agent works, even when that agent also has an unread message", () => {
-    const rows = overviewRows([entry("busy", { working: true, turn_open: true, unread_count: 1, unread_reason: "agent_message" })], [{ items: [] }]);
-    expect(rows[0].state).toBe("working");
-    const heading = summary(rows);
-    const dot = heading.querySelector('.rail-overview-live[role="img"]');
-    expect(dot.getAttribute("data-work-mode")).toBe("own");
-    expect(dot.title).toBe("1 working");
-    expect(dot.getAttribute("aria-label")).toBe("1 working");
-    expect(heading.querySelector('[title="1 unread"]').textContent).toBe("1");
-    expect(heading.querySelector(".rail-overview-idle")).toBeNull();
+    expect(agentStanding({ start_error: "boom", working: true, unread_count: 1 }).state).toBe("error");
+    expect(agentStanding({ unread_count: 1, unread_reason: "run_failed" })).toMatchObject({ state: "error", word: "Failed" });
+    expect(agentStanding({ unread_count: 1, unread_reason: "run_failed", working: true })).toMatchObject({ state: "error", word: "Failed" });
+    expect(agentStanding({ unread_count: 1, unread_reason: "blocked", working: true })).toMatchObject({ state: "working", word: "Working" });
+    expect(agentStanding({ unread_count: 1, unread_reason: "blocked" })).toMatchObject({ state: "waiting", word: "Blocked" });
+    expect(agentStanding({ unread_count: 2 })).toMatchObject({ state: "waiting", word: "Unread", detail: "2 unread" });
+    expect(agentStanding({ working: true })).toMatchObject({ state: "working", word: "Working" });
+    expect(agentStanding({ state: "starting" })).toMatchObject({ state: "starting", word: "Starting" });
+    expect(agentStanding({ state: "live" })).toMatchObject({ state: "idle", word: "Idle" });
   });
 
-  // #192: the dot is a fixed slot, so it is drawn idle when nothing works and
-  // the pill and the + hold their columns from heading to heading.
-  it("draws the working dot idle, and says so, for a quiet workspace", () => {
-    const rows = overviewRows([entry("quiet", { unread_count: 1, unread_reason: "agent_message" })], [{ items: [] }]);
-    const heading = summary(rows);
-    expect(heading.querySelector(".rail-overview-live")).toBeNull();
-    const dot = heading.querySelector('.rail-overview-idle[role="img"]');
-    expect(dot.getAttribute("data-work-mode")).toBe("");
-    expect(dot.title).toBe("Nothing working");
-    expect(dot.getAttribute("aria-label")).toBe("Nothing working");
-    const unread = heading.querySelector('[title="1 unread"]');
-    expect(unread.textContent).toBe("1");
-    expect(dot.previousElementSibling).toBe(unread);
+  // A working agent's unread is from before the run in flight: its word must
+  // not read over the live work (#201). Failures still come first.
+  it("says Working, not the word its unread had before this run", () => {
+    for (const reason of ["done", "agent_message", "blocked", "idle_unreported", "interrupted"]) {
+      expect(agentStanding({ working: true, unread_count: 1, unread_reason: reason }).word).toBe("Working");
+    }
+    expect(agentStanding({ working: true, unread_count: 1, start_error: "no binary" }).word).toBe("Failed to start");
   });
 
-  it("puts the idle dot after the No agents word on an empty workspace", () => {
-    const heading = summary(overviewRows([], []));
-    expect(heading.querySelector(".rail-overview-none + .rail-overview-idle")).not.toBeNull();
+  // #216: an agent whose own loop waits while agents in its panel run works.
+  it("counts the agents running for a waiting one as its work", () => {
+    expect(agentStanding({ agents_running: 2 })).toMatchObject({ state: "working", word: "Working", detail: "2 agents running" });
+    expect(agentStanding({ agents_running: 1 }).detail).toBe("1 agent running");
   });
 });

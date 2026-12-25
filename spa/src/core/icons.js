@@ -58,11 +58,8 @@ export { default as ICON_EXTERNAL_LINK } from "lucide-static/icons/external-link
 export { default as ICON_AT_SIGN } from "lucide-static/icons/at-sign.svg?raw";
 export { default as ICON_TERMINAL } from "lucide-static/icons/terminal.svg?raw";
 export { default as ICON_CHECK } from "lucide-static/icons/check.svg?raw";
-// The chat overview's control in the rail strip (#117): stacked conversations,
-// not a maximize — it shows every chat, it does not enlarge this one.
-export { default as ICON_CHAT_OVERVIEW } from "lucide-static/icons/messages-square.svg?raw";
-// From a narrowed view out to the project's whole one (#117): the chat
-// overview's workspace scope and the workspace Tasks tab both wear it.
+// From a narrowed view out to the project's whole one (#117): the
+// workspace Tasks tab wears it.
 export { default as ICON_SCOPE_OUT } from "lucide-static/icons/arrow-up-right.svg?raw";
 export { default as ICON_REFRESH } from "lucide-static/icons/refresh-cw.svg?raw";
 export { default as ICON_HISTORY } from "lucide-static/icons/history.svg?raw";

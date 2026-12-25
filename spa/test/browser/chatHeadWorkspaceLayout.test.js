@@ -15,6 +15,7 @@ const names = {
   agent: "Coordinator for the unusually long project name and its workspaces",
 };
 const short = { project: "Build", workspace: "chips", device: "Goblin", agent: "Scout" };
+const others = [{ id: "other-device", name: "Laptop", status: "online" }];
 
 const CARET = ".rail-head .rail-surface-menu .caret";
 
@@ -34,7 +35,7 @@ it.each([
   { width: 1280, height: 800, name: "desktop" },
 ])("names the project, machine and workspace with long names at $width px", async ({ width, height, name }) => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountChatMenu(page, basePath, `head-${name}`, { theme: "light", bigCounts: false, names });
+    await mountChatMenu(page, basePath, `head-${name}`, { theme: "light", bigCounts: false, names, others });
     page.setDefaultTimeout(5000);
     const head = page.locator(".rail-head");
     const bar = head.locator(".chat-head-bar");
@@ -82,7 +83,7 @@ it.each([
 }, 45_000);
 
 // A short name beside a long one shows every letter, whichever of the two is
-// the long one, and the long one stays readable. The account has one device.
+// the long one, and the long one stays readable.
 it.each([320, 390].flatMap((width) => [
   { width, name: "short-scope", given: { ...names, project: short.project, workspace: short.workspace },
     whole: ["project", "scope"], cut: ["device", "agent"] },
@@ -91,7 +92,7 @@ it.each([320, 390].flatMap((width) => [
   { width, name: "all-short", given: short, whole: ["project", "device", "agent", "scope"], cut: [] },
 ]))("keeps the short names whole at $width px: $name", async ({ width, name, given, whole, cut }) => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountChatMenu(page, basePath, `head-${name}`, { theme: "light", bigCounts: false, names: given });
+    await mountChatMenu(page, basePath, `head-${name}`, { theme: "light", bigCounts: false, names: given, others });
     page.setDefaultTimeout(5000);
     const head = page.locator(".rail-head");
     await head.locator(".chat-head-device").waitFor();

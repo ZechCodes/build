@@ -1,7 +1,7 @@
 // The alerts panel in a real browser (#425): it stands above the composer in a
 // task's chat, takes the room of one alert however many are open, and leaves
 // the reader's draft, caret and half-written answers alone.
-// The rules behind it are in test/alertPanel.test.js.
+// The rules behind it are in test/alertPanel.test.js and test/alertUnsent.test.js.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertOf } from "../alertsFixture.js";
@@ -10,6 +10,7 @@ import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } fro
 
 const modules = {
   chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", cache: "src/core/alertCache.js", panel: "src/core/alertPanel.js",
+  contexts: "src/core/deviceContexts.js",
 };
 const DEVICE = "alert-device", PROJECT = "proj-1", TASK = "task-alerts";
 const STYLES = `html, body { height:100%; margin:0; } #task-chat { height:100vh; }`;
@@ -148,6 +149,105 @@ describe.each(SIZES)("on a %s", (name, size) => {
       expect(await page.evaluate(() => document.activeElement.matches("[data-task-composer] textarea"))).toBe(true);
     }, size);
   }, 60_000);
+});
+
+/** A device that is connected and holds every answer until `fail` or `lose`. */
+const holdAnswers = (page) => page.evaluate((DEVICE) => {
+  const held = {};
+  window.__layoutModules.contexts.adoptDeviceSession({
+    deviceId: DEVICE, close() {}, peer() {}, onCarrier() {}, onPush() {},
+    call: (method, { alert_id: id } = {}) => new Promise((resolve, reject) => {
+      if (id) held[id] = { resolve, fail: () => reject(new Error(`${method} timed out`)) };
+    }),
+  });
+  window.__held = held;
+}, DEVICE);
+const fail = (page, ...ids) => page.evaluate((failed) => failed.forEach((id) => window.__held[id].fail()), ids);
+const lose = (page, alert, optionId) => page.evaluate(({ alert, optionId }) => window.__held[alert.id].resolve({
+  applied: false, alert: { ...alert, revision: alert.revision + 1000, state: "answered", resolution: { by: { kind: "user" }, option_ids: [optionId] } },
+}), { alert, optionId });
+
+const showing = (page, alert) => page.locator("[data-alert-text]").filter({ hasText: alert.text }).waitFor();
+const unsent = (page) => page.locator("[data-alert-unsent]");
+const notice = (page) => page.locator("[data-alert-back]");
+
+async function answerFirst(page) {
+  await page.getByRole("radio", { name: "An empty one" }).click();
+  await page.getByRole("button", { name: "Send answer" }).click();
+  await showing(page, several);
+}
+
+async function fitsWith(page, part) {
+  const { panel, clear, sideways } = await seen(page);
+  const box = await part.boundingBox();
+  expect(sideways).toBe(false);
+  expect(box.x).toBeGreaterThanOrEqual(panel.left);
+  expect(box.x + box.width).toBeLessThanOrEqual(panel.right);
+  if (clear) expect(clear.bottom).toBeLessThanOrEqual(panel.bottom);
+}
+
+describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) => {
+  const opened = (check) => session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath);
+    await holdAnswers(page);
+    await check(page);
+  }, size);
+
+  it("comes back with the choice kept when it fails", () => opened(async (page) => {
+    await answerFirst(page);
+    await fail(page, choice.id);
+    await showing(page, choice);
+    expect(await unsent(page).innerText()).toBe("Your answer wasn't sent. Try again.");
+    expect(await page.getByRole("radio", { name: "An empty one" }).isChecked()).toBe(true);
+    expect(await page.locator(".alert-panel").innerText()).not.toContain("alerts.answer");
+    await fitsWith(page, unsent(page));
+    await captureLayout(page, `alert-unsent-failed-${name}.png`);
+  }), 60_000);
+
+  it("comes back with the standing answer when it lost", () => opened(async (page) => {
+    await answerFirst(page);
+    await lose(page, choice, "o1");
+    await showing(page, choice);
+    expect(await unsent(page).innerText()).toBe("This was already answered, so yours wasn't sent.");
+    await fitsWith(page, unsent(page));
+    await captureLayout(page, `alert-unsent-lost-${name}.png`);
+  }), 60_000);
+
+  it("leaves a busy reader and their caret, and leads back from the notice", () => opened(async (page) => {
+    await answerFirst(page);
+    const field = page.locator("[data-alert-words]");
+    await field.fill("Only for a week");
+    await fail(page, choice.id);
+    await notice(page).waitFor();
+    expect(await page.locator("[data-alert-text]").innerText()).toBe(several.text);
+    expect(await field.evaluate((element) => document.activeElement === element)).toBe(true);
+    await fitsWith(page, notice(page));
+    const { x: noticeLeft } = await notice(page).boundingBox();
+    expect(Math.abs(noticeLeft - (await look(page)).text.left)).toBeLessThanOrEqual(1);
+    await captureLayout(page, `alert-unsent-busy-${name}.png`);
+    await notice(page).click();
+    await showing(page, choice);
+    expect(await unsent(page).isVisible()).toBe(true);
+    expect(await notice(page).isVisible()).toBe(false);
+    await page.getByRole("button", { name: "Next alert" }).click();
+    expect(await field.inputValue()).toBe("Only for a week");
+  }), 60_000);
+
+  it("shows one of several and leads to the next", () => opened(async (page) => {
+    await answerFirst(page);
+    await page.getByRole("checkbox", { name: "Archive" }).click();
+    await page.getByRole("button", { name: "Send answer" }).click();
+    await showing(page, owned);
+    await fail(page, choice.id, several.id);
+    await notice(page).waitFor();
+    expect(await unsent(page).isVisible()).toBe(true);
+    await fitsWith(page, notice(page));
+    await captureLayout(page, `alert-unsent-several-${name}.png`);
+    const first = await page.locator("[data-alert-text]").innerText();
+    await notice(page).click();
+    expect([first, await page.locator("[data-alert-text]").innerText()].sort()).toEqual([choice.text, several.text].sort());
+    expect(await notice(page).isVisible()).toBe(false);
+  }), 60_000);
 });
 
 const THEMES = ["light", "dark"].flatMap((theme) => SIZES.map(([name, size]) => [theme, name, size]));

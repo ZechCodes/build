@@ -71,7 +71,8 @@ async function openChat(page, basePath, { over = {}, header = "single", width = 
     document.body.dataset.layout = header === "compact" ? "two" : "workspace";
     document.body.dataset.panelFace = "detail";
     const { chat, tracker, app } = window.__layoutModules;
-    app.App.devices = [{ id: ids.DEVICE, name: "Studio" }];
+    // A project names its device only on an account with more than one (#482).
+    app.App.devices = [{ id: ids.DEVICE, name: "Studio" }, { id: "other-device", name: "Laptop" }];
     await tracker.writeTasksRecord(ids.DEVICE, ids.PROJECT, tracker.tasksRecord(children, columns));
     window.__writeTask = (next) => tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, next);
     await window.__writeTask(record);

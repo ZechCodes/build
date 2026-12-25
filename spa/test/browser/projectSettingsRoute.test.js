@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
-import { clearFlowPage, flowTerminalShim, mountProjectFlow, openFlowOverview, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
+import { clearFlowPage, flowTerminalShim, mountProjectFlow, openFlowAgent, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
 
 const session = await useLayoutSession([deviceShim, flowTerminalShim],
   chatOverviewModuleGroups(projectFlowModules).map(Object.values));
@@ -318,7 +318,9 @@ it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, w
       if (width < 760) await frame.getByRole("link", { name: "General" }).click();
       const name = frame.getByLabel("Project name");
       expect(await name.inputValue()).toBe("Cached Build");
-      expect(await frame.getByText("Fixture computer", { exact: true }).isVisible()).toBe(true);
+      // The breadcrumb names the device too, so look only in the details.
+      const details = frame.getByRole("region", { name: "Project details" });
+      expect(await details.getByText("Fixture computer", { exact: true }).isVisible()).toBe(true);
       await name.fill("Pending project name");
       await name.evaluate(node => { window.__entryName = node; });
 
@@ -361,7 +363,7 @@ it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, w
     }, { width, height: 800, hasTouch: width < 760 });
   }, 30_000);
 
-it("keeps the dismissed Agents overview put away when returning from settings at 900 px", async () => {
+it("keeps a dismissed conversation put away when returning from settings at 900 px", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const caller = "#/device/flow-device/project/p/files?agent=project-pin";
     await seedSettings(page, basePath, caller);
@@ -369,15 +371,15 @@ it("keeps the dismissed Agents overview put away when returning from settings at
     await clearFlowPage(page);
     await page.getByRole("button", { name: "Project settings", exact: true }).click();
     await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
-    await openFlowOverview(page);
+    await openFlowAgent(page, "project-sibling");
     await clearFlowPage(page);
     await page.locator("[data-settings-return]").click();
     await page.waitForFunction(() => window.__layoutModules.app.App.route.tab === "files");
-    expect(await page.evaluate(() => window.__layoutModules.app.App.route.agentView)).toBe("overview");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.route.agent)).toBe("project-sibling");
     expect(await page.evaluate(() => document.body.classList.contains("panel-open"))).toBe(false);
-    // Put away, not lost: the toolbar's inbox button shows the same overview.
+    // Put away, not lost: the toolbar's inbox button shows the same conversation.
     await page.locator("#inbox-open").click();
-    await page.locator(".rail-overview-list").waitFor();
+    await page.locator(".rail-who-name").getByText("Docs worker", { exact: true }).waitFor();
   }, { width: 900, height: 800 });
 }, 30_000);
 

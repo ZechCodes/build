@@ -14,10 +14,11 @@ const session = await useLayoutSession([], [...chatOverviewModuleGroups(modules)
 const PAGE = "#/inbox";
 const devices = [{ id: "goblin", name: "Goblin" }, { id: "beast", name: "the-beast" }];
 
-async function seedProjects({ devices, preferred, path, fullHeader, ordering, unwatched = false, earlierReplies = 0 }) {
+async function seedProjects({ devices, preferred, path, fullHeader, ordering, unwatched = false, earlierReplies = 0, others = [] }) {
   const { app, cache, contexts, feed, layout, shell, tracker, ui } = window.__layoutModules;
   const now = new Date().toISOString();
-  await cache.writeCached(cache.DEVICES_ADDRESS, devices);
+  const account = [...devices, ...others];
+  await cache.writeCached(cache.DEVICES_ADDRESS, account);
   for (const { id: deviceId, name } of devices) {
     const projectId = "build";
     const entityId = "project-run";
@@ -66,7 +67,7 @@ async function seedProjects({ devices, preferred, path, fullHeader, ordering, un
     contexts.knownDeviceContext(deviceId);
   }
   await ui.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: preferred });
-  Object.assign(app.App, { devices, selectedDeviceId: devices[0].id, deviceFilter: null, gated: false });
+  Object.assign(app.App, { devices: account, selectedDeviceId: devices[0].id, deviceFilter: null, gated: false });
   history.replaceState(null, "", path);
   await shell.initInboxRail();
   await feed.startFeed();
@@ -330,13 +331,15 @@ it("keeps project and task identity while hiding redundant controls as the layou
 }, 60_000);
 
 const longNames = [{ id: "goblin", name: "A deliberately long device and conversation name for narrow panels" }];
+// A project names its device only on an account with more than one (#482).
+const others = [{ id: "beast", name: "the-beast" }];
 
 async function openLongNamedList(page, basePath, { preferred, view, inset, earlierReplies = 0 }) {
   page.setDefaultTimeout(8000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
   await loadChatOverviewModules(page, basePath, modules);
-  await page.evaluate(seedProjects, { devices: longNames, preferred, path: PAGE, fullHeader: true, earlierReplies });
+  await page.evaluate(seedProjects, { devices: longNames, others, preferred, path: PAGE, fullHeader: true, earlierReplies });
   if (inset) {
     await page.evaluate((x) => {
       const overlay = new EventTarget();
@@ -408,8 +411,8 @@ it.each([
       const layout = head.getByRole("button", { name: "Inbox layout" });
       const end = head.getByRole("button", { name: endLabel });
       await captureLayout(page, `${capturePrefix}-${kind}.png`);
-      // One long device name, on the account's only device, and a long agent
-      // name: the project's short name stays whole in the bar and in the scope.
+      // One long device name and a long agent name: the project's short name
+      // stays whole in the bar and in the scope.
       if (phone || split) {
         await expectHeadNames(head, kind === "agent"
           ? { whole: ["project", "scope"], cut: phone ? ["device", "agent"] : [] } : { whole: ["project"], cut: phone ? ["device"] : [] });

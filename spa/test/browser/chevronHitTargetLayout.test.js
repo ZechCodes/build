@@ -1,19 +1,8 @@
-import { openAgentsOverview } from "./openAgentsOverview.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { hoverNavigationControl, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 import { assertCoveredByChat, assertEdgeInput, mountWorkspaceSwitcher, standPanel, targetPixels } from "./chevronHitTargetHarness.mjs";
-
-// The conversation floats over the page in the Workspace layout (#1667). Open,
-// its head lies just under the toolbar, where the old rail's did; closed, the
-// page is clear. Close the panel before using the header menu on a phone.
-const openOverview = async (page) => {
-  await standPanel(page, "closed");
-  await openAgentsOverview(page);
-  await page.locator(".rail-overview-section-head h2").first().waitFor();
-  await page.locator("body.panel-open").waitFor({ state: "attached" });
-};
 
 let session;
 beforeAll(async () => {
@@ -100,28 +89,14 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
   }, 30_000);
 }
 
-
-for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`covers the workspace picker with the phone ${kind} Agents overview until its X, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
-    await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountWorkspaceSwitcher(page, basePath, { badge, kind });
-      await openOverview(page);
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertCoveredByChat(page, switcher);
-      await assertEdgeInput(page, switcher, "touch", "closed");
-    }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
-  }, 30_000);
-}
-
-for (const kind of ["project", "workspace"]) for (const view of ["conversation", "overview"]) {
-  it(`keeps the phone ${kind} ${view} scrolling under the glass header`, async () => {
+for (const kind of ["project", "workspace"]) {
+  it(`keeps the phone ${kind} conversation scrolling under the glass header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkspaceSwitcher(page, basePath, { kind });
-      if (view === "overview") await openOverview(page);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const bounds = await page.evaluate(() => {
         const head = document.querySelector(".rail-head");
-        const body = document.querySelector(".rail-body, .rail-overview-list");
+        const body = document.querySelector(".rail-body");
         return {
           headTop: head.getBoundingClientRect().top, headHeight: head.getBoundingClientRect().height,
           bodyTop: body.getBoundingClientRect().top, paddingTop: parseFloat(getComputedStyle(body).paddingTop),

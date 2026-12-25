@@ -141,13 +141,6 @@ describe("what a header says when there is less to say", () => {
     expect(head.querySelector(".rail-who-name").classList.contains("rail-who-starting")).toBe(false);
   });
 
-  it("is one plain row for a head that is nobody's conversation", () => {
-    const head = headOf({ name: "Agents", heading: null, identity: false, scope: null, project: null, layout: "single" });
-    expect(head.dataset.chatHeader).toBe("plain");
-    expect(head.querySelector(".rail-who-name").textContent).toBe("Agents");
-    expect(head.querySelector(".chat-head-meta, .chat-head-bar, .rail-harness-icon, [data-chat-open-project]")).toBeNull();
-  });
-
   it("writes what it is given as text", () => {
     const head = headOf({ layout: "single", hosted: true, name: "<b>x</b>",
       scope: { kind: "workspace", label: "<i>w</i>", href: "#/w" }, project: { name: "<u>p</u>", href: "#/p" } });

@@ -65,6 +65,8 @@ pub mod device_metrics;
 pub mod diff;
 pub(crate) mod encoding;
 pub mod execution;
+#[cfg(not(target_os = "linux"))]
+pub(crate) mod fd_path;
 pub(crate) mod fs_scope;
 #[cfg(test)]
 pub mod git_fixture;

@@ -1,4 +1,3 @@
-import { openAgentsOverview } from "./openAgentsOverview.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
@@ -100,15 +99,11 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
 }
 
 for (const width of [761, 1280]) {
-  it(`retains main's 16px desktop inset for conversation and Agents overview at ${width}px`, async () => {
+  it(`retains main's 16px desktop inset for the conversation at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountAgentHeader(page, basePath);
-      const inset = () => page.locator(".rail-head").evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft));
-      expect(await inset()).toBe(16);
-      await openAgentsOverview(page);
-      await page.locator(".rail-overview-list").waitFor();
-      expect(await inset()).toBe(16);
+      expect(await page.locator(".rail-head").evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft))).toBe(16);
     }, { width, height: 844 });
   }, 30_000);
 }

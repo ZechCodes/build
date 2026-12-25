@@ -9,7 +9,6 @@ import { DESKTOP, EMPTY_FEED, MEDIUM, PHONE, adoptDevice, resetShellPage, widthI
 
 const mountAgentRail = vi.fn((host) => {
   host.innerHTML = `<header class="rail-head"><button data-chat-back>Inbox</button>
-    <a data-chat-open-project href="#/elsewhere">Open in project</a>
     <a data-chat-head-link class="to-project" href="${hashFromRoute({ name: "project", deviceId: "dev-1", projectId: "p-1" })}">Project</a>
     <a data-chat-head-link class="to-scope" href="${hashFromRoute(workspace("w-2", { agent: "agent-2" }))}">Workspace</a>
     </header><textarea></textarea>`;
@@ -462,37 +461,11 @@ describe("Back", () => {
 });
 
 describe("Open in project", () => {
-  it("moves the page to the agent's workspace, sharing the open conversation", async () => {
-    host.openConversation(chatRow("w-2", "agent-2"));
-    const mounts = mountAgentRail.mock.calls.length;
-    const link = hostEl().querySelector("[data-chat-open-project]");
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    link.dispatchEvent(click);
-    await frames(1);
-    expect(click.defaultPrevented).toBe(true);
-    expect(App.route).toMatchObject({ name: "workspace", workspaceId: "w-2", agent: "agent-2" });
-    expect(mountAgentRail).toHaveBeenCalledTimes(mounts);
-    expect(host.selectedConversationKey()).toBe(chatRowKey("dev-1/p-1", "agent-2"));
-  });
-
   it("moves the page to the task, as the task chat asks", async () => {
     host.openConversation(taskRow("t-7"));
     await taskChats[0].options.onOpenInProject({ name: "trackerTask", deviceId: "dev-1", projectId: "p-1", taskId: "t-7" });
     expect(App.route).toMatchObject({ name: "trackerTask", taskId: "t-7" });
     expect(host.selectedConversationKey()).toBe("task:t-7");
-  });
-
-  it("puts the floating panel away so the project is in view", async () => {
-    widthIs(PHONE);
-    host.openConversation(chatRow("w-2", "agent-2"));
-    expect(document.body.classList.contains("panel-open")).toBe(true);
-    await host.openConversationInProject();
-    expect(document.body.classList.contains("panel-open")).toBe(false);
-  });
-
-  it("does nothing with nothing chosen", () => {
-    expect(host.openConversationInProject()).toBe(false);
-    expect(App.route).toMatchObject({ workspaceId: "w-1" });
   });
 });
 

@@ -460,9 +460,10 @@ mod tests {
         let parked = parent.path().join("parked");
         std::fs::create_dir(&admitted).unwrap();
         let pin = crate::delivery::PinnedDirectory::open(&admitted).unwrap();
-        let pinned_path = pin.process_path();
-        std::fs::rename(&admitted, &parked).unwrap();
-        std::fs::create_dir(&admitted).unwrap();
+        let pinned_path = pin.process_path_across(|| {
+            std::fs::rename(&admitted, &parked).unwrap();
+            std::fs::create_dir(&admitted).unwrap();
+        });
         let spec = HarnessSpec::new("sh").arg("-c").arg(
             "pwd -P > app-server-pwd; \
              for fd in /proc/$$/fd/*; do readlink \"$fd\"; done > app-server-fds; \

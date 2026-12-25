@@ -142,26 +142,19 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
   border-top-left-radius:var(--chat-top-left-radius); border-top-right-radius:var(--chat-top-right-radius); }
 #task-chat { display:flex; flex-direction:column; }
 
-/* A head the host dressed itself (core/hostedChatHead.js): Back only where the
-   list and the conversation share one panel. `[hidden]` is restated because
-   the display would beat it. */
+/* The head that stands in while a conversation is found (core/hostedChatHead.js
+   `waitingHeadHtml`): Back only where the list and the conversation share one
+   panel. */
 .chat-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
   margin-left:-6px; padding:0 6px; border:0; border-radius:8px; background:none;
   color:var(--accent); font:inherit; font-size:13px; font-weight:550; cursor:pointer; }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-/* On a phone the floating panel is the screen's width, and Back joins a head
-   that a worker's own controls already fill. The chevron alone says Back (its
-   name stays on the button), the controls stand closer, and the name keeps a
-   floor the rest gives way to: it is what says whose conversation this is. A
-   head that forms its own controls (core/chatHeader.js) lays itself out. */
+/* On a phone the chevron alone says Back (its name stays on the button). A head
+   that forms its own controls (core/chatHeader.js) lays itself out. */
 @media (max-width:520px) {
   #conversation-host .rail-head:not([data-chat-header]) { gap:4px; }
   #conversation-host .rail-head:not([data-chat-header]) > .chat-back { padding-inline:4px; }
-  #conversation-host .rail-head:not([data-chat-header]) > .rail-who { min-width:40px; }
 }
-.chat-open-project { flex:none; display:grid; place-items:center; }
-.chat-open-project svg { display:block; width:16px; height:16px; }
-.chat-open-project[hidden] { display:none; }
 
 /* ---- the layout menu (core/layoutMenu.js) ----
    Laid over everything it can be opened from, the floating panel included, at

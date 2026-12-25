@@ -126,7 +126,18 @@ fn agent_comment_asking(
     task_id: &str,
     asks: Asks,
 ) -> String {
-    let commented = state
+    let commented = agent_comment_reply(state, agent, task_id, asks);
+    commented["comment"]["id"].as_str().unwrap().to_string()
+}
+
+/// All of what `comment_task` answers the agent that called it.
+fn agent_comment_reply(
+    state: &mut AppState,
+    agent: &(String, String),
+    task_id: &str,
+    asks: Asks,
+) -> Value {
+    state
         .on_agent_mcp_action(
             &agent.0,
             &agent.1,
@@ -139,8 +150,34 @@ fn agent_comment_asking(
                 alert: asks.alert(),
             },
         )
-        .expect("an agent comments");
-    commented["comment"]["id"].as_str().unwrap().to_string()
+        .expect("an agent comments")
+}
+
+/// The agents a `comment_task` result lists, as (id, name), by id.
+fn listed(reply: &Value) -> Vec<(String, String)> {
+    let word = |agent: &Value, key: &str| agent[key].as_str().unwrap().to_string();
+    let agents = reply["already_notified"]["agents"].as_array();
+    let mut listed: Vec<_> = agents
+        .unwrap_or_else(|| panic!("the result lists agents: {}", reply["already_notified"]))
+        .iter()
+        .map(|agent| (word(agent, "id"), word(agent, "name")))
+        .collect();
+    listed.sort();
+    listed
+}
+
+/// What the result should list for `agents`.
+fn named(state: &AppState, agents: &[&(String, String)]) -> Vec<(String, String)> {
+    let mut named: Vec<_> = agents
+        .iter()
+        .map(|agent| (agent.1.clone(), called(state, agent)))
+        .collect();
+    named.sort();
+    named
+}
+
+fn summary(reply: &Value) -> &str {
+    reply["already_notified"]["summary"].as_str().unwrap()
 }
 
 /// A task held by `holder`, tracked by `holder`, `watcher` and the project's
@@ -446,8 +483,13 @@ fn an_agents_comment_says_once_who_else_was_notified() {
             .each_ref()
             .map(|agent| told_by_build(&mut held.state, agent).len());
 
-        let comment = agent_comment_asking(&mut held.state, &held.watcher, &held.id, asks);
+        let reply = agent_comment_reply(&mut held.state, &held.watcher, &held.id, asks);
 
+        // The author is told of the same people as every reader is.
+        let comment = reply["comment"]["id"].as_str().unwrap();
+        let everyone = named(&held.state, &[&held.holder, &held.coordinator]);
+        assert_eq!(reply["already_notified"]["user"], user, "{case}");
+        assert_eq!(listed(&reply), everyone, "{case}");
         let from = called(&held.state, &held.watcher);
         let rerouted = level == "muted" && asks.alert().is_some();
         let mut told = vec![(&held.holder, &held.coordinator, FULL_TAIL)];
@@ -455,7 +497,10 @@ fn an_agents_comment_says_once_who_else_was_notified() {
             told.push((&held.coordinator, &held.holder, WATCHER_TAIL));
         }
         for (agent, other, tail) in told {
-            let told = notified(user, &[called(&held.state, other)]);
+            let others = listed(&reply).into_iter().filter(|(id, _)| *id != agent.1);
+            let others = others.map(|(_, name)| name).collect::<Vec<_>>();
+            assert_eq!(others, [called(&held.state, other)], "{case}");
+            let told = notified(user, &others);
             assert_eq!(
                 last_notice(&mut held.state, agent).unwrap(),
                 format!("New comment {comment} on #1 from {from} — {tail}{told}"),
@@ -668,4 +713,135 @@ fn user_comments_and_other_changes_do_not_say_who_was_notified() {
         assert!(body.starts_with("#1 moved to In review"), "{body}");
         assert!(!body.contains("notified"), "{body}");
     }
+}
+
+/// The result says in words why the user was not notified, and which agent
+/// got the comment or holds its alert instead.
+#[test]
+fn the_result_says_who_has_the_comment_when_the_user_was_not_notified() {
+    for (level, asks, expected) in [
+        ("messages", Asks::default(), "The user was notified."),
+        ("alerts", MENTION, "The user was notified."),
+        (
+            "alerts",
+            Asks::default(),
+            "The user was not notified: this task sends them alerts only. {owner} got the comment instead.",
+        ),
+        (
+            "muted",
+            Asks::default(),
+            "The user was not notified: this task is muted. {owner} got the comment instead.",
+        ),
+        (
+            "muted",
+            MENTION,
+            "The user was not notified: this task is muted. {owner} holds its ask instead.",
+        ),
+        (
+            "muted",
+            NOTIFY,
+            "The user was not notified: this task is muted. {owner} holds its alert instead.",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut held = held(&state_root);
+        set_level(&mut held.state, &held.id, level);
+        untrack(&mut held.state, &held.id, &held.coordinator);
+
+        let reply = agent_comment_reply(&mut held.state, &held.watcher, &held.id, asks);
+
+        let owner = called(&held.state, &held.coordinator);
+        let expected = expected.replace("{owner}", &owner);
+        assert_eq!(summary(&reply), expected, "{level}, {asks:?}");
+        let rerouted = expected.contains(&owner);
+        let mut told = vec![&held.holder];
+        told.extend(rerouted.then_some(&held.coordinator));
+        assert_eq!(listed(&reply), named(&held.state, &told), "{level}");
+    }
+}
+
+/// The task's owner comments on it while it is muted and nobody else follows.
+#[test]
+fn a_comment_nobody_else_hears_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    set_level(&mut held.state, &held.id, "muted");
+    for agent in [&held.holder, &held.watcher] {
+        untrack(&mut held.state, &held.id, agent);
+    }
+
+    let reply = agent_comment_reply(
+        &mut held.state,
+        &held.coordinator,
+        &held.id,
+        Asks::default(),
+    );
+
+    assert_eq!(reply["already_notified"]["user"], false);
+    assert_eq!(listed(&reply), []);
+    assert_eq!(
+        summary(&reply),
+        "The user was not notified: this task is muted. No agent was notified either."
+    );
+}
+
+/// An ask the owner of a muted task raises on it counts in the owner's own
+/// thread, so it reaches the user unless that thread is muted too. The result
+/// and the notices both say so.
+#[test]
+fn an_owners_ask_on_its_muted_task_reaches_the_user_through_its_thread() {
+    for (level, user, expected) in [
+        ("messages", true, "The user was notified."),
+        (
+            "muted",
+            false,
+            "The user was not notified: this task is muted. They hold its ask, and nothing announced it.",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut held = held(&state_root);
+        set_level(&mut held.state, &held.id, "muted");
+        let set = held.state.handle(req(
+            "conversation.set_level",
+            json!({ "entity_id": held.coordinator.0, "agent_id": held.coordinator.1,
+                "level": level }),
+        ));
+        assert_eq!(set["ok"], true, "{set:?}");
+
+        let reply = agent_comment_reply(&mut held.state, &held.coordinator, &held.id, MENTION);
+
+        assert_eq!(reply["already_notified"]["user"], user, "{level}");
+        assert_eq!(summary(&reply), expected, "{level}");
+        let watcher = called(&held.state, &held.watcher);
+        let body = last_notice(&mut held.state, &held.holder).unwrap();
+        assert!(body.ends_with(&notified(user, &[watcher])), "{level}: {body}");
+    }
+}
+
+/// Only a notice that was accepted counts, and the user's own comment lists
+/// nobody.
+#[test]
+fn the_result_lists_nobody_the_notice_could_not_reach() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    let store = held.state.tracker_store().unwrap().clone();
+    held.state
+        .before_tracker_notice_save_for_test(&held.holder.1, move || store.fail_next_write());
+
+    let reply = agent_comment_reply(&mut held.state, &held.watcher, &held.id, Asks::default());
+    assert_eq!(
+        listed(&reply),
+        named(&held.state, &[&held.coordinator]),
+        "{reply}"
+    );
+
+    let users = held.state.handle(req(
+        "tasks.comment",
+        json!({ "task_id": held.id, "body": "Which column wins?" }),
+    ));
+    assert!(users["result"].get("already_notified").is_none(), "{users}");
 }

@@ -7943,6 +7943,9 @@ binary, whose explicit release-replacement behavior below is unchanged.
   Set `BRIDGE_CHANNEL=dev` in the invoking shell for both `install-service`
   and `uninstall-service` to select the dev service; an absent channel selects
   production. Service installation persists the selected channel in its environment.
+  It copies the shell's other `BRIDGE_*` settings too, but never the device's
+  keys or an agent session's `BRIDGE_SECRET_*` and `BRIDGE_MCP_*` values;
+  `BRIDGE_MCP_SOCKET` comes from the resolved configuration.
 - `scripts/install.sh` is the public installer. It verifies and installs the
   binary, then runs `build-bridge pair` and `build-bridge install-service`.
 

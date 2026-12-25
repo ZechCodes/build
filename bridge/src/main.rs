@@ -1529,10 +1529,11 @@ fn manager_or_exit(channel: config::Channel) -> Box<dyn ServiceManager> {
 }
 
 /// What the daemon starts with: every BRIDGE_* var set right now, minus the
-/// device's key material, plus the two URLs and the identity file pinned to
-/// their resolved values so the daemon can't drift from what the gate just
-/// verified, plus the installing shell's PATH. A validated release-repository
-/// override follows the service so daily checks use the same source.
+/// device's key material and the installing agent's session, plus the two URLs
+/// and the identity file pinned to their resolved values so the daemon can't
+/// drift from what the gate just verified, plus the installing shell's PATH. A
+/// validated release-repository override follows the service so daily checks use
+/// the same source.
 fn daemon_environment(cfg: &BridgeConfig) -> Vec<(String, String)> {
     let inherited = std::env::vars().filter(|(key, value)| {
         if key.starts_with("BRIDGE_") {
@@ -1601,7 +1602,7 @@ fn service_environment(
             cfg.mcp_socket.to_string_lossy().into_owned(),
         ),
     ];
-    let mut env = service::without_device_keys(env);
+    let mut env = service::without_agent_session(service::without_device_keys(env));
     env.retain(|(key, _)| !pinned.iter().any(|(name, _)| key == name));
     env.extend(
         pinned
@@ -1716,7 +1717,7 @@ mod tests {
         run_main_runtime, service_environment, valid_release_repo, LoadedIdentity, NotPaired,
         PairingOutcome, PAIR_STATUS_APPROVED_ELSEWHERE,
     };
-    use build_bridge::{config, identity, pairing, relay::DeviceIdentity, transport};
+    use build_bridge::{config, identity, pairing, relay::DeviceIdentity, service, transport};
     use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1793,6 +1794,69 @@ mod tests {
                 "BRIDGE_WORKTREES",
             ]
         );
+    }
+
+    /// An agent that runs the installer has its own capabilities in its shell.
+    /// They belong to that one session: in the unit file they would outlive it
+    /// and reach every later start of the daemon.
+    #[test]
+    fn the_installed_daemon_inherits_no_agent_capabilities() {
+        let agent_shell = [
+            "BRIDGE_MCP_FUTURE",
+            "BRIDGE_MCP_SURFACE",
+            "BRIDGE_MCP_TOKEN",
+            "BRIDGE_SECRET_AGENT",
+            "BRIDGE_SECRET_SOCKET",
+            "BRIDGE_SECRET_TOKEN",
+            "BRIDGE_SECRET_STAGE_TOKEN",
+            "BRIDGE_SECRET_FUTURE",
+            "BRIDGE_DEVICE_NAME",
+        ]
+        .map(|key| (key.to_string(), "from-the-agent-shell".to_string()));
+        let env = service_environment(agent_shell.into(), &config(), || None);
+
+        let copied: Vec<_> = env
+            .iter()
+            .filter(|(_, value)| value == "from-the-agent-shell")
+            .map(|(key, _)| key.as_str())
+            .collect();
+        assert_eq!(copied, vec!["BRIDGE_DEVICE_NAME"]);
+    }
+
+    /// Earlier installers copied an agent's capabilities into the unit, so
+    /// installing again has to clear them, whichever format the unit is in.
+    #[test]
+    fn reinstalling_clears_agent_capabilities_from_either_unit() {
+        for os in ["linux", "macos"] {
+            let home = tempfile::tempdir().expect("temp home");
+            let ctx = service::ServiceContext {
+                home: home.path().to_path_buf(),
+                uid: "501".into(),
+            };
+            let manager = service::manager_for_channel(os, config::Channel::Prod).unwrap();
+            let shell = ["BRIDGE_MCP_TOKEN", "BRIDGE_SECRET_TOKEN"]
+                .map(|key| (key.to_string(), "agent-capability".to_string()));
+            let install = |env| {
+                let service = service::ServiceConfig {
+                    binary_path: home.path().join("build-bridge"),
+                    log_dir: home.path().join("log"),
+                    env,
+                };
+                let unit = service::install(&*manager, &ctx, &service, &mut |_| Ok(true))
+                    .expect("the unit installs");
+                std::fs::read_to_string(unit).expect("the unit reads")
+            };
+
+            let affected = install(shell.to_vec());
+            assert!(affected.contains("agent-capability"), "{os}: {affected}");
+
+            let repaired = install(service_environment(shell.to_vec(), &config(), || None));
+            for gone in ["agent-capability", "BRIDGE_MCP_TOKEN", "BRIDGE_SECRET_"] {
+                assert!(!repaired.contains(gone), "{os}: {repaired}");
+            }
+            let socket = "/home/dev/.build/worktrees/build-bridge-mcp.sock";
+            assert!(repaired.contains(socket), "{os}: {repaired}");
+        }
     }
 
     /// The daemon is pinned to what the gate just verified, so it cannot drift

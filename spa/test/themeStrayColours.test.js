@@ -16,6 +16,7 @@ describe("colour outside the theme blocks", () => {
   // a PDF are pages of their own, and video, lightbox and alpha masks are not chrome.
   const FIXED = {
     "src/styles.css": ["#fff", "#111", "#000"], "src/styles/shell.css": ["#000"], "src/styles/pdfPreview.css": ["#fff", "#111"],
+    "src/styles/inboxGroups.css": ["#000"],
   };
 
   it("finds the stylesheets", () => {

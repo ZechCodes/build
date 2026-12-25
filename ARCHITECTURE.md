@@ -1987,8 +1987,11 @@ target accepts it. `targetIds.js` draws them at random, never reuses one and
 keeps them for the whole voice session, so names and messages cannot contain a
 working one except by copying it from a result. Using one still checks that
 the target exists, is in scope and is permitted, and an ID whose target is gone
-says so. A full name works when exactly one thing has it. For a name that nothing
-has, `nearNames` in `resolve.js` picks at most five of the closest, which a
+says so. A full name works when exactly one thing has it. If nothing has the whole
+name, a full name also works with words of its own project or device around it,
+such as "Garden Tool finder" or "Tool finder on Goblin". Any other word, or a
+place it is not in, means no match, and several matches are ambiguous. For a name
+that nothing has, `nearNames` in `resolve.js` picks at most five of the closest, which a
 refusal gives as `choices` and an empty search as `closest`, apart from its
 `rows`. They are only offered: voice never acts on one or opens it. That takes
 the user's press, or another call with its ID or exact name. `get_context` counts

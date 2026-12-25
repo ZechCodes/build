@@ -17,7 +17,7 @@ import { ownRequests } from "./voiceRequest.js";
 const PROJECTS = ["Harbor Site", "Lantern Notes", "Relay Tools"];
 const TRANSPORTS = ["https", "webrtc"];
 const text = "Run the whole suite again.";
-const world = vi.hoisted(() => ({ feed: null, selected: null, handler: null, options: null }));
+const world = vi.hoisted(() => ({ feed: null, selected: null, handler: null, options: null, message: "always" }));
 
 vi.mock("../src/core/taskFeed.js", async (original) => ({
   ...await original(), subscribeFeed: (listener) => { listener(world.feed); return () => {}; },
@@ -28,7 +28,7 @@ vi.mock("../src/core/conversationHost.js", async (original) => ({
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({
   ...await original(), watchVoiceSettings: () => () => {},
   readVoiceSettings: async () => ({ enabled: true, revision: 1, provider: { deviceId }, shareAcrossDevices: false,
-    permissions: { lookup: "always", message: "always" } }),
+    permissions: { lookup: "always", message: world.message } }),
 }));
 vi.mock("../src/core/voiceAgent/controller.js", () => ({ voiceController: {
   state: () => ({ connection: "live" }),
@@ -46,6 +46,7 @@ beforeEach(async () => {
   App.route = { name: "inbox" };
   world.feed = feedOf(deviceId, PROJECTS);
   world.selected = null;
+  world.message = "always";
 });
 afterEach(() => { unmount(); document.body.replaceChildren(); });
 
@@ -96,4 +97,16 @@ it.each(cases)("sends to the ID of the agent in %s over %s, whichever chat is op
   const { id } = choices.find((choice) => choice.project === project);
   await expect(call("send_instruction", { agent: id, text })).resolves.toEqual(sentTo(project));
   expect(posts).toEqual(postedTo(project));
+});
+
+it("names the agent, project and device on the card for a name said with its place", async () => {
+  world.message = "ask";
+  const { call, posts } = await voiceOn("https");
+  const sent = call("send_instruction", { agent: "the project agent in Relay Tools on Studio", text });
+  const card = await vi.waitFor(() => document.querySelector("#voice-action-scrim") ?? Promise.reject(new Error("nothing is asked")));
+  expect(card.textContent).toContain("Project agent · Relay Tools · Studio");
+  expect(posts).toEqual([]);
+  card.querySelector("[data-voice-choice]").click();
+  await expect(sent).resolves.toEqual(sentTo("Relay Tools"));
+  expect(posts).toEqual(postedTo("Relay Tools"));
 });

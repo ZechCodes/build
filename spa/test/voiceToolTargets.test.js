@@ -206,6 +206,28 @@ it("looks up the open agent, and refuses a message that names nobody", async () 
   }
 });
 
+it("finds an agent by its full name and its own project or device, never another's", async () => {
+  for (const [at, id] of [[0, "garden"], [2, "shed"]]) Object.assign(world.feed.projects[at], { entity_id: `${id}-chat`,
+    projectRoster: { agents: [{ id: `${id}-agent`, name: "Gardener", provider: "claude", state: "idle", watched: true }] } });
+  const call = await voice();
+  for (const name of ["Shed Gardener", "Gardener in the Shed", "the Gardener agent in Shed on Goblin"]) {
+    expect(only(await call("status", { name }))).toMatchObject({ name: "Gardener", project: "Shed", device: "Goblin" });
+  }
+  for (const agent of ["Gardener in smarter-dev", "Gardener on Beast", "Shed Gardener two"]) {
+    expect(await call("send_instruction", { agent, text: "Stop" })).toMatchObject({ error: "no_exact_match" });
+  }
+  expect(await call("send_instruction", { agent: "Gardener on Goblin", text: "Stop" })).toMatchObject({ error: "ambiguous" });
+});
+
+it("never takes a project with no agents or tasks for part of another's name", async () => {
+  world.feed.projects.push(project("tools", "Shed Tools"));
+  world.tasks.tools = [task("t9", 9, "Sharpen the saw")];
+  const call = await voice();
+  expect((await call("read_task", { task: "Sharpen the saw in Shed" })).error).toBe("no_exact_match");
+  world.details = { t9: { task: world.tasks.tools[0], timeline: [] } };
+  expect(await call("read_task", { task: "Sharpen the saw in Shed Tools" })).toMatchObject({ number: 9 });
+});
+
 it.each(["garden", "Garden", "the garden project", "project Garden"])("takes a project the way a person says it: %s", async (spoken) => {
   App.route = { name: "inbox" };
   const call = await voice();

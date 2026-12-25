@@ -65,6 +65,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
   const describe = (row) => publicRow(row, ids);
   const describeWhole = (row) => publicRow(row, ids, wholeRequest);
   const { open: onScreen, unsure } = openWhileSpeaking(info.sources, context.openSince(lifetime.spokenSince));
+  const places = [...info.sources.projects, ...info.sources.devices].map(({ name }) => name);
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
   /** `orOpen` lets a request that names nothing, or says "this project", mean
@@ -79,7 +80,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
     const shown = orOpen ? onScreen : {};
     const open = pointed.map((kind) => shown[kind]).find((row) => row && usable(row));
     const complete = kinds.every((kind) => cover(kind, info));
-    const found = resolveVoiceTarget(value, { rows, kinds, complete, ids, open, pointing: pointed.length > 0 });
+    const found = resolveVoiceTarget(value, { rows, places, kinds, complete, ids, open, pointing: pointed.length > 0 });
     return { ...found, kinds, rows };
   }
 

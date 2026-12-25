@@ -26,10 +26,58 @@ function spokenForms(value, kind) {
   return new Set(forms.map((form) => joined(form, value)));
 }
 
+const ownNames = ({ name, number, aliases = [] }) => [name, number, ...aliases].filter(Boolean);
+
 function sameName(row, value) {
   const spoken = spokenForms(value, row.kind);
-  return [row.name, row.qualified, row.number, ...(row.aliases ?? [])].filter(Boolean)
+  return [...ownNames(row), row.qualified].filter(Boolean)
     .some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
+}
+
+/** Words that join a name to its place and say nothing about either. The "s" is
+ * what is left of "Garden's". */
+const JOINING = new Set(["in", "on", "from", "at", "of", "for", "the", "s", "project", "device"]);
+
+const bareName = (name) => joined(withoutArticle(wordsOf(name)), name);
+
+/** `words` without the first run of them that reads as `name`, or null when none does. */
+function without(words, name) {
+  for (const start of words.keys()) {
+    let end = start;
+    let run = "";
+    while (run.length < name.length && end < words.length) run += words[end++];
+    if (run === name) return [...words.slice(0, start), ...words.slice(end)];
+  }
+  return null;
+}
+
+/** Whether every word belongs to the row's own places. Part of a place's name
+ * will do, unless that part is the whole name of another place in `places`. */
+function fromOwnPlaces(words, said, own, places) {
+  const whole = own.filter((place) => without(said, bareName(place)));
+  const unplaced = whole.reduce((left, place) => without(left, bareName(place)) ?? left, words);
+  const belongs = new Set(whole.flatMap(wordsOf));
+  const partial = unplaced.filter((word) => !belongs.has(word));
+  const known = new Set(own.flatMap(wordsOf));
+  return partial.every((word) => known.has(word)) && !places.some((place) => without(partial, bareName(place)));
+}
+
+/** Whether a full name of the row was said along with words of its own project
+ * or device and no others: "Garden Tool finder", "Tool finder on Goblin". A name
+ * heard only inside its place's longer name was not said. */
+function sameNameAndPlace(row, said, places) {
+  const own = ["project", "device"].filter((place) => place !== row.kind && row[place]).map((place) => row[place]);
+  return ownNames(row).map(bareName).some((name) => {
+    const longer = own.filter((place) => without(wordsOf(place), name) && bareName(place) !== name);
+    const apart = longer.reduce((left, place) => without(left, bareName(place)) ?? left, said);
+    const rest = without(apart, name) && without(said, name).filter((word) => !JOINING.has(word) && word !== row.kind);
+    return Boolean(rest) && fromOwnPlaces(rest, said, own, places);
+  });
+}
+
+function namedWithPlace(rows, value, places = []) {
+  const said = wordsOf(value);
+  return rows.filter((row) => sameNameAndPlace(row, said, places));
 }
 
 /** The most names offered for one that nothing has. */
@@ -77,19 +125,22 @@ export function pointedKinds(value, kinds) {
 
 /** `value` is whatever the model called the target: an ID from an earlier
  * answer, a name or a #number. Only a single certain match becomes a row.
- * `open` is the row on screen, when the value may point at it. */
-export function resolveVoiceTarget(value, { rows, kinds, complete = true, ids, open, pointing }) {
+ * `places` are the names of every project and device, so that one of them is
+ * never taken for another. `open` is the row on screen, when the value may point
+ * at it. */
+export function resolveVoiceTarget(value, { rows, places, kinds, complete = true, ids, open, pointing }) {
   const name = folded(value);
   const named = name ? rows.filter((row) => sameName(row, name)) : [];
   const pointed = pointing && (open || !named.length);
   if (!name || name === "it" || pointed) return resolveOpen(open, named);
   if (ids.issued(name)) return resolveId(name, { rows, kinds, named, ids });
-  return resolveNamed(name, { rows, named, complete });
+  return resolveNamed(name, { rows, named, places, complete });
 }
 
-function resolveNamed(name, { rows, named, complete }) {
-  if (named.length === 1 && complete) return { row: named[0] };
-  if (named.length) return { code: complete ? "ambiguous" : "incomplete", named: true, choices: named };
+function resolveNamed(name, { rows, named, places, complete }) {
+  const fitting = named.length ? named : namedWithPlace(rows, name, places);
+  if (fitting.length === 1 && complete) return { row: fitting[0] };
+  if (fitting.length) return { code: complete ? "ambiguous" : "incomplete", named: true, choices: fitting };
   return { code: complete ? "no_exact_match" : "incomplete", choices: nearNames(rows, name) };
 }
 

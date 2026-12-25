@@ -76,7 +76,7 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
   }
 
   /** Turn the buttons into a question, or back when `id` is null. */
-  function ask(id) {
+  function pose(id) {
     if (asking === id) return;
     asking = id;
     repaint(shown.key);
@@ -85,7 +85,7 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
 
   function show(next) {
     if (shown?.key === next?.key) return;
-    if (asking) ask(null);
+    if (asking) pose(null);
     acted = false;
     shown = next;
     mark();
@@ -150,12 +150,12 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
     if (!host || keyOf(host) !== shown.key) return show(null);
     if (target.closest(STRIP)) return;
     if (shown.by === "hold") show(null);
-    else ask(null);
+    else pose(null);
   }
 
   function takeBack() {
     const id = asking;
-    ask(null);
+    pose(null);
     const host = hostNamed(shown.key);
     (actionButton(host, id) || mainButton(host)).focus({ preventScroll: true });
   }
@@ -208,7 +208,7 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
     if (shown?.key !== key) show({ key, by: "focus" });
     if (option.options) return menu.toggle(button);
     if (!option.confirm) return act(key, id);
-    ask(id);
+    pose(id);
     actionButton(hostNamed(key), "cancel")?.focus({ preventScroll: true });
   }
 

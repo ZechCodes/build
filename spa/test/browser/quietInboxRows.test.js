@@ -164,6 +164,12 @@ describe.each(TOUCH)("a finger at $label", (viewport) => {
     expect(await shownNames(page)).toEqual([]);
   }));
 
+  it("shades a held project's heading like the buttons over it", () => inInbox(viewport, async (page) => {
+    await touchAt(page, heading(page, "Build"));
+    expect(await shownNames(page)).toEqual(["Actions for Build"]);
+    expect(await projectNamed(page, "Build").evaluate((section) => getComputedStyle(section, "::before").boxShadow)).toBe("none");
+  }));
+
   it("keeps the browser's own menu and text selection off the rows", () => inInbox(viewport, async (page) => {
     const styles = await rowNamed(page, AGENT).locator("[data-conversation-key]").evaluate((row) => getComputedStyle(row).userSelect);
     expect(styles).toBe("none");

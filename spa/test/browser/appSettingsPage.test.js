@@ -404,7 +404,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     const model = page.getByLabel("Model", { exact: true });
     expect(await voice.isChecked()).toBe(false);
     const warning = await voice.evaluate((input) =>
-      document.getElementById(input.getAttribute("aria-describedby"))?.textContent);
+      input.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent).join(" "));
     expect(warning).toContain("could pose as it and hear you");
     expect(await page.evaluate(() => window.__layoutModules.controller.voiceController.state().canStart)).toBe(false);
     await device.selectOption("workstation");

@@ -21,8 +21,9 @@ const form = `
   <div class="voice-settings">
     <fieldset disabled>
       <section class="panel">
+        <p id="voice-agent-licence-note" class="settings-intro">The voice model isn't part of Build. You install it on your own machine, and its licence allows noncommercial use only.</p>
         <label class="voice-settings-toggle">
-          <input id="voice-agent-enabled" type="checkbox" aria-describedby="voice-agent-trust-note"> Enable experimental voice
+          <input id="voice-agent-enabled" type="checkbox" aria-describedby="voice-agent-licence-note voice-agent-trust-note"> Enable experimental voice
         </label>
         <p id="voice-agent-trust-note" class="settings-intro">Programs on the model's machine, including your coding agents, can use or block the voice model. A malicious one could pose as it and hear you.</p>
         <p class="settings-intro" data-browser-unsupported hidden>Voice requires a supported Chromium browser and HTTPS connection.</p>

@@ -5,7 +5,7 @@ export const VOICE_PERMISSION_ROWS = Object.freeze([
     "list_projects", "list_workspaces", "list_agents", "find_tasks", "status", "read_task",
     "recent_messages", "read_review", "list_requests"),
   row("navigate", "Open pages", "always", "navigate", "open_request"),
-  row("create", "Create a task", "always", "create_task"),
+  row("create", "Create a task", "ask", "create_task"),
   row("message", "Message an agent", "ask", "send_instruction"),
   row("answer", "Answer an approval request", "ask", "answer_request"),
   row("verdict", "Submit a review verdict", "ask", "submit_verdict"),

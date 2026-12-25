@@ -452,7 +452,7 @@ Spoken updates has one Spoken or Off choice per kind, all Spoken at first. An in
 | --- | --- | --- |
 | Look things up | Always | `get_context`, `list_devices`, `list_environments`, `list_projects`, `list_workspaces`, `list_agents`, `find_tasks`, `status`, `read_task`, `recent_messages`, `read_review`, `list_requests` |
 | Open pages | Always | `navigate`, `open_request` |
-| Create a task | Always | `create_task` |
+| Create a task | Ask | `create_task` |
 | Message an agent | Ask | `send_instruction` |
 | Answer an approval request | Ask | `answer_request` |
 | Submit a review verdict | Ask | `submit_verdict` |

@@ -114,6 +114,34 @@ fn an_agent_reads_and_ends_only_the_alerts_it_has_to_do_with() {
 }
 
 #[test]
+fn an_ended_alert_reads_as_unknown_to_an_agent_it_never_concerned() {
+    let scene = Scene::new();
+    scene.offer("Shall I ship it?");
+    let alert = scene.only();
+    scene.answer(&alert, "Tomorrow", "op-1");
+    let other = scene.another_agent();
+    let tried = |alert_id: &str| {
+        let answer = crate::alert::AlertAnswer {
+            option_ids: Vec::new(),
+            text: Some("Yes".into()),
+        };
+        let calls = [
+            BridgeAction::AnswerAlert {
+                alert_id: alert_id.into(),
+                answer,
+            },
+            clear(alert_id, None),
+            BridgeAction::SurfaceAlert {
+                alert_id: alert_id.into(),
+                note: None,
+            },
+        ];
+        calls.map(|call| scene.asks_as(&other, call).unwrap_err())
+    };
+    assert_eq!(tried(&alert), tried("al-none"));
+}
+
+#[test]
 fn naming_an_agent_shows_what_was_raised_there_only_to_its_owner() {
     let scene = Scene::new();
     scene.offer("Shall I ship it?");

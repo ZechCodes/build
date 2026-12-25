@@ -2,7 +2,7 @@
 //! alert: only who holds it changes, and who passed it up is added to it.
 
 use super::super::{Store, StoreError};
-use super::{load, notices, save, venue, AlertRefusal, AlertRow, ResolvedAlert};
+use super::{load, may_have_back, notices, save, venue, AlertRefusal, AlertRow, ResolvedAlert};
 use crate::alert::{checked_surface_note, AlertHandover, AlertSurfacer, AlertSurfacing};
 use crate::alert::{AlertSource, AttentionLevel};
 use rusqlite::{Connection, Transaction};
@@ -32,7 +32,11 @@ fn pass_up(
     now: &str,
 ) -> Result<bool, StoreError> {
     let mut row = load(tx, alert_id)?.ok_or(AlertRefusal::Unknown)?;
-    if !row.is_open() || row.alert.was_passed_up_by(agent_id) {
+    if !row.is_open() {
+        may_have_back(&row.alert, Some(agent_id))?;
+        return Ok(false);
+    }
+    if row.alert.was_passed_up_by(agent_id) {
         return Ok(false);
     }
     if !row.alert.is_held_by(agent_id) {

@@ -566,6 +566,15 @@ fn checked_reason(reason: &Option<String>) -> Result<Option<String>, AlertRefusa
     }
 }
 
+/// An alert that has ended is given back only to the user and to an agent it
+/// concerns. To any other agent it is an id that does not exist.
+fn may_have_back(alert: &Alert, agent_id: Option<&str>) -> Result<(), AlertRefusal> {
+    match agent_id {
+        Some(agent_id) if !alert.concerns(agent_id) => Err(AlertRefusal::Unknown),
+        _ => Ok(()),
+    }
+}
+
 impl Store {
     #[cfg(test)]
     pub(crate) fn raise_alert(&self, new: NewAlert) -> Result<(), StoreError> {
@@ -573,8 +582,8 @@ impl Store {
     }
 
     /// End an alert, once. The first resolution stands: a retry of the
-    /// operation that made it is still `applied`, and anyone else gets the
-    /// standing one back.
+    /// operation that made it is still `applied`, and anyone else who may have
+    /// it gets the standing one back.
     pub(crate) fn end_alert(
         &self,
         alert_id: &str,
@@ -586,6 +595,7 @@ impl Store {
         self.in_transaction(|tx| {
             let mut row = load(tx, alert_id)?.ok_or(AlertRefusal::Unknown)?;
             if !row.is_open() {
+                may_have_back(&row.alert, by.agent_id())?;
                 return Ok(ResolvedAlert {
                     applied: row.operation_id.as_deref() == Some(operation_id),
                     alert: row.alert,

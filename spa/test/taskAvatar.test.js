@@ -10,7 +10,7 @@
 // the one thing about an author that carries no information.
 //
 // So the mark resolves from the author: the user keeps their own, the
-// project's agent wears the project's face the rail draws for it, and a
+// project's agent wears the project's icon, and a
 // workspace agent wears the icon of the harness it runs on — the same bundled
 // artwork the rail's header draws, through the same function, because a second
 // copy of a provider table is a copy that goes stale.
@@ -48,18 +48,17 @@ describe("the picture beside a comment", () => {
     expect(mark.querySelector(".rail-harness-icon")).toBeNull();
   });
 
-  // The rail squares the project's bubble off and puts the project's initial
-  // in it; the page says the same thing the same way.
+  // The project's icon, as on the strip and everywhere else (#546).
   it("is the project's own face for the project's agent", () => {
     const mark = drawn({ kind: "agent", agent_id: "project-01M2SCB" });
-    expect(mark.classList.contains("is-project")).toBe(true);
-    expect(mark.textContent).toBe("B");
+    expect(mark.querySelector('[data-harness-icon="project"] svg.lucide-folders')).not.toBeNull();
+    expect(mark.textContent.trim()).toBe("");
   });
 
   // The bridge writes the project's agent as an ordinary agent actor on some
   // paths and as its own kind on others. Both are the project's agent.
   it("…however the actor was written", () => {
-    expect(drawn({ kind: "project_agent" }).classList.contains("is-project")).toBe(true);
+    expect(drawn({ kind: "project_agent" }).querySelector('[data-harness-icon="project"]')).not.toBeNull();
   });
 
   const HARNESSES = [

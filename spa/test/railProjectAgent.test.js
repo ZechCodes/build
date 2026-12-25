@@ -195,7 +195,7 @@ describe("the project's agent on a workspace's strip", () => {
       "agent",
       "add",
     ]);
-    expect(projectBubble().querySelector(".rail-bubble-label").textContent).toBe("B");
+    expect(projectBubble().querySelector(".rail-bubble-label > svg.lucide-folders")).not.toBeNull();
   });
 
   it("is there before the project has a conversation, and says how to start it", async () => {
@@ -227,6 +227,20 @@ describe("the project's agent on a workspace's strip", () => {
 });
 
 describe("pressing the project's agent", () => {
+  it("heads its conversation with the project's icon, and the workspace agent's with its provider's logo", async () => {
+    await mountWorkspaceRail();
+    const headIcon = () => host().querySelector(".rail-head [data-harness-icon]")?.dataset.harnessIcon;
+    expect(headIcon()).toBe("claude_adk");
+
+    projectBubble().click();
+    await painted(() => headWho() === "Sort the workspaces");
+    expect(headIcon()).toBe("project");
+
+    agentBubble("wa-1").click();
+    await painted(() => headWho() === "Fix login redirect");
+    expect(headIcon()).toBe("claude_adk");
+  });
+
   it("mints the conversation once and shows it in the same panel", async () => {
     await mountWorkspaceRail();
     expect(headWho()).toBe("Fix login redirect");

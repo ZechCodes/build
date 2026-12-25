@@ -143,7 +143,7 @@ function workspaceChoice({ chat, feed }) {
 
 // ---- over the chat: chats of the open page ----
 
-const agentChoice = (kind, row) => row && { act: AGENT_CHOICE, kind, name: row.name, row };
+const agentChoice = (kind, row) => row && { act: AGENT_CHOICE, kind, name: row.name, isProjectAgent: Boolean(row.isProjectAgent), row };
 
 /** The project's own agent. A roster from before pins names it by being alone. */
 function projectAgentChoice({ place, rows }) {

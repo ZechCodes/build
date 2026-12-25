@@ -67,7 +67,7 @@ describe("bridge identity through the task cache", () => {
     const host = await renderCached({ items: [], workspaces: [] });
     const author = host.querySelector(".task-comment .task-entry-head strong");
     expect(author.textContent).toBe("Agent 2");
-    expect(host.querySelector(".task-comment .task-avatar.is-project")).toBeNull();
+    expect(host.querySelector('.task-comment .task-avatar [data-harness-icon="project"]')).toBeNull();
     expect(host.querySelector(".task-comment .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
     expect(host.querySelector(".task-comment .task-entry-head a")).toBeNull();
     expect(host.querySelector("[data-task-assign]").textContent.trim()).toBe("Agent 2");
@@ -86,7 +86,7 @@ describe("bridge identity through the task cache", () => {
     const host = await renderCached({ items: [], workspaces: [] });
     const author = host.querySelector(".task-comment .task-entry-head strong");
     expect(author.textContent).toBe("Agent 2");
-    expect(host.querySelector(".task-comment .task-avatar.is-project")).toBeNull();
+    expect(host.querySelector('.task-comment .task-avatar [data-harness-icon="project"]')).toBeNull();
     expect(host.querySelector(".task-comment .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
     expect(host.querySelector(".task-comment .task-entry-head a")).toBeNull();
     expect(host.querySelector("[data-task-assign]").textContent.trim()).toBe("Agent 2");
@@ -127,7 +127,7 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelector(".task-comment .task-entry-head strong").textContent).toBe("spa-flaky-tests · Agent 1");
   });
 
-  it("links the project agent to the project and keeps its square mark", async () => {
+  it("links the project agent to the project and draws the project icon", async () => {
     const task = structuredClone(answer.result.task);
     task.assignee = { kind: "agent", agent_id: "project-01M2SCB" };
     const timeline = [{ type: "comment", id: "tc-project", author: task.assignee, body: "Ready.", created_at: "2026-09-19T10:12:00Z" }];
@@ -135,7 +135,7 @@ describe("bridge identity through the task cache", () => {
     const host = await renderCached();
     expect(host.querySelector(".task-comment .task-entry-head a").textContent).toBe("Build");
     expect(host.querySelector(".task-comment .task-entry-head a").getAttribute("href")).toContain("/project/proj-1");
-    expect(host.querySelector(".task-comment .task-avatar.is-project")).not.toBeNull();
+    expect(host.querySelector('.task-comment .task-avatar [data-harness-icon="project"]')).not.toBeNull();
   });
 
   it("names a deleted project agent without an agent route", async () => {

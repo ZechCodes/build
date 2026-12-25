@@ -171,16 +171,15 @@ impl Handoffs {
 
     /// Dory's next reply. Waits for ever while none is due.
     async fn reply(&mut self) -> Result<Reply, NoReply> {
-        let Some(asking) = self.asking.as_mut() else {
-            return std::future::pending().await;
-        };
-        let reply = asking.await;
-        self.asking = None;
-        reply
+        match self.asking.as_mut() {
+            Some(asking) => asking.await,
+            None => std::future::pending().await,
+        }
     }
 
     /// Act on that reply.
     pub(super) fn replied(&mut self, reply: Result<Reply, NoReply>) -> Step {
+        self.asking = None;
         let Some(request) = self.open.front_mut() else {
             return Step::default();
         };

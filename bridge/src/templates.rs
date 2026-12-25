@@ -1412,6 +1412,7 @@ mod tests {
                 "when the user asks you directly in your thread and no task holds it yet, file it with `later: false`",
                 "**Who answers.** When the user comments on a task an agent holds, that agent answers.",
                 "**What starts muted.** A task you file, and an agent you create, starts muted",
+                crate::test_support::user_involvement::ASSIGNING_FOLLOWS,
                 // Rule 3: ask where both readers are.
                 "When a task came from outside this conversation, ask ON the task.",
                 "not this thread and not a message to whoever assigned it",

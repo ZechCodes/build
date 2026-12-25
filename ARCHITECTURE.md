@@ -2823,9 +2823,13 @@ store tests both run.
   (`RecordedLevel`; the setter never goes on the wire). The older `watched` is
   kept in step: true above `muted` for an agent, at `messages` only for a task.
   A record without a level reads it from `watched`, so no migration pass has to
-  finish before it is right. Only the user changes a level after creation. No
-  comment, assignment or mention follows a task any more. A level picked for a
-  conversation nobody is on yet waits on its roster (`first_agent_level`) for
+  finish before it is right. No comment or mention follows a task any more.
+  Only the user changes a level after creation, with one exception: a task or
+  review assigned to the user moves to `messages`, set by Build, unless they
+  picked its level (`bridge/src/tracker/given_to_user.rs`). It then comes up
+  unread and the phone hears of the assignment. Handing it on leaves the level
+  alone. `Store::follow_work_for_the_user` does the same once, silently, for
+  unfinished work assigned before #533. A level picked for a conversation nobody is on yet waits on its roster (`first_agent_level`) for
   the first agent.
 - **The table is the truth.** `bridge/src/store/alerts.rs` and its modules own
   the alert rows. A thread message or comment never stores its alert; reads add
@@ -2852,9 +2856,9 @@ store tests both run.
   workspace or project passes the `Actor` to the delete, which records it in the
   same transaction.
 - **Build's own alerts.** `alerts/conditions.rs` keeps one row per condition and
-  episode: a crash, a failed start, exhausted usage, an undelivered review, a
-  review or hands-on task waiting for the user. The last two reach the user
-  unless they muted that task themselves. A start that failed before there was
+  episode: a crash, a failed start, exhausted usage and an undelivered review.
+  Being assigned to the user raises nothing; every open takes back the asks an
+  older bridge raised for that, telling no agent. A start that failed before there was
   an agent is raised on the task. A failed start or delivery stays open while
   the same hand-off is retried, and ends when it arrives or the task goes to
   somebody else. A crash is an agent's process going away mid-turn on its own. A

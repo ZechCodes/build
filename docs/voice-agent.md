@@ -152,8 +152,9 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
 3. In Build, open **App settings → Voice agent**. Turn on **Enable experimental voice**, then choose
    the **Inference device** and its model.
 4. Check **Permissions** on the same page. **Always** acts without asking, **Ask** shows you a preview
-   to confirm, and **Never** blocks the action. Looking things up, opening pages and creating tasks
-   start as **Always**. The others start as **Ask**. While looking things up is **Always**, the model is
+   to confirm, and **Never** blocks the action. Looking things up and opening pages start as
+   **Always**. Everything that changes something starts as **Ask**, because small models sometimes
+   act on the wrong thing or without being asked. While looking things up is **Always**, the model is
    given the names of your devices, environments and projects as each session starts.
 
 ## Use it

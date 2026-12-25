@@ -211,6 +211,22 @@ async fn results_that_are_too_long_together_end_the_turn_and_not_the_session() {
 }
 
 #[tokio::test]
+async fn an_earlier_page_keeps_voice_when_results_are_too_long() {
+    timeout(DEADLINE, async {
+        let mut session = Session::connect(fixture()["definitions"].clone()).await;
+        let calls = answered_calls(&mut session, 1, 2).await;
+        for event in overflow(1, calls.iter()) {
+            tell(&mut session, event).await;
+        }
+        // The next thing it hears is the next request's call.
+        answered_calls(&mut session, 2, 1).await;
+        session.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn only_an_overflow_excuses_an_error_and_only_one() {
     let [cancelled, error] = overflow(1, ["call_1_1".to_owned()].iter());
     let mut interrupted = cancelled.clone();
@@ -227,7 +243,7 @@ async fn only_an_overflow_excuses_an_error_and_only_one() {
         vec![error.clone()],
         vec![interrupted, error.clone()],
         vec![cancelled.clone(), other],
-        [&excused[..], &[error.clone()]].concat(),
+        [&excused[..], std::slice::from_ref(&error)].concat(),
         vec![cancelled, reply, error],
     ] {
         timeout(DEADLINE, async {

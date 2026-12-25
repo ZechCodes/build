@@ -35,6 +35,14 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) async fn open(tools: Value) -> Self {
+        let mut session = Self::connect(tools).await;
+        session.send(json!({"kind":"build.notices"})).await;
+        session
+    }
+
+    /// A session whose page has said nothing yet. An earlier page never says that
+    /// it takes notices.
+    pub(super) async fn connect(tools: Value) -> Self {
         let tools: ToolDefinitions = serde_json::from_value(tools).unwrap();
         let (port, model) = synthetic_provider_offered(&tools).await;
         let (bridge, app) = tokio::io::duplex(32 * 1024);
@@ -249,7 +257,7 @@ pub(super) trait ProbedModel {
 /// Runs the app's side of a session over JSON lines on stdin and stdout.
 pub(super) async fn run_wire_probe(mut model: impl ProbedModel) {
     let mut lines = read_lines();
-    let mut session = Session::open(lines.recv().await.unwrap()).await;
+    let mut session = Session::connect(lines.recv().await.unwrap()).await;
     print(&json!({"frame":session.ready}));
     loop {
         tokio::select! {

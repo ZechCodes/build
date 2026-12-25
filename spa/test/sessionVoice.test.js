@@ -89,7 +89,7 @@ async function talking(options) {
 describe("what a peer session offers", () => {
   it("takes the bridge's own greeting for voice, and makes no channel for it", async () => {
     const { session, peer } = await greeted();
-    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true });
+    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true, notices: true });
     expect(session.voiceSupport()).toBe(session.voiceSupport());
     expect(peer.link.voiceChannel).not.toHaveBeenCalled();
   });
@@ -127,7 +127,8 @@ describe("a voice session on a peer", () => {
     await vi.waitFor(() => expect(onIgnored).toHaveBeenCalledExactlyOnceWith({ id: 1, spoken: true }));
     expect(stream.answer(1)).toBe(true);
     await vi.waitFor(async () => expect((await peer.heard()).filter(({ payload }) => payload.domain === "voice_frame_v1")
-      .map(({ payload }) => JSON.parse(payload.frame))).toMatchObject([{ v: 1, seq: 0, kind: "build.answer", id: 1 }]));
+      .map(({ payload }) => JSON.parse(payload.frame))).toMatchObject([
+      { v: 1, seq: 0, kind: "build.notices" }, { v: 1, seq: 1, kind: "build.answer", id: 1 }]));
     await say(2, { kind: "build.speech_resumed" });
     await vi.waitFor(() => expect(onSpeechResumed).toHaveBeenCalledOnce());
   });
@@ -145,8 +146,9 @@ describe("a voice session on a peer", () => {
     await vi.waitFor(() => expect(onAudio).toHaveBeenCalledWith(silence, 0, { turn: 1, start: 0 }));
     await vi.waitFor(async () => expect((await peer.heard()).filter(({ payload }) => payload.domain === "voice_frame_v1")
       .map(({ payload }) => JSON.parse(payload.frame))).toMatchObject([
-      { v: 1, seq: 0, kind: "build.input_gate", open: true },
-      { v: 1, seq: 1, kind: "input_audio_buffer.append", start: 0, audio: silenceDelta },
+      { v: 1, seq: 0, kind: "build.notices" },
+      { v: 1, seq: 1, kind: "build.input_gate", open: true },
+      { v: 1, seq: 2, kind: "input_audio_buffer.append", start: 0, audio: silenceDelta },
     ]));
     for (const { route, sender, frame_type } of await peer.heard()) {
       expect({ route, sender, frame_type }).toEqual({ route: `device:${DEVICE}`, sender: "client", frame_type: "data" });
@@ -157,7 +159,7 @@ describe("a voice session on a peer", () => {
     const { peer, app, stream } = await talking();
     stream.setInputGate(true);
     stream.sendAudio(silence);
-    await vi.waitFor(async () => expect((await peer.heard()).length).toBe(4));
+    await vi.waitFor(async () => expect((await peer.heard()).length).toBe(5));
     expect(peer.channel().sent.join()).not.toMatch(/input_audio|voice_|AAAAAAAAAAAAAAAA/u);
     expect(app.sent).toEqual([]);
   });
@@ -278,10 +280,13 @@ const spokenFrames = async (peer) => (await peer.heard())
 const asksFor = (text) => ({ kind: "conversation.item.create",
   item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
 
-describe("the starting map on a peer", () => {
-  it.each([["takes it", greeting, ["build.context", "build.input_gate"]],
-    ["did not offer it", { ...greeting, capabilities: greeting.capabilities.filter((name) => name !== "voice.context.v1") }, ["build.input_gate"]],
-  ])("reaches only a bridge that %s", async (_name, said, kinds) => {
+const without = (capability) => ({ ...greeting, capabilities: greeting.capabilities.filter((name) => name !== capability) });
+
+describe("what a peer is told first", () => {
+  it.each([["everything it offers", greeting, ["build.notices", "build.context", "build.input_gate"]],
+    ["no starting map if it did not offer it", without("voice.context.v1"), ["build.notices", "build.input_gate"]],
+    ["nothing of notices if it did not offer them", without("voice.notices.v1"), ["build.context", "build.input_gate"]],
+  ])("is %s", async (_name, said, kinds) => {
     const { session, peer } = await greeted(said);
     const { ready } = start(session, { startingMap: map });
     peer.channel().open();
@@ -304,8 +309,7 @@ describe("spoken updates on a peer", () => {
   });
 
   it("sends nothing to a bridge that did not offer them", async () => {
-    const { session, peer } = await greeted({ ...greeting,
-      capabilities: greeting.capabilities.filter((name) => name !== "voice.announcements.v1") });
+    const { session, peer } = await greeted(without("voice.announcements.v1"));
     const { ready } = start(session);
     peer.channel().open();
     await admit(peer);
@@ -313,7 +317,7 @@ describe("spoken updates on a peer", () => {
     expect(session.voiceSupport()).not.toHaveProperty("announcements");
     expect(stream.announce("Task 7 is finished.")).toBe(false);
     stream.setInputGate(true);
-    await vi.waitFor(async () => expect((await spokenFrames(peer)).map(({ kind }) => kind)).toEqual(["build.input_gate"]));
+    await vi.waitFor(async () => expect((await spokenFrames(peer)).map(({ kind }) => kind)).toEqual(["build.notices", "build.input_gate"]));
   });
 
   /** Voice as the app runs it, with `create_task` set to Always and a finished
@@ -415,7 +419,7 @@ describe("what ends voice, and nothing else", () => {
     await ended(stood, "scope_ended");
     expect(stood.session.voiceSupport()).toBeNull();
     stood.peer.recover(false);
-    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true });
+    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true, notices: true });
     const from = (await stood.peer.heard()).length;
     const next = start(stood.session);
     await admit(stood.peer, from);

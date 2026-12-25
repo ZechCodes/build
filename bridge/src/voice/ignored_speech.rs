@@ -36,6 +36,14 @@ struct Session {
 
 impl Session {
     async fn open() -> Self {
+        let mut session = Self::open_earlier_page().await;
+        session.tell(json!({"kind":"build.notices"})).await;
+        session.opens_microphone(true).await;
+        session
+    }
+
+    /// A page from before there were notices ends voice on a frame it doesn't know.
+    async fn open_earlier_page() -> Self {
         let fixture: Value =
             serde_json::from_str(include_str!("../../../fixtures/api/voice/tools.json")).unwrap();
         let tools: ToolDefinitions =
@@ -52,7 +60,7 @@ impl Session {
         let model = model.await.unwrap();
         let ready = page.next().await.unwrap().unwrap();
         let ready: Value = serde_json::from_slice(&ready.into_data()).unwrap();
-        let mut session = Self {
+        Self {
             page,
             model,
             stream: ready["stream"].clone(),
@@ -62,9 +70,7 @@ impl Session {
             dropped_requests: 0,
             waiting: false,
             replying: false,
-        };
-        session.opens_microphone(true).await;
-        session
+        }
     }
 
     async fn opens_microphone(&mut self, open: bool) {
@@ -106,14 +112,20 @@ impl Session {
         .await;
     }
 
+    /// The next frame that the page is sent.
+    async fn next_frame(&mut self) -> Value {
+        loop {
+            let message = self.page.next().await.expect("the session ended").unwrap();
+            if let Message::Binary(frame) = message {
+                return serde_json::from_slice(&frame).unwrap();
+            }
+        }
+    }
+
     /// The next frame of this kind that the page is sent.
     async fn shown(&mut self, kind: &str) -> Value {
         loop {
-            let message = self.page.next().await.expect("the session ended").unwrap();
-            let Message::Binary(frame) = message else {
-                continue;
-            };
-            let frame: Value = serde_json::from_slice(&frame).unwrap();
+            let frame = self.next_frame().await;
             assert_ne!(frame["kind"], "error", "{frame}");
             if frame["kind"] == kind {
                 return frame;
@@ -177,12 +189,25 @@ impl Session {
     }
 
     async fn drops_the_calls(&mut self) {
+        self.cancels_the_calls("yield").await;
+    }
+
+    async fn cancels_the_calls(&mut self, reason: &str) {
         self.waiting = false;
         self.dropped_requests -= 1;
         let cancelled = json!({"type":"edgeinstant.function_calls.cancelled", "turn":self.turn,
-            "response_id":format!("resp_{}", self.turn), "reason":"yield",
+            "response_id":format!("resp_{}", self.turn), "reason":reason,
             "call_ids":[format!("call_{}", self.turn)]});
         send(&mut self.model, cancelled).await;
+    }
+
+    async fn finds_the_results_too_long(&mut self) {
+        assert_eq!(self.answers().await, 0, "the results are unanswered");
+        self.cancels_the_calls("tool_result_too_large").await;
+        let error = json!({"type":"error", "error":{"type":"invalid_request_error",
+            "code":"invalid_input", "message":"Synthetic"}});
+        send(&mut self.model, error).await;
+        self.shown("build.results_too_long").await;
     }
 
     /// Requests the model would act on, out of everything it has been sent.
@@ -241,6 +266,32 @@ async fn the_page_is_told_when_speech_or_a_noise_is_passed_over() {
         session.hears("listen answer").await;
         session.answer(2).await;
         assert_eq!(session.answers().await, 1);
+    })
+    .await;
+}
+
+/// The bridge can't tell hold to talk from an open microphone that is muted, so
+/// it doesn't answer by itself either.
+#[tokio::test]
+async fn an_earlier_page_keeps_voice_and_is_sent_nothing_it_does_not_know() {
+    within(async {
+        let mut session = Session::open_earlier_page().await;
+        for passed_over in [NOISE, SPOKEN] {
+            session.opens_microphone(true).await;
+            session.hears(passed_over).await;
+            assert_eq!(session.answers().await, 0);
+            session.hears("speech_started speech_stopped listen").await;
+            session.hears(passed_over).await;
+            session.opens_microphone(false).await;
+            session.hears(passed_over).await;
+        }
+        session.calls_a_function().await;
+        session.tell(json!({"kind":"heartbeat"})).await;
+        let frame = session.next_frame().await;
+        assert_eq!(
+            (&frame["kind"], &frame["seq"]),
+            (&json!("heartbeat"), &json!(2))
+        );
     })
     .await;
 }
@@ -503,6 +554,89 @@ async fn words_before_a_function_can_be_interrupted_while_they_still_play() {
         let id = session.ignores(SPOKEN).await;
         session.answer(id).await;
         assert_eq!(session.answers().await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_answer_is_given_exactly_once_after_results_were_too_long() {
+    for calls in [0, 1, 2] {
+        within(async {
+            let mut session = Session::open().await;
+            for _ in 0..calls {
+                session.calls_a_function().await;
+                session.result().await;
+            }
+            session.calls_a_function().await;
+            session.result().await;
+            session.finds_the_results_too_long().await;
+            assert_eq!(session.answers().await, 0, "nobody asked");
+            for _ in 0..2 {
+                let id = session.ignores(SPOKEN).await;
+                session.answer(id).await;
+                session.answer(id).await;
+                assert_eq!(session.answers().await, 1, "after {calls} earlier calls");
+                assert_eq!(session.dropped_requests, 0);
+                session.begins().await;
+                session.ends("completed").await;
+                assert_eq!(session.answers().await, 0, "it was answered already");
+            }
+            // Functions and announcements work as before.
+            session.calls_a_function().await;
+            session.result().await;
+            session.begins().await;
+            session.ends("completed").await;
+            assert_eq!(session.answers().await, 0);
+            session.announce("Task 7 is finished.").await;
+            assert_eq!(session.answers().await, 1);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_answer_asked_for_during_a_function_is_given_if_its_results_are_too_long() {
+    within(async {
+        let mut session = Session::open().await;
+        session.calls_a_function().await;
+        session.opens_microphone(false).await;
+        session.opens_microphone(true).await;
+        assert_eq!(session.answers().await, 0);
+        let id = session.ignores("continue").await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 0, "the function is running");
+        session.result().await;
+        session.finds_the_results_too_long().await;
+        assert_eq!(session.answers().await, 1);
+        assert_eq!(session.dropped_requests, 0);
+        session.begins().await;
+        session.ends("completed").await;
+        assert_eq!(session.answers().await, 0, "it was answered already");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn hold_to_talk_is_answered_exactly_once_after_results_were_too_long() {
+    within(async {
+        let mut session = Session::open().await;
+        session.calls_a_function().await;
+        session.result().await;
+        session.finds_the_results_too_long().await;
+
+        session.opens_microphone(false).await;
+        session.opens_microphone(true).await;
+        assert_eq!(session.answers().await, 0);
+        let id = session.ignores(SPOKEN).await;
+        session.opens_microphone(false).await;
+        session.answer(id).await;
+        // Pressing again does not take back the answer that was asked for.
+        session.opens_microphone(true).await;
+        assert_eq!(session.answers().await, 1);
+        assert_eq!(session.dropped_requests, 0);
+        session.begins().await;
+        session.ends("completed").await;
+        assert_eq!(session.answers().await, 0, "it was answered already");
     })
     .await;
 }

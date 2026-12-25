@@ -491,6 +491,7 @@ export function openChatRoute(route, { projectOrigin = null, preservePageRoute =
   chat.chosen = true;
   chat.projectOrigin = projectOrigin;
   if (!preservePageRoute) writeChatPlace(route);
+  pageStayed();
   recordChatRoute(route);
   setFocusedSide(CHAT_SIDE);
   revealFace("detail");
@@ -821,6 +822,12 @@ function pageMoved(route) {
   const moved = pageAt !== null && pageAt !== here;
   pageAt = here;
   return moved;
+}
+
+/** A chat opened over the page may have written its name into the address. The
+ *  page has not moved, so its next redraw must not put the chat away. */
+function pageStayed() {
+  if (pageAt !== null) pageAt = hashFromRoute(App.route);
 }
 
 /** A fact only the standing page knows, handed to the shell part that needs it.

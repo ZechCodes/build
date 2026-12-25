@@ -389,6 +389,22 @@ it.each([["Writer", LANDING], ["Checker", PAYMENTS]])("picks %s from the agent m
   }
 }, 60_000);
 
+it("picks a workspace agent over another project's task list or files by the Agents menu's rule", async () => {
+  for (const [from, name, lands] of [[PROJECT, "Builder", PROJECT], [`${PROJECT}/files`, "Builder", PAYMENTS]]) {
+    await onPage({ ...LAPTOP, hash: from }, async (page) => {
+      await openChat(page, "Editor");
+      await note(pageShade(page)).click();
+      await agentSelect(page).click();
+      await page.locator(".tb-picker .tb-agent-row", { hasText: name }).click();
+      await settled(page);
+      expect((await hashOf(page)).split("?")[0]).toBe(lands);
+      await expectGreyed(page, null);
+      await page.locator("#agent-rail").getByText(`${name} reporting`).waitFor();
+      expect(await focusIn(page, "#conversation-host")).toBe(true);
+    });
+  }
+}, 60_000);
+
 it("takes the first press for itself, and only a press, typing or a tab turns to a side", async () => {
   await onPage(LAPTOP, async (page) => {
     await openChat(page, "Builder");

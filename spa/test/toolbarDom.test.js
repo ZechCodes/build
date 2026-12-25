@@ -1385,15 +1385,26 @@ describe("the agents in the menu", () => {
     expect(checkbox().checked).toBe(false);
   });
 
-  it.each([
-    ["Tester", { name: "workspace", workspaceId: "busy", agent: "tester" }],
-    ["Coordinator", { name: "project", projectId: "p1", agent: "lead" }],
-  ])("opens %s and its owning page", async (name, target) => {
+  it("opens another workspace's agent and its owning page", async () => {
+    const target = { name: "workspace", workspaceId: "busy", agent: "tester" };
     openPicker();
-    expect(routeFromHash(agentRow(name).getAttribute("href"))).toMatchObject(target);
-    agentRow(name).click();
+    expect(routeFromHash(agentRow("Tester").getAttribute("href"))).toMatchObject(target);
+    agentRow("Tester").click();
     expect(menu()).toBeNull();
     await vi.waitFor(() => expect(App.route).toMatchObject(target));
+  });
+
+  it("opens the project agent over the workspace on screen, which stays", async () => {
+    const target = { name: "project", projectId: "p1", agent: "lead" };
+    const { hash } = location;
+    openConversation.mockClear();
+    openPicker();
+    expect(routeFromHash(agentRow("Coordinator").getAttribute("href"))).toMatchObject(target);
+    agentRow("Coordinator").click();
+    expect(menu()).toBeNull();
+    expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ route: expect.objectContaining(target) }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(location.hash).toBe(hash);
   });
 
   it("keeps the current chat when leaving the page is cancelled", async () => {

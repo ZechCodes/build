@@ -17,6 +17,9 @@ import {
 import {
   deviceProjectsAddress, projectSettingsAddress, pullProjectSettings, watchSettingsRecord,
 } from "../core/settingsRecords.js";
+import { deviceKey } from "../core/deviceKey.js";
+import { forgetInboxFold } from "../core/inboxFolds.js";
+import { hideProject } from "../core/projectHide.js";
 import { refreshFeed } from "../core/taskFeed.js";
 import { notifyError } from "../core/notify.js";
 import { hashFromRoute } from "../core/router.js";
@@ -214,17 +217,22 @@ function settingsRecords(state, paint) {
   ];
 }
 
+/** The sections that are only a place for their own mount to fill. */
+const SECTION_HOSTS = Object.freeze({
+  sources: '<div class="project-settings-sources" data-settings-sources></div>',
+  webhooks: '<div data-settings-webhooks></div>',
+  workspaces: '<div data-settings-workspaces></div>',
+});
+
 function sectionHtml(section, project, state, rename, lifecycle) {
   if (section === "secrets") {
     return `<div data-settings-inventory></div>${project ? "" : missingProjectHtml(state)}`;
   }
-  if (section === "sources") return '<div class="project-settings-sources" data-settings-sources></div>';
-  if (section === "webhooks") return '<div data-settings-webhooks></div>';
-  if (section === "workspaces") return '<div data-settings-workspaces></div>';
+  if (SECTION_HOSTS[section]) return SECTION_HOSTS[section];
+  if (section === "lifecycle") return `${project ? "" : missingProjectHtml(state)}${lifecycle.html(project, state.support)}`;
   if (!project) return missingProjectHtml(state);
   if (section === "general") return generalHtml(project, state, rename);
   if (section === "agent-defaults") return projectAgentDefaultsHtml();
-  if (section === "lifecycle") return lifecycle.html(project, state.support);
   return '<p class="dim">This section is coming soon.</p>';
 }
 
@@ -233,6 +241,14 @@ async function finishProjectDeletion(route, context) {
   await returnAfterProjectDeletion(route);
   try { await refreshFeed(context.deviceId); }
   catch (error) { notifyError("Project deleted, but refreshing the project list failed", error.message); }
+}
+
+/** The Inbox is where Hide leads: the project's own pages have nothing left to
+ *  show. It leaves first, so none of them reads the records on their way out. */
+async function hideAndLeave({ deviceId, projectId }) {
+  if (!await go({ name: "inbox" })) return;
+  const projectKey = deviceKey(deviceId, projectId);
+  await Promise.all([forgetInboxFold(projectKey), hideProject({ deviceId, projectKey })]);
 }
 
 export function renderProjectSettings(root, route, context, { onEdit } = {}) {
@@ -311,6 +327,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     context, paint, current: () => current() && sameProjectSettings(App.route, route) && App.route.section === route.section,
     project: () => projectOf(state), support: () => state.support,
     onDeleted: () => finishProjectDeletion(route, context),
+    onHide: () => hideAndLeave(route),
   }) : null;
   wireFrame(host, route, state, rename, openEnvironment);
   paint();

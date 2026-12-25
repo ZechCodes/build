@@ -222,7 +222,8 @@ describe("a mouse and the keyboard", () => {
     await rowNamed(page, WORKING).hover();
     expect(await action(page, "done").getAttribute("aria-disabled")).toBe("true");
     expect(await action(page, "done").getAttribute("title")).toContain("when the agent stops working");
-    await action(page, "done").click();
+    // Playwright waits for aria-disabled buttons to be enabled.
+    await action(page, "done").click({ force: true });
     expect(await rowNamed(page, WORKING).locator("[role=status]").textContent()).toContain("when the agent stops working");
     expect(await action(page, "confirm").count()).toBe(0);
     await action(page, "cancel").click();
@@ -234,9 +235,13 @@ describe("a mouse and the keyboard", () => {
       await desktop(async (page) => {
         await rowNamed(page, AGENT).hover();
         await action(page, open).click();
-        await pushAgent(page, "Build", "build-inbox", { unread: 3, last_message_at: "2030-01-01T00:00:00Z" });
-        await pushAgent(page, "Build", "build-busy", { name: "File previews renamed" });
-        await rowNamed(page, "File previews renamed").waitFor();
+        const place = () => rowNamed(page, AGENT).evaluate((row) => [...row.parentElement.children].indexOf(row));
+        const before = await place();
+        await pushAgent(page, "Build", "build-inbox", { last_message_at: "2026-12-25T09:30:00Z" });
+        await pushAgent(page, "Home media", "media", { unread_count: 9 });
+        await expect.poll(() => rowNamed(page, "Library scan").locator(".conversation-count").textContent()).toBe("9");
+        expect(before).toBeGreaterThan(0);
+        expect(await place()).toBeLessThan(before);
         if (open === "done") expect(await rowNamed(page, AGENT).locator('[data-row-action="confirm"]').isVisible()).toBe(true);
         else {
           expect(await page.locator(".inbox-row-menu").isVisible()).toBe(true);

@@ -19,6 +19,7 @@ use tokio_tungstenite::{
 
 use super::announcement::{Announcement, Prompting};
 use super::endpoint::{Endpoint, ProviderStream};
+use super::heard::Heard;
 use super::passed_over::{Ignored, PassedOver};
 use super::plain_json::plain_json;
 use super::starting_map::StartingMap;
@@ -98,6 +99,9 @@ pub struct ProviderInput {
     socket: SplitSink<Socket, Message>,
     /// Tools are offered, and nothing has been sent for the model to act on.
     takes_map: bool,
+    sent_samples: u64,
+    /// How much had been sent when the microphone last gave anything.
+    heard_samples: u64,
 }
 
 pub struct ProviderOutput {
@@ -110,6 +114,7 @@ pub struct ProviderOutput {
     tool_items: HashMap<String, FunctionItem>,
     prompting: Prompting,
     passed_over: PassedOver,
+    heard: Heard,
     /// The results of the last turn did not fit, and its error is still to come.
     overflowed: bool,
 }
@@ -150,6 +155,8 @@ async fn connect_and_configure(
     let mut input = ProviderInput {
         socket: sink,
         takes_map: !schema.is_empty(),
+        sent_samples: 0,
+        heard_samples: 0,
     };
     let mut output = ProviderOutput {
         socket: stream,
@@ -161,9 +168,10 @@ async fn connect_and_configure(
         tool_items: HashMap::new(),
         prompting: Prompting::default(),
         passed_over: PassedOver::default(),
+        heard: Heard::new(None),
         overflowed: false,
     };
-    verify_created(&output.next_text().await?)?;
+    output.heard = Heard::new(verify_created(&output.next_text().await?)?);
     input.send(provider_setup(&schema)?).await?;
     verify_configured(&output.next_text().await?, &schema)?;
     Ok((input, output))
@@ -211,11 +219,29 @@ fn upgrade_error(error: SocketError) -> ProviderError {
 }
 
 impl ProviderInput {
+    /// What the microphone gave.
     pub async fn send_audio(&mut self, pcm: &[u8]) -> Result<(), ProviderError> {
+        self.append(pcm).await?;
+        self.heard_samples = self.sent_samples;
+        Ok(())
+    }
+
+    /// Time goes on for the model while the microphone is closed.
+    pub(super) async fn send_silence(&mut self) -> Result<(), ProviderError> {
+        self.append(&[0; MAX_INPUT_BYTES]).await
+    }
+
+    async fn append(&mut self, pcm: &[u8]) -> Result<(), ProviderError> {
         require(!pcm.is_empty() && pcm.len().is_multiple_of(2) && pcm.len() <= MAX_INPUT_BYTES)?;
         self.takes_map = false;
+        self.sent_samples += pcm.len() as u64 / 2;
         self.send(json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(pcm)}))
             .await
+    }
+
+    /// Where the last of what the microphone gave ends, in the audio sent.
+    pub(super) fn heard_ms(&self) -> u64 {
+        self.heard_samples.div_ceil(u64::from(RATE) / 1000)
     }
 
     pub(super) fn takes_map(&self) -> bool {
@@ -286,7 +312,9 @@ impl ProviderOutput {
         self.passed_over.announced();
     }
 
-    pub(super) fn input_opened(&mut self) {
+    /// The microphone opened, after giving what ends at `heard_ms`.
+    pub(super) fn input_opened(&mut self, heard_ms: u64) {
+        self.heard.input_opened(heard_ms);
         self.passed_over.input_opened();
     }
 
@@ -302,10 +330,17 @@ impl ProviderOutput {
         self.passed_over.is_asked()
     }
 
-    /// The user asked for this answer, so it is theirs. Returns how many
-    /// requests the model must be sent.
+    /// An answer asked for now would be lost, or taken for the announcement.
+    pub(super) fn announcement_is_due(&self) -> bool {
+        self.prompting.announcement_is_due()
+    }
+
+    /// The user asked for this answer, so it is theirs unless they have been
+    /// told something since they spoke. Returns how many requests the model must
+    /// be sent.
     pub(super) fn answering(&mut self) -> usize {
-        self.prompting.user_asked();
+        self.prompting
+            .answering(!self.passed_over.precedes_update());
         self.passed_over.answered()
     }
 
@@ -381,8 +416,10 @@ impl ProviderOutput {
             "edgeinstant.function_calls.cancelled" => self.cancel_tools(decode(text)?).map(Some),
             "edgeinstant.decision" => Ok(self.decided(&decode(text)?)),
             "input_audio_buffer.speech_started" => {
+                let speech: SpeechStarted = decode(text)?;
                 self.prompting.speech_started();
-                let resumed = self.passed_over.speech_started();
+                let since_opening = self.heard.is_since_opening(speech.audio_start_ms);
+                let resumed = self.passed_over.speech_started(since_opening);
                 Ok(resumed.then_some(ProviderEvent::SpeechResumed))
             }
             "input_audio_buffer.speech_stopped" => {
@@ -472,7 +509,14 @@ impl ProviderOutput {
 
     /// Any decision but `yield` settles speech heard during a wait for function
     /// results. Otherwise only `ignore` does, and the rest is judged again.
+    ///
+    /// The model judges what it heard in a pause, unless a reply is playing. The
+    /// server can report that speech again afterwards, and never that it ended.
     fn decided(&mut self, decision: &Decision<'_>) -> Option<ProviderEvent> {
+        self.heard.judged(decision.frame);
+        if decision.waiting || !decision.playback {
+            self.prompting.speech_stopped();
+        }
         let settled = decision.action == "ignore" || decision.waiting && decision.action != "yield";
         if !settled {
             return None;
@@ -491,8 +535,9 @@ impl ProviderOutput {
         )?;
         require(valid_id(event.item.id) && valid_id(event.response_id))?;
         self.last_turn = event.turn;
+        self.passed_over
+            .turn_began(self.prompting.announcement_is_due());
         self.prompting.turn_began(event.turn);
-        self.passed_over.turn_began();
         self.overflowed = false;
         self.turn = Some(Turn {
             number: event.turn,
@@ -543,7 +588,10 @@ impl ProviderOutput {
     /// one, and its code alone could mean any other bad request.
     fn excuse(&mut self, event: ErrorEvent<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
         let excused = match event.error.code {
-            "conversation_already_has_active_response" => true,
+            "conversation_already_has_active_response" => {
+                self.prompting.server_was_busy();
+                true
+            }
             "invalid_input" => std::mem::take(&mut self.overflowed),
             _ => false,
         };
@@ -649,10 +697,12 @@ impl EventBudget {
     }
 }
 
-fn verify_created(text: &str) -> Result<(), ProviderError> {
+/// How long the server's frames are, if it says so.
+fn verify_created(text: &str) -> Result<Option<u64>, ProviderError> {
     require(kind(text)? == "session.created")?;
     let event: Setup<'_> = decode(text)?;
-    verify_formats(&event.session)
+    verify_formats(&event.session)?;
+    event.session.edgeinstant.map(Frames::length_ms).transpose()
 }
 
 fn verify_configured(text: &str, schema: &[Value]) -> Result<(), ProviderError> {
@@ -730,6 +780,23 @@ struct Session<'a> {
     tools: Option<Vec<Value>>,
     tool_timeout_seconds: Option<f64>,
     max_tool_result_tokens: Option<u64>,
+    edgeinstant: Option<Frames>,
+}
+
+#[derive(Deserialize)]
+struct Frames {
+    frame_samples: u64,
+    input_rate: u64,
+}
+
+impl Frames {
+    fn length_ms(self) -> Result<u64, ProviderError> {
+        self.frame_samples
+            .checked_mul(1000)
+            .and_then(|samples| samples.checked_div(self.input_rate))
+            .filter(|length| (1..=1000).contains(length))
+            .ok_or(ProviderError::Protocol)
+    }
 }
 
 #[derive(Deserialize)]
@@ -845,7 +912,18 @@ struct StopRequested<'a> {
 struct Decision<'a> {
     action: &'a str,
     #[serde(default)]
+    frame: u64,
+    #[serde(default)]
+    playback: bool,
+    #[serde(default)]
     waiting: bool,
+}
+
+#[derive(Deserialize)]
+struct SpeechStarted {
+    /// 0 if the server no longer knows it.
+    #[serde(default)]
+    audio_start_ms: u64,
 }
 
 #[derive(Deserialize)]

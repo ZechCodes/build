@@ -20,6 +20,8 @@ pub(super) struct PassedOver {
     /// A finished reply called functions whose results it has not answered.
     awaits_results: bool,
     dropped_requests: usize,
+    /// An announcement has been spoken since the speech on offer.
+    precedes_update: bool,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -40,17 +42,19 @@ pub(super) struct Ignored {
 }
 
 impl PassedOver {
-    /// True if this ends an offer to answer earlier speech.
-    pub(super) fn speech_started(&mut self) -> bool {
-        self.spoken = true;
-        self.owes_earlier = false;
+    /// The server reported speech, from before the microphone last opened or
+    /// `since`. True if this ends an offer to answer earlier speech.
+    pub(super) fn speech_started(&mut self, since: bool) -> bool {
+        self.spoken |= since;
+        self.owes_earlier = !self.spoken;
         std::mem::take(&mut self.answer) == Answer::Offered
     }
 
-    /// The microphone opened. An answer asked for earlier is still due.
+    /// The microphone opened. What was said before can't be offered from here
+    /// on, but an answer asked for earlier is still due.
     pub(super) fn input_opened(&mut self) {
         self.unanswered = true;
-        self.owes_earlier = self.spoken || self.requested;
+        self.owes_earlier |= std::mem::take(&mut self.spoken) || self.requested;
         if self.answer == Answer::Offered {
             self.withdraw();
         }
@@ -68,6 +72,7 @@ impl PassedOver {
         }
         self.latest += 1;
         self.answer = Answer::Offered;
+        self.precedes_update = false;
         Some(Ignored {
             id: self.latest,
             spoken,
@@ -76,13 +81,18 @@ impl PassedOver {
 
     /// A reply to function results leaves what was heard meanwhile unanswered.
     /// Any other reply takes it in, but one that was already due when the
-    /// microphone opened came too early to hear what is said from then on.
-    pub(super) fn turn_began(&mut self) {
+    /// microphone opened came too early to hear what is said from then on. An
+    /// announcement answers nothing, so an answer can still be given after it.
+    pub(super) fn turn_began(&mut self, announces: bool) {
         if !std::mem::take(&mut self.awaits_results) {
             self.spoken = false;
             self.requested = false;
             self.unanswered = std::mem::take(&mut self.owes_earlier);
-            self.withdraw();
+            if announces {
+                self.precedes_update = true;
+            } else {
+                self.withdraw();
+            }
         }
     }
 
@@ -118,6 +128,11 @@ impl PassedOver {
         self.answer == Answer::Asked
     }
 
+    /// Whether the user has heard an announcement since they were passed over.
+    pub(super) fn precedes_update(&self) -> bool {
+        self.precedes_update
+    }
+
     pub(super) fn awaits_results(&self) -> bool {
         self.awaits_results
     }
@@ -149,7 +164,7 @@ mod tests {
             spoken: false,
         });
         let due: [fn(&mut PassedOver); 3] = [
-            |state| assert!(!state.speech_started()),
+            |state| assert!(!state.speech_started(true)),
             |state| assert_eq!(state.answered(), 1),
             PassedOver::announced,
         ];
@@ -157,18 +172,18 @@ mod tests {
             let opened_first = heard_after(|state| {
                 due(state);
                 state.input_opened();
-                state.turn_began();
+                state.turn_began(false);
             });
             let began_first = heard_after(|state| {
                 due(state);
-                state.turn_began();
+                state.turn_began(false);
                 state.input_opened();
             });
             let answered_since = heard_after(|state| {
                 due(state);
                 state.input_opened();
-                state.turn_began();
-                state.turn_began();
+                state.turn_began(false);
+                state.turn_began(false);
             });
             assert_eq!((opened_first, began_first), (ignored, ignored));
             assert_eq!(answered_since, None);
@@ -177,13 +192,33 @@ mod tests {
 
     #[test]
     fn a_reply_has_heard_what_was_said_since_the_microphone_opened() {
-        let short_word = heard_after(PassedOver::turn_began);
+        let short_word = heard_after(|state| state.turn_began(false));
         let sentence = heard_after(|state| {
-            state.speech_started();
+            state.speech_started(true);
             state.input_opened();
-            state.speech_started();
-            state.turn_began();
+            state.speech_started(true);
+            state.turn_began(false);
         });
         assert_eq!((short_word, sentence), (None, None));
+    }
+
+    #[test]
+    fn a_late_report_of_earlier_speech_does_not_make_it_speech_since() {
+        let ignored = |spoken| Some(Ignored { id: 1, spoken });
+        let reported_late = heard_after(|state| {
+            state.speech_started(false);
+        });
+        let reported_again = heard_after(|state| {
+            state.speech_started(true);
+            state.speech_started(false);
+        });
+        let its_reply_came = heard_after(|state| {
+            state.speech_started(false);
+            state.turn_began(false);
+        });
+        assert_eq!(
+            (reported_late, reported_again, its_reply_came),
+            (ignored(false), ignored(true), ignored(false))
+        );
     }
 }

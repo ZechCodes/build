@@ -8,6 +8,7 @@ import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
+import { createInboxJump } from "./inboxJump.js";
 import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
@@ -132,6 +133,7 @@ const eachMenu = (frame, act) => MENUS.forEach((name) => frame?.[name][act]());
 
 function mount(list) {
   eachMenu(frames.get(list), "dispose");
+  frames.get(list)?.jump.dispose();
   list.innerHTML = FRAME;
   const scroll = list.firstElementChild;
   const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
@@ -142,6 +144,7 @@ function mount(list) {
   for (const name of MENUS) scroll.addEventListener("keydown", frame[name].onKey);
   walkInboxWithArrows(scroll);
   watchTheFoot(frame);
+  frame.jump = createInboxJump(list, frame);
   frames.set(list, frame);
   return frame;
 }
@@ -291,4 +294,5 @@ export function renderInboxGroups(list, model) {
   eachMenu(frame, "settle");
   restoreFocus();
   restoreView();
+  frame.jump.sync();
 }

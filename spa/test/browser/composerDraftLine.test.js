@@ -69,7 +69,6 @@ it.each(cases)("keeps one full line of a %s draft at %ipx, and gives the row bac
     await field.evaluate((input) => input.setSelectionRange(200, 200));
     const open = await shape();
     expect(open).toMatchObject({ expanded: true, spansBox: true, aboveControls: true });
-    expect(open.field).toBeGreaterThan(60);
 
     await leave();
     await passCollapseDelay(page, COLLAPSE_DELAY_MS - 2_000);
@@ -77,6 +76,7 @@ it.each(cases)("keeps one full line of a %s draft at %ipx, and gives the row bac
     await passCollapseDelay(page, 2_000);
     const line = await shape();
     expect(line).toMatchObject({ expanded: false, spansBox: true, aboveControls: true, oneLine: true, scrolled: 0 });
+    expect(open.field).toBeGreaterThan(line.field + 10);
     expect(line.height).toBeLessThan(row.height + 45);
 
     await field.focus();

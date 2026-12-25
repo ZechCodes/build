@@ -43,8 +43,8 @@ it.each([320, 390, 1320])("puts the controls together on the right at %ipx, and 
     const row = await readRow(page);
     expect(row.order).toEqual(["runtime", "field", "model", "attach", "mic", "send"]);
     expectNoOverlap(row);
-    expect(row.field.width).toBeGreaterThanOrEqual(72);
-    expect(row.model.width).toBeGreaterThanOrEqual(36);
+    expect(row.field.width).toBeGreaterThanOrEqual(width === 320 ? 56 : 72);
+    expect(row.model.width).toBeGreaterThanOrEqual(28);
     expect(row.right - row.send.right).toBeCloseTo(7, 0);
 
     await page.locator(PARTS.model).click();

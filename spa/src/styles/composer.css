@@ -13,8 +13,11 @@
   --composer-line:var(--composer-control-size);
   --composer-stacked-top:10px;
   --composer-stacked-leading:1.45;
-  /* Under this the model's name shortens before the message does. */
-  --composer-field-min:72px;
+  /* The model's name shortens before the message goes under 72px. Only where
+     its button is down to its arrow (the 194px is that and the rest of a full
+     row) does the message give way instead. */
+  --composer-model-min:28px;
+  --composer-field-min:min(72px, 100% - 194px);
   display:grid; grid-template-columns:auto minmax(var(--composer-field-min), 1fr) auto; grid-template-rows:minmax(0, auto);
   align-items:center; box-sizing:border-box; min-width:0;
   padding:var(--composer-inset); border:var(--composer-border) solid var(--line); border-radius:var(--composer-radius);
@@ -92,14 +95,21 @@
    from outside the box, so nothing that ticks touches the field (#138). A tap
    on it reaches the room, which focuses the field. */
 .composer-runtime-room { flex:none; width:var(--composer-runtime-width, 50px); height:var(--composer-control-size); cursor:text; }
-.composer-model { flex:0 1 auto; min-width:0; max-width:96px; }
+.composer-model { flex:0 1 auto; min-width:var(--composer-model-min); max-width:96px; }
 .composer-model-button {
-  display:flex; align-items:center; gap:2px; box-sizing:border-box; max-width:100%; height:var(--composer-control-size); padding:0 5px;
+  display:flex; align-items:center; gap:2px; box-sizing:border-box; min-width:100%; max-width:100%; height:var(--composer-control-size); padding:0 5px;
   border:0; border-radius:999px; background:none; color:var(--secondary, var(--ink2)); font:500 12.5px/1 var(--sans); cursor:pointer;
   transition:background-color var(--motion-fast), color var(--motion-fast);
 }
 .composer-model-button:is(:hover, [aria-expanded="true"]) { background:var(--hover, var(--row-hover)); color:var(--text, var(--ink)); }
-.composer-model-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.4; }
+/* With no room for a letter and its ellipsis the arrow stands alone: the mask
+   is as wide as the name, or nothing. */
+.composer-model-name {
+  --composer-name-shown:clamp(0px, (100% - 14px) * 999, 100%) 100%;
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.4;
+  -webkit-mask:linear-gradient(var(--ink), var(--ink)) 0 0 / var(--composer-name-shown) no-repeat;
+  mask:linear-gradient(var(--ink), var(--ink)) 0 0 / var(--composer-name-shown) no-repeat;
+}
 .composer-model-button svg { flex:none; width:12px; height:12px; opacity:.7; }
 
 /* ---- voice --------------------------------------------------------------

@@ -758,7 +758,7 @@ const sourceFingerprintParts = {
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
-  "core/taskChatComposer.js": ["46602241", "5659f3c2", "39b83433", "34569161", "2740931d", "5d171e99", "1f377f40", "a1a89f68"],
+  "core/taskChatComposer.js": ["3b8d758e", "6e066bb6", "892cc275", "bd5e3b7f", "60b7b8c8", "1cf43110", "f50b7acd", "2b264098"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
@@ -830,7 +830,7 @@ const sourceFingerprintParts = {
   // #506: the level menu wiring moved to taskLevelControl.js, shared with the task chat. Picks still go through levelChanges.js.
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
-  "core/trackerTaskPage.js": ["224b55d3", "43b0f91f", "68d09b08", "3ee6b027", "e655086f", "d721504d", "01dfd035", "91e4042f"],
+  "core/trackerTaskPage.js": ["0fef66c2", "5e5454d4", "64f19cd4", "f21e6dfa", "fb6c311a", "6f373ca8", "054ffc42", "59040b39"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

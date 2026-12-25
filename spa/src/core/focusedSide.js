@@ -6,14 +6,24 @@
 // are read from `click`: a finger that scrolls a pane never clicks it. The
 // inbox list, the menus and the dialogs are not a side, so using one leaves
 // the answer as it was.
+//
+// A greyed side keeps its nav (core/shadeCover.js). A press there turns to the
+// side; focus passing through it does not, or a reader on the keys could never
+// reach the shade that stands after it.
 
 export const PAGE_SIDE = "page";
 export const CHAT_SIDE = "chat";
 
 /** The shade over a side (core/mismatchShade.js) acts for itself. */
 const NOT_A_SIDE = "[data-mismatch-shade]";
+/** What stays clear of each side's shade, whichever conversation is open. */
+export const NAV = { [PAGE_SIDE]: "#view-head", [CHAT_SIDE]: ".rail-head, .task-chat-header" };
+/** On a side's host while it is greyed. */
+export const GREYED = "data-greyed";
+export const GREYED_NAV = Object.values(NAV).map((nav) => `[${GREYED}] :is(${nav})`).join(", ");
 const SIDES = [["#view", PAGE_SIDE], ["#conversation-host", CHAT_SIDE]];
 const TOUCHES = ["click", "focusin", "keydown", "input"];
+const PASSING = ["focusin", "keydown"];
 
 let side = PAGE_SIDE;
 const listeners = new Set();
@@ -38,7 +48,10 @@ function follow(target) {
   if (found) setFocusedSide(found[1]);
 }
 
-const onTouch = (event) => follow(event.target);
+function onTouch({ type, target }) {
+  if (PASSING.includes(type) && target?.closest?.(GREYED_NAV)) return;
+  follow(target);
+}
 
 /** A press inside a frame reaches this document only as the focus it takes. */
 function onWindowBlur() {

@@ -10,12 +10,13 @@
 }
 .mismatch-shade:focus { outline:none; }
 .mismatch-shade[hidden] { display:none; }
-/* Over the bar and the console, under the floating panel and every menu. */
-#view > .mismatch-shade { position:absolute; inset:0; z-index:40; }
+/* From the foot of the nav (core/shadeCover.js measures it), over the console,
+   under the floating panel and every menu. */
+#view > .mismatch-shade { position:absolute; inset:var(--shade-top, 0px) 0 0; z-index:40; }
 /* Beside a floating panel, the buttons stand in the strip the panel leaves. */
 body[data-layout="workspace"] #view > .mismatch-shade { padding:12px 12px 12px calc(var(--float-space) + 12px); }
 /* The conversation's parts share one cell of the host's grid. */
-#conversation-host > .mismatch-shade { position:relative; z-index:40; }
+#conversation-host > .mismatch-shade { position:relative; margin-top:var(--shade-top, 0px); z-index:40; }
 .shade-jump { box-sizing:border-box; width:min(280px, 100%); display:flex; flex-direction:column; gap:14px; color:var(--ink); }
 .shade-heading { margin:0; font-size:18px; font-weight:600; text-align:center; }
 .shade-choices { display:flex; flex-direction:column; gap:8px; }

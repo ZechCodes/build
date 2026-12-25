@@ -190,8 +190,10 @@ fn older(f: &mut Fixture, shape: impl FnOnce(&mut Task)) -> String {
         &task.updated_at,
     );
     let store = f.state.tracker_store().unwrap();
+    // The record on its own first: with events, a status only moves on `moved`.
+    store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     store
-        .save_tracker_task_activity(&task, &[], &[assigned])
+        .save_tracker_task_activity(&f.stored(&id), &[], &[assigned])
         .unwrap();
     id
 }
@@ -228,6 +230,7 @@ fn the_upgrade_follows_unfinished_work_the_user_already_has() {
         task.closed_at = Some(task.updated_at.clone());
     });
     let not_theirs = older(&mut f, |task| task.assignee = None);
+    assert!([&done, &closed].iter().all(|id| f.stored(id).is_finished()));
     let untouched = [&picked, &done, &closed, &not_theirs].map(|id| (id.clone(), f.stored(id)));
     let updated_at = f.stored(&muted).updated_at;
 
@@ -281,5 +284,5 @@ fn the_upgrade_shows_work_whose_assignment_was_never_written_down() {
 
     assert_eq!(follow(&f), 1);
     assert_eq!(f.unread(&id), 1);
-    assert_eq!(f.kinds(&id), ["created", "watched", "assigned"]);
+    assert_eq!(f.kinds(&id), ["created", "tracked", "watched", "assigned"]);
 }

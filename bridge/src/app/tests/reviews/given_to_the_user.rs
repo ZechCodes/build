@@ -90,7 +90,8 @@ fn a_review_for_somebody_else_stays_muted() {
         f.state.watch_agent_filed_tasks = false;
         let opened = open_direct(&mut f.state, f.asked.clone(), f.agent.clone());
         let id = opened["task"]["id"].as_str().unwrap().to_string();
-        assert_eq!(opened["task"]["level"], "muted", "{opened}");
+        let read = review_call(&mut f.state, "tasks.get", json!({ "task_id": id }));
+        assert_eq!(read["task"]["level"], "muted", "{read}");
         let kinds: Vec<_> = events(&f.state, &id);
         assert!(
             !kinds.iter().any(|(kind, _)| kind == "watched"),

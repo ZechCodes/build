@@ -485,7 +485,7 @@ fn work_given_to_the_user_reaches_them_unless_they_muted_it() {
     scene.step();
     let given = scene.sent_to_phone();
     assert_eq!(given.len(), 1, "{given:?}");
-    assert_eq!(scene.open()[0]["raised_by"]["kind"], "build");
+    assert!(scene.open().is_empty(), "being given work asks nothing");
 
     let quiet = scene.file();
     scene.call(
@@ -495,7 +495,7 @@ fn work_given_to_the_user_reaches_them_unless_they_muted_it() {
     assign(&scene, &quiet);
     scene.step();
     assert_eq!(scene.sent_to_phone(), []);
-    assert_eq!(scene.open().len(), 2, "they still hold it");
+    assert!(scene.open().is_empty());
 }
 
 /// What a client reads, and an agent's removal by whoever asked for it.

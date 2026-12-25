@@ -12,7 +12,7 @@ import pytest_asyncio
 from buildapp.db_test_support import (
     create_skrift_tables,
     engine_for,
-    file_session_maker,
+    live_session_maker,
 )
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue_scope import OwnerActor
@@ -37,7 +37,7 @@ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 async def sessions(tmp_path):
     # A file, not memory: hanging up cancels the session mid-query, which discards
     # a single shared in-memory connection along with its database.
-    maker = file_session_maker(tmp_path / "queue.db")
+    maker = live_session_maker(tmp_path / "queue.db")
     await create_skrift_tables(engine_for(maker))
     yield maker
     await engine_for(maker).dispose()
@@ -283,7 +283,7 @@ async def test_a_missed_wake_is_covered_by_the_periodic_pass(queue, actor, hook)
 
 async def test_a_call_accepted_by_another_replica_reaches_this_one(tmp_path):
     database = tmp_path / "shared.db"
-    first, second = file_session_maker(database), file_session_maker(database)
+    first, second = live_session_maker(database), live_session_maker(database)
     await create_skrift_tables(engine_for(first))
     try:
         here, there = queue_over(first, FakeClock()), queue_over(second, FakeClock())

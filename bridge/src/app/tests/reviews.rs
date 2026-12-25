@@ -6,6 +6,7 @@ use super::*;
 
 mod fence_callbacks;
 mod for_task_invalidation;
+mod given_to_the_user;
 mod legacy_workspaces;
 mod lifecycle_observations;
 mod maintenance_observations;

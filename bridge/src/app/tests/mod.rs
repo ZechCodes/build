@@ -310,6 +310,7 @@ mod tracker_delivery_queue;
 mod tracker_dispatch;
 mod tracker_filing;
 mod tracker_finished;
+mod tracker_given_to_the_user;
 mod tracker_identity_removal;
 mod tracker_inbox_wire;
 mod tracker_list_pages;

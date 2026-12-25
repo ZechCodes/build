@@ -270,6 +270,12 @@ pub(in crate::app) fn load_stored_tasks(
         // Bookkeeping too: a store that could not triage still serves.
         Err(error) => eprintln!("store: triaging parentless tasks into Later: {error}"),
     }
+    match store.follow_work_for_the_user() {
+        Ok(0) => {}
+        Ok(followed) => eprintln!("store: followed {followed} tasks assigned to the user"),
+        // Bookkeeping again: they are followed at their next assignment.
+        Err(error) => eprintln!("store: following tasks assigned to the user: {error}"),
+    }
     for source in store
         .review_action_source_paths()
         .map_err(|error| error.to_string())?

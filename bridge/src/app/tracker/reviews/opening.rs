@@ -10,11 +10,12 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::read_view::ReadViewSlot;
 use crate::app::snapshot_projection::WorkspaceReviewObservation;
+use crate::app::tracker::TaskWrite;
 use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::{ReviewOpeningRequest, ReviewOpeningState};
 use crate::reviews::opening::{OpenReviewRequest, OpenedReview};
-use crate::tracker::Actor;
+use crate::tracker::{Actor, Assignee, Task, TaskEvent};
 use crate::workspace::ManifestPublication;
 use crate::workspace::WorkspaceStatus;
 use delivery::SettlementHooks;
@@ -63,6 +64,9 @@ struct LiveOpeningHooks {
     sender: Option<McpConversationGeneration>,
     publication: Option<ReviewPublicationGuard>,
     watch_on_create: bool,
+    /// Whether this call published the review, rather than reading back one an
+    /// earlier call did.
+    published: std::cell::Cell<bool>,
 }
 
 impl AppState {
@@ -225,6 +229,7 @@ impl AppState {
             sender,
             publication,
             watch_on_create: matches!(action, OpeningAction::Publish { watch: true }),
+            published: std::cell::Cell::default(),
         };
         let job = OpeningJob {
             store,
@@ -286,7 +291,7 @@ impl DeferredGitWork for OpeningJob {
         // Reviewer delivery calls the app, so it waits for settlement,
         // after the journal is released.
         let hooks = SettlementHooks {
-            app: RefCell::new(app),
+            app: RefCell::new(&mut *app),
             job: self,
         };
         let dispatch =
@@ -295,13 +300,16 @@ impl DeferredGitWork for OpeningJob {
         let mut result = result;
         result["reviewer_dispatch"] =
             serde_json::to_value(dispatch).map_err(|error| self.error(error.to_string()))?;
-        result["task"] = serde_json::to_value(
-            self.store
-                .load_tracker_task(&task_id)
-                .map_err(|error| self.error(error.to_string()))?
-                .ok_or("published task disappeared")?,
-        )
-        .map_err(|error| self.error(error.to_string()))?;
+        let task = self
+            .store
+            .load_tracker_task(&task_id)
+            .map_err(|error| self.error(error.to_string()))?
+            .ok_or("published task disappeared")?;
+        result["task"] =
+            serde_json::to_value(&task).map_err(|error| self.error(error.to_string()))?;
+        if self.hooks.published.get() {
+            self.push_to_the_user(app, task);
+        }
         Ok(result.into())
     }
     fn invalidate(&self, app: &mut AppState) {
@@ -389,6 +397,20 @@ impl OpeningJob {
 
     fn publish(&self) -> Result<OpenedReview, String> {
         crate::reviews::opening::open(&self.store, &self.request, &self.hooks)
+    }
+
+    /// Tell the user's phone about a review opened for them. A published
+    /// opening is not a task write, so nothing else sends this.
+    fn push_to_the_user(&self, app: &mut AppState, task: Task) {
+        let creator = &self.request.request.creator;
+        if task.assignee != Some(Assignee::User) {
+            return;
+        }
+        let now = crate::store::now_rfc3339();
+        let assigned = TaskEvent::assigned(&task.id, creator, &Assignee::User, &now);
+        let mut write = TaskWrite::by(creator.clone(), task);
+        write.events.push(assigned);
+        app.push_task_news(&write);
     }
 
     /// The manifest publication hold keeps reloads from installing the

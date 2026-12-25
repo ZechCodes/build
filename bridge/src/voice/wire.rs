@@ -44,7 +44,7 @@ enum ClientBody {
     StartingMap(StartingMap),
     // Nothing in place of a screen: voice may no longer see what is open.
     #[serde(rename = "build.screen")]
-    Screen { screen: Option<Screen> },
+    Screen { screen: Option<Box<Screen>> },
     // The page takes the notices: `build.speech_ignored`, `build.speech_resumed`
     // and `build.results_too_long`.
     #[serde(rename = "build.notices")]

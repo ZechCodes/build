@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 use tokio::time::Instant;
 
 use super::{
+    at,
     dory::{Asking, Dory, NoReply, Reply, Wanted},
     edgeinstant::ARRANGED,
     plain_json::plain_json,
@@ -54,6 +55,12 @@ const NO_WORDS: &str =
 
 const NOT_ASKED: &str =
     "The user did not ask for this. It follows an update that was read to them, so only look things up.";
+
+pub(super) enum Due {
+    Reply(Result<Reply, NoReply>),
+    /// A request has run out of time.
+    Late,
+}
 
 /// What EdgeIn is given in place of Build's functions: nothing if there are none.
 pub(super) fn offer(tools: &ToolDefinitions) -> Result<ToolDefinitions, Protocol> {
@@ -124,8 +131,19 @@ impl Handoffs {
         Ok(())
     }
 
+    /// What to act on next. A late request comes before a reply, so nothing
+    /// more is done for it.
+    pub(super) async fn next(&mut self) -> Due {
+        let deadline = self.next_deadline();
+        tokio::select! {
+            biased;
+            () = at(deadline) => Due::Late,
+            reply = self.reply() => Due::Reply(reply),
+        }
+    }
+
     /// When a request has to be answered, done or not.
-    pub(super) fn next_deadline(&self) -> Option<Instant> {
+    fn next_deadline(&self) -> Option<Instant> {
         self.open.iter().map(|request| request.deadline).min()
     }
 
@@ -152,7 +170,7 @@ impl Handoffs {
     }
 
     /// Dory's next reply. Waits for ever while none is due.
-    pub(super) async fn reply(&mut self) -> Result<Reply, NoReply> {
+    async fn reply(&mut self) -> Result<Reply, NoReply> {
         let Some(asking) = self.asking.as_mut() else {
             return std::future::pending().await;
         };
@@ -198,7 +216,8 @@ impl Handoffs {
         self.go_on();
     }
 
-    /// End what has run out of time. The caller retires the page's calls first.
+    /// End what has run out of time. The caller retires the page's calls
+    /// before it passes the answers on.
     pub(super) fn expire(&mut self, now: Instant) -> Vec<ToolResult> {
         let mut answers = Vec::new();
         while self.next_deadline().is_some_and(|due| due <= now) {

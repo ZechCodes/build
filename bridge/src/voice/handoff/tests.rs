@@ -186,6 +186,17 @@ fn out_of_time_says_what_may_have_happened() {
     assert!(handoffs.next_deadline().is_none());
 }
 
+/// More than once, because a select without an order picks at random.
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_comes_as_time_runs_out_changes_nothing() {
+    for _ in 0..20 {
+        let mut handoffs = started(1);
+        handoffs.asking = Some(Box::pin(async { wants(&[("create_task", "{}")]) }));
+        tokio::time::advance(WHOLE_REQUEST).await;
+        assert!(matches!(handoffs.next().await, Due::Late));
+    }
+}
+
 #[test]
 fn edgein_hears_back_before_it_stops_waiting() {
     use super::super::tools::EDGEIN_RESULT_TIMEOUT_SECS;

@@ -36,7 +36,7 @@ pub(crate) use edgeinstant::tests::{
     synthetic_provider, synthetic_provider_sequence,
 };
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
@@ -52,7 +52,7 @@ use dory::{Dory, NoReply, Reply};
 use edgeinstant::{
     Briefing, Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput,
 };
-use handoff::{Handoffs, Step};
+use handoff::{Due, Handoffs, Step};
 use output::Output;
 use passed_over::Ignored;
 use screen::Screens;
@@ -418,19 +418,10 @@ impl Flow {
         match frame {
             ClientFrame::Input { start, pcm } => self.add_input(peer, input, start, &pcm).await,
             ClientFrame::CutAck { turn, samples } => {
-                let cut = self.cut.take().ok_or(Failure::Protocol)?;
-                if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
-                    return Err(Failure::Protocol);
-                }
-                truncate(peer, input, &cut.interruption, samples).await
+                self.cut_heard(peer, input, turn, samples).await
             }
             ClientFrame::InputGate { open } => {
-                if self.controls.set_input_gate(open) {
-                    self.heartbeat = Instant::now();
-                }
-                if open {
-                    provider.input_opened(input.heard_ms());
-                }
+                self.gate(input, provider, open);
                 Ok(())
             }
             ClientFrame::Interrupt { turn, samples } => {
@@ -463,6 +454,30 @@ impl Flow {
                 peer.send(ServerFrame::Heartbeat).await
             }
         }
+    }
+
+    fn gate(&mut self, input: &ProviderInput, provider: &mut ProviderOutput, open: bool) {
+        if self.controls.set_input_gate(open) {
+            self.heartbeat = Instant::now();
+        }
+        if open {
+            provider.input_opened(input.heard_ms());
+        }
+    }
+
+    /// The page says how much of the reply was heard before the cut.
+    async fn cut_heard<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        turn: u64,
+        samples: u64,
+    ) -> Result<(), Failure> {
+        let cut = self.cut.take().ok_or(Failure::Protocol)?;
+        if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
+            return Err(Failure::Protocol);
+        }
+        truncate(peer, input, &cut.interruption, samples).await
     }
 
     /// The model reads the map before it hears anything, so it is taken once and
@@ -800,6 +815,48 @@ impl Flow {
         self.carry_on(peer, input, step).await
     }
 
+    /// Borrows nothing while it waits, so the rest of a step can go on.
+    fn next_timer(&self) -> impl Future<Output = Timer> {
+        let calls_late = at(self.calls.next_deadline());
+        let silence = at(self.controls.silence_at());
+        let ping = at(self.controls.ping_at());
+        async move {
+            tokio::select! {
+                () = calls_late => Timer::CallsLate,
+                () = silence => Timer::Silence,
+                () = ping => Timer::Ping,
+            }
+        }
+    }
+
+    async fn timer<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        timer: Timer,
+    ) -> Result<(), Failure> {
+        match timer {
+            Timer::CallsLate => {
+                let late = self.calls.retire_expired(Instant::now());
+                send_retirements(peer, late, "expired").await
+            }
+            Timer::Silence => self.silence(peer, input).await,
+            Timer::Ping => self.ping(peer).await,
+        }
+    }
+
+    async fn handoff<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        due: Due,
+    ) -> Result<(), Failure> {
+        match due {
+            Due::Reply(reply) => self.dory(peer, input, reply).await,
+            Due::Late => self.expire_handoffs(peer, input).await,
+        }
+    }
+
     /// Dory replied, or failed to.
     async fn dory<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
@@ -955,31 +1012,37 @@ async fn step<S: VoiceSocket, F: Fn() -> bool>(
     output: &mut ProviderOutput,
 ) -> Result<(), Failure> {
     output.sent(input.sent_ms());
+    let next_timer = flow.next_timer();
     tokio::select! {
-        () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
-        () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
-        () = at(flow.calls.next_deadline()) => {
-            send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
-        }
+        failure = given_up(flow.heartbeat + LEASE, flow.cut.as_ref().map(|cut| cut.deadline)) => Err(failure),
         incoming = peer.socket.next() => {
             let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
-            flow.inbound(peer, input, output, message).await?;
+            flow.inbound(peer, input, output, message).await
         }
-        () = at(flow.handoffs.as_ref().and_then(Handoffs::next_deadline)) => {
-            flow.expire_handoffs(peer, input).await?;
-        }
-        reply = next_reply(&mut flow.handoffs) => flow.dory(peer, input, reply).await?,
-        event = output.recv() => flow.provider(peer, input, output, event?).await?,
-        () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
-        () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
-        () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
+        due = next_handoff(&mut flow.handoffs) => flow.handoff(peer, input, due).await,
+        event = output.recv() => flow.provider(peer, input, output, event?).await,
+        timer = next_timer => flow.timer(peer, input, timer).await,
+        () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await,
     }
-    Ok(())
 }
 
-async fn next_reply(handoffs: &mut Option<Handoffs>) -> Result<Reply, NoReply> {
+/// Ends when the page has been silent too long, or has not answered a cut.
+async fn given_up(silent: Instant, cut: Option<Instant>) -> Failure {
+    tokio::select! {
+        () = sleep_until(silent) => Failure::Closed,
+        () = at(cut) => Failure::SlowPeer,
+    }
+}
+
+enum Timer {
+    CallsLate,
+    Silence,
+    Ping,
+}
+
+async fn next_handoff(handoffs: &mut Option<Handoffs>) -> Due {
     match handoffs {
-        Some(handoffs) => handoffs.reply().await,
+        Some(handoffs) => handoffs.next().await,
         None => std::future::pending().await,
     }
 }

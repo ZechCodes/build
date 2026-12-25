@@ -11,7 +11,7 @@
    presses. */
 
 .task-chat {
-  --task-chat-side: 20px;
+  --task-chat-side: var(--chat-head-side);
   --task-chat-avatar: 16px;
   display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%;
   background: var(--chat, var(--panel)); color: var(--text, var(--ink));
@@ -23,45 +23,23 @@
 /* Its menus open over the relations pill below it. */
 .task-chat-header {
   position: relative; z-index: 5; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
-  padding: 10px var(--task-chat-side) 12px; border-bottom: 1px solid var(--line);
 }
-.task-chat-back, .task-chat-open {
-  display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px;
-  border: 0; border-radius: 8px; background: none; color: var(--secondary, var(--dim));
-  font: inherit; font-size: 13px; cursor: pointer;
-  transition: background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
-    color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
-}
-.task-chat-back { margin-left: -6px; }
+.task-chat-header:has(> .task-chat-bar) { display: block; }
 .task-chat-open { width: 28px; justify-content: center; padding: 0; }
-.task-chat-back:hover, .task-chat-open:hover { background: var(--hover, var(--row-hover)); color: var(--text, var(--ink)); }
-.task-chat-back:focus-visible, .task-chat-open:focus-visible, .task-chat-run:focus-visible,
-.task-chat-send:focus-visible, .task-chat-mention-option:focus-visible {
+.task-chat-run:focus-visible, .task-chat-send:focus-visible, .task-chat-mention-option:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
-.task-chat-back svg, .task-chat-open svg { width: 16px; height: 16px; flex: none; }
-.task-chat-rule { flex: none; width: 1px; height: 16px; background: var(--line); }
-/* It fills the bar, so the names in it share the bar's own free width
-   (styles/chat.css, "share it fairly"). */
-.task-chat-crumb {
-  flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0;
-  color: var(--secondary, var(--dim)); font-size: 13px; white-space: nowrap;
-}
-.task-chat-crumb-project { overflow: hidden; text-overflow: ellipsis; }
 .task-chat-crumb-number { color: var(--text, var(--ink)); font-variant-numeric: tabular-nums; }
 /* The shell fills the layout slot in hosted discussions. */
 .task-chat-header-slot { display: inline-flex; align-items: center; margin-left: auto; }
 .task-chat-heading { order: 1; flex: 1 0 100%; min-width: 0; padding-top: 8px; }
-.task-chat-title {
-  margin: 0; font-size: 22px; line-height: 1.25; font-weight: 650; letter-spacing: -.01em;
-  overflow-wrap: anywhere;
-}
+.task-chat-title { overflow-wrap: anywhere; }
 /* The page's own controls (core/taskChatControls.js) and the branch, wrapping
-   together; the More menu keeps the right edge. */
-.task-chat-details {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; margin-top: 6px;
-}
-.task-chat-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+   together over the whole row. Asking for a review keeps the right edge. */
+.task-chat-details { display: flex; align-items: flex-start; gap: 8px; }
+.task-chat-facts { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+[data-task-chat-request] { flex: none; }
+[data-task-chat-request]:not(:has(> button:not([hidden]))) { display: none; }
 .task-chat-facts > * { min-width: 0; }
 .task-chat-facts > :empty { display: none; }
 .task-chat-identity {
@@ -80,14 +58,8 @@
 .task-chat[data-header="compact"] .task-chat-header { flex-wrap: nowrap; align-items: flex-start; }
 .task-chat[data-header="compact"] .task-chat-heading { order: 0; flex: 1 1 auto; padding-top: 0; }
 .task-chat[data-header="compact"] [data-projects-back] { margin-left: 0; }
-.task-chat[data-header="compact"] .task-chat-title { font-size: 17px; }
 
-.task-chat-header:has(> .task-chat-bar) { display: block; padding-inline-end: 9px; }
-.task-chat-bar + .task-chat-heading { padding-inline-end: calc(var(--task-chat-side) - 9px); }
-.task-chat-bar { display: flex; align-items: center; gap: 6px; min-height: 28px; }
-.task-chat-bar .task-chat-back, .task-chat-header-actions { flex: none; }
 .task-chat-bar .task-chat-crumb-number { flex: none; }
-.task-chat-header-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 .task-chat[data-header="compact"] .task-chat-bar + .task-chat-heading { padding-top: 8px; }
 .task-chat-identity-agent > span:last-child { overflow-wrap: anywhere; }
 

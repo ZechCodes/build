@@ -525,7 +525,7 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 }
 .task-review-request[hidden] { display:none; }
 @media (max-width:640px) {
-  .task-meta-actions .task-review-request { display:none; }
+  :is(.task-meta-actions, [data-task-chat-request]) .task-review-request { display:none; }
 }
 .task-page-title { overflow-wrap:anywhere; }
 

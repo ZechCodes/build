@@ -274,11 +274,11 @@ it("keeps project and task identity while hiding redundant controls as the layou
       const layout = head.getByRole("button", { name: "Inbox layout" });
       // #203: an agent's head names its project as a link in place of Open in
       // project; the scope link under the topic is the head's last stop. A task's
-      // is its More menu (#467).
+      // is the last of its chips, for its menus are in the bar (#548).
       const open = kind === "agent" ? head.locator("a.chat-head-project")
         : head.getByRole("button", { name: "Open in project" });
       const last = kind === "agent" ? head.locator("a.chat-head-scope")
-        : head.locator("[data-task-more-menu] button").first();
+        : head.locator("[data-task-chat-details] button:visible").last();
       await open.waitFor();
       await last.waitFor();
       const split = async () => {

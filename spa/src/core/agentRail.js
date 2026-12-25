@@ -229,7 +229,7 @@ import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
-import { ICON_AGENT } from "./icons.js";
+import { ICON_AGENT, ICON_ELLIPSIS } from "./icons.js";
 import { newIcon } from "./newIcon.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
@@ -270,8 +270,8 @@ const RAIL_OBSERVATION_ID = "rail-observation";
 const STATUS_TEXT_SELECTOR = ".rail-status-text";
 const SURFACE_MENU_CLASS = "rail-surface-menu";
 const SURFACE_MENU_SELECTOR = `.${SURFACE_MENU_CLASS}`;
-const SURFACE_MENU_LABEL = "⋮";
-/// The ⋮'s conversation verbs, by the id their rows carry.
+const SURFACE_MENU_LABEL = "⋯";
+/// The …'s conversation verbs, by the id their rows carry.
 const WATCH_OPTION = "conversation:watch";
 const SECRETS_OPTION = "conversation:secrets";
 const CLEAR_OPTION = "conversation:clear";
@@ -786,10 +786,10 @@ const railRuntimeHtml = () =>
 const railObservationHostHtml = () =>
   `<div class="agent-observation-host" id="${RAIL_OBSERVATION_ID}" hidden></div>`;
 
-/** The conversation's ⋮: a menu in sections (core/splitButton.js), or nothing
+/** The conversation's …: a menu in sections (core/splitButton.js), or nothing
  *  for a head with no sections to offer. */
 function surfaceMenuHtml(groups) {
-  return groups.length ? groupedMenuButtonMarkup(SURFACE_MENU_LABEL, groups, { title: SURFACE_MENU_TITLE, icon: true }) : "";
+  return groups.length ? groupedMenuButtonMarkup(SURFACE_MENU_LABEL, groups, { title: SURFACE_MENU_TITLE, iconHtml: ICON_ELLIPSIS }) : "";
 }
 
 function surfaceMenuRegionHtml(groups) {
@@ -857,7 +857,7 @@ export function panelHeadHtml(who, mode, given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
   // The head's own markup is the conversation's (core/chatHeader.js); what the
   // rail adds to it are its controls, in the order they have always stood.
-  // Watching and the agent's secrets are in the ⋮ (`conversationMenuGroup`).
+  // Watching and the agent's secrets are in the … (`conversationMenuGroup`).
   const controlsHtml = `
     ${railTuiButtonHtml(mode, head.hasTerminal)}
     ${railRemoveButtonHtml(head.removalWho || who, head.removable)}
@@ -1221,7 +1221,7 @@ function mountRailOnContext(host, context, swap) {
     onChange: (next, addressed) => {
       if (!standing() || addressed.agent_id !== selectedId) return;
       watchState = next;
-      // The ⋮ shuts as the row is chosen; its tick moves once it has shut.
+      // The … shuts as the row is chosen; its tick moves once it has shut.
       motionSettled().then(paintSurfaceMenu);
       // The press moves the open bubble's unwatched mark at once (#105); the
       // row the bridge pushes after the verb is what keeps it there.
@@ -2782,7 +2782,7 @@ function mountRailOnContext(host, context, swap) {
     usageLimitBanner.sync();
   };
 
-  /** The ⋮ stays put through a rebuild for the same agent: whoever has it open,
+  /** The … stays put through a rebuild for the same agent: whoever has it open,
    *  or is pressing one of its rows, goes on doing so (#442). `paintSurfaceMenu`
    *  brings its rows up to date after. Another agent's head shuts it. */
   const rebuildHead = (panel, agent, markup) => {
@@ -2832,7 +2832,7 @@ function mountRailOnContext(host, context, swap) {
 
   const grantsChatShown = () => selectedKind === "agent" && shownPanelMode() === "chat";
   const shownGrantsRecipient = () => (grantsChatShown() && !resettingConversation ? grantsRecipient() : null);
-  /** Whether the ⋮ offers this agent's secrets. */
+  /** Whether the … offers this agent's secrets. */
   function grantsCanOpen() {
     return Boolean(context.secretManagementCache) && Boolean(shownGrantsRecipient()) && grantsRouteIsCurrent();
   }
@@ -4177,7 +4177,7 @@ function mountRailOnContext(host, context, swap) {
     return { surfaces: null, generation, at: Date.now() };
   };
 
-  /** Everything the conversation's ⋮ offers, in sections (#124): whichever
+  /** Everything the conversation's … offers, in sections (#124): whichever
    *  surfaces this agent has opened, then the conversation's two settings —
    *  how much of the thread to draw, and when it compacts. What the agent
    *  opened comes first because it is what a menu on a conversation is opened
@@ -5195,7 +5195,7 @@ function mountRailOnContext(host, context, swap) {
     if (!firstPaintDone) return;
     paint();
   };
-  // The ⋮ shuts as a level is chosen; its mark moves once it has shut.
+  // The … shuts as a level is chosen; its mark moves once it has shut.
   const stopFollowingLevels = onLevelPicked((place) => {
     if (place.deviceId !== context.deviceId || place.agentId !== selectedId || !firstPaintDone) return;
     repaintStrip();

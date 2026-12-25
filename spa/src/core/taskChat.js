@@ -37,6 +37,7 @@
 // The avatar and the comment body are the task page's; the chat can be the
 // first thing on screen that draws them.
 import "../styles/tasks.css";
+import "../styles/chatHead.css";
 import "../styles/taskChat.css";
 import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";

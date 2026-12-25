@@ -7,6 +7,7 @@
 // place through them (core/agentRail.js `syncPanelTitle`), and the topic is the
 // one animated node (core/chatTitleMotion.js).
 //
+import "../styles/chatHead.css";
 import "../styles/chat.css";
 import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";

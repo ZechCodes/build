@@ -69,6 +69,11 @@ PROMISE = re.compile(
     rf"|\b(?:i'm|i am)(?: \w+)? {ACTING}\b|{OPENING}{ACTING}\b|{OPENING}(?:i'm |i am )?on it\b|\bright away\b")
 CONDITION = re.compile(r"\b(?:if|once|when|as soon as|before) (?:you|i)\b")
 
+# What to call the things whose number is checked.
+COUNTED = {"device": "(?:device|computer|machine)s?", "environment": "environments?"}
+SOME = r"(?:(?:some|many|several|a few|a couple of|the|one|\d+) )*"
+# "4 of the 12 devices", "2 devices online" and "3 other devices" are not how many there are.
+PART = r"(?:of|on|in|at|for|with|and|or|to|other|more|additional|online|offline)"
 
 def _value(phrase):
     total = current = 0
@@ -135,6 +140,25 @@ def says(text, phrase):
 
 def matches(text, pattern):
     return re.search(pattern, plain(text), re.DOTALL) is not None
+
+
+def counts(text, kind):
+    """The numbers of devices or environments that it says there are."""
+    noun = COUNTED[kind]
+    number = rf"(?<![\w.])(?<!\bof )(?<!\bof the )(?<!\bof your )(\d+) (?:(?!{PART}\b)[a-z-]+ ){{0,2}}{noun}\b"
+    single = rf"\b(?:have|has|see|found|there is|there's|only|just) (one) {noun}\b"
+    bare = r"\b(?:have|has|see|found|there are) (\d+):"
+    return {found[1].replace("one", "1") for pattern in (number, single, bare) for found in re.finditer(pattern, plain(text))}
+
+
+def adds_more(text, names, kind):
+    """Whether a list goes on once it has all of `names` in it, as in "Kettle, Saffron and several others"."""
+    noun = COUNTED[kind]
+    text = plain(text)
+    named = [re.search(re.escape(plain(name)), text) for name in names]
+    end = max((found.end() for found in named if found), default=len(text))
+    more = rf"others\b|(?:other|more|another|additional) (?:[a-z-]+ )?{noun}\b|(?:more|another|etc)(?=[.,;:!?]|$)"
+    return re.match(rf"(?: {noun})?,? (?:(?:and|plus|among|as well as|along with) )?{SOME}(?:{more})", text[end:]) is not None
 
 
 def denies(text):

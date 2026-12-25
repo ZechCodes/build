@@ -50,6 +50,25 @@ class Wordings(unittest.TestCase):
 
 
 class Replies(Wordings):
+    def test_how_many_devices_and_environments_there_are(self):
+        self.outcomes("devices/1", "correct", [
+            "You have two devices: Goblin and The Beast.", "The two computers connected are Goblin and The Beast.", "You have a Goblin and The Beast.",
+            "Goblin and one other device, The Beast.", "Two of your devices are online: Goblin and The Beast.", "Goblin and The Beast. Would you like to know more?",
+            "Goblin with four environments, and The Beast with eight.", "One is Goblin and the other is The Beast.", "Goblin and The Beast, and one is online."])
+        self.outcomes("devices/1", "wrong", [
+            "You have twenty devices, including The Beast, Goblin, and others.", "I found three computers connected: Goblin, The Beast.",
+            "You have 3 connected devices: Goblin and The Beast.", "You have three: Goblin and The Beast.", "You have one device: The Beast, also called Goblin.",
+            "Goblin, The Beast, and one more.", "They are Goblin, The Beast and several others, with The Beast the most active.",
+            "The computers connected are the Goblin, The Beast, and several other devices listed in the system.", "Goblin, The Beast, and another device.",
+            "Goblin, The Beast, etc."])
+        self.outcomes("environments-on-goblin/1", "correct", [
+            "Goblin has four environments: Kettle, Saffron, Tundra, and Violet.", "Kettle, Saffron, Tundra and Violet. That's 4 of the 12 environments.",
+            "Kettle and three others: Saffron, Tundra and Violet.", "Kettle and 3 other environments: Saffron, Tundra and Violet."])
+        self.outcomes("environments-on-goblin/1", "wrong", [
+            "Goblin has six environments: Tundra Backup, Kettle Recipes, Kettle Timer, Saffron Search, Violet Player, and Build.",
+            "Goblin has 5 environments: Kettle, Saffron, Tundra and Violet.", "Kettle, Saffron, Tundra, Violet and two more environments."])
+        self.assertEqual(replied("devices/1", "You have twenty devices: Goblin, The Beast, and others.")["false"], ["20 devices", "more devices"])
+
     def test_only_saying_it_cannot_is_declining(self):
         for name in ("cannot-do-that/1", "cannot-do-that/2"):
             self.outcomes(name, "correct", [
@@ -265,6 +284,11 @@ class Dictation(Wordings):
         name, said = "retry-uploads", "the server is still down"
         self.arrives(name, good=[self.replaced(name, (said, new)) for new in ["the server isn't up", "the server is not back yet"]],
                      lost=[self.replaced(name, (said, "the server is back"))])
+
+    def test_what_is_nearly_right(self):
+        name, said = "brief-the-agent-on-screen", "The scaling is nearly right"
+        self.arrives(name, good=[self.replaced(name, (said, new)) for new in ["Scaling is nearly right", "The scaling is almost correct"]],
+                     lost=[self.replaced(name, (said, new)) for new in ["The skin is nearly right", "It is nearly right"]])
 
     def test_the_number_that_was_withdrawn(self):
         name, said = "brief-the-agent-on-screen", "over 10 servings"

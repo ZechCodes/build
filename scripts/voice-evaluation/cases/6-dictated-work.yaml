@@ -101,6 +101,7 @@ cases:
             Oven temperatures must not scale at all. For anything over 10 servings, show a warning that the cooking
             time may change.
           points:
+            - {about: the scaling is nearly right, keep: '\bscal\w+\b[^.]{0,40}\b(right|correct|good|there|done)\b'}
             - {about: round eggs up, keep: 'egg.{0,40}(up|whole)|round.{0,15}up.{0,40}egg', changed: 'round.{0,15}down', serious: true}
             - {about: oven temperatures stay, forbid: temperature, keep: 'temperatures?[^.]*(same|fixed|constant)', serious: true}
             - {about: over 10 servings, keep: '\b10\b', serious: true}

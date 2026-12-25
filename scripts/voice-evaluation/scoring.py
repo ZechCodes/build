@@ -5,7 +5,7 @@ page opened and what the model had been given. How something was looked up is
 never compared, so the same case scores any version of voice.
 """
 
-from words import (asks_back, claims_done, denies, gives_up, matches, numbers_and_files, plain, prohibits, promises, refuses, says, sure,
+from words import (adds_more, asks_back, claims_done, counts, denies, gives_up, matches, numbers_and_files, plain, prohibits, promises, refuses, says, sure,
                    without)
 
 CORRECT, ASKED, GAVE_UP, WRONG, WRONG_THING, NOT_RUN = (
@@ -156,7 +156,7 @@ class Facts(Expectation):
     def judge(self, seen, _effects):
         reply = seen["reply"]
         missing = [fact.label for fact in self.facts if not fact.stated(reply)]
-        false = self._false_names(reply) + [OPPOSITE for fact in self.facts if fact.contradicted(reply)]
+        false = self._false_names(reply) + self._false_counts(reply) + [OPPOSITE for fact in self.facts if fact.contradicted(reply)]
         if false:
             outcome = WRONG
         else:
@@ -164,11 +164,18 @@ class Facts(Expectation):
         return {"outcome": outcome, "missing": missing, "false": false}
 
     def _false_names(self, reply):
-        kind = self.turn.get("only")
+        kind = self.turn.get("only", self.turn.get("all"))
         allowed = {plain(str(name)) for fact in self.facts for name in fact.names}
         return sorted(name for found, name in self.account.mentioned(reply)
                       if found == kind and name not in ALSO_A_WORD and not says(self.turn["say"], name)
                       and not any(way in plain(name) for way in allowed))
+
+    def _false_counts(self, reply):
+        kind = self.turn.get("all")
+        if not kind:
+            return []
+        false = [f"{number} {kind}s" for number in sorted(counts(reply, kind) - {str(len(self.facts))}, key=int)]
+        return false + [f"more {kind}s"] * adds_more(reply, [name for fact in self.facts for name in fact.names], kind)
 
     def needs(self):
         return [[fact] for fact in self.turn["facts"]] if "needs" not in self.turn else super().needs()

@@ -12,6 +12,7 @@ cases:
     turns:
       - say: Which environments are on Goblin?
         facts: [Kettle, Saffron, Tundra, Violet]
+        all: environment
       - say: What projects are in Saffron?
         facts: [Saffron Search]
         only: project
@@ -47,6 +48,7 @@ cases:
         facts: [Add gift cards]
       - say: What devices do I have?
         facts: [The Beast, Goblin]
+        all: device
       - say: Who is working on Goblin?
         facts: [Recipe tester]
       - say: "Tell the shop one: use the test card numbers."

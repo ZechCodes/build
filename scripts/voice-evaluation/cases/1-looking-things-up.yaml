@@ -4,11 +4,12 @@ cases:
     turns:
       - say: ["What devices do I have?", "Which computers are connected?", "List my devices."]
         facts: [The Beast, Goblin]
+        all: device
   - id: environments-on-goblin
     turns:
       - say: ["Which environments are on Goblin?", "What environments does Goblin have?", "List Goblin's environments."]
         facts: [Kettle, Saffron, Tundra, Violet]
-        only: environment
+        all: environment
   - id: environment-count
     turns:
       - say: How many environments does The Beast have?

@@ -39,6 +39,17 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(len(groups), 7)
 
 
+class ShapeTest(unittest.TestCase):
+    def test_all_is_a_kind_that_can_be_counted_and_stands_alone(self):
+        account = load_account(HERE / "account.yaml")
+        for extra in ("facts: [Goblin], all: project", "facts: [Goblin], all: device, only: device", "nothing: true, all: device"):
+            with self.subTest(extra), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder, "cases.yaml")
+                path.write_text(f"group: One\ncases: [{{id: one, turns: [{{say: List them., {extra}}}]}}]")
+                with self.assertRaisesRegex(ValueError, "takes the place of `only`"):
+                    load_cases([path], account)
+
+
 class ExampleTest(unittest.TestCase):
     """Each message a case asks for is scored fairly: a good one passes, and so does passing on every word."""
 

@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mountAppSettingsCategory } from "./appSettingsMount.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { called, painted } from "./waits.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -125,18 +126,23 @@ beforeEach(async () => {
   resetDeviceContexts();
 });
 
+// The first paint loads the page's modules too, which can outlast a second.
+const toggleSays = (words) => painted(() => $("#pushtoggle")?.textContent === words);
+
 it("paints the cached notification state before the browser answers, then writes the fresh reading", async () => {
   const { readUiRecord, writeUiRecord } = await import("../src/core/localUiStore.js");
   const { uiAddress } = await import("../src/core/localUiState.js");
   const address = uiAddress({ view: "settings", kind: "push" });
   await writeUiRecord(address, { state: "enabled", permission: "granted", subscribed: true });
   let answer;
-  pushReading = () => new Promise((resolve) => { answer = resolve; });
+  const read = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+  pushReading = read;
   const rendering = openCategory("notifications");
-  await vi.waitFor(() => expect($("#pushtoggle")?.textContent).toBe("Turn off notifications"));
+  await toggleSays("Turn off notifications");
+  await called(read);
   answer("denied");
   await rendering;
-  await vi.waitFor(() => expect($("#pushtoggle").textContent).toBe("Blocked"));
+  await toggleSays("Blocked");
   expect((await readUiRecord(address)).value).toMatchObject({ state: "denied", subscribed: false });
 });
 
@@ -147,7 +153,7 @@ it("wires a cached enabled notification toggle while the fresh state is pending"
   const read = vi.fn(() => new Promise(() => {}));
   pushReading = read;
   await openCategory("notifications");
-  await vi.waitFor(() => expect($("#pushtoggle")?.textContent).toBe("Turn off notifications"));
+  await toggleSays("Turn off notifications");
   $("#pushtoggle").click();
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
 });

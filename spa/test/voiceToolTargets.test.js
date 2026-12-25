@@ -374,6 +374,14 @@ it("reads, answers and reviews a task by name after looking it up by number", as
   expect(world.verdicts).toEqual(spoken.map(() => ["approve", "#7 Ship the site · smarter-dev · Goblin"]));
 });
 
+it("names the project, never its id, when an archived one has the same name", async () => {
+  world.tasks.site[1] = shipTheSite();
+  world.feed.projects.push(archived("old", "smarter-dev"));
+  const call = await voice();
+  await call("submit_verdict", { task: "#7", revision: 2, verdict: "approve" });
+  expect(world.verdicts).toEqual([["approve", "#7 Ship the site · smarter-dev · Goblin"]]);
+});
+
 it("still names a looked-up task once the saved list catches up with it", async () => {
   const ship = shipTheSite();
   world.tasks.site.pop();

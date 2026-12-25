@@ -731,6 +731,8 @@ struct Page<'a> {
     conversation: Conversation,
     began: Instant,
     seq: u64,
+    /// When each block of the model's speech came.
+    heard: Vec<Instant>,
 }
 
 impl Page<'_> {
@@ -740,6 +742,7 @@ impl Page<'_> {
             talker,
             began: Instant::now(),
             seq: 0,
+            heard: Vec::new(),
         };
         page.sends(json!({"kind": "build.clock", "id": 0})).await;
         page.sends(json!({"kind": "build.input_gate", "open": true}))
@@ -775,6 +778,11 @@ impl Page<'_> {
     async fn answers(&mut self) {
         let frame = self.talker.frame(&self.conversation.attempt).await;
         assert_ne!(frame["kind"], "error", "{frame}");
+        if frame["delta"].is_string() {
+            let next = self.heard.len() * 960;
+            assert_eq!(frame["start"], next, "the app ends voice at a gap");
+            self.heard.push(Instant::now());
+        }
         if frame["kind"] == "build.clock" {
             self.sends(json!({"kind": "build.clock", "id": frame["id"]}))
                 .await;
@@ -843,6 +851,38 @@ async fn hears_promptly(mut provider: Provider, began: Instant, last: u8) -> u8 
             return heard;
         }
     }
+}
+
+/// The network drops everything for `stall` while the model speaks.
+async fn hears_a_reply_through(stall: Duration, mut line: Line) {
+    let mut page = Page::starts_talking(&mut line.talker).await;
+    let provider = within_patience(line.bridge.providers.recv()).await;
+    let speech = tokio::spawn(crate::voice::send_synthetic_speech(provider, 51));
+
+    for block in 0..=250 {
+        if block == 25 {
+            line.turn.stall_for(stall);
+        }
+        page.says(block).await;
+    }
+    let gaps = page.heard.windows(2).map(|pair| pair[1] - pair[0]);
+    let quiet = gaps.max().unwrap();
+    let held_up = quiet + Duration::from_millis(200) > stall;
+    assert!(held_up, "{stall:?}: quiet for only {quiet:?}");
+    let last = page.heard.last().unwrap().elapsed();
+    assert!(last < Duration::from_millis(500), "{stall:?}: {last:?} ago");
+    speech.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_goes_on_after_a_network_stall() {
+    let lines = Line::for_each_stall().await;
+    join_all(
+        lines
+            .into_iter()
+            .map(|(stall, line)| hears_a_reply_through(stall, line)),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

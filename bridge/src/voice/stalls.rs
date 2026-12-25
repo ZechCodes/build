@@ -18,8 +18,8 @@ const BLOCK_MS: i64 = 40;
 const LATE: u8 = 11;
 const LIVE: u8 = 29;
 
-async fn for_each_stall<F: Future<Output = ()>>(test: impl Fn(i64) -> F) {
-    let all = join_all([500, 1000, 2000, 3000].map(test));
+pub(super) async fn for_each_stall<T: From<u16>, F: Future<Output = ()>>(test: impl Fn(T) -> F) {
+    let all = join_all([500, 1000, 2000, 3000].map(|ms| test(ms.into())));
     timeout(Duration::from_secs(15), all).await.unwrap();
 }
 

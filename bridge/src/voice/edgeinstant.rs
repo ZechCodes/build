@@ -28,6 +28,7 @@ use super::tools::{
     call_id, ToolCall, ToolDefinitions, ToolResult, ARGUMENT_BYTES, EDGEIN_RESULT_TIMEOUT_SECS,
     EDGEIN_RESULT_TOKENS, MAX_OPEN_CALLS,
 };
+use super::{uplink::Rate, LONGEST_STALL};
 use instructions::instructions;
 
 mod instructions;
@@ -39,7 +40,7 @@ const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 /// The socket refuses a message longer than this. The longest carries every
 /// tool, or the instructions with a map.
 const MAX_WRITE_BYTES: usize = 32 * 1024;
-const MAX_PROVIDER_EVENTS_PER_SECOND: u16 = 128;
+const PROVIDER_EVENTS_PER_SECOND: f64 = 128.0;
 const MAX_SAFE_COUNTER: u64 = (1 << 53) - 1;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -110,7 +111,7 @@ pub struct ProviderOutput {
     turn: Option<Turn>,
     last_turn: u64,
     last_finished: Option<Interruption>,
-    events: EventBudget,
+    events: Rate,
     tools: ToolDefinitions,
     tool_items: HashMap<String, FunctionItem>,
     prompting: Prompting,
@@ -165,7 +166,12 @@ async fn connect_and_configure(
         turn: None,
         last_turn: 0,
         last_finished: None,
-        events: EventBudget::new(),
+        // What came during the longest stall is read at once after it.
+        events: Rate::new(
+            PROVIDER_EVENTS_PER_SECOND,
+            PROVIDER_EVENTS_PER_SECOND * LONGEST_STALL.as_secs_f64(),
+            Instant::now(),
+        ),
         tools,
         tool_items: HashMap::new(),
         prompting: Prompting::default(),
@@ -403,7 +409,7 @@ impl ProviderOutput {
     async fn next_text(&mut self) -> Result<String, ProviderError> {
         loop {
             let message = self.socket.next().await.ok_or(ProviderError::Closed)?;
-            self.events.record()?;
+            require(self.events.take(Instant::now()))?;
             match message {
                 Ok(Message::Text(text)) => return Ok(text),
                 Ok(Message::Ping(_) | Message::Pong(_)) => continue,
@@ -691,28 +697,6 @@ impl Turn {
             emitted_samples: self.next_sample,
             item_id: self.item_id.clone(),
         }
-    }
-}
-
-struct EventBudget {
-    window: Instant,
-    count: u16,
-}
-
-impl EventBudget {
-    fn new() -> Self {
-        Self {
-            window: Instant::now(),
-            count: 0,
-        }
-    }
-
-    fn record(&mut self) -> Result<(), ProviderError> {
-        if self.window.elapsed() >= Duration::from_secs(1) {
-            *self = Self::new();
-        }
-        self.count = self.count.saturating_add(1);
-        require(self.count <= MAX_PROVIDER_EVENTS_PER_SECOND)
     }
 }
 

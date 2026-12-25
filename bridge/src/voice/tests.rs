@@ -113,8 +113,8 @@ fn persistent_input_flood_exhausts_the_separate_arrival_budget() {
 #[tokio::test(start_paused = true)]
 async fn interruption_preserves_the_next_turn_and_restarts_its_pacing() {
     let mut output = Output::new();
-    output.enqueue(1, 0, vec![31; 2 * BLOCK_BYTES]).unwrap();
-    output.enqueue(2, 0, vec![32; 2 * BLOCK_BYTES]).unwrap();
+    output.enqueue(1, 0, &[31; 2 * BLOCK_BYTES]);
+    output.enqueue(2, 0, &[32; 2 * BLOCK_BYTES]);
     let (sequence, first) = output.take().unwrap();
     assert_eq!((sequence, first.turn), (0, 1));
     output.sent(first);

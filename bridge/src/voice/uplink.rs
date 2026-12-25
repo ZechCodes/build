@@ -34,7 +34,7 @@ impl Rate {
         self.take(now).then_some(()).ok_or(Failure::SlowPeer)
     }
 
-    fn take(&mut self, now: Instant) -> bool {
+    pub(super) fn take(&mut self, now: Instant) -> bool {
         self.tokens = (self.tokens + now.duration_since(self.last).as_secs_f64() * self.per_second)
             .min(self.capacity);
         self.last = now;

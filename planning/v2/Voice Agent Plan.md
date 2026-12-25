@@ -243,7 +243,8 @@ IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff
   cancellation before handoff.
   Cap total application-owned voice buffers, including codecs and in-flight copies, at 2 MiB per
   endpoint per session. Track TLS/kernel memory separately. The bridge queues up to twenty-four
-  40 ms blocks (960 ms, 46,080 PCM bytes) before the paced sender. Within a reply, each block is due
+  40 ms blocks (960 ms, 46,080 PCM bytes) before the paced sender. When more waits, it leaves out the
+  oldest and keeps twelve. Within a reply, each block is due
   40 ms after the previous deadline. A new reply or a send that finishes at least 40 ms late starts
   a fresh interval, avoiding a catch-up burst. Across the five #1885 traces, 1,920-sample deltas
   reached up to 457 ms of simulated backlog at real-time drain (add 80 ms at each arrival after

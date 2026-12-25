@@ -26,6 +26,8 @@ mod missed_speech;
 #[cfg(test)]
 mod result_budget_tests;
 #[cfg(test)]
+mod stalled_replies;
+#[cfg(test)]
 mod stalls;
 #[cfg(test)]
 mod tests;
@@ -358,7 +360,8 @@ impl Flow {
                 if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
                     return Err(Failure::Protocol);
                 }
-                truncate(peer, input, &cut.interruption, samples).await
+                let said = self.output.said(turn, samples);
+                truncate(peer, input, &cut.interruption, said).await
             }
             ClientFrame::InputGate { open, at } => {
                 self.input_gate(peer, input, provider, open, at).await
@@ -638,7 +641,8 @@ impl Flow {
             return Err(Failure::Protocol);
         }
         if let Some(active) = provider.interruption_for(turn) {
-            self.retire(peer, input, active, samples).await?;
+            let said = self.output.said(turn, samples);
+            self.retire(peer, input, active, said).await?;
         }
         Ok(())
     }
@@ -682,11 +686,12 @@ impl Flow {
         let Some(active) = turn.and_then(|turn| provider.interruption_for(turn)) else {
             return Ok(());
         };
-        let samples = self.output.sent_prefix(active.turn);
+        let sent = self.output.sent_prefix(active.turn);
+        let said = self.output.said(active.turn, sent);
         self.silence_turn(peer, active.turn).await?;
         self.controls.ended_turn = active.turn;
         peer.check()?;
-        input.truncate(&active, samples).await?;
+        input.truncate(&active, said).await?;
         Ok(())
     }
 
@@ -708,14 +713,17 @@ impl Flow {
                 if turn <= self.controls.retired_turn {
                     return Ok(());
                 }
-                self.output.enqueue(turn, start, pcm)
+                self.output.enqueue(turn, start, &pcm);
+                Ok(())
             }
             ProviderEvent::Interrupt(interruption) => {
                 if interruption.turn <= self.controls.retired_turn {
                     return Ok(());
                 }
                 if self.cut.is_some() {
-                    return Err(Failure::Protocol);
+                    // The page still has to answer for an earlier turn, and has
+                    // been sent nothing since.
+                    return self.retire(peer, input, interruption, 0).await;
                 }
                 self.silence_turn(peer, interruption.turn).await?;
                 peer.send(ServerFrame::Cut {
@@ -824,7 +832,7 @@ impl Flow {
         let pcm = STANDARD.encode(&block.pcm);
         peer.send(ServerFrame::Output {
             block: id,
-            start: block.start,
+            start: self.output.sent_prefix(block.turn),
             turn: block.turn,
             delta: &pcm,
         })

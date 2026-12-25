@@ -2261,9 +2261,13 @@ Stop releases the microphone and disconnects both worklets at once, tells them
 to end, and closes the audio context 100 ms later. Chromium never frees a
 context that closes while a worklet is still running.
 
-The bridge paces provider output, and the browser can retain eleven 40 ms
-playback blocks (440 ms) to play a delayed delivery burst in order. Excess
-output is dropped and interruption clears pending playback. The rendered prefix
+The bridge paces provider output and holds at most 24 blocks. When more waits,
+it leaves out the oldest and keeps 12, so a stalled reply has a gap instead of a
+delay. Wire positions count only the blocks sent; the bridge maps them back to
+the model's own positions when a reply is cut short. The model may send 128
+events/s on average, and eight seconds' worth at once after a stall. The browser
+can retain eleven 40 ms playback blocks (440 ms) to play a delayed delivery burst
+in order. Excess output is dropped and interruption clears pending playback. The rendered prefix
 stops at the first gap. 1.5 seconds without fresh capture or one second without
 playback progress while audio is queued ends voice.
 

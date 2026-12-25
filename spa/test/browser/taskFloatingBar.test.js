@@ -24,11 +24,10 @@ function measure(page) {
 const settleMotion = (locator) => locator.evaluate((node) =>
   Promise.all(node.getAnimations().map((animation) => animation.finished.catch(() => {}))));
 
-/** The height of a field that holds exactly one line of its text. */
+/** The height of a field cut off right under its first line. */
 const oneLine = (locator) => locator.evaluate((node) => {
   const style = getComputedStyle(node);
-  return ["lineHeight", "paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
-    .reduce((height, part) => height + parseFloat(style[part]), 0);
+  return parseFloat(style.paddingTop) + parseFloat(style.lineHeight);
 });
 
 async function parkAtTail(page) {
@@ -85,7 +84,8 @@ for (const width of [390, 1280]) {
       const kept = await measure(page);
       expect(kept.field.height).toBeCloseTo(await oneLine(text), 0);
       expect(kept.field.width).toBeCloseTo(open.field.width, 0);
-      expect(kept.bar.height - kept.field.height).toBeCloseTo(open.bar.height - open.field.height, 0);
+      // Its gap to the controls is a 4px margin there, and padding while open.
+      expect(kept.bar.height - kept.field.height).toBeCloseTo(open.bar.height - open.field.height + 4, 0);
       expect(kept.bar.height).toBeLessThan(open.bar.height);
       expect(await text.inputValue()).toBe(message);
       await text.fill("");

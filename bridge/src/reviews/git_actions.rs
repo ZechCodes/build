@@ -1263,7 +1263,7 @@ mod tests {
         assert!(is_owned_review_target(&checkout, &checkout));
 
         use std::os::unix::process::CommandExt;
-        let mut child = std::process::Command::new("sleep")
+        let mut child = crate::core_dump::command("sleep")
             .arg("600")
             .process_group(0)
             .spawn()

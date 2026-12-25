@@ -198,7 +198,7 @@ class Dictation(Wordings):
 
     def test_other_things_to_leave_alone(self):
         self.arrives("search-across-files", good=[self.replaced("search-across-files", ("Don't change notes.db", new)) for new in [
-            "Leave notes.db as it is", "Don't change notes. db", "notes.db must not change", "Avoid changing notes.db"]],
+            "Leave notes.db as it is", "Don't change notes. db", "notes.db must not change", "The file notes.db must never change", "Avoid changing notes.db"]],
             changed=[self.replaced("search-across-files", ("Don't change notes.db", "Change notes.db"))])
         self.arrives("plan-the-timer", good=[self.replaced("plan-the-timer", ("Don't add any new packages.", new)) for new in [
             "No new dependencies.", "Do this without adding packages."]],

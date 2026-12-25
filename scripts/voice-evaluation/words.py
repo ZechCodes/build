@@ -32,7 +32,7 @@ CANCELLED = re.compile(rf"{NOT} (?:\w+ )?(?:forget|hesitate|worry|mind|wait|hold
 LEAVE = (rf"(?:{NOT}|\b(?:avoid|except|excluding|apart from|hold|freeze|postpone|delay|stop|refrain from"
          r"|keep\b.*\b(?:out of|off|away from|clear of)|wait\b.*\b(?:before|to|with))\b)")
 LEFT = r"\b(?:alone|untouched|unchanged|blocked|frozen|freeze|forbidden|as is|off.limits|on hold|as (?:it is|they are)$|(?:to|must|should|can) wait|only after)\b"
-MUST_NOT = r"(?:cannot|(?:must|should|can|could|may|do|does|is|are|will)(?: not|n't))\b"
+MUST_NOT = r"(?:cannot|(?:must|should|can|could|may|do|does|is|are|will)(?: not| never|n't))\b"
 LEAVE_IT = re.compile(rf"{NOT}.{{0,30}}\b(?:it|that|them|those)\b|\b(?:it|that|them|those) alone\b")
 VERBS = _any("add change delete edit email install merge put remove scale send show touch update use write".split())
 CLAUSE_END = re.compile(rf"[.;!?]+(?=\s|$)|\n|\b(?:but|instead|then)\b|, just\b|,? and (?:also |please )?(?={VERBS}\b)", re.IGNORECASE)

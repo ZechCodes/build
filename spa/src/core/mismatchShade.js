@@ -4,9 +4,9 @@
 //
 // The model (core/mismatchShadeModel.js) decides from the cached feed, the
 // chat's cached task list and the side the reader is on (core/focusedSide.js).
-// This module lays the answer over `#view` or `#conversation-host`: everything
-// else in that side is made inert, never unmounted, so its drafts, scroll,
-// terminals and running work are there when the shade lifts.
+// This module lays the answer over `#view` or `#conversation-host`, below its
+// nav: everything there is made inert (core/shadeCover.js), never unmounted, so
+// its drafts, scroll, terminals and running work are there when the shade lifts.
 //
 // A move changes the page, the chat and the side in one turn of the event
 // loop. The answer is worked out once, after it, so nothing in between shows.
@@ -18,7 +18,7 @@ import {
 } from "./conversationHost.js";
 import { createAnchoredMenu } from "./anchoredMenu.js";
 import { patchInnerHtml } from "./domPatch.js";
-import { CHAT_SIDE, PAGE_SIDE, focusedSide, setFocusedSide, subscribeFocusedSide, watchFocusedSide } from "./focusedSide.js";
+import { CHAT_SIDE, NAV, PAGE_SIDE, focusedSide, setFocusedSide, subscribeFocusedSide, watchFocusedSide } from "./focusedSide.js";
 import { everyAgentRow } from "./inboxConversations.js";
 import { layoutFloats, layoutState, paneShown, subscribeLayout } from "./layoutController.js";
 import { pageBesidePanel, paneVisibility } from "./layoutModel.js";
@@ -26,6 +26,7 @@ import { subscribeCache } from "./localCache.js";
 import { AGENT_CHOICE, PICK_CHOICE, TASKS_CHOICE, agentChat, belongs, placeOf, routeChat, shadeModel, taskChat } from "./mismatchShadeModel.js";
 import { TASKS_BUTTON, shadeHtml } from "./mismatchShadeRender.js";
 import { hide, reveal, settleHidden } from "./motion.js";
+import { createShadeCover } from "./shadeCover.js";
 import { chosenChat, keepPanelOverPage, subscribeChat } from "./shell.js";
 import { subscribeFeed } from "./taskFeed.js";
 import { openAgentsMenu } from "./toolbar.js";
@@ -47,7 +48,7 @@ const otherSide = (side) => (side === PAGE_SIDE ? CHAT_SIDE : PAGE_SIDE);
 
 const OPEN_LIST = '[aria-expanded="true"]';
 
-/** One side's shade: a sibling laid over everything else in its host.
+/** One side's shade: a sibling laid over its host, below the nav.
  *  `onRedraw()` hears its buttons change or go. */
 function createShade(side, { onPress, onKey, onRedraw }) {
   const host = $(HOSTS[side]);
@@ -77,10 +78,8 @@ function createShade(side, { onPress, onKey, onRedraw }) {
   let html = "";
   let covering = false;
 
-  const under = () => [...(host?.children || [])].filter((child) => child !== element);
-  const setUnderInert = (inert) => {
-    for (const child of under()) child.toggleAttribute("inert", inert);
-  };
+  const focusOther = () => FOCUS_SIDE[otherSide(side)]();
+  const under = createShadeCover(host, element, { nav: NAV[side], onLostFocus: focusOther });
 
   function paint(model) {
     const next = shadeHtml(model);
@@ -94,12 +93,10 @@ function createShade(side, { onPress, onKey, onRedraw }) {
     paint(model);
     if (covering) return;
     covering = true;
-    const held = under().some((child) => child.contains(document.activeElement));
-    if (held) document.activeElement.blur();
-    setUnderInert(true);
+    const held = under.cover();
     element.inert = false;
     void reveal(element, { axis: "opacity" });
-    if (held) FOCUS_SIDE[otherSide(side)]();
+    if (held) focusOther();
   }
 
   function lift() {
@@ -108,7 +105,7 @@ function createShade(side, { onPress, onKey, onRedraw }) {
     onRedraw();
     const held = element.contains(document.activeElement);
     if (held) document.activeElement.blur();
-    setUnderInert(false);
+    under.lift();
     element.inert = true;
     void hide(element, { axis: "opacity" });
     if (held) FOCUS_SIDE[side]();
@@ -117,7 +114,7 @@ function createShade(side, { onPress, onKey, onRedraw }) {
   return {
     cover, lift,
     dispose() {
-      if (covering) setUnderInert(false);
+      if (covering) under.lift();
       window.removeEventListener("pointerdown", onPointerDown, true);
       settleHidden(element);
       element.remove();

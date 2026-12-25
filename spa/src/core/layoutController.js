@@ -13,6 +13,7 @@
 // the same attributes and there is no completion callback to go stale.
 
 import { $ } from "../dom.js";
+import { GREYED_NAV } from "./focusedSide.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import {
   initialLayout, isLayout, pageCovered, panelFillsScreen, paneVisibility, phonePanel,
@@ -22,9 +23,9 @@ import {
 /** The one thing that survives a reload: which layout the reader asked for. */
 export const LAYOUT_ADDRESS = uiAddress({ view: "inbox", kind: "layout", sub: "mode" });
 
-/** Something within the page that stands for the panel: a press in it is not
- *  a press on the page. */
-const KEEPS_PANEL = "[data-keeps-panel]";
+/** Something within the page that stands for the panel, or the nav of a greyed
+ *  page, where a press turns to the page: neither is a press on the page. */
+const KEEPS_PANEL = `[data-keeps-panel], ${GREYED_NAV}`;
 
 const viewportWidth = () => globalThis.window?.innerWidth ?? 0;
 const fresh = () => initialLayout({ preferred: null, width: viewportWidth() });

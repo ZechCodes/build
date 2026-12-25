@@ -1,22 +1,30 @@
 //! Reads whose answer no later commit can outdate: this machine's readings,
-//! what `gh` lists, and what a project's folders hold. Preparation copies what
-//! each needs from the published state; `run` opens files and may block.
+//! what is installed on it, what `gh` lists, and what a project's folders hold.
+//! Preparation copies what each needs from the published state; `run` opens
+//! files and may block.
 
 use super::scopes::ScopeReadContext;
 use super::ObservationService;
 use crate::api::v1::device_metrics::MetricsHistoryParams;
 use crate::api::v1::parse_params;
+use crate::api::v1::rift_install::{self, RiftInstallAnswer};
+use crate::api::v1::transcription::{self, TranscriptionJobParams};
 use crate::api::ApiError;
+use crate::app::project_details::to_value;
 use crate::app::{device_metrics, project_details, project_library};
 use crate::device_metrics::history::HistoryRange;
 use crate::device_metrics::{DeviceMetricsService, StorageRoot};
 use crate::github::GithubCli;
+use crate::isolation::probe::validate_paths;
 use crate::project_details::activity::Source;
 use crate::project_details::wire::{ActivityCommitsParams, ActivityParams, DiskParams};
 use crate::project_details::ProjectDetails;
 use crate::project_library::wire::{AssetParams, LibraryParams, PageParams};
 use crate::project_library::ProjectLibrary;
+use crate::rift_install::RiftInstallService;
+use crate::transcription::TranscriptionService;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub(super) enum UnfencedJob {
@@ -29,6 +37,11 @@ pub(super) enum UnfencedJob {
     Library(Arc<ProjectLibrary>, String),
     Page(Arc<ProjectLibrary>, PageParams),
     Asset(Arc<ProjectLibrary>, AssetParams),
+    TranscriptionSettings(Arc<TranscriptionService>),
+    TranscriptionStatus(Arc<TranscriptionService>, TranscriptionJobParams),
+    TranscriptionEngine(Arc<TranscriptionService>),
+    /// Beside the project's folder and its checkouts' root, when there is one.
+    RiftInstall(Arc<RiftInstallService>, Option<(PathBuf, PathBuf)>),
 }
 
 impl UnfencedJob {
@@ -42,6 +55,7 @@ impl UnfencedJob {
         let metrics = || service.device_metrics.clone();
         let details = || service.project_details.clone();
         let library = || service.project_library.clone();
+        let transcriber = || transcription::offered(service.transcription.clone());
         Ok(Some(match method {
             "github.repos" => Self::Github(service.github.clone()),
             "device.metrics" => Self::Metrics(metrics(), scopes.storage_roots()),
@@ -79,6 +93,15 @@ impl UnfencedJob {
                 scopes.require_project(&params.project_id)?;
                 Self::Asset(library(), params)
             }
+            "transcription.settings" => Self::TranscriptionSettings(transcriber()?),
+            "transcription.status" => {
+                Self::TranscriptionStatus(transcriber()?, parse_params(params)?)
+            }
+            "transcription.engine_status" => Self::TranscriptionEngine(transcriber()?),
+            "bridge.rift_install_status" => {
+                let installer = rift_install::offered(service.rift_install.clone())?;
+                Self::RiftInstall(installer, scopes.rift_layout())
+            }
             _ => return Ok(None),
         }))
     }
@@ -107,6 +130,16 @@ impl UnfencedJob {
             }
             Self::Page(library, params) => project_library::page_answer(&library, &params),
             Self::Asset(library, params) => project_library::asset_answer(&library, &params),
+            Self::TranscriptionSettings(service) => to_value(service.settings()),
+            Self::TranscriptionStatus(service, params) => {
+                to_value(transcription::job_status(&service, params)?)
+            }
+            Self::TranscriptionEngine(service) => to_value(service.engine().status()),
+            Self::RiftInstall(service, layout) => to_value(RiftInstallAnswer {
+                status: service.status(),
+                project_reason: layout
+                    .and_then(|(project, root)| validate_paths(&project, &root).err()),
+            }),
         }
     }
 }

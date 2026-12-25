@@ -4,7 +4,7 @@
 use super::ScopeReadContext;
 use crate::device_metrics::{Holds, StorageRoot};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl ScopeReadContext {
     pub(in crate::app) fn storage_roots(&self) -> Vec<StorageRoot> {
@@ -34,6 +34,14 @@ impl ScopeReadContext {
             may_be_absent: false,
         }));
         roots
+    }
+
+    /// Where the project that answers for the device's Rift is, and where its
+    /// checkouts go: the paths behind `AppState::rift_project_reason`.
+    pub(in crate::app) fn rift_layout(&self) -> Option<(PathBuf, PathBuf)> {
+        let id = self.project_order.first()?;
+        let project = self.projects.get(id)?;
+        Some((project.path.clone(), self.worktrees_root.join(id)))
     }
 }
 

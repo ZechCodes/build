@@ -1,0 +1,17 @@
+{
+  "method": "transcription.status",
+  "since": "3.72.0",
+  "params": {
+    "job_id": "0b0e8c2e-7f0a-4d6e-9a53-2f8f5a4f1c11"
+  },
+  "result": {
+    "job_id": "0b0e8c2e-7f0a-4d6e-9a53-2f8f5a4f1c11",
+    "state": "done",
+    "text": "Run the tests again."
+  },
+  "errors": [
+    "invalid_params",
+    "not_found",
+    "unavailable"
+  ]
+}

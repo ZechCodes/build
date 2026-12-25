@@ -9,8 +9,14 @@
 //! Nothing here logs audio, text or the server key.
 
 mod audio;
+mod command;
 mod config;
 mod error;
+mod process;
+mod scratch;
+mod server;
+mod service;
+mod text;
 
 pub use audio::{AudioError, WavAudio, MAX_AUDIO_BYTES, SAMPLE_RATE};
 pub use config::{
@@ -18,6 +24,7 @@ pub use config::{
     SettingsStore, SettingsUpdate, SettingsView, TranscriberKind,
 };
 pub use error::{Exit, TranscribeError};
+pub use service::{JobState, Request, TranscriptionService};
 
 use async_trait::async_trait;
 

@@ -1,5 +1,7 @@
 //! Why a transcription answered no text.
 
+use super::AudioError;
+
 /// How a command that ran to its end failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
@@ -22,7 +24,13 @@ impl std::fmt::Display for Exit {
 pub enum TranscribeError {
     #[error("No transcriber is set up on this machine.")]
     NotConfigured,
-    #[error("Another recording is being transcribed. Try again when it finishes.")]
+    #[error("Transcription is turned off on this machine.")]
+    TurnedOff,
+    #[error("The recording is too long to transcribe.")]
+    AudioTooLong,
+    #[error("The recording could not be read.")]
+    AudioInvalid,
+    #[error("Other recordings are being transcribed. Try again when one finishes.")]
     Busy,
     #[error("Transcription took too long and was stopped.")]
     TimedOut,
@@ -52,6 +60,9 @@ impl TranscribeError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotConfigured => "not_configured",
+            Self::TurnedOff => "turned_off",
+            Self::AudioTooLong => "audio_too_long",
+            Self::AudioInvalid => "audio_invalid",
             Self::Busy => "busy",
             Self::TimedOut => "timed_out",
             Self::NoSpeech => "no_speech",
@@ -64,6 +75,16 @@ impl TranscribeError {
             Self::AnswerTooLarge => "answer_too_large",
             Self::AnswerInvalid => "answer_invalid",
             Self::Internal => "internal",
+        }
+    }
+}
+
+impl From<AudioError> for TranscribeError {
+    fn from(error: AudioError) -> Self {
+        match error {
+            AudioError::TooLong => Self::AudioTooLong,
+            AudioError::Empty => Self::NoSpeech,
+            AudioError::WrongFormat => Self::AudioInvalid,
         }
     }
 }

@@ -22,6 +22,8 @@ const libraryOperations = ["project_asset_read", "project_library", "project_pag
 const alertOperations = ["alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level"];
 // Since 3.70.0: where the user's own messages are.
 const userMessagesOperation = "thread_user_messages";
+// Since 3.72.0: recordings turned into text on the device.
+const transcriptionOperations = ["transcription_cancel", "transcription_configure", "transcription_settings", "transcription_start", "transcription_status"];
 const webhookOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
 const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");
 
@@ -121,9 +123,11 @@ describe("HTTP session adapter and fences", () => {
   it("accepts the current and older operation sets while enforcing baseline operations", () => {
     const routes = createHttpRoutes(resources);
     const all = resources.transport.operation_ids;
-    expect(all).toHaveLength(205);
+    expect(all).toHaveLength(210);
     expect(all).toEqual(expect.arrayContaining(webhookOperations));
-    const withoutUserMessages = all.filter((id) => id !== userMessagesOperation);
+    const withoutTranscription = all.filter((id) => !transcriptionOperations.includes(id));
+    expect(withoutTranscription).toHaveLength(205);
+    const withoutUserMessages = withoutTranscription.filter((id) => id !== userMessagesOperation);
     expect(withoutUserMessages).toHaveLength(204);
     const withoutAlerts = withoutUserMessages.filter((id) => !alertOperations.includes(id));
     expect(withoutAlerts).toHaveLength(199);
@@ -142,7 +146,8 @@ describe("HTTP session adapter and fences", () => {
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.70.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.72.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.70.0", withoutTranscription), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.69.0", withoutUserMessages), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.69.0", withoutAlerts), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.68.0", withoutAlerts), routes)).not.toThrow();
@@ -160,7 +165,7 @@ describe("HTTP session adapter and fences", () => {
 
   it("refuses an opening missing any operation outside the shared optional fixture", () => {
     expect(optional.legacy_client_optional).toEqual([
-      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation,
+      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation, ...transcriptionOperations,
     ]);
     expect(optional.bridge_withheld).toEqual([...alertOperations, ...webhookOperations]);
     const allowed = new Set([...optional.legacy_client_optional, ...optional.bridge_withheld]);
@@ -177,7 +182,7 @@ describe("HTTP session adapter and fences", () => {
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...webhookOperations, ...alertOperations, ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...webhookOperations, ...alertOperations, ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation, ...transcriptionOperations].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };

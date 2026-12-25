@@ -353,5 +353,19 @@ class AboutTest(unittest.TestCase):
         self.assertIn("--model-name", said.getvalue())
 
 
+class OutputTest(unittest.TestCase):
+    """A new run never writes over the results of another."""
+
+    def test_an_existing_folder_is_only_for_continuing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            asked = ["--typed", "--output", folder]
+            with redirect_stderr(StringIO()) as said, self.assertRaises(SystemExit):
+                parse(asked)
+            self.assertIn("already exists", said.getvalue())
+            self.assertIn("--continue", said.getvalue())
+            self.assertEqual(parse([*asked, "--continue"]).output, Path(folder).resolve())
+            self.assertTrue(parse(["--typed", "--output", f"{folder}/new"]).output.is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -127,17 +127,35 @@ def measurement_files(name):
 
 def load_cases(paths, account, held_back=()):
     """Every case, one per wording. Cases from `held_back` files are marked so reports can leave them out."""
-    cases = []
-    for path in [*paths, *held_back]:
-        for document in yaml.safe_load_all(path.read_text()):
-            for case in document["cases"]:
-                _check_shape(case)
-                account.check(case)
-                cases += _wordings({**case, "group": document["group"], "held_back": path in held_back})
+    written = [case for path in paths for case in _checked(path.read_text(), account)]
+    private = [case for path in held_back for case in _checked_in_private(path.read_text(), account)]
+    cases = [wording for case in written + private for wording in _wordings(case)]
     ids = [case["id"] for case in cases]
     repeated = {name for name in ids if ids.count(name) > 1}
     if repeated:
-        raise ValueError(f"case names used twice: {sorted(repeated)}")
+        hidden = {case["id"] for case in cases if case["held_back"]}
+        raise ValueError(f"case names used twice: {sorted(repeated - hidden) or 'by a held-back case'}")
+    return cases
+
+
+def _checked(text, account):
+    for document in yaml.safe_load_all(text):
+        for case in document["cases"]:
+            _check_shape(case)
+            account.check(case)
+            yield {**case, "group": document["group"], "held_back": False}
+
+
+def _checked_in_private(text, account):
+    """Held-back cases. A mistake in one is only located, because the usual message could quote the case."""
+    cases, wrong = [], False
+    try:
+        for case in _checked(text, account):
+            cases.append({**case, "held_back": True})
+    except Exception:
+        wrong = True
+    if wrong:
+        raise ValueError(f"a mistake in a held-back file, after {len(cases)} good case{'s' * (len(cases) != 1)}")
     return cases
 
 

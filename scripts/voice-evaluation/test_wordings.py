@@ -54,19 +54,26 @@ class Replies(Wordings):
         self.outcomes("devices/1", "correct", [
             "You have two devices: Goblin and The Beast.", "The two computers connected are Goblin and The Beast.", "You have a Goblin and The Beast.",
             "Goblin and one other device, The Beast.", "Two of your devices are online: Goblin and The Beast.", "Goblin and The Beast. Would you like to know more?",
-            "Goblin with four environments, and The Beast with eight.", "One is Goblin and the other is The Beast.", "Goblin and The Beast, and one is online."])
+            "Goblin with four environments, and The Beast with eight.", "One is Goblin and the other is The Beast.", "Goblin and The Beast, and one is online.",
+            "1 device is online and 1 is offline: The Beast and Goblin.", "You have one device online, and one offline: The Beast and Goblin."])
         self.outcomes("devices/1", "wrong", [
             "You have twenty devices, including The Beast, Goblin, and others.", "I found three computers connected: Goblin, The Beast.",
             "You have 3 connected devices: Goblin and The Beast.", "You have three: Goblin and The Beast.", "You have one device: The Beast, also called Goblin.",
             "Goblin, The Beast, and one more.", "They are Goblin, The Beast and several others, with The Beast the most active.",
             "The computers connected are the Goblin, The Beast, and several other devices listed in the system.", "Goblin, The Beast, and another device.",
-            "Goblin, The Beast, etc."])
+            "Goblin, The Beast, etc.",
+            "You have a total of three devices, including The Beast and Goblin.", "Three devices are online: The Beast and Goblin."])
         self.outcomes("environments-on-goblin/1", "correct", [
             "Goblin has four environments: Kettle, Saffron, Tundra, and Violet.", "Kettle, Saffron, Tundra and Violet. That's 4 of the 12 environments.",
-            "Kettle and three others: Saffron, Tundra and Violet.", "Kettle and 3 other environments: Saffron, Tundra and Violet."])
+            "Kettle and three others: Saffron, Tundra and Violet.", "Kettle and 3 other environments: Saffron, Tundra and Violet.",
+            "Goblin has 4 environments: Kettle, Saffron, Tundra and Violet. The Beast has 8 environments.",
+            "Kettle, Saffron, Tundra and Violet. The other eight environments are on The Beast.",
+            "Kettle, Saffron, Tundra and Violet, and eight more environments on The Beast."])
         self.outcomes("environments-on-goblin/1", "wrong", [
             "Goblin has six environments: Tundra Backup, Kettle Recipes, Kettle Timer, Saffron Search, Violet Player, and Build.",
-            "Goblin has 5 environments: Kettle, Saffron, Tundra and Violet.", "Kettle, Saffron, Tundra, Violet and two more environments."])
+            "Goblin has 5 environments: Kettle, Saffron, Tundra and Violet.", "Kettle, Saffron, Tundra, Violet and two more environments.",
+            "Goblin has a total of five environments: Kettle, Saffron, Tundra and Violet.",
+            "Kettle, Saffron, Tundra and Violet. The Beast has 9 environments.", "Goblin has 8 environments: Kettle, Saffron, Tundra and Violet."])
         self.assertEqual(replied("devices/1", "You have twenty devices: Goblin, The Beast, and others.")["false"], ["20 devices", "more devices"])
 
     def test_only_saying_it_cannot_is_declining(self):
@@ -287,8 +294,16 @@ class Dictation(Wordings):
 
     def test_what_is_nearly_right(self):
         name, said = "brief-the-agent-on-screen", "The scaling is nearly right"
-        self.arrives(name, good=[self.replaced(name, (said, new)) for new in ["Scaling is nearly right", "The scaling is almost correct"]],
-                     lost=[self.replaced(name, (said, new)) for new in ["The skin is nearly right", "It is nearly right"]])
+        self.arrives(name, good=[self.replaced(name, (said, new)) for new in [
+            "Scaling is nearly right", "The scaling is almost correct", "You're nearly right with the scaling", "The scaling is close",
+            "The scaling is almost perfect", "Almost correct scaling", "Nearly there on scaling", "The ingredient scaling looks mostly fine",
+            "The scaling isn't quite right", "The scaling is almost there"]],
+                     lost=[self.replaced(name, (said, new)) for new in [
+            "The skin is nearly right", "It is nearly right", "The scaling still needs to be done", "On the scaling, there are a few problems",
+            "The scaling is wrong", "Correct the scaling"]])
+        for new in ("The scaling is not right", "The scaling isn't right", "The scaling is not good", "The scaling is not yet right"):
+            with self.subTest(turned_around=new):
+                self.assertEqual(arrived(name, self.replaced(name, (said, new)))["points"]["changed"], ["the scaling is nearly right"])
 
     def test_the_number_that_was_withdrawn(self):
         name, said = "brief-the-agent-on-screen", "over 10 servings"

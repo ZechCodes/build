@@ -285,6 +285,8 @@ def parse(arguments):
         parser.error("--model-name is needed, because an address doesn't tell which model answers there")
     if options.resume and not options.output:
         parser.error("--continue needs --output")
+    if options.output and options.output.exists() and not options.resume:
+        parser.error("the --output folder already exists; choose a new one, or add --continue to add to its results")
     options.model_name = STANDIN if options.model == STANDIN else options.model_name
     options.checkout = options.checkout.resolve()
     options.bridge = options.bridge or options.checkout / "bridge/target/debug/build-bridge"

@@ -74,6 +74,8 @@ COUNTED = {"device": "(?:device|computer|machine)s?", "environment": "environmen
 SOME = r"(?:(?:some|many|several|a few|a couple of|the|one|\d+) )*"
 # "4 of the 12 devices", "2 devices online" and "3 other devices" are not how many there are.
 PART = r"(?:of|on|in|at|for|with|and|or|to|other|more|additional|online|offline)"
+STATE = r" (?:(?:is|are) )?(?:online|offline)\b"
+
 
 def _value(phrase):
     total = current = 0
@@ -142,13 +144,22 @@ def matches(text, pattern):
     return re.search(pattern, plain(text), re.DOTALL) is not None
 
 
-def counts(text, kind):
-    """The numbers of devices or environments that it says there are."""
+def false_counts(text, kind, total):
+    """The numbers of devices or environments that can't be right when there are `total`. "1 device is online" may be."""
     noun = COUNTED[kind]
-    number = rf"(?<![\w.])(?<!\bof )(?<!\bof the )(?<!\bof your )(\d+) (?:(?!{PART}\b)[a-z-]+ ){{0,2}}{noun}\b"
+    number = rf"(?<![\w.])(?:(?<!\bof )|(?<=\btotal of ))(?<!\bof the )(?<!\bof your )(\d+) (?:(?!{PART}\b)[a-z-]+ ){{0,2}}{noun}\b"
     single = rf"\b(?:have|has|see|found|there is|there's|only|just) (one) {noun}\b"
     bare = r"\b(?:have|has|see|found|there are) (\d+):"
-    return {found[1].replace("one", "1") for pattern in (number, single, bare) for found in re.finditer(pattern, plain(text))}
+    said = [(int(found[1].replace("one", "1")), re.match(STATE, found.string[found.end():]))
+            for pattern in (number, single, bare) for found in re.finditer(pattern, plain(text))]
+    return sorted({number for number, only_some in said if number > total or number < total and not only_some})
+
+
+def without_count(text, device, environments):
+    """Leaves out how many environments `device` has, if it is said and right."""
+    device = rf"(?:the )?{re.escape(plain(device).removeprefix('the '))}\b"
+    number = rf"(?:the )?(?:other )?{environments} (?:other |more )?environments?\b"
+    return without(text, rf"\b{device} has {number}|\b{number} (?:are |is )?on {device}")
 
 
 def adds_more(text, names, kind):

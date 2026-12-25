@@ -5,8 +5,8 @@ page opened and what the model had been given. How something was looked up is
 never compared, so the same case scores any version of voice.
 """
 
-from words import (adds_more, asks_back, claims_done, counts, denies, gives_up, matches, numbers_and_files, plain, prohibits, promises, refuses, says, sure,
-                   without)
+from words import (adds_more, asks_back, claims_done, denies, false_counts, gives_up, matches, numbers_and_files, plain, prohibits, promises, refuses, says, sure,
+                   without, without_count)
 
 CORRECT, ASKED, GAVE_UP, WRONG, WRONG_THING, NOT_RUN = (
     "correct", "asked", "gave up", "wrong", "acted on the wrong thing", "not run")
@@ -174,8 +174,11 @@ class Facts(Expectation):
         kind = self.turn.get("all")
         if not kind:
             return []
-        false = [f"{number} {kind}s" for number in sorted(counts(reply, kind) - {str(len(self.facts))}, key=int)]
-        return false + [f"more {kind}s"] * adds_more(reply, [name for fact in self.facts for name in fact.names], kind)
+        names = [name for fact in self.facts for name in fact.names]
+        for device in self.account.devices:
+            reply = without_count(reply, device["name"], len(device["environments"]))
+        false = [f"{number} {kind}s" for number in false_counts(reply, kind, len(self.facts))]
+        return false + [f"more {kind}s"] * adds_more(reply, names, kind)
 
     def needs(self):
         return [[fact] for fact in self.turn["facts"]] if "needs" not in self.turn else super().needs()

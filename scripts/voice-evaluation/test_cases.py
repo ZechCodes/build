@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import tempfile
+import traceback
 import unittest
 
 from cases import ACTIONS, load_account, load_cases, measurement_files
@@ -48,6 +49,44 @@ class ShapeTest(unittest.TestCase):
                 path.write_text(f"group: One\ncases: [{{id: one, turns: [{{say: List them., {extra}}}]}}]")
                 with self.assertRaisesRegex(ValueError, "takes the place of `only`"):
                     load_cases([path], account)
+
+
+class MistakeTest(unittest.TestCase):
+    """What is wrong with a case is said, unless it is held back: the terminal may be shared."""
+
+    GOOD = "group: One\ncases:\n  - {id: quiet-one, turns: [{say: Hello., nothing: true}]}\n"
+
+    def mistake(self, text, held_back):
+        with tempfile.TemporaryDirectory() as folder:
+            shared, other = Path(folder, "shared.yaml"), Path(folder, "other.yaml")
+            shared.write_text(self.GOOD)
+            other.write_text(text)
+            paths, private = ([shared], [other]) if held_back else ([shared, other], [])
+            with self.assertRaises(Exception) as raised:
+                load_cases(paths, load_account(HERE / "account.yaml"), private)
+            return "".join(traceback.format_exception(raised.exception))
+
+    def test_a_held_back_case_is_never_named(self):
+        fine = self.GOOD.replace("quiet-one", "fine")
+        for mistake in ("  - {id: secret, turns: [{say: secret, open: {project: secret}}]}", "  - {id: secret, turns: [{say: secret}]}",
+                        "  - {id: secret, secret: 1, turns: []}", "  - {id: secret, turns: [secret}", "  - {id: secret}"):
+            with self.subTest(mistake):
+                shown = self.mistake(fine + mistake, held_back=True)
+                self.assertNotIn("secret", shown)
+                self.assertIn("held-back", shown)
+
+    def test_a_shared_case_is_named(self):
+        fine = self.GOOD.replace("quiet-one", "fine")
+        self.assertIn("wrong-one", self.mistake(fine + "  - {id: wrong-one, turns: [{say: Hello.}]}", held_back=False))
+
+    def test_it_says_how_many_held_back_cases_were_fine(self):
+        self.assertIn("after 1 good case", self.mistake(self.GOOD.replace("quiet-one", "fine") + "  - {id: secret, turns: [{say: secret}]}", held_back=True))
+
+    def test_a_held_back_name_used_twice_is_not_shown(self):
+        self.assertIn("quiet-one", self.mistake(self.GOOD, held_back=False))
+        shown = self.mistake(self.GOOD, held_back=True)
+        self.assertNotIn("quiet-one", shown)
+        self.assertIn("used twice", shown)
 
 
 class ExampleTest(unittest.TestCase):

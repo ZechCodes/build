@@ -243,6 +243,8 @@ fn project_deletion_fences_rpc_mcp_and_registration_after_config_removal() {
     let root = tempfile::tempdir().unwrap();
     let (repo, mut app, project, task, workspace) = pending(root.path(), "checkout");
     app.project_deletion_failure = None;
+    let key = app.project_deletion_fences[0].project_key.clone();
+    let alert = super::project_archive::alert_on(&app, &key, &task);
     for (method, params) in [
         (
             "tasks.create",
@@ -261,6 +263,14 @@ fn project_deletion_fences_rpc_mcp_and_registration_after_config_removal() {
             json!({"task_id":task["id"],"assignee":{"kind":"user"}}),
         ),
         ("tasks.get", json!({"task_id":task["id"]})),
+        (
+            "alerts.answer",
+            json!({"alert_id":alert,"text":"Refused","operation_id":"op-1"}),
+        ),
+        (
+            "alerts.clear",
+            json!({"alert_id":alert,"operation_id":"op-2"}),
+        ),
         ("project.restore", json!({"project_id":project})),
     ] {
         let refused = app.handle(req(method, params));
@@ -281,7 +291,6 @@ fn project_deletion_fences_rpc_mcp_and_registration_after_config_removal() {
         .any(|w| w["id"] == workspace.id));
     let environment = app.handle(req("environment.delete", json!({"environment_id":"env-1"})));
     assert_eq!(environment["error"], "Delete its 1 project first");
-    let key = app.project_deletion_fences[0].project_key.clone();
     assert!(app
         .refuse_deleting_identity(&project, "project:other")
         .is_err());

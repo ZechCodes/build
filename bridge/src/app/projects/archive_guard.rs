@@ -95,7 +95,33 @@ impl AppState {
         if let Some(task) = params.get("task_id").and_then(Value::as_str) {
             self.guard_archived_task(task)?;
         }
-        Ok(())
+        self.guard_archived_alert(params)
+    }
+
+    fn guard_archived_alert(&self, params: &Value) -> Result<(), ApiError> {
+        let key = self.alert_param_project_key(params)?;
+        match key.and_then(|key| self.project_id_for_archive_key(&key)) {
+            Some(id) => self.refuse_archived_project(&id),
+            None => Ok(()),
+        }
+    }
+
+    /// The project of the alert a request names. An alert that is not there
+    /// has none, and is left for the handler to refuse.
+    pub(in crate::app) fn alert_param_project_key(
+        &self,
+        params: &Value,
+    ) -> Result<Option<String>, ApiError> {
+        let Some(id) = params["alert_id"].as_str() else {
+            return Ok(None);
+        };
+        self.tracker_store()
+            .and_then(|store| {
+                store
+                    .alert_project_key(id)
+                    .map_err(|error| error.to_string())
+            })
+            .map_err(ApiError::classify)
     }
 
     fn guard_secret_edit_source(&self, params: &Value) -> Result<(), ApiError> {

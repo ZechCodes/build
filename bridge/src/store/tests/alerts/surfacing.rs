@@ -108,6 +108,35 @@ fn an_alert_that_ended_first_is_given_back_as_it_stands() {
 }
 
 #[test]
+fn an_ended_alert_is_given_back_only_to_an_agent_that_had_to_do_with_it() {
+    let (world, alert) = chain();
+    world.surface(&alert, "agent-2").unwrap();
+    world
+        .end(&alert, "op-1", &Actor::User, chosen(&["option-1"], None))
+        .unwrap();
+    let ended = world.alert(&alert.id);
+    assert_eq!(ended.holder, agent_holder("agent-1"));
+    // The raiser, the agent that passed it up, and the one that held it last.
+    for agent_id in ["agent-3", "agent-2", "agent-1"] {
+        let as_it_stands = Some((ended.clone(), false));
+        for ending in [chosen(&[], Some("Yes")), cleared(), withdrawn()] {
+            let given = world.end(&alert, "op-2", &by(agent_id), ending);
+            assert_eq!(given.ok(), as_it_stands, "{agent_id}");
+        }
+        let given = world.surface(&alert, agent_id).ok();
+        assert_eq!(given, as_it_stands, "{agent_id}");
+    }
+    for other in ["project-1", "stranger"] {
+        for ending in [chosen(&[], Some("Yes")), cleared(), withdrawn()] {
+            let refused = refusal(world.end(&alert, "op-2", &by(other), ending));
+            assert_eq!(refused, AlertRefusal::Unknown, "{other}");
+        }
+        let refused = refusal(world.surface(&alert, other));
+        assert_eq!(refused, AlertRefusal::Unknown, "{other}");
+    }
+}
+
+#[test]
 fn once_passed_up_its_old_holder_cannot_answer_it() {
     let (world, alert) = with_the_user();
     let refused = refusal(world.end(&alert, "op-1", &by("agent-2"), chosen(&["option-1"], None)));

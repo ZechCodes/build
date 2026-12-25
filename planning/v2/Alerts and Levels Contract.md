@@ -127,6 +127,9 @@ expands in place, with the full message, options, custom answer and Clear.
   retry repeats the answer and sends nothing twice.
 - `applied: false` returns the alert as someone else resolved it. That is not an
   error: the app shows the standing answer and who gave it.
+- An agent gets an ended alert back only if it raised it, passed it up, or was holding
+  it when it ended. Any other agent is told the alert is unknown, as for an id that does
+  not exist.
 - The bridge serialises the user, the owner and the raiser on the same row. The
   loser's answer is not delivered.
 
@@ -241,14 +244,17 @@ does, and the agent is added to `surfaced`. `place` is that of `source`.
 - **It shows only where it was asked.** The bubble, Inbox row, panel, push link and Needs
   you row belong to `source`. The agents that passed it up show nothing for it.
 - **`note`** is one optional line of at most 200 characters. The panel shows it under the
-  question, with the name of the agent that wrote it. It is never part of `text`.
+  question, with the name of the agent that wrote it. It is never part of `text`. An agent handed
+  the alert reads it quoted and escaped, as that agent's note and not an answer from the
+  user.
 - **The answer goes straight to the agent that asked.** So do a dismissal and a
   withdrawal. Each agent that passed it up [is told](#telling-the-agent-that-holds-it).
 - **Refused** for an agent that does not hold the alert, and when `source` can no longer be
   opened. There is no conversation to show it in then, so the agent raises its own ask.
 - The new holder, `surfaced` and the notices commit together. Whichever commits first of
   this, an answer, a withdrawal and a level change stands. A retry, or passing up an alert
-  that has ended, returns `applied: false` and does nothing.
+  that has ended, returns `applied: false` and does nothing. An agent the ended alert
+  never concerned [is refused](#first-resolution-wins).
 - An app that does not know `surfaced` still shows the alert in the panel and Needs you,
   and answers it. No wire version changes.
 

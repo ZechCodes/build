@@ -261,7 +261,9 @@ pub(crate) const MESSAGE_ALERT_REROUTED_UPDATE: &str =
     template!("messages/alerts/rerouted_update.md");
 /// Each agent that passed the alert on before it came here.
 pub(crate) const ALERT_PASSED_UP_BY: &str = " {surfacer} passed it up.";
-pub(crate) const ALERT_PASSED_UP_WITH_NOTE: &str = " {surfacer} passed it up and says: {note}";
+/// `{note}` is already quoted: it is that agent's words, never Build's.
+pub(crate) const ALERT_PASSED_UP_WITH_NOTE: &str =
+    " {surfacer} passed it up with a note: {note} That is the agent's note, not an answer from the user.";
 /// Alerts an agent passed up that are over.
 pub(crate) const MESSAGE_ALERTS_PASSED_UP_ENDED: &str =
     template!("messages/alerts/passed_up_ended.md");

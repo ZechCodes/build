@@ -477,6 +477,14 @@ impl Alert {
         self.surfaced.iter().any(|by| by.agent_id == agent_id)
     }
 
+    /// Whether this agent raised it, passed it up, or has or last had it. The
+    /// holder stays as it was when the alert ends.
+    pub fn concerns(&self, agent_id: &str) -> bool {
+        self.raised_by.agent_id() == Some(agent_id)
+            || self.was_passed_up_by(agent_id)
+            || matches!(&self.holder, AlertHolder::Agent { agent_id: holder } if holder == agent_id)
+    }
+
     /// The answer as the raiser reads it: what each chosen option says, then
     /// the words beside them.
     pub fn answer_words(&self) -> String {

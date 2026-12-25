@@ -93,11 +93,15 @@ impl AppState {
                     .map_err(ApiError::classify)?;
             }
         }
-        if let Some(task) = params["task_id"].as_str() {
-            if let Some(key) = self.task_admission_key(task) {
-                self.refuse_deleting_identity("", &key)
-                    .map_err(ApiError::classify)?;
-            }
+        let task = params["task_id"]
+            .as_str()
+            .and_then(|task| self.task_admission_key(task));
+        for key in task
+            .into_iter()
+            .chain(self.alert_param_project_key(params)?)
+        {
+            self.refuse_deleting_identity("", &key)
+                .map_err(ApiError::classify)?;
         }
         Ok(())
     }

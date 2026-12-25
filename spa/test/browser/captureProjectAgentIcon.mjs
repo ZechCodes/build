@@ -20,7 +20,7 @@ const NOW = "2026-12-10T15:10:00Z";
 async function discussion() {
   const { task } = JSON.parse(await readFile("../fixtures/api/v1/tasks.get.json", "utf8")).result;
   const worker = { ...Object.values(task.identities)[0], name: "Morgan", provider: "claude_adk" };
-  const coordinator = { agent_id: "agent-coordinator", name: "Project agent", ordinal: 1, workspace_id: null,
+  const coordinator = { agent_id: "project-coordinator", name: "Project agent", ordinal: 1, workspace_id: null,
     workspace_name: "", provider: "claude_adk", project_role: "coordinator", available: true };
   const identities = { [worker.agent_id]: worker, [coordinator.agent_id]: coordinator };
   const comment = (id, agent, body, extra = {}) => ({ type: "comment", id, body, attachments: [],
@@ -54,7 +54,7 @@ async function mountDiscussion(page, basePath, record) {
   });
   await loadBrowserModules(page, TASK_MODULES, basePath);
   await page.evaluate(openTask, record);
-  await page.locator("#comment-c-4").waitFor();
+  await page.locator("#comment-c-4 [data-harness-icon]").first().waitFor();
 }
 
 async function shootThemes(page, name) {

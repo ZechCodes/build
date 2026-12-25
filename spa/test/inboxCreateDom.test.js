@@ -135,6 +135,7 @@ describe("making an agent", () => {
     it("starts the agent on Messages unless another level is chosen", async () => {
       await open("agent", { projectKey: "dev-1/proj-1" });
       expect(field("[data-level-choice]").value).toBe("messages");
+      expect([...field("[data-level-choice]").options].map((option) => option.textContent)).toEqual(["Messages & Alerts", "Alerts Only", "Escalations Only"]);
       type("[name=agent-label]", "Rail");
       field("form").requestSubmit();
       await flush();

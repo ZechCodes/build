@@ -272,11 +272,11 @@ describe("the task's level", () => {
     adoptDeviceSession({ deviceId, call });
     await setSupport(true);
     await publish({ level: "messages", watched: true });
-    await vi.waitFor(() => expect(levelButton()?.getAttribute("aria-label")).toBe("Notify me about: Messages"));
+    await vi.waitFor(() => expect(levelButton()?.getAttribute("aria-label")).toBe("Notify me about: Messages & Alerts"));
     expect(query("[data-task-watch], .rail-watch")?.hidden ?? true).toBe(true);
     levelButton().click();
     query('[data-action="level:muted"]').click();
-    await vi.waitFor(() => expect(levelButton().getAttribute("aria-label")).toBe("Notify me about: Muted"));
+    await vi.waitFor(() => expect(levelButton().getAttribute("aria-label")).toBe("Notify me about: Escalations Only"));
     await vi.waitFor(() => expect(sentLevels()).toEqual([{ task_id: taskId, level: "muted" }]));
   });
 
@@ -284,11 +284,11 @@ describe("the task's level", () => {
     await setSupport(true);
     await publish({ level: "messages", watched: true });
     const bells = () => [...levelButton().querySelectorAll("svg")].map((svg) => svg.classList[1]);
-    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Messages"));
+    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Messages & Alerts"));
     const standing = levelButton();
     expect([bells(), standing.textContent.trim()]).toEqual([["lucide-bell"], ""]);
     expect(query("[data-level-menu] .menu-group-title").textContent).toBe("Notify me about");
-    for (const [level, label, bell] of [["alerts", "Alerts", "lucide-bell-alert"], ["muted", "Muted", "lucide-bell-off"]]) {
+    for (const [level, label, bell] of [["alerts", "Alerts Only", "lucide-bell-alert"], ["muted", "Escalations Only", "lucide-bell-off"]]) {
       await publish({ level, watched: level !== "muted" });
       await vi.waitFor(() => expect(levelButton().title).toBe(`Notify me about: ${label}`));
       expect(bells()).toEqual([bell]);
@@ -316,7 +316,7 @@ describe("the task's level", () => {
     await setSupport(true);
     await publish({ level: "alerts", watched: true });
     const opened = await reopen();
-    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Alerts"));
+    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Alerts Only"));
     expect(opened.watchEverShown()).toBe(false);
     opened.stop();
   });
@@ -327,7 +327,7 @@ describe("the task's level", () => {
     opened.stop();
     await vi.waitFor(() => expect(query(".rail-watch")?.hidden).toBe(false));
     await setSupport(true);
-    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Messages"));
+    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Messages & Alerts"));
     expect(query(".rail-watch").hidden).toBe(true);
   });
 

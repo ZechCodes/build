@@ -126,7 +126,7 @@ it("shows collapsed unread activity for matching conversations on each device", 
   expect(unread("laptop")).toBe(true);
   chooseKind("task");
   expect(unread("laptop")).toBe(false);
-  expect(heading("laptop").getAttribute("aria-label")).not.toContain("conversation");
+  expect(heading("laptop").getAttribute("aria-label")).toMatch(/, 1 conversation$/);
   chooseKind("");
   expect(unread("laptop")).toBe(true);
   update({ face: "inbox" });

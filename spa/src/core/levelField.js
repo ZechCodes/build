@@ -2,17 +2,15 @@
 // (#425). Drawn only where the device keeps levels: an older bridge would drop
 // the choice without saying so.
 
-import { LEVELS, LEVEL_COPY, LEVEL_ICONS, STARTING_LEVEL, isLevel } from "./attentionLevel.js";
+import { LEVELS, LEVEL_ICONS, LEVEL_LABELS, STARTING_LEVEL, isLevel } from "./attentionLevel.js";
 import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
 import "../styles/levelField.css";
 
 const FIELD_SELECTOR = "[data-level-choice]";
 
-const optionHtml = (name, chosen) => {
-  const { label, description } = LEVEL_COPY[name];
-  return `<option value="${name}"${name === chosen ? " selected" : ""}>${esc(`${label}: ${description.toLowerCase()}`)}</option>`;
-};
+const optionHtml = (name, chosen) =>
+  `<option value="${name}"${name === chosen ? " selected" : ""}>${esc(LEVEL_LABELS[name])}</option>`;
 
 // The bells of every level: the stylesheet shows the chosen one's.
 const bellsHtml = LEVELS.map((name) => `<span data-level-bell="${name}" aria-hidden="true">${LEVEL_ICONS[name]}</span>`).join("");

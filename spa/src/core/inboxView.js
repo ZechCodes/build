@@ -22,7 +22,8 @@ import { taskConversationKey } from "./inboxConversations.js";
 import { mountInboxSearch } from "./toolbar.js";
 import { awayRefusal, creationCall, verbCall } from "./inboxDevices.js";
 import { projectRoute } from "./projectModel.js";
-import { projectWorkspacesRoute } from "./projectSettingsRoute.js";
+import { isProjectSettings } from "./projectSettingsRoute.js";
+import { projectReturnTarget } from "./navigationRoutes.js";
 import { followInboxFolds } from "./inboxFolds.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { openInboxProject } from "./inboxCreateProject.js";
@@ -111,11 +112,14 @@ function draw() {
 
 const projectOf = (projectKey) => projects.find(project => (project.projectKey || deviceKey(project.deviceId, project.id)) === projectKey) || splitDeviceKey(projectKey);
 
-function openProjectWorkspaces(projectKey) {
+/** The project's page as the reader last had it, like its name in the toolbar.
+ *  Standing in a project's settings is not standing on its page. */
+async function openProjectPage(projectKey) {
   const project = projectOf(projectKey);
   if (!project) return;
-  const { deviceId, projectId } = projectRoute(project);
-  goFromInbox(projectWorkspacesRoute(deviceId, projectId));
+  const standing = App.route;
+  const { route } = await projectReturnTarget(project, { route: isProjectSettings(standing) ? {} : standing });
+  if (App.route === standing) goFromInbox(route);
 }
 
 function offersNewWorkspace() {
@@ -319,7 +323,7 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
   conversations = createConversationInbox({
     redraw: draw,
     open: openRow,
-    openProject: openProjectWorkspaces,
+    openProject: openProjectPage,
     create: openHeaderCreation,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
     mountSearch: mountInboxSearch, onGrouping, onProjectToggle: toggleFold,

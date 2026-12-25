@@ -136,7 +136,7 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await page.locator(".alert-panel:not([hidden])").waitFor();
     expect(await page.locator(".alert-outcome").textContent()).toBe("Answered by you: Two columns. Keep it narrow.");
     const level = page.locator("[data-level-menu] button").first();
-    expect(await level.getAttribute("aria-label")).toBe("Notify me about: Messages");
+    expect(await level.getAttribute("aria-label")).toBe("Notify me about: Messages & Alerts");
     expect(await page.locator(".rail-watch").isVisible()).toBe(false);
     await captureLayout(page, `task-page-alerts-${name}.png`);
     await level.click();

@@ -12,7 +12,7 @@
 //
 // Pure: no DOM, no app imports.
 
-import { LEVEL_COPY, LEVEL_ICONS, levelMenuGroup } from "./attentionLevel.js";
+import { LEVEL_ICONS, LEVEL_LABELS, levelMenuGroup } from "./attentionLevel.js";
 import { ICON_BELL, ICON_BELL_OFF, ICON_CLOCK, ICON_SQUARE_CHECK, ICON_SQUARE_SLASH } from "./icons.js";
 import { SNOOZE_PRESETS, snoozeActive, snoozeLabel } from "./snooze.js";
 
@@ -31,7 +31,7 @@ function watchOption(row, now) {
 }
 
 const levelOption = (level) => ({ id: "notifications", label: "Notifications", icon: LEVEL_ICONS[level],
-  description: LEVEL_COPY[level].label, options: [levelMenuGroup(level)] });
+  description: LEVEL_LABELS[level], options: [levelMenuGroup(level)] });
 
 /** The level replaces Watch, and stands on finished work too: an alert can
  *  still arrive there. */

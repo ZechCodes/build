@@ -10545,16 +10545,17 @@ Both groupings share the disclosure and the conversation row renderer.
 The chevron follows the label. Status headings end with a fixed trailing count,
 which their actions precede; counts above 99 display as 99+ with the exact total
 in the accessible name. Project headings show the name and the device chip,
-without an icon or a count, and stand further apart than the rows inside them.
+without an icon, end with the number of rows they list, and stand further apart
+than the rows inside them.
 Status keeps folded headings in the footer. Project keeps all headings in one
 scrolling stack, including folded headings, in the registration order stored
 by each device, concatenated in account device order. The cached project
 directory has no cross-device registration timestamp. Groups use device and
 project identity, and row-only projects follow the directory in stable key order.
-A collapsed project ends with one bubble for everything folded away in it, by
-the usual rule of `attentionBubble.js`: an orange question, a green update, then
-the unread count. Its accessible name says the same. An expanded project shows
-none, because its rows speak for themselves.
+A collapsed project ends with one bubble, in place of the count, for everything
+folded away in it, by the usual rule of `attentionBubble.js`: an orange question, a green update, then
+the unread count. Its accessible name says both. An expanded project keeps its
+count, because its rows show their own bubbles.
 
 Both groupings start from the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
@@ -10564,7 +10565,8 @@ input order on ties and placing undated rows last. An activity update can
 reorder rows without moving their project. A workspace with multiple watched
 agents contributes each agent's conversation. Workspaces, pending workspace
 operations and captures are excluded from the Inbox rows and counts. A project
-heading's buttons add an agent to the project or open the project's page.
+heading's buttons add an agent to the project or open the project's page as the
+reader last had it, like the project's name in the toolbar.
 Workspaces exposes keyboard-accessible
 workspace destinations, Done, and Reclaim. The Reclaim button reserves room
 for its pending label so starting the action keeps the workspace name and
@@ -10636,7 +10638,8 @@ and a cached read update clears ancestor dots without a history fetch.
 
 An agent or Build raises an **alert** when it wants the user: an ask or an
 update. A **level** (`messages`, `alerts`, `muted`) says what else an agent or
-task brings them. The rules are in the
+task brings them. The app calls them Messages & Alerts, Alerts Only and
+Escalations Only (`attentionLevel.js` `LEVEL_LABELS`). The rules are in the
 [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>); this
 section is the app's side of it, and [Alerts and levels](#alerts-and-levels) is
 the bridge's.

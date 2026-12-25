@@ -13,8 +13,9 @@ describe("a level", () => {
 
   it("is offered as one marked row of three", () => {
     const { options } = levelMenuGroup("alerts");
-    expect(options.map(({ label }) => label)).toEqual(["Messages", "Alerts", "Muted"]);
-    expect(options.filter(({ selected }) => selected).map(({ label }) => label)).toEqual(["Alerts"]);
+    expect(options.map(({ label }) => label)).toEqual(["Messages & Alerts", "Alerts Only", "Escalations Only"]);
+    expect(options.map(({ description }) => description)).toEqual(["", "", ""]);
+    expect(options.filter(({ selected }) => selected).map(({ label }) => label)).toEqual(["Alerts Only"]);
     expect(options.map(({ id }) => levelOfOptionId(id))).toEqual([...LEVELS]);
   });
 
@@ -25,7 +26,7 @@ describe("a level", () => {
   });
 
   it("names a quiet agent by its level, or by its watch where there is none", () => {
-    expect(quietWord({ level: "muted" })).toBe("Muted");
+    expect(quietWord({ level: "muted" })).toBe("Escalations Only");
     expect(quietWord({ watched: false })).toBe("Not watching");
   });
 

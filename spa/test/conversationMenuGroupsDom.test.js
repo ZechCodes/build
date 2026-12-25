@@ -232,16 +232,16 @@ describe("the bell of the open conversation (#575)", () => {
 
   it("stands beside the … instead of in it, and shows a pick at once", async () => {
     await mountWithLevels();
-    expect(bell().getAttribute("aria-label")).toBe("Notify me about: Messages");
+    expect(bell().getAttribute("aria-label")).toBe("Notify me about: Messages & Alerts");
     expect(eye()).toBeNull();
     expect(slot().compareDocumentPosition(panel().querySelector(".rail-surface-menu")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(menu().querySelector('[data-action^="level:"]')).toBeNull();
-    expect([...slot().querySelectorAll(".mt")].map((each) => each.textContent.trim())).toEqual(["Messages", "Alerts", "Muted"]);
+    expect([...slot().querySelectorAll(".mt")].map((each) => each.textContent.trim())).toEqual(["Messages & Alerts", "Alerts Only", "Escalations Only"]);
 
     bell().click();
     levelRow("muted").click();
     expect(checkedLevel()).toBe("level:muted");
-    expect(bell().title).toBe("Notify me about: Muted");
+    expect(bell().title).toBe("Notify me about: Escalations Only");
     await asked();
     answerLevel();
     await flush();
@@ -252,10 +252,10 @@ describe("the bell of the open conversation (#575)", () => {
     await mountWithLevels();
     bell().click();
     levelRow("alerts").click();
-    expect(bell().title).toBe("Notify me about: Alerts");
+    expect(bell().title).toBe("Notify me about: Alerts Only");
     await asked();
     refuseLevel();
-    await vi.waitFor(() => expect(bell().title).toBe("Notify me about: Messages"));
+    await vi.waitFor(() => expect(bell().title).toBe("Notify me about: Messages & Alerts"));
   });
 
   it("keeps an open bell and its head through a level another surface picked", async () => {

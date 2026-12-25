@@ -206,7 +206,7 @@ describe("the task's level (#506)", () => {
     await mount(over);
     const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
     adoptDeviceSession({ deviceId, call });
-    if (supported) await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages"));
+    if (supported) await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages & Alerts"));
   }
 
   it("shows a pick before the device answers, and keeps the answer", async () => {
@@ -215,20 +215,20 @@ describe("the task's level (#506)", () => {
     answerLevel = (params) => new Promise((resolve) => { answered = () => resolve(answer(params)); });
     await mountWithLevels();
     pick("alerts");
-    expect(level()).toBe("Notify me about: Alerts");
+    expect(level()).toBe("Notify me about: Alerts Only");
     await vi.waitFor(() => expect(sentLevels()).toEqual([{ task_id: taskId, level: "alerts" }]));
     answered();
     await vi.waitFor(async () => expect((await cache.readTaskRecord(deviceId, projectId, taskId)).task.level).toBe("alerts"));
-    expect(level()).toBe("Notify me about: Alerts");
+    expect(level()).toBe("Notify me about: Alerts Only");
   });
 
   it("puts a refused level back and says why", async () => {
     answerLevel = () => Promise.reject(new Error("The bridge said no"));
     await mountWithLevels();
     pick("muted");
-    expect(level()).toBe("Notify me about: Muted");
+    expect(level()).toBe("Notify me about: Escalations Only");
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not change what reaches you", "The bridge said no"));
-    await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages"));
+    await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages & Alerts"));
   });
 
   it("shares a level with the task's page beside it, both ways", async () => {
@@ -238,11 +238,11 @@ describe("the task's level (#506)", () => {
     const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
     const page = mountTaskPage(beside, { deviceId, projectId, taskId, projectKey, callRpc: call, feed: () => ({}), catalog: () => ({ providers: [] }) });
     try {
-      await vi.waitFor(() => expect(level(beside)).toBe("Notify me about: Messages"));
+      await vi.waitFor(() => expect(level(beside)).toBe("Notify me about: Messages & Alerts"));
       pick("alerts");
-      expect(level(beside)).toBe("Notify me about: Alerts");
+      expect(level(beside)).toBe("Notify me about: Alerts Only");
       pick("muted", beside);
-      expect(level()).toBe("Notify me about: Muted");
+      expect(level()).toBe("Notify me about: Escalations Only");
     } finally {
       page.dispose();
     }
@@ -258,7 +258,7 @@ describe("the task's level (#506)", () => {
   it("shows the levels once the device says it keeps them", async () => {
     await mountWithLevels({ supported: false });
     await (await import("./alertsFixture.js")).cacheAlertSupport(deviceId, true);
-    await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages"));
+    await vi.waitFor(() => expect(level()).toBe("Notify me about: Messages & Alerts"));
   });
 
   it("still takes a level while the project is archived, as the page does", async () => {
@@ -273,6 +273,6 @@ describe("the task's level (#506)", () => {
     chat.dispose();
     const { pickLevel } = await import("../src/core/levelChanges.js");
     void pickLevel({ deviceId, projectId, taskId, number: 467 }, "muted");
-    expect(level()).toBe("Notify me about: Messages");
+    expect(level()).toBe("Notify me about: Messages & Alerts");
   });
 });

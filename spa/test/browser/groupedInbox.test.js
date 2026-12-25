@@ -688,8 +688,8 @@ it.each([1280, 320])("counts what a folded project has unread at its end, and no
       await expect.poll(() => bubble.textContent()).toBe(unread ? String(unread) : "");
       expect(await bubble.isVisible()).toBe(Boolean(unread));
       const label = await heading.getAttribute("aria-label");
-    if (unread) expect(label.startsWith(`Build, ${unread} unread`), label).toBe(true);
-    else expect(label).toBe("Build");
+    if (unread) expect(label).toMatch(new RegExp(`^Build, \\d+ conversations?, ${unread} unread`));
+    else expect(label).toMatch(/^Build, \d+ conversations?$/);
     };
     await heading.click();
     await expectUnread(4);

@@ -92,13 +92,13 @@ const projectStrip = (name) => stripHtml(name, PROJECT_ACTIONS.map(({ id, icon, 
     data-project-action="${id}" aria-label="${esc(label(name))}" title="${tip}">${icon}</button>`).join(""));
 
 const HEADING_BUBBLE = '<span class="conversation-heading-bubble" aria-hidden="true" hidden></span>';
-const STATUS_COUNT = '<span class="conversation-group-count" aria-hidden="true"></span>';
+const GROUP_COUNT = '<span class="conversation-group-count" aria-hidden="true"></span>';
 
 const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}"${project ? " data-inbox-project" : ""}>
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
-    <span class="conversation-heading-label"><b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${HEADING_BUBBLE}</span>
+    <span class="conversation-heading-label"><b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${project ? GROUP_COUNT : ""}${HEADING_BUBBLE}</span>
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectStrip(projectNameText(project.label, project.device)) : ""}
-  ${project ? "" : STATUS_COUNT}
+  ${project ? "" : GROUP_COUNT}
   <div class="conversation-fold" id="${foldId}">
     <div class="conversation-rows"></div>
     <p class="conversation-empty"></p>
@@ -196,6 +196,12 @@ function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
   button.title = `Mark ${count} ${count === 1 ? "conversation" : "conversations"} read`;
 }
 
+/** The count at a heading's end. Returned in words, for the heading's own name. */
+function paintGroupCount(section, { length }) {
+  say(section.querySelector(".conversation-group-count"), length > 99 ? "99+" : String(length));
+  return `, ${length} ${length === 1 ? "conversation" : "conversations"}`;
+}
+
 /** The heading's own name says the bubble in words. */
 function paintHeadingBubble(heading, alerts) {
   const slot = heading.querySelector(".conversation-heading-bubble");
@@ -206,17 +212,19 @@ function paintHeadingBubble(heading, alerts) {
 }
 
 function paintStatusHeading(section, heading, name, rows, alerts) {
-  const count = rows.length;
   say(heading.querySelector("b"), name);
-  say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
-  heading.setAttribute("aria-label", `${name}, ${count} ${count === 1 ? "conversation" : "conversations"}${paintHeadingBubble(heading, alerts)}`);
+  heading.setAttribute("aria-label", `${name}${paintGroupCount(section, rows)}${paintHeadingBubble(heading, alerts)}`);
 }
 
-function paintProjectHeading(section, heading, { label, device }, alerts) {
+/** A project's bubble stands in its count's place (#647). */
+function paintProjectHeading(section, heading, { label, device }, rows, alerts) {
   const name = projectNameText(label, device);
   say(heading.querySelector("b"), label);
   syncDeviceChip(heading, device);
-  heading.setAttribute("aria-label", `${name}${paintHeadingBubble(heading, alerts)}`);
+  const counted = paintGroupCount(section, rows);
+  const bubble = paintHeadingBubble(heading, alerts);
+  heading.querySelector(".conversation-group-count").hidden = Boolean(bubble);
+  heading.setAttribute("aria-label", `${name}${counted}${bubble}`);
   const strip = section.querySelector(":scope > [data-row-actions]");
   if (!strip) return;
   strip.setAttribute("aria-label", `Actions for ${name}`);
@@ -238,7 +246,7 @@ function paintSection(section, { model, reveal }) {
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
   const alerts = model.headingAlerts?.get(id);
-  if (project) paintProjectHeading(section, heading, project, alerts);
+  if (project) paintProjectHeading(section, heading, project, rows, alerts);
   else paintStatusHeading(section, heading, GROUP_LABELS[id], rows, alerts);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;

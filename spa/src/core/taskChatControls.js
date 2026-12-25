@@ -15,7 +15,7 @@ import { readReviewSupport, reviewSupportAddress } from "./taskReviewSupport.js"
 import { createTaskMetadataActions } from "./taskMetadataActions.js";
 import { createTaskLevelControl } from "./taskLevelControl.js";
 import { dispatchTaskAction } from "./taskActionDispatch.js";
-import { createTaskHeader, taskHeaderActionsHtml, taskMetaHtml } from "./trackerTaskHeader.js";
+import { createTaskHeader, taskMenusHtml, taskReviewRequestHtml, taskMetaHtml } from "./trackerTaskHeader.js";
 import { UNASKED_CATALOG } from "./modelCatalog.js";
 
 /** What the cache knows about the task's review and what this device's bridge
@@ -51,7 +51,7 @@ function watchReview(state, changed) {
  * Edit body opens. `onChange()` asks for a repaint.
  */
 export function createTaskChatControls(host, state, { reads, body, readOnly, catalog, refreshCatalog, navigate, onChange }) {
-  const details = host.querySelector("[data-task-chat-details]");
+  const headerElement = host.querySelector(".task-chat-header");
   const review = watchReview(state, onChange);
   const level = createTaskLevelControl(state, onChange);
   let mounted = false;
@@ -87,9 +87,11 @@ export function createTaskChatControls(host, state, { reads, body, readOnly, cat
   }
 
   function mount(task, context) {
-    details.querySelector("[data-task-chat-meta]").innerHTML = taskMetaHtml(task, context, true);
-    details.querySelector("[data-task-chat-actions]").innerHTML = taskHeaderActionsHtml(task, context);
-    header.mount(details);
+    for (const [part, html] of [["meta", taskMetaHtml(task, context, true)],
+      ["request", taskReviewRequestHtml(task, context)], ["actions", taskMenusHtml(task, context)]]) {
+      headerElement.querySelector(`[data-task-chat-${part}]`).innerHTML = html;
+    }
+    header.mount(headerElement);
     mounted = true;
   }
 

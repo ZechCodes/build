@@ -77,7 +77,7 @@ function watchRecipient(deviceId, recipient, current, publish) {
   };
 }
 
-/** Back from the panel lands on the ⋮ that opened it (core/agentRail.js),
+/** Back from the panel lands on the … that opened it (core/agentRail.js),
  *  or on the head itself where the menu has gone. */
 function restoreHeaderFocus(panel) {
   const target = panel.querySelector(menuOpenerSelector) || panel.querySelector(".rail-who");

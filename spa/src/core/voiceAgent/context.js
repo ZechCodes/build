@@ -62,8 +62,7 @@ export function qualifyVoiceRow(row) {
   const device = voiceDeviceName(row.target.deviceId);
   if (row.kind === "task") {
     const title = row.number ? `#${row.number} ${row.name}` : row.name;
-    const project = row.badge?.name || row.target.projectId;
-    return { ...row, device, qualified: [title, project, device].filter(Boolean).join(" · ") };
+    return { ...row, device, qualified: [title, row.projectName, device].filter(Boolean).join(" · ") };
   }
   const project = row.target.kind === "project" ? "" : row.target.projectName ?? row.target.project;
   const qualified = [row.name, project, device].filter(Boolean).join(" · ");

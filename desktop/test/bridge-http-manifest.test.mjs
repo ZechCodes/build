@@ -219,7 +219,7 @@ test("reviewed upload exceptions and stream requirements remain exact", () => {
   assert.equal(route("thread.attach").requestMaxBytes, 7056044);
   assert.equal(route("fs.uploadChunk").requestMaxBytes, 5657944);
   assert.equal(route("fs.write").requestMaxBytes, 1463640);
-  const smallReplies = ["tasks.attach", "thread.attach", "fs.uploadChunk"];
+  const smallReplies = ["tasks.attach", "thread.attach", "fs.uploadChunk", "transcription.start"];
   for (const operation of m.operations)
     assert.equal(operation.responseMaxBytes, smallReplies.includes(operation.method) ? 65536 : 8388608);
   for (const method of [

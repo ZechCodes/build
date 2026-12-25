@@ -813,7 +813,8 @@ const sourceFingerprintParts = {
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
-  "core/trackerTasksPane.js": ["7221291a", "05fd24ad", "c137b6b2", "5b13c5e3", "d301b822", "a475dc61", "36f0f911", "b9798fc7"],
+  // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
+  "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
   // #556: literal transcription.start, status and cancel on the caller it is given.
   "core/transcriptionJob.js": ["72b43e1a", "9a7248d4", "7aabfe9a", "144ff87b", "71d16fc9", "680cf6f5", "9de93396", "168d071a"],
   // #556: literal transcription.configure for the mounted device; its Test goes through transcriptionJob.js.

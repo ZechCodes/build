@@ -152,3 +152,21 @@ fn compact_progress_refreshes_prerequisites_and_their_other_dependents_on_graph_
         assert!(row(&store, task).get("progress").is_none());
     }
 }
+
+#[test]
+fn compact_progress_counts_a_task_in_review_as_under_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let blocker = store.create_tracker_task(draft("blocker"), &[]).unwrap();
+    let dependent = store.create_tracker_task(draft("dependent"), &[]).unwrap();
+    link(&store, &dependent, std::slice::from_ref(&blocker.id));
+    let mut blocker = store.load_tracker_task(&blocker.id).unwrap().unwrap();
+    blocker.status = "in_review".into();
+    store
+        .save_tracker_task_activity(&blocker, &[], &[])
+        .unwrap();
+    assert_eq!(
+        progress(&store, &dependent)["blockers"],
+        json!({"done":0,"total":1,"states":[{"status":"in_progress"}]})
+    );
+}

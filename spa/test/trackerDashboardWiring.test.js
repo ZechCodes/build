@@ -137,13 +137,13 @@ it("repaints from cached sub-task support, with parent unread, progress and a di
   expect(askLink.parentElement.closest("a")).toBeNull();
 
   tab("active").click();
-  await awaitPaint(() => expect(row()?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("1 of 2 sub-tasks done"));
+  await awaitPaint(() => expect(row()?.querySelector('[data-progress-kind="subtasks"] [role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("Tasks: 1 of 2 done"));
   expect(row().dataset.task).toBe(parent.id);
   expect(row().querySelector('[data-progress-kind="subtasks"] .task-progress-count').textContent).toBe("1/2");
   const dependent = row().querySelector('[data-progress-kind="dependents"]');
-  expect(dependent.querySelector('[data-progress-state="blocked-here"]')).toBeTruthy();
+  expect(dependent.querySelector('[data-progress-state="not-started"]')).toBeTruthy();
   expect(dependent.querySelector(".task-progress-count").textContent).toBe("0/1");
-  expect(row().querySelector('[data-progress-kind="blockers"] [data-progress-state="in-progress"]')).toBeTruthy();
+  expect(row().querySelector('[data-progress-kind="blockers"] [data-progress-state="under-way"]')).toBeTruthy();
   await writeList({ ...child, unread_count: 1 });
   await awaitPaint(() => expect(row()?.querySelector(".task-unread")?.textContent).toBe("1"));
 

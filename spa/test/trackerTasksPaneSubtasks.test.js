@@ -312,15 +312,15 @@ it("repaints all three progress rows from cached summaries with no related task 
 
   const rows = () => [...card(main.id).querySelectorAll("[data-progress-kind]")];
   const states = (row) => [...row.querySelectorAll("[data-progress-state]")].map((dash) => dash.dataset.progressState);
-  expect(rows().map((row) => row.dataset.progressKind)).toEqual(["subtasks", "dependents", "blockers"]);
+  expect(rows().map((row) => row.dataset.progressKind)).toEqual(["blockers", "subtasks", "dependents"]);
   expect(rows().map(states)).toEqual([
-    ["done", "in-progress"], ["done", "in-progress", "blocked-here", "blocked-elsewhere"], ["done", "in-progress", "incomplete"],
+    ["done", "under-way", "not-started"], ["done", "under-way"], ["done", "under-way", "not-started", "not-started"],
   ]);
 
   const next = { ...main, progress: { ...main.progress, dependents: { ...main.progress.dependents,
-    states: [state("open", "this"), state("open", "this"), state("done"), state("in_progress")],
+    states: [state("open", "this"), state("in_progress"), state("done"), state("in_progress")],
   } } };
   await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"), trackerCache.tasksRecord([next], columns(), 201));
   await flush();
-  expect(states(rows()[1])).toEqual(["done", "in-progress", "blocked-here", "blocked-here"]);
+  expect(states(rows()[2])).toEqual(["done", "under-way", "under-way", "not-started"]);
 });

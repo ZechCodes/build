@@ -163,24 +163,24 @@ it("opens a parent's sub-tasks in place without moving focus or the other cards"
     await parent.locator(".task-progress").first().waitFor();
     const cardIds = () => page.locator("#tasks .task-card").evaluateAll((cards) => cards.map((card) => card.dataset.task).sort());
     expect(await cardIds()).toEqual(["p-1", "p-8", "t-13"]);
-    expect(await parent.locator(".task-progress-count").allTextContents()).toEqual(["3/5", "1/5", "1/3"]);
+    expect(await parent.locator(".task-progress-count").allTextContents()).toEqual(["1/3", "3/5", "1/5"]);
     const states = await parent.locator("[data-progress-state]").evaluateAll((dashes) =>
       dashes.map((dash) => ({
         color: getComputedStyle(dash).backgroundColor,
         animation: getComputedStyle(dash).animationName,
         width: dash.getBoundingClientRect().width,
       })));
-    const mint = "rgb(90, 255, 194)";
-    const grey = states[4].color;
+    const green = "rgb(84, 232, 162)", red = "rgb(255, 92, 114)", yellow = "rgb(255, 212, 71)", grey = "rgb(153, 153, 153)";
     expect(states.map((dash) => dash.color)).toEqual(
-      [mint, mint, mint, mint, grey, mint, mint, "rgb(255, 212, 71)", "rgb(255, 92, 114)", grey, mint, "rgb(88, 166, 255)", grey]);
-    expect(states.every((dash) => dash.width >= 5 && dash.width <= 16)).toBe(true);
-    expect(states[3].animation).not.toBe("none");
-    expect(states[3].animation).toBe(states[6].animation);
-    expect(states[3].animation).toBe(states[11].animation);
+      [green, red, red, green, green, green, yellow, grey, green, yellow, grey, grey, grey]);
+    expect(states.every((dash) => dash.width >= 4 && dash.width <= 16)).toBe(true);
+    expect(states.map((dash) => dash.animation !== "none")).toEqual(
+      [false, true, false, false, false, false, true, false, false, true, false, false, false]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    expect(await parent.locator('[data-progress-state="in-progress"]').evaluateAll((dashes) =>
-      dashes.map((dash) => getComputedStyle(dash).animationName))).toEqual(["none", "none", "none"]);
+    const still = await parent.locator('[data-progress-kind="blockers"] .task-progress-dash').evaluateAll((dashes) =>
+      dashes.map((dash) => ({ animation: getComputedStyle(dash).animationName, outline: getComputedStyle(dash).boxShadow })));
+    expect(still.map((dash) => dash.animation)).toEqual(["none", "none", "none"]);
+    expect(still.map((dash) => dash.outline !== "none")).toEqual([false, true, false]);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     expect(await page.locator('#tasks .task-card[data-task="p-8"] .task-subtask-note').textContent())
       .toBe("Done · 2 left for later");

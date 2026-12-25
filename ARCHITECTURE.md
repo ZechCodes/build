@@ -2184,10 +2184,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
   details and synced task rows carry optional `progress` with exact done/total
   counts and up to 50 states each for required direct sub-tasks, dependents and
-  prerequisites. The bridge refreshes related rows on graph and status writes
+  prerequisites. A task In review is sent as `in_progress`, as it is under way.
+  The bridge refreshes related rows on graph and status writes
   in the same transaction and omits progress when no row has members. The SPA
-  paints from the cached row, uses grey dashes for unavailable states, and
-  shows one `+N` mark for tasks beyond the 50-dash cap.
+  paints from the cached row and draws one dash per state (see Task progress
+  rows below).
   3.43.0 adds `tasks.subtasks` (in `FEATURE_CAPABILITIES`, advertised since
   the SPA board consumed it, #1224): `tasks.create` and `tasks.update` take
   `parent_task_id` (an id, or `null` to detach) and `later`, and a task
@@ -7761,6 +7762,10 @@ that lists, opens or creates one uses that name. A button that creates one wears
 `newIcon(ICON_…)` (`core/newIcon.js`), the same icon with a small plus. The Git
 branch icon is for branches only, the folder for files, and the padlock for what
 is locked or private. Provider logos and task status marks are not in the set.
+A task's progress rows wear `ICON_STOP_SIGN` for what it waits on, `ICON_TASK`
+for its sub-tasks and `ICON_FLAG_CHECKERED` for what it blocks. The checkered
+flag is our own drawing, `assets/flag-checkered.svg`: three by two squares,
+because Lucide has none and more squares blur at 14px.
 
 Where agents wear their provider's logo (Inbox rows, chat headers, message
 headings, task avatars and notices), a project's own agent, the one
@@ -8522,6 +8527,19 @@ Words written beside a staged secret are never sent without it.
   cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
   to the pane's UI record at once. Without the capability (older bridge),
   Board, List and Dashboard retain their flat task lists.
+- **Task progress rows.** Board cards and Dashboard rows draw up to three rows
+  from the cached `progress`, in this order: Waiting on (`blockers`), Tasks
+  (`subtasks`) and Blocking (`dependents`). `trackerTaskProgressRender.js`
+  writes each as icon, counter, dashes and label. Those short labels belong to
+  these rows only; elsewhere the names stay Prerequisites and Sub-tasks. Dashes
+  run done, under way, not started, then unknown. Done is green everywhere.
+  Under way pulses red for a prerequisite and amber in the other rows, not
+  started is red or grey, and a status the cache does not know is a dim grey.
+  With reduced motion an under-way dash is hollow instead of pulsing, and
+  `taskProgressPulse.js` keeps every dash in step. The layout is all in
+  `styles/taskProgress.css`: a grid lines the columns up down the rows, the
+  label never shrinks, and container queries hide the dashes that would be
+  narrower than 4px and count them, with any beyond the wire's 50, in one `+N`.
 - **Sub-tasks on the task page and the Later tab** (#1228, #1433). The
   task page holds one Sub-tasks strip (`taskSubtasksPage.js`, markup in
   `taskSubtaskSectionRender.js`). Its first line shows progress and Show all.
@@ -10471,8 +10489,6 @@ badges contribute no DOM text or accessible name to neighboring labels.
   `--selected-border` and `--selected-text`.
 - `--mint` (`--accent-fill`) fills controls and badges with `#5affc2` in both
   themes. Pair it with `--on-mint` (`--accent-ink`) for legible text.
-- `--progress-blue` fills in-progress prerequisite dashes and has a value in
-  each theme.
 
 Controls use `--motion-fast` (120 ms) and moving panels use `--motion-panel`
 (190 ms). Both follow `--motion-ease`. Scripted transitions read these values

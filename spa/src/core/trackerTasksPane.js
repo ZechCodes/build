@@ -75,6 +75,7 @@ import { labelsOf } from "./trackerFilters.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { createTaskPaneChoiceReads } from "./taskPaneSummaryReads.js";
+import { syncTaskProgressPulse } from "./taskProgressPulse.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { writeSummaryTask } from "./taskSummaryCache.js";
 import { createSubtaskPaneFeed } from "./trackerSubtaskPaneFeed.js";
@@ -323,6 +324,8 @@ export function mountTasksPane(host, options) {
     onChange: () => paint(),
     onError: (error) => notifyError("Could not read task filter choices", messageOf(error)),
   });
+
+  const releaseProgressPulse = syncTaskProgressPulse(chrome.body);
 
   const pendingCreate = host.ownerDocument.createElement("div");
   pendingCreate.hidden = true;
@@ -1222,6 +1225,7 @@ export function mountTasksPane(host, options) {
       referencesWatcher();
       queryUnsubscribe?.();
       reads.dispose();
+      releaseProgressPulse();
       chrome.dispose();
       remoteChoices.dispose();
       state.picker?.close?.();

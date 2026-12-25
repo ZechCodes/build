@@ -6,7 +6,7 @@
 use super::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::AppMutex;
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PATH_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -23,14 +23,21 @@ fn narrow_hold() -> ScopeSet {
 /// Run `path` on its own thread while a `state.lock()` waiter is queued
 /// behind a narrow Project hold, and require it to return within five
 /// seconds. The waiter must still be granted once the hold is released.
+///
+/// The hold itself waits its turn: the change bus's first flush probes the
+/// whole device just after startup, so a fresh fixture is not idle yet.
 pub(in crate::app) fn with_device_waiter_behind_narrow<T: Send + 'static>(
     state: &Arc<AppMutex>,
     path: impl FnOnce() -> T + Send + 'static,
 ) -> T {
     let held = state
         .scopes()
-        .try_reserve("legacy-waiter.hold", narrow_hold())
-        .expect("the narrow hold is free");
+        .reserve(
+            "legacy-waiter.hold",
+            narrow_hold(),
+            Some(Instant::now() + PATH_TIMEOUT),
+        )
+        .expect("the narrow hold is granted once brief device holds end");
     let (granted, waiter_granted) = mpsc::channel();
     let waiting = Arc::clone(state);
     let waiter = std::thread::spawn(move || {
@@ -59,4 +66,24 @@ pub(in crate::app) fn with_device_waiter_behind_narrow<T: Send + 'static>(
     };
     runner.join().expect("the path thread ends");
     value
+}
+
+#[test]
+fn the_narrow_hold_waits_out_a_brief_device_guard() {
+    let home = tempfile::tempdir().unwrap();
+    let state = crate::app::AppState::new_unrooted(home.path(), "main", true, "unused").shared();
+    let (locked, device_locked) = mpsc::channel();
+    let holding = Arc::clone(&state);
+    let holder = std::thread::spawn(move || {
+        let guard = holding.lock().unwrap();
+        locked.send(()).unwrap();
+        holding.scopes().wait_for_queue_len(1);
+        drop(guard);
+    });
+    device_locked.recv().unwrap();
+
+    assert_eq!(with_device_waiter_behind_narrow(&state, || 7), 7);
+    holder
+        .join()
+        .expect("the narrow hold queued behind the guard");
 }

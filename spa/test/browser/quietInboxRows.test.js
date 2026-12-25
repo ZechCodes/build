@@ -153,6 +153,14 @@ describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
     const heights = await rows.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().height));
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
     expect(Math.max(...heights)).toBeLessThanOrEqual(viewport.hasTouch ? 46 : 40);
+    // Each dot is centred on its name.
+    const drift = await rows.evaluateAll((all) => all.map((one) => {
+      const dot = getComputedStyle(one, "::before");
+      const label = one.querySelector(".mt").getBoundingClientRect();
+      const middle = one.getBoundingClientRect().top + parseFloat(dot.top) + parseFloat(dot.height) / 2;
+      return Math.abs(middle - (label.top + label.height / 2));
+    }));
+    expect(Math.max(...drift)).toBeLessThanOrEqual(1.5);
   }));
 
   it("lines a folded project's bubble up with its rows' bubbles", () => inInbox(viewport, async (page) => {

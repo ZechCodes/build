@@ -643,7 +643,8 @@ const sourceFingerprintParts = {
   // #345: task watch writes moved to inboxTaskWatch.js and the row menu to inboxRowActions.js; the remaining call sites are unchanged.
   // #403: openProjectWorkspaces opens the Workspaces settings section through projectWorkspacesRoute. Navigation only; RPC call sites and params are unchanged.
   // #425: redraws from the alert cache; no RPC edge changed.
-  "core/inboxView.js": ["ec8f33fd", "f9a0eb90", "0436c8a9", "0619c33d", "e049a367", "e71a69c0", "b106b6b9", "591f58bd"],
+  // #647 inboxView.js: openProjectPage goes to the project's own page through the toolbar's projectReturnTarget; no RPC or mutation dispatch.
+  "core/inboxView.js": ["c2022c8a", "6a2a3c7b", "a5cbdc5b", "70bcc052", "cff175e3", "01339556", "9a6cfa9b", "95a01c24"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
@@ -897,7 +898,8 @@ const sourceFingerprintParts = {
   "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.
-  "core/watchSetting.js": ["8a330c5f", "5fed6ffb", "31f0a36a", "5639fdc5", "83c851e7", "03ee20b8", "3c5ea624", "aa26f5fe"],
+  // #647 watchSetting.js: the levels note uses the shared level names; no RPC or mutation dispatch.
+  "core/watchSetting.js": ["1d2853b1", "65b7b7b6", "2e3afc4a", "7021c219", "6197a9b3", "781a7b5d", "3ee88beb", "c4718142"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],

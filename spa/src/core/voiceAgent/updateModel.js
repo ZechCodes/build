@@ -96,7 +96,7 @@ const askSources = {
 /** The asks among a device's `alerts`. Each is news once, by its own ID. */
 export const askUpdates = (deviceId, alerts) => alerts.filter(isAsk).map((alert) => ({
   ...askSources[alert.source.kind](deviceId, alert), deviceId, kind: "decision", alertId: alert.id,
-  key: `ask:${deviceId}/${alert.id}`, version: alert.id, changedAt: latest(alert.created_at), unseen: true }));
+  key: `ask:${deviceId}/${alert.id}`, version: alert.id, changedAt: latest(alert.created_at, alert.surfaced?.at(-1)?.at), unseen: true }));
 
 /** Whether an open ask that voice speaks is already about the same thing. */
 function spokenForByAsk(updates, choices) {

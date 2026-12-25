@@ -2133,7 +2133,7 @@ offset of each device's clock, so both times are read on the clock of the
 device that reported the change.
 
 On a device that keeps alerts, each open ask the user holds is news once, by its
-alert ID, if it was raised after voice started. The asks come from the same
+alert ID, if it was raised or passed up after voice started. The asks come from the same
 cached alerts the bubbles count (`bubbleAlertsOn`), so one from a
 snoozed source isn't spoken, only listed. Nor is one placed on a muted agent or
 task, unless agents passed it up to the user. `update` alerts never are. One that is cleared or answered before

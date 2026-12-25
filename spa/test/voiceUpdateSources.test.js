@@ -174,6 +174,19 @@ describe("asks, on a device that keeps alerts", () => {
     expect(await heard()).toContain("decision Builder");
   });
 
+  it.each([["after voice started, when they do", 1000, ["decision Builder"]], ["before that, not at all", LONG_AGO, []]])(
+    "tells of an old one passed up %s", async (_when, passedUp, told) => {
+      await writeRow({ unread_count: 0, level: "muted" });
+      await settled();
+      const held = ask({ title: "Builder", source: { kind: "agent", agent_id: "agent-1" }, created_at: LONG_AGO, revision: 100,
+        place: { agent_id: "agent-1", project_id: "build", task_ids: [] }, holder: { kind: "agent", agent_id: "agent-2" } });
+      await writeAlerts(deviceId, [held]);
+      expect(await heard()).toEqual([]);
+      await writeAlerts(deviceId, [{ ...held, holder: { kind: "user" }, revision: 101,
+        surfaced: [{ agent_id: "agent-2", name: "Lead", at: passedUp === LONG_AGO ? LONG_AGO : at(passedUp) }] }]);
+      expect(await heard()).toEqual(told);
+    });
+
   it("stays silent about old ones when their list arrives late", async () => {
     await writeOpenAlerts(deviceId, { revision: 9000, alerts: [ask({ created_at: LONG_AGO }), ask({ created_at: LONG_AGO, title: "Two" })] });
     expect(await heard()).toEqual([]);

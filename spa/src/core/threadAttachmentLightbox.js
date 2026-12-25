@@ -118,7 +118,8 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
       clearStage();
       unwireKeys();
       leaveHistory();
-      thumbnailOf(items[current])?.focus();
+      // A chat opened over the preview may have taken the focus by now.
+      if ([null, document.body].includes(document.activeElement)) thumbnailOf(items[current])?.focus();
       onClose?.();
     },
   });

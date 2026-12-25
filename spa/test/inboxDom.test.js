@@ -212,6 +212,39 @@ describe("project grouping controls", () => {
   });
 });
 
+describe("Open project", () => {
+  const openPayments = async (route) => {
+    feed([workspace()]);
+    App.route = route;
+    projectButton("dev-1/project-1", "open").click();
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    return navigate.mock.calls[0][0];
+  };
+  const page = { name: "project", deviceId: "dev-1", projectId: "project-1" };
+
+  it("opens the project's own page", async () => {
+    expect(await openPayments({ name: "inbox" })).toEqual(page);
+  });
+
+  it("leaves that project's settings for its page", async () => {
+    expect(await openPayments({ ...page, tab: "settings", section: "workspaces" })).toEqual(page);
+  });
+
+  it("keeps the reader's place on the page they are already on", async () => {
+    const standing = { ...page, tab: "files", sourceId: "api", file: "a.js" };
+    expect(await openPayments(standing)).toEqual(standing);
+  });
+
+  it("does not follow a reader who has gone elsewhere meanwhile", async () => {
+    feed([workspace()]);
+    App.route = { name: "inbox" };
+    projectButton("dev-1/project-1", "open").click();
+    App.route = { name: "settings" };
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
 describe("an account with more than one device", () => {
   const projectsOnBoth = () => [project("project-1", "Payments", "dev-1"), project("project-1", "Payments", "dev-2")];
 
@@ -245,10 +278,11 @@ describe("an account with more than one device", () => {
     expect(offered()).toEqual(everyBlock);
   });
 
-  it("opens the project on the machine its group names, though it is away", () => {
+  it("opens the project on the machine its group names, though it is away", async () => {
     twoDevices();
     setContextOffline("dev-2", { offline: true });
     projectButton("dev-2/project-1", "open").click();
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalled());
     expect(navigate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deviceId: "dev-2", projectId: "project-1" }));
   });
 

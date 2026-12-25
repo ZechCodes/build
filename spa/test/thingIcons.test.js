@@ -69,12 +69,12 @@ describe("the set", () => {
     expect(glyphsIn(icons[name])).toEqual([glyph]);
   });
 
-  it("gives a thing's glyph no second name, but for a done task's mark", () => {
+  it("gives a thing's glyph no second name, but for a done task's mark and the Done button", () => {
     const glyphs = importedGlyphs(srcSourceOf("core/icons.js"));
     const repeated = Object.values(THINGS).filter((glyph) => glyphs.filter((other) => other === glyph).length !== 1);
     expect(repeated).toEqual(["square-check"]);
     const users = srcJsFiles().filter((file) => /\bICON_SQUARE_CHECK\b/.test(srcSourceOf(file)));
-    expect(users).toEqual(["core/icons.js", "core/trackerChips.js"]);
+    expect(users).toEqual(["core/icons.js", "core/inboxRowOptions.js", "core/trackerChips.js"]);
   });
 
   it("is where every surface gets a thing's icon", () => {

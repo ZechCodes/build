@@ -24,7 +24,7 @@ describe("an Inbox row's actions", () => {
   it("lists the three levels under Notifications, whose bell is the level's own", () => {
     const entry = option(chat(), "notifications", { ...ALL, level: "alerts" });
     expect(choices(entry)).toEqual(["level:messages", "level:alerts", "level:muted"]);
-    expect(entry).toMatchObject({ icon: ICON_BELL_ALERT, description: "Alerts" });
+    expect(entry).toMatchObject({ icon: ICON_BELL_ALERT, description: "Alerts Only" });
     expect(option(chat(), "notifications").icon).toBe(ICON_BELL);
     expect(option(chat(), "notifications", { ...ALL, level: "muted" }).icon).toBe(ICON_BELL_OFF);
   });

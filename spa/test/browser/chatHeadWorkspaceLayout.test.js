@@ -135,7 +135,7 @@ it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ widt
       });
       const said = JSON.stringify(seen);
       expect(seen.controls.map(({ name }) => name).slice(-5), said).toEqual(["TUI",
-        extra === "done" ? expect.stringMatching(/^Remove /) : names.project, "Notify me about: Messages", "Conversation menu", "Close chat"]);
+        extra === "done" ? expect.stringMatching(/^Remove /) : names.project, "Notify me about: Messages & Alerts", "Conversation menu", "Close chat"]);
       for (const [index, control] of seen.controls.entries()) {
         expect(control.reached, `${control.name}: ${said}`).toBe(true);
         expect(control.right).toBeLessThanOrEqual(seen.right + 0.5);

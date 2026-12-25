@@ -113,7 +113,7 @@ it.each(cases)("follows each project with its device on a %s in %s", async (labe
     await expectChips(page, ".conversation-heading", names);
 
     const heading = page.locator(`[data-inbox-group="project:${AWAY}/docs"] .conversation-heading`);
-    expect(await heading.getAttribute("aria-label")).toBe(`${LONG} · Laptop`);
+    expect(await heading.getAttribute("aria-label")).toBe(`${LONG} · Laptop, 1 conversation`);
     if (size === PHONE) expect(await heading.locator("b").evaluate((name) => name.scrollWidth > name.clientWidth)).toBe(true);
 
     await nameDevices(page, devices.map((device) => device.id === AWAY ? { ...device, name: "Studio" } : device));

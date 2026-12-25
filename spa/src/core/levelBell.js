@@ -3,13 +3,13 @@
 // an agent's chat all wear this one. A device that keeps no levels has the
 // watch eye here instead.
 import { setHidden } from "../dom.js";
-import { LEVEL_COPY, LEVEL_ICONS, levelMenuGroup, levelOfOptionId } from "./attentionLevel.js";
+import { LEVEL_ICONS, LEVEL_LABELS, levelMenuGroup, levelOfOptionId } from "./attentionLevel.js";
 import { keepSplitMenu } from "./keptSplitMenu.js";
 import { menuButtonMarkup } from "./splitButton.js";
 import { WATCH_BUTTON_SELECTOR, syncWatchButton, watchButtonHtml } from "./watchToggle.js";
 
 function levelMenu(level) {
-  const label = `Notify me about: ${LEVEL_COPY[level].label}`;
+  const label = `Notify me about: ${LEVEL_LABELS[level]}`;
   return menuButtonMarkup(label, [levelMenuGroup(level)], { title: label, iconHtml: LEVEL_ICONS[level] });
 }
 

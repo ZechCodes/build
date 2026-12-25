@@ -89,7 +89,7 @@ describe("the switch", () => {
     const callRpc = vi.fn(async () => ({}));
     await mountWatchSetting(host(), { callRpc, deviceId: "dev-levels" });
     expect(box()).toBeNull();
-    expect(host().textContent).toContain("start on Messages");
+    expect(host().textContent).toContain("start on Messages & Alerts. Ones an agent creates start on Escalations Only.");
     expect(callRpc).not.toHaveBeenCalled();
   });
 });

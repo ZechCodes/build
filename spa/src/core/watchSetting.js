@@ -14,8 +14,10 @@
 // what was merely attempted.
 
 import { keepsAlerts, loadAlerts } from "./alertStore.js";
+import { LEVEL_LABELS } from "./attentionLevel.js";
 import { ICON_TASK } from "./icons.js";
 import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
+import { esc } from "./text.js";
 
 /**
  * Whether this machine watches what its agents file, as a settings payload
@@ -42,9 +44,11 @@ export function watchSettingPanelHtml() {
     </div>`;
 }
 
+const label = (level) => esc(LEVEL_LABELS[level]);
+
 /** What stands here for a device that keeps levels, where this switch does nothing. */
 const LEVELS_NOTE = `<h3>What reaches you</h3>
-  <div class="dim" style="font-size:13px">Tasks and agents you create start on Messages. Ones an agent creates start muted. A task assigned to you switches to Messages unless you picked its level. Change any of them from its own bell.</div>`;
+  <div class="dim" style="font-size:13px">Tasks and agents you create start on ${label("messages")}. Ones an agent creates start on ${label("muted")}. A task assigned to you switches to ${label("messages")} unless you picked its level. Change any of them from its own bell.</div>`;
 
 async function keepsLevels(deviceId) {
   if (!deviceId) return false;

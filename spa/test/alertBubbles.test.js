@@ -233,7 +233,7 @@ describe("the Inbox", () => {
     update([agent("Asks", { level: "alerts" })], { face: "projects", folds: new Map([[`${deviceId}/project-1`, true]]) });
     const heading = list.querySelector(".conversation-heading");
     expect(heading.querySelector(".conversation-heading-bubble").textContent).toBe("?");
-    expect(heading.getAttribute("aria-label")).toBe("Build, 1 question");
+    expect(heading.getAttribute("aria-label")).toBe("Build, 1 conversation, 1 question");
   });
 });
 

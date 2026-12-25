@@ -289,7 +289,7 @@ it.each(PLACES)("opens the same bell menu over both panels, $preferred at $width
     };
     const { agent, task } = await openBoth(page, basePath, { preferred, onAgent: opened("agent"), onTask: opened("task") });
     expect(agent).toEqual(task);
-    expect(agent).toMatchObject({ inside: true, reached: true, tooltip: "Notify me about: Messages" });
+    expect(agent).toMatchObject({ inside: true, reached: true, tooltip: "Notify me about: Messages & Alerts" });
   }, { width, height });
 }, 60_000);
 

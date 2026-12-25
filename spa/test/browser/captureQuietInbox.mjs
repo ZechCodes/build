@@ -1,4 +1,4 @@
-// Before and after pictures for #639. Run from spa/ with CAPTURE_PHASE=before|after and CAPTURE_DIR.
+// Before and after pictures for #639 and #647. Run from spa/ with CAPTURE_PHASE=before|after and CAPTURE_DIR.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { openLayoutSession } from "./layoutHarness.mjs";
@@ -43,6 +43,13 @@ try {
           ["project", projectNamed(page, "Build").locator(".conversation-heading")]]) {
           await reveal(page, target, hasTouch);
           await shoot(`${name}-shown`);
+          if (phase === "after" && name === "agent") {
+            await page.locator('[data-actions-shown] [data-row-action="notifications"]').click();
+            await page.locator(".inbox-row-menu").waitFor();
+            await shoot("levels");
+            await page.keyboard.press("Escape");
+            await page.keyboard.press("Escape");
+          }
           if (phase === "after" && name === "task") {
             await AFTER.confirm(page);
             await shoot("confirmation");

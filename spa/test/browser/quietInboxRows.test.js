@@ -29,7 +29,7 @@ const shownNames = (page) => page.evaluate(() => [...document.querySelectorAll("
 const names = (host) => host.locator(":scope > .row-actions button").evaluateAll((buttons) => buttons.map((one) => one.getAttribute("aria-label")));
 const opened = (page) => page.evaluate(() => document.querySelector("#inbox-list [data-conversation-key][aria-current]")?.dataset.conversationKey ?? null);
 const boxes = (page) => page.evaluate(() => [...document.querySelectorAll(
-  "#inbox-list :is(.conversation-row, .conversation-heading, .conversation-name, .conversation-count, .conversation-context, .conversation-heading-bubble)")]
+  "#inbox-list :is(.conversation-row, .conversation-heading, .conversation-name, .conversation-count, .conversation-context, .conversation-heading-bubble, .conversation-group-count)")]
   .map((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [node.className, x, y, width, height]; }));
 
 describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
@@ -108,24 +108,59 @@ describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
     expect((await verbsSent(page, "conversation.snooze"))[0].params.agent_id).toBe("build-inbox");
   }));
 
-  it("gives a project New agent and Open project, and one bubble only while folded", () => inInbox(viewport, async (page) => {
+  it("gives a project New agent and Open project, and its row count or, while folded, one bubble", () => inInbox(viewport, async (page) => {
     const bubble = (name) => heading(page, name).locator(".conversation-heading-bubble");
-    expect(await bubble("Finance").isVisible()).toBe(false);
-    for (const name of ["Finance", "Build", "Home media"]) await heading(page, name).click();
+    const count = (name) => heading(page, name).locator(".conversation-group-count");
+    for (const [name, rows] of [["Finance", "3"], ["Build", "4"], ["Home media", "1"], ["Notes", "1"]]) {
+      expect([name, await count(name).isVisible(), await count(name).textContent(), await bubble(name).isVisible()]).toEqual([name, true, rows, false]);
+    }
+    for (const name of ["Finance", "Build", "Home media", "Notes"]) await heading(page, name).click();
     await page.mouse.move(0, 0);
     for (const [name, says] of [["Finance", "?"], ["Build", "!"], ["Home media", "4"]]) {
       expect(await bubble(name).isVisible()).toBe(true);
+      expect(await count(name).isVisible()).toBe(false);
       expect((await bubble(name).textContent()).trim() || await bubble(name).innerHTML()).toContain(says);
     }
-    expect(await bubble("Notes").isVisible()).toBe(false);
-    expect(await projectNamed(page, "Finance").locator(".conversation-group-count, .inbox-status-dot, .conversation-project-tile").count()).toBe(0);
+    expect([await bubble("Notes").isVisible(), await count("Notes").isVisible()]).toEqual([false, true]);
+    expect(await heading(page, "Notes").getAttribute("aria-label")).toBe("Notes, 1 conversation");
+    expect(await heading(page, "Finance").getAttribute("aria-label")).toBe("Finance, 3 conversations, 1 question");
+    expect(await projectNamed(page, "Finance").locator(".inbox-status-dot, .conversation-project-tile").count()).toBe(0);
 
     await reveal(page, heading(page, "Finance"), viewport);
     expect(await shownNames(page)).toEqual(["Actions for Finance"]);
     expect(await names(projectNamed(page, "Finance"))).toEqual(["New agent in Finance", "Open project Finance"]);
     expect(await heading(page, "Finance").getAttribute("aria-expanded")).toBe("false");
     await projectNamed(page, "Finance").locator('[data-project-action="open"]').click();
-    await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/Finance.*workspaces|workspaces.*Finance/i);
+    await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/project\/Finance(?!.*(settings|workspaces))/);
+  }));
+
+  it("covers a project's count with its buttons", () => inInbox(viewport, async (page) => {
+    await reveal(page, heading(page, "Build"), viewport);
+    const measured = await projectNamed(page, "Build").evaluate((section) => {
+      const [count, strip] = [".conversation-group-count", ".row-actions"].map((one) => section.querySelector(one).getBoundingClientRect());
+      // The strip fades in over its first 14px.
+      return { left: count.left - (strip.left + 14), right: strip.right - count.right };
+    });
+    expect(measured.left).toBeGreaterThanOrEqual(0);
+    expect(measured.right).toBeGreaterThanOrEqual(0);
+  }));
+
+  it("lists the levels by name alone, evenly spaced", () => inInbox(viewport, async (page) => {
+    await reveal(page, rowNamed(page, AGENT), viewport);
+    await action(page, "notifications").click();
+    const rows = page.locator(".inbox-row-menu .mi");
+    expect(await rows.evaluateAll((all) => all.map((one) => one.innerText.trim()))).toEqual(["Messages & Alerts", "Alerts Only", "Escalations Only"]);
+    const heights = await rows.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().height));
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
+    expect(Math.max(...heights)).toBeLessThanOrEqual(viewport.hasTouch ? 46 : 40);
+    // Each dot is centred on its name.
+    const drift = await rows.evaluateAll((all) => all.map((one) => {
+      const dot = getComputedStyle(one, "::before");
+      const label = one.querySelector(".mt").getBoundingClientRect();
+      const middle = one.getBoundingClientRect().top + parseFloat(dot.top) + parseFloat(dot.height) / 2;
+      return Math.abs(middle - (label.top + label.height / 2));
+    }));
+    expect(Math.max(...drift)).toBeLessThanOrEqual(1.5);
   }));
 
   it("lines a folded project's bubble up with its rows' bubbles", () => inInbox(viewport, async (page) => {
@@ -134,6 +169,10 @@ describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
     const row = await page.locator("#inbox-list .conversation-row .conversation-count:visible").first().evaluate(right);
     const project = await heading(page, "Home media").locator(".conversation-heading-bubble").evaluate(right);
     expect(Math.abs(row - project)).toBeLessThanOrEqual(1);
+    for (const name of ["Notes", "Build"]) {
+      const count = await heading(page, name).locator(".conversation-group-count").evaluate(right);
+      expect(Math.abs(row - count)).toBeLessThanOrEqual(1);
+    }
   }));
 
   it("offers rows the same buttons under status headings, which keep their counts", () => inInbox(viewport, async (page) => {

@@ -179,7 +179,7 @@ it.each([
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
     await block("beast").locator("[data-project-action=open]").press("Enter");
     await expect.poll(() => page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
-      name: "project", deviceId: "beast", projectId: "build", tab: "settings", section: "workspaces",
+      name: "project", deviceId: "beast", projectId: "build", tab: "tasks",
     });
   }, { width, height });
 }, 60_000);

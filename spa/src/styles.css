@@ -1339,6 +1339,7 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 .splitmenu .mi[aria-disabled="true"] { opacity:.5; cursor:default; }
 .splitmenu .mi .mt { color:var(--ink); font-weight:550; }
 .splitmenu .mi .md { color:var(--dim); font-size:11px; }
+.splitmenu .mi .md:empty { display:none; }
 .splitmenu .mi .mt:has(> svg) { display:flex; align-items:center; gap:6px; }
 .splitmenu .mi .mt > svg { flex:none; width:14px; height:14px; }
 /* A destructive option (force push) is named in red where it is READ — in the
@@ -1383,6 +1384,8 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 .splitmenu .menu-group .mi[role="menuitemradio"]::before { content:""; position:absolute; left:13px; top:12px;
   width:13px; height:13px; box-sizing:border-box; border-radius:50%;
   border:1.5px solid var(--line3); background:var(--panel2); }
+/* A value with no description is one line: its ring sits in the middle of the row. */
+.splitmenu .menu-group .mi[role="menuitemradio"]:has(> .md:empty)::before { top:calc(50% - 6.5px); }
 .splitmenu .menu-group .mi[aria-checked="true"]::before { border-color:var(--accent); background:var(--accent);
   box-shadow:inset 0 0 0 2.5px var(--panel); }
 /* The git bar sits at the top of its pane: a menu opening upward from it runs

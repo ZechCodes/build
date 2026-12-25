@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// A project's heading in the grouped Inbox (#639): its name, its device and two
-// buttons, with one bubble for everything inside while it is folded.
+// A project's heading in the grouped Inbox (#639): its name, its device, two
+// buttons and the number of its rows, or one bubble for them all
+// while it is folded (#647).
 import { beforeEach, expect, it, vi } from "vitest";
 import { closeInboxRowActions, renderInboxGroups } from "../src/core/inboxGroupView.js";
 
@@ -13,6 +14,7 @@ const section = () => list.querySelector(`[data-inbox-group="${ID}"]`);
 const heading = () => section().querySelector(".conversation-heading");
 const button = (action) => section().querySelector(`:scope > [data-row-actions] > [data-project-action="${action}"]`);
 const shown = () => [...list.querySelectorAll("[data-actions-shown]")];
+const count = () => heading().querySelector(".conversation-group-count");
 const bubble = () => heading().querySelector(".conversation-heading-bubble");
 const draw = (more = {}) => renderInboxGroups(list, Object.assign(model, more));
 
@@ -28,12 +30,12 @@ beforeEach(() => {
   draw();
 });
 
-it("draws the name and chevron, with no tile, dot, count or menu", () => {
+it("draws the name and chevron, with no tile, dot or menu", () => {
   expect(heading().querySelector("b").textContent).toBe("Build");
   expect(heading().querySelectorAll("svg")).toHaveLength(1);
   expect(heading().querySelector(".lucide-chevron-right")).not.toBeNull();
-  expect(heading().getAttribute("aria-label")).toBe("Build");
-  expect(section().querySelector(".identity-badge, .conversation-group-count, [aria-haspopup]")).toBeNull();
+  expect(heading().getAttribute("aria-label")).toBe("Build, 1 conversation");
+  expect(section().querySelector(".identity-badge, [aria-haspopup]")).toBeNull();
   expect(heading().querySelectorAll("button, a, [tabindex]")).toHaveLength(0);
 });
 
@@ -59,13 +61,22 @@ it("offers no buttons for a project that is missing from the cache", () => {
   expect(section().querySelector(":scope > [data-row-actions]")).toBeNull();
 });
 
-it("says the bubble only when it is given one", () => {
+it.each([[0, "0"], [3, "3"], [120, "99+"]])("counts %i rows, folded or not", (rows, mark) => {
+  const groups = { [ID]: Array.from({ length: rows }, (_, index) => ({ ...row, key: `a${index}` })) };
+  for (const expanded of [new Set([ID]), new Set()]) {
+    draw({ groups, expanded });
+    expect([count().hidden, count().textContent]).toEqual([false, mark]);
+    expect(heading().getAttribute("aria-label")).toBe(`Build, ${rows} conversations`);
+  }
+});
+
+it("puts a bubble in the count's place only when it is given one", () => {
   expect(bubble().hidden).toBe(true);
   draw({ expanded: new Set(), headingAlerts: new Map([[ID, { asks: 0, updates: 0, unread: 4 }]]) });
-  expect([bubble().hidden, bubble().textContent]).toEqual([false, "4"]);
-  expect(heading().getAttribute("aria-label")).toMatch(/^Build, 4 unread/);
+  expect([bubble().hidden, bubble().textContent, count().hidden]).toEqual([false, "4", true]);
+  expect(heading().getAttribute("aria-label")).toMatch(/^Build, 1 conversation, 4 unread/);
   draw({ expanded: new Set([ID]), headingAlerts: new Map() });
-  expect([bubble().hidden, bubble().textContent]).toEqual([true, ""]);
+  expect([bubble().hidden, bubble().textContent, count().hidden]).toEqual([true, "", false]);
 });
 
 it("shows the buttons of one row or project at a time, and none once the pane hides", () => {

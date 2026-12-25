@@ -11,8 +11,7 @@
 #inbox-add .splitmenu { top:calc(100% + 6px); bottom:auto; right:0; left:auto; width:max-content; min-width:152px; padding:4px; }
 #inbox-add .mi { flex-direction:row; align-items:center; gap:9px; border-radius:6px; color:var(--secondary, var(--ink2)); white-space:nowrap; }
 #inbox-add .mi svg { flex:none; }
-#inbox-add .mi .md:empty { display:none; }
-#inbox-add[hidden], .conversation-banner[hidden], .conversation-notice[hidden],
+#inbox-add[hidden], .conversation-banner[hidden], .conversation-group-count[hidden], .conversation-heading-bubble[hidden], .conversation-notice[hidden],
 .conversation-mark-read[hidden], .inbox-toolbar[hidden], .inbox-filter-count[hidden] { display:none; }
 
 /* The title takes the space before the tools. */
@@ -66,9 +65,10 @@
   padding-inline:calc(var(--bar-start) + 4px) 9px; }
 .conversation-heading b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
 .conversation-heading-label > .chat-head-device { flex:0 0 auto; max-inline-size:12em; }
-/* A project's bubble ends where the bubbles of its rows end. */
+/* A project's count, or the bubble in its place, ends where the bubbles of its rows end. */
 [data-inbox-project] .conversation-heading-label { grid-column:1 / -1; padding-inline-end:calc(var(--bar-end) + 9px); }
 [data-inbox-project] .conversation-heading-bubble { margin-inline-start:auto; }
+[data-inbox-project] .conversation-group-count { flex:none; width:auto; margin-inline:auto 0; }
 .inbox-open > [data-inbox-project]:not([hidden]) ~ [data-inbox-project] { margin-block-start:14px; }
 .conversation-group-count { grid-area:1 / 3; justify-self:end; width:calc(3ch + 2px); margin-inline-end:var(--bar-end);
   text-align:end; pointer-events:none;

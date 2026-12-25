@@ -173,17 +173,24 @@ pub(crate) async fn begin_synthetic_call(
     name: &str,
     arguments: &Value,
 ) {
-    let (response, item, call) = (
-        format!("resp_{turn}"),
-        format!("call_item_{turn}"),
-        format!("call_{turn}"),
-    );
     begin_assistant(socket, turn).await;
+    add_synthetic_call(socket, (turn, 1), &format!("call_{turn}"), name, arguments).await;
+}
+
+/// One call of the reply to `turn`, at `index` in what that reply holds.
+pub(crate) async fn add_synthetic_call(
+    socket: &mut WebSocketStream<TcpStream>,
+    (turn, index): (u64, usize),
+    call: &str,
+    name: &str,
+    arguments: &Value,
+) {
+    let (response, item) = (format!("resp_{turn}"), format!("item_of_{call}"));
     for event in [
-        json!({"type":"response.output_item.added","turn":turn,"response_id":response,"output_index":1,
+        json!({"type":"response.output_item.added","turn":turn,"response_id":response,"output_index":index,
             "item":{"type":"function_call","id":item,"name":name,"call_id":call}}),
         json!({"type":"response.function_call_arguments.done","turn":turn,"response_id":response,
-            "output_index":1,"item_id":item,"name":name,"call_id":call,"arguments":arguments.to_string()}),
+            "output_index":index,"item_id":item,"name":name,"call_id":call,"arguments":arguments.to_string()}),
     ] {
         send(socket, event).await;
     }

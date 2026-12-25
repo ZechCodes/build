@@ -197,7 +197,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, startingMap, onToolCall, onToolRetired, onIgnored = () => {}, onSpeechResumed = () => {} }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {} }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -234,7 +234,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   };
   const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, finish, controls, announcements, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
-  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, live });
+  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live });
   const abort = () => finish("scope_ended");
   const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : "connection_lost");
   const watch = () => {

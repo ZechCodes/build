@@ -96,15 +96,16 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-/** Voice on a bridge whose task list the app holds, and none of the tasks. */
-export async function voiceOn(server, { transport = "https" } = {}) {
+/** Voice on a bridge whose task list the app holds, and none of the tasks.
+ * `room` is how long an answer may be, when others share the reply. */
+export async function voiceOn(server, { transport = "https", room } = {}) {
   await bridge.connect({ transport, answer: server.answer });
   await writeTasksRecord(deviceId, "relay", { tasks: [...server.tasks.values()].map(({ task }) => task), columns: columns() });
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
   const call = (name, args = {}) => ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
+    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show(), ...(room && { fit: async (packed) => packed(room) }) });
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };
   /** Voice looks something up for the user, who then speaks. */

@@ -7,7 +7,7 @@ import { inboxTaskRoute } from "../watchedTaskRows.js";
 import { currentBuildContext } from "./context.js";
 import { askedExactly, pendingTaskAsks, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
 import { displayText } from "./displayText.js";
-import { packedList, withClosest } from "./listAnswers.js";
+import { bytesAsRead, leftOut, mostThatFit, onItsOwn, packedList, withClosest } from "./listAnswers.js";
 import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
@@ -68,19 +68,33 @@ function listPlan(title, kind, args, directory) {
     const rows = rankedRows(wanted, { query: args.query, finished: Boolean(status) });
     const finished = args.query || status ? 0 : inPlace.filter((row) => row.finished).length;
     const closest = rows.length || !args.query ? [] : nearNames(wanted, args.query);
-    return withClosest(packedList(rows.map(directory.describe), { at: args.offset,
-      notes: [!rows.length && emptyNote(NOUNS[kind].slice(0, -1), args, status), finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean) }), closest.map(directory.describe));
+    const described = rows.map(directory.describe);
+    const notes = [!rows.length && emptyNote(NOUNS[kind].slice(0, -1), args, status), finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean);
+    const near = closest.map(directory.describe);
+    return (limit) => withClosest(packedList(described, { at: args.offset, notes, limit }), near, limit);
   });
 }
 
-/** `onShared` in a result runs once voice is really given the rest of it. */
+const NO_ROOM = Object.freeze({ error: "no_room",
+  hint: "The other answers of this reply left no room for this one. Look it up again on its own." });
+
+/** What was found, within the bytes there is room for. */
+function answerWithin(found, limit) {
+  const result = typeof found === "function" ? found(limit) : found ?? {};
+  if (result.error) return result;
+  const answer = { status: "looked_up", ...result };
+  return bytesAsRead(answer) <= limit ? answer : NO_ROOM;
+}
+
+/** `load` finds an answer, or a function that makes one within so many bytes.
+ * `onShared` in the answer runs once voice is really given the rest of it. */
 const lookedUp = (title, target, load) => ({
-  title, target, execute: async (commit) => {
-    const { onShared, ...result } = await load(commit) ?? {};
+  title, target, execute: async (commit, fit = onItsOwn) => {
+    const found = await load(commit);
+    const { onShared, ...answer } = await fit((limit) => answerWithin(found, limit));
     return commit(() => {
-      if (result.error) return result;
       onShared?.();
-      return { status: "looked_up", ...result };
+      return answer;
     });
   },
 });
@@ -140,9 +154,9 @@ async function reviewSummary(row, lifetime, commit) {
     .map((directory) => reviewDirectorySummary(target, snapshot, directory, lifetime, commit)));
   const verdict = found.value.pull_request?.status ?? found.value.state;
   const task = (await taskDetail(target, lifetime, commit))?.value.task;
-  return { revision: snapshot.number, directories, verdict,
-    reviewer: reviewerKind(task),
-    incomplete: snapshot.directories.length > 3 || directories.some((directory) => directory.incomplete) };
+  const incomplete = snapshot.directories.length > 3 || directories.some((directory) => directory.incomplete);
+  return (limit) => mostThatFit(directories, (shown) => ({ status: "looked_up", revision: snapshot.number, directories: shown, verdict,
+    reviewer: reviewerKind(task), incomplete, ...leftOut(directories.length - shown.length) }), limit);
 }
 
 /** A number names one task, so Build asks for it when the saved list lacks it. */
@@ -168,12 +182,15 @@ function listRequests(args, directory) {
     const listing = await directory.requestListing(at, gaps(directory, "tasks"));
     const entries = listing.entries.filter(within);
     const described = entries.map(directory.describe);
-    const answer = packedList(described, { at, notes: [!described.length && emptyNote("request", args), described.some(({ request_cut }) => request_cut) && CUT_REQUESTS,
-      !entries.every(isRequest) && UNREAD_REQUESTS, ...listing.gaps].filter(Boolean) });
-    return { ...answer, onShared() {
-      directory.keepRequestListing(listing);
-      directory.giveRequests(entries.slice(at), answer.rows);
-    } };
+    const notes = [!described.length && emptyNote("request", args), described.some(({ request_cut }) => request_cut) && CUT_REQUESTS,
+      !entries.every(isRequest) && UNREAD_REQUESTS, ...listing.gaps].filter(Boolean);
+    return (limit) => {
+      const answer = packedList(described, { at, notes, limit });
+      return { ...answer, onShared() {
+        directory.keepRequestListing(listing);
+        directory.giveRequests(entries.slice(at), answer.rows);
+      } };
+    };
   });
 }
 
@@ -183,8 +200,10 @@ async function readTask(args, directory, lifetime) {
     const read = await taskDetail(row.target, lifetime, commit);
     if (!read) return refused("task_not_read");
     const asked = await directory.requestsOf(row);
-    const answer = taskReading(read.value, asked, directory.ids);
-    return { ...answer, onShared: () => directory.giveRequests(asked.rows, answer.requests ?? []) };
+    return (limit) => {
+      const answer = taskReading(read.value, asked, directory.ids, limit);
+      return { ...answer, onShared: () => directory.giveRequests(asked.rows, answer.requests ?? []) };
+    };
   }));
 }
 

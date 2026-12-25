@@ -159,7 +159,7 @@ export function createVoiceController({ connect } = {}) {
     const current = () => attempt?.lifetime === lifetime;
     const isLive = () => current() && snapshot.connection === "live";
     const registration = toolRegistration;
-    const opening = { lifetime, current, speech: createSpeechClock(), heardAt: -Infinity };
+    const opening = { lifetime, current, registration, speech: createSpeechClock(), heardAt: -Infinity };
     opening.ignored = createIgnoredSpeech({
       answer: (id) => current() && opening.session?.answer(id) === true,
       onOffer: (ignored) => { if (current()) publish({ ignored }); },
@@ -204,7 +204,7 @@ export function createVoiceController({ connect } = {}) {
   }
 
   function callbacks(opening) {
-    const { current, tools, speech, limits, ignored } = opening;
+    const { current, tools, speech, limits, ignored, registration } = opening;
     return {
       canSend: () => current() && canSend(),
       canPlay: () => current() && snapshot.connection === "live" && !snapshot.hold,
@@ -217,6 +217,7 @@ export function createVoiceController({ connect } = {}) {
       },
       onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
       schema: tools.schema, startingMap: tools.startingMap, onToolRetired: tools.retire,
+      onResultsTooLong: () => { if (current() && !opening.unheard) registration.onResultsTooLong?.(); },
       // Until the user is heard or approves a question after an update, nobody may have asked for the call.
       onHeard: () => {
         if (!current() || !canSend()) return;
@@ -238,9 +239,10 @@ export function createVoiceController({ connect } = {}) {
     };
   }
 
-  /** `onStopped` hears that a request reached a limit, and what it had done. */
-  function setToolCallHandler(handler, { tools, startingMap, onStopped } = {}) {
-    const registration = { handler, tools, startingMap, onStopped };
+  /** `onStopped` hears that a request reached a limit, and what it had done.
+   * `onResultsTooLong` hears that the model dropped one for the length of its answers. */
+  function setToolCallHandler(handler, { tools, startingMap, onStopped, onResultsTooLong } = {}) {
+    const registration = { handler, tools, startingMap, onStopped, onResultsTooLong };
     attempt?.tools.cancelAll("cancelled");
     toolRegistration = registration;
     return () => {

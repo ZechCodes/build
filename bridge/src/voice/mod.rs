@@ -18,6 +18,8 @@ mod end_turn_tests;
 #[cfg(test)]
 mod ignored_speech;
 #[cfg(test)]
+mod result_budget_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod voicechat_contract;
@@ -48,13 +50,15 @@ use slot::VoiceSlot;
 use starting_map::StartingMap;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
-use tools::{PendingCalls, ToolCall, ToolResult, TOOL_WORK_BUDGET_MS};
+use tools::{PendingCalls, ToolCall, ToolResult, MAX_OPEN_CALLS, TOOL_WORK_BUDGET_MS};
 use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
 
 /// The messages both the voice WebSocket and a peer's voice channel carry.
 pub(crate) const PROTOCOL: &str = "build.voice.v1";
 const LEASE: Duration = Duration::from_secs(6);
 const IO_DEADLINE: Duration = Duration::from_secs(1);
+/// Every result of a turn can come at once, and other messages with them.
+const CONTROL_BURST: f64 = 2.0 * MAX_OPEN_CALLS as f64;
 
 /// The wire under one voice session: a WebSocket, or a peer's voice channel
 /// carrying the same messages.
@@ -329,7 +333,7 @@ impl Flow {
         let now = Instant::now();
         Self {
             uplink: Uplink::new(now),
-            control_rate: Rate::new(20.0, 8.0, now),
+            control_rate: Rate::new(20.0, CONTROL_BURST, now),
             cut: None,
             heartbeat: now,
             output: Output::new(),
@@ -675,6 +679,7 @@ impl Flow {
                 )
                 .await
             }
+            ProviderEvent::ResultsTooLong => peer.send(ServerFrame::ResultsTooLong).await,
             ProviderEvent::Finished {
                 turn,
                 cancelled: true,

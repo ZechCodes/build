@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { notifyNavigationCommitted } from "../src/core/navigationLifetime.js";
+import { bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
@@ -19,7 +20,7 @@ vi.mock("../src/core/trackerCache.js", async (original) => ({
   ...await original(), readTasksRecord: async (_, projectId) => ({ tasks: world.account.tasks[projectId], columns: [] }), readTaskRecord: async () => null,
 }));
 vi.mock("../src/core/localCache.js", async (original) => ({
-  ...await original(), readCached: async ({ kind, deviceId }) => kind === "environments" ? { value: world.account.environments[deviceId] } : null,
+  ...await original(), readCached: async ({ kind, deviceId }) => kind === "environments" ? { value: world.account.environments[deviceId] } : world.chat && { value: world.chat },
 }));
 vi.mock("../src/core/conversationHost.js", async (original) => ({
   ...await original(), selectedConversationKey: () => world.selected,
@@ -56,7 +57,7 @@ let unmount;
 beforeEach(() => {
   App.devices = DEVICES;
   App.route = { name: "inbox" };
-  Object.assign(world, { account: madeUpAccount(), selected: null, sent: [], filed: [],
+  Object.assign(world, { account: madeUpAccount(), selected: null, chat: null, sent: [], filed: [],
     settings: { enabled: true, revision: 1, provider: { deviceId: "beast" }, shareAcrossDevices: true,
       permissions: { lookup: "always", create: "always", navigate: "always", answer: "always", message: "always" } } });
 });
@@ -86,11 +87,12 @@ function openProjectQuietly(projectId) {
 
 const moment = () => new Promise((done) => { setTimeout(done, 5); });
 
-async function voice() {
+/** `room` is how long an answer may be, when others share the reply. */
+async function voice({ room } = {}) {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.options.tools({ signal: new AbortController().signal });
   return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
+    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show(), ...(room && { fit: async (packed) => packed(room) }) });
 }
 
 /** The same tools behind the real session controller in push to talk, on a
@@ -315,6 +317,39 @@ it("asks which when a name fits several agents, and acts on the ID chosen", asyn
   const goblin = two.choices.find(({ device }) => device === "Goblin");
   expect(await call("send_instruction", { agent: goblin.id, text: "Stop" })).toMatchObject({ sent_to: { project: "Kettle Recipes", device: "Goblin" } });
   expect(world.sent).toEqual([{ agent: "agent-kettle2", body: "Stop" }]);
+});
+
+describe("beside other answers", () => {
+  it("still says whole why it refused, with as many names as there is room for", async () => {
+    const many = await (await voice({ room: 480 }))("send_instruction", { agent: "Project agent", text: "Stop" });
+    unmount();
+    const whole = await (await voice())("send_instruction", { agent: "Project agent", text: "Stop" });
+    expect(bytesAsRead(many)).toBeLessThanOrEqual(480);
+    const left = 6 - many.choices.length;
+    expect(left).toBeGreaterThan(0);
+    expect(many).toEqual({ error: "ambiguous", hint: `${whole.hint} ${left} more match and are not shown.`, choices: many.choices });
+    expect(world.sent).toEqual([]);
+  });
+
+  it("keeps the latest messages of a chat, and says how to get the others", async () => {
+    const said = (at) => ({ type: "message", data: { role: at % 2 ? "assistant" : "user", body: `${at} ${"word ".repeat(60)}` } });
+    world.chat = { thread_id: "thread-agent-harbor", items: [1, 2, 3, 4, 5].map(said) };
+    const agent = "the project agent for Harbor Site";
+    const few = await (await voice({ room: 900 }))("recent_messages", { agent });
+    expect(bytesAsRead(few)).toBeLessThanOrEqual(900);
+    expect(few.messages.map(({ text }) => text[0])).toEqual(["4", "5"]);
+    expect(few.note).toBe("3 more not shown. Ask for this again on its own to get them.");
+    unmount();
+    const all = await (await voice())("recent_messages", { agent });
+    expect(all.messages).toHaveLength(5);
+    expect(all.note).toBeUndefined();
+  });
+
+  it("says to ask again for an answer that cannot be shortened", async () => {
+    openProject("harbor");
+    const call = await voice({ room: 60 });
+    expect(await call("get_context")).toEqual({ error: "no_room", hint: expect.stringMatching(/again on its own/u) });
+  });
 });
 
 it("sends to the chat on screen, right after the page changed", async () => {

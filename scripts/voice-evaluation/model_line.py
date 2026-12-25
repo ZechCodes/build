@@ -97,8 +97,12 @@ class Exchange:
         return bool(called - dropped - set(self._outputs()))
 
     def _answer_unread(self):
-        answered = max((event["at"] for event in self._outputs().values()), default=0)
-        settled = self.each("response.done", "edgeinstant.function_calls.cancelled")
+        """The reply that made a call can end after its answer arrives, without having used it."""
+        asked_in = {event["call_id"]: event["turn"] for event in self.each("response.function_call_arguments.done")}
+        call, answered = max(((call, event["at"]) for call, event in self._outputs().items()),
+                             key=lambda answer: answer[1], default=(None, 0))
+        settled = self.each("edgeinstant.function_calls.cancelled") + [
+            event for event in self.each("response.done") if event["turn"] != asked_in.get(call)]
         return answered > max((event["at"] for event in settled), default=0)
 
 

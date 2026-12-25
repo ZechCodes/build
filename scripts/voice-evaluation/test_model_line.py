@@ -15,8 +15,8 @@ def said(at, by, kind, **fields):
     return {"at": at, "by": by, "type": kind, **fields}
 
 
-def call(at, call_id, name="list_agents", arguments="{}"):
-    return said(at, "model", "response.function_call_arguments.done", call_id=call_id, name=name, arguments=arguments)
+def call(at, call_id, name="list_agents", arguments="{}", turn=1):
+    return said(at, "model", "response.function_call_arguments.done", call_id=call_id, name=name, arguments=arguments, turn=turn)
 
 
 def output(at, call_id, text):
@@ -48,6 +48,12 @@ class ExchangeTest(unittest.TestCase):
     def test_is_busy_until_the_reply_that_follows_a_lookup(self):
         looked = [STARTED, call(2, "a"), DONE, output(6, "a", "{}")]
         self.assertTrue(Exchange(looked).busy)
+
+    def test_the_reply_that_made_a_call_has_not_used_its_answer(self):
+        looked = [STARTED, call(2, "a"), output(3, "a", "{}"), DONE]
+        self.assertTrue(Exchange(looked).busy)
+        answered = [said(7, "model", "response.created", turn=2), said(8, "model", "response.done", turn=2, response={})]
+        self.assertFalse(Exchange(looked + answered).busy)
 
     def test_calls_the_model_dropped_are_not_waited_for(self):
         dropped = said(6, "model", "edgeinstant.function_calls.cancelled", call_ids=["a"])

@@ -67,7 +67,8 @@ function scrollsSideways(from, stage) {
 export function wireSwipe(stage, step) {
   let start = null;
   stage.addEventListener("touchstart", (event) => {
-    const touch = event.changedTouches?.[0];
+    // A second finger makes it a pinch, which steps nowhere.
+    const touch = event.touches?.length > 1 ? null : event.changedTouches?.[0];
     start = touch && !scrollsSideways(event.target, stage) ? { x: touch.clientX, y: touch.clientY } : null;
   }, { passive: true });
   stage.addEventListener("touchend", (event) => {

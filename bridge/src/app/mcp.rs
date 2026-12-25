@@ -1074,7 +1074,7 @@ impl AppState {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(in crate::app) fn on_agent_mcp_action(
         &mut self,
         entity_id: &str,

@@ -5,10 +5,13 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { comment, columns, task as wireTask } from "./trackerWireFixture.js";
 import { deviceId, useVoiceBridge } from "./voiceBridgeFixture.js";
 import { App } from "../src/appState.js";
+import { startAlertSync } from "../src/core/alertSync.js";
+import { alertsFor } from "../src/core/voiceAgent/alertRequests.js";
 import { deviceKey } from "../src/core/deviceKey.js";
 import { writeCached } from "../src/core/localCache.js";
 import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
+import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 import { ownRequests } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
@@ -54,14 +57,82 @@ export const publishedReview = (taskId, number, version = number) => ({
   snapshots: Array.from({ length: number }, (_, index) => ({ id: `snapshot-${index + 1}`, number: index + 1, directories: [] })),
 });
 
-/** The tasks and reviews on the bridge, and what it was asked. */
+/** What `tasks.get` and the task list say of a task's asks once `entry`'s alert ends. */
+function endAsk({ task, timeline }, commentId) {
+  const entry = timeline.find(({ id }) => id === commentId);
+  if (entry) entry.ask_pending = false;
+  task.has_pending_asks = timeline.some(({ ask_pending }) => ask_pending);
+}
+
+const firstLine = (body) => [...body.split("\n")[0]].slice(0, 200).join("");
+
+/** Goes up over every bridge of a run, whose alerts all reach one cache. */
+let revision = 100;
+
+/** The alert a bridge raises for one asking comment. */
+const raisedBy = ({ task }, entry) => ({
+  kind: "ask", state: "open", title: task.title, text: firstLine(entry.body),
+  source: { kind: "task", task_id: task.id, number: task.number, comment_id: entry.id },
+  place: { project_id: task.project_id, task_ids: [task.id] },
+  raised_by: entry.author, holder: { kind: "user" }, created_at: entry.created_at,
+});
+
+/** The alerts of a bridge: one for each asking comment, and any put in by hand.
+ * As on the real one, only an answer to the alert ends it. A comment does not. */
+function alertsOf(tasks) {
+  const alerts = new Map();
+  const answers = [];
+  const replies = new Map();
+  const keep = (alert) => { alerts.set(alert.id, { ...alert, revision: ++revision }); return alerts.get(alert.id); };
+  const add = (alert) => keep({ id: `al-${revision}`, kind: "ask", state: "open", holder: { kind: "user" },
+    created_at: "2026-12-24T08:00:00Z", ...alert });
+  for (const detail of tasks.values()) {
+    for (const entry of detail.timeline.filter(({ ask_pending }) => ask_pending)) add(raisedBy(detail, entry));
+  }
+  function end(alertId, by, { option_ids, text } = {}) {
+    const held = alerts.get(alertId);
+    const alert = keep({ ...held, state: "answered", resolution: { by, at: "2026-12-24T09:00:00Z", option_ids, text } });
+    if (held.source.kind === "task" && tasks.has(held.source.task_id)) endAsk(tasks.get(held.source.task_id), held.source.comment_id);
+    return structuredClone(alert);
+  }
+  const operations = {
+    "alerts.list": async () => ({ next_cursor: null, revision,
+      alerts: structuredClone([...alerts.values()].filter(({ state }) => state === "open")) }),
+    "alerts.answer": async (params) => {
+      answers.push(params);
+      const { alert_id: alertId, operation_id: operationId, ...answer } = params;
+      if (replies.has(operationId)) return structuredClone(replies.get(operationId));
+      const held = alerts.get(alertId);
+      if (!held) throw refusal("not_found");
+      if (held.state !== "open") return { alert: structuredClone(held), applied: false };
+      const reply = { alert: end(alertId, { kind: "user" }, answer), applied: true };
+      replies.set(operationId, reply);
+      return structuredClone(reply);
+    },
+  };
+  /** The alert raised with a comment or message. */
+  const raisedWith = (id) => [...alerts.values()].find(({ source }) => [source.comment_id, source.message_id].includes(id));
+  return { alerts, answers, add, end, raisedWith, operations };
+}
+
+/** The tasks and reviews on a bridge from before alerts, and what it was asked.
+ * There a comment on the task is the answer. */
+export const olderTaskBridge = (...details) => ({ ...bridgeOf(details, {}), without: ["alerts.v1"] });
+
+/** The same on a bridge that keeps alerts, with those it holds. */
 export function taskBridge(...details) {
+  const held = alertsOf(new Map(details.map((detail) => [detail.task.id, detail])));
+  return { ...held, ...bridgeOf(details, held.operations) };
+}
+
+function bridgeOf(details, served) {
   const tasks = new Map(details.map((detail) => [detail.task.id, detail]));
   const reviews = new Map();
   const comments = [];
   const reads = [];
   const failing = new Set();
   const operations = {
+    ...served,
     "tasks.get": async (params) => {
       reads.push(params);
       if (failing.has(params.task_id)) throw refusal("unavailable");
@@ -84,6 +155,7 @@ export function taskBridge(...details) {
 }
 
 let unmount;
+let stopAlerts;
 beforeEach(() => {
   App.route = { name: "inbox" };
   world.feed = { devices: { [deviceId]: { listKnowledge: { projects: { present: true }, workspaces: { present: true } }, resolutionReady: true } },
@@ -93,14 +165,26 @@ beforeEach(() => {
 });
 afterEach(() => {
   unmount?.();
+  stopAlerts?.();
   document.body.replaceChildren();
 });
 
-/** Voice on a bridge whose task list the app holds, and none of the tasks.
+/** The app has the alerts its bridge listed, as it does moments after connecting. */
+const alertsCached = ({ alerts }) => vi.waitFor(async () => {
+  const open = [...alerts.values()].filter(({ state, kind, holder }) => state === "open" && kind === "ask" && holder.kind === "user");
+  const { asks, everywhere } = await alertsFor([deviceId]);
+  if (!everywhere || asks.length !== open.length) throw new Error("the alerts are not cached yet");
+});
+
+/** Voice on a bridge whose task list the app holds. The app has the tasks
+ * themselves only where alerts are kept, and not with `saved: false`.
  * `room` is how long an answer may be, when others share the reply. */
-export async function voiceOn(server, { transport = "https", room } = {}) {
-  await bridge.connect({ transport, answer: server.answer });
+export async function voiceOn(server, { transport = "https", saved = Boolean(server.alerts), room } = {}) {
+  stopAlerts = startAlertSync();
+  await bridge.connect({ transport, answer: server.answer, without: server.without });
+  if (server.alerts) await alertsCached(server);
   await writeTasksRecord(deviceId, "relay", { tasks: [...server.tasks.values()].map(({ task }) => task), columns: columns() });
+  if (saved) await Promise.all([...server.tasks.values()].map((detail) => openPage(detail)));
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
@@ -113,6 +197,15 @@ export async function voiceOn(server, { transport = "https", room } = {}) {
     const answer = await call(name, args);
     call.userSpeaks();
     return answer;
+  };
+  const tools = createToolDispatch({ handler: ownRequests(world.handler), signal: new AbortController().signal,
+    isLive: () => true, isHeld: () => false, isRegistered: () => true });
+  let replies = 0;
+  /** Calls the model makes in one reply, whose answers share its room. */
+  call.together = (...calls) => {
+    const responseId = `resp_${replies += 1}`;
+    return Promise.all(calls.map(([name, args], at) =>
+      tools.dispatch({ id: `${responseId}-${at}`, responseId, name, arguments: args, heardAt, spokenSince: performance.now() })));
   };
   return call;
 }
@@ -127,6 +220,9 @@ export const dialog = (selector) => vi.waitFor(() => {
 });
 export const press = async (selector) => (await dialog(selector)).click();
 export const askedOf = ({ rows }) => rows.map(({ name, request }) => [name, request]);
+
+/** The lists the app's pages and voice share. */
+export const voiceFeed = () => world.feed;
 
 /** Every setting the user gave voice. */
 export const voiceSettings = () => world.settings;

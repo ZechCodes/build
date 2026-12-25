@@ -117,7 +117,10 @@ const nextStep = Object.freeze({
   request_unavailable: () => "That task has no open request Build can use.",
   request_not_read: () => "Build could not read what that task is asking just now.",
   request_changed: () => "Nothing was done, because the user has not heard what that task is asking now. Read the request to them, then wait for their answer.",
-  request_too_long: () => "That task has a request too long for voice to read out whole, so no reply was sent. The user has to open it in Build to answer it.",
+  request_too_long: () => "A request there is too long for voice to read out whole, so no reply was sent. The user has to open it in Build to answer it.",
+  request_not_heard: () => "Nothing was done, because the user has not heard that request. Read it to them, then wait for their answer.",
+  request_cut_short: () => "Nothing was done, because that request may not be all there. Use read_task with its ID, read it to the user, then wait for their answer.",
+  request_ended: (_, ending) => `That request is no longer waiting: ${ending}. Nothing was done. Use list_requests for what is waiting now.`,
   stale: (noun) => `That ID's ${noun} is not available here any more. Look it up again to get a current ID.`,
   wrong_kind: (noun) => `That ID is for something else. Look up the ${noun} and use its ID.`,
   open_chat_changed: () => "The open chat changed after the user began speaking, so nothing was done. Ask which agent they mean, naming each choice, then use the ID of that choice.",
@@ -125,7 +128,7 @@ const nextStep = Object.freeze({
 });
 
 /** What the model hears instead of a row: why, what to do next, and names to offer. */
-export function voiceTargetRefusal({ code, choices = [] }, kinds, limit) {
+export function voiceTargetRefusal({ code, fact, choices = [] }, kinds, limit) {
   const noun = kinds.length === 1 ? NOUNS[kinds[0]] : "one";
-  return packedChoices({ error: code, hint: nextStep[code](noun) }, choices, limit);
+  return packedChoices({ error: code, hint: nextStep[code](noun, fact) }, choices, limit);
 }

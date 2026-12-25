@@ -1,10 +1,13 @@
-// The requests waiting on the user. The task list only says which tasks are
-// waiting, so a task whose saved copy may be out of date or incomplete is read
-// from its bridge. One that can't be read is named, never silently left out.
+// The requests waiting on the user. A device that keeps alerts has every one of
+// them in its alert cache, as the alerts panel shows them. An older bridge only
+// says in its task list which tasks are waiting, so a task whose saved copy may
+// be out of date or incomplete is read from it. One that can't be read is named,
+// never silently left out.
 import { readTaskRecord } from "../trackerCache.js";
 import { changedSince } from "../trackerModel.js";
+import { alertRequestRows, sameSource } from "./alertRequests.js";
 import { fromDevices } from "./context.js";
-import { askedExactly, pendingTaskAsks, taskDetail } from "./dataReads.js";
+import { askedExactly, pendingTaskAsks, savedOriginal, taskDetail } from "./dataReads.js";
 
 const MOST_READS = 40;
 /** Voice gives up on a whole request after 12 seconds. */
@@ -16,6 +19,7 @@ const keyOf = ({ target }) => taskKey(target.deviceId, target.projectId, target.
 const requestRows = (row, asks) => asks.map((entry) => ({
   ...row, key: `request:${row.key}:${entry.id}`, kind: "request", requestId: entry.id,
   text: entry.body, author: entry.author?.kind, pendingSet: askedExactly(asks),
+  answeredBy: "comment", page: { ...row.target.route, commentId: entry.id },
 }));
 
 export const isRequest = ({ kind }) => kind === "request";
@@ -63,11 +67,8 @@ async function readRequests(waiting, listed, lifetime) {
   return waiting.flatMap((row) => asked.has(row) ? requestRows(row, asked.get(row)) : [row]);
 }
 
-/**
- * A row for each pending request, in the order of the tasks. A waiting task Build
- * could not read stands in its own place, as a row of kind `task`.
- */
-export function pendingRequests({ taskRows, taskLists, lifetime }) {
+/** The requests older bridges keep as comments, in the order of the tasks. */
+function commentRequests({ taskRows, taskLists, lifetime }) {
   const listed = new Map(taskLists.flatMap(({ project, tasks }) =>
     tasks.map((task) => [taskKey(project.deviceId, project.id, task.id), task])));
   // A task looked up by number may not be on any saved list.
@@ -75,10 +76,33 @@ export function pendingRequests({ taskRows, taskLists, lifetime }) {
   const read = (rows) => readRequests(rows.filter(mayWait), listed, lifetime);
   return {
     all: () => read(taskRows),
-    /** Of the task that a row, a task or one of its requests, is about: the
+    of: ({ target }) => read(taskRows.filter(({ key }) => key === target.key)),
+  };
+}
+
+const withOriginal = async (row) => ({ ...row, body: row.body ?? await savedOriginal(row) });
+
+/** The requests in the alert cache, each with the message it was raised with
+ * where that is saved too. Reading them asks no bridge. */
+function alertRequests(sources, alerts) {
+  const rows = alertRequestRows(sources, alerts);
+  const read = (wanted) => Promise.all(wanted.map(withOriginal));
+  return { all: () => read(rows), of: (row) => read(rows.filter(sameSource(row))) };
+}
+
+/**
+ * A row for each pending request. A waiting task Build could not read stands in
+ * its own place, as a row of kind `task`.
+ */
+export function pendingRequests({ sources, alerts, taskLists, lifetime }) {
+  const inAlerts = alertRequests(sources, alerts);
+  const inComments = commentRequests({ taskRows: sources.tasks.filter(({ target }) => !alerts.keptOn(target.deviceId)), taskLists, lifetime });
+  return {
+    all: async () => [...await inAlerts.all(), ...await inComments.all()],
+    /** Of the task or agent that a row, or one of its requests, is about: the
      * requests as `rows`, and the task as `unread` when it could not be read. */
-    async of({ target }) {
-      const entries = await read(taskRows.filter(({ key }) => key === target.key));
+    async of(row) {
+      const entries = await (alerts.keptOn(row.target.deviceId) ? inAlerts : inComments).of(row);
       return { rows: entries.filter(isRequest), unread: entries.filter((entry) => !isRequest(entry)) };
     },
   };

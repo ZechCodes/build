@@ -3,7 +3,7 @@
 // Voice reading, answering and reviewing tasks through the app's own requests,
 // to a bridge whose greeting is the real one. HTTPS carries a task read only in
 // its plain form, so a task nobody had opened could not be read at all (#1950).
-import { ask, askedOf, dialog, everyTransport, openPage, PERMISSIONS, press, publishedReview, taskBridge,
+import { ask, askedOf, dialog, everyTransport, openPage, PERMISSIONS, press, publishedReview, olderTaskBridge,
   TRANSPORTS, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
 import { expect, it, vi } from "vitest";
 import { columns } from "./trackerWireFixture.js";
@@ -13,7 +13,7 @@ import { taskAddress, writeTasksRecord } from "../src/core/trackerCache.js";
 
 it.each(everyTransport(["never opened", "opened"]))("reads a task over %s that was %s", async (transport, before) => {
   const detail = waitingTask(7, "Retry uploads", [ask("tc-1", "Three tries or five?")]);
-  const server = taskBridge(detail);
+  const server = olderTaskBridge(detail);
   const call = await voiceOn(server, { transport });
   if (before === "opened") await openPage(detail);
 
@@ -25,7 +25,7 @@ it.each(everyTransport(["never opened", "opened"]))("reads a task over %s that w
 
 it.each(everyTransport(PERMISSIONS))("answers a request over %s with %s permission, on a task never opened", async (transport, permission) => {
   voiceSettings().permissions.answer = permission;
-  const server = taskBridge(waitingTask(7, "Retry uploads", [ask("tc-1", "Three tries or five?")]));
+  const server = olderTaskBridge(waitingTask(7, "Retry uploads", [ask("tc-1", "Three tries or five?")]));
   const call = await voiceOn(server, { transport });
   await call.thenUserSpeaks("read_task", { task: "retry uploads" });
 
@@ -40,7 +40,7 @@ it.each(everyTransport(PERMISSIONS))("answers a request over %s with %s permissi
 });
 
 it.each(TRANSPORTS)("asks the user to confirm a verdict over %s on a task never opened", async (transport) => {
-  const server = taskBridge(waitingTask(7, "Retry uploads", []));
+  const server = olderTaskBridge(waitingTask(7, "Retry uploads", []));
   server.reviews.set("task-7", publishedReview("task-7", 2));
   const call = await voiceOn(server, { transport });
 
@@ -55,7 +55,7 @@ it.each(TRANSPORTS)("lists every request over %s, whether or not its task was op
   const unopened = waitingTask(2, "Delete snapshots", [ask("tc-2", "All of them?"), ask("tc-3", "Tonight?")]);
   const quiet = waitingTask(3, "Sort the shelf", []);
   quiet.task.has_pending_asks = false;
-  const server = taskBridge(opened, unopened, quiet);
+  const server = olderTaskBridge(opened, unopened, quiet);
   const call = await voiceOn(server, { transport });
   await openPage(opened);
 
@@ -77,7 +77,7 @@ const INCOMPLETE_COPIES = {
 it.each(Object.keys(INCOMPLETE_COPIES))("lists every request of a task whose saved copy %s", async (kind) => {
   const waiting = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?"), ask("tc-2", "Which font?")]);
   waiting.task.updated_at = "2026-08-21T12:00:00Z";
-  const call = await voiceOn(taskBridge(waiting));
+  const call = await voiceOn(olderTaskBridge(waiting));
   const { task, ...window } = INCOMPLETE_COPIES[kind];
   await writeCached(taskAddress(deviceId, "relay", "task-1"),
     { ...window, task: { ...waiting.task, ...task }, timeline: waiting.timeline.slice(1) });
@@ -89,14 +89,14 @@ it.each(Object.keys(INCOMPLETE_COPIES))("lists every request of a task whose sav
 
 it("leaves out a task that is no longer waiting", async () => {
   const done = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
-  const server = taskBridge(done);
+  const server = olderTaskBridge(done);
   const call = await voiceOn(server);
   server.tasks.set("task-1", { task: { ...done.task, has_pending_asks: false }, timeline: [ask("tc-1", "Blue or green?", { ask_pending: false })] });
   await expect(call("list_requests")).resolves.toEqual({ status: "looked_up", total: 0, rows: [] });
 });
 
 it("names a waiting task it could not read, and says its request is missing", async () => {
-  const server = taskBridge(waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]),
+  const server = olderTaskBridge(waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]),
     waitingTask(2, "Delete snapshots", [ask("tc-2", "All of them?")]));
   server.failing.add("task-2");
   const call = await voiceOn(server);
@@ -109,7 +109,7 @@ it("names a waiting task it could not read, and says its request is missing", as
 
 it.each(TRANSPORTS)("doesn't wait on a task that is never answered over %s", async (transport) => {
   const opened = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
-  const server = taskBridge(opened, waitingTask(2, "Delete snapshots", [ask("tc-2", "All of them?")]));
+  const server = olderTaskBridge(opened, waitingTask(2, "Delete snapshots", [ask("tc-2", "All of them?")]));
   const asked = Promise.withResolvers();
   server.operations["tasks.get"] = () => { asked.resolve(); return new Promise(() => {}); };
   const call = await voiceOn(server, { transport });
@@ -129,7 +129,7 @@ it.each(TRANSPORTS)("doesn't wait on a task that is never answered over %s", asy
 
 it("answers a listed request by its ID, and says so when it can't be read again", async () => {
   const asked = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?"), ask("tc-2", "Which font?")]);
-  const server = taskBridge(asked);
+  const server = olderTaskBridge(asked);
   const call = await voiceOn(server);
   const { rows } = await call.thenUserSpeaks("list_requests");
   const { id } = rows.find(({ request }) => request === "Which font?");
@@ -142,7 +142,7 @@ it("answers a listed request by its ID, and says so when it can't be read again"
 });
 
 it("says it could not read a task, rather than that anything changed", async () => {
-  const server = taskBridge(waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]));
+  const server = olderTaskBridge(waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]));
   server.failing.add("task-1");
   server.reviews.set("task-1", publishedReview("task-1", 1));
   const call = await voiceOn(server);
@@ -155,7 +155,7 @@ it("says it could not read a task, rather than that anything changed", async () 
 });
 
 it("says it could not read a review, or that there is none", async () => {
-  const server = taskBridge(waitingTask(1, "Pick the logo", []));
+  const server = olderTaskBridge(waitingTask(1, "Pick the logo", []));
   const call = await voiceOn(server);
   const verdict = { task: "#1", revision: 1, verdict: "approve" };
   await expect(call("submit_verdict", verdict)).resolves.toMatchObject({ error: "review_not_open" });
@@ -169,7 +169,7 @@ it("says it could not read a review, or that there is none", async () => {
 it("sends no reply when the request changes, or can't be read, after the user approves", async () => {
   voiceSettings().permissions.answer = "ask";
   const asked = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
-  const server = taskBridge(asked);
+  const server = olderTaskBridge(asked);
   const call = await voiceOn(server);
   await call.thenUserSpeaks("list_requests");
   const answerWhile = async (change) => {
@@ -187,7 +187,7 @@ it("sends no reply when the request changes, or can't be read, after the user ap
 });
 
 it("submits no verdict on a revision other than the one the user heard", async () => {
-  const server = taskBridge(waitingTask(1, "Pick the logo", []));
+  const server = olderTaskBridge(waitingTask(1, "Pick the logo", []));
   server.reviews.set("task-1", publishedReview("task-1", 2));
   const call = await voiceOn(server);
   await expect(call("submit_verdict", { task: "#1", revision: 1, verdict: "approve" }))
@@ -202,7 +202,7 @@ it("submits no verdict on a revision other than the one the user heard", async (
 });
 
 it("submits no verdict when another review replaces the one the user approved", async () => {
-  const server = taskBridge(waitingTask(1, "Pick the logo", []));
+  const server = olderTaskBridge(waitingTask(1, "Pick the logo", []));
   const review = publishedReview("task-1", 1);
   server.reviews.set("task-1", review);
   const call = await voiceOn(server);
@@ -217,7 +217,7 @@ it("submits no verdict when another review replaces the one the user approved", 
 it("still asks the user when the request can't be read a second time, and checks it before replying", async () => {
   voiceSettings().permissions.answer = "ask";
   const asked = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
-  const server = taskBridge(asked);
+  const server = olderTaskBridge(asked);
   const call = await voiceOn(server);
   await call.thenUserSpeaks("list_requests");
   await writeTasksRecord(deviceId, "relay", { tasks: [{ ...asked.task, updated_at: "2026-08-21T11:00:00Z" }], columns: columns() });

@@ -7,6 +7,7 @@
 // `acknowledged` lists the ones the bridge accepted. An attempt without an
 // answer is looked up on the task. It is never simply sent again.
 import { readUiRecord, updateUiRecord } from "./localUiStore.js";
+import { refusedByBridge } from "./bridgeApi/index.js";
 import { ANSWER_TIMEOUT_MS } from "./sessionRpc.js";
 import { messageOf } from "./text.js";
 
@@ -16,7 +17,6 @@ const NOT_SAVED = "This browser could not save the review's progress.";
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const canonical = (value) => value ? Object.entries(value).filter(([, held]) => held != null).sort(([a], [b]) => a.localeCompare(b)) : [];
 const sameFields = (left, right) => same(canonical(left), canonical(right));
-const refusedByBridge = (error) => Boolean(error?.bridgeRefusal || error?.cause?.bridgeRefusal);
 const neverSent = (error) => error?.uncertain === false && (!error.timedOut || error.deadline === "admission");
 /** An internal refusal can follow a stored comment, so it is looked up too. */
 const notApplied = (error) => refusedByBridge(error) ? codeOf(error) !== "internal" : neverSent(error);

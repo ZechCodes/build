@@ -10,6 +10,8 @@ import { tasksAddress, tasksRecord } from "../src/core/trackerCache.js";
 import { createUpdateLedger } from "../src/core/voiceAgent/updateModel.js";
 import { spokenUpdateChoices } from "../src/core/voiceAgent/updateRows.js";
 import { followWorkUpdates } from "../src/core/voiceAgent/updateSources.js";
+import { startResolving, stopResolving, writeAlerts, writeOpenAlerts } from "../src/core/alertCache.js";
+import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
 
 vi.mock("../src/core/cacheSync.js", () => ({ syncDevice: async () => true, routeChanged() {} }));
 
@@ -127,4 +129,72 @@ describe("work from before voice started, arriving late", () => {
       await writeTower(old(1), beforeVoice, done(3, { done_at: at(offset + 1000) }));
       await vi.waitFor(() => expect(kinds()).toEqual(["finished Task 3: Title 3"]));
     });
+});
+
+describe("asks, on a device that keeps alerts", () => {
+  const ask = (fields = {}) => alertOf({ created_at: at(1000), ...fields });
+  const heard = async () => { await settled(); return kinds(); };
+  beforeEach(async () => {
+    await cacheAlertSupport(deviceId);
+    await vi.waitFor(() => expect(sources()).toContain("asks:laptop"));
+  });
+
+  it("hears each one the user holds, once", async () => {
+    await writeAlerts(deviceId, [ask({ title: "Builder" })]);
+    expect(await heard()).toEqual(["decision Builder"]);
+    await writeAlerts(deviceId, [ask({ title: "Second" })]);
+    expect(await heard()).toEqual(["decision Second"]);
+  });
+
+  it("leaves out updates, what an owner holds and what a snooze holds back", async () => {
+    await writeRow({ unread_count: 0, snooze: { until: at(HOUR) } });
+    await settled();
+    await writeAlerts(deviceId, [ask({ kind: "update", source: { kind: "agent", agent_id: "agent-3" } }),
+      ask({ holder: { kind: "agent", agent_id: "agent-2" }, source: { kind: "agent", agent_id: "agent-3" } }), ask()]);
+    expect(await heard()).toEqual([]);
+  });
+
+  it("stays silent about old ones when their list arrives late", async () => {
+    await writeOpenAlerts(deviceId, { revision: 9000, alerts: [ask({ created_at: LONG_AGO }), ask({ created_at: LONG_AGO, title: "Two" })] });
+    expect(await heard()).toEqual([]);
+  });
+
+  it("drops one being answered, and does not say it again if the answer fails", async () => {
+    const waiting = ask();
+    await writeAlerts(deviceId, [waiting]);
+    await settled();
+    expect(ledger.waiting()).toBe(true);
+    await startResolving(deviceId, waiting.id, { verb: "answer", operationId: "op-1", answer: { text: "Yes" } });
+    expect(await heard()).toEqual([]);
+    await stopResolving(deviceId, waiting.id, "op-1");
+    expect(await heard()).toEqual([]);
+  });
+
+  it("does not also take a task's ask from its row", async () => {
+    await writeTasks(done(1), task(2, { has_pending_asks: true, updated_at: at(1000) }));
+    expect(await heard()).toEqual([]);
+  });
+
+  it("holds none once voice stops following the device", async () => {
+    await writeAlerts(deviceId, [ask()]);
+    await settled();
+    expect(ledger.waiting()).toBe(true);
+    stop();
+    expect(ledger.waiting()).toBe(false);
+  });
+
+  it("starts over silently after the cache is cleared", async () => {
+    await wipeCache();
+    await settled();
+    await writeProjects();
+    await cacheAlertSupport(deviceId);
+    await writeAlerts(deviceId, [ask({ created_at: LONG_AGO })]);
+    expect(await heard()).toEqual([]);
+  });
+});
+
+it("hears an older bridge's request from its task, as before", async () => {
+  await writeTasks(done(1), task(2, { has_pending_asks: true, updated_at: at(1000) }));
+  await settled();
+  expect(kinds()).toEqual(["decision Task 2: Title 2"]);
 });

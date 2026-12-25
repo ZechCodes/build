@@ -10,6 +10,7 @@ import { onNavigationCommitted } from "../navigationLifetime.js";
 import { navigationCatalog } from "../navigationModel.js";
 import { subscribeFeed } from "../taskFeed.js";
 import { readTasksRecord } from "../trackerCache.js";
+import { alertsFor } from "./alertRequests.js";
 import { mostThatFit } from "./listAnswers.js";
 import { createOpenHistory } from "./openHistory.js";
 import { livesIn, placedRows } from "./voiceRows.js";
@@ -116,14 +117,14 @@ export function createVoiceContext() {
     const scoped = scopeFeed(feed, ids);
     const projects = scoped.projects.filter((project) => !projectIsArchived(project));
     const catalog = navigationCatalog(scoped, { devices: voiceDevices(settings), route: App.route });
-    const [taskLists, environmentLists] = await Promise.all([
-      tasks ? projectTaskLists(projects.slice(0, PROJECT_LIMIT), ids) : [], fromDevices(ids, listEnvironments)]);
+    const [taskLists, environmentLists, alerts] = await Promise.all([
+      tasks ? projectTaskLists(projects.slice(0, PROJECT_LIMIT), ids) : [], fromDevices(ids, listEnvironments), alertsFor(ids)]);
     const { uncachedProjects, ...rows } = globalSearchSources({ feed: scoped, catalog, taskLists });
     const environments = environmentLists.flatMap((list) => list.rows);
     return {
-      devices, taskLists,
+      devices, taskLists, alerts,
       hidden: devices.length < App.devices.length && `The user's settings let voice see only ${devices.map(({ name }) => name).join(", ") || "no device"}.`,
-      sources: placedRows(rows, { devices, projects: scoped.projects, environments, taskLists }),
+      sources: placedRows(rows, { devices, projects: scoped.projects, environments, taskLists, asking: alerts.asking }),
       unloaded: unloadedDevices(scoped, devices, environmentLists),
       projectsWithoutTasks: tasks ? uncachedProjects + Math.max(0, projects.length - PROJECT_LIMIT) : projects.length,
     };
@@ -178,18 +179,20 @@ function unsureContext(unsure, describe) {
     note: changed.map(([, { note }]) => note).join(" ") };
 }
 
-export function currentBuildContext({ sources, onScreen, unsure, describe, sharedSelection }) {
+export function currentBuildContext({ sources, alerts, onScreen, unsure, describe, sharedSelection }) {
   const { projects: project, workspaces: workspace, tasks, agents: agent } = onScreen;
   const task = tasks ?? sources.tasks.find((row) => row.key === selectedConversationKey());
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
-  const waiting = sources.tasks.filter((row) => row.waiting);
+  const [waiting, asking] = [sources.tasks, sources.agents].map((rows) => rows.filter((row) => row.waiting));
   const describeCurrent = (row) => row ? describe(row) : null;
   const context = {
     project: describeCurrent(project), workspace: describeCurrent(workspace),
     task: describeCurrent(task), agent: describeCurrent(agent),
     ...unsureContext(unsure, describe),
     selection: selection ? { start: selection.line_start, end: selection.line_end, ...(sharedSelection && { text: sharedSelection }) } : null,
-    tasks_waiting_on_user: waiting.length,
+    ...(alerts.everywhere && { requests_waiting_on_user: alerts.asks.length }),
+    tasks_waiting_on_user: waiting.length, ...(asking.length && { agents_waiting_on_user: asking.length }),
   };
-  return mostThatFit(waiting.map(describe), (shown) => ({ status: "looked_up", ...context, waiting_tasks: shown }));
+  return mostThatFit([...waiting, ...asking].map(describe), (shown) => ({ status: "looked_up", ...context,
+    waiting_tasks: shown.slice(0, waiting.length), ...(asking.length && { waiting_agents: shown.slice(waiting.length) }) }));
 }

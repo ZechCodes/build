@@ -63,6 +63,8 @@ mod session_summaries;
 mod snapshot_projection;
 mod streams;
 mod tasks;
+#[cfg(any(test, feature = "testing"))]
+mod testing;
 mod tracker;
 mod transactions;
 mod updates;

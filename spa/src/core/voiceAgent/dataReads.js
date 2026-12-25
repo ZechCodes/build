@@ -68,16 +68,44 @@ async function pullTask({ deviceId, projectId, taskId }, lifetime, commit) {
 
 const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && answer.task.project_id === projectId;
 
+/** The saved end of a chat, or null when it is of an earlier conversation. */
+async function savedWindow(target) {
+  if (!target.conversationId || !target.threadId) return null;
+  const window = (await readCached(threadCacheAddress(target)))?.value;
+  return window?.thread_id === target.threadId ? window : null;
+}
+
+/** The saved end of a chat, read from its device when it lacks what is needed. */
+async function threadWindow(target, lifetime, commit, hasNeeded = () => true) {
+  if (!target.conversationId || !target.threadId) return null;
+  const previous = await savedWindow(target);
+  if (previous && hasNeeded(previous)) return previous;
+  await syncThreadWindow({ ...target, address: threadCacheAddress(target), active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
+  return savedWindow(target);
+}
+
+const messageIn = (window, messageId) =>
+  window?.items.find(({ type, data }) => type === "message" && data.id === messageId)?.data.body;
+
+/** The whole text of one message in a chat, or nothing when it is not at hand. */
+export async function threadMessage(target, messageId, lifetime, commit) {
+  const has = (window) => messageIn(window, messageId) !== undefined;
+  return messageIn(await threadWindow(target, lifetime, commit, has).catch(() => null), messageId);
+}
+
+/** The whole text of one comment in a task's timeline. */
+export const commentIn = (detail, commentId) => detail?.timeline?.find(({ id }) => id === commentId)?.body;
+
+/** The whole comment or message a request was raised with, when the app has it
+ * saved. This asks no device. */
+export async function savedOriginal({ target, sourceId, chat }) {
+  if (target.taskId) return commentIn(await readTaskRecord(target.deviceId, target.projectId, target.taskId), sourceId);
+  return chat ? messageIn(await savedWindow(chat), sourceId) : undefined;
+}
+
 export async function recentMessages(target, lifetime, commit) {
-  if (!target.conversationId || !target.threadId) return { error: "conversation_unavailable" };
-  const address = threadCacheAddress(target);
-  const cached = () => readCached(address).then((record) => record?.value);
-  const previous = await cached();
-  if (!previous) {
-    await syncThreadWindow({ ...target, address, active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
-  }
-  const window = previous ?? await cached();
-  if (!window || window.thread_id !== target.threadId) return { error: "conversation_unavailable" };
+  const window = await threadWindow(target, lifetime, commit);
+  if (!window) return { error: "conversation_unavailable" };
   const messages = window.items.filter((item) => item.type === "message" && !isDismissedPost(item) && !isProvisionalItem(item))
     .slice(-LATEST).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
     .filter(({ text }) => text);

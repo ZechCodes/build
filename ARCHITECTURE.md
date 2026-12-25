@@ -2004,7 +2004,9 @@ refusal gives as `choices` and an empty search as `closest`, apart from its
 `rows`. They are only offered: voice never acts on one or opens it. That takes
 the user's press, or another call with its ID or exact name. `get_context` counts
 the tasks waiting on the user and names as many of them as fit, as
-`waiting_tasks`. `send_instruction`
+`waiting_tasks`. Where every device keeps alerts it also counts the requests
+(`requests_waiting_on_user`), and names the agents asking in their own chats, as
+`waiting_agents`. `send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user
 was speaking. If the open chat changed between then and the call, nothing is sent
 and the model is told to ask which of the two is meant (`open_chat_changed`). The
@@ -2075,36 +2077,67 @@ such a question also clears the flag until the next line is sent; declining,
 dismissing or ignoring it does not. Calls marked `unprompted` are still
 refused. Loud speech in the background still counts as the user.
 
-Voice may answer a task's request only if the user can have heard it, on Always
-and Ask alike. `requestMemory.js` records each request a tool result gave the
-model in this session, and `controller.js` records when the user last spoke or
-pressed push to talk. A reply clears every request waiting on its task, so all
-of them must have been given before that moment. Otherwise `requestDirectory.js`
-sends nothing and returns `request_changed` with the ones the user missed. Only
-a whole request counts (`requestText.js`). A list gives the first 160 bytes and
-marks a longer one `request_cut`; `read_task`, by task or by the request's ID,
-and `request_changed` give it in full. One over 3,000 bytes is never given in
-full, so voice refuses to answer it (`request_too_long`) and the user answers it
-in Build. Opening a request on screen, a spoken update or approving a
+On a device that keeps alerts, a **request** is an open ask the user holds.
+`alertRequests.js` takes them from the alert cache (`alertStore.js`), as the
+alerts panel does, so the two always agree: asks in an agent's own chat and on
+finished tasks are there, and those that went to an owner because their source
+is muted are not. A snoozed source's ask is listed, as in the panel. Updates are
+only counted, in a note that they need no answer. `requestAnswers.js` answers
+through the panel's own `alertActions.js` `answerAlertAloud`, with the spoken words
+or the options chosen, and that ends the one ask it names. If somebody settled
+it first, voice gets `request_already_ended` and how it ended. A refusal gives
+the bridge's reason. A lost reply is `unknown`, and trying again sends the same
+operation id. An older bridge keeps requests as comments: `pendingRequests.js`
+reads them from its tasks, the answer is a `tasks.comment`, and that comment
+clears every request waiting on the task, which the confirmation says.
+`open_request` opens the task or chat the request is in, on that alert.
+
+Voice may answer a request only if the user can have heard it, on Always and Ask
+alike. `requestMemory.js` records each request a tool result gave the model in
+this session, and `controller.js` records when the user last spoke or pressed
+push to talk. The request must have been given before that moment, and on an
+older bridge so must every other one on its task. Otherwise
+`requestDirectory.js` sends nothing and returns what the user missed, as
+`request_not_heard` (`request_changed` on an older bridge). Only a whole request
+counts (`requestText.js`). A list gives the first 160 bytes and marks a longer
+one `request_cut`; `read_task`, by task or by the request's ID, and the refusal
+give it in full. An alert has only one line of the message it was raised with,
+or a line about it, so the line alone never counts as whole. Voice adds the
+original comment or message from the saved task or chat, or `read_task` reads it
+from the device. Until then the request is marked `request_cut`, and answering it
+is refused (`request_cut_short`). A request over 3,000 bytes is never given in
+full (`request_too_long`). The user answers in Build when the original can't be
+read or is too long. Opening a request on screen, a spoken update or approving a
 question does not count as hearing it. The model being given a request does not
 prove it was read aloud correctly.
 
 `voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
-connected and reads the same cached tasks and agents as the Inbox
+connected and reads the same cached tasks, agents and alerts as the Inbox
 (`updateSources.js`). `updateModel.js` holds what counts as an update. The first
 read of each source is silent, and after that a watched, unread, unsnoozed
 task or agent is news once per version, if it last changed after voice started.
 A list that catches up late is therefore silent. `bridgeClock.js` holds the
 offset of each device's clock, so both times are read on the clock of the
-device that reported the change. Updates gather for 3 s, then wait for
-1.5 s of quiet and at least 15 s since the last summary. Nothing is spoken or
-shown during Hold or push to talk. What is waiting is checked again just before
-speaking, so releasing Hold gives one summary of what is still true. The spoken
-line holds only counts and task numbers. Titles and agent names are other
-people's text, so they appear only in the notice, below the exact words. The
-notice appears even if the bridge can't speak the line. App settings → Voice
-agent has a Spoken or Off choice for each kind (`updateRows.js`). A kind with no
-saved choice is spoken, and an invalid saved choice counts as Off.
+device that reported the change.
+
+On a device that keeps alerts, each open ask the user holds is news once, by its
+alert ID, if it was raised after voice started. The asks come from the same
+cached alerts the bubbles count, so an ask from a muted or snoozed source isn't
+spoken, and `update` alerts never are. One that is cleared or answered before
+voice gets to it is dropped. An ask speaks for the message or review it came
+with, which isn't announced as well. More than three new asks, or several from
+one task or agent, are given as a count. A device without alerts reports a
+task's decision from its cached task instead.
+
+Updates gather for 3 s, then wait for 1.5 s of quiet and at least 15 s since the
+last summary. Nothing is spoken or shown during Hold or push to talk. What is
+waiting is checked again just before speaking, so releasing Hold gives one
+summary of what is still true. The spoken line holds only counts and task
+numbers. Titles and agent names are other people's text, so they appear only in
+the notice, below the exact words. The notice appears even if the bridge can't
+speak the line. App settings → Voice agent has a Spoken or Off choice for each
+kind (`updateRows.js`). A kind with no saved choice is spoken, and an invalid
+saved choice counts as Off.
 
 The model judges what it hears and may ignore speech that was meant for it. The
 bridge then sends a page that takes notices `build.speech_ignored` with an `id`, and `spoken: false` if the
@@ -10359,7 +10392,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 | Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
-| Answers | `alertActions.js`, `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
+| Answers | `alertActions.js` (the voice agent's too), `alertDrafts.js`, `alertUnsent.js` (the words when one did not go through) |
 | Levels | `attentionLevel.js` (names, bells and menu), `levelChanges.js` (sending), `taskLevelControl.js` (a task's menu on its page and in its chat), `levelField.js` (the choice on create forms) |
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
@@ -10373,8 +10406,9 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   message at 200 characters, so this file also ends a cut line at a whole word
   with "…" and closes or drops the markdown left open.
 - **Answers.** The alert leaves every surface at once. A failure brings it back
-  with the draft and says it was not sent, and a retry of the same answer reuses
-  its operation id. If someone settled it first, the panel says how. Half-written
+  with the draft and says it was not sent. After a refusal the next try is a new
+  operation; without a reply, a retry of the same answer reuses its operation
+  id. If someone settled it first, the panel says how. Half-written
   answers are kept per alert in this browser. `alerts.changed` can end the alert
   before the reply arrives, and does not say whose operation did it, so the
   panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
@@ -10386,7 +10420,9 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   there: a notice in the panel leads back (`standOnUnsent` in
   `alertPanelModel.js`). The words are in `alertUnsent.js` and never carry the
   error's own text. `announcer.js` tells a screen reader once, from
-  `alertActions.js`; the panel's own copies are not live regions.
+  `alertActions.js`; the panel's own copies are not live regions. An answer the
+  user spoke is told by voice instead, once. When it goes through, words they
+  had half-written in the panel stay as a draft, with no `unsent`.
 - **Bubbles.** Orange "?" for an ask, else "!" for an update, else the unread
   number. The accessible name always says the kind and count. Reading clears
   only the number.

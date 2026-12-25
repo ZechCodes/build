@@ -1,12 +1,11 @@
 import { captureDeviceGreeting, knownDeviceContext } from "../deviceContexts.js";
-import { captureTaskAction, dispatchTaskAction } from "../taskActionDispatch.js";
 import { confirmReviewVerdict, reviewVerdictLabel } from "../taskReviewVerdictConfirm.js";
 import { readTaskReviewDraft, submitVoiceReviewBatch } from "../taskReviewBatch.js";
 import { isFinished } from "../trackerModel.js";
 import { postSubmission } from "../threadSend.js";
-import { sameOpenAsk } from "./readTools.js";
-import { reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+import { reviewMetadata, taskDetail } from "./dataReads.js";
 import { refused } from "./refusals.js";
+import { requestPlan } from "./requestAnswers.js";
 import { watchVoiceSettings } from "./settings.js";
 
 const blocked = (error) => ({ error });
@@ -93,43 +92,6 @@ function sentTo(outcome, row, directory) {
 
 const chatStillCurrent = (row, { controller, choice, greeting }) => greeting.current()
   && controller.identity.threadId === row.target.threadId && controller.choice().revision === choice.revision;
-
-async function replyToRequest(row, args, lifetime, commit) {
-  const target = row.target;
-  const latest = await taskDetail(target, lifetime, commit, { live: true });
-  if (!latest) return refused("request_not_read");
-  if (isFinished(latest.value.task) || !sameOpenAsk(latest.value, row)) return refused("request_changed");
-  const callRpc = voiceRpc(target, lifetime, commit, (support) => support?.reviews?.comments);
-  const authority = captureTaskAction({ ...target, task: latest.value.task, callRpc });
-  try {
-    const answer = await dispatchTaskAction(authority, "tasks.comment", {
-      task_id: target.taskId, reply_to: row.requestId, body: args.text,
-    });
-    return answer?.comment_id || answer?.comment?.id ? { status: "answered" } : { status: "unknown" };
-  } catch {
-    // A comment's result can be lost after the bridge commits. Recheck the
-    // timeline once. Never replay a reply from the model.
-    return findAcceptedReply(row, args, lifetime, commit);
-  }
-}
-
-async function findAcceptedReply(row, args, lifetime, commit) {
-  const observed = await taskDetail(row.target, lifetime, commit, { live: true });
-  const matched = observed?.value.timeline.some((entry) => entry.author?.kind === "user"
-    && entry.reply_to === row.requestId && entry.body === args.text);
-  return { status: matched ? "answered" : "unknown" };
-}
-
-function requestPlan(row, args, lifetime, directory) {
-  if (row.author !== "agent") return blocked("open_request_in_build");
-  return {
-    title: "Answer an approval request", target: row.qualified, detail: `${row.text}\n\nReply\n${args.text}`,
-    change: [row.key, args.text],
-    warning: row.pendingSet.length > 1 ? `This reply also clears ${row.pendingSet.length - 1} earlier pending requests on this task.` : "",
-    revalidate: () => directory.currentRow(row),
-    execute: (commit) => replyToRequest(row, args, lifetime, commit),
-  };
-}
 
 function publishedSnapshot(review) {
   const id = review?.pull_request?.latest_published_snapshot_id;

@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.72.0");
+    expect(versions.current).toBe("3.73.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -546,11 +546,16 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(levels.api_version).toBe("3.69.0");
     expect(levels.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
     // 3.70.0 says where the user's own messages are.
-    expect(manifest.api_version).toBe("3.70.0");
-    expect(manifest.capabilities).toEqual([...levels.capabilities, "thread.user_messages"].sort());
+    const marks = readJson(`${apiDirectory}history/verbs-3.70.json`);
+    expect(marks.api_version).toBe("3.70.0");
+    expect(marks.capabilities).toEqual([...levels.capabilities, "thread.user_messages"].sort());
     // 3.72.0 turns recordings into text on the device; 3.71.0 is Voice's.
     const transcription = ["transcription", ...["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`)];
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...transcription].sort());
+    expect(manifest.api_version).toBe("3.72.0");
+    expect(manifest.capabilities).toEqual([...marks.capabilities, ...transcription].sort());
+    // 3.73.0 installs Build's own transcription engine.
+    const engine = ["transcription.engine", ...["cancel", "install", "remove", "status"].map((name) => `transcription.engine_${name}`)];
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...engine].sort());
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

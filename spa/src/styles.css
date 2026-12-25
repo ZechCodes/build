@@ -571,6 +571,12 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .transcription-key input { flex:1 1 0; min-width:0; }
 .transcription-key .btn { flex:none; }
 .transcription-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.transcription-actions:not(:has(> :not([hidden]))) { display:none; }
+.transcription-download { display:flex; gap:10px; align-items:center; font-size:13px; }
+.transcription-download[hidden] { display:none; }
+.transcription-download progress { flex:1 1 0; min-width:0; accent-color:var(--accent); }
+.transcription-form details { font-size:13px; }
+.transcription-form details ul { margin:6px 0 0; padding-left:18px; overflow-wrap:anywhere; }
 .rift-install { margin-top:4px; max-width:520px; }
 .rift-install p { margin:0 0 8px; overflow-wrap:anywhere; }
 .rift-install p:empty { display:none; }

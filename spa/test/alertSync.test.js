@@ -231,6 +231,59 @@ describe("a page reopened after the push that ended its alert", () => {
   });
 });
 
+describe("a place whose level was never cached", () => {
+  const onTask = (id = "task-far") => alertOf({ source: { kind: "task", task_id: id, comment_id: "tc-1" },
+    place: { project_id: "proj-1", task_ids: [id] } });
+  const detail = (level) => ({ task: { id: "task-far", project_id: "proj-1", number: 9, title: "Far", body: "", status: "todo", level,
+    watched: level === "messages", secrets: [], attachments: [] }, timeline: [] });
+  const asks = () => bubbles.alertsOnDevices([deviceId]).asks;
+  beforeEach(() => store.loadAlerts([deviceId]));
+  const reads = (call, method) => call.mock.calls.filter(([name]) => name === method).length;
+
+  it("counts until the muted task's level is read, then leaves the bubbles", async () => {
+    const hold = deferred();
+    const call = await connect({ "alerts.list": () => page([onTask()], 20), "tasks.secretDetail": () => hold.promise });
+    await vi.waitFor(() => expect(reads(call, "tasks.secretDetail")).toBe(1));
+    await vi.waitFor(() => expect(asks()).toBe(1));
+    hold.resolve(detail("muted"));
+    await vi.waitFor(() => expect(asks()).toBe(0));
+    expect(store.openAlertsOn(deviceId)).toHaveLength(1);
+  });
+
+  it("asks again with the next read of the alerts when the task could not be read", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let refused = true;
+    const alert = onTask();
+    const call = await connect({ "alerts.list": () => page([alert], 20),
+      "tasks.secretDetail": () => { if (refused) throw new Error("busy"); return detail("muted"); } });
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+    await vi.waitFor(() => expect(asks()).toBe(1));
+    refused = false;
+    push({ project_id: "proj-1", revision: 41, alerts: [], truncated: true });
+    await vi.waitFor(() => expect(asks()).toBe(0));
+    expect(reads(call, "tasks.secretDetail")).toBe(2);
+  });
+
+  it("reads nothing when the cache says the level, or an agent holds the alert", async () => {
+    await writeCached(tasksAddress(deviceId, "proj-1"), tasksRecord([{ id: "task-far", number: 9, title: "Far", level: "muted" }], []));
+    const call = await connect({ "alerts.list": () => page([onTask(), { ...onTask("task-other"), holder: { kind: "agent", agent_id: "owner" } }], 20) });
+    await vi.waitFor(async () => expect(await openIds()).toHaveLength(1));
+    await new Promise((done) => { setTimeout(done, 20); });
+    expect(reads(call, "tasks.secretDetail")).toBe(0);
+    expect(asks()).toBe(0);
+  });
+
+  it("reads a project agent's level from its project's roster", async () => {
+    await writeCached({ deviceId, entityId: "", kind: "projects" }, [{ id: "proj-1", entity_id: "chat-1", name: "One" }]);
+    const agent = { id: "agent-far", level: "muted", watched: false };
+    const call = await connect({ "agent.list": () => ({ entity_id: "chat-1", pinned_agent_id: null, agents: [agent] }),
+      "alerts.list": () => page([alertOf({ source: { kind: "agent", agent_id: "agent-far", message_id: "m-1" }, place: { project_id: "proj-1", agent_id: "agent-far" } })], 20) });
+    await vi.waitFor(() => expect(call.mock.calls.some(([method]) => method === "agent.list")).toBe(true));
+    await vi.waitFor(() => expect(store.openAlertsOn(deviceId)).toHaveLength(1));
+    await vi.waitFor(() => expect(asks()).toBe(0));
+  });
+});
+
 describe("bubbles", () => {
   it("counts by the bridge's place, asks first, and leaves the owner's out", async () => {
     await cache.writeAlerts(deviceId, ["al-41", "al-40", "al-39"].map(listed));

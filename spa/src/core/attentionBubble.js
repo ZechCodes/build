@@ -4,7 +4,7 @@
 //
 // Reading clears the number. "?" and "!" stay until the alert itself ends.
 
-import { attentionAlertsOn } from "./alertStore.js";
+import { bubbleAlertsOn } from "./alertStore.js";
 import { isAsk } from "./alertModel.js";
 import { esc } from "./text.js";
 
@@ -31,7 +31,7 @@ export const addAlertCounts = (counts) => counts.reduce((total, one) => ({
 /** What one row counts: `kind` names the row's place, `id` the wire's id for it. */
 export function alertsAt(deviceId, kind, id = null) {
   if (kind !== "device" && !id) return NO_ALERTS;
-  return countAlerts(attentionAlertsOn(deviceId).filter((alert) => PLACES[kind](alert, id)));
+  return countAlerts(bubbleAlertsOn(deviceId).filter((alert) => PLACES[kind](alert, id)));
 }
 
 /** What several rows show between them: an alert two of them count is one alert.
@@ -40,7 +40,7 @@ export function alertsAtPlaces(places) {
   const deviceIds = [...new Set(places.map(({ deviceId }) => deviceId))];
   return addAlertCounts(deviceIds.map((deviceId) => {
     const here = places.filter((place) => place.deviceId === deviceId && place.id);
-    return countAlerts(attentionAlertsOn(deviceId).filter((alert) => here.some(({ kind, id }) => PLACES[kind](alert, id))));
+    return countAlerts(bubbleAlertsOn(deviceId).filter((alert) => here.some(({ kind, id }) => PLACES[kind](alert, id))));
   }));
 }
 

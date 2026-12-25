@@ -6,6 +6,7 @@ import { App } from "../appState.js";
 import { resumeAlertWrites } from "./alertActions.js";
 import { writeAlerts, writeOpenAlerts } from "./alertCache.js";
 import { onAlertsChangedPush } from "./alertEvents.js";
+import { readUnknownLevels } from "./alertLevelDemand.js";
 import { isOpen } from "./alertModel.js";
 import { bridgeAdapter, onBridgeGreeted } from "./changeEvents.js";
 
@@ -60,7 +61,9 @@ async function refresh(deviceId, fence, projectId = null, attempt = 0) {
     if (!fence.current()) return;
     console.warn("alerts could not be listed:", error?.message || String(error));
     retryLater(deviceId, fence, projectId, attempt);
+    return;
   }
+  void readUnknownLevels(deviceId, fence);
 }
 
 async function greeted(deviceId) {
@@ -73,7 +76,10 @@ async function greeted(deviceId) {
 async function changed(deviceId, { project_id: projectId, alerts = [], truncated }) {
   const fence = sessionFence(deviceId);
   if (truncated) await refresh(deviceId, fence, projectId);
-  else await writeAlerts(deviceId, alerts, fence.current);
+  else {
+    await writeAlerts(deviceId, alerts, fence.current);
+    void readUnknownLevels(deviceId, fence);
+  }
   // One of these may have been ended by a write whose reply was lost.
   if (alerts.some((alert) => !isOpen(alert)) && fence.current()) await resumeAlertWrites(deviceId);
 }

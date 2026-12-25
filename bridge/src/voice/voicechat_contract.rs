@@ -126,7 +126,12 @@ async fn todays_adapter_leaves_a_voicechat_server_alone() {
         let another = timeout(Duration::from_millis(200), listener.accept()).await;
         assert!(another.is_err(), "no socket is opened, so no audio is sent");
     });
-    let refused = edgeinstant::connect(&Endpoint::Port(port), ToolDefinitions::default()).await;
+    let refused = edgeinstant::connect(
+        &Endpoint::Port(port),
+        ToolDefinitions::default(),
+        edgeinstant::Briefing::default(),
+    )
+    .await;
     assert_eq!(refused.err(), Some(ProviderError::Unavailable));
     server.await.unwrap();
 }

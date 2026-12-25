@@ -35,9 +35,13 @@ impl Private {
 
     async fn dial(path: &Path) -> Option<ProviderError> {
         let endpoint = Endpoint::Socket(path.to_owned());
-        edgeinstant::connect(&endpoint, ToolDefinitions::default())
-            .await
-            .err()
+        edgeinstant::connect(
+            &endpoint,
+            ToolDefinitions::default(),
+            edgeinstant::Briefing::default(),
+        )
+        .await
+        .err()
     }
 
     fn untouched(&self) -> bool {
@@ -103,9 +107,13 @@ async fn a_private_socket_carries_a_whole_session() {
             });
         }
     });
-    let (mut input, _output) = edgeinstant::connect(&endpoint, ToolDefinitions::default())
-        .await
-        .unwrap();
+    let (mut input, _output) = edgeinstant::connect(
+        &endpoint,
+        ToolDefinitions::default(),
+        edgeinstant::Briefing::default(),
+    )
+    .await
+    .unwrap();
     let mut provider = provider.await.unwrap();
     input.send_audio(&[7; 1920]).await.unwrap();
     let audio = provider.next().await.unwrap().unwrap();

@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use super::endpoint::Endpoint;
+use super::{dory::DoryConfig, endpoint::Endpoint};
 
 const MAX_CONFIG_BYTES: u64 = 4096;
 const REFUSED: &str = "Voice is off: voice.json was refused. Check it against the voice guide.";
@@ -15,6 +15,18 @@ const REFUSED: &str = "Voice is off: voice.json was refused. Check it against th
 pub struct VoiceConfig {
     pub model: String,
     pub endpoint: Endpoint,
+    pub trial: Trial,
+}
+
+/// What is being tried out (#1974). Nothing of it is on unless the file says so.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Trial {
+    /// Tell the model what is open on the user's screen.
+    #[serde(default)]
+    pub screen: bool,
+    /// Let Dory choose Build's functions, and the voice model only hand requests on.
+    pub dory: Option<DoryConfig>,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +43,8 @@ struct OptIn {
     model: String,
     port: Option<u16>,
     socket: Option<PathBuf>,
+    #[serde(default)]
+    trial: Trial,
 }
 
 /// Just the switch, so a file that turns voice off needs nothing else.
@@ -88,6 +102,13 @@ impl VoiceConfig {
     }
 }
 
+impl Trial {
+    fn valid(&self) -> bool {
+        self.dory
+            .is_none_or(|dory| Endpoint::Port(dory.port).valid().is_some())
+    }
+}
+
 impl OptIn {
     fn enabled_config(self) -> Option<VoiceConfig> {
         let Self {
@@ -96,6 +117,7 @@ impl OptIn {
             model,
             port,
             socket,
+            trial,
         } = self;
         let endpoint = match (port, socket) {
             (Some(port), None) => Endpoint::Port(port),
@@ -103,7 +125,11 @@ impl OptIn {
             _ => return None,
         };
         let endpoint = endpoint.valid()?;
-        (enabled && valid_model(&model)).then_some(VoiceConfig { model, endpoint })
+        (enabled && valid_model(&model) && trial.valid()).then_some(VoiceConfig {
+            model,
+            endpoint,
+            trial,
+        })
     }
 }
 
@@ -213,6 +239,36 @@ mod tests {
         ] {
             fs::write(&path, rejected).unwrap();
             assert!(refused(root));
+        }
+    }
+
+    #[test]
+    fn a_trial_is_off_unless_the_file_asks_for_it() {
+        let directory = tempdir().unwrap();
+        let root = directory.path();
+        let path = create(root, ENABLED);
+        assert_eq!(VoiceConfig::load(root).unwrap().trial, Trial::default());
+
+        let with = |trial: &str| ENABLED.replace("18611", &format!(r#"18611,"trial":{trial}"#));
+        fs::write(&path, with(r#"{"screen":true,"dory":{"port":18620}}"#)).unwrap();
+        assert_eq!(
+            VoiceConfig::load(root).unwrap().trial,
+            Trial {
+                screen: true,
+                dory: Some(DoryConfig {
+                    port: 18620,
+                    reasoning: false
+                }),
+            }
+        );
+        for rejected in [
+            r#"{"dory":{"port":1023}}"#,
+            r#"{"dory":{"port":18620,"url":"http://example.test/"}}"#,
+            r#"{"dory":{"reasoning":true}}"#,
+            r#"{"screens":true}"#,
+        ] {
+            fs::write(&path, with(rejected)).unwrap();
+            assert!(refused(root), "{rejected}");
         }
     }
 

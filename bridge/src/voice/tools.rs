@@ -126,6 +126,10 @@ impl ToolDefinitions {
         })).collect()
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(super) fn offered(&self, name: &str) -> bool {
         self.0.iter().any(|tool| tool.name == name)
     }
@@ -143,6 +147,7 @@ pub(super) struct ToolCall {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[serde(deny_unknown_fields)]
 pub(super) struct ToolResult {
     #[serde(rename = "type")]
@@ -152,12 +157,21 @@ pub(super) struct ToolResult {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 enum ResultType {
     #[serde(rename = "function_call_output")]
     Output,
 }
 
 impl ToolResult {
+    pub(super) fn new(call_id: String, output: String) -> Self {
+        Self {
+            _kind: ResultType::Output,
+            call_id,
+            output,
+        }
+    }
+
     pub(super) fn validate(self) -> Result<Self, Protocol> {
         if !call_id(&self.call_id)
             || self.output.len() > ARGUMENT_BYTES

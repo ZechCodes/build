@@ -73,16 +73,28 @@ async fn synthetic_with_tools(
     update: Value,
     tools: &ToolDefinitions,
 ) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    synthetic_server(settings(24000), update, tools).await
+}
+
+/// The server's own `session.created` and `session.updated`.
+async fn synthetic_server(
+    created: Value,
+    update: Value,
+    tools: &ToolDefinitions,
+) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
     let schema = tools.provider_schema();
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
     let task =
-        tokio::spawn(async move { accept_synthetic_provider(&listener, update, schema).await });
+        tokio::spawn(
+            async move { accept_synthetic_provider(&listener, created, update, schema).await },
+        );
     (port, task)
 }
 
 async fn accept_synthetic_provider(
     listener: &TcpListener,
+    created: Value,
     update: Value,
     schema: Vec<Value>,
 ) -> WebSocketStream<TcpStream> {
@@ -93,7 +105,7 @@ async fn accept_synthetic_provider(
         .unwrap();
     send(
         &mut socket,
-        json!({"type":"session.created","session":settings(24000)}),
+        json!({"type":"session.created","session":created}),
     )
     .await;
     let setup = receive(&mut socket).await;
@@ -140,6 +152,15 @@ pub(crate) async fn synthetic_provider_offered(
     tools: &ToolDefinitions,
 ) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
     synthetic_with_tools(updated_with(tools), tools).await
+}
+
+/// A server that takes what is on screen (#1974).
+pub(crate) async fn synthetic_provider_with_screen(
+    tools: &ToolDefinitions,
+) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    let mut created = settings(24000);
+    created["edgeinstant"] = json!({"frame_samples":1920, "input_rate":24000, "screen":true});
+    synthetic_server(created, updated_with(tools), tools).await
 }
 
 /// The provider's word that it took these tools.
@@ -216,7 +237,7 @@ pub(crate) async fn synthetic_provider_sequence(
             let (update, schema) = (updated_with(&tools), tools.provider_schema());
             let socket = tokio::select! {
                 _ = send_socket.closed() => return,
-                socket = accept_synthetic_provider(&listener, update, schema) => socket,
+                socket = accept_synthetic_provider(&listener, settings(24000), update, schema) => socket,
             };
             if send_socket.send(socket).await.is_err() {
                 return;
@@ -265,9 +286,13 @@ pub(crate) async fn send_synthetic_speech(mut socket: WebSocketStream<TcpStream>
 
 async fn open() -> (ProviderInput, ProviderOutput, WebSocketStream<TcpStream>) {
     let (port, synthetic) = synthetic_provider().await;
-    let (input, output) = connect(&Endpoint::Port(port), ToolDefinitions::default())
-        .await
-        .unwrap();
+    let (input, output) = connect(
+        &Endpoint::Port(port),
+        ToolDefinitions::default(),
+        Briefing::default(),
+    )
+    .await
+    .unwrap();
     (input, output, synthetic.await.unwrap())
 }
 
@@ -450,7 +475,7 @@ async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
         let port = listener.local_addr().unwrap().port();
         let upstream = tokio::spawn(async move { readiness(&listener, status).await });
         assert!(
-            matches!(connect(&Endpoint::Port(port), ToolDefinitions::default()).await, Err(error) if error == expected)
+            matches!(connect(&Endpoint::Port(port), ToolDefinitions::default(), Briefing::default()).await, Err(error) if error == expected)
         );
         upstream.await.unwrap();
     }
@@ -463,7 +488,12 @@ async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
         assert!(result.is_err());
     });
     assert!(matches!(
-        connect(&Endpoint::Port(port), ToolDefinitions::default()).await,
+        connect(
+            &Endpoint::Port(port),
+            ToolDefinitions::default(),
+            Briefing::default()
+        )
+        .await,
         Err(ProviderError::Busy)
     ));
     upstream.await.unwrap();
@@ -477,7 +507,12 @@ async fn refuses_unconfirmed_or_ignored_setup() {
     ] {
         let (port, upstream) = synthetic(update).await;
         assert!(matches!(
-            connect(&Endpoint::Port(port), ToolDefinitions::default()).await,
+            connect(
+                &Endpoint::Port(port),
+                ToolDefinitions::default(),
+                Briefing::default()
+            )
+            .await,
             Err(ProviderError::Protocol)
         ));
         upstream.await.unwrap();
@@ -592,7 +627,9 @@ async fn translates_the_offered_runtime_call_and_sends_its_result() {
         serde_json::from_str(include_str!("../../../../fixtures/api/voice/tools.json")).unwrap();
     let tools: ToolDefinitions = serde_json::from_value(fixture["definitions"].clone()).unwrap();
     let (port, provider) = synthetic_provider_offered(&tools).await;
-    let (mut input, mut output) = connect(&Endpoint::Port(port), tools).await.unwrap();
+    let (mut input, mut output) = connect(&Endpoint::Port(port), tools, Briefing::default())
+        .await
+        .unwrap();
     let mut provider = provider.await.unwrap();
     send(
         &mut provider,
@@ -639,7 +676,7 @@ fn starting_map(names: Value) -> StartingMap {
 
 #[test]
 fn instructions_explain_build_and_how_to_speak() {
-    let said = instructions(None).unwrap();
+    let said = instructions(Briefing::default(), None).unwrap();
     for word in [
         "device",
         "environment",
@@ -667,13 +704,13 @@ fn a_map_joins_the_instructions_as_names_and_says_when_it_is_partial() {
     .unwrap();
     let names =
         |said: &str| -> Value { serde_json::from_str(said.lines().last().unwrap()).unwrap() };
-    let said = instructions(Some(&starting_map(fixture.clone()))).unwrap();
-    assert!(said.starts_with(&instructions(None).unwrap()));
+    let said = instructions(Briefing::default(), Some(&starting_map(fixture.clone()))).unwrap();
+    assert!(said.starts_with(&instructions(Briefing::default(), None).unwrap()));
     assert_eq!(names(&said), fixture);
     assert!(!said.contains("left out, so"));
 
     fixture["complete"] = json!(false);
-    let said = instructions(Some(&starting_map(fixture))).unwrap();
+    let said = instructions(Briefing::default(), Some(&starting_map(fixture))).unwrap();
     assert!(said.contains("left out, so"));
 }
 
@@ -683,10 +720,39 @@ fn a_name_cannot_end_its_string_or_forge_a_model_marker() {
     let map = starting_map(json!({
         "devices":[{"name":name, "environments":[]}], "complete":true
     }));
-    let said = instructions(Some(&map)).unwrap();
+    let said = instructions(Briefing::default(), Some(&map)).unwrap();
     assert!(!said.contains('<'));
     let names: Value = serde_json::from_str(said.lines().last().unwrap()).unwrap();
     assert_eq!(names["devices"][0]["name"], name);
+}
+
+#[test]
+fn a_trial_changes_only_its_own_part_of_the_instructions() {
+    let trial = |hands_on, screen| instructions(Briefing { hands_on, screen }, None).unwrap();
+    let plain = trial(false, false);
+    assert!(plain.contains("\nUsing functions:") && !plain.contains("screen:"));
+    assert!(trial(false, true).starts_with(&plain));
+    let both = trial(true, true);
+    assert!(both.contains("Using do_in_build:") && !both.contains("Using functions:"));
+    assert!(both.contains("What is on the user's screen:"));
+    assert!(both.contains(ARRANGED) && plain.contains(ARRANGED));
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_take_the_screen_is_sent_none() {
+    let tools = ToolDefinitions::default();
+    let briefing = Briefing {
+        hands_on: false,
+        screen: true,
+    };
+    let (port, provider) = synthetic_provider().await;
+    let (mut input, _output) = connect(&Endpoint::Port(port), tools, briefing)
+        .await
+        .unwrap();
+    let mut provider = provider.await.unwrap();
+    input.show_screen(1, Some("Relay")).await.unwrap();
+    input.request_reply().await.unwrap();
+    assert_eq!(receive(&mut provider).await["type"], "response.create");
 }
 
 #[tokio::test]
@@ -695,7 +761,9 @@ async fn sends_the_map_before_any_audio_and_keeps_markers_out_of_results() {
         serde_json::from_str(include_str!("../../../../fixtures/api/voice/tools.json")).unwrap();
     let tools: ToolDefinitions = serde_json::from_value(fixture["definitions"].clone()).unwrap();
     let (port, provider) = synthetic_provider_offered(&tools).await;
-    let (mut input, _output) = connect(&Endpoint::Port(port), tools).await.unwrap();
+    let (mut input, _output) = connect(&Endpoint::Port(port), tools, Briefing::default())
+        .await
+        .unwrap();
     let mut provider = provider.await.unwrap();
     let map = starting_map(json!({"devices":[], "complete":true}));
     assert!(input.takes_map());
@@ -704,7 +772,7 @@ async fn sends_the_map_before_any_audio_and_keeps_markers_out_of_results() {
     assert_eq!(
         receive(&mut provider).await,
         json!({"type":"session.update", "session":{
-            "type":"realtime", "instructions":instructions(Some(&map)).unwrap(),
+            "type":"realtime", "instructions":instructions(Briefing::default(), Some(&map)).unwrap(),
         }})
     );
 
@@ -732,7 +800,9 @@ async fn sends_the_longest_tools_the_wire_allows() {
     };
     let tools: ToolDefinitions = serde_json::from_value((0..18).map(tool).collect()).unwrap();
     let (port, provider) = synthetic_provider_offered(&tools).await;
-    assert!(connect(&Endpoint::Port(port), tools).await.is_ok());
+    assert!(connect(&Endpoint::Port(port), tools, Briefing::default())
+        .await
+        .is_ok());
     provider.await.unwrap();
 }
 

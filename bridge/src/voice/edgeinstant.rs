@@ -28,6 +28,7 @@ use super::tools::{
     EDGEIN_RESULT_TOKENS, MAX_OPEN_CALLS,
 };
 use instructions::instructions;
+pub(super) use instructions::ARRANGED;
 
 mod instructions;
 
@@ -95,8 +96,18 @@ impl Interruption {
     }
 }
 
+/// What the model is told of how it works in this session (#1974).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Briefing {
+    /// It hands requests on instead of calling Build's functions.
+    pub(super) hands_on: bool,
+    /// It is to know what is on screen, if its server can take that.
+    pub(super) screen: bool,
+}
+
 pub struct ProviderInput {
     socket: SplitSink<Socket, Message>,
+    briefing: Briefing,
     /// Tools are offered, and nothing has been sent for the model to act on.
     takes_map: bool,
     sent_samples: u64,
@@ -121,18 +132,23 @@ pub struct ProviderOutput {
 
 /// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
 /// The caller owns the slot and both socket halves for the same lifetime.
-pub async fn connect(
+pub(super) async fn connect(
     endpoint: &Endpoint,
     tools: ToolDefinitions,
+    briefing: Briefing,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
-    timeout(SETUP_TIMEOUT, connect_and_configure(endpoint, tools))
-        .await
-        .map_err(|_| ProviderError::Unavailable)?
+    timeout(
+        SETUP_TIMEOUT,
+        connect_and_configure(endpoint, tools, briefing),
+    )
+    .await
+    .map_err(|_| ProviderError::Unavailable)?
 }
 
 async fn connect_and_configure(
     endpoint: &Endpoint,
     tools: ToolDefinitions,
+    briefing: Briefing,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
     check_readiness(endpoint).await?;
     let stream = endpoint.open().await?;
@@ -154,6 +170,7 @@ async fn connect_and_configure(
     let schema = tools.provider_schema();
     let mut input = ProviderInput {
         socket: sink,
+        briefing,
         takes_map: !schema.is_empty(),
         sent_samples: 0,
         heard_samples: 0,
@@ -171,13 +188,15 @@ async fn connect_and_configure(
         heard: Heard::new(None),
         overflowed: false,
     };
-    output.heard = Heard::new(verify_created(&output.next_text().await?)?);
-    input.send(provider_setup(&schema)?).await?;
+    let server = verify_created(&output.next_text().await?)?;
+    output.heard = Heard::new(server.frame_ms);
+    input.briefing.screen &= server.takes_screen;
+    input.send(provider_setup(&schema, input.briefing)?).await?;
     verify_configured(&output.next_text().await?, &schema)?;
     Ok((input, output))
 }
 
-fn provider_setup(schema: &[Value]) -> Result<Value, ProviderError> {
+fn provider_setup(schema: &[Value], briefing: Briefing) -> Result<Value, ProviderError> {
     let mut setup = json!({
         "type":"session.update",
         "session":{
@@ -188,7 +207,7 @@ fn provider_setup(schema: &[Value]) -> Result<Value, ProviderError> {
     if !schema.is_empty() {
         setup["session"]["tool_timeout_seconds"] = json!(EDGEIN_RESULT_TIMEOUT_SECS);
         setup["session"]["max_tool_result_tokens"] = json!(EDGEIN_RESULT_TOKENS);
-        setup["session"]["instructions"] = json!(instructions(None)?);
+        setup["session"]["instructions"] = json!(instructions(briefing, None)?);
     }
     Ok(setup)
 }
@@ -257,9 +276,22 @@ impl ProviderInput {
         self.takes_map = false;
         self.send(json!({
             "type":"session.update",
-            "session":{"type":"realtime", "instructions":instructions(Some(map))?}
+            "session":{"type":"realtime", "instructions":instructions(self.briefing, Some(map))?}
         }))
         .await
+    }
+
+    /// What is on screen from now on, for the model's next replies to the user.
+    pub(super) async fn show_screen(
+        &mut self,
+        id: u64,
+        screen: Option<&str>,
+    ) -> Result<(), ProviderError> {
+        if !self.briefing.screen {
+            return Ok(());
+        }
+        self.send(json!({"type":"edgeinstant.screen.update", "id":id, "text":screen}))
+            .await
     }
 
     pub async fn truncate(
@@ -371,6 +403,11 @@ impl ProviderOutput {
 
     pub(super) fn user_is_speaking(&self) -> bool {
         self.prompting.user_is_speaking()
+    }
+
+    /// The screen its server used for the reply that is open.
+    pub(super) fn screen_used(&self) -> Option<u64> {
+        self.turn.as_ref()?.screen
     }
 
     pub fn current_interruption(&self) -> Option<Interruption> {
@@ -558,6 +595,7 @@ impl ProviderOutput {
             sealed: false,
             interrupted: false,
             called_functions: false,
+            screen: event.screen_id,
         });
         Ok(None)
     }
@@ -674,6 +712,7 @@ struct Turn {
     sealed: bool,
     interrupted: bool,
     called_functions: bool,
+    screen: Option<u64>,
 }
 
 impl Turn {
@@ -708,12 +747,21 @@ impl EventBudget {
     }
 }
 
-/// How long the server's frames are, if it says so.
-fn verify_created(text: &str) -> Result<Option<u64>, ProviderError> {
+struct Server {
+    /// How long its frames are, if it says so.
+    frame_ms: Option<u64>,
+    takes_screen: bool,
+}
+
+fn verify_created(text: &str) -> Result<Server, ProviderError> {
     require(kind(text)? == "session.created")?;
     let event: Setup<'_> = decode(text)?;
     verify_formats(&event.session)?;
-    event.session.edgeinstant.map(Frames::length_ms).transpose()
+    let about = event.session.edgeinstant;
+    Ok(Server {
+        takes_screen: about.as_ref().is_some_and(|about| about.screen),
+        frame_ms: about.map(About::frame_ms).transpose()?,
+    })
 }
 
 fn verify_configured(text: &str, schema: &[Value]) -> Result<(), ProviderError> {
@@ -791,17 +839,20 @@ struct Session<'a> {
     tools: Option<Vec<Value>>,
     tool_timeout_seconds: Option<f64>,
     max_tool_result_tokens: Option<u64>,
-    edgeinstant: Option<Frames>,
+    edgeinstant: Option<About>,
 }
 
 #[derive(Deserialize)]
-struct Frames {
+struct About {
     frame_samples: u64,
     input_rate: u64,
+    /// Only a copy of the server made for #1974 says this.
+    #[serde(default)]
+    screen: bool,
 }
 
-impl Frames {
-    fn length_ms(self) -> Result<u64, ProviderError> {
+impl About {
+    fn frame_ms(self) -> Result<u64, ProviderError> {
         self.frame_samples
             .checked_mul(1000)
             .and_then(|samples| samples.checked_div(self.input_rate))
@@ -834,6 +885,8 @@ struct Format<'a> {
 #[derive(Deserialize)]
 struct ItemAdded<'a> {
     turn: u64,
+    #[serde(default)]
+    screen_id: Option<u64>,
     response_id: &'a str,
     output_index: u8,
     #[serde(borrow)]

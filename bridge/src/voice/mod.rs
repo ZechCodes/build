@@ -3,12 +3,16 @@
 mod announcement;
 mod config;
 mod controls;
+mod dory;
 mod edgeinstant;
 mod endpoint;
+mod handoff;
 mod heard;
 mod output;
 mod passed_over;
 mod plain_json;
+mod screen;
+mod short_text;
 mod slot;
 mod starting_map;
 mod tools;
@@ -16,6 +20,8 @@ mod wire;
 
 #[cfg(test)]
 mod end_turn_tests;
+#[cfg(test)]
+mod handoff_tests;
 #[cfg(test)]
 mod ignored_speech;
 #[cfg(test)]
@@ -30,7 +36,7 @@ pub(crate) use edgeinstant::tests::{
     synthetic_provider, synthetic_provider_sequence,
 };
 
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
@@ -42,10 +48,14 @@ use uuid::Uuid;
 use announcement::Announcement;
 use config::VoiceConfig;
 use controls::Controls;
-use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
-use endpoint::Endpoint;
+use dory::{Dory, NoReply, Reply};
+use edgeinstant::{
+    Briefing, Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput,
+};
+use handoff::{Handoffs, Step};
 use output::Output;
 use passed_over::Ignored;
+use screen::Screens;
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
 use starting_map::StartingMap;
@@ -91,10 +101,16 @@ impl VoiceService {
 
     #[cfg(test)]
     pub(crate) fn for_test(port: u16) -> Self {
+        Self::for_trial(port, config::Trial::default())
+    }
+
+    #[cfg(test)]
+    fn for_trial(port: u16, trial: config::Trial) -> Self {
         Self {
             config: VoiceConfig {
                 model: "Synthetic EdgeIn".into(),
-                endpoint: Endpoint::Port(port),
+                endpoint: endpoint::Endpoint::Port(port),
+                trial,
             },
             slot: VoiceSlot::default(),
         }
@@ -113,6 +129,9 @@ impl VoiceService {
             capabilities.push(json!("voice.announcements.v1"));
             capabilities.push(json!("voice.context.v1"));
             capabilities.push(json!("voice.notices.v1"));
+            if self.config.trial.screen {
+                capabilities.push(json!("voice.screen.v1"));
+            }
         }
         greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
     }
@@ -142,7 +161,7 @@ impl VoiceService {
             is_live,
             takes_notices: false,
         };
-        if let Err(error) = connect_and_run(&mut peer, &self.config.endpoint, tools).await {
+        if let Err(error) = connect_and_run(&mut peer, &self.config, tools).await {
             if let Some(code) = error.notice() {
                 let _ = peer.send(ServerFrame::Error { code }).await;
             }
@@ -176,6 +195,12 @@ impl Failure {
 impl From<Protocol> for Failure {
     fn from(_: Protocol) -> Self {
         Self::Protocol
+    }
+}
+
+impl From<NoReply> for Failure {
+    fn from(_: NoReply) -> Self {
+        Self::ProviderUnavailable
     }
 }
 
@@ -229,34 +254,32 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
 
 async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
-    endpoint: &Endpoint,
+    config: &VoiceConfig,
     tools: ToolDefinitions,
 ) -> Result<(), Failure> {
     peer.check()?;
+    let (tools, handoffs) = match config.trial.dory {
+        Some(dory) => (
+            handoff::offer(&tools)?,
+            Some(Handoffs::new(Dory::new(dory)?, tools)),
+        ),
+        None => (tools, None),
+    };
+    let briefing = Briefing {
+        hands_on: handoffs.is_some(),
+        screen: config.trial.screen,
+    };
     let (mut input, mut output) = tokio::select! {
         biased;
         // A tab can Stop while the provider is still opening. Drop the
         // upstream handshake and free its permit as soon as the socket ends.
         _ = peer.socket.next() => return Err(Failure::Closed),
-        result = edgeinstant::connect(endpoint, tools) => result?,
+        result = edgeinstant::connect(&config.endpoint, tools, briefing) => result?,
     };
     peer.send(ServerFrame::Ready).await?;
-    drive(peer, &mut input, &mut output).await
-}
-
-/// The model reads the map before it hears anything, so it is taken once and
-/// only while nothing else has been sent.
-async fn describe<S: VoiceSocket, F: Fn() -> bool>(
-    peer: &mut Peer<'_, S, F>,
-    input: &mut ProviderInput,
-    map: &StartingMap,
-) -> Result<(), Failure> {
-    if !input.takes_map() {
-        return Err(Failure::Protocol);
-    }
-    peer.check()?;
-    input.describe(map).await?;
-    Ok(())
+    let screens = config.trial.screen.then(Screens::default);
+    let flow = Flow::new(handoffs, screens);
+    drive(flow, peer, &mut input, &mut output).await
 }
 
 #[derive(Clone)]
@@ -339,10 +362,14 @@ struct Flow {
     output: Output,
     calls: PendingCalls,
     controls: Controls,
+    /// With these, Dory makes the calls and the voice model hands requests on.
+    handoffs: Option<Handoffs>,
+    /// What the page has open, if voice was offered to know.
+    screens: Option<Screens>,
 }
 
 impl Flow {
-    fn new() -> Self {
+    fn new(handoffs: Option<Handoffs>, screens: Option<Screens>) -> Self {
         let now = Instant::now();
         Self {
             uplink: Uplink::new(now),
@@ -352,6 +379,8 @@ impl Flow {
             output: Output::new(),
             calls: PendingCalls::default(),
             controls: Controls::new(),
+            handoffs,
+            screens,
         }
     }
 
@@ -418,7 +447,8 @@ impl Flow {
             }
             ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
             ClientFrame::Announcement(line) => self.announce(peer, input, provider, &line).await,
-            ClientFrame::StartingMap(map) => describe(peer, input, &map).await,
+            ClientFrame::StartingMap(map) => self.describe(peer, input, &map).await,
+            ClientFrame::Screen(screen) => self.show_screen(peer, input, screen).await,
             ClientFrame::Notices => {
                 peer.takes_notices = true;
                 Ok(())
@@ -433,6 +463,38 @@ impl Flow {
                 peer.send(ServerFrame::Heartbeat).await
             }
         }
+    }
+
+    /// The model reads the map before it hears anything, so it is taken once and
+    /// only while nothing else has been sent.
+    async fn describe<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        map: &StartingMap,
+    ) -> Result<(), Failure> {
+        if !input.takes_map() {
+            return Err(Failure::Protocol);
+        }
+        peer.check()?;
+        input.describe(map).await?;
+        if let Some(handoffs) = &mut self.handoffs {
+            handoffs.describe(map)?;
+        }
+        Ok(())
+    }
+
+    async fn show_screen<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        screen: Option<Arc<str>>,
+    ) -> Result<(), Failure> {
+        let screens = self.screens.as_mut().ok_or(Failure::Protocol)?;
+        let id = screens.show(screen.clone());
+        peer.check()?;
+        input.show_screen(id, screen.as_deref()).await?;
+        Ok(())
     }
 
     /// Holding to talk takes the place of an answer asked for with the button.
@@ -484,6 +546,10 @@ impl Flow {
         result: ToolResult,
     ) -> Result<(), Failure> {
         if self.controls.held || self.calls.accept_result(&result, Instant::now()).is_err() {
+            return Ok(());
+        }
+        if let Some(handoffs) = &mut self.handoffs {
+            handoffs.result(result);
             return Ok(());
         }
         peer.check()?;
@@ -691,19 +757,12 @@ impl Flow {
                 });
                 Ok(())
             }
-            ProviderEvent::Tool(call) => self.tool(peer, call).await,
+            ProviderEvent::Tool(call) => self.tool(peer, input, provider, call).await,
             ProviderEvent::ToolsCancelled {
                 turn,
                 response_id,
                 call_ids,
-            } => {
-                send_retirements(
-                    peer,
-                    self.calls.retire_cancelled(turn, &response_id, &call_ids),
-                    "cancelled",
-                )
-                .await
-            }
+            } => self.cancel_calls(peer, turn, &response_id, &call_ids).await,
             ProviderEvent::ResultsTooLong => peer.notify(ServerFrame::ResultsTooLong).await,
             ProviderEvent::Finished {
                 turn,
@@ -725,12 +784,76 @@ impl Flow {
     async fn tool<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &ProviderOutput,
         call: ToolCall,
     ) -> Result<(), Failure> {
         if self.controls.held || call.turn <= self.controls.retired_turn {
             return Ok(());
         }
-        self.calls.open(&call, Instant::now())?;
+        let Some(handoffs) = &mut self.handoffs else {
+            return self.call_page(peer, &call).await;
+        };
+        let screens = self.screens.as_ref();
+        let screen = screens.and_then(|screens| screens.read(provider.screen_used()));
+        let step = handoffs.take(call, screen, Instant::now())?;
+        self.carry_on(peer, input, step).await
+    }
+
+    /// Dory replied, or failed to.
+    async fn dory<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        reply: Result<Reply, NoReply>,
+    ) -> Result<(), Failure> {
+        let Some(handoffs) = &mut self.handoffs else {
+            return Ok(());
+        };
+        let step = handoffs.replied(reply);
+        self.carry_on(peer, input, step).await
+    }
+
+    async fn carry_on<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        step: Step,
+    ) -> Result<(), Failure> {
+        for call in &step.calls {
+            self.call_page(peer, call).await?;
+        }
+        if let Some(answer) = step.answer {
+            peer.check()?;
+            input.tool_result(answer).await?;
+        }
+        Ok(())
+    }
+
+    /// Answer the requests that have taken too long. The page drops their calls
+    /// before the model can say they did not finish.
+    async fn expire_handoffs<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+    ) -> Result<(), Failure> {
+        let Some(handoffs) = &mut self.handoffs else {
+            return Ok(());
+        };
+        let answers = handoffs.expire(Instant::now());
+        send_retirements(peer, self.calls.retire_through(u64::MAX), "expired").await?;
+        for answer in answers {
+            input.tool_result(answer).await?;
+        }
+        Ok(())
+    }
+
+    async fn call_page<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        call: &ToolCall,
+    ) -> Result<(), Failure> {
+        self.calls.open(call, Instant::now())?;
         peer.send(ServerFrame::ToolCall {
             response_id: &call.response_id,
             call_id: &call.call_id,
@@ -742,11 +865,30 @@ impl Flow {
         .await
     }
 
+    /// The model no longer waits for these. The page never had the ones that
+    /// were handed on, only the calls made for them.
+    async fn cancel_calls<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        turn: u64,
+        response_id: &str,
+        call_ids: &[String],
+    ) -> Result<(), Failure> {
+        if self.handoffs.is_some() {
+            return self.retire_through(peer, turn).await;
+        }
+        let ids = self.calls.retire_cancelled(turn, response_id, call_ids);
+        send_retirements(peer, ids, "cancelled").await
+    }
+
     async fn retire_through<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         turn: u64,
     ) -> Result<(), Failure> {
+        if let Some(handoffs) = &mut self.handoffs {
+            handoffs.drop_through(turn);
+        }
         send_retirements(peer, self.calls.retire_through(turn), "cancelled").await
     }
 
@@ -793,11 +935,11 @@ async fn truncate<S: VoiceSocket, F: Fn() -> bool>(
 }
 
 async fn drive<S: VoiceSocket, F: Fn() -> bool>(
+    mut flow: Flow,
     peer: &mut Peer<'_, S, F>,
     input: &mut ProviderInput,
     output: &mut ProviderOutput,
 ) -> Result<(), Failure> {
-    let mut flow = Flow::new();
     loop {
         peer.check()?;
         flow.answer(peer, input, output).await?;
@@ -823,12 +965,23 @@ async fn step<S: VoiceSocket, F: Fn() -> bool>(
             let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
             flow.inbound(peer, input, output, message).await?;
         }
+        () = at(flow.handoffs.as_ref().and_then(Handoffs::next_deadline)) => {
+            flow.expire_handoffs(peer, input).await?;
+        }
+        reply = next_reply(&mut flow.handoffs) => flow.dory(peer, input, reply).await?,
         event = output.recv() => flow.provider(peer, input, output, event?).await?,
         () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
         () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
         () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
     }
     Ok(())
+}
+
+async fn next_reply(handoffs: &mut Option<Handoffs>) -> Result<Reply, NoReply> {
+    match handoffs {
+        Some(handoffs) => handoffs.reply().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn at(deadline: Option<Instant>) {

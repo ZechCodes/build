@@ -45,8 +45,15 @@ impl Session {
     pub(super) async fn connect(tools: Value) -> Self {
         let tools: ToolDefinitions = serde_json::from_value(tools).unwrap();
         let (port, model) = synthetic_provider_offered(&tools).await;
+        Self::serve(VoiceService::for_test(port), tools, model).await
+    }
+
+    pub(super) async fn serve(
+        service: VoiceService,
+        tools: ToolDefinitions,
+        model: JoinHandle<WebSocketStream<TcpStream>>,
+    ) -> Self {
         let (bridge, app) = tokio::io::duplex(32 * 1024);
-        let service = VoiceService::for_test(port);
         let bridge = tokio::spawn(async move {
             let permit = service.reserve().unwrap();
             let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
@@ -72,7 +79,7 @@ impl Session {
         self.app.send(frame).await.unwrap();
     }
 
-    async fn say(&mut self, text: &str) {
+    pub(super) async fn say(&mut self, text: &str) {
         self.send(json!({"kind":"conversation.item.create", "item":{
             "type":"message", "role":"user", "content":[{"type":"input_text", "text":text}]}}))
             .await;
@@ -84,7 +91,7 @@ impl Session {
             .await;
     }
 
-    async fn end_turn(&mut self, call: &str) {
+    pub(super) async fn end_turn(&mut self, call: &str) {
         self.send(json!({"kind":"build.end_turn", "call_id":call}))
             .await;
     }

@@ -113,6 +113,8 @@ use std::collections::BTreeSet;
 /// and answers speech the model ignored when the user asks for it, `voice.notices.v1` (#1969).
 /// 3.72.0 adds transcription: a recording turned into text on the device (#556).
 /// 3.73.0 adds Build's own transcription engine, installed on request (#557).
+/// The trial of #1974 also takes what is on screen, `voice.screen.v1`. It is part of
+/// no version.
 pub const API_VERSION: &str = "3.73.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the

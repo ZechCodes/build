@@ -1,9 +1,13 @@
+use std::sync::Arc;
+
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{announcement::Announcement, starting_map::StartingMap, tools::ToolResult};
+use super::{
+    announcement::Announcement, screen::Screen, starting_map::StartingMap, tools::ToolResult,
+};
 
 pub(super) const FRAME_BYTES: usize = 16 * 1024;
 pub(super) const BLOCK_SAMPLES: usize = 960;
@@ -38,6 +42,9 @@ enum ClientBody {
     Item { item: ClientItem },
     #[serde(rename = "build.context")]
     StartingMap(StartingMap),
+    // Nothing in place of a screen: voice may no longer see what is open.
+    #[serde(rename = "build.screen")]
+    Screen { screen: Option<Screen> },
     // The page takes the notices: `build.speech_ignored`, `build.speech_resumed`
     // and `build.results_too_long`.
     #[serde(rename = "build.notices")]
@@ -91,6 +98,8 @@ pub(super) enum ClientFrame {
     ToolResult(ToolResult),
     Announcement(Announcement),
     StartingMap(StartingMap),
+    /// As the models read it.
+    Screen(Option<Arc<str>>),
     Notices,
     Answer {
         id: u64,
@@ -194,6 +203,9 @@ impl Wire {
             ClientBody::Interrupt { turn, samples } => ClientFrame::Interrupt { turn, samples },
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::Item { item } => item.validate()?,
+            ClientBody::Screen { screen } => {
+                ClientFrame::Screen(screen.map(|screen| screen.text()).transpose()?)
+            }
             ClientBody::StartingMap(map) => ClientFrame::StartingMap(map.validate()?),
             ClientBody::Notices {} => ClientFrame::Notices,
             ClientBody::Answer { id } => ClientFrame::Answer { id },

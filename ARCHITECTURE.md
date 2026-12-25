@@ -391,9 +391,15 @@ Terminal listing's membership snapshot publishes independently of temporarily
 borrowed plan/run owners. Listing reads each terminal's coherent atomic size
 pair, updated after resize, so it does not wait on screen parsing or PTY output.
 
-The 23 observation reads (filesystem/Git, stage documents, review
-reads, attachments, archives, GitHub repositories, Git initialization options
-and `term.list`) enter an independent fair I/O lane before write admission.
+The observation reads (filesystem/Git, stage documents, review reads,
+attachments, archives, project details, GitHub repositories, device metrics,
+transcription settings and progress, what is installed on the machine, Git
+initialization options and `term.list`) enter an independent fair I/O lane
+before write admission. A method in `EXTERNAL_READ_METHODS` is answered there
+and nowhere else, so it needs a job in `app/observation_reads`.
+`webhooks.list` and `webhooks.calls` are reads too, but need the verified
+caller: they are in `CALLER_READ_METHODS`, and the ordinary route answers them
+with the network call left for after the app lock.
 It reuses the SQL lane's bounded per-opening queue and queued-only folding, with its own
 16-caller backlog and up to eight dedicated I/O threads. I/O threads start on
 demand and are reused; they are not all started before the first read. Excess

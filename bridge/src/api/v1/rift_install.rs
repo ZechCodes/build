@@ -57,8 +57,13 @@ fn answer(app: &AppState, status: RiftInstallStatus) -> RiftInstallAnswer {
 }
 
 fn service(app: &AppState) -> Result<Arc<RiftInstallService>, ApiError> {
-    app.rift_install_service()
-        .ok_or_else(|| ApiError::unavailable("this bridge cannot install Rift"))
+    offered(app.rift_install_service())
+}
+
+pub(crate) fn offered(
+    service: Option<Arc<RiftInstallService>>,
+) -> Result<Arc<RiftInstallService>, ApiError> {
+    service.ok_or_else(|| ApiError::unavailable("this bridge cannot install Rift"))
 }
 
 fn status(app: &mut AppState, _params: NoParams) -> Result<RiftInstallAnswer, ApiError> {

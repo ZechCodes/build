@@ -18,7 +18,9 @@ use crate::device_metrics::DeviceMetricsService;
 use crate::execution::{AfterReply, FrameReply, PreparedObservation};
 use crate::project_details::ProjectDetails;
 use crate::project_library::ProjectLibrary;
+use crate::rift_install::RiftInstallService;
 use crate::store::{ReadConnection, ReadTransaction};
+use crate::transcription::TranscriptionService;
 use crate::transport::Frame;
 use serde_json::{json, Value};
 use std::sync::{Arc, Weak};
@@ -119,6 +121,8 @@ pub(in crate::app) struct ObservationService {
     device_metrics: Arc<DeviceMetricsService>,
     project_details: Arc<ProjectDetails>,
     project_library: Arc<ProjectLibrary>,
+    transcription: Option<Arc<TranscriptionService>>,
+    rift_install: Option<Arc<RiftInstallService>>,
     #[cfg(test)]
     gate: Option<crate::test_support::off_lock::OffLockGate>,
     clock: Arc<crate::timing::FrameClock>,
@@ -147,6 +151,8 @@ impl AppState {
             device_metrics: self.device_metrics.clone(),
             project_details: self.project_details.clone(),
             project_library: self.project_library.clone(),
+            transcription: self.transcription_service(),
+            rift_install: self.rift_install_service(),
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
             clock: self.frame_clock.clone(),

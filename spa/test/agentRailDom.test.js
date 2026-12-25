@@ -2740,6 +2740,8 @@ describe("the strip's watched agents (#105)", () => {
     rail.dispose();
     rail = mountAgentRail(railHost(), railAddress({ ...address, openAgentId: agentId, panelOpen: true }));
     await vi.waitFor(() => expect(bubbleOf(agentId)?.classList.contains("active")).toBe(true));
+    // The eye stands once the cache has said the device keeps no levels.
+    await painted(watchItem, railHost());
   };
 
   beforeEach(async () => {

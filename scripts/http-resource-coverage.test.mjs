@@ -824,7 +824,7 @@ const sourceFingerprintParts = {
   "core/voiceAgent/wss.js": ["07302426", "35b0bd80", "cd174cce", "28763d87", "d27249da", "9d9a5652", "073cc491", "f9bd6844"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
-  "core/watchSetting.js": ["a5549ff4", "c305caa2", "1e715614", "79fb8f41", "a3b0d63a", "f674c793", "30c6d818", "986e7f96"],
+  "core/watchSetting.js": ["c5ca38d9", "c5fafe39", "bb71399f", "8e2bda84", "6890fc9d", "ab3c0888", "3b6b0024", "4f4138dd"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],

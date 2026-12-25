@@ -5,6 +5,7 @@ mod config;
 mod controls;
 mod edgeinstant;
 mod endpoint;
+mod heard;
 mod output;
 mod passed_over;
 mod plain_json;
@@ -51,7 +52,7 @@ use starting_map::StartingMap;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
 use tools::{PendingCalls, ToolCall, ToolResult, MAX_OPEN_CALLS, TOOL_WORK_BUDGET_MS};
-use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
+use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_SAMPLES};
 
 /// The messages both the voice WebSocket and a peer's voice channel carry.
 pub(crate) const PROTOCOL: &str = "build.voice.v1";
@@ -399,7 +400,7 @@ impl Flow {
                     self.heartbeat = Instant::now();
                 }
                 if open {
-                    provider.input_opened();
+                    provider.input_opened(input.heard_ms());
                 }
                 Ok(())
             }
@@ -423,7 +424,7 @@ impl Flow {
                 Ok(())
             }
             ClientFrame::Answer { id } => {
-                provider.ask_for_answer(id);
+                self.ask_for_answer(provider, id);
                 Ok(())
             }
             ClientFrame::EndTurn(call) => self.end_turn(peer, input, provider, &call).await,
@@ -431,6 +432,13 @@ impl Flow {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
             }
+        }
+    }
+
+    /// Holding to talk takes the place of an answer asked for with the button.
+    fn ask_for_answer(&self, provider: &mut ProviderOutput, id: u64) {
+        if !self.controls.held {
+            provider.ask_for_answer(id);
         }
     }
 
@@ -502,14 +510,18 @@ impl Flow {
     }
 
     /// Have the model answer the speech it passed over, once it can take the
-    /// request: a request sent during a reply would be lost.
+    /// request: a request sent during a reply would be lost. An announcement
+    /// that has still to be spoken goes first.
     async fn answer<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
         provider: &mut ProviderOutput,
     ) -> Result<(), Failure> {
-        if !provider.answer_is_asked() || !self.can_ask_for_reply(provider) {
+        if !provider.answer_is_asked()
+            || provider.announcement_is_due()
+            || !self.can_ask_for_reply(provider)
+        {
             return Ok(());
         }
         peer.check()?;
@@ -557,7 +569,7 @@ impl Flow {
         input: &mut ProviderInput,
     ) -> Result<(), Failure> {
         peer.check()?;
-        input.send_audio(&[0; BLOCK_BYTES]).await?;
+        input.send_silence().await?;
         self.controls.input_sent();
         Ok(())
     }

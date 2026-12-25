@@ -91,6 +91,7 @@ it("offers nothing while the microphone is closed, held, or voice is busy", asyn
   bridge.onIgnored(speech(2));
   expect(voice.state().ignored).toBe(false);
   voice.setHold(false);
+  vi.advanceTimersByTime(400);
   bridge.onPlaybackLevel(0.4);
   bridge.onIgnored(speech(3));
   expect(voice.state().ignored).toBe(false);
@@ -157,6 +158,54 @@ it.each([
     session.voice.release("button");
     session.bridge.onIgnored(speech(2));
     expect(session.answers()).toEqual([]);
+  }
+});
+
+it.each([
+  ["Mute", ({ voice }) => { voice.setMuted(true); voice.setMuted(false); }],
+  ["Hold", ({ voice }) => { voice.setHold(true); voice.setHold(false); }],
+  ["a change of microphone mode", ({ voice }) => { voice.setMode("open"); voice.setMode("ptt"); }],
+])("takes no late report of what was said before %s for the next press", async (_reason, act) => {
+  // The bridge calls that report a noise, as it does a short word.
+  for (const reported of ["during", "after"]) {
+    const session = await live("ptt");
+    const { voice, bridge, answers } = session;
+    voice.press("button");
+    act(session);
+    voice.press("button");
+    if (reported === "during") bridge.onIgnored(noise(1));
+    voice.release("button");
+    if (reported === "after") bridge.onIgnored(noise(1));
+    expect(answers()).toEqual([]);
+
+    voice.press("button");
+    vi.advanceTimersByTime(400);
+    voice.release("button");
+    bridge.onIgnored(speech(2));
+    expect(answers()).toEqual([2]);
+    vi.advanceTimersByTime(5_000);
+    voice.press("button");
+    voice.release("button");
+    bridge.onIgnored(noise(3));
+    expect(answers()).toEqual([2, 3]);
+  }
+});
+
+it("offers and answers nothing that was on its way during a quick Mute", async () => {
+  for (const mode of ["open", "ptt"]) {
+    const { voice, bridge, answers } = await live(mode);
+    voice.setMuted(true);
+    voice.setMuted(false);
+    voice.press("button");
+    vi.advanceTimersByTime(399);
+    bridge.onIgnored(speech(1));
+    voice.release("button");
+    expect(voice.state().ignored).toBe(false);
+    expect(answers()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    bridge.onIgnored(speech(2));
+    voice.answerIgnored();
+    expect(answers()).toEqual([2]);
   }
 });
 

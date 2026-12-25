@@ -3,7 +3,7 @@
 //! It documents no way to stop a reply, report how much was heard or take an
 //! announcement, so an adapter would cut locally, then open a new session.
 
-use super::*;
+use super::{wire::BLOCK_BYTES, *};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn contract() -> Value {

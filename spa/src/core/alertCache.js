@@ -29,11 +29,16 @@ const update = (deviceId, change) => mergeCachedAtomically(alertsAddress(deviceI
   return next && { ...before, ...next };
 });
 
-/** The latest greeting's word, kept for painting offline. */
+/** The latest greeting's word, kept for painting offline. A bridge that keeps
+ *  no alerts never says that one ended, so none is held from before it. */
 export function rememberAlertSupport(deviceId, capabilities, current = () => true) {
   if (!deviceId) return Promise.resolve(false);
   const supported = capabilities?.alerts?.v1 === true;
-  return update(deviceId, (held) => (current() && held.supported !== supported ? { supported } : null));
+  const forgotten = supported ? null : { alerts: {}, revision: 0 };
+  return update(deviceId, (held) => {
+    const stands = held.supported === supported && (supported || !Object.keys(held.alerts).length);
+    return current() && !stands ? { supported, ...forgotten } : null;
+  });
 }
 
 /** A push, or the alert a verb answered with. */

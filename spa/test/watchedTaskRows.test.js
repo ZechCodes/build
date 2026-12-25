@@ -48,6 +48,12 @@ describe("which watched tasks are rows", () => {
     ]).map((row) => row.taskId)).toEqual(["i-quiet"]);
   });
 
+  it("lists a task at Alerts with nothing unread, and leaves a muted one out", () => {
+    const quiet = (id, level, over = {}) => task({ id, level, watched: level === "messages", unread_count: 4, ...over });
+    const listed = rows([quiet("i-alerts", "alerts"), quiet("i-muted", "muted"), quiet("i-messages", "messages")]);
+    expect(listed.map((row) => [row.taskId, row.unreadCount])).toEqual([["i-alerts", 0], ["i-messages", 4]]);
+  });
+
   it("keeps the row quiet once the comment is read", () => {
     const asked = watched({ id: "i-asked", read_through: "te-01" });
     const timeline = [comment({ id: "tc-02", author: { kind: "agent", agent_id: "a1" } })];

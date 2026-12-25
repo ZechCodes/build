@@ -1,8 +1,8 @@
 // The number on the installed app's icon (#425). An icon can show only a number:
-// the unread messages, plus the open alerts the user holds. A message that is
+// the unread messages, plus the open alerts the bubbles count. A message that is
 // both counts once.
 
-import { attentionAlertsOn } from "./alertStore.js";
+import { bubbleAlertsOn } from "./alertStore.js";
 import { countsAsUnread } from "./inboxGroups.js";
 
 const sourceKey = (deviceId, { kind, task_id: taskId, agent_id: agentId }) =>
@@ -25,7 +25,7 @@ export function appIconCount({ rows, deviceIds, totalUnread }) {
   const bySource = new Map();
   let open = 0;
   for (const deviceId of deviceIds) {
-    for (const alert of attentionAlertsOn(deviceId)) {
+    for (const alert of bubbleAlertsOn(deviceId)) {
       open += 1;
       if (!raisedInMessage(alert)) continue;
       const key = sourceKey(deviceId, alert.source);

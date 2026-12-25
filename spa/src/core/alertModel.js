@@ -71,6 +71,19 @@ export const sourceKey = ({ source } = {}) =>
 export const attentionAlerts = (alerts, snoozed = new Set()) =>
   alerts.filter((alert) => heldByUser(alert) && !snoozed.has(sourceKey(alert)));
 
+/** Where an alert counts: the agent the bridge placed it on, else the task it
+ *  asks from. Null for one that is on neither. */
+export function placeKey({ place } = {}) {
+  if (place?.agent_id) return `agent:${place.agent_id}`;
+  return place?.task_ids?.length ? `task:${place.task_ids[0]}` : null;
+}
+
+/** Whether an alert that asks for the user counts in any bubble. This is the
+ *  one place that says so (#578): a muted agent or task brings the user
+ *  nothing, and one whose thread is gone has no row to explain it. Both stay
+ *  in Needs you. `muted` holds the place keys at that level. */
+export const countsInBubbles = (alert, muted) => !isDetached(alert) && !muted.has(placeKey(alert));
+
 // ─── Answers ─────────────────────────────────────────────────────────────────
 
 export const MAX_ANSWER_BYTES = 4_000;

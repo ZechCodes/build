@@ -2881,8 +2881,8 @@ store tests both run.
   Build (`bridge/templates/messages/alerts/`). The message and the queue row it
   settles are stored together.
 - **Unread.** At `messages` an item counts as before. At `alerts` it counts the
-  open alerts the user holds. At `muted` it counts nothing. Needs you still
-  shows an ask on a muted task when the user holds it.
+  open alerts the user holds. At `muted` it counts nothing. Needs you and the
+  panel still show an ask on a muted task when the user holds it.
 - **Older apps.** `ask_pending`, `mentions_user` and `has_pending_asks` come from
   the open asks the user holds. `tasks.dismiss_ask` clears the alert, and the
   watch verbs set `messages` or `muted`.
@@ -10073,12 +10073,12 @@ Open alerts replace the number with ["?" or "!"](#alerts-and-levels-in-the-app).
 conversation host paints it onto the standing buttons. CSS transitions turn one
 shape into the other, so a reversal starts from the current shape.
 
-The Inbox (#1610) shows one conversation row per watched agent chat
-or watched task. `inboxConversations.js` reads individual agents from cached
+The Inbox (#1610) shows one conversation row per agent chat or task at
+Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the saved agent name, with
 `Project Agent` for an unnamed coordinator and the usual agent label for
 other unnamed agents. Topic changes leave the heading stable.
-`watchedTaskFollower.js` supplies watched summaries, including completed tasks. In each group the latest sent message
+`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest sent message
 (`last_message_at`) or task comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
@@ -10087,7 +10087,8 @@ With Status grouping, `inboxGroups.js` excludes Done and Closed tasks and comple
 from Unread, including its counts and active-row holds. Done shows recent
 completions and Closed shows recent discards, both for 72 hours. The SPA uses
 the terminal timestamp, including the legacy timestamp fallback, or `ended_at`
-for chats. Older or undated finishes drop out. Open rows with unseen
+for chats. Older or undated finishes drop out. An open alert is the exception:
+it puts even a finished row in Unread. Open rows with unseen
 messages go to Unread before Working or Idle. Ordinary unread task comments
 contribute to that count. Notifications, mentions and assignments supply task
 attention reasons independently of the numeric badge in both groupings.
@@ -10223,8 +10224,24 @@ Dismiss, and `needsYouRule.js`. Nothing mixes the two on one device.
 applies each `alerts.changed`; `alertModel.js` merges by revision. The panel,
 bubbles, Needs you and app icon are all computed from this record. The newest
 200 ended alerts are kept too, so a message can say how its alert ended
-(`alertOutcome.js`). `alertSnoozes.js` finds the snoozed sources from the cached
-rows: their alerts leave the bubbles and Needs you, and stay in the panel.
+(`alertOutcome.js`). A bridge that ends an alert while the app cannot hear it
+says so only by leaving it out of the next list, so each complete list also drops
+the open alerts it does not name. A list that fails is tried again after 2, 15 and
+then every 60 seconds. When a bridge greets without `alerts.v1`, the app forgets
+the alerts it held for it, since that bridge would never say they ended.
+
+**Which alerts the user sees.** Only the ones the user holds: `alertStore.js`
+leaves out an alert an agent holds, so no surface shows it and its message reads
+as plain text. It appears when the holder changes. `alertStanding.js` finds the
+snoozed sources and the muted places from the cached rows, rosters, task lists
+and task details. A snoozed source's alerts leave the bubbles and Needs you; a
+muted place's leave the bubbles only. Both stay in the panel. `countsInBubbles`
+in `alertModel.js` is the one check of whether an alert counts, and every bubble
+and the app icon go through `bubbleAlertsOn`. It asks the level of the alert's own
+place (its agent, else its first task), never the source's, and drops a `detached`
+alert, which no row can explain. An alert on a place with no cached level counts,
+and `alertLevelDemand.js` reads that task or agent into the cache once for each
+greeting, trying a failed read again with the next read of the alerts.
 
 | Part | Files in `spa/src/core/` |
 | --- | --- |
@@ -10239,7 +10256,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   the list, folds to one line and scrolls inside a height limit, so many or long
   alerts leave the conversation in view. A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and green
-  for an update; one with its owner stays plain.
+  for an update.
 - **To its message.** The card has a button to the message or comment the alert
   was raised with (`alertTarget.js`), when that is in the chat or task on
   screen. Each surface passes its own jump as `goTo`: the markers' in a chat, the
@@ -10273,10 +10290,13 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 - **Bubbles.** Orange "?" for an ask, else "!" for an update, else the unread
   number. The accessible name always says the kind and count. Reading clears
   only the number.
-- **Inbox.** An unfinished row with an alert stands in Unread. A project heading
+- **Inbox.** Every agent and task at `messages` or `alerts` has a row, so each
+  "?" and "!" on a heading or the Inbox icon has one that explains it, unless a
+  filter hides it. A row with an alert stands in Unread, finished or not, and in
+  its project's group. A task at `alerts` never has an unread number. A project heading
   always shows its alerts; a status heading does so only while folded. Mark all
-  read touches unread messages only. A place that is not followed gets no Inbox
-  row for its alert: the project, device and Needs you show it.
+  read touches unread messages only. A muted place has no row and no bubble; an
+  alert the user holds there is in its panel and Needs you.
 - **Needs you** lists every open alert the user holds, asks first, whatever the
   task's level or status. A row opens the message or comment, and the panel there
   stands on that alert. A `detached` alert is read and answered in its row, and

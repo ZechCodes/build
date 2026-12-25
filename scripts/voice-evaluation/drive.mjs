@@ -82,16 +82,39 @@ async function turnOnVoice(deviceId) {
   await page.check("#voice-agent-share");
 }
 
+function permission(row) {
+  return page.locator(`#voice-permission-${row}`);
+}
+
 /** Sets voice permissions and answers what they were. */
 async function permissions({ choices }) {
-  await page.evaluate(() => { location.hash = "#/account/settings/voice-agent"; });
+  await openVoiceSettings();
   const before = {};
   for (const [row, choice] of Object.entries(choices)) {
-    const select = page.locator(`#voice-permission-${row}`);
-    before[row] = await select.inputValue({ timeout: LOADED });
-    await select.selectOption(choice);
+    before[row] = await permission(row).inputValue();
+    await permission(row).selectOption(choice);
   }
+  await permissionsSaved(choices);
   return before;
+}
+
+/** Until the saved settings arrive the page is disabled and shows the first choice of every list. */
+async function openVoiceSettings() {
+  await page.evaluate(() => { location.hash = "#/account/settings/voice-agent"; });
+  await page.locator(".voice-settings fieldset:enabled").waitFor({ timeout: LOADED });
+}
+
+/** A page opened again shows what was saved, not what was last chosen on it. */
+async function permissionsSaved(choices) {
+  const givenUp = Date.now() + LOADED;
+  do {
+    await page.goto(`${appUrl}#/`);
+    await page.locator(".voice-settings").waitFor({ state: "detached", timeout: LOADED });
+    await openVoiceSettings();
+    const shown = await Promise.all(Object.keys(choices).map((row) => permission(row).inputValue()));
+    if (Object.values(choices).every((choice, index) => choice === shown[index])) return;
+  } while (Date.now() < givenUp);
+  throw new Error("The voice permissions were not saved.");
 }
 
 /** Start is offered from the cache, but voice can't open before the page has greeted the device and subscribed to it. */

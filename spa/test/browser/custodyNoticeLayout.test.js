@@ -69,7 +69,7 @@ it("keeps custody notices clear of the activity pill and the composer at rest, a
     // never drawn over it and never takes its press.
     const { overlap, pressable } = await page.locator("#rail-body").evaluate((scroller) => {
       const pill = document.querySelector(".floating-pill").getBoundingClientRect();
-      const headline = document.querySelector(".thread-notice-more summary .thread-task-said");
+      const headline = document.querySelector(".thread-notice-more summary .thread-activity-text");
       // The last notices cannot reach the top of the conversation on their own.
       scroller.style.paddingBottom = "1200px";
       scroller.scrollTop += headline.getBoundingClientRect().top - pill.top;

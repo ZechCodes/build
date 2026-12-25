@@ -339,6 +339,24 @@ pub fn without_device_keys(env: Vec<(String, String)>) -> Vec<(String, String)> 
         .collect()
 }
 
+/// The variables Build gives one agent session. They stop meaning anything when
+/// that session ends, while the unit's values reach every later start.
+const AGENT_SESSION_PREFIXES: [&str; 2] = ["BRIDGE_SECRET_", "BRIDGE_MCP_"];
+
+/// Drop what belongs to the agent whose shell runs the install. This names what
+/// goes, not what stays: a setting missing from a keep list would be lost
+/// from the user's service without a word. The daemon's own
+/// `BRIDGE_MCP_SOCKET` is pinned from the resolved config afterwards.
+pub fn without_agent_session(env: Vec<(String, String)>) -> Vec<(String, String)> {
+    env.into_iter()
+        .filter(|(key, _)| {
+            !AGENT_SESSION_PREFIXES
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+        })
+        .collect()
+}
+
 /// Deactivate, then remove the unit. A unit that was never installed is not an
 /// error — the operator asked for it gone and it is gone.
 pub fn uninstall(

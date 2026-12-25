@@ -200,6 +200,7 @@ async fn inherited_capabilities_are_removed_from_new_agents_terminals_and_probes
             .env("BRIDGE_SECRET_TOKEN", "parent-token")
             .env("BRIDGE_SECRET_BRIDGE", "/parent/bin/build-bridge")
             .env("BRIDGE_SECRET_FUTURE", "parent-future")
+            .env("BRIDGE_MCP_TOKEN", "parent-mcp")
             .output().unwrap();
         assert!(
             output.status.success(),
@@ -236,4 +237,14 @@ async fn inherited_capabilities_are_removed_from_new_agents_terminals_and_probes
     .unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"unset,unset");
+    // The Codex app server asks for the version through its own command.
+    let codex = root.path().join("codex");
+    crate::isolation::test_fixture::write_executable(
+        &codex,
+        "#!/bin/sh\nprintf '%s,%s,%s' \"${BRIDGE_SECRET_TOKEN-unset}\" \"${BRIDGE_SECRET_FUTURE-unset}\" \"${BRIDGE_MCP_TOKEN-unset}\"\n",
+    );
+    assert_eq!(
+        super::codex_app_server::version_probe_for_test(&codex).unwrap(),
+        "unset,unset,unset"
+    );
 }

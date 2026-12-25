@@ -77,7 +77,9 @@ pub(crate) fn version_probe_for_test(binary: &Path) -> Result<String, String> {
 
 fn run_version_probe(binary: &Path) -> Result<String, String> {
     let mut command = crate::core_dump::command(binary);
-    for name in DAEMON_IDENTITY_VARS {
+    for (name, _) in
+        std::env::vars_os().filter(|(name, _)| installed::probe::child::withheld_from_probes(name))
+    {
         command.env_remove(name);
     }
     let output = command

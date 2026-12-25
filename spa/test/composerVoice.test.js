@@ -4,12 +4,15 @@ import { composerHtml, composerPartIds } from "../src/core/composer.js";
 import { clockText, mountComposerVoice } from "../src/core/composerVoice.js";
 import { READY, fakeRecorder, voiceFile as file } from "./voiceRecorderFake.js";
 
-let offered, root, recorder, expansion, release, availability, upload, onChange, onError, unwatch, voice;
+let offered, root, recorder, expansion, release, availability, upload, onChange, onError, unwatch, voice, text;
 const part = (name) => root.querySelector(`#${composerPartIds("message")[name]}`);
+const control = (name) => part("voice").querySelector(`[data-voice=${name}]`);
+/** What the recording's text is doing, as core/recordingText.js tells it. */
+const says = (state) => { text.current = state; text.tell(); };
 const input = () => root.querySelector("#message");
 const mount = () => mountComposerVoice(root, {
   ids: { input: "message" }, recorder, expansion, upload, onChange, onError,
-  availability: () => availability, offered: () => offered, now: () => 66_000, watch: () => unwatch,
+  availability: () => availability, offered: () => offered, text, now: () => 66_000, watch: () => unwatch,
   createUrl: () => "blob:test", revokeUrl: vi.fn(),
 });
 
@@ -31,6 +34,7 @@ beforeEach(() => {
   onChange = vi.fn();
   onError = vi.fn();
   unwatch = vi.fn();
+  text = { current: { phase: "none" }, tell: () => {}, state: () => text.current, start: vi.fn(), subscribe: (listener) => { text.tell = listener; return () => {}; } };
   input().value = "a draft";
   voice = mount();
 });
@@ -125,6 +129,66 @@ describe("the composer's voice mode", () => {
     expect(input().value).toBe("a draft");
     expect(expansion.focus).toHaveBeenCalledOnce();
     expect(release).toHaveBeenCalled();
+  });
+
+  it("stops a recording from its own button", () => {
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    const stop = control("stop");
+    expect([stop.type, stop.title, stop.getAttribute("aria-label")]).toEqual(["button", "Stop recording", "Stop recording"]);
+    stop.click();
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    expect(recorder.discard).not.toHaveBeenCalled();
+  });
+
+  it("keeps discard first in every state, and stop last", () => {
+    const controls = () => [...part("voice").querySelectorAll("button")].map(({ dataset }) => dataset.voice);
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    expect(controls()).toEqual(["discard", "stop"]);
+    expect([...part("voice").children].map(({ className }) => className.split(" ").at(-1)))
+      .toEqual(["composer-voice-discard", "composer-voice-time", "composer-voice-wave", "composer-voice-stop"]);
+    recorder.move(READY);
+    expect(controls()).toEqual(["discard", "play"]);
+    says({ phase: "working" });
+    expect(controls()).toEqual(["discard"]);
+    says({ phase: "failed", message: "No answer." });
+    expect(controls()).toEqual(["discard", "retry"]);
+    for (const state of ["working", "failed"]) {
+      says({ phase: state, message: "" });
+      expect(part("voice").firstElementChild).toBe(control("discard"));
+    }
+  });
+
+  it("moves the focus from the microphone to Stop, and only from there", () => {
+    part("mic").focus();
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    expect(document.activeElement).toBe(control("stop"));
+    recorder.move({});
+    root.querySelector("#send").disabled = false;
+    root.querySelector("#send").focus();
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    expect(document.activeElement).toBe(root.querySelector("#send"));
+  });
+
+  it("never leaves the focus lost, or on discard, as the recording moves on", () => {
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    control("stop").focus();
+    recorder.move(READY);
+    expect(document.activeElement).toBe(control("play"));
+    says({ phase: "working" });
+    expect(document.activeElement).toBe(part("voice"));
+    says({ phase: "failed", message: "No answer." });
+    expect(document.activeElement).toBe(control("retry"));
+    says({ phase: "working" });
+    expect(document.activeElement).toBe(part("voice"));
+    recorder.move({});
+    expect(expansion.focus).toHaveBeenCalledOnce();
+  });
+
+  it("does not take the focus when the recording moves on without it", () => {
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    recorder.move(READY);
+    says({ phase: "failed", message: "No answer." });
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("uploads a recording once, however often its send is retried", async () => {

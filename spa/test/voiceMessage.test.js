@@ -70,7 +70,7 @@ describe("the primary button of a conversation", () => {
     recorder.move(READY);
     expect(paint({ agentRunning: true })).toEqual(["send", "Send message", false]);
     recorder.move(RECORDING);
-    expect(paint({ agentRunning: true })).toEqual(["stop-recording", "Stop recording", false]);
+    expect(paint({ agentRunning: true })).toEqual(["send", "Send message", true]);
   });
 
   it("swaps the icon inside the same button", () => {

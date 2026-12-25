@@ -346,10 +346,6 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   form.onsubmit = (event) => {
     event.preventDefault();
     if (state.disposed || terminal()) return;
-    if (voice.recording()) {
-      void voice.stop();
-      return;
-    }
     if (!voice.active()) field.focus({ preventScroll: true });
     void sendReply();
   };

@@ -83,17 +83,14 @@ describe("the chat composer's primary button", () => {
     type("queue this");
     expect(action()).toEqual(["send", false]);
     recorder.move(RECORDING);
-    expect(action()).toEqual(["stop-recording", false]);
+    expect(action()).toEqual(["send", true]);
     expect(send()).toBe(button);
   });
 
-  it("can stop the agent or a recording while a model change is being applied, but not send", () => {
+  it("can stop the agent while a model change is being applied, but not send", () => {
     control.setCanInterrupt(true);
     control.setBlocked(true, "Applying model…");
     expect(action()).toEqual(["stop-agent", false]);
-    recorder.move(RECORDING);
-    expect(action()).toEqual(["stop-recording", false]);
-    recorder.move({});
     type("later");
     expect(action()).toEqual(["send", true]);
     control.setBlocked(false);
@@ -125,13 +122,26 @@ describe("the chat composer's primary button", () => {
 });
 
 describe("a recording in the chat composer", () => {
-  it("is stopped, never sent, by the primary button", async () => {
+  it("is stopped by its own button, the only stop there is while the agent runs", async () => {
+    control.setCanInterrupt(true);
     type("typed");
     recorder.move(RECORDING);
+    expect(host.querySelectorAll('[aria-label^="Stop"]')).toHaveLength(1);
     send().click();
+    await settle();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    host.querySelector('[aria-label="Stop recording"]').click();
     await settle();
     expect(recorder.stop).toHaveBeenCalledOnce();
     expect(onSubmit).not.toHaveBeenCalled();
+    expect(onInterrupt).not.toHaveBeenCalled();
+  });
+
+  it("can be stopped while a model change is being applied", () => {
+    control.setBlocked(true, "Applying model…");
+    recorder.move(RECORDING);
+    host.querySelector('[aria-label="Stop recording"]').click();
+    expect(recorder.stop).toHaveBeenCalledOnce();
   });
 
   it("is not cut short by the keyboard sending the words under it", async () => {
@@ -140,7 +150,8 @@ describe("a recording in the chat composer", () => {
     field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
     await settle();
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(action()).toEqual(["stop-recording", false]);
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(action()).toEqual(["send", true]);
   });
 
   it("is sent as a message of its own and leaves the words", async () => {

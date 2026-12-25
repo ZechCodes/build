@@ -3242,8 +3242,6 @@ export function wireThreadComposer(root, {
   };
 
   const submit = () => {
-    // The keyboard sends; only the button stops a recording.
-    if (voice?.recording()) return undefined;
     // The message names its files by path, so posting before they land would
     // hand the agent a reference to bytes that do not exist yet.
     const fileProblem = attachmentProblem();
@@ -3256,10 +3254,7 @@ export function wireThreadComposer(root, {
     return input.focus();
   };
 
-  const presses = {
-    "stop-recording": () => voice.stop(),
-    "stop-agent": () => onInterrupt && attempt(onInterrupt),
-  };
+  const presses = { "stop-agent": () => onInterrupt && attempt(onInterrupt) };
   keepFieldFocusOnSend(send, input);
   focusFieldFromRuntime(root, input);
   send.onclick = () => (send.disabled ? undefined : (presses[send.dataset.action] || submit)());

@@ -622,14 +622,16 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     expect(recorder.start).toHaveBeenCalledOnce();
   });
 
-  it("stops on the first press and sends only on the next, keeping the words as a draft", async () => {
+  it("stops with the recording's own button and sends only with Send, keeping the words as a draft", async () => {
     await mount();
     await canListen();
     type("A thought for later");
     recorder.move(RECORDING);
-    expect(send().title).toBe("Stop recording");
-    send().click();
-    expect(recorder.stop).toHaveBeenCalled();
+    expect(send().disabled).toBe(true);
+    find("[data-task-composer]").requestSubmit();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    find('[aria-label="Stop recording"]').click();
+    expect(recorder.stop).toHaveBeenCalledOnce();
     expect(sent()).toEqual([]);
     recorder.move(READY);
     expect(sent()).toEqual([]);

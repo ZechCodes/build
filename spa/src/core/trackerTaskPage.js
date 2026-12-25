@@ -1487,10 +1487,6 @@ export function mountTaskPage(host, options) {
     form.onsubmit = (event) => {
       event.preventDefault();
       if (state.disposed || !voice) return;
-      if (voice.recording()) {
-        void voice.stop();
-        return;
-      }
       if (!voice.active()) field.focus({ preventScroll: true });
       void sendComment();
     };

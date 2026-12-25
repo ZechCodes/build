@@ -88,11 +88,13 @@ const answer = (page, job) => page.evaluate((next) => { window.__machine.job = n
 const engineIs = (page, more) => page.evaluate((next) => Object.assign(window.__machine, { engine: { ...window.__machine.engine, ...next } }), more);
 const overflow = (page, selector) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().right - innerWidth);
 
+const settledStyles = (page) => page.evaluate(() => Promise.all(document.getAnimations()
+  .filter((animation) => Number.isFinite(animation.effect.getComputedTiming().endTime))
+  .map((animation) => animation.finished.catch(() => {}))));
+
 /** A picture of the state the composer settles in, not of the fade into it. */
 async function captureSettled(page, name) {
-  await page.evaluate(() => Promise.all(document.getAnimations()
-    .filter((animation) => Number.isFinite(animation.effect.getComputedTiming().endTime))
-    .map((animation) => animation.finished.catch(() => {}))));
+  await settledStyles(page);
   await captureLayout(page, name);
 }
 
@@ -127,6 +129,44 @@ const record = async (page) => {
   await page.locator(".composer-voice-time", { hasText: "0:01 / 2:30" }).waitFor();
 };
 
+for (const { label, ...size } of [{ label: "narrow phone", width: 320, height: 640 }, ...SIZES]) {
+  it(`stands Delete at the left and the only Stop at the right on ${label}`, async () => {
+    await browser.withPage(async ({ page, basePath }) => {
+      await mountChat(page, basePath);
+      await record(page);
+      const row = await page.locator(".composer-voice").evaluate((panel) => [...panel.children].map((part) => {
+        const { left, right, width, height } = part.getBoundingClientRect();
+        return { name: part.dataset.voice || part.classList[0], left, right, width, height };
+      }));
+      expect(row.map(({ name }) => name)).toEqual(["discard", "composer-voice-time", "composer-voice-wave", "stop"]);
+      row.slice(1).forEach(({ left }, index) => expect(left).toBeGreaterThanOrEqual(row[index].right));
+      for (const { width, height } of [row[0], row[3]]) expect(Math.min(width, height)).toBeGreaterThanOrEqual(36);
+      expect(row[2].width).toBeGreaterThan(80);
+      const edge = await page.locator(".composer").evaluate((box) => box.getBoundingClientRect().right);
+      expect(row[3].right).toBeLessThanOrEqual(edge);
+      expect(await overflow(page, ".composer")).toBeLessThanOrEqual(0);
+
+      // The pointer still rests on the microphone, as a tap leaves it on a phone.
+      await settledStyles(page);
+      const red = await page.evaluate(() => {
+        const probe = Object.assign(document.createElement("i"), { style: "color:var(--red)" });
+        document.body.append(probe);
+        return getComputedStyle(probe).color;
+      });
+      expect(await page.locator(".composer-mic:hover").evaluate((mic) => [getComputedStyle(mic).color, getComputedStyle(mic).opacity])).toEqual([red, "1"]);
+      expect(await page.locator("#send").isDisabled()).toBe(true);
+      expect(await page.locator('[aria-label^="Stop"]').count()).toBe(1);
+
+      // A second tap in the same place does not throw the recording away.
+      const { x, y, width, height } = await page.locator("[data-voice=stop]").boundingBox();
+      await page.mouse.dblclick(x + width / 2, y + height / 2);
+      await page.locator(".composer-voice-words", { hasText: "Transcribing…" }).waitFor();
+      await answer(page, { state: "done", text: "Kept." });
+      await page.waitForFunction(() => document.querySelector("#chat").value === "Please look at this. Kept.");
+    }, size);
+  }, 60_000);
+}
+
 for (const { label, ...size } of SIZES) {
   it(`puts the text of a recording after the draft on ${label}`, async () => {
     await browser.withPage(async ({ page, basePath }) => {
@@ -134,7 +174,7 @@ for (const { label, ...size } of SIZES) {
       await record(page);
       await captureSettled(page, `transcription-recording-${label}.png`);
 
-      await page.locator("#send").click();
+      await page.locator("[data-voice=stop]").click();
       await page.locator(".composer-voice-words", { hasText: "Transcribing…" }).waitFor();
       await captureSettled(page, `transcription-working-${label}.png`);
 

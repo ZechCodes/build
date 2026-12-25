@@ -5,9 +5,11 @@ const idle = { voice: "idle", hasText: false, hasAttachments: false, hasContext:
 const actionFor = (state) => primaryAction({ ...idle, ...state });
 
 describe("the composer's primary action", () => {
-  it("stops the recording before anything else", () => {
-    expect(actionFor({ voice: "recording", hasText: true, hasAttachments: true, agentRunning: true }))
-      .toEqual({ action: "stop-recording", label: "Stop recording", disabled: false });
+  it("holds a disabled Send while recording, whose own button stops it", () => {
+    for (const agentRunning of [false, true]) {
+      expect(actionFor({ voice: "recording", hasText: true, hasAttachments: true, agentRunning }))
+        .toEqual({ action: "send", label: "Send message", disabled: true });
+    }
   });
 
   it.each([

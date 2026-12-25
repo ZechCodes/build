@@ -73,7 +73,8 @@
 }
 .composer-row .composer-attach[hidden], .composer-row .composer-mic[hidden] { display:none; }
 .composer-row .composer-mic[aria-disabled="true"] { opacity:.45; cursor:default; }
-.composer-row .composer-mic.is-recording { opacity:1; color:var(--red); }
+/* Also under the pointer: a phone keeps :hover on the button it last tapped. */
+.composer-row .composer-mic.is-recording:is(*, :hover) { opacity:1; color:var(--red); background:color-mix(in srgb, var(--red) 14%, transparent); }
 /* Send stands in the panel's corner, so its own corner is the panel's inner
    curve less the inset: a circle on the capsule, a rounded rectangle on the
    open field. It changes with the box's own motion (core/composerExpansion.js),
@@ -116,13 +117,13 @@
    Stands in the field's own cell. The field stays mounted under it, holding
    the text draft. */
 .composer-voice {
-  grid-area:1 / 1 / 2 / -1; display:flex; align-items:center; gap:8px; min-width:0; min-height:52px; padding:4px 4px 0 10px;
+  grid-area:1 / 1 / 2 / -1; display:flex; align-items:center; gap:8px; min-width:0; min-height:52px; padding:4px 4px 0;
   animation:composer-voice-in var(--motion-panel) var(--motion-ease);
 }
 .composer-voice[hidden] { display:none; }
+.composer-voice:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:12px; }
 @keyframes composer-voice-in { from { opacity:0; transform:translateY(4px); } }
 .composer.composer-row.has-voice > textarea { visibility:hidden; height:52px !important; min-height:0; overflow:hidden; }
-.composer-voice-dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--red); animation:working-pulse 1.6s ease-in-out infinite; }
 .composer-voice-time { flex:none; min-width:4ch; font-size:13px; font-variant-numeric:tabular-nums; color:var(--text, var(--ink)); }
 .composer-voice-wave { flex:1 1 0; min-width:0; width:0; height:32px; color:var(--accent); }
 .composer-voice-words { flex:1 1 0; min-width:0; font-size:13px; line-height:1.35; overflow-wrap:anywhere; color:var(--secondary, var(--ink2)); }
@@ -132,6 +133,10 @@
 @keyframes composer-voice-turn { to { transform:rotate(360deg); } }
 .composer-voice .iconbtn { flex:none; display:grid; place-items:center; width:36px; height:36px; padding:0; border-radius:50%; }
 .composer-voice .iconbtn svg { width:17px; height:17px; }
+.composer-voice .composer-voice-stop { color:var(--red); }
+.composer-voice .composer-voice-stop svg { fill:currentColor; }
+/* What ends the row without a button's own space around it. */
+.composer-voice > :is(.composer-voice-time, .composer-voice-words, .btn):last-child { margin-right:8px; }
 
 /* ---- what goes with the message ------------------------------------------
    One row above the box that scrolls sideways: files, then the page the writer
@@ -199,5 +204,5 @@
   .composer-popover .btn.mini { min-height:36px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .composer-voice, .composer-tip, .composer-row .composer-send svg, .composer-voice-dot, .composer-voice-busy, .composer-previews .composer-chip.uploading::after { animation:none; }
+  .composer-voice, .composer-tip, .composer-row .composer-send svg, .composer-voice-busy, .composer-previews .composer-chip.uploading::after { animation:none; }
 }

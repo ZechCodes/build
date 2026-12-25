@@ -6,7 +6,7 @@
 // draft is there again when the recording is sent or discarded.
 
 import { composerPartIds, readAsBase64 } from "./composer.js";
-import { ICON_PAUSE, ICON_PLAY, ICON_TRASH_2 } from "./icons.js";
+import { ICON_PAUSE, ICON_PLAY, ICON_SQUARE, ICON_TRASH_2 } from "./icons.js";
 import { drawLevels, keepLevels, levelsOf, watchLevels } from "./voiceLevels.js";
 
 const TICK_MS = 200;
@@ -21,16 +21,23 @@ export function clockText(milliseconds) {
 const DISCARD = `<button type="button" class="iconbtn composer-voice-discard" data-voice="discard" aria-label="Discard recording" title="Discard recording">${ICON_TRASH_2}</button>`;
 const WAVE = '<canvas class="composer-voice-wave" aria-hidden="true"></canvas>';
 
+const STOP = `<button type="button" class="iconbtn composer-voice-stop" data-voice="stop" aria-label="Stop recording" title="Stop recording">${ICON_SQUARE}</button>`;
+
+// Discard is first in every one, away from Stop: a second tap on Stop must not
+// land on it and throw the recording away.
 const PANELS = {
-  recording: `<span class="composer-voice-dot" aria-hidden="true"></span>
-    <span class="composer-voice-time" role="timer" aria-label="Recording time">0:00</span>${WAVE}${DISCARD}`,
-  ready: `<button type="button" class="iconbtn composer-voice-play" data-voice="play"></button>${WAVE}
-    <span class="composer-voice-time"></span>${DISCARD}`,
-  transcribing: `<span class="composer-voice-busy" aria-hidden="true"></span>
-    <span class="composer-voice-words"></span>${DISCARD}`,
-  failed: `<span class="composer-voice-words is-error"></span>
-    <button type="button" class="btn mini" data-voice="retry">Retry</button>${DISCARD}`,
+  recording: `${DISCARD}<span class="composer-voice-time" role="timer" aria-label="Recording time">0:00</span>${WAVE}${STOP}`,
+  ready: `${DISCARD}<button type="button" class="iconbtn composer-voice-play" data-voice="play"></button>${WAVE}
+    <span class="composer-voice-time"></span>`,
+  transcribing: `${DISCARD}<span class="composer-voice-busy" aria-hidden="true"></span>
+    <span class="composer-voice-words"></span>`,
+  failed: `${DISCARD}<span class="composer-voice-words is-error"></span>
+    <button type="button" class="btn mini" data-voice="retry">Retry</button>`,
 };
+/** Where the focus goes when the control that had it is gone. Never Discard,
+ *  which a second press of the same key would set off: a state with nothing
+ *  else to press gives the focus to the panel. */
+const NEXT_CONTROL = "[data-voice=stop], [data-voice=play], [data-voice=retry]";
 
 const SPOKEN = {
   requesting: "Waiting for microphone access",
@@ -189,12 +196,22 @@ export function mountComposerVoice(root, options) {
     }
   };
 
+  /** The microphone hands its focus to the recording it started. */
+  const holdsFocus = (phase) => {
+    const focused = root.ownerDocument.activeElement;
+    return panel.contains(focused) || (focused === mic && phase === "recording");
+  };
+  const passFocusOn = (shown) => {
+    if (shown) (panel.querySelector(NEXT_CONTROL) || panel).focus({ preventScroll: true });
+    else expansion.focus();
+  };
+
   const paint = (state = recorder.state()) => {
     leave();
     leave = () => {};
     const phase = phaseOf(state);
     const html = PANELS[phase] || "";
-    const hadFocus = panel.contains(root.ownerDocument.activeElement);
+    const hadFocus = holdsFocus(phase);
     panel.innerHTML = html;
     panel.hidden = !html;
     box.classList.toggle(SHOWN, Boolean(html));
@@ -209,8 +226,8 @@ export function mountComposerVoice(root, options) {
       leave = () => { leavePhase(); releaseHold(); };
     } else {
       uploaded = null;
-      if (hadFocus) expansion.focus();
     }
+    if (hadFocus) passFocusOn(html);
     if (state.error) onError(state.error);
     onChange();
   };
@@ -226,6 +243,7 @@ export function mountComposerVoice(root, options) {
   });
   panel.addEventListener("click", ({ target }) => {
     if (target.closest("[data-voice=discard]")) recorder.discard();
+    if (target.closest("[data-voice=stop]")) void recorder.stop();
     if (target.closest("[data-voice=retry]")) retry();
   });
   const stops = [recorder.subscribe(paint), text.subscribe(() => { if (recorder.state().phase === "ready") paint(); })];
@@ -235,7 +253,6 @@ export function mountComposerVoice(root, options) {
     phase: () => phaseOf(recorder.state()),
     /** Read out what a screen reader could not see happen. */
     say(message) { spoken.textContent = message; },
-    stop: () => recorder.stop(),
     discard: () => recorder.discard(),
     /** The recipient changed: the recording stays, the microphone's own
      *  availability is asked again. */

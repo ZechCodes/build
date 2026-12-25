@@ -10800,16 +10800,18 @@ in view hold still, and a chosen model the catalog dropped keeps a row. Reduced
 motion changes the rows at once. Popovers stand on `document.body`, take Escape with
 `preventDefault`, and so close before anything behind them.
 
-`composerAction.js` alone decides what the primary button does: stop a
-recording, then send, then stop the agent. Viewing context never enables Send
-by itself.
+`composerAction.js` alone decides what the primary button does: send, or stop
+the agent when there is nothing to send. While a recording is under way it is a
+disabled Send, because the recording has its own Stop. Viewing context never
+enables Send by itself.
 
 `voiceRecorder.js` owns the microphone and the finished recording.
 `voiceRecordings.js` keeps one per conversation or task, so a recording survives
 the view being rebuilt.
 Only `start()` asks for the microphone, and it is released when recording ends
 for any reason. `composerVoice.js` covers the message field, and the text draft
-under it stays. What a recording is to the bridge is under Recordings in
+under it stays. Discard stands at the left in every state and Stop at the right,
+so a second tap on Stop cannot throw the recording away. What a recording is to the bridge is under Recordings in
 [Messages to agents](#messages-to-agents).
 
 Who may use the microphone is decided outside the SPA. The app server's

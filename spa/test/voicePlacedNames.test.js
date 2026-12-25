@@ -215,6 +215,20 @@ describe("a wrong target that is the only one near", () => {
     expect(resolve("Relay Tools fixer", [target], { rooms: ["Relay", "relay-tools-fixer"] })).toEqual({ row: target });
   });
 
+  it("takes no agent called Relay project for the Build Relay project", () => {
+    const target = agent("Relay project", "Build Relay", "Goblin");
+    refuses("the Build Relay project", target, []);
+    expect(resolve("Relay project in Build Relay", [target])).toEqual({ row: target });
+  });
+
+  it("takes no words in the order Build writes them for one target when they are also another's name and place", () => {
+    const project = (name, device) => row("project", name, undefined, device, { qualified: `${name} · ${device}` });
+    const projects = [project("Studio Release", "Harbor"), project("Harbor Studio", "Release")];
+    refuses("Harbor Studio Release", projects, ["Studio Release", "Harbor Studio", "Harbor", "Release"]);
+    const agents = [agent("tester Tools", "Shop", "Goblin"), agent("Shop", "tester", "Tools")];
+    refuses("Shop tester Tools", agents, []);
+  });
+
   it("does not take a place for part of another because its name is also in a third", () => {
     const target = agent("Fixer", "Relay Tools", "Relay Studio");
     const places = [...placesOf([target]), "Relay"];

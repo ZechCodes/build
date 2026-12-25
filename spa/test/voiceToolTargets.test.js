@@ -8,7 +8,7 @@ import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
 import { ownRequests } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({
-  feed: {}, tasks: {}, details: {}, selected: null, settings: null, handler: null, tools: null, filed: [], sent: [], answered: [],
+  feed: {}, tasks: {}, details: {}, selected: null, settings: null, handler: null, tools: null, map: null, filed: [], sent: [], answered: [],
   live: [], reviews: {}, verdicts: [],
 }));
 
@@ -28,7 +28,7 @@ vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({
 }));
 vi.mock("../src/core/voiceAgent/controller.js", () => ({ voiceController: {
   state: () => ({ connection: "live" }),
-  setToolCallHandler: (handler, options) => { world.handler = handler; world.tools = options?.tools; },
+  setToolCallHandler: (handler, options) => { world.handler = handler; world.tools = options?.tools; world.map = options?.startingMap; },
 } }));
 vi.mock("../src/core/voiceAgent/filing.js", async (original) => {
   const { taskFilingPlan } = await original();
@@ -217,6 +217,36 @@ it("finds an agent by its full name and its own project or device, never another
     expect(await call("send_instruction", { agent, text: "Stop" })).toMatchObject({ error: "no_exact_match" });
   }
   expect(await call("send_instruction", { agent: "Gardener on Goblin", text: "Stop" })).toMatchObject({ error: "ambiguous" });
+});
+
+it("finds each target by the names Build gives the model, and by its name and places as Build writes them", async () => {
+  const agents = (id, names) => ({ entity_id: `${id}-chat`, projectRoster: {
+    agents: names.map((name) => ({ id: `${id}-${name}`, name, provider: "claude", state: "idle", watched: true })) } });
+  world.feed.projects.push({ ...project("tools", "Shed Tools"), ...agents("tools", ["Tools painter", "Gardener", "The night watch"]) },
+    { ...project("beasts", "Shed #2 (old)", "beast"), ...agents("beasts", ["C++ fixer", "Agent"]) });
+  Object.assign(world.feed.projects[0], agents("garden", ["Gardener", "Project agent"]));
+  world.tasks.tools = [task("t9", 9, "Move the tools in the shed · part 2"), task("t10", 10, "Paint the Shed Tools door")];
+  world.settings.shareAcrossDevices = true;
+  world.feed.workspaces.push({ id: "w1", name: "tools-roof", project_id: "tools", projectKey: deviceKey("goblin", "tools"),
+    deviceId: "goblin", entity_id: "w1-chat", status: "ready" });
+  const call = await voice();
+  const found = async (name) => { const { rows, error } = await call("status", { name }); return [name, rows?.map(({ id }) => id) ?? error]; };
+
+  for (const list of ["list_agents", "find_tasks", "list_projects", "list_workspaces"]) {
+    const { rows } = await call(list);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const { id, name, project: home, device } of rows) {
+      const isShared = rows.filter((row) => row.name === name).length > 1;
+      const written = [name, home, device].filter(Boolean).join(" · ");
+      // An agent that has no name of its own is only found by the one word Build has for it.
+      expect(await found(written)).toEqual([written, name === "Agent" ? "no_exact_match" : [id]]);
+      if (!isShared) expect(await found(name)).toEqual([name, [id]]);
+    }
+  }
+  const { devices } = await world.map({ signal: new AbortController().signal });
+  const named = devices.flatMap(({ projects = [] }) => projects);
+  expect(named).toHaveLength(world.feed.projects.length);
+  for (const name of named) expect(await found(name)).toEqual([name, [expect.any(String)]]);
 });
 
 it("takes no agent for a project, an unnamed agent or a longer name", async () => {

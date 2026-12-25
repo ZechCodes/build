@@ -28,12 +28,10 @@ function spokenForms(value, kind) {
 
 const ownNames = ({ name, number, aliases = [] }) => [name, number, ...aliases].filter(Boolean);
 
-/** Whether `value` is a name of the row, or its name and all its places as Build
- * writes them. When those words are also the whole name of a place, they mean that. */
-function sameName(row, value, isPlace) {
+/** Whether `value` is a name of the row. */
+function sameName(row, value) {
   const spoken = spokenForms(value, row.kind);
-  return [...ownNames(row), !isPlace && row.qualified].filter(Boolean)
-    .some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
+  return ownNames(row).some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
 }
 
 const NOUNS = Object.freeze({ devices: "device", environments: "environment", projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
@@ -45,11 +43,6 @@ const ONE_LETTER = /^\p{L}\p{M}*$/u;
 const TWO_LETTERS = /\p{L}.*\p{L}/u;
 /** Stands where words were taken out, so what was around them never reads as one name. */
 const GAP = " ";
-
-function withName(rows, value, places = []) {
-  const isPlace = places.some((place) => bareName(place) === bareName(value));
-  return rows.filter((row) => sameName(row, value, isPlace));
-}
 
 /** The end of "Garden's", which is no part of a name that begins with an S. */
 const POSSESSIVE = "'s";
@@ -134,7 +127,7 @@ function sameNameAndPlace(row, said, heard, allowOther) {
   const whole = own.map(({ place }) => place).filter((place) => says(said, place));
   const isOther = (name) => !allowOther && !whole.some((place) => says(wordsOf(place), name));
   const [otherPlaces, others] = [heard.places, heard.all].map((all) => all.filter(isOther));
-  const longer = whole.flatMap((place) => runsOf(said, place));
+  const longer = own.flatMap(({ noun, place }) => runsOf(said, place).map((run) => withNoun(said, run, noun)));
   const isPlace = ([start, end]) => JOINING.has(said.slice(0, start).findLast((word) => word !== "the"))
     || longer.some(([from, to]) => from <= start && end <= to && to - from > end - start);
   const onlyPlaces = (words) => !others.some((name) => says(words, name))
@@ -215,7 +208,7 @@ export function pointedKinds(value, kinds) {
  * screen, when the value may point at it. */
 export function resolveVoiceTarget(value, { rows, places, rooms, kinds, complete = true, ids, open, pointing }) {
   const name = folded(value);
-  const named = name ? withName(rows, name, places) : [];
+  const named = name ? rows.filter((row) => sameName(row, name)) : [];
   const pointed = pointing && (open || !named.length);
   if (!name || name === "it" || pointed) return resolveOpen(open, named);
   if (ids.issued(name)) return resolveId(name, { rows, kinds, named, ids });

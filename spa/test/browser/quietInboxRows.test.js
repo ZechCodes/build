@@ -1,6 +1,7 @@
 // The Inbox's row and project buttons as a reader meets them (#639): hover,
 // a held finger and the keyboard, at each width the Inbox is used at.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { revealActions, touchAt } from "./inboxRowPress.mjs";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { mountQuietInbox, projectNamed, pushAgent, QUIET_VIEWPORTS, quietInboxModules, rowNamed, verbsSent } from "./quietInboxSeed.mjs";
 
@@ -20,17 +21,7 @@ const inInbox = (viewport, run, options = {}) => session.withPage(async ({ page,
   await run(page);
 }, viewport);
 
-async function touchAt(page, target, { move = 0, held = 700, at = 0.3 } = {}) {
-  const { x, y, width, height } = await target.boundingBox();
-  const from = { x: x + width * at, y: y + height / 2 };
-  const touch = await page.context().newCDPSession(page);
-  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
-  if (move) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y - move }] });
-  await page.waitForTimeout(held);
-  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-}
-
-const reveal = (page, target, { hasTouch }) => (hasTouch ? touchAt(page, target) : target.hover({ position: { x: 60, y: 12 } }));
+const reveal = revealActions;
 const heading = (page, name) => projectNamed(page, name).locator(".conversation-heading");
 const action = (page, id) => page.locator(`[data-actions-shown] [data-row-action="${id}"]`);
 const shownNames = (page) => page.evaluate(() => [...document.querySelectorAll("#inbox-list [data-actions-shown] > .row-actions")]
@@ -194,6 +185,25 @@ describe("a mouse and the keyboard", () => {
     expect(await shownNames(page)).toHaveLength(1);
     await page.mouse.move(900, 500);
     expect(await shownNames(page)).toEqual([]);
+  }));
+
+  // A panel closing over the list puts a row under a mouse nobody moved.
+  it("leaves the buttons with the keyboard when a row appears under a resting mouse", () => desktop(async (page) => {
+    const under = await rowNamed(page, TASK).boundingBox();
+    const at = { x: under.x + 60, y: under.y + 12 };
+    await page.evaluate(() => document.body.append(Object.assign(document.createElement("div"),
+      { id: "cover", style: "position:fixed;inset:0;z-index:9999" })));
+    await page.mouse.move(at.x, at.y);
+    await heading(page, "Build").focus();
+    await page.keyboard.press("Tab");
+    expect(await shownNames(page)).toEqual(["Actions for Build"]);
+    await page.evaluate(() => document.querySelector("#cover").remove());
+    // What Chromium sends once the layout under the mouse changes.
+    await rowNamed(page, TASK).locator("[data-conversation-key]").evaluate((row, { x, y }) => row.dispatchEvent(
+      new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse", clientX: x, clientY: y })), at);
+    expect(await shownNames(page)).toEqual(["Actions for Build"]);
+    await page.mouse.move(at.x + 4, at.y);
+    expect(await shownNames(page)).toEqual([`Actions for ${TASK}`]);
   }));
 
   it("reaches every button with Tab, and Escape steps back out", () => desktop(async (page) => {

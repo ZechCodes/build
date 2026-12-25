@@ -1,6 +1,7 @@
-// The Inbox row menus of #343 in Chromium: every action, the Snoozed group and
+// The Inbox row buttons (#343, #639) in Chromium: every action, the Snoozed group and
 // Unsnooze, by mouse and keyboard on a desktop and by touch on a phone.
 import { expect, it } from "vitest";
+import { actionsAreReachable, pressRowAction, revealActions, rowAction } from "./inboxRowPress.mjs";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
 import { QUIET_TASK, WATCH_DEVICE, WATCH_PROJECT, disposeWatchedTaskInbox, mountWatchedTaskInbox } from "./watchedTaskInboxSeed.mjs";
@@ -10,7 +11,8 @@ const PRESETS = ["1 hour", "6 hours", "12 hours", "Tomorrow morning", "Until I u
 const group = (page, name) => page.locator(`#inbox-list [data-inbox-group="${name}"]`);
 const taskRow = (page) => page.locator(`#inbox-list ${inboxTaskSelector(QUIET_TASK)}`);
 const agentRow = (page) => page.locator(`#inbox-list .conversation-row[data-key*='"${AGENT}"']`);
-const menuButton = (row) => row.locator("[data-row-menu]");
+const actionIds = (row) => row.locator("[data-row-action]").evaluateAll((buttons) => buttons.map(({ dataset }) => dataset.rowAction));
+const listed = (page) => page.locator(".inbox-row-menu .mi").evaluateAll((rows) => rows.map((row) => row.textContent.trim()));
 const item = (page, name) => page.locator(".inbox-row-menu .mi").filter({ hasText: name });
 
 /** One workspace agent beside the seeded tasks, on a device that serves the
@@ -64,18 +66,22 @@ async function expectMenuFits(page, { hasTouch }) {
 }
 
 /** With its groups shut the list still scrolls every row clear of the headings. */
-async function expectRowsReachable(page) {
+async function expectRowsReachable(page, viewport) {
   const rows = page.locator("#inbox-list .conversation-row");
   for (let index = 0; index < await rows.count(); index += 1) {
     const row = rows.nth(index);
     if (!await row.isVisible()) continue;
     await row.evaluate((element) => element.scrollIntoView({ block: "nearest" }));
-    expect(await menuButton(row).evaluateAll((buttons) => buttons.every((button) => {
-      const { left, top, width, height } = button.getBoundingClientRect();
-      return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-    })), `row ${index}`).toBe(true);
+    await revealActions(page, row, viewport);
+    expect(await actionsAreReachable(row), `row ${index}`).toBe(true);
   }
 }
+
+/** The list hangs from its button: its right edge lines up unless the window's edge is in the way. */
+const listGap = (page) => page.evaluate(() => {
+  const right = (selector) => document.querySelector(selector).getBoundingClientRect().right;
+  return Math.abs(right(".inbox-row-menu") - right('[data-row-action][aria-expanded="true"]'));
+});
 
 async function expectSnoozed(page, row, label) {
   await group(page, "snoozed").waitFor();
@@ -93,26 +99,26 @@ for (const { label, width, height, hasTouch } of [
   it(`offers, snoozes and unsnoozes tasks and agents on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       const press = (control) => hasTouch ? control.tap() : control.click();
-      const openMenu = (row) => press(menuButton(row));
+      const pressAction = (row, id) => pressRowAction(page, row, id, { hasTouch });
       await mountWatchedTaskInbox(page, basePath, { unread: true });
       await seedMenus(page);
       await agentRow(page).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "4");
 
-      await expectRowsReachable(page);
-      await openMenu(taskRow(page));
-      for (const name of ["Done", "Close", "Watch", ...PRESETS]) expect(await item(page, name).count(), name).toBe(1);
-      expect(await page.locator('.inbox-row-menu [data-action="lock"]').count()).toBe(0);
+      await expectRowsReachable(page, { hasTouch });
+      expect(await actionIds(taskRow(page))).toEqual(["unwatch", "snooze", "done", "close"]);
+      await pressAction(taskRow(page), "snooze");
+      expect((await listed(page)).map((text, index) => text.includes(PRESETS[index]))).toEqual(PRESETS.map(() => true));
       await expectMenuFits(page, { hasTouch });
+      expect(await listGap(page)).toBeCloseTo(0, 0);
       await captureLayout(page, `inbox-menu-task-${label}.png`);
       await press(item(page, "Until I unsnooze"));
       await expectSnoozed(page, taskRow(page), "Snoozed until you unsnooze");
       expect(await calls(page, "tasks.snooze")).toEqual([{ task_id: QUIET_TASK, until: null }]);
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "3");
 
-      await openMenu(agentRow(page));
-      for (const name of ["Done", "Watch", "Lock workspace", ...PRESETS]) expect(await item(page, name).count(), name).toBe(1);
-      expect(await page.locator('.inbox-row-menu [data-action="close"]').count()).toBe(0);
+      expect(await actionIds(agentRow(page))).toEqual(["unwatch", "snooze", "done"]);
+      await pressAction(agentRow(page), "snooze");
       await expectMenuFits(page, { hasTouch });
       await captureLayout(page, `inbox-menu-agent-${label}.png`);
       await press(item(page, "Tomorrow morning"));
@@ -121,12 +127,11 @@ for (const { label, width, height, hasTouch } of [
       expect(await page.evaluate((end) => [new Date(end).getHours(), new Date(end).getMinutes()], until)).toEqual([9, 0]);
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "");
       await captureLayout(page, `inbox-snoozed-group-${label}.png`);
-      await expectRowsReachable(page);
+      await expectRowsReachable(page, { hasTouch });
 
-      await openMenu(taskRow(page));
-      expect(await item(page, "1 hour").count()).toBe(0);
-      await captureLayout(page, `inbox-menu-unsnooze-${label}.png`);
-      await press(item(page, "Unsnooze"));
+      expect(await actionIds(taskRow(page))).toEqual(["unwatch", "unsnooze", "done", "close"]);
+      await pressAction(taskRow(page), "unsnooze");
+      expect(await page.locator(".inbox-row-menu").count()).toBe(0);
       await group(page, "unread").locator(inboxTaskSelector(QUIET_TASK)).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
       await disposeWatchedTaskInbox(page);
@@ -134,22 +139,22 @@ for (const { label, width, height, hasTouch } of [
   }, 60_000);
 }
 
-it("runs the menu from the keyboard and gives the focus back", async () => {
+it("runs a list from the keyboard and gives the focus back", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountWatchedTaskInbox(page, basePath, { unread: true });
     await seedMenus(page);
     await agentRow(page).waitFor();
     const focused = () => page.evaluate(() => document.activeElement.dataset.action);
-    await menuButton(taskRow(page)).focus();
+    const snooze = rowAction(taskRow(page), "snooze");
+    await snooze.focus();
     await page.keyboard.press("ArrowDown");
-    expect(await focused()).toBe("done");
+    expect(await focused()).toBe("snooze:hour");
     await page.keyboard.press("End");
     expect(await focused()).toBe("snooze:indefinite");
     await page.keyboard.press("Escape");
     expect(await page.locator(".inbox-row-menu").count()).toBe(0);
-    expect(await menuButton(taskRow(page)).evaluate((button) => document.activeElement === button)).toBe(true);
+    expect(await snooze.evaluate((button) => document.activeElement === button)).toBe(true);
     await page.keyboard.press("Enter");
-    for (let step = 0; step < 3; step += 1) await page.keyboard.press("ArrowDown");
     expect(await focused()).toBe("snooze:hour");
     await page.keyboard.press("Enter");
     await expectSnoozed(page, taskRow(page), "Snoozed until");
@@ -191,9 +196,9 @@ for (const { label, width, height, hasTouch } of [
       const press = (control) => hasTouch ? control.tap() : control.click();
       const project = projectGroup(page, `${WATCH_DEVICE}/${WATCH_PROJECT}`);
       const heading = project.locator(".conversation-heading");
-      const count = async () => Number(await project.locator(".conversation-group-count").textContent());
+      const count = () => project.locator(".conversation-row").count();
       const snoozeFromMenu = async (row, preset) => {
-        await press(menuButton(row));
+        await pressRowAction(page, row, "snooze", { hasTouch });
         await press(item(page, preset));
         await row.waitFor({ state: "detached" });
       };
@@ -213,8 +218,7 @@ for (const { label, width, height, hasTouch } of [
 
       await groupInboxBy(page, "inbox");
       await expectSnoozed(page, taskRow(page), "Snoozed until you unsnooze");
-      await press(menuButton(taskRow(page)));
-      await press(item(page, "Unsnooze"));
+      await pressRowAction(page, taskRow(page), "unsnooze", { hasTouch });
       await group(page, "unread").locator(inboxTaskSelector(QUIET_TASK)).waitFor();
       await groupInboxBy(page, "projects");
       await taskRow(page).waitFor();

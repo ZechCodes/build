@@ -11,7 +11,7 @@ beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Objec
 afterAll(() => session?.close());
 
 const GROUPINGS = {
-  projects: { view: "projects", group: (page) => projectGroup(page, "device/Build"), control: "[data-project-tools]" },
+  projects: { view: "projects", group: (page) => projectGroup(page, "device/Build"), control: "[data-project-action=agent]" },
   status: { view: "inbox", group: (page) => page.locator("[data-inbox-group=unread]"), control: "[data-inbox-mark-read]" },
 };
 const PANELS = {
@@ -127,6 +127,8 @@ it.each(Object.keys(GROUPINGS))("paints no hover on a touch screen's %s heading 
   await session.withPage(async ({ page, basePath }) => {
     const group = await mountPanel(page, basePath, { panel: "full", theme: "light", grouping });
     expect(await page.evaluate(() => matchMedia("(hover:none)").matches)).toBe(true);
+    // The page would take this pointer for a real mouse. A finger's leftover :hover sends it no events.
+    await page.evaluate(() => { for (const type of ["pointerover", "pointermove"]) addEventListener(type, (event) => event.stopImmediatePropagation(), true); });
     const heading = group.locator(".conversation-heading");
     const control = group.locator(GROUPINGS[grouping].control);
     const { bar, outside, inside } = await pointsOf(group);
@@ -135,7 +137,9 @@ it.each(Object.keys(GROUPINGS))("paints no hover on a touch screen's %s heading 
     const [rest] = await coloursAt(page, outside);
     const quiet = await coloursAt(page, [...inside, face]);
     expect(quiet).toEqual([rest, rest, rest, rest]);
-    for (const [hovered, x] of [[heading, bar.x + 60], [control, button.x + button.width / 2]]) {
+    // A project's buttons are not there until a finger is held on it (#639).
+    const onControl = grouping === "status" ? control : heading;
+    for (const [hovered, x] of [[heading, bar.x + 60], [onControl, button.x + button.width / 2]]) {
       await page.mouse.move(x, bar.y + bar.height / 2);
       expect(await hovered.evaluate((node) => node.matches(":hover"))).toBe(true);
       expect(await coloursAt(page, [...inside, face])).toEqual(quiet);

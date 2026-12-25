@@ -177,10 +177,7 @@ it.each([
     expect(await page.evaluate(() => window.__layoutModules.app.App.deviceFilter)).toEqual(["beast"]);
     expect(await block("goblin").count()).toBe(0);
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
-    const tools = block("beast").locator("[data-project-tools]");
-    await tools.press("Enter");
-    const workspaces = page.getByRole("menu", { name: "Project actions" }).getByRole("menuitem", { name: "Open Workspaces" });
-    await workspaces.press("Enter");
+    await block("beast").locator("[data-project-action=open]").press("Enter");
     await expect.poll(() => page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
       name: "project", deviceId: "beast", projectId: "build", tab: "settings", section: "workspaces",
     });
@@ -585,7 +582,7 @@ it.each([
   }, { width, height: 760 });
 });
 
-it("opens a project's chat from its actions when its coordinator is unwatched", async () => {
+it("opens the project page for a project whose agent is unwatched and has no row", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
@@ -593,13 +590,10 @@ it("opens a project's chat from its actions when its coordinator is unwatched", 
     await page.evaluate(seedProjects, { devices, preferred: "workspace", path: PAGE, unwatched: true });
     await groupInboxBy(page, "projects");
     const project = projectGroup(page, "beast/build");
-    const tools = project.getByRole("button", { name: "Actions for Build · the-beast" });
-    await tools.waitFor();
+    const open = project.getByRole("button", { name: "Open project Build · the-beast" });
+    await open.waitFor({ state: "attached" });
     expect(await project.locator('.conversation-row[data-kind="chat"]').count()).toBe(0);
-    await tools.press("Enter");
-    await page.getByRole("menu", { name: "Project actions" }).getByRole("menuitem", { name: "Chat", exact: true }).press("Enter");
-    await page.getByText("Message from the-beast", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Back to Inbox" }).press("Enter");
-    await expect.poll(() => tools.evaluate(button => button === document.activeElement)).toBe(true);
+    await open.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({ name: "project", deviceId: "beast", projectId: "build" });
   }, { width: 390, height: 760 });
 });

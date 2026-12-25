@@ -41,7 +41,7 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
   let acted = false; // whether the shown row's buttons have done their work
   let painting = false;
   let at = null; // where the mouse last was
-  let still = null; // where it was at the last paint, until it moves
+  let still = null; // where it was at the last paint or key press, until it moves
 
   const hosts = () => [...scroll.querySelectorAll(HOSTS)].filter(stripOf);
   const hostNamed = (key) => (key ? hosts().find((host) => keyOf(host) === key) : undefined) || null;
@@ -110,7 +110,13 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
     show(key && key !== dismissed ? { key, by: "pointer" } : focusedHost());
   }
 
-  /** A row that a paint slides under a resting mouse was not pointed at. */
+  /** Followed over the whole page: a panel may be what the mouse rests on. */
+  function onMouseMove(event) {
+    if (event.pointerType !== "touch") at = { x: event.clientX, y: event.clientY };
+  }
+
+  /** A row that comes under a resting mouse, because a paint moved it or a
+   *  panel over it closed, was not pointed at. */
   function onPointer(event) {
     if (event.pointerType === "touch") return;
     if (still && event.clientX === still.x && event.clientY === still.y) return;
@@ -130,8 +136,10 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
   function focusIn(host, target) {
     const key = keyOf(host);
     const button = Boolean(target.closest(STRIP));
+    const byKeyboard = target.matches(":focus-visible");
+    if (byKeyboard) still = at;
     if (button || key !== dismissed) dismissed = null;
-    if (button || (dismissed === null && target.matches(":focus-visible"))) show({ key, by: "focus" });
+    if (button || (dismissed === null && byKeyboard)) show({ key, by: "focus" });
   }
 
   /** A press on the shown row beside its buttons takes back the question, or
@@ -221,6 +229,7 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
   scroll.addEventListener("pointerleave", onPointer);
   scroll.addEventListener("wheel", moved, { passive: true });
   scroll.addEventListener("keydown", menu.onKey);
+  document.addEventListener("pointermove", onMouseMove, true);
   document.addEventListener("focusin", onFocus);
   document.addEventListener("pointerdown", onPress, true);
   // After the list's own, which shuts the list and leaves the buttons.
@@ -256,6 +265,7 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
     dispose() {
       menu.dispose();
       hold.dispose();
+      document.removeEventListener("pointermove", onMouseMove, true);
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("pointerdown", onPress, true);
       document.removeEventListener("keydown", onEscape, true);

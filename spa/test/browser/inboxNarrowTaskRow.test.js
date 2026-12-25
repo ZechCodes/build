@@ -1,10 +1,11 @@
 // #201: on a 320px phone a watched task row with a long title keeps its board
-// column readable and its menu reachable, with or without an unread badge.
+// column readable and its buttons reachable, with or without an unread badge.
 // The badge only takes room from the title. The task is a made-up one.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
+import { actionsAreReachable, revealActions } from "./inboxRowPress.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
 const DEVICE = "narrow-row-device";
@@ -52,7 +53,7 @@ async function mountNarrowRow(page, basePath, unread) {
   return row;
 }
 
-/** What a reader can see of the row, and whether a press at the menu's middle reaches it.
+/** What a reader can see of the row.
  *  The line may cut off a trailing fact, but never the board column before it. */
 const measure = row => row.evaluate(node => {
   const shownWhole = (element, words) => {
@@ -68,8 +69,6 @@ const measure = row => row.evaluate(node => {
   const box = selector => node.querySelector(selector)?.getBoundingClientRect() || null;
   const name = node.querySelector(".conversation-name");
   const context = node.querySelector(".conversation-context");
-  const menu = box(".conversation-menu");
-  const hit = document.elementFromPoint(menu.x + menu.width / 2, menu.y + menu.height / 2);
   return {
     context: context.textContent,
     statusShown: shownWhole(context, "In review"),
@@ -77,23 +76,23 @@ const measure = row => row.evaluate(node => {
     nameRight: box(".conversation-name").right,
     badge: node.querySelector(".conversation-count")?.textContent || null,
     clocks: node.querySelectorAll("time").length,
-    menuReached: node.querySelector(".conversation-menu").contains(hit),
-    menuInside: menu.right <= innerWidth && menu.left >= box(".conversation-context").right,
   };
 });
 
-it("keeps the status readable and the menu reachable at 320px, with and without an unread badge (#201)", async () => {
+it("keeps the status readable and the buttons reachable at 320px, with and without an unread badge (#201)", async () => {
   const seen = {};
   for (const unread of [true, false]) {
     await withLayoutPage(async ({ page, basePath }) => {
       const row = await mountNarrowRow(page, basePath, unread);
       seen[unread ? "badge" : "plain"] = await measure(row);
+      await revealActions(page, row, { hasTouch: true });
+      expect(await actionsAreReachable(row)).toBe(true);
       await captureLayout(page, `inbox-narrow-task-row-${unread ? "with" : "without"}-badge-320.png`);
     }, { width: 320, height: 640, hasTouch: true });
   }
   for (const look of Object.values(seen)) {
     expect(look).toMatchObject({ context: "#900 › #901 · In review · Assigned to you", statusShown: true, nameCut: true,
-      clocks: 0, menuReached: true, menuInside: true });
+      clocks: 0 });
   }
   expect(seen.badge.badge).toBe("3");
   expect(seen.plain.badge).toBeNull();

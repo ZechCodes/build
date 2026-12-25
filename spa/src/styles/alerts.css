@@ -3,19 +3,26 @@
    core/attentionBubble.js). The bubble colours are in styles.css, since rows
    wear them everywhere. */
 
+/* The one left and right edge of everything in a card. */
+.alert-panel, .alert-card { --alert-side:12px; }
 .alert-panel {
   box-sizing:border-box; flex:none; min-width:0; display:flex; flex-direction:column;
   /* One alert, however long, leaves the conversation most of the pane. It does
      not shrink: beside a long transcript it would lose its own words first. */
   max-height:min(340px, 42dvh); margin-bottom:6px; overflow:hidden;
-  border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--ink);
+  border:1px solid var(--alert-edge); border-radius:14px; color:var(--ink);
+  /* It floats over the conversation: raised, tinted and edged by its kind. */
+  background:color-mix(in srgb, var(--alert-tone) var(--alert-tint), var(--raised)); box-shadow:0 6px 20px var(--shadow);
+  --alert-tone:var(--accent); --alert-tint:7%; --alert-edge:color-mix(in srgb, var(--alert-tone) 65%, var(--line));
 }
+.alert-panel.is-ask { --alert-tone:var(--ask); }
 /* The rail's footer is capped at the pane, so there the box's rows come first. */
 .rail-footer > .alert-panel { flex:0 1 auto; min-height:84px; }
 .alert-panel[hidden], .alert-panel [hidden], .alert-card [hidden] { display:none; }
-.alert-panel-head { flex:none; display:flex; align-items:center; gap:6px; min-height:36px; padding:2px 6px 2px 4px; }
+.alert-panel-head { flex:none; display:flex; align-items:center; gap:2px; min-height:32px; padding:6px var(--alert-side) 4px; }
 .alert-panel-fold {
   flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:7px; min-height:32px; padding:0 6px;
+  margin-inline-start:-6px; /* its mark, not its hover, stands on the card's edge */
   border:0; border-radius:10px; background:none; color:var(--ink); font:inherit; font-size:13px; font-weight:600; cursor:pointer;
 }
 .alert-panel-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -23,35 +30,43 @@
 .alert-panel-chevron svg { width:14px; height:14px; }
 .alert-panel-fold[aria-expanded="false"] .alert-panel-chevron { transform:rotate(180deg); }
 .alert-panel-source {
-  flex:none; min-height:28px; padding:0 6px; border:0; border-radius:8px; background:none; color:var(--accent);
-  font:inherit; font-size:12px; cursor:pointer;
+  flex:none; display:inline-flex; align-items:center; min-height:32px; padding:0 4px; border-radius:8px; color:var(--accent);
+  font-size:13px;
 }
 .alert-panel-fold:hover, .alert-panel-source:hover { background:var(--row-hover); }
 .alert-panel-steps { flex:none; display:flex; align-items:center; gap:2px; margin-inline-start:auto; }
 .alert-panel-steps .btn { display:grid; place-items:center; width:30px; height:30px; padding:0; }
 .alert-panel-steps svg { width:16px; height:16px; }
 .alert-panel-position { min-width:44px; text-align:center; font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* Another alert's answer did not go through; the press leads back to it. */
+.alert-panel-notice {
+  flex:none; display:flex; align-items:center; gap:10px; margin:0 var(--alert-side) 8px; min-height:32px; padding:5px 10px;
+  border:1px solid var(--line3); border-radius:10px; background:none; color:var(--ink); font:inherit; font-size:13px; line-height:1.35;
+  text-align:start; cursor:pointer;
+}
+.alert-panel-notice:hover { background:var(--row-hover); }
+.alert-panel-notice-go { flex:none; margin-inline-start:auto; color:var(--accent); font-weight:600; }
 .alert-mark {
   flex:none; display:inline-grid; place-items:center; width:18px; height:18px; border-radius:999px;
   font-size:12px; line-height:1; font-weight:700;
 }
 /* An alert with its owner is theirs to answer; the user still can. */
-.alert-panel.is-with-owner { background:var(--chat, var(--panel)); }
+.alert-panel.is-with-owner { --alert-edge:var(--line); background:var(--chat); box-shadow:none; }
 .alert-panel.is-with-owner .alert-mark { opacity:.55; }
 .alert-panel.is-with-owner .alert-panel-title, .alert-panel.is-with-owner .alert-card-text { color:var(--dim); }
 
 .alert-card { min-height:0; min-width:0; display:flex; flex-direction:column; }
 .alert-card-body {
   flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
-  display:flex; flex-direction:column; gap:8px; padding:0 12px 2px;
+  display:flex; flex-direction:column; gap:8px; padding:0 var(--alert-side) 2px;
 }
 .alert-card-body > * { flex:none; }
-.alert-card-text { font-size:14px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
-.alert-card-text .markdown { white-space:normal; }
+.alert-card-text { font-size:14px; line-height:1.45; }
+.alert-card-text :is(h1, h2, h3, h4, h5, h6) { font-size:1.05em; }
 .alert-card-options { display:flex; flex-wrap:wrap; gap:6px; }
 .alert-option {
   position:relative; box-sizing:border-box; display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:32px;
-  padding:5px 12px; border:1px solid var(--line2, var(--line)); border-radius:10px; font-size:13px; line-height:1.35;
+  padding:5px 12px; border:1px solid var(--line3); border-radius:10px; font-size:13px; line-height:1.35;
   overflow-wrap:anywhere; cursor:pointer;
   transition:background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
 }
@@ -65,21 +80,23 @@
 .alert-option:has(input[type="checkbox"]:not(:checked)) .alert-option-mark svg { visibility:hidden; }
 .alert-option:has(:checked) { border-color:var(--accent); background:var(--accent-soft); }
 .alert-option:has(:checked) .alert-option-mark { display:grid; border-color:transparent; color:var(--accent); }
-.alert-option:has(:focus-visible), .alert-panel-fold:focus-visible, .alert-panel-source:focus-visible {
+.alert-option:has(:focus-visible), .alert-panel-fold:focus-visible, .alert-panel-source:focus-visible, .alert-panel-notice:focus-visible {
   outline:2px solid var(--accent); outline-offset:1px;
 }
 .alert-card-words {
   box-sizing:border-box; width:100%; min-height:36px; max-height:112px; padding:7px 10px; resize:none; overflow-y:auto;
-  border:1px solid var(--line); border-radius:10px; background:var(--input, var(--panel)); color:var(--ink); font:inherit; font-size:14px; line-height:1.4;
+  border:1px solid var(--line3); border-radius:10px; background:var(--input, var(--panel)); color:var(--ink); font:inherit; font-size:14px; line-height:1.4;
 }
 .alert-card-words.is-set-aside { color:var(--dim); }
 .alert-card-ending p { margin:0 0 4px; font-size:13px; overflow-wrap:anywhere; }
 .alert-card-ended { font-weight:600; }
-.alert-card-error { margin:0; font-size:13px; color:var(--red, var(--amber)); overflow-wrap:anywhere; }
-.alert-card-actions { flex:none; display:flex; justify-content:flex-end; gap:6px; padding:6px 10px 9px; }
+.alert-card-unsent { flex:none; margin:0; padding:0 var(--alert-side) 6px; font-weight:600; }
+.alert-card-error { margin:0; }
+.alert-card-unsent, .alert-card-error { font-size:13px; line-height:1.4; color:var(--red, var(--amber)); overflow-wrap:anywhere; }
+.alert-card-actions { flex:none; display:flex; justify-content:flex-end; gap:6px; padding:8px var(--alert-side) 10px; }
 
 @media (any-pointer: coarse) {
-  .alert-panel-fold, .alert-panel-steps .btn, .alert-panel-source, .alert-option, .alert-card-actions .btn { min-height:40px; }
+  .alert-panel-fold, .alert-panel-steps .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:40px; }
   .alert-panel-steps .btn { width:40px; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }

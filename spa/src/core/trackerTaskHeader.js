@@ -14,8 +14,8 @@ import { notifyError, notifySuccess } from "./notify.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { taskReviewRequest } from "./taskWorkReview.js";
-import { LEVEL_COPY, levelMenuOptions } from "./attentionLevel.js";
-import { ICON_ELLIPSIS, ICON_EYE, ICON_EYE_OFF, ICON_USER } from "./icons.js";
+import { LEVEL_COPY, LEVEL_ICONS, levelMenuGroup } from "./attentionLevel.js";
+import { ICON_ELLIPSIS, ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
 import { WATCH_BUTTON_SELECTOR, watchButtonHtml } from "./watchToggle.js";
 
@@ -48,14 +48,13 @@ function moreMenu(task, { canEditBody, review, subtaskSupport }, request) {
   return menuButtonMarkup("⋯", options, { title: "More task actions", iconHtml: ICON_ELLIPSIS });
 }
 
-/** What the task brings to the reader. `level` is absent on a device that keeps
- *  no levels, which shows the Watch button instead. */
+/** What the task brings to the reader. `level` is null on a device that keeps
+ *  no levels, which shows the Watch button instead, and undefined until the
+ *  cache has said which kind the device is, when neither shows. */
 function levelMenu(level) {
   if (!level) return "";
   const label = `Notify me about: ${LEVEL_COPY[level].label}`;
-  return menuButtonMarkup(label, levelMenuOptions(level), {
-    title: label, iconHtml: level === "muted" ? ICON_EYE_OFF : ICON_EYE,
-  });
+  return menuButtonMarkup(label, [levelMenuGroup(level)], { title: label, iconHtml: LEVEL_ICONS[level] });
 }
 
 const hasPriority = (task) => Boolean(task.priority && task.priority !== "none");
@@ -121,7 +120,7 @@ function keepLevelMenu(host, chooseLevel) {
   let menu = null;
   return {
     update(level) {
-      if (watchButton) watchButton.hidden = Boolean(level);
+      if (watchButton) watchButton.hidden = level !== null;
       slot.hidden = !level;
       if (!level) return;
       if (menu) { menu.update(levelMenu(level)); return; }

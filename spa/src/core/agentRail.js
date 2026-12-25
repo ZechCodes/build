@@ -83,7 +83,6 @@ import {
   removeRecord,
 } from "./optimistic.js";
 import { patchList, rekeyEntry } from "./patchList.js";
-import { patchInnerHtml } from "./domPatch.js";
 import { createAwaitedAgent } from "./awaitedAgent.js";
 import { handOverAwaitedWords, hasAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
 import { forgetCreatedAgent, resetCreatedAgents, settleCreatedAgents, withCreatedAgents } from "./createdAgents.js";
@@ -223,10 +222,7 @@ import { captureOutgoingMessage, createOutgoingSends } from "./outgoingMotion.js
 import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
-import { createAgentOverview, overviewAddFor, overviewHtml } from "./agentOverview.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
-import { ICON_CHAT_OVERVIEW } from "./icons.js";
-import { scopeLinkHtml } from "./scopeLink.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
@@ -247,12 +243,9 @@ const PANEL_SUBJECT = "conversation";
 const POPOVER_CLASS = "rail-popover";
 const COLLAPSED_CLASS = "rail-collapsed";
 const ANCHOR_PROPERTY = "--rail-anchor";
-/** Every control on the strip that selects something: the bubbles, the `+`
- *  and the chat overview's — not the line under the project's agent. */
+/** Every control on the strip that selects something: the bubbles and the
+ *  `+`, not the line under the project's agent. */
 const STRIP_BUTTONS = ".rail-strip > [data-bubble]";
-/** The panel while it shows the chat overview rather than a conversation. */
-const OVERVIEW_BODY = "overview";
-const OVERVIEW_PANEL = `#rail-panel[data-body="${OVERVIEW_BODY}"]`;
 const COMPOSER_IDS = { input: "railinput", send: "railsend", hint: "railhint" };
 const NEW_AGENT_NAME_ID = "rail-new-agent-name";
 const RAIL_STATUS_ID = "rail-status";
@@ -692,14 +685,9 @@ export function bubbleHtml(bubble) {
   // The line between the project's agent and this work item's own. It says
   // nothing and is pressed by nobody, so it is not a button.
   if (bubble.type === "separator") return `<div class="rail-sep" role="separator"></div>`;
-  // The chat overview's control: a bare icon right after the `+` (#117), but
-  // selected, opened and pointed at exactly as a bubble is (#148).
   // Each says what it opens, and whether it has, in its markup: the strip is
   // repainted on every push, and markup that left these to syncPopover had them
   // stripped and written back each time.
-  if (bubble.type === "overview") return `<button type="button" class="rail-overview-toggle${bubble.active ? " active" : ""}" data-bubble="overview"
-    title="${esc(bubble.title)}" aria-label="${esc(bubble.title)}"
-    aria-expanded="${Boolean(bubble.expanded)}" aria-controls="rail-panel">${ICON_CHAT_OVERVIEW}</button>`;
   const pattern = bubble.pattern ? ` data-pattern="${esc(String(bubble.pattern))}"` : "";
   const tooltipFacts = bubble.tooltip || { name: bubble.title, work: "", provider: "", model: "", status: "idle" };
   const workMode = tooltipFacts.workMode || "";
@@ -843,7 +831,6 @@ const HEAD_DEFAULTS = Object.freeze({
   removable: false,
   hasTerminal: true,
   menuGroups: [],
-  showHarnessIcon: true,
   heading: null,
   pinned: true,
   removalWho: "",
@@ -870,7 +857,6 @@ export function panelHeadHtml(who, mode, given = {}) {
     name: who,
     heading: head.heading,
     provider: head.provider,
-    identity: head.showHarnessIcon,
     controlsHtml,
   });
 }
@@ -970,20 +956,10 @@ export function mountAgentRail(host, context) {
   // where pressing a bubble below the line leaves it — out.
   // A swap is a press on the other side's bubble, so it names what it selects;
   // the first stand opens on whatever the reader left this rail on.
-  // Which kind of thing is selected — an agent or the overview — is the
-  // page's too (#148): both sides remember it under the page's key, so an
-  // overview opened on the project's side is the overview a fresh mount of
-  // this page comes back to.
-  let pageKey = createAgentRailContext(context).key;
   const stand = (standing, alongside, { panelOpen = null, selectedKind = null, agentView } = {}) => {
     live?.dispose();
     live = mountRailOnContext(host, {
       ...standing,
-      // The rail can stand on the project's conversation while the route is
-      // still a workspace. Overview breadth belongs to the page, not the
-      // conversation selected on its strip.
-      overviewPageKind: context.kind,
-      pageKey,
       payload: payloads.get(standing.kind) || standing.payload || null,
       alongside: alongside ? { ...alongside, payload: payloads.get(alongside.kind) || null } : null,
       panelOpen,
@@ -1028,16 +1004,15 @@ export function mountAgentRail(host, context) {
         workspaceId: next.workspaceId || null, payload: null };
       payloads.clear();
       workspaceName = "";
-      pageKey = createAgentRailContext(context).key;
       const project = context.kind === "workspace" ? projectSide(next.openAgentId) : {
         ...context, entityId: known.entityId, projectAgent: null, alongside: null, pinnedOnly: false, fromWorkspace: null,
       };
-      live.retarget({ ...project, pageKey, overviewPageKind: context.kind,
+      live.retarget({ ...project,
         alongside: context.kind === "workspace" ? workItemContext(context, known) : null }, swap);
       return true;
     },
-    setAgentView(next, options) {
-      return live?.setAgentView(next, options);
+    setAgentView(next) {
+      return live?.setAgentView(next);
     },
     collapse() {
       live?.collapse();
@@ -1056,36 +1031,13 @@ export function mountAgentRail(host, context) {
  *  whether it was asked for one at all, whether it is the project's own
  *  conversation it is standing on, and the name and owner the swap before this
  *  mount already learned. */
-/** The page a rail's chat overview belongs to, the scope it opens on, and
- *  where the reader's own choice of scope is kept (#117). The page is the
- *  route's, not the conversation's: standing on the project's agent from a
- *  workspace is still that workspace's page. Only a project and a workspace
- *  page move between scopes; every other page keeps the one it has. */
+/** The workspace whose page this is, on whichever side of the swap the rail is
+ *  standing. */
 const pageWorkspaceId = (context, alongside) =>
   [context, alongside].find((side) => side?.kind === "workspace")?.workspaceId || null;
 
 /** The project a rail's agents belong to: the project agent's, else the page's. */
 const projectOfRail = (context, projectId) => projectId || context.projectId || null;
-
-function overviewPageOf(context, alongside, projectId) {
-  const kind = context.overviewPageKind || context.kind;
-  const workspaceId = pageWorkspaceId(context, alongside);
-  const moves = !!projectId && (kind === "project" || (kind === "workspace" && !!workspaceId));
-  if (!moves) return { kind, workspaceId: null, scope: { kind: "page" }, address: null };
-  return {
-    kind,
-    workspaceId,
-    scope: kind === "project" ? { kind: "project" } : { kind: "workspace", workspaceId },
-    address: uiAddress({ deviceId: context.deviceId, entityId: projectId, view: "agent-rail",
-      kind: "overview-scope", sub: `${kind}:${workspaceId ?? ""}` }),
-  };
-}
-
-/** A page with no scope to move between keeps nothing. */
-const NO_SCOPE_RECORD = Object.freeze({ write: async () => {}, dispose() {} });
-
-const isOverviewScope = (saved) => saved?.kind === "project"
-  || (saved?.kind === "workspace" && typeof saved.workspaceId === "string" && saved.workspaceId !== "");
 
 function projectAgentState(context) {
   const projectAgent = context.projectAgent || null;
@@ -1136,17 +1088,16 @@ const openingAgentId = (context, railView, agents) => {
 const reopenedBeforeAgentsKnown = (context, agents, selectedId) =>
   !context.openAgentId && !agents.length && !!selectedId;
 
-function linkedChatSelection({ openAgentId, addingAgent, agentView }) {
+function linkedChatSelection({ openAgentId, addingAgent }) {
   if (openAgentId) return { kind: "agent", agentId: openAgentId };
   if (addingAgent) return { kind: "add" };
-  return agentView === "overview" ? { kind: "overview" } : null;
+  return null;
 }
 
 /** Which of the rail's one selection this mount opens on (#148): what a swap
- *  pressed, the `+` or the agent a URL named, else the one this page was left
- *  on — an open overview included, so a remount never trades it for a chat. */
-const openingKind = (context, pageView) =>
-  context.selectedKind || linkedChatSelection(context)?.kind || pageView.selectedKind();
+ *  pressed, the `+` or the agent a URL named, else a conversation. */
+const openingKind = (context) =>
+  context.selectedKind || linkedChatSelection(context)?.kind || "agent";
 
 /** Whether the panel comes up on screen.
  *
@@ -1216,9 +1167,6 @@ function mountRailOnContext(host, context, swap) {
     subscribeOptimistic,
   } = chatRepository.optimisticStore();
   const railView = chatRepository.railView(key);
-  // Where the kind of selection is kept: the page's view, which is this rail's
-  // own unless it stands on the project's side of a workspace page.
-  let pageView = context.pageKey ? chatRepository.railView(context.pageKey) : railView;
   const selection = context.selection || createAgentSelection();
   // What the side this mount stands on was last read to be, where a swap put
   // this rail here holding it. The strip paints its agents — their unread,
@@ -1343,19 +1291,6 @@ function mountRailOnContext(host, context, swap) {
   // A conversation can be mounted already over a workspace's page.
   restamp();
   namePageWorkspace();
-  // Which chat overview is open (#117): the project's, with every workspace in
-  // it, or one workspace's. It opens as the page's own and moves only when the
-  // reader moves it; the choice is cached per page so a remount — a swap to the
-  // project's agent is one — keeps it.
-  let overviewPage = overviewPageOf(context, alongside, projectId);
-  let overviewScope = overviewPage.scope;
-  let overviewRead = { rows: [], workspaces: [], tasks: [] };
-  const watchOverviewScope = () => overviewPage.address ? watchUiState(overviewPage.address, (saved) => {
-    if (!isOverviewScope(saved) || JSON.stringify(saved) === JSON.stringify(overviewScope)) return;
-    overviewScope = saved;
-    showOverviewScope();
-  }) : NO_SCOPE_RECORD;
-  let overviewScopeRecord = watchOverviewScope();
   const panelOut = () => panelVisible;
   let mode = openingPanelMode(grantsAgentId, railView);
   let disposed = false;
@@ -1395,13 +1330,10 @@ function mountRailOnContext(host, context, swap) {
   const transientThreadCache = createThreadCache();
   let threadCache = transientThreadCache;
   // The rail's one selection (#148): `selectedId` says whose conversation, and
-  // this says whether the panel shows it, the `+`'s chooser (left by the send
-  // that creates the agent), or the chat overview. Every bubble on the strip
-  // selects and toggles the same way (`pressBubble`).
-  // What this mount opens on is remembered as it opens: a swap's press
-  // selects as surely as a press below the line does.
-  let selectedKind = openingKind(context, pageView);
-  pageView.chooseKind(selectedKind);
+  // this says whether the panel shows it or the `+`'s chooser (left by the send
+  // that creates the agent). Every bubble on the strip selects and toggles the
+  // same way (`pressBubble`).
+  let selectedKind = openingKind(context);
   const addingAgent = () => selectedKind === "add";
   let resettingConversation = null;
   let resetSupported = false;
@@ -1756,7 +1688,6 @@ function mountRailOnContext(host, context, swap) {
    *  so a remount comes back to it (#148). */
   const selectKind = (kind) => {
     selectedKind = kind;
-    pageView.chooseKind(kind);
   };
   /** Open this agent's conversation, and tell everything else on screen: the
    *  bubble strip is the selector for the whole work item, not just the rail. */
@@ -2038,31 +1969,6 @@ function mountRailOnContext(host, context, swap) {
     workspaceName: workspaceNameFor(context.workspaceId),
     agentId: agent?.id,
   });
-  const overviewSource = (slot, standing, entityId) => ({
-    slot, kind: standing.kind, entityId,
-    section: standing.kind === "project" ? "project" : standing.kind === "workspace" ? "workspace" : "other",
-    sectionName: standing.kind === "project" ? "Project agents"
-      : standing.kind === "workspace" ? workspaceNameFor(standing.workspaceId) : "Agents",
-    workspaceId: standing.kind === "workspace" ? standing.workspaceId : null,
-    address: records.rowAddress(entityId),
-  });
-
-  /** Whether the overview needs every workspace of the project read: for the
-   *  project's scope, and for a workspace other than the page's own. */
-  const overviewReadsWorkspaces = () => overviewScope.kind === "project"
-    || (overviewScope.kind === "workspace" && overviewScope.workspaceId !== overviewPage.workspaceId)
-    || (overviewScope.kind === "page" && overviewPage.kind === "project");
-
-  const overview = createAgentOverview({
-    scope: cacheScope,
-    projectId,
-    includeProjectWorkspaces: overviewReadsWorkspaces,
-    decorate: (agent) => lineage.decorate(agent),
-    sources: () => [overviewSource("current", context, records.entityId() || entity.entityId),
-      ...(alongside ? [overviewSource("alongside", alongside, watchedAlongsideId)] : [])],
-    onRows: (rows, { workspaces, tasks }) => paintOverviewRows({ rows, workspaces, tasks }),
-  });
-
   const answerLostTheAgents = (answered) => {
     if (answered.agents.length || !visibleAgents().length || agentlessOnce) return false;
     agentlessOnce = true;
@@ -2114,7 +2020,6 @@ function mountRailOnContext(host, context, swap) {
     settleSelection();
     controllerForAgent(agentOf(selectedId))?.reconcileUncertain().then(syncChatRecovery);
     paint();
-    overview.refresh();
     showTaskCompletions(answered.agents);
   };
 
@@ -2256,7 +2161,6 @@ function mountRailOnContext(host, context, swap) {
     alongsideEntity = railEntity(row, captured.kind);
     keepForSwap(alongside.kind, row);
     paint();
-    overview.refresh();
     standOnNamedConversation();
   };
 
@@ -2410,115 +2314,10 @@ function mountRailOnContext(host, context, swap) {
     syncStripPainters(bubbles, painted, faces);
   };
 
-  const openOverviewRow = (button) => {
-    const agentId = button.dataset.overviewAgent;
-    const source = button.dataset.overviewSource;
-    const workspaceId = button.dataset.overviewWorkspace;
-    if (source === "workspace" && workspaceId) {
-      openElsewhere({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", agent: agentId });
-      return;
-    }
-    if (source === "alongside" && swap) {
-      openAlongsideSelection(agentId);
-      return;
-    }
-    openAgent(agentId);
-    paint();
-  };
-
-  const openOverviewAdd = (workspaceId) => {
-    if (workspaceId === context.workspaceId && !onProjectAgentRail) {
-      openNewAgent();
-      return;
-    }
-    if (workspaceId === alongside?.workspaceId && onProjectAgentRail && swap) {
-      openAlongsideSelection(null, { adding: true });
-      return;
-    }
-    openElsewhere({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", newAgent: true });
-  };
-
-  const paintOverviewRows = (read) => {
-    overviewRead = read;
-    const list = host.querySelector(".rail-overview-list");
-    if (!list) return;
-    const markup = overviewHtml(read.rows, { showProjectAgents: !!projectId, scope: overviewScope,
-      workspaces: read.workspaces, tasks: read.tasks || [], takesNewAgent,
-      alertsOf: (kind, id) => alertsAt(context.deviceId, kind, id) });
-    patchInnerHtml(list, markup);
-    list.onclick = (event) => {
-      const add = overviewAddFor(event.target);
-      if (add) { openOverviewAdd(add.dataset.overviewAdd); return; }
-      const opens = event.target.closest?.("[data-overview-scope]");
-      if (opens) { moveOverviewScope({ kind: "workspace", workspaceId: opens.dataset.overviewScope }); return; }
-      const button = event.target.closest?.("[data-overview-agent]");
-      if (button) openOverviewRow(button);
-    };
-  };
-
-  /** The head's way out to the project's overview, there only while the
-   *  overview is one workspace's. */
-  const syncOverviewHead = () => {
-    const head = host.querySelector(`${OVERVIEW_PANEL} .rail-head`);
-    if (!head) return;
-    const wanted = overviewScope.kind === "workspace";
-    const present = head.querySelector(".rail-overview-up");
-    if (!wanted) { present?.remove(); return; }
-    if (present) return;
-    head.querySelector(".rail-who").insertAdjacentHTML("afterend",
-      scopeLinkHtml({ label: "All workspaces", className: "rail-overview-up" }));
-    head.querySelector(".rail-overview-up").onclick = () => moveOverviewScope({ kind: "project" });
-  };
-
-  /** Redraw the open overview for the scope it is on now: what is already read
-   *  at once, then whatever the new breadth has to read. */
-  const showOverviewScope = () => {
-    syncOverviewHead();
-    paintOverviewRows(overviewRead);
-    overview.refresh();
-  };
-
-  /** The reader moved the overview between the project and one workspace. The
-   *  press that did it is gone with the redraw, so focus goes to the list it
-   *  redrew rather than to the document. */
-  const moveOverviewScope = (scope) => {
-    overviewScope = scope;
-    void overviewScopeRecord.write(scope);
-    showOverviewScope();
-    host.querySelector(".rail-overview-list")?.focus();
-  };
-
   /** The pin's state on the standing head. A hosted head has no pin. */
   const syncPanelPin = (panel) => {
     const pin = panel.querySelector(`.${PIN_CLASS}`);
     if (pin) syncPinButton(pin, { subject: PANEL_SUBJECT, pinned });
-  };
-
-  /** The overview as the one panel's body (#148): a head that says "Agents"
-   *  with only the pin, over the rows last read, which its own read then moves.
-   *  Built once per visit; the conversation's body is rebuilt on the way back. */
-  const paintOverviewPanel = () => {
-    const panel = host.querySelector("#rail-panel");
-    if (!panel) return;
-    if (panel.dataset.body !== OVERVIEW_BODY) {
-      disposeTitleMotion();
-      disposeTui();
-      releaseConversationChrome();
-      closeSurfaceOverlay();
-      leaveUnreadMarker();
-      panel.innerHTML = `${panelHeadHtml("Agents", "chat", { hasTerminal: false, showHarnessIcon: false, pinned })}<div class="rail-overview-list" tabindex="-1"></div>`;
-      Object.assign(panel.dataset, { body: OVERVIEW_BODY, head: "", title: "", conversation: "" });
-      wireHead(panel);
-      syncOverviewHead();
-      paintOverviewRows(overviewRead);
-    }
-    syncPanelPin(panel);
-  };
-
-  /** The overview reads only while it is what the panel is showing. */
-  const syncOverviewRead = () => {
-    if (panelVisible && selectedKind === "overview") overview.open();
-    else overview.close();
   };
 
   /** Whether the work item below the line takes another agent: its own payload
@@ -2550,10 +2349,8 @@ function mountRailOnContext(host, context, swap) {
       projectAgent: projectAgentEntry(),
       projectName,
     });
-    const overviewBubble = { type: "overview", id: "", title: "Chat overview",
-      active: selectedKind === "overview", label: "", unread: 0, working: false };
     const opened = (bubble) => ({ ...bubble, expanded: panelVisible && Boolean(bubble.active) });
-    return [...bubbles.map(withAlerts), overviewBubble].map(opened);
+    return bubbles.map(withAlerts).map(opened);
   };
 
   /** The strip alone, for a change that moves nothing else on the rail. */
@@ -2583,7 +2380,6 @@ function mountRailOnContext(host, context, swap) {
     if (panelOut()) paintPanel();
     else chatSecretGrants.close();
     syncPopover();
-    syncOverviewRead();
   };
 
   // ---- docked, or a card on the strip ---------------------------------------
@@ -2611,7 +2407,7 @@ function mountRailOnContext(host, context, swap) {
     && placeRoute().agentView === "secrets" && placeRoute().agent === grantsAgentId && grantsRouteIsCurrent();
 
   const syncThreadTimeVisibility = () => {
-    threadTimeWatcher?.setVisible(hostShown() && panelVisible && selectedKind !== "overview" && shownPanelMode() === "chat" && !grantsAreShown());
+    threadTimeWatcher?.setVisible(hostShown() && panelVisible && shownPanelMode() === "chat" && !grantsAreShown());
     notifyThreadReaders();
   };
 
@@ -3039,18 +2835,15 @@ function mountRailOnContext(host, context, swap) {
 
   /** The panel, painted for whatever the rail has selected. */
   const paintPanel = () => {
-    if (selectedKind === "overview") paintOverviewPanel();
-    else paintConversationPanel();
+    paintConversationPanel();
     syncProjectAgentsUpdateNotice();
     syncChatSecretGrants();
     syncThreadTimeVisibility();
   };
 
-  /** The host's controls on the head, where the rail stands in the host. */
+  /** The head as the host has it, where the rail stands in the host. */
   const syncHostedHead = () => {
-    if (!hosted) return;
-    standHostedHead(host.querySelector("#rail-panel .rail-head"),
-      { href: context.projectHref?.() || "#/inbox", onPage: context.routeBound?.() ?? true });
+    if (hosted) standHostedHead(host.querySelector("#rail-panel .rail-head"));
   };
 
   const syncDeviceLabel = () => {
@@ -3928,8 +3721,8 @@ function mountRailOnContext(host, context, swap) {
   /// take the draft and the focus with it, mid-sentence. (The placeholder
   /// cannot move under a poll: it says whether there is an agent to talk to,
   /// and gaining one rebuilds the panel around a conversation.)
-  /** The agent the panel is about — none while the chooser or the overview is
-   *  up, whatever bubble is technically still selected behind it. */
+  /** The agent the panel is about — none while the chooser is up,
+   *  whatever bubble is technically still selected behind it. */
   const agentInFocus = () => {
     if (selectedKind !== "agent") return null;
     return entity.executionContext?.agent || agentOf(selectedId);
@@ -4500,7 +4293,6 @@ function mountRailOnContext(host, context, swap) {
     syncSurfaces();
     paintSurfaceMenu();
     paint();
-    overview.refresh();
   };
 
   /** A press on a Build agent in the Agents panel opens its chat: here, when
@@ -4690,8 +4482,7 @@ function mountRailOnContext(host, context, swap) {
 
   const repaintComposerFromDraft = () => {
     const panel = host.querySelector("#rail-panel");
-    // The overview has no composer; the draft waits for the next `+`.
-    if (!panel || selectedKind === "overview") return;
+    if (!panel) return;
     panel.dataset.body = "";
     paintPanel();
   };
@@ -4828,8 +4619,7 @@ function mountRailOnContext(host, context, swap) {
 
     // The agent that failed to exist leaves the id under the selection, and
     // takes the panel back only where the panel still shows it. A reader who
-    // selected something else meanwhile keeps it — the overview included, which
-    // kept the provisional id underneath (#148). Says whether it was shown.
+    // selected something else meanwhile keeps it. Says whether it was shown.
     const leaveProvisional = () => {
       const shown = selectedKind === "agent" && selectedId === provisionalAgentId;
       if (selectedId === provisionalAgentId) chooseAgent(selectedBeforeCreate);
@@ -5088,7 +4878,7 @@ function mountRailOnContext(host, context, swap) {
   /** What pressing a bubble selects. The ghost, and the project's own bubble
    *  on the project's rail, stand for the conversation the rail is on. */
   const pressedSelection = (type, agentId) => ({
-    kind: type === "add" || type === "overview" ? type : "agent",
+    kind: type === "add" ? "add" : "agent",
     agentId: type === "agent" ? agentId : selectedId,
   });
 
@@ -5108,7 +4898,6 @@ function mountRailOnContext(host, context, swap) {
 
   function chatPlaceForSelection(kind, agentId) {
     if (kind === "add") return { newAgent: true };
-    if (kind === "overview") return { agentView: "overview" };
     return { agent: agentId || undefined };
   }
 
@@ -5184,14 +4973,6 @@ function mountRailOnContext(host, context, swap) {
     paint();
   };
 
-  /** The chat overview, in the panel every conversation is shown in. */
-  const openOverview = () => {
-    selectKind("overview");
-    recordRailSelection("overview");
-    showPanel();
-    paint();
-  };
-
   const selectors = {
     agent: ({ agentId }) => {
       openAgent(agentId);
@@ -5200,7 +4981,6 @@ function mountRailOnContext(host, context, swap) {
       paint();
     },
     add: openNewAgent,
-    overview: openOverview,
   };
   const select = (pressed) => selectors[pressed.kind](pressed);
 
@@ -5327,7 +5107,6 @@ function mountRailOnContext(host, context, swap) {
     blockedWorkspaces = next;
     if (!firstPaintDone) return;
     paint();
-    paintOverviewRows(overviewRead);
   };
   // The ⋮ shuts as a level is chosen; its mark moves once it has shut.
   const stopFollowingLevels = onLevelPicked((place) => {
@@ -5341,7 +5120,6 @@ function mountRailOnContext(host, context, swap) {
     repaintStrip();
     paintChat(); // a message says how the alert it raised ended
     paintSurfaceMenu(); // a device that has just said it keeps levels
-    paintOverviewRows(overviewRead);
   });
   const unsubscribeFeed = subscribeFeed((feed) => {
     // One machine's rows, not the merge: this work item is on the machine its
@@ -5415,7 +5193,7 @@ function mountRailOnContext(host, context, swap) {
   // Device-wide facts stay cached; the visible strip follows the conversation
   // in focus, including swaps between workspace workers and project agents.
   usageLimitBanner = mountUsageLimitBanner(
-    () => host.querySelector(`#rail-panel:not([data-body="${OVERVIEW_BODY}"])`),
+    () => host.querySelector("#rail-panel"),
     context.deviceId,
     () => agentInFocus()?.provider || "",
   );
@@ -5446,14 +5224,12 @@ function mountRailOnContext(host, context, swap) {
     awaitedAgent.stop();
     bubbleTooltip.dispose();
     unregisterSyncThread();
-    overview.close();
     chatLanding.dispose();
     activityRuns?.dispose();
     activityRuns = null;
     for (const record of detailRecords.values()) record.dispose();
     stopFollowingProjects?.();
     pinnedRecord.dispose({ flushPending: false });
-    overviewScopeRecord.dispose({ flushPending: false });
     document.removeEventListener("visibilitychange", visibilityChanged);
     stopWaitingForReader();
     unwatchCache();
@@ -5490,8 +5266,6 @@ function mountRailOnContext(host, context, swap) {
     grantsAgentId = linkedGrantsAgent(next);
     if (grantsAgentId) mode = "chat";
     ({ projectAgent, standing: onProjectAgentRail } = projectAgentState(context));
-    pageView = chatRepository.railView(context.pageKey || key);
-    pageView.chooseKind(selectedKind);
     fromWorkspace = context.fromWorkspace;
     restamp();
     namePageWorkspace();
@@ -5501,16 +5275,11 @@ function mountRailOnContext(host, context, swap) {
     watchedAlongsideId = undefined;
     alongside = context.alongside ? createAgentRailContext(context.alongside) : null;
     alongsideEntity = railEntity(null, alongsideKind(context));
-    overviewScopeRecord.dispose({ flushPending: false });
-    overviewPage = overviewPageOf(context, alongside, projectId);
-    overviewScope = overviewPage.scope;
-    overviewScopeRecord = watchOverviewScope();
     paint();
     void refresh();
-    overview.refresh();
   };
 
-  function applyLinkedChatView(next, reveal) {
+  function applyLinkedChatView(next, selected) {
     const hadGrants = grantsAgentId;
     context.agentView = next.agentView;
     grantsAgentId = linkedGrantsAgent(next);
@@ -5519,7 +5288,7 @@ function mountRailOnContext(host, context, swap) {
       return;
     }
     if (grantsAgentId) mode = "chat";
-    if (reveal) showPanel();
+    if (selected) showPanel();
     if (hadGrants || grantsAgentId) paint();
     else if (panelOut() && host.querySelector("#rail-panel")) syncChatSecretGrants();
   }
@@ -5527,10 +5296,10 @@ function mountRailOnContext(host, context, swap) {
   return {
     canRetarget,
     retarget,
-    setAgentView(next = {}, { reveal = true } = {}) {
+    setAgentView(next = {}) {
       const selection = linkedChatSelection(next);
       if (!standing() || (selection && !isSelected(selection))) return false;
-      applyLinkedChatView(next, selection && reveal);
+      applyLinkedChatView(next, Boolean(selection));
       return true;
     },
     /** Put the panel away without touching the docked/card preference — what a

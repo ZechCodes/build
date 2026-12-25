@@ -47,7 +47,7 @@ describe("shared destination route links", () => {
     expect(current.hash).toBe(currentHash);
   });
 });
-import { conversationRoute, routeFromHash, hashFromRoute, takePushOpenMark, withDeviceOrResolve } from "../src/core/router.js";
+import { conversationRoute, routeFromHash, hashFromRoute, namesRetiredOverview, takePushOpenMark, withDeviceOrResolve } from "../src/core/router.js";
 
 describe("saved review routes", () => {
   const route = { name: "trackerTask", deviceId: "d", projectId: "p", taskId: "task-7" };
@@ -702,17 +702,26 @@ describe("the conversation a URL names", () => {
     }
   });
 
-  it("round-trips a closed named chat and chat overview", () => {
-    const cases = [
-      ["#/device/d1/project/p?agent=ag-1&agentView=closed", { agent: "ag-1", agentView: "closed" }],
-      ["#/device/d1/project/p/workspace/ws/changes?agentView=overview", { agentView: "overview" }],
-    ];
-    for (const [hash, selection] of cases) {
-      const route = routeFromHash(hash);
-      expect(route).toMatchObject(selection);
-      expect(hashFromRoute(route)).toBe(hash);
-    }
+  it("round-trips a closed named chat", () => {
+    const hash = "#/device/d1/project/p?agent=ag-1&agentView=closed";
+    const route = routeFromHash(hash);
+    expect(route).toMatchObject({ agent: "ag-1", agentView: "closed" });
+    expect(hashFromRoute(route)).toBe(hash);
     expect(routeFromHash("#/device/d1/project/p?agentView=closed").agentView).toBeUndefined();
+  });
+
+  // The agents overview is gone (#448); a bookmark to it is its page's address.
+  it("opens an old agents overview link as the page it was on, with the agent it names", () => {
+    for (const page of ["#/device/d1/project/p", "#/device/d1/project/p/workspace/ws/changes"]) {
+      const route = routeFromHash(`${page}?agentView=overview`);
+      expect(route.agentView).toBeUndefined();
+      expect(hashFromRoute(route)).toBe(hashFromRoute(routeFromHash(page)));
+      const named = routeFromHash(`${page}?agent=ag-1&agentView=overview`);
+      expect(named).toMatchObject({ agent: "ag-1" });
+      expect(named.agentView).toBeUndefined();
+      expect([`${page}?agentView=overview`, `${page}?agent=ag-1&agentView=overview`].map(namesRetiredOverview)).toEqual([true, true]);
+      expect([page, `${page}?agent=ag-1&agentView=closed`, ""].map(namesRetiredOverview)).toEqual([false, false, false]);
+    }
   });
 
   it("ignores grants without a named agent or outside a conversation host", () => {

@@ -302,8 +302,8 @@ export function projectAgentBubble({ name = "", entityId = null, agents = [], ac
  * take another agent, and the control that adds one belongs to it.
  *
  * `selectedKind` is which of the rail's one selection is open (#148): the
- * conversation `selectedId` names, the `+`'s chooser, or the chat overview,
- * whose control the rail puts after the `+`. At most one bubble is active.
+ * conversation `selectedId` names, or the `+`'s chooser. At most one bubble is
+ * active.
  *
  * A work item Build owns no agent in yet gets a single GHOST bubble instead:
  * the conversation exists before the agent does, and the first message is what
@@ -381,7 +381,7 @@ export const agentIsWatched = conversationIsWatched;
 
 /** Whether an agent has a bubble on the strip (#105): the ones the reader
  *  watches, and an unwatched one only while its conversation is the one open.
- *  Leaving it — for another agent, the overview or the `+` — takes it off. */
+ *  Leaving it — for another agent or the `+` — takes it off. */
 const onTheStrip = (agent, selectedId, selectedKind) =>
   agentIsWatched(agent) || (selectedKind === "agent" && agent.id === selectedId);
 

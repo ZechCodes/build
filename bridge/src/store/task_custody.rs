@@ -1,7 +1,7 @@
 //! Private custody observations and delivery receipts. Nothing here projects
 //! into task history or user attention.
 use super::{waiting_on::forward_dependencies, ReadTransaction, Store, StoreError};
-use crate::tracker::Assignee;
+use crate::tracker::{Assignee, TRIAGE_PLACEMENT};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 #[cfg(test)]
@@ -121,6 +121,8 @@ pub(crate) struct CustodyTask {
     pub transition: Option<String>,
     pub entered_ms: i64,
     pub activity_ms: i64,
+    /// Something happened to the task since custody notices arrived (#476).
+    pub touched: bool,
     pub pending_ask: bool,
     pub required_children: bool,
     pub waiting_on_review: bool,
@@ -128,7 +130,8 @@ pub(crate) struct CustodyTask {
     /// A held assignment not yet delivered: somebody is taking the task.
     pub pending_held: bool,
     /// Backlog or Ready, and this held dependent's unresolved wait is one
-    /// that nothing would ever move while the task stays unheld (#1571).
+    /// that nothing would ever move while the task stays unheld (#1571). For
+    /// a task not touched since the baseline, only a touched dependent's.
     pub held_wait: Option<HeldWait>,
     pub review: Option<CustodyReview>,
 }
@@ -372,6 +375,56 @@ pub(super) fn install_summary_schema(conn: &Connection) -> Result<(), StoreError
     conn.execute_batch(SUMMARY_SCHEMA)?;
     install_wait_end_triggers(conn)?;
     Ok(())
+}
+
+const BASELINE_KEY: &str = "task_custody_baseline_ms";
+
+/// Saves, once per store, the moment custody notices arrived (#476). Tasks
+/// that were already still then send nothing until something happens to them.
+/// A store created by this build has no such tasks, so its baseline is 0.
+pub(super) fn save_baseline(conn: &Connection, new_store: bool) -> Result<(), StoreError> {
+    let baseline = if new_store {
+        0
+    } else {
+        crate::agent::now_ms() as i64
+    };
+    conn.execute(
+        "INSERT OR IGNORE INTO meta(key,value) VALUES(?1,?2)",
+        params![BASELINE_KEY, baseline.to_string()],
+    )?;
+    Ok(())
+}
+
+// Whether `task` was created, commented on or changed since the baseline: one
+// seek each on its events and comments. Build's own marks on a still task or a
+// quiet workspace, and the startup pass that moves strays into Later, write
+// events too, but nobody touched those tasks.
+pub(super) fn touched_sql(task: &str) -> String {
+    format!(
+        "MAX(COALESCE(task_summary_message_millis({task}.created_at),0),
+             COALESCE((SELECT task_summary_message_millis(at) FROM tracker_events
+                 WHERE task_id={task}.id AND CASE WHEN json_valid(record) THEN
+                     json_extract(record,'$.payload.by') IS NOT '{TRIAGE_PLACEMENT}'
+                     AND json_extract(record,'$.kind') NOT IN
+                         ('stalled','workspace_idle','workspace_pruned') ELSE 1 END
+                 ORDER BY at DESC,id DESC LIMIT 1),0),
+             COALESCE((SELECT task_summary_message_millis(created_at) FROM tracker_comments
+                 WHERE task_id={task}.id ORDER BY created_at DESC,id DESC LIMIT 1),0))
+         >= COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key='{BASELINE_KEY}'),0)"
+    )
+}
+
+fn touched(conn: &Connection, id: &str) -> Result<bool, StoreError> {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let sql = SQL.get_or_init(|| {
+        format!(
+            "SELECT {} FROM tracker_tasks t WHERE t.id=?1",
+            touched_sql("t")
+        )
+    });
+    Ok(conn
+        .prepare_cached(sql)?
+        .query_row([id], |row| row.get(0))?)
 }
 
 /// Which held wait a card reads: discover the first one, recheck the one a
@@ -660,8 +713,9 @@ fn card(
         .map(|status| review(row, status))
         .transpose()?;
     let blocked = state == "open" && status != "done" && waiting_for(conn, id, None)?;
+    let touched = touched(conn, id)?;
     let held_wait = if state == "open" && matches!(status.as_str(), "backlog" | "ready") {
-        held_wait(conn, id, wait)?
+        held_wait(conn, id, touched, wait)?
     } else {
         None
     };
@@ -680,6 +734,7 @@ fn card(
         transition: row.get(11)?,
         entered_ms: row.get(12)?,
         activity_ms: row.get(13)?,
+        touched,
         pending_ask: row.get(14)?,
         required_children: row.get(20)?,
         waiting_on_review: row.get(21)?,
@@ -757,6 +812,7 @@ fn downstream(
 fn held_wait(
     conn: &Connection,
     id: &str,
+    touched: bool,
     wait: WaitRead<'_>,
 ) -> Result<Option<HeldWait>, StoreError> {
     let row = |row: &Row<'_>| {
@@ -768,10 +824,10 @@ fn held_wait(
     Ok(match wait {
         WaitRead::Recheck(Some(wait)) => conn
             .prepare_cached(held_wait_by_key_sql())?
-            .query_row(params![id, wait.waiter, wait.edge], row),
+            .query_row(params![id, touched, wait.waiter, wait.edge], row),
         WaitRead::Discover | WaitRead::Recheck(None) => conn
             .prepare_cached(first_held_wait_sql())?
-            .query_row([id], row),
+            .query_row(params![id, touched], row),
         WaitRead::Skip => return Ok(None),
     }
     .optional()?)
@@ -785,9 +841,10 @@ fn first_held_wait_sql() -> &'static str {
                INDEXED BY tracker_dependencies_reverse
              JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
              JOIN tracker_tasks w ON w.id=d.task_id
-             WHERE d.waiting_on_task_id=?1 AND {}
+             WHERE d.waiting_on_task_id=?1 AND {} AND (?2 OR {})
              ORDER BY d.task_number,d.task_id LIMIT 1",
-            held_wait_sql()
+            held_wait_sql(),
+            touched_sql("w")
         )
     })
 }
@@ -799,8 +856,10 @@ fn held_wait_by_key_sql() -> &'static str {
             "SELECT d.task_id,d.rowid FROM tracker_task_dependencies d
              JOIN tracker_tasks t ON t.id=d.waiting_on_task_id
              JOIN tracker_tasks w ON w.id=d.task_id
-             WHERE d.task_id=?2 AND d.waiting_on_task_id=?1 AND d.rowid=?3 AND {}",
-            held_wait_sql()
+             WHERE d.task_id=?3 AND d.waiting_on_task_id=?1 AND d.rowid=?4 AND {}
+             AND (?2 OR {})",
+            held_wait_sql(),
+            touched_sql("w")
         )
     })
 }

@@ -182,8 +182,9 @@ it("gives a page no network, no storage and no way into the app", () => session.
     fetch: "refused", image: "refused", storage: "refused", cookie: "refused",
     app: "refused", leave: "refused", popup: "refused", rpc: "refused",
   });
-  // The press on the app still counted, so only the page's focus was missing.
-  expect(await page.evaluate(() => window.__activations)).toEqual([true]);
+  // The page reported no press of its own, so the app never got as far as
+  // asking whether anything was pressed.
+  expect(await page.evaluate(() => window.__activations)).toEqual([]);
   await out.click();
   await page.waitForTimeout(300);
   expect(sent).toEqual([]);

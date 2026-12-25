@@ -223,14 +223,7 @@ fn key_and_blob_symlinks_and_fifos_are_refused_without_blocking() {
     symlink(&saved_key, &key).unwrap();
     assert!(Vault::open(root.path(), true).is_err());
     std::fs::remove_file(&key).unwrap();
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        &key,
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::from_bits_truncate(0o600),
-        0,
-    )
-    .unwrap();
+    make_fifo(&key);
     assert!(Vault::open(root.path(), true).is_err());
     std::fs::remove_file(&key).unwrap();
     std::fs::rename(&saved_key, &key).unwrap();
@@ -238,14 +231,7 @@ fn key_and_blob_symlinks_and_fifos_are_refused_without_blocking() {
     symlink(&key, &blob).unwrap();
     assert!(vault.read(&context).is_err());
     std::fs::remove_file(&blob).unwrap();
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        &blob,
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::from_bits_truncate(0o600),
-        0,
-    )
-    .unwrap();
+    make_fifo(&blob);
     assert!(vault.read(&context).is_err());
     assert!(vault
         .write(&context, &SecretValue::new(b"synthetic".to_vec()).unwrap())
@@ -618,14 +604,7 @@ fn retirement_recovery_refuses_fifo_insecure_and_linked_keys() {
     let _old = Vault::open(root.path(), false).unwrap();
     let key = root.path().join("secrets/vault.key");
     std::fs::remove_file(&key).unwrap();
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        &key,
-        FileType::Fifo,
-        Mode::from_bits_truncate(0o600),
-        0,
-    )
-    .unwrap();
+    make_fifo(&key);
     assert!(Vault::reinitialize_after_retirement(root.path()).is_err());
     assert_eq!(
         FileType::from_raw_mode(rustix::fs::stat(&key).unwrap().st_mode),
@@ -690,14 +669,7 @@ fn key_absence_check_refuses_unsafe_paths_and_distinguishes_present_keys() {
     symlink(&target, &key).unwrap();
     assert!(Vault::key_is_absent(root.path()).is_err());
     std::fs::remove_file(&key).unwrap();
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        &key,
-        FileType::Fifo,
-        Mode::from_bits_truncate(0o600),
-        0,
-    )
-    .unwrap();
+    make_fifo(&key);
     assert!(Vault::key_is_absent(root.path()).is_err());
     std::fs::remove_file(&key).unwrap();
     std::fs::set_permissions(
@@ -867,4 +839,9 @@ fn assert_task_blob_mismatch(vault: &Vault, changed: Value, field: &str) {
         matches!(vault.read(&changed), Err(SecretError::Unavailable)),
         "accepted changed {field}"
     );
+}
+
+fn make_fifo(path: &std::path::Path) {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
 }

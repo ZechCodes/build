@@ -3,8 +3,8 @@
 // greeting (fixtures/api/v1/session.hello.json, which bridge/tests pins to the
 // real reply) goes down the real greeting path, the real shell stands the rail
 // up from a route whose link names an agent the reader does not watch, and the
-// strip, the overview and the watch switch all read the real cache. Levels
-// replace the watch switch on a bridge with alerts, so this greeting has none.
+// strip and the watch switch all read the real cache. Levels replace the watch
+// switch on a bridge with alerts, so this greeting has none.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -114,7 +114,7 @@ it("opens a linked unwatched agent on a temporary bubble, finds it marked Not wa
   await cacheBranch(branchRow());
   await (await import("../src/core/taskFeed.js")).startFeed();
   App.route = { name: "branch", deviceId: "dev-1", projectId: "p1", branch: "build/login", tab: "changes", agent: "ag-quiet" };
-  const { standShell } = await import("../src/core/shell.js");
+  const { openChatRoute, standShell } = await import("../src/core/shell.js");
   standShell(App.route);
 
   await painted(() => bubbleOf("ag-quiet")?.classList.contains("active")
@@ -125,15 +125,8 @@ it("opens a linked unwatched agent on a temporary bubble, finds it marked Not wa
   bubbleOf("ag-watched").click();
   await painted(() => stripIds().join() === "ag-watched");
 
-  rail().querySelector(".rail-overview-toggle").click();
-  // #186: the unwatched agent is under its own work item beside the watched
-  // one, wearing the not-watching mark; there is no second section.
-  const quietRow = () => rail().querySelector('.rail-overview-section .rail-overview-row-unwatched[data-overview-agent="ag-quiet"]');
-  await painted(quietRow);
-  expect(quietRow().querySelector('.rail-overview-watch[aria-label="Not watching"]')).toBeTruthy();
-  expect(rail().querySelector('.rail-overview-section [data-overview-agent="ag-watched"]').classList.contains("rail-overview-row-unwatched")).toBe(false);
-  expect(rail().querySelectorAll(".rail-overview-section")).toHaveLength(1);
-  quietRow().click();
+  // The way back to it is a link that names it, as the Agents menu's rows do.
+  openChatRoute({ ...App.route, agent: "ag-quiet" });
   await painted(() => bubbleOf("ag-quiet")?.classList.contains("active"));
 
   // The bridge's answer is written into the cached row, so leaving before the

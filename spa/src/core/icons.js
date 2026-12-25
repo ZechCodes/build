@@ -40,6 +40,11 @@ export { default as ICON_SETTINGS } from "lucide-static/icons/settings.svg?raw";
 export { default as ICON_MANAGE_WORKSPACES } from "lucide-static/icons/monitor-cog.svg?raw";
 export { default as ICON_WIFI_OFF } from "lucide-static/icons/wifi-off.svg?raw";
 export { default as ICON_HOURGLASS } from "lucide-static/icons/hourglass.svg?raw";
+export { default as ICON_BELL } from "lucide-static/icons/bell.svg?raw";
+// Lucide has no bell with an exclamation mark, so this is its bell with one,
+// set just off centre to land on whole pixels at 16px.
+export { default as ICON_BELL_ALERT } from "../assets/bell-alert.svg?raw";
+export { default as ICON_BELL_OFF } from "lucide-static/icons/bell-off.svg?raw";
 export { default as ICON_EYE } from "lucide-static/icons/eye.svg?raw";
 export { default as ICON_EYE_OFF } from "lucide-static/icons/eye-off.svg?raw";
 export { default as ICON_USER } from "lucide-static/icons/user.svg?raw";
@@ -53,11 +58,8 @@ export { default as ICON_EXTERNAL_LINK } from "lucide-static/icons/external-link
 export { default as ICON_AT_SIGN } from "lucide-static/icons/at-sign.svg?raw";
 export { default as ICON_TERMINAL } from "lucide-static/icons/terminal.svg?raw";
 export { default as ICON_CHECK } from "lucide-static/icons/check.svg?raw";
-// The chat overview's control in the rail strip (#117): stacked conversations,
-// not a maximize — it shows every chat, it does not enlarge this one.
-export { default as ICON_CHAT_OVERVIEW } from "lucide-static/icons/messages-square.svg?raw";
-// From a narrowed view out to the project's whole one (#117): the chat
-// overview's workspace scope and the workspace Tasks tab both wear it.
+// From a narrowed view out to the project's whole one (#117): the
+// workspace Tasks tab wears it.
 export { default as ICON_SCOPE_OUT } from "lucide-static/icons/arrow-up-right.svg?raw";
 export { default as ICON_REFRESH } from "lucide-static/icons/refresh-cw.svg?raw";
 export { default as ICON_HISTORY } from "lucide-static/icons/history.svg?raw";

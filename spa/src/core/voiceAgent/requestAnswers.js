@@ -1,7 +1,7 @@
 // Answering a request by voice. On a device that keeps alerts, the answer ends
 // that one alert, as the alerts panel's own Send does. An older bridge takes a
 // comment on the task, which clears every earlier request there too.
-import { answerAlertFor } from "../alertActions.js";
+import { answerAlertAloud } from "../alertActions.js";
 import { answerOf, resolutionWords } from "../alertModel.js";
 import { captureDeviceGreeting, knownDeviceContext } from "../deviceContexts.js";
 import { captureTaskAction, dispatchTaskAction } from "../taskActionDispatch.js";
@@ -81,7 +81,7 @@ const OUTCOMES = Object.freeze({
 
 async function answerAlertRequest(row, said, commit) {
   if (!captureDeviceGreeting(knownDeviceContext(row.target.deviceId))) return refused("device_not_connected");
-  const outcome = await commit(() => answerAlertFor(row.target.deviceId, row.alert, said));
+  const outcome = await commit(() => answerAlertAloud(row.target.deviceId, row.alert, said));
   return OUTCOMES[outcome?.state]?.(row, outcome) ?? outcome;
 }
 

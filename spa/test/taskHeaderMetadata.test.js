@@ -280,10 +280,61 @@ describe("the task's level", () => {
     await vi.waitFor(() => expect(sentLevels()).toEqual([{ task_id: taskId, level: "muted" }]));
   });
 
+  it("is the level's own bell alone, over a menu that says what it sets (#506)", async () => {
+    await setSupport(true);
+    await publish({ level: "messages", watched: true });
+    const bells = () => [...levelButton().querySelectorAll("svg")].map((svg) => svg.classList[1]);
+    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Messages"));
+    const standing = levelButton();
+    expect([bells(), standing.textContent.trim()]).toEqual([["lucide-bell"], ""]);
+    expect(query("[data-task-level-menu] .menu-group-title").textContent).toBe("Notify me about");
+    for (const [level, label, bell] of [["alerts", "Alerts", "lucide-bell-alert"], ["muted", "Muted", "lucide-bell-off"]]) {
+      await publish({ level, watched: level !== "muted" });
+      await vi.waitFor(() => expect(levelButton().title).toBe(`Notify me about: ${label}`));
+      expect(bells()).toEqual([bell]);
+      expect(query(`[data-action="level:${level}"] svg`).classList[1]).toBe(bell);
+    }
+    expect(levelButton()).toBe(standing);
+  });
+
+  /** Open the page again by its link after a fresh load: nothing is in memory,
+   *  and the device's support is only in the cache. */
+  async function reopen() {
+    view.dispose();
+    host.replaceChildren();
+    vi.resetModules();
+    const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+    const seen = [];
+    const watchShows = () => { const watch = query(".rail-watch"); return Boolean(watch && !watch.hidden); };
+    const observer = new MutationObserver(() => seen.push(watchShows()));
+    observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+    view = mountTaskPage(host, { deviceId, projectId, taskId, projectKey, callRpc: () => new Promise(() => {}), feed: () => feed, catalog: () => ({ providers: [] }) });
+    return { watchEverShown: () => seen.some(Boolean), stop: () => observer.disconnect() };
+  }
+
+  it("shows on a page opened by its link, with Watch never drawn first (#506)", async () => {
+    await setSupport(true);
+    await publish({ level: "alerts", watched: true });
+    const opened = await reopen();
+    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Alerts"));
+    expect(opened.watchEverShown()).toBe(false);
+    opened.stop();
+  });
+
+  it("takes Watch's place when a device's first greeting says it keeps levels (#506)", async () => {
+    await publish({ level: "messages", watched: true });
+    const opened = await reopen();
+    opened.stop();
+    await vi.waitFor(() => expect(query(".rail-watch")?.hidden).toBe(false));
+    await setSupport(true);
+    await vi.waitFor(() => expect(levelButton()?.title).toBe("Notify me about: Messages"));
+    expect(query(".rail-watch").hidden).toBe(true);
+  });
+
   it("keeps Watch on an older device", async () => {
     await setSupport(false);
     await publish({ watched: true });
-    expect(query(".rail-watch").hidden).toBe(false);
+    await vi.waitFor(() => expect(query(".rail-watch").hidden).toBe(false));
     expect(levelButton() === null || Boolean(levelButton().closest("[hidden]"))).toBe(true);
   });
 });

@@ -19,6 +19,9 @@ pub(crate) struct TaskStallFact {
     pub blocked: bool,
     pub stalled: Option<String>,
     pub last_activity_ms: i64,
+    /// Something happened to the task since custody notices arrived (#476).
+    /// Reports leave the others out; they are still marked.
+    pub touched: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,17 +137,19 @@ SELECT t.id, t.number, substr(json_extract(t.record, '$.title'), 1, 1024), t.sta
         THEN json_extract(p.record, '$.closed_at') ELSE json_extract(p.record, '$.done_at') END))
      FROM tracker_task_dependencies d CROSS JOIN tracker_tasks p ON p.id=d.waiting_on_task_id
      WHERE d.task_id=t.id AND (p.state='closed' OR p.status='done')),
-    t.row_version
+    t.row_version, %TOUCHED%
 FROM open_tasks o JOIN tracker_tasks t ON t.id=o.id
 ORDER BY t.number"#;
 
 fn facts(conn: &Connection, project: &str) -> Result<Vec<TaskStallFact>, StoreError> {
     static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let sql = SQL.get_or_init(|| {
-        FACTS.replace(
-            "%UNRESOLVED%",
-            &crate::store::waiting_on::unresolved_sql("d", "p"),
-        )
+        FACTS
+            .replace(
+                "%UNRESOLVED%",
+                &crate::store::waiting_on::unresolved_sql("d", "p"),
+            )
+            .replace("%TOUCHED%", &super::task_custody::touched_sql("t"))
     });
     let mut statement = conn.prepare_cached(sql)?;
     let mut rows = statement.query([project])?;
@@ -166,6 +171,7 @@ fn facts(conn: &Connection, project: &str) -> Result<Vec<TaskStallFact>, StoreEr
             stalled: row.get(6)?,
             blocked: row.get(7)?,
             last_activity_ms,
+            touched: row.get(13)?,
             id: task_id,
         });
     }

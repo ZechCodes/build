@@ -403,8 +403,9 @@ const sourceFingerprintParts = {
   // #425: alerts.list, by its literal name.
   "core/alertSync.js": ["e81fea8a", "db8c9e97", "2659f7a5", "43f902b3", "489cca54", "b8d3b013", "16992df8", "ad3f94c4"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
+  // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
-  "core/alertActions.js": ["387b3ae1", "4b727573", "85e8f3e1", "1df9de9f", "43ffd662", "521df2ce", "6a74165f", "457c906a"],
+  "core/alertActions.js": ["410f2fe0", "49fdb65a", "3c2950e2", "f3f87fda", "692450af", "5fcd8633", "7fab0bbf", "8216ccc9"],
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
   "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],
@@ -436,7 +437,8 @@ const sourceFingerprintParts = {
   // #1851: Tests dispose their router listeners between cases. No RPC edge changed.
   // #324: the Device dialog overlays the page and guarded Voice navigation still checks authority.
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
-  "app.js": ["8f12a21c", "d48bb55d", "0a0575ab", "f9a9d806", "a5e7c069", "7529f6da", "d54ff01c", "d1e29cda"],
+  // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
+  "app.js": ["c83ce04c", "1d3f5076", "2d78812d", "01359692", "4b9c158f", "9ffaff49", "a88d7be2", "7279b750"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -475,7 +477,8 @@ const sourceFingerprintParts = {
   // #425: the rail mounts the alert panel, counts alerts in its bubbles and adds level to agent.add; level picks go through levelChanges.js.
   // #463: a press gathers every digest its folded group covers, and hidden activity is not counted. Each read is the same
   // thread.activity call with the same arguments; no RPC, alias or producer edge changes.
-  "core/agentRail.js": ["00328c9e", "f56082bf", "a84cc01d", "30fdeb50", "b7e7e77f", "3f0711ad", "e9f5d2ea", "6d1c2a62"],
+  // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
+  "core/agentRail.js": ["4d5b364f", "f8c04368", "04cf731b", "b435d61c", "9e89a7c9", "f82d6a89", "f00cbfd9", "d9ce0f72"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
@@ -531,7 +534,8 @@ const sourceFingerprintParts = {
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   // #295 copies an unconfirmed recording locally. Voice instructions preserve the composer draft.
-  "core/chatRepository.js": ["93728542", "22987df8", "e9c4771a", "de40a261", "83c83287", "39c80227", "035531e4", "9deadc59"],
+  // #448: only what the agents overview used is gone; no RPC, alias or producer edge changes.
+  "core/chatRepository.js": ["f50b09d3", "b5cc5079", "4e81e408", "298ae7a9", "7ab35fc5", "0d940ff9", "f50abfb1", "f980ea1f"],
   // #481: the remembered code wrap choice; no bridge call.
   "core/codeWrap.js": ["c7c45d5f", "f5fd772f", "34b3c27d", "fa2a96e5", "c5a85bad", "af2321d9", "61a85b48", "371cbf21"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
@@ -702,7 +706,8 @@ const sourceFingerprintParts = {
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
-  "core/shell.js": ["642ae58d", "e3cf23de", "556e4b8d", "e7d14df0", "5e94be8b", "52573b59", "fcc187b4", "b61e046b"],
+  // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
+  "core/shell.js": ["b42ff511", "8be6e92d", "54ae4e0d", "95df542f", "ff7aaf9e", "9a10a7d7", "a45a5f86", "677c18b6"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
@@ -723,7 +728,8 @@ const sourceFingerprintParts = {
   // list return, syncs the host and moves focus; context.rpc still reaches only the task chat, and the ask sites are focus retries.
   // #425: focus skips an alert's answer field; no RPC edge changed.
   // #467: passes the task chat navigate and the device's model catalog reads, as workspaceTasksTab.js does; context.rpc still reaches only the task chat.
-  "core/conversationHost.js": ["b33b9c01", "646ce0b8", "d67d3da2", "2e7dc33a", "7e9c11ad", "d137d4e1", "453ba745", "825bdb50"],
+  // #448: only the way in from the agents overview is gone; no RPC, alias or producer edge changes.
+  "core/conversationHost.js": ["580099a9", "22f0fa0e", "7b045cf3", "54377338", "2f3558f9", "0b31a963", "0326feb6", "38b4245b"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
@@ -797,7 +803,8 @@ const sourceFingerprintParts = {
   // #425: mounts the alert panel; level picks go through levelChanges.js.
   // #467: status, priority and label writes moved to taskMetadataActions.js, shared with the task chat. They still go through dispatchMetadata
   // and taskActionDispatch.js as tasks.update, tasks.close or tasks.reopen.
-  "core/trackerTaskPage.js": ["ebb1a6d5", "ea5da2b6", "71856aa4", "49457830", "4cc6600f", "a7691ce8", "b07057c2", "6474439c"],
+  // #506: the level menu wiring moved to taskLevelControl.js, shared with the task chat. Picks still go through levelChanges.js.
+  "core/trackerTaskPage.js": ["a456b90d", "97b6e38c", "a67b2de5", "ebdcabd1", "8db1ceae", "d49469bf", "c1e158ff", "21b39684"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -818,7 +825,7 @@ const sourceFingerprintParts = {
   // #1950: answers only a request voice has been given; RPC call sites are unchanged.
   // #1968: says what makes two changes the same, so a request makes each once; RPC call sites are unchanged.
   // #1978: answering moved here from actionTools. alerts.answer goes through core/alertActions.js; tasks.comment serves older bridges.
-  "core/voiceAgent/requestAnswers.js": ["66f27cff", "09f8bd25", "4b6c0b75", "3b6a9bd2", "046e2385", "8220a080", "174a5d0b", "301bf2d8"],
+  "core/voiceAgent/requestAnswers.js": ["f4411fce", "1b2d130e", "ff0c166a", "67b0dfad", "b78a39bd", "ee413c8c", "7010d854", "1a4cc542"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.

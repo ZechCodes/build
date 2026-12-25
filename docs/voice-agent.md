@@ -186,7 +186,7 @@ first, then start again.
 
 ## When something goes wrong
 
-Click the red alert button beside the voice controls to see what happened and try again.
+Click the red warning button beside the voice controls to see what happened and try again.
 
 | Message | What to do |
 | --- | --- |

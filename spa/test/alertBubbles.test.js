@@ -11,7 +11,6 @@ import { liveFeedSnapshot } from "../src/core/feedMerge.js";
 import { subscribeInboxAttentionCount } from "../src/core/inboxAttention.js";
 import { paintDirectoryRail, paintFaceCount, WORKSPACE_TABS } from "../src/core/directoryRail.js";
 import { entryHtml } from "../src/core/globalSearchRows.js";
-import { overviewHtml } from "../src/core/agentOverview.js";
 import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { unreadBadgeHtml } from "../src/core/toolbarRender.js";
@@ -150,7 +149,7 @@ describe("tasks", () => {
   });
 
   it("lists each alert beneath a parent once, leading to its own comment", async () => {
-    await hold(taskAlert({ text: "Which one?" }), taskAlert({ kind: "update", text: "Done." }), taskAlert({
+    await hold(taskAlert({ text: "**Which** one?" }), taskAlert({ kind: "update", text: "Done." }), taskAlert({
       source: { kind: "task", task_id: "task-1", number: 1 }, place: { project_id: "project-1", task_ids: ["task-1"] },
     }));
     const rows = subtaskAlertRows(deviceId, alertsBeneath(deviceId, "task-1"));
@@ -182,13 +181,5 @@ describe("the faces around a page", () => {
     document.body.innerHTML = entryHtml({ type: "row", key: "k", row: { kind: "agent", name: "One", context: "", status: "", unreadCount: 0,
       href: "#/a", badge: {}, target: { deviceId, agentId: "a-1" } } });
     expect(document.querySelector(".badge.alert-ask").textContent).toBe("?");
-  });
-
-  it("puts a workspace that needs the user first in the overview", () => {
-    document.body.innerHTML = overviewHtml([], { workspaces: [{ workspaceId: "w-1", name: "Quiet" }, { workspaceId: "w-2", name: "Asking" }],
-      alertsOf: (_kind, id) => ({ asks: id === "w-2" ? 1 : 0, updates: 0 }) });
-    const headings = [...document.querySelectorAll("h2")];
-    expect(headings.map((heading) => heading.textContent.trim())).toEqual(["Asking", "Quiet"]);
-    expect([...document.querySelectorAll(".rail-overview-need")].map((bubble) => bubble.textContent)).toEqual(["?"]);
   });
 });

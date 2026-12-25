@@ -8,9 +8,10 @@ fn adk_child_starts_in_the_pinned_directory_after_its_name_is_replaced() {
     let parked = parent.path().join("parked");
     std::fs::create_dir(&admitted).unwrap();
     let pin = crate::delivery::PinnedDirectory::open(&admitted).unwrap();
-    let pinned_path = pin.process_path();
-    std::fs::rename(&admitted, &parked).unwrap();
-    std::fs::create_dir(&admitted).unwrap();
+    let pinned_path = pin.process_path_across(|| {
+        std::fs::rename(&admitted, &parked).unwrap();
+        std::fs::create_dir(&admitted).unwrap();
+    });
     // ADK needs the handle only through its pre-exec chdir. The child writes
     // ordinary parked paths after exec; its reported pwd proves which inode
     // became the process cwd.

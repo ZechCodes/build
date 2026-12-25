@@ -4,13 +4,14 @@
 // Scenes (workspace-scenes.js, project-scenes.js) only fill the regions;
 // nothing here is a marketing layout. The structure follows the live app's
 // DOM at each device's width.
+import ICON_CHAT_OVERVIEW from "../../spa/node_modules/lucide-static/icons/messages-square.svg?raw";
 import { inboxRowHtml, workspaceEntries } from "../../spa/src/core/inbox.js";
 import { toolbarHtml } from "../../spa/src/core/toolbarRender.js";
 import { DIRECTORY_TABS, directoryRailHtml } from "../../spa/src/core/directoryRail.js";
 import { harnessIconHtml } from "../../spa/src/core/harnessIcon.js";
 import { createPatternRenderer } from "../../spa/src/core/agentCanvas.js";
 import {
-  ICON_ARROW_RIGHT, ICON_CHAT_OVERVIEW, ICON_CHEVRON_DOWN, ICON_EYE, ICON_FOLDERS, ICON_INBOX,
+  ICON_ARROW_RIGHT, ICON_CHEVRON_DOWN, ICON_EYE, ICON_FOLDERS, ICON_INBOX,
   ICON_PAPERCLIP, ICON_PIN, ICON_PLUS, ICON_SETTINGS,
 } from "../../spa/src/core/icons.js";
 import { CONVERSATIONS, DEVICE, DIRECTORY, PROJECT, WORKSPACES } from "./story.js";
@@ -122,9 +123,9 @@ export const conversationPanel = ({ head, thread, composer = railComposer() }) =
     ${composer}
   </div>`;
 
-/** The chat overview at the project's scope: every agent of the work,
- *  grouped by workspace. The app offers "All workspaces" only inside one
- *  workspace's overview, so this head has no way out. */
+/** The chat overview: every agent of the work, grouped by workspace. The app
+ *  has replaced this view with the Agents menu (#448); the landing scene still
+ *  draws it, with its styles kept in capture.css. */
 export const overviewPanel = ({ title = "Agents", sections }) => `<section id="rail-overview" class="rail-overview-content" aria-label="Chat overview">
     <div class="rail-head">
       <span class="rail-who" title="Agents">${title}</span>

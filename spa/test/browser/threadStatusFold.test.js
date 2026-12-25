@@ -72,6 +72,16 @@ async function seedStatusThread() {
   });
   const arrive = (...rows) => { items.push(...rows); return paint(); };
   window.__statusFold = {
+    // Ends the second group with a blocker, a failed run and a notice that was
+    // not delivered inside it.
+    trouble: () => arrive(
+      event(44, "review_blocked", "The review needs another look."),
+      event(45, "run_failed", "The run ended early."),
+      message(46, { role: "user", from_task: from_task(448), operation_id: "task-dependency-notice-te-2-agent-1",
+        body: "Task #448 — Render pending messages (task-448) could not be delivered: agent missing." }),
+      call(47),
+      message(48, { body: "I need a hand with the review." }),
+    ),
     status: () => arrive(event(44, "review_blocked", "The review needs another look.")),
     notice: () => arrive(notice(45, 461, "commented", { comment_id: "tc-461", mentions_user: true })),
     many: () => arrive(...Array.from({ length: 12 }, (_, index) => call(46 + index))),
@@ -92,6 +102,29 @@ async function mountStatusThread(page, basePath, viewport, { showActivity = true
   await page.locator('.rail-surface-menu [data-action="detail:all"]').click();
   await page.locator('.thread-items > [data-key="42"]').waitFor();
 }
+
+/// Where a group's line puts its parts, and whether they stay on one line
+/// without running into each other.
+const lineOf = (run) => run.locator(".thread-activity-group-head").evaluate((head) => {
+  const parts = [...head.children].filter((part) => part.getClientRects().length)
+    .map((part) => ({ part, box: part.getBoundingClientRect() }));
+  const toggle = head.querySelector(".thread-activity-group-toggle");
+  const mark = head.querySelector(".thread-activity-trouble");
+  const preview = head.querySelector(".thread-activity-preview");
+  const probe = head.appendChild(Object.assign(document.createElement("i"), { style: "color:var(--red)" }));
+  const red = getComputedStyle(probe).color;
+  probe.remove();
+  return {
+    height: head.getBoundingClientRect().height,
+    inOrder: parts.every(({ box }, index) => !index || parts[index - 1].box.right <= box.left + 0.5),
+    inside: parts.at(-1).box.right <= head.getBoundingClientRect().right + 0.5,
+    toggleCut: toggle.scrollWidth > toggle.clientWidth,
+    markCut: mark.scrollWidth > mark.clientWidth,
+    preview: Boolean(preview?.getClientRects().length),
+    date: Boolean(head.querySelector("time").getClientRects().length),
+    red: getComputedStyle(mark).color === red,
+  };
+});
 
 const sequencesOf = (rows) => rows.evaluateAll((nodes) => nodes.map((node) => Number(node.dataset.sequence)));
 
@@ -128,6 +161,47 @@ it.each(VIEWPORTS)("folds every status line between two messages into one line a
     expect(icon.x + icon.width).toBeLessThanOrEqual(label.x);
     expect(icon.y).toBeLessThan(label.y + label.height);
     expect(label.y).toBeLessThan(icon.y + icon.height);
+  }, viewport);
+}, 30_000);
+
+it.each(VIEWPORTS)("marks trouble on the collapsed line, and drops the preview and then the date for it at $width pixels", async (viewport) => {
+  await withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountStatusThread(page, basePath, viewport);
+    await page.evaluate(() => window.__statusFold.trouble());
+    await page.getByText("I need a hand with the review.").waitFor();
+    await captureLayout(page, `status-fold-trouble-${viewport.width}.png`);
+    const lines = [
+      { key: "10", words: "!1 blocked", dateFrom: 281 },
+      { key: "42", words: "!1 blocked, 2 failed", dateFrom: 331 },
+    ];
+    for (const { key, words, dateFrom } of lines) {
+      const run = page.locator(`.thread-items > [data-key="${key}"]`);
+      expect(await run.locator(".thread-activity-trouble").textContent()).toBe(words);
+      // The width the chat gives the line, a wide chat, and phones of 360px
+      // and 320px. On the last, a wide font may shorten the toggle's words, and
+      // never the count.
+      const given = await run.evaluate((node) => node.getBoundingClientRect().width);
+      for (const width of [given, 640, 274, 234]) {
+        await run.evaluate((node, px) => { node.style.width = `${px}px`; }, width);
+        expect(await lineOf(run), `${words} in ${width}px`).toEqual({
+          height: 18, inOrder: true, inside: true, markCut: false, red: true,
+          toggleCut: width < 274 ? expect.any(Boolean) : false,
+          preview: width > 420, date: width >= dateFrom,
+        });
+      }
+    }
+  }, viewport);
+}, 30_000);
+
+it.each(VIEWPORTS)("says a short group's time once at $width pixels", async (viewport) => {
+  await withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountStatusThread(page, basePath, viewport);
+    const tail = page.locator('.thread-items > [data-key="42"]');
+    expect(await tail.locator("time:visible").count()).toBe(1);
+    const [row, time] = await Promise.all([tail, tail.locator("time")].map((part) => part.boundingBox()));
+    expect(Math.abs(row.x + row.width - time.x - time.width)).toBeLessThanOrEqual(1);
   }, viewport);
 }, 30_000);
 

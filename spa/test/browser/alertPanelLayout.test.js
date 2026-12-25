@@ -1,7 +1,7 @@
 // The alerts panel in a real browser (#425): it stands above the composer in a
 // task's chat, takes the room of one alert however many are open, and leaves
 // the reader's draft, caret and half-written answers alone.
-// The rules behind it are in test/alertPanel.test.js.
+// The rules behind it are in test/alertPanel.test.js and test/alertUnsent.test.js.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertOf } from "../alertsFixture.js";
@@ -9,7 +9,8 @@ import { comment, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const modules = {
-  chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", cache: "src/core/alertCache.js",
+  chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", cache: "src/core/alertCache.js", panel: "src/core/alertPanel.js",
+  contexts: "src/core/deviceContexts.js",
 };
 const DEVICE = "alert-device", PROJECT = "proj-1", TASK = "task-alerts";
 const STYLES = `html, body { height:100%; margin:0; } #task-chat { height:100vh; }`;
@@ -150,6 +151,105 @@ describe.each(SIZES)("on a %s", (name, size) => {
   }, 60_000);
 });
 
+/** A device that is connected and holds every answer until `fail` or `lose`. */
+const holdAnswers = (page) => page.evaluate((DEVICE) => {
+  const held = {};
+  window.__layoutModules.contexts.adoptDeviceSession({
+    deviceId: DEVICE, close() {}, peer() {}, onCarrier() {}, onPush() {},
+    call: (method, { alert_id: id } = {}) => new Promise((resolve, reject) => {
+      if (id) held[id] = { resolve, fail: () => reject(new Error(`${method} timed out`)) };
+    }),
+  });
+  window.__held = held;
+}, DEVICE);
+const fail = (page, ...ids) => page.evaluate((failed) => failed.forEach((id) => window.__held[id].fail()), ids);
+const lose = (page, alert, optionId) => page.evaluate(({ alert, optionId }) => window.__held[alert.id].resolve({
+  applied: false, alert: { ...alert, revision: alert.revision + 1000, state: "answered", resolution: { by: { kind: "user" }, option_ids: [optionId] } },
+}), { alert, optionId });
+
+const showing = (page, alert) => page.locator("[data-alert-text]").filter({ hasText: alert.text }).waitFor();
+const unsent = (page) => page.locator("[data-alert-unsent]");
+const notice = (page) => page.locator("[data-alert-back]");
+
+async function answerFirst(page) {
+  await page.getByRole("radio", { name: "An empty one" }).click();
+  await page.getByRole("button", { name: "Send answer" }).click();
+  await showing(page, several);
+}
+
+async function fitsWith(page, part) {
+  const { panel, clear, sideways } = await seen(page);
+  const box = await part.boundingBox();
+  expect(sideways).toBe(false);
+  expect(box.x).toBeGreaterThanOrEqual(panel.left);
+  expect(box.x + box.width).toBeLessThanOrEqual(panel.right);
+  if (clear) expect(clear.bottom).toBeLessThanOrEqual(panel.bottom);
+}
+
+describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) => {
+  const opened = (check) => session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath);
+    await holdAnswers(page);
+    await check(page);
+  }, size);
+
+  it("comes back with the choice kept when it fails", () => opened(async (page) => {
+    await answerFirst(page);
+    await fail(page, choice.id);
+    await showing(page, choice);
+    expect(await unsent(page).innerText()).toBe("Your answer wasn't sent. Try again.");
+    expect(await page.getByRole("radio", { name: "An empty one" }).isChecked()).toBe(true);
+    expect(await page.locator(".alert-panel").innerText()).not.toContain("alerts.answer");
+    await fitsWith(page, unsent(page));
+    await captureLayout(page, `alert-unsent-failed-${name}.png`);
+  }), 60_000);
+
+  it("comes back with the standing answer when it lost", () => opened(async (page) => {
+    await answerFirst(page);
+    await lose(page, choice, "o1");
+    await showing(page, choice);
+    expect(await unsent(page).innerText()).toBe("This was already answered, so yours wasn't sent.");
+    await fitsWith(page, unsent(page));
+    await captureLayout(page, `alert-unsent-lost-${name}.png`);
+  }), 60_000);
+
+  it("leaves a busy reader and their caret, and leads back from the notice", () => opened(async (page) => {
+    await answerFirst(page);
+    const field = page.locator("[data-alert-words]");
+    await field.fill("Only for a week");
+    await fail(page, choice.id);
+    await notice(page).waitFor();
+    expect(await page.locator("[data-alert-text]").innerText()).toBe(several.text);
+    expect(await field.evaluate((element) => document.activeElement === element)).toBe(true);
+    await fitsWith(page, notice(page));
+    const { x: noticeLeft } = await notice(page).boundingBox();
+    expect(Math.abs(noticeLeft - (await look(page)).text.left)).toBeLessThanOrEqual(1);
+    await captureLayout(page, `alert-unsent-busy-${name}.png`);
+    await notice(page).click();
+    await showing(page, choice);
+    expect(await unsent(page).isVisible()).toBe(true);
+    expect(await notice(page).isVisible()).toBe(false);
+    await page.getByRole("button", { name: "Next alert" }).click();
+    expect(await field.inputValue()).toBe("Only for a week");
+  }), 60_000);
+
+  it("shows one of several and leads to the next", () => opened(async (page) => {
+    await answerFirst(page);
+    await page.getByRole("checkbox", { name: "Archive" }).click();
+    await page.getByRole("button", { name: "Send answer" }).click();
+    await showing(page, owned);
+    await fail(page, choice.id, several.id);
+    await notice(page).waitFor();
+    expect(await unsent(page).isVisible()).toBe(true);
+    await fitsWith(page, notice(page));
+    await captureLayout(page, `alert-unsent-several-${name}.png`);
+    const first = await page.locator("[data-alert-text]").innerText();
+    await notice(page).click();
+    expect([first, await page.locator("[data-alert-text]").innerText()].sort()).toEqual([choice.text, several.text].sort());
+    expect(await notice(page).isVisible()).toBe(false);
+  }), 60_000);
+});
+
 const THEMES = ["light", "dark"].flatMap((theme) => SIZES.map(([name, size]) => [theme, name, size]));
 
 it.each(THEMES)("fits each kind of alert in %s on a %s", async (theme, name, size) => {
@@ -199,4 +299,118 @@ it("shows an alert its owner holds, subdued and still answerable", async () => {
     await page.locator("[data-alert-words]").fill("Go ahead");
     expect(await page.locator("[data-alert-send]").isEnabled()).toBe(true);
   }, { width: 390, height: 844 });
+}, 60_000);
+
+// ─── The card's look (#511) ──────────────────────────────────────────────────
+
+const PHONE = { width: 390, height: 844, hasTouch: true, deviceScaleFactor: 2 };
+const field = alertOf({ id: "al-field", source, place, created_at: at(45), text: "What should the preview be called?" });
+const words = alertOf({ id: "al-words", source, place, created_at: at(46),
+  text: "**Zech: a quick check of the Assets page.** Open [the page](https://example.com/assets), press *Copy*, then run `npm test`. Say what you see, step by step." });
+const cut = alertOf({ id: "al-cut", source, place, created_at: at(47),
+  text: "**Zech: a quick hands-on check of the Assets page.** It's published with all 62 files, and the stored copies match the originals exactly. I can't open the Build app myself, so **the buttons are only tested here".slice(0, 200) });
+const pair = [choice, update];
+const LOOKS = [["options", [choice]], ["field", [field]], ["update", [update]], ["pair", pair], ["markdown", [words]], ["cut", [cut]], ["owner", [owned]]];
+
+/** Where each part of the card starts and ends, and how the card is dressed. */
+const look = (page) => page.evaluate(() => {
+  const edges = (selector) => {
+    const element = document.querySelector(`.alert-panel ${selector}`);
+    if (!element?.getClientRects().length) return null;
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    return { left, right, top, bottom, middle: (top + bottom) / 2 };
+  };
+  const textEdges = (selector) => {
+    const element = document.querySelector(`.alert-panel ${selector}`);
+    if (!element?.getClientRects().length) return null;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const { left, top, bottom } = range.getBoundingClientRect();
+    return { left, top, bottom, middle: (top + bottom) / 2 };
+  };
+  const panel = document.querySelector(".alert-panel");
+  const { backgroundColor, borderTopColor, boxShadow } = getComputedStyle(panel);
+  const { left, right, top } = panel.getBoundingClientRect();
+  return {
+    panel: { left, right, top }, dress: { backgroundColor, borderTopColor, boxShadow },
+    mark: edges("[data-alert-mark]"), title: textEdges("[data-alert-title]"), chevron: edges(".alert-panel-chevron"),
+    source: textEdges("[data-alert-source]"), next: edges('[data-alert-step="1"]'),
+    text: edges("[data-alert-text]"), field: edges("[data-alert-words]"), send: edges("[data-alert-send]"), clear: edges("[data-alert-clear]"),
+  };
+});
+
+/** The panel as an agent's chat shows it, where an alert of a task says which. */
+async function openInAgentChat(page, basePath, { alerts, theme }) {
+  await open(page, basePath, { alerts, theme });
+  await page.evaluate(async ({ DEVICE, alerts }) => {
+    const { panel } = window.__layoutModules;
+    const slot = document.querySelector("[data-alert-panel]");
+    const fresh = slot.cloneNode(false);
+    slot.replaceWith(fresh);
+    panel.createAlertPanelSlot({ deviceId: DEVICE }).show(fresh, { kind: "agent", agentId: alerts[0].place.agent_id });
+  }, { DEVICE, alerts });
+  await page.locator("[data-alert-source]:not([hidden])").waitFor();
+}
+
+describe.each(["light", "dark"])("the card's look in %s", (theme) => {
+  it.each(LOOKS)("keeps one left and right edge: %s", async (name, alerts) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await open(page, basePath, { alerts, theme });
+      await captureLayout(page, `alert-look-${name}-phone-${theme}.png`);
+      const seen = await look(page);
+      const left = seen.text.left;
+      expect(seen.mark.left).toBeCloseTo(left, 0);
+      if (seen.field) expect([seen.field.left, seen.field.right].map(Math.round)).toEqual([seen.text.left, seen.text.right].map(Math.round));
+      expect((seen.send || seen.clear).right).toBeCloseTo(seen.text.right, 0);
+      expect(left - seen.panel.left).toBeCloseTo(seen.panel.right - seen.text.right, 0);
+      expect(await page.locator("[data-alert-text]").innerText()).not.toContain("*");
+    }, PHONE);
+  }, 60_000);
+
+  it("puts the task's link on the title's line, and the steps clear of the edges", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      const alerts = pair.map((alert) => ({ ...alert, place: { ...place, agent_id: "agent-1" } }));
+      await openInAgentChat(page, basePath, { alerts, theme });
+      await captureLayout(page, `alert-look-source-phone-${theme}.png`);
+      const seen = await look(page);
+      expect(Math.abs(seen.source.middle - seen.title.middle)).toBeLessThan(1.5);
+      expect(seen.source.left - seen.chevron.right).toBeLessThanOrEqual(12);
+      expect(seen.next.top - seen.panel.top).toBeGreaterThanOrEqual(6);
+      expect(seen.next.right).toBeCloseTo(seen.text.right, 0);
+    }, PHONE);
+  }, 60_000);
+
+  it("stands out from the chat, and less so with its owner", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await open(page, basePath, { alerts: [choice, update, owned], theme });
+      const dresses = {};
+      for (const kind of ["ask", "owner", "update"]) {
+        dresses[kind] = (await look(page)).dress;
+        await page.locator('[data-alert-step="1"]').click();
+      }
+      const line = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.cssText = "border:1px solid var(--line); background:var(--chat)";
+        const { borderTopColor, backgroundColor } = getComputedStyle(probe);
+        return { borderTopColor, backgroundColor };
+      });
+      for (const kind of ["ask", "update"]) {
+        expect(dresses[kind].backgroundColor).not.toBe(line.backgroundColor);
+        expect(dresses[kind].borderTopColor).not.toBe(line.borderTopColor);
+        expect(dresses[kind].boxShadow).not.toBe("none");
+      }
+      expect(dresses.ask.borderTopColor).not.toBe(dresses.update.borderTopColor);
+      expect(dresses.owner).toEqual({ ...line, boxShadow: "none" });
+    }, PHONE);
+  }, 60_000);
+});
+
+it("looks the same on a desktop", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath, { alerts: [words, update] });
+    await captureLayout(page, "alert-look-markdown-desktop-dark.png");
+    const seen = await look(page);
+    expect(seen.next.right).toBeCloseTo(seen.text.right, 0);
+    expect(seen.send.right).toBeCloseTo(seen.text.right, 0);
+  }, { width: 1100, height: 800 });
 }, 60_000);

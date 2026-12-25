@@ -216,7 +216,7 @@ fn pinned_launch_sends_the_logical_checkout_as_the_thread_cwd() {
     spec.args.splice(0..0, ["-c".into(), CHILD.into()]);
     let pin = crate::delivery::PinnedDirectory::open(&root).unwrap();
     let mut request = open_request(&root, spec, policy, None);
-    request.spawn_root = Some(pin.process_path());
+    request.spawn_root = Some(pin.process_path().unwrap());
     request.directory_pins = vec![pin];
 
     let session = super::CodexAppServerHarness

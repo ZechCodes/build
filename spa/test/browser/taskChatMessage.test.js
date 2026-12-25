@@ -6,7 +6,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { columns, comment, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
-const modules = { chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", support: "src/core/taskChecklistSupport.js" };
+const modules = { chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", support: "src/core/taskChecklistSupport.js",
+  alerts: "src/core/alertCache.js" };
 const DEVICE = "chat-device", PROJECT = "chat-project", TASK = "chat-task", PROJECT_KEY = `${DEVICE}|${PROJECT}`;
 const AGENT = { kind: "agent", agent_id: "chat-agent" };
 const STYLES = `html, body { height:100%; margin:0; } #frame { display:flex; height:100vh; }
@@ -38,23 +39,24 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules)] }); }, 60_000);
 afterAll(async () => { await session?.close(); });
 
-async function openChat(page, basePath, { width = 0, record }) {
+async function openChat(page, basePath, { width = 0, record, levels = false }) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, markup(width), { basePath, styles: STYLES });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async ({ ids, header, record, feed, columns }) => {
+  await page.evaluate(async ({ ids, header, record, feed, columns, levels }) => {
     document.body.dataset.layout = header === "compact" ? "two" : "workspace";
     document.body.dataset.panelFace = "detail";
-    const { chat, tracker, support } = window.__layoutModules;
+    const { chat, tracker, support, alerts } = window.__layoutModules;
     await tracker.writeTasksRecord(ids.DEVICE, ids.PROJECT, tracker.tasksRecord([record.task], columns));
     await tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, record);
     await support.rememberTaskChecklistSupport(ids.DEVICE, { tasks: { bodyPrecondition: true } });
+    if (levels) await alerts.rememberAlertSupport(ids.DEVICE, { alerts: { v1: true } });
     window.__chat = chat.mountTaskChat(document.querySelector("#task-chat"), {
       deviceId: ids.DEVICE, projectId: ids.PROJECT, projectKey: ids.PROJECT_KEY, taskId: ids.TASK,
       callRpc: (method) => (/^tasks\.(get|update)$/.test(method) ? new Promise(() => {}) : Promise.resolve({})),
       feed: () => feed, header, hosted: true, backLabel: "Inbox",
     });
-  }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header: width ? "compact" : "single", record, feed, columns: columns() });
+  }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header: width ? "compact" : "single", record, feed, columns: columns(), levels });
   await page.locator("[data-task-chat-message]:not([hidden]) .task-page-body").waitFor();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
@@ -104,6 +106,33 @@ it.each([["390", PHONE, 0], ["1280", DESKTOP, 560]])("opens its menus over the c
     await page.locator('[data-action="info"]').click();
     await captureLayout(page, `task-chat-info-${name}.png`);
     expect(await page.locator("#task-info-scrim [role=dialog]").isVisible()).toBe(true);
+  }, viewport);
+}, 60_000);
+
+it.each([["390", PHONE, 0], ["1280", DESKTOP, 560]])("offers the task's level beside More, in a header no taller, at %s", async (name, viewport, width) => {
+  const record = { task: task({ level: "messages", watched: true }), timeline: said(20) };
+  const headerHeight = async (page) => (await box(page, ".task-chat-header")).height;
+  let without;
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath, { width, record });
+    await captureLayout(page, `task-chat-level-before-${name}.png`);
+    without = await headerHeight(page);
+    expect(await page.locator("[data-task-level]").count()).toBe(0);
+  }, viewport);
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath, { width, record, levels: true });
+    const button = page.locator("[data-task-level]");
+    await button.waitFor();
+    expect(await headerHeight(page)).toBe(without);
+    const [level, more] = [await box(page, "[data-task-level]"), await box(page, "[data-task-more]")];
+    expect(level.top).toBeCloseTo(more.top, 0);
+    expect(level.right).toBeLessThanOrEqual(more.left);
+    expect(level.height).toBe(more.height);
+    expect((await scroller(page)).sideways).toBe(false);
+    await captureLayout(page, `task-chat-level-${name}.png`);
+    await button.click();
+    await captureLayout(page, `task-chat-level-open-${name}.png`);
+    for (const choice of ["messages", "alerts", "muted"]) expect(await onTop(page, `[data-action="level:${choice}"]`)).toBe(true);
   }, viewport);
 }, 60_000);
 

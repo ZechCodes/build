@@ -211,6 +211,7 @@ mod tests {
             blocked: false,
             stalled: stalled.map(str::to_owned),
             last_activity_ms: 0,
+            touched: true,
         }
     }
 }

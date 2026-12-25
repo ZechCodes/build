@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
-import { clearFlowPage, flowTerminalShim, mountProjectFlow, openFlowOverview, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
+import { openAgentChat } from "./agentsMenuAccess.mjs";
+import { clearFlowPage, flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
 
 const modules = { inventory: "src/core/secretInventoryRecords.js" };
 const session = await useLayoutSession([deviceShim, flowTerminalShim],
@@ -393,13 +394,6 @@ it("waits for the next inventory when the previous Secrets panel is hidden", asy
   }, { width: 390, height: 844 });
 }, 30_000);
 
-/** The strip of bubbles went with the rails (#1667): an agent is picked from
- *  the page's Agents overview, opened by its route. */
-async function pickAgent(page, agentId) {
-  await openFlowOverview(page);
-  await page.locator(`[data-overview-agent="${agentId}"]`).click();
-}
-
 /** A project page has no button for the rail's own new agent form since the
  *  strip went (the inbox's create dialog is the visible way); its link still
  *  opens it. */
@@ -490,7 +484,7 @@ it("rejects a held pull after switching identities on a shared conversation and 
 
     // A switch of agents on the same owner must retire the earlier pull even
     // when both agents point at the same canonical transcript generation.
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await trigger(page).click();
     await byId(page, workerGrant.secret_id).waitFor();
     await page.waitForFunction(() => window.grantPulls.some(pull => pull.params.agent_id === "project-sibling"));
@@ -581,7 +575,7 @@ it("resolves the coordinator on a workspace deep link and follows cached members
     await page.evaluate(() => window.writeManagementSupport(true));
     await byId(page, pinGrant.secret_id).waitFor();
 
-    await pickAgent(page, workspaceAgent.agent_id);
+    await openAgentChat(page, workspaceAgent.agent_id);
     await page.locator(".rail-head").getByText("Isolated editor", { exact: true }).first().waitFor();
     expect(await panel(page).count()).toBe(0);
     await trigger(page).click();
@@ -725,7 +719,7 @@ it("opens grants on a tracker task and keeps the lock after returning to the pro
     await trigger(page).click();
     await byId(page, pinGrant.secret_id).waitFor();
     expect(await page.evaluate(() => location.hash)).toBe(`${trackerHash}?agent=project-pin&agentView=secrets`);
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await trigger(page).click();
     await byId(page, workerGrant.secret_id).waitFor();
     await page.evaluate(hash => { location.hash = hash; }, projectRoute);
@@ -739,7 +733,7 @@ it("keeps a closed grant subview out of the project tab URL after an agent switc
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { hash: `${projectRoute}&agentView=secrets`, snapshots: [[scope(pin), [pinGrant]]] });
     await byId(page, pinGrant.secret_id).waitFor();
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await page.locator(".rail-who-name").getByText("Docs worker", { exact: true }).waitFor();
     expect(await panel(page).count()).toBe(0);
     await page.locator('[data-tab="changes"]').click();
@@ -871,12 +865,10 @@ const coordinatorFace = { title: "Build coordinator", agent: pin.agent_id };
 const workerFace = { title: "Docs worker", agent: worker.agent_id };
 const workspaceFace = { title: "Isolated editor", agent: workspaceAgent.agent_id };
 const newAgentFace = { title: "New agent", newAgent: true };
-const overviewFace = { title: "Agents", view: "overview" };
 const grantsFace = { ...coordinatorFace, view: "secrets" };
 const historyActions = [
   { name: "another agent", pick: workerFace.agent, next: workerFace },
-  { name: "Add agent", add: "child", workspace: true, start: workspaceFace, next: newAgentFace },
-  { name: "the Agents overview", overview: true, next: overviewFace },
+  { name: "Add agent", newAgent: true, workspace: true, start: workspaceFace, next: newAgentFace },
   { name: "Back to chat", returnsToChat: true, next: grantsFace },
   { name: "the workspace agent", pick: workspaceFace.agent, workspace: true, start: coordinatorFace, next: workspaceFace },
   { name: "the workspace coordinator", pick: coordinatorFace.agent, workspace: true, start: workspaceFace, next: coordinatorFace },
@@ -895,11 +887,8 @@ async function expectRailFace(page, { title, agent, view, newAgent }) {
 }
 
 async function actOnGrants(page, action) {
-  if (action.pick) await pickAgent(page, action.pick);
-  else if (action.add) {
-    await openFlowOverview(page);
-    await page.locator(`[data-overview-add="${action.add}"]`).click();
-  } else if (action.overview) await openFlowOverview(page);
+  if (action.pick) await openAgentChat(page, action.pick);
+  else if (action.newAgent) await followNewAgentLink(page);
   else await panel(page).getByRole("button", { name: "Back to chat" }).click();
 }
 
@@ -956,7 +945,7 @@ it.each([
 ])("keeps the name of %s readable in the floating panel's head on a phone", async (_name, hash, pick, title) => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { hash });
-    if (pick) await pickAgent(page, pick);
+    if (pick) await openAgentChat(page, pick);
     await page.locator(".rail-who-name").getByText(title, { exact: true }).waitFor({ state: "attached" });
     const facts = await page.locator(".rail-head").evaluate((head) => {
       const box = head.getBoundingClientRect();
@@ -1012,7 +1001,7 @@ it("restores the previous chat across grant history without disturbing a dirty f
 
     await trigger(page).click();
     await byId(page, pinGrant.secret_id).waitFor();
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await expectLinkedChat(page, worker.agent_id, "Docs worker");
     await page.evaluate(() => history.back());
     const discard = page.getByText("Discard file edits?", { exact: true });
@@ -1070,14 +1059,14 @@ async function returnThroughSettings(page) {
 }
 
 it.each([
-  ["grants and the Agents overview row", linkedFiles],
+  ["grants", linkedFiles],
   ["a direct new-agent link", newAgentFiles],
 ])("keeps the selected worker through Settings after %s", async (_name, hash) => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { hash, snapshots: [[scope(pin), [pinGrant]]] });
     if (hash === linkedFiles) await openGrants(page);
     else await page.locator(".rail-who-name").getByText("New agent", { exact: true }).waitFor();
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await page.locator(".rail-who-name").getByText(workerFace.title, { exact: true }).waitFor();
     await returnThroughSettings(page);
     await expectRailFace(page, workerFace);
@@ -1091,7 +1080,7 @@ it("restores the worker on Forward after leaving the new-agent chooser", async (
     // so it is the grants that leave the first conversation to go Back to.
     await openGrants(page);
     await followNewAgentLink(page);
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await page.locator(".rail-who-name").getByText(workerFace.title, { exact: true }).waitFor();
     await page.evaluate(() => history.back());
     await expectRailFace(page, coordinatorFace);
@@ -1129,39 +1118,35 @@ async function leaveSettings(page) {
 }
 
 it.each([
-  ["the Agents overview", linkedFiles, "overview"],
-  ["a direct new-agent link", newAgentFiles, null],
-  ["a grants panel that was closed", linkedFiles, "grants"],
-  ["a plain agent link", linkedFiles, null],
-])("keeps a worker chosen inside Settings after entering from %s", async (_start, hash, preparation) => {
+  ["a direct new-agent link", newAgentFiles],
+  ["a grants panel that was closed", linkedFiles, true],
+  ["a plain agent link", linkedFiles],
+])("keeps a worker chosen inside Settings after entering from %s", async (_start, hash, closesGrants = false) => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { hash, snapshots: [[scope(pin), [pinGrant]]] });
-    if (preparation === "grants") {
+    if (closesGrants) {
       await trigger(page).click();
       await byId(page, pinGrant.secret_id).waitFor();
       await panel(page).getByRole("button", { name: "Back to chat" }).click();
       await trigger(page).waitFor();
-    } else if (preparation) await openFlowOverview(page);
+    }
 
     await enterSettings(page);
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await page.locator(".rail-who-name").getByText(workerFace.title, { exact: true }).waitFor();
     await leaveSettings(page);
     await expectRailFace(page, workerFace);
   }, { width: 1400, height: 800 });
 }, 30_000);
 
-it.each([
-  ["the new agent form", followNewAgentLink, newAgentFace],
-  ["the Agents overview", openFlowOverview, overviewFace],
-])("keeps %s chosen inside Settings when returning to Files", async (_name, choose, face) => {
+it("keeps the new agent form chosen inside Settings when returning to Files", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { hash: linkedFiles });
     await enterSettings(page);
-    await choose(page);
-    await expectRailFace(page, face);
+    await followNewAgentLink(page);
+    await expectRailFace(page, newAgentFace);
     await leaveSettings(page);
-    await expectRailFace(page, face);
+    await expectRailFace(page, newAgentFace);
   }, { width: 1400, height: 800 });
 }, 30_000);
 
@@ -1185,7 +1170,7 @@ it.each([false, true])("keeps the grants state chosen inside Settings (closed %s
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { hash: newAgentFiles, snapshots: [[scope(pin), [pinGrant]]] });
     await enterSettings(page);
-    await pickAgent(page, pin.agent_id);
+    await openAgentChat(page, pin.agent_id);
     await trigger(page).click();
     await byId(page, pinGrant.secret_id).waitFor();
     if (close) {
@@ -1201,19 +1186,18 @@ it("restores an explicitly linked Settings rail state on Back and Forward before
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { hash: linkedFiles });
     await enterSettings(page);
-    await pickAgent(page, worker.agent_id);
+    await openAgentChat(page, worker.agent_id);
     await expectRailFace(page, workerFace);
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Sources", exact: true }).click();
     await page.getByRole("heading", { name: "Sources", level: 1 }).waitFor();
     await expectRailFace(page, workerFace);
-    await openFlowOverview(page);
-    const overview = overviewFace;
-    await expectRailFace(page, overview);
+    await openAgentChat(page, pin.agent_id);
+    await expectRailFace(page, coordinatorFace);
 
     await page.evaluate(() => history.back());
     await expectRailFace(page, workerFace);
     await page.evaluate(() => history.forward());
-    await expectRailFace(page, overview);
+    await expectRailFace(page, coordinatorFace);
     await page.evaluate(() => history.back());
     await expectRailFace(page, workerFace);
     await leaveSettings(page);

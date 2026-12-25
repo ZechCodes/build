@@ -17,8 +17,8 @@ it("updates the open project chat from the full cached device inventory", async 
     // #203: a project agent's scope is its project's own name, a link to it.
     const scope = header.locator('.rail-who a.chat-head-scope[data-scope="project"]');
     await scope.getByText("Build", { exact: true }).waitFor();
-    // The account's only device is named too.
-    await device.getByText("Cached computer", { exact: true }).waitFor();
+    // A project names its device only on an account with more than one (#482).
+    await device.waitFor({ state: "hidden" });
     await header.evaluate((node) => { window.__projectChatHeader = node; });
     await composer.fill("Draft for this project");
 
@@ -50,11 +50,12 @@ it("updates the open project chat from the full cached device inventory", async 
     await composer.evaluate((node) => node.blur());
     await captureLayout(page, "chat-device-project-desktop.png");
 
+    // A device without a name goes by its id.
     await replaceDevices("");
-    await device.waitFor({ state: "hidden" });
-    await replaceDevices("Workshop Mac");
-    await device.waitFor();
-    await replaceDevices("Studio Mac", false);
+    await device.getByText(SIDE_PANEL_DEVICE, { exact: true }).waitFor();
+    await replaceDevices("Studio Mac");
     await device.getByText("Studio Mac", { exact: true }).waitFor();
+    await replaceDevices("Studio Mac", false);
+    await device.waitFor({ state: "hidden" });
   }, { width: 1440, height: 820 });
 }, 45_000);

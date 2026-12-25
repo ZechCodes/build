@@ -2,12 +2,14 @@
 //
 // One record per device, { [alertId]: draft }, so moving between alerts, pages
 // and tabs never loses one. A draft also carries what the panel must still say
-// about its alert: why sending failed, and that someone else settled it first.
+// about its alert: that an answer or a clear did not go through
+// (core/alertUnsent.js), and that someone else settled it first.
 //
-//   { optionIds, text, error?, retry?: { operationId, sent, edited? }, settled? }
+//   { optionIds, text, unsent?: { verb, at }, retry?: { operationId, sent, edited?, spoken? }, settled? }
 //
-// `retry` is a try whose outcome was never heard; `edited` says the words have
-// changed since.
+// `at` tells one failure from the next. `retry` is a try whose outcome was never
+// heard. `edited` says the words have changed since, and `spoken` that they were
+// said to the voice agent.
 
 import { createDeviceRecordMirror } from "./deviceRecordMirror.js";
 import { uiAddress, updateUiState } from "./localUiState.js";

@@ -1,4 +1,4 @@
-import { openAgentsOverview } from "./openAgentsOverview.mjs";
+import { agentMenuRow, closeAgentsMenu, listedAgents, openAgentChat, openAgentsMenu, standToolbar } from "./agentsMenuAccess.mjs";
 import { mountLayout } from "./layoutHarness.mjs";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { settled } from "./chatMenuSeed.mjs";
@@ -61,30 +61,13 @@ export async function clearFlowPage(page) {
   await page.locator("body:not(.panel-open)").waitFor({ state: "attached" });
 }
 
-/** Open the current page’s overview by its route. */
-export async function openFlowOverview(page) {
-  // These fixtures otherwise mount a static toolbar for their own triggers.
-  await page.evaluate(async () => {
-    const { toolbar } = window.__layoutModules;
-    await toolbar.initToolbar();
-    toolbar.toolbarRouteChanged();
-  });
-  await clearFlowPage(page);
-  await openAgentsOverview(page);
-  await page.locator(".rail-overview-list").waitFor();
-  // The list stands before its rows are read from the cache.
-  await page.locator("[data-overview-agent]").first().waitFor();
-}
-
-/** Open an agent's conversation from its row in the overview. */
+/** Open an agent's conversation beside the current page. */
 export async function openFlowAgent(page, agentId) {
-  await openFlowOverview(page);
-  await page.locator(`[data-overview-agent="${agentId}"]`).click();
+  await openAgentChat(page, agentId);
   await page.locator(INPUT).waitFor();
   await settled(page);
 }
 
-/** Every agent the overview lists where the page stands, in reading order. */
 /** Bring the conversation back in front of the reader: the toolbar's inbox
  *  button reopens the floating panel on the face it was left on. */
 export async function showFlowChat(page) {
@@ -94,24 +77,25 @@ export async function showFlowChat(page) {
   await page.locator(INPUT).waitFor();
 }
 
-/** Wait until the Agents overview lists an agent, or no longer does. */
+async function openFlowMenu(page) {
+  await clearFlowPage(page);
+  await standToolbar(page);
+  await openAgentsMenu(page);
+}
+
+/** Wait until the Agents menu lists an agent, or no longer does. */
 export async function awaitFlowAgent(page, agentId, listed = true) {
-  await openFlowOverview(page);
-  await page.waitForFunction(({ agentId, listed }) =>
-    Boolean(document.querySelector(`[data-overview-agent="${agentId}"]`)) === listed, { agentId, listed });
+  await openFlowMenu(page);
+  await agentMenuRow(page, agentId).waitFor({ state: listed ? "visible" : "detached" });
+  await closeAgentsMenu(page);
 }
 
-/** Each overview row as `agent:source`: `current` is the page's own section,
- *  `alongside` the project's agents seen from a workspace. */
-export async function flowRoster(page) {
-  await openFlowOverview(page);
-  return page.locator("[data-overview-agent]").evaluateAll((rows) =>
-    rows.map((row) => `${row.dataset.overviewAgent}:${row.dataset.overviewSource}`));
-}
-
+/** Every agent the Agents menu lists where the page stands, in reading order. */
 export async function flowAgents(page) {
-  await openFlowOverview(page);
-  return page.locator("[data-overview-agent]").evaluateAll((rows) => rows.map((row) => row.dataset.overviewAgent));
+  await openFlowMenu(page);
+  const agents = await listedAgents(page);
+  await closeAgentsMenu(page);
+  return agents;
 }
 
 async function seedFlow({ supported, greeting, theme, accountId, agentIdentities = {} }) {
@@ -308,12 +292,12 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
     await roster.rememberProjectAgentsSupport(deviceId, { agents: { projectWorkers: supported }, tasks: { assignProjectAgent: supported } });
     await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [held.record]);
     await cache.writeCached({ deviceId, entityId: "project-owner", kind: "project-agents" }, held.roster);
-    await cache.writeCached({ deviceId, entityId: "project-owner", kind: "row" }, { kind: "project", entity_id: "project-owner", project_id: "p", agents: [pin] });
+    await cache.writeCached({ deviceId, entityId: "project-owner", kind: "row" }, merge.stampRow({ kind: "project", entity_id: "project-owner", project_id: "p", agents: [pin] }, deviceId));
     await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, [held.child]);
     await cache.writeCached({ deviceId, entityId: "child-owner", kind: "status" }, childStatus);
     await cache.writeCached({ deviceId, entityId: "child-owner", kind: "log" }, childReply(held, "git.log"));
     await cache.writeCached({ deviceId, entityId: "child-owner", kind: "refs" }, childRefs);
-    await cache.writeCached({ deviceId, entityId: "child-owner", kind: "row" }, { kind: "workspace", entity_id: "child-owner", project_id: "p", workspace_id: "child", agents: [agent("child-agent", "Isolated editor", null)] });
+    await cache.writeCached({ deviceId, entityId: "child-owner", kind: "row" }, merge.stampRow({ kind: "workspace", entity_id: "child-owner", project_id: "p", workspace_id: "child", agents: [agent("child-agent", "Isolated editor", null)] }, deviceId));
     for (const person of held.roster.agents) await cache.writeCached({ deviceId, entityId: "project-owner", kind: "thread", sub: person.conversation_id },
       { items: [{ type: "message", data: { sequence: 1, role: "agent", body: `Cached ${held.record.name}: ${person.name}`, created_at: "2026-10-12T18:00:00Z" } }] });
     for (const source of sources) {

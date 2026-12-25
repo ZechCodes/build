@@ -123,6 +123,12 @@ const VERDICT_LABELS = new Map([
   ["reject", "rejected"],
 ]);
 
+/** The notices that report a failure, by the action their line says. */
+const FAILURE_ACTIONS = new Set(["delivery failed", "agent failed"]);
+
+/** What a folded group's line counts this notice as: "failed", or nothing. */
+export const noticeTrouble = (notice) => (FAILURE_ACTIONS.has(notice?.action) ? "failed" : undefined);
+
 function dependencyLabel(line, task) {
   // A release can be reworded with a newer title after its envelope was
   // saved. Read only the clause after the task ID, which stays stable.

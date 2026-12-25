@@ -23,6 +23,8 @@ const multi = (fields = {}) => alertOf({ id: "al-multi", created_at: minute(20),
 const free = (fields = {}) => alertOf({ id: "al-free", created_at: minute(10), text: "What name?", ...fields });
 const update = (fields = {}) => alertOf({ id: "al-update", kind: "update", created_at: minute(40), text: "It is live.", ...fields });
 
+const LOST = "This was already answered, so yours wasn't sent.";
+
 let devices = 0;
 let deviceId, slot, panel;
 const part = (name) => slot.querySelector(`[data-alert-${name}]`);
@@ -137,13 +139,14 @@ describe("answering", () => {
     hold.resolve(answered(free()));
   });
 
-  it("comes back with the words and the reason when sending fails", async () => {
+  it("comes back with the words, and says they were not sent, when sending fails", async () => {
     call.mockRejectedValue(new Error("The device could not be reached."));
     await open([free()]);
     write("Alpha");
     part("send").click();
-    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
-    expect(part("error").textContent).toBe("The device could not be reached.");
+    await vi.waitFor(() => expect(part("unsent").hidden).toBe(false));
+    expect(part("unsent").textContent).toBe("Your answer wasn't sent. Try again.");
+    expect(slot.textContent).not.toContain("could not be reached");
     expect(part("words").value).toBe("Alpha");
     expect(part("send").disabled).toBe(false);
     expect((await readAlertRecord(deviceId)).pending).toEqual({});
@@ -158,7 +161,7 @@ describe("answering", () => {
     await vi.waitFor(() => expect(part("ending").hidden).toBe(false));
     expect(part("ending").textContent).toContain("Release manager");
     expect(part("ending").textContent).toContain("Staging");
-    expect(part("ending").textContent).toMatch(/Yours was not sent:\s*Production/);
+    expect(part("ending").textContent).toMatch(/Yours:\s*Production/);
     part("done").click();
     await vi.waitFor(() => expect(slot.hidden).toBe(true));
   });
@@ -209,7 +212,7 @@ describe("a push that ends the alert before the reply", () => {
     await vi.waitFor(async () => expect(await pending()).toEqual({}));
     expect(alertDrafts(deviceId)).toEqual({});
     expect(slot.hidden).toBe(true);
-    expect(said.join()).not.toMatch(/not sent|by you/);
+    expect(said.join()).not.toMatch(/n[o']t sent|by you/);
   });
 
   it.each([
@@ -229,10 +232,11 @@ describe("a push that ends the alert before the reply", () => {
     if (applied) {
       expect(alertDrafts(deviceId)).toEqual({});
       expect(slot.hidden).toBe(true);
-      expect(said.join()).not.toContain("not sent");
+      expect(said.join()).not.toMatch(/n[o']t sent/);
     } else {
       await vi.waitFor(() => expect(slot.hidden).toBe(false));
-      expect(part("ending").textContent).toMatch(/Answered by you\s*Answer: Staging\s*Yours was not sent: Production/);
+      expect(part("ending").textContent).toMatch(/Answered by you\s*Answer: Staging\s*Yours: Production/);
+      expect(part("unsent").textContent).toBe(LOST);
     }
   });
 
@@ -241,7 +245,7 @@ describe("a push that ends the alert before the reply", () => {
     call.mockRejectedValueOnce(new Error("The connection dropped."));
     await open([alert]);
     choose();
-    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
+    await vi.waitFor(() => expect(part("unsent").hidden).toBe(false));
     listen();
     await writeAlerts(deviceId, [answered(alert, true, production).alert]);
     await vi.waitFor(() => expect(slot.hidden).toBe(true));
@@ -249,14 +253,14 @@ describe("a push that ends the alert before the reply", () => {
     await resumeAlertWrites(deviceId);
     expect(operations()[1]).toBe(operations()[0]);
     expect(alertDrafts(deviceId)).toEqual({});
-    expect(said.join()).not.toContain("not sent");
+    expect(said.join()).not.toMatch(/n[o']t sent/);
   });
 
   it("leaves a failed answer to the reader while its alert is open", async () => {
     call.mockRejectedValueOnce(new Error("The connection dropped."));
     await open([single()]);
     choose();
-    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
+    await vi.waitFor(() => expect(part("unsent").hidden).toBe(false));
     await resumeAlertWrites(deviceId);
     expect(call).toHaveBeenCalledTimes(1);
   });
@@ -268,12 +272,13 @@ describe("a push that ends the alert before the reply", () => {
     await open([alert]);
     write("Alpha");
     part("send").click();
-    await vi.waitFor(() => expect(part("error").hidden).toBe(false));
+    await vi.waitFor(() => expect(part("unsent").hidden).toBe(false));
     write("Beta");
     await writeAlerts(deviceId, [alpha.alert]);
     call.mockResolvedValue(alpha);
     await resumeAlertWrites(deviceId);
-    await vi.waitFor(() => expect(part("ending")?.textContent).toMatch(/Answer: Alpha\s*Yours was not sent: Beta/));
+    await vi.waitFor(() => expect(part("ending")?.textContent).toMatch(/Answer: Alpha\s*Yours: Beta/));
+    expect(part("unsent").textContent).toBe(LOST);
   });
 
   it("shows someone else's answer once the reply says ours came second", async () => {
@@ -285,7 +290,8 @@ describe("a push that ends the alert before the reply", () => {
     expect(slot.hidden).toBe(true);
     hold.resolve(answered(alert, false, other));
     await vi.waitFor(() => expect(slot.hidden).toBe(false));
-    expect(part("ending").textContent).toMatch(/Answered by Release manager\s*Answer: Staging\s*Yours was not sent: Production/);
+    expect(part("ending").textContent).toMatch(/Answered by Release manager\s*Answer: Staging\s*Yours: Production/);
+    expect(part("unsent").textContent).toBe(LOST);
     expect(await pending()).toEqual({});
   });
 
@@ -295,7 +301,8 @@ describe("a push that ends the alert before the reply", () => {
     await writeAlerts(deviceId, [answered(alert, false, staging).alert]);
     hold.reject(Object.assign(new Error("No such option."), { bridgeRefusal: true, error_code: "invalid_params" }));
     await vi.waitFor(() => expect(slot.hidden).toBe(false));
-    expect(part("ending").textContent).toContain("Yours was not sent: Production");
+    expect(part("ending").textContent).toContain("Yours: Production");
+    expect(part("unsent").textContent).toBe(LOST);
     expect(await pending()).toEqual({});
     await resumeAlertWrites(deviceId);
     expect(call).toHaveBeenCalledTimes(1);
@@ -385,5 +392,26 @@ describe("which alerts belong here", () => {
     await open([free({ text: "<img src=x onerror=alert(1)>" })]);
     expect(slot.querySelector("img")).toBeNull();
     expect(text()).toBe("<img src=x onerror=alert(1)>");
+  });
+
+  it("draws an alert's markdown", async () => {
+    await open([free({ text: "**Zech: a check.** See [the page](https://example.com/a) and `npm test`" })]);
+    expect(part("text").querySelector("strong").textContent).toBe("Zech: a check.");
+    expect(part("text").querySelector("a").getAttribute("href")).toBe("https://example.com/a");
+    expect(part("text").querySelector("code").textContent).toBe("npm test");
+    expect(text()).not.toContain("*");
+  });
+
+  it("ends words the bridge cut at a whole word, with its bold closed", async () => {
+    await open([free({ text: `**Zech:** ${"word ".repeat(40)}`.slice(0, 183) + " **so it is tes**".slice(0, 17) })]);
+    expect(text().endsWith("so it is…")).toBe(true);
+    expect(text()).not.toContain("*");
+  });
+
+  it("wears its alert's kind, so the card's edge can say it", async () => {
+    await open([free(), update()]);
+    expect([slot.classList.contains("is-ask"), slot.classList.contains("is-update")]).toEqual([true, false]);
+    next();
+    expect([slot.classList.contains("is-ask"), slot.classList.contains("is-update")]).toEqual([false, true]);
   });
 });

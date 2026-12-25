@@ -16,33 +16,25 @@ try {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountAgentHeader(page, basePath, { pinned });
-      for (const view of ["header", "overview"]) {
-        if (view === "overview") {
-          await page.locator('[data-bubble="overview"]').click();
-          await page.locator(".rail-overview-list").waitFor();
-        }
-        for (const theme of ["light", "dark"]) {
-          await page.evaluate((theme) => {
-            document.documentElement.dataset.theme = theme;
-            document.querySelector("#inbox-open").classList.add("has-attention");
-            document.querySelector(".inbox-open-count").textContent = "2";
-            for (const animation of document.getAnimations()) {
-              if (animation instanceof CSSTransition) animation.finish();
-            }
-          }, theme);
-          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-          await page.screenshot({ path: join(directory, `agent-${view}-${name}-${theme}.png`) });
-          if (view === "header") {
-            const switcher = page.locator(".tb-sel");
-            await switcher.hover();
-            await page.screenshot({ path: join(directory, `agent-chevron-hover-${name}-${theme}.png`) });
-            await page.mouse.move(0, 0);
-            await page.keyboard.press("Tab");
-            await switcher.focus();
-            await page.screenshot({ path: join(directory, `agent-chevron-focus-${name}-${theme}.png`) });
-            await switcher.evaluate((button) => button.blur());
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate((theme) => {
+          document.documentElement.dataset.theme = theme;
+          document.querySelector("#inbox-open").classList.add("has-attention");
+          document.querySelector(".inbox-open-count").textContent = "2";
+          for (const animation of document.getAnimations()) {
+            if (animation instanceof CSSTransition) animation.finish();
           }
-        }
+        }, theme);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await page.screenshot({ path: join(directory, `agent-header-${name}-${theme}.png`) });
+        const switcher = page.locator(".tb-sel");
+        await switcher.hover();
+        await page.screenshot({ path: join(directory, `agent-chevron-hover-${name}-${theme}.png`) });
+        await page.mouse.move(0, 0);
+        await page.keyboard.press("Tab");
+        await switcher.focus();
+        await page.screenshot({ path: join(directory, `agent-chevron-focus-${name}-${theme}.png`) });
+        await switcher.evaluate((button) => button.blur());
       }
     }, { width, height: 844 });
   }

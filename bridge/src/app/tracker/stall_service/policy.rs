@@ -57,7 +57,7 @@ pub(super) fn decide<'a>(
             parent.include_child(
                 &branch,
                 fact.assignee.as_ref(),
-                idle_secs.is_some() && !branch.pending,
+                idle_secs.is_some() && !branch.pending && fact.touched,
             );
             if parent.pending_children == 0 {
                 ready.push_back(fact.parent_id.as_deref().expect("parent in task tree"));
@@ -172,7 +172,8 @@ impl<'a> Decision<'a> {
             });
         }
         if let Some(idle) = idle_secs {
-            if !branch.has_stalled_descendant {
+            // One still since before an upgrade is marked, not reported (#476).
+            if fact.touched && !branch.has_stalled_descendant {
                 self.deepest.push((fact, idle));
             }
         }

@@ -8,17 +8,19 @@
 import { answerAlert, clearAlert } from "./alertActions.js";
 import { alertDraft, dropAlertDraft, editAlertDraft } from "./alertDrafts.js";
 import { answerOf, draftHasAnswer, endingText, isAsk, isOpen, resolutionWords, toggleOption } from "./alertModel.js";
+import { alertWordsHtml } from "./alertText.js";
 import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { markdownHtml } from "./markdown.js";
+import { unsentText } from "./alertUnsent.js";
 import { esc } from "./text.js";
 import { ICON_CHECK } from "./icons.js";
 import "../styles/alerts.css";
 
 let cardsMounted = 0;
 
-const frameHtml = (id) => `<div class="alert-card-body" data-alert-body>
-    <div class="alert-card-text" id="${id}-text" data-alert-text></div>
+const frameHtml = (id) => `<p class="alert-card-unsent" data-alert-unsent hidden></p>
+  <div class="alert-card-body" data-alert-body>
+    <div class="alert-card-text markdown" id="${id}-text" data-alert-text></div>
     <div class="alert-card-options" data-alert-options aria-labelledby="${id}-text" hidden></div>
     <textarea class="alert-card-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" hidden></textarea>
     <div class="alert-card-ending" data-alert-ending role="status" hidden></div>
@@ -39,17 +41,12 @@ const optionHtml = (alert, name, chosen) => ({ id, label }) => `<label class="al
     <span class="alert-option-mark" aria-hidden="true">${ICON_CHECK}</span><span>${esc(label)}</span>
   </label>`;
 
-// `markdownHtml` escapes everything before adding its own fixed tags.
-const wordsHtml = (alert, deviceId) => (alert.detached?.body
-  ? `<div class="markdown">${markdownHtml(alert.detached.body, { place: { deviceId, projectId: alert.place?.project_id } })}</div>`
-  : esc(alert.text));
-
 const saidHtml = (label, words) => (words ? `<p><span class="sub">${label}</span> ${esc(words)}</p>` : "");
 
 function endingHtml(alert, draft, nameOf) {
   const mine = resolutionWords({ ...alert, resolution: { option_ids: draft.optionIds, text: draft.text } });
   return `<p class="alert-card-ended">${esc(endingText(alert, nameOf))}</p>${saidHtml("Answer:", resolutionWords(alert))}
-    ${draftHasAnswer(draft) ? saidHtml("Yours was not sent:", mine) : ""}`;
+    ${draftHasAnswer(draft) ? saidHtml(draft.unsent ? "Yours:" : "Yours was not sent:", mine) : ""}`;
 }
 
 /** Grow the box with its words, up to the stylesheet's limit. */
@@ -66,7 +63,7 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
   host.classList.add("alert-card");
   host.innerHTML = frameHtml(id);
   const part = (name) => host.querySelector(`[data-alert-${name}]`);
-  const parts = Object.fromEntries(["body", "text", "options", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
+  const parts = Object.fromEntries(["unsent", "body", "text", "options", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
   let alert = null;
   let shownId = null;
   let fitted = null; // the words and width the box was last sized for
@@ -96,9 +93,17 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     fitted = fits;
   }
 
-  function paintError(open, { error }, problem) {
-    const said = open ? PROBLEMS[problem] || error || "" : "";
+  function paintError(open, problem) {
+    const said = (open && PROBLEMS[problem]) || "";
     setProps(parts.error, { hidden: !said, textContent: said });
+  }
+
+  /** Said aloud once when it happened (core/announcer.js), so it is not a live
+   *  region, and how the alert ended is not one beside it. */
+  function paintUnsent({ unsent }) {
+    const said = unsentText(alert, unsent);
+    setProps(parts.unsent, { hidden: !said, textContent: said });
+    setAttribute(parts.ending, "role", said ? "group" : "status");
   }
 
   function paintActions(open, problem) {
@@ -112,12 +117,13 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     const open = isOpen(alert);
     const written = draft();
     const { problem, answer } = answerOf(alert, written);
-    patchInnerHtml(parts.text, wordsHtml(alert, deviceId));
+    patchInnerHtml(parts.text, alertWordsHtml(deviceId, alert));
     paintOptions(open, written.optionIds || []);
     paintWords(open, written.text || "", Boolean(written.text?.trim() && answer && !answer.text));
+    paintUnsent(written);
     setProps(parts.ending, { hidden: open });
     patchInnerHtml(parts.ending, open ? "" : endingHtml(alert, written, nameOf));
-    paintError(open, written, problem);
+    paintError(open, problem);
     paintActions(open, problem);
     if (shownId !== alert.id) parts.body.scrollTop = 0;
     shownId = alert.id;
@@ -166,5 +172,7 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
       alert = next;
       paint();
     },
+    /** Whether the reader is in one of its fields. */
+    isInUse: () => document.activeElement?.matches("input, textarea") === true && host.contains(document.activeElement),
   };
 }

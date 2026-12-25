@@ -4,7 +4,7 @@ import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { settled } from "./chatMenuSeed.mjs";
 import {
-  awaitFlowAgent, clearFlowPage, flowAgents, flowRoster, flowTerminalShim, mountProjectFlow, openFlowAgent, projectFlowModules, showFlowChat,
+  awaitFlowAgent, clearFlowPage, flowAgents, flowTerminalShim, mountProjectFlow, openFlowAgent, projectFlowModules, showFlowChat,
 } from "./projectWorkspaceFlowFixture.mjs";
 
 let session;
@@ -96,9 +96,9 @@ for (const width of [390, 1280]) {
       await page.locator('[data-directory="docs"]').click();
       await page.waitForFunction(() => document.querySelector('[data-surface="docs"]')?.textContent.includes("shared source wording"));
       await page.locator('[data-surface="docs"] .csinput').fill("Keep the Docs commit draft");
-      // The page's agents stand in the Agents overview: the project's own, then
-      // each workspace's.
-      expect(await flowRoster(page)).toEqual(["project-sibling:current", "project-pin:current", "child-agent:workspace"]);
+      // The Agents menu lists the project's own agents, its coordinator first,
+      // then each workspace's.
+      expect(await flowAgents(page)).toEqual(["project-pin", "project-sibling", "child-agent"]);
       await openFlowAgent(page, "project-sibling");
       await page.locator(INPUT).fill("Keep this sibling conversation draft");
       await createWorker(page);
@@ -164,14 +164,10 @@ for (const width of [390, 1280]) {
         params: { workspace_id: "child", source_id: "code", entity_id: "child-owner", paths: ["CHILD.md"] } });
       await page.locator('[data-directory="assets"]').click();
       expect(await page.locator('[data-surface="assets"]').textContent()).toContain("Child Assets has no Git repository");
-      // The workspace's own section holds its agent alone; the project's
-      // coordinator is reached alongside it and still speaks for the project.
-      const childRoster = await flowRoster(page);
-      expect(childRoster.filter((row) => row.endsWith(":current"))).toEqual(["child-agent:current"]);
-      expect(childRoster).toContain("project-pin:alongside");
-      await page.locator('[data-overview-agent="project-pin"]').click();
-      await page.locator(INPUT).waitFor();
-      await settled(page);
+      // The project's coordinator is reached from the workspace too, and still
+      // speaks for the project.
+      expect(await flowAgents(page)).toEqual(expect.arrayContaining(["child-agent", "project-pin"]));
+      await openFlowAgent(page, "project-pin");
       expect(await page.locator(".thread-items").textContent()).toContain("Cached Build: Build coordinator");
       await page.locator(INPUT).fill("Check this child from the coordinator conversation");
       await page.locator(".composer-send").click();

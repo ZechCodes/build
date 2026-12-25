@@ -79,6 +79,8 @@ describe("shortModelLabel", () => {
   it("shortens a model the catalog does not know, from its id", () => {
     expect(shortModelLabel(catalog, "claude", "claude-sonnet-5-5")).toBe("Sonnet 5.5");
     expect(shortModelLabel(null, "", "gpt-6.1-sol")).toBe("6.1 Sol");
+    expect(shortModelLabel(null, "claude", "claude-haiku-4-5-20251001")).toBe("Haiku 4.5");
+    expect(shortModelLabel(null, "", "llama-3-70b")).toBe("llama-3-70b");
   });
 
   it("shortens from the catalog's label when the id says nothing", () => {

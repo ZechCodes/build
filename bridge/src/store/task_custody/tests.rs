@@ -1120,3 +1120,38 @@ fn review6_upgrade_from_dev_without_wait_ends() {
     t.body = "first edit".into();
     store.save_tracker_task_activity(&t, &[], &[]).unwrap();
 }
+
+/// #476: tasks already in a store when custody notices arrive are old; a new
+/// store has none.
+#[test]
+fn the_custody_baseline_is_saved_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let saved = |store: &Store| -> i64 {
+        store
+            .writer_for_test()
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM meta WHERE key='task_custody_baseline_ms'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let store = Store::new(temp.path()).unwrap();
+    assert_eq!(saved(&store), 0);
+    drop(store);
+    let store = Store::new(temp.path()).unwrap();
+    assert_eq!(saved(&store), 0, "a restart is not an upgrade");
+
+    store
+        .writer_for_test()
+        .execute("DELETE FROM meta WHERE key='task_custody_baseline_ms'", [])
+        .unwrap();
+    drop(store);
+    let before = crate::agent::now_ms() as i64;
+    let store = Store::new(temp.path()).unwrap();
+    let baseline = saved(&store);
+    assert!((before..=crate::agent::now_ms() as i64).contains(&baseline));
+    drop(store);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(saved(&Store::new(temp.path()).unwrap()), baseline);
+}

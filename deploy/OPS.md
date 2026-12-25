@@ -20,6 +20,10 @@ was pushed), and only for a commit whose image is already in the registry:
 anything is applied. The steps are the same as CI's, in the same order; change
 the two together.
 
+Take a [database backup](#backing-up-the-production-database) first, on either
+path: before running these steps, or before pushing to `main` when CI will run
+them. CI does not take one.
+
 ```bash
 git fetch origin
 SHA="$(git rev-parse origin/main)"   # or the full sha of the commit to roll
@@ -99,6 +103,59 @@ migration must keep the **previous** app version working:
 The same rule makes `kubectl rollout undo deployment/build-app` safe: the
 previous image runs on the migrated schema. Migrations are never rolled back by
 a deploy.
+
+### Backing up the production database
+
+Do this before every deploy that migrates. The dump holds real users' data: keep
+it private, and delete it once the release has settled.
+
+```bash
+k() { kubectl --context do-nyc1-production-hosting -n 8ly "$@"; }
+DUMP="$HOME/build-prod-$(date -u +%Y%m%dT%H%M%SZ).dump"; echo "$DUMP"
+(umask 077; k exec statefulset/build-postgres -- pg_dump -U build -d build -Fc > "$DUMP") && echo "backup OK"
+k exec -i statefulset/build-postgres -- pg_restore --list < "$DUMP" | grep -c 'TABLE DATA'
+k rollout history deployment/build-app
+```
+
+Go on only if it prints `backup OK` and a table count above zero. Write down the
+dump's path and the app's highest revision number: undoing the deploy needs them.
+
+### Undoing a deploy
+
+Roll the app back to the revision you wrote down, and leave the database as it is:
+
+```bash
+k rollout undo deployment/build-app --to-revision=<number>
+k rollout status deployment/build-app --timeout=300s
+```
+
+**Don't redeploy the old commit instead**, by hand or through CI. If the deploy
+you are undoing added a migration, the old image's migrate Job doesn't know it and
+fails with `Can't locate revision identified by '<revision>'`, so the old app is
+never rolled out. `rollout undo` changes only the app and runs no migrations.
+
+**Restore the database only if its data is damaged.** Everything written since the
+backup is lost, new accounts included, and the app is down meanwhile. The damaged
+database is kept as `build_after_release`. If the
+[hosted tunnel provisioner](README.md) is installed, scale
+`deployment/build-hosted-tunnel` to 0 first and back to 1 afterwards: it uses the
+same database, and an open connection blocks the rename.
+
+```bash
+k scale deployment/build-app --replicas=0
+k wait --for=delete pod -l app.kubernetes.io/name=build-app --timeout=120s
+k exec statefulset/build-postgres -- createdb -U build build_restored
+k exec -i statefulset/build-postgres -- pg_restore -U build -d build_restored --exit-on-error < "$DUMP"
+k exec statefulset/build-postgres -- psql -U build -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE build RENAME TO build_after_release' \
+  -c 'ALTER DATABASE build_restored RENAME TO build'
+k rollout undo deployment/build-app --to-revision=<number>
+k scale deployment/build-app --replicas=1
+k rollout status deployment/build-app --timeout=300s
+```
+
+Stop at the first command that fails. Until the rename, the original database is
+untouched, and `k scale deployment/build-app --replicas=1` brings the app back on it.
 
 ## Diagnosing a dropped device connection
 

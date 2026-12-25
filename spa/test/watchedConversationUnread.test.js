@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { railBubbles, projectAgentBubble } from "../src/core/agentRailModel.js";
-import { overviewRows, overviewSnippet, overviewState } from "../src/core/agentOverview.js";
+import { agentStanding } from "../src/core/agentStanding.js";
 import { projectMenuModel } from "../src/core/toolbarModel.js";
 import { projectAgentEntries } from "../src/core/inboxProjectAgent.js";
 import { agentsUnreadCount, watchedUnreadCount } from "../src/core/inboxRoster.js";
@@ -29,38 +29,9 @@ describe("watched conversation unread (#474)", () => {
     expect(projectBubble.title).not.toContain("message");
   });
 
-  it("keeps an unwatched overview quiet even when a cached count or failure remains", () => {
-    expect(overviewState(unwatched).state).toBe("idle");
-    expect(overviewState({ ...unwatched, unread_reason: "run_failed", working: true }).state).toBe("working");
-    const [entry] = overviewRows([{ agent: unwatched, source: "own" }], [null]);
-    expect(entry).toMatchObject({ unread: false, unreadCount: 0, stateWord: "Idle" });
-    const [staleExecution] = overviewRows([{ agent: unwatched, state: { ...unwatched, watched: true }, source: "own" }], [null]);
-    expect(staleExecution).toMatchObject({ unread: false, unreadCount: 0, stateWord: "Idle" });
-    const thread = { items: [
-      { type: "message", data: { sequence: 1, role: "agent", body: "Old reply" } },
-      { type: "message", data: { sequence: 2, role: "user", body: "Latest words" } },
-    ] };
-    expect(overviewSnippet(unwatched, thread)).toBe("Latest words");
-  });
-
-  it.each(["run_failed", "blocked"])("keeps a rewatched roster quiet over an alias's stale %s news", (reason) => {
-    const roster = { id: "task-agent", watched: true, unread_count: 0, read_through_sequence: 0 };
-    const execution = { id: "implementation-agent", watched: true, unread_count: 400,
-      unread_reason: reason, read_through_sequence: 0 };
-    const [entry] = overviewRows([{ agent: roster, state: { ...roster, ...execution }, source: "current" }], [null]);
-    expect(entry).toMatchObject({ id: "task-agent", watching: true, unread: false, unreadCount: 0,
-      state: "idle", stateWord: "Idle", stateDetail: "" });
-  });
-
-  it.each([false, true])("keeps roster unread news and execution metadata when the alias is working=%s", (working) => {
-    const roster = { id: "task-agent", watched: true, unread_count: 2, unread_reason: "agent_message",
-      read_through_sequence: 0, active_model: "claude-opus-5" };
-    const execution = { id: "implementation-agent", watched: true, unread_count: 400, unread_reason: "run_failed",
-      read_through_sequence: 0, working, provider: "codex", active_model: "gpt-6-astra", effort: "xhigh" };
-    const [entry] = overviewRows([{ agent: roster, state: { ...roster, ...execution }, source: "current" }], [null]);
-    expect(entry).toMatchObject({ id: "task-agent", watching: true, unread: true, unreadCount: 2,
-      working, model: "6 Astra", modelId: "gpt-6-astra", effort: "xhigh",
-      state: working ? "working" : "waiting", stateWord: working ? "Working" : "Unread" });
+  it("keeps an unwatched agent quiet even when a cached count or failure remains", () => {
+    expect(agentStanding(unwatched).state).toBe("idle");
+    expect(agentStanding({ ...unwatched, unread_reason: "run_failed", working: true }).state).toBe("working");
   });
 
   it("uses the roster's watched total in project menus and project heads", () => {

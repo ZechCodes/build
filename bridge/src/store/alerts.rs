@@ -612,6 +612,12 @@ impl Store {
         Ok(load(&self.connection(), id)?.map(|row| row.alert))
     }
 
+    /// The key of the project an alert belongs to. It is kept with the alert, so
+    /// it is known after the project has left the registry.
+    pub(crate) fn alert_project_key(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(load(&self.connection(), id)?.map(|row| row.context.project_path))
+    }
+
     #[cfg(test)]
     pub(crate) fn alert_push(&self, id: &str) -> Result<Option<AlertPush>, StoreError> {
         Ok(load(&self.connection(), id)?.and_then(|row| row.push))

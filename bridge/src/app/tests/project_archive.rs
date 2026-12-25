@@ -61,6 +61,32 @@ fn archive_refused_names_each_blocker() {
     assert!(app.project(&project).unwrap().archived_at.is_none());
 }
 
+/// An open alert on a task, by id: what a call that names only the alert sends.
+pub(super) fn alert_on(app: &AppState, project_key: &str, task: &Value) -> String {
+    let id = "al-guarded";
+    let source = crate::alert::AlertSource::Task {
+        task_id: task["id"].as_str().unwrap().into(),
+        number: task["number"].as_u64().unwrap(),
+        comment_id: None,
+    };
+    let raised = app
+        .store
+        .as_ref()
+        .unwrap()
+        .raise_alert(crate::store::NewAlert {
+            id: id.into(),
+            source,
+            project_path: project_key.into(),
+            thread_id: None,
+            raised_by: crate::tracker::Actor::Build,
+            draft: crate::alert::AlertDraft::ask().checked("Ship it?").unwrap(),
+            body: None,
+            created_at: now_rfc3339(),
+        });
+    raised.unwrap();
+    id.into()
+}
+
 #[test]
 fn archived_project_refuses_mutations_on_every_path() {
     let home = tempfile::tempdir().unwrap();
@@ -68,6 +94,7 @@ fn archived_project_refuses_mutations_on_every_path() {
     let task = filed(&mut app, &project, "Retained task");
     let (owner, pin) = project_agent(&mut app, &project);
     let workspace = workspace(&mut app, &project, "Retained checkout");
+    let alert = alert_on(&app, &app.project(&project).unwrap().project_key, &task);
     app.projects.at_mut(0).archived_at = Some(1);
     for (method, params) in [
         (
@@ -118,6 +145,14 @@ fn archived_project_refuses_mutations_on_every_path() {
         (
             "thread.post",
             json!({"entity_id":owner,"agent_id":pin,"body":"Refused"}),
+        ),
+        (
+            "alerts.answer",
+            json!({"alert_id":alert,"text":"Refused","operation_id":"op-1"}),
+        ),
+        (
+            "alerts.clear",
+            json!({"alert_id":alert,"operation_id":"op-2"}),
         ),
     ] {
         let refused = app.handle(req(method, params));

@@ -475,7 +475,7 @@ fn published_preflight(
     params: &Value,
     deletion_allowed: bool,
 ) -> Option<Result<(), ApiError>> {
-    const ADDRESSES: [&str; 7] = [
+    const ADDRESSES: [&str; 8] = [
         "project_id",
         "workspace_id",
         "entity_id",
@@ -483,6 +483,7 @@ fn published_preflight(
         "plan_id",
         "id",
         "task_id",
+        "alert_id",
     ];
     if method == "secrets.edit" || ADDRESSES.iter().any(|field| params.get(*field).is_some()) {
         return None;

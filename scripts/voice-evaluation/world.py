@@ -42,8 +42,9 @@ class World:
         if "task" in target:
             return {"hash": f"{page}/tasks/{seeder.tasks[project, target['task']]}", "sees": target["task"]}
         if "agent" in target:
-            agent = seeder.chats[project, target["agent"]]["agent"]
-            return {"hash": f"{page}?agent={agent}", "agent": agent}
+            chat = seeder.chats[project, target["agent"]]
+            home = f"{page}/workspace/{chat['workspace']}/changes" if "workspace" in chat else page
+            return {"hash": f"{home}?agent={chat['agent']}", "agent": chat["agent"]}
         return {"hash": page, "sees": project}
 
     def asked(self):

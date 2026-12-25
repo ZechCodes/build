@@ -115,10 +115,10 @@ class DeviceSeeder:
                 api.call("tasks.update", task_id=self.tasks[name, task["title"]], status=task["status"])
 
     def add_worker(self, api, project, workspace):
-        entity = api.call("workspace.ensure_conversation",
-                          workspace_id=self.workspaces[project, workspace["name"]])["entity_id"]
+        workspace_id = self.workspaces[project, workspace["name"]]
+        entity = api.call("workspace.ensure_conversation", workspace_id=workspace_id)["entity_id"]
         agent = api.call("agent.add", entity_id=entity, name=workspace["agent"], **MODEL)["agent"]["id"]
-        self.chats[project, workspace["agent"]] = {"entity": entity, "agent": agent}
+        self.chats[project, workspace["agent"]] = {"entity": entity, "agent": agent, "workspace": workspace_id}
         self.assign(api, project, {"title": workspace["working_on"], "status": "in_progress"},
                     {"kind": "agent", "agent_id": agent})
 

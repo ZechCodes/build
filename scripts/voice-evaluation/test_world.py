@@ -45,6 +45,15 @@ class PageTest(unittest.TestCase):
         self.assertEqual(page, {"page": {"project": "Kettle Recipes", "task": "Fix it"},
                                 "chat": {"project": "Kettle Recipes", "agent": PROJECT_AGENT}})
 
+    def test_a_chat_opens_on_the_page_its_agent_belongs_to(self):
+        """The app gives up a chat after a while when the page beside it doesn't list the agent."""
+        [goblin, _] = self.world.seeders
+        goblin.chats["Kettle Recipes", "Recipe tester"] = {"agent": "agent-tester", "workspace": "work-1"}
+        self.assertEqual(self.world.address({"project": "Kettle Recipes", "agent": "Recipe tester"})["hash"],
+                         "#/device/goblin/project/proj-1/workspace/work-1/changes?agent=agent-tester")
+        self.assertEqual(self.world.address({"project": "Kettle Recipes", "agent": PROJECT_AGENT})["hash"],
+                         "#/device/goblin/project/proj-1?agent=agent-goblin")
+
     def test_home_is_no_project(self):
         self.assertEqual(self.world.page({"hash": "#/", "chat": None}), {"page": {}, "chat": None})
 

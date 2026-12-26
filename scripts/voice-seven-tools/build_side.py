@@ -279,6 +279,8 @@ class Side:
             wanted["offset"] = given["offset"]
         where = self.place(place, within) if place and within else {}
         answer = await self.use(called, {**wanted, **where})
+        if answer.get("error") == "unknown_status" and str(status).lower().startswith("waiting"):  # on the user: a request
+            answer = await self.use("list_requests", where)
         if words and not where and not answer.get("rows") and self.is_place(words, within):
             wanted.pop("query", None)
             answer = await self.use(called, {**wanted, **self.place(words, within)})

@@ -60,6 +60,16 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         await self.check("search", {"kind": "agent", "status": "idle", "offset": 8}, ("list_agents", {"status": "idle", "offset": 8}))
         await self.check("search", {"kind": "project", "status": "done"}, ("list_projects", {}))
 
+    async def test_what_waits_on_the_user_is_a_request_unless_build_has_such_a_status(self):
+        await self.check("search", {"kind": "task", "status": "Waiting"}, ("find_tasks", {"status": "Waiting"}))
+        unknown = [{"error": "unknown_status", "choices": ["Done"]}]
+        self.answers = {"find_tasks": unknown, "list_agents": unknown}
+        for kind, status, asked in (("task", "waiting_on_user", "find_tasks"), ("agent", "Waiting on me", "list_agents")):
+            with self.subTest(kind=kind, status=status):
+                await self.check("search", {"kind": kind, "status": status, "place": "Garden"},
+                                 (asked, {"status": status, "project": "Garden"}), ("list_requests", {"project": "Garden"}))
+        await self.check("search", {"kind": "task", "status": "urgent"}, ("find_tasks", {"status": "urgent"}))
+
     async def test_words_that_find_nothing_may_be_a_place(self):
         await self.check("search", {"kind": "task", "words": "Orchard"},
                          ("find_tasks", {"query": "Orchard"}), ("find_tasks", {"project": "Orchard"}))

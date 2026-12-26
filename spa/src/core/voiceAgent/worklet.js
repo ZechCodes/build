@@ -224,7 +224,7 @@ class VoicePlayback extends AudioWorkletProcessor {
       const sample = this.read(block);
       output[frame++] = sample;
       this.energy += sample * sample;
-      this.phase += this.rate;
+      this.phase += PCM_RATE;
     }
     const complete = this.phase >= limit;
     this.recordSpan({ id: block.id, startFrame, endFrame: currentFrame + frame, phase, complete });

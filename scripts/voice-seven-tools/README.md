@@ -16,14 +16,31 @@ work as they do today.
 
 - `front.py`: the program. Its first lines describe what a mode is.
 - `page.html`: the page to choose a mode, on `http://127.0.0.1:18612/`. A change applies the next time voice starts.
+- `seven_tools.py`: the mode in which EdgeIn has the seven tools.
+- `needle_mode.py`: the Needle mode. `needle_words.py` holds what it knows about wording, and what EdgeIn is told.
+- `ears.py` (Parakeet) and `needle.py`: the two helpers of the Needle mode. `sandbox.sh` runs them on the processor, with no
+  network, no home folder and nothing to write to.
 
 Neither sound nor words are kept. `log.jsonl` in the state folder holds times, tool names and outcomes.
+
+## Setting up, switching over and going back
+
+    ./setup.sh          # about 2.5 GB in ~/.local/share/build-voice-seven-tools; half a minute; doesn't touch the live voice
+    ./switch-over.sh    # EdgeIn restarts, about half a minute; the bridge doesn't
+    ./go-back.sh        # as it was before; EdgeIn restarts again
+
+Both refuse while somebody is talking. If EdgeIn or the program doesn't answer after switching over, it goes back by itself. The mode
+is "EdgeIn today" until another is chosen, and the choice is kept. After a restart of the computer, run `switch-over.sh` again.
+
+The voice lab's own files stay as they are. `switch-over.sh` stops `build-voice-lab` and starts `build-voice-model` (the same model in
+the same sandbox, without its port) and `build-voice-modes` (the program, with the port). They run from the copy that `setup.sh` made.
+After a change here, run `setup.sh`, then `systemctl --user restart build-voice-modes` when nobody is talking.
 
 ## Trying it without touching the live voice
 
     PYTHON front.py --upstream EDGE_SOCKET --state FOLDER --port 18631 --page-port 18632
 
-`PYTHON` needs `aiohttp` 3.14.5. Point a test bridge at port 18631. EdgeIn holds one conversation at a time, so first check that
+`PYTHON` is `~/.local/share/build-voice-seven-tools/needle/bin/python` after `setup.sh`, or any other with `aiohttp` 3.14.5. Point a test bridge at port 18631. EdgeIn holds one conversation at a time, so first check that
 nobody is talking: `ss -Htn state established '( sport = :18611 )'` prints nothing.
 
 ## Tests

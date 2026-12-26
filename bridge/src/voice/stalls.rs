@@ -65,18 +65,12 @@ pub(super) async fn in_own_time<T>(seconds: u64, test: impl Future<Output = T>) 
     }
 }
 
-#[test]
-fn a_test_that_fails_leaves_its_own_time() {
-    let failed = std::panic::catch_unwind(|| {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap()
-            .block_on(in_own_time(1, async {
-                assert!(OWN_TIME.get().is_none(), "this fails on purpose");
-            }));
-    });
-    assert!(failed.is_err());
+#[tokio::test]
+async fn a_test_that_fails_leaves_its_own_time() {
+    let fails = async { assert!(OWN_TIME.get().is_none(), "this fails on purpose") };
+    // It runs on this thread, whose time it uses.
+    let failed = tokio::spawn(in_own_time(1, fails)).await;
+    assert!(failed.unwrap_err().is_panic());
     assert!(OWN_TIME.get().is_none());
 }
 

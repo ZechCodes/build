@@ -2,12 +2,13 @@
 import array, time
 
 LOUD = .01          # Sound above this is taken as somebody talking.
-STILL = .4          # It has been quiet this long, because Parakeet's words come a little after the sound...
+STILL = .3          # It has been quiet this long, because Parakeet's words come a little after the sound...
 STILL_WORDS = 1.4   # ...or without new words this long, where it is never quiet.
-PAUSE = .6          # Seconds without a new word after which a request may be complete, also without Parakeet's end mark.
+PAUSE = .3          # Seconds without a new word after which a request may be complete, also without Parakeet's end mark.
 SURE = 1.0          # The same, before anything is said in reply.
 QUIET = 1.6         # Seconds of quiet before anything is sent or changed...
 QUIET_WORDS = 2.2   # ...or without new words, where it is never quiet.
+SETTLED = .6        # A word can still come this long after the last one.
 CUT = .02           # Sound this loud right before muting: in the middle of a word.
 MUTED = 19_200      # Bytes of exact silence (.4 s) that mean muted. A microphone can give a little of it between words.
 DEAF = 1.0          # Words that come this long after muting were said before it.
@@ -76,7 +77,7 @@ class Hearing:
 
     def sure(self): return self.ended or self.still() and self.no_words() >= SURE
 
-    def finished(self): return self.quiet() >= QUIET and self.no_words() >= PAUSE or self.no_words() >= QUIET_WORDS
+    def finished(self): return self.quiet() >= QUIET and self.no_words() >= SETTLED or self.no_words() >= QUIET_WORDS
 
     def last_sound(self):
         """When the user stopped talking, as well as it is known."""

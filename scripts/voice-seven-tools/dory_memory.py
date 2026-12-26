@@ -11,11 +11,12 @@ def plain(value): return json.dumps(value, ensure_ascii=False, separators=(",", 
 class Call:
     """One call of a tool. It runs on its own, and Dory is told the result when it is there."""
 
-    def __init__(self, number, name, arguments, request):
-        self.id, self.name, self.arguments, self.request = f"call_{number}", name, arguments, request
-        self.change, self.sent, self.wanted = name in CHANGING, False, True
-        self.task, self.instead = None, None   # `instead`: the result of a call that was given up.
-        self.message, self.shown, self.told = None, None, None  # Where the memory has the call, its first answer and its result.
+    def __init__(self, called, name, arguments, request, message):
+        self.called = called
+        self.name, self.arguments, self.request, self.message = name, arguments, request, message
+        self.change, self.sent_at, self.wanted = name in CHANGING, None, True
+        self.outcome, self.task, self.instead = None, None, None  # `instead`: the result of a call that was given up.
+        self.started, self.told = None, None      # Where the memory says that the call has begun, and what came of it.
 
     @property
     def key(self): return self.name, plain(self.arguments)
@@ -31,18 +32,26 @@ class Call:
         self.instead = instead
         if self.task: self.task.cancel()
 
-    def as_sent(self): return {"id": self.id, "type": "function", "function": {"name": self.name, "arguments": plain(self.arguments)}}
-
 
 class Memory:
-    def __init__(self):
-        self.system, self.messages, self.calls = {"role": "system", "content": ""}, [], []
+    def __init__(self, always=()):
+        self.always, self.messages, self.calls = list(always), [], []   # `always`: the instructions and examples, which never change.
+        self.requests, self.aside = [], ""
 
-    def to_send(self): return [self.system, *self.messages]
+    def to_send(self): return [*self.always, *self.messages]
 
-    def add(self, message):
-        self.messages.append(message)
-        return message
+    def to_send_before(self, message):
+        """All of it up to a message that is still being written."""
+        return [*self.always, *self.messages[:self.index(message)]]
+
+    def add(self, role, content):
+        if role == "user" and self.aside: content, self.aside = f"[While you worked, you told the user: “{self.aside}”]\n{content}", ""
+        self.messages.append({"role": role, "content": content})
+        return self.messages[-1]
+
+    def request(self, content):
+        self.requests.append(self.add("user", content))
+        return self.requests[-1]
 
     def index(self, message): return next((i for i, m in enumerate(self.messages) if m is message), None)
 
@@ -50,20 +59,14 @@ class Memory:
         at = self.index(message)
         if at is not None: del self.messages[at]
 
-    def insert_before(self, message, new):
-        at = self.index(message)
-        self.messages.insert(len(self.messages) if at is None else at, new)
-
-    def news(self):
-        """Writes down what became of the calls. Must be done before anything else is added."""
+    def news(self, speaking=False):
+        """Writes down what became of the calls. If somebody else is about to speak, also which of them have only begun."""
         for call in self.calls:
-            if not call.shown:
-                call.shown = self.add({"role": "tool", "tool_call_id": call.id, "content": call.result if call.done else plain({"status": "started", "id": call.id})})
-                if call.done: call.told = call.shown
-        for call in self.calls:
-            if call.done and not call.told:
+            if call.told: continue
+            if call.done:
                 moved_on = "" if call.wanted else " The user has moved on, so do not bring it up."
-                call.told = self.add({"role": "user", "content": f"[{call.id}, {call.name}, has finished: {call.result}{moved_on}]"})
+                call.told = self.add("user", f"[Result of {call.called}: {call.result}{moved_on}]")
+            elif speaking and not call.started: call.started = self.add("user", f"[{call.called} has started. Its result comes later. Do not call it again.]")
 
     def pending(self): return [call for call in self.calls if not call.told]
 
@@ -77,13 +80,15 @@ class Memory:
         self.calls = [call for call in self.calls if call not in since]
         for call in self.calls:
             if id(call.told) in gone: call.told = None
+            if id(call.started) in gone: call.started = None
         return since
 
     def trim(self):
         """Forgets the oldest requests of a long conversation, but no call that is still running."""
-        size = lambda messages: sum(len(m["content"]) + len(plain(m.get("tool_calls", ""))) for m in messages)
+        size = lambda messages: sum(len(m["content"]) for m in messages)
         if size(self.messages) <= MOST or self.pending(): return
-        starts = [i for i, m in enumerate(self.messages) if m["role"] == "user"]
+        starts = [i for i in map(self.index, self.requests) if i is not None]
         at = next((i for i in starts if size(self.messages[i:]) <= KEPT), starts[-1] if starts else 0)
         del self.messages[:at]
+        self.requests = [m for m in self.requests if self.index(m) is not None]
         self.calls = []

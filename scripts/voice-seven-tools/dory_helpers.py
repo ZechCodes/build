@@ -76,9 +76,9 @@ class Helpers(helpers.Helpers):
             await asyncio.sleep(.1)
         raise RuntimeError("Dory didn't start")
 
-    async def write(self, messages, tools, place=MAIN, longest=300):
-        """Dory's next message as it is written: ("text", words), ("call", (number, name, arguments)) and at last ("done", times)."""
-        ask = {"messages": messages, "tools": tools, "stream": True, "temperature": .2, "max_tokens": longest, "cache_prompt": True, "id_slot": place}
+    async def write(self, messages, place=MAIN, longest=300, **more):
+        """Dory's next message as it is written: ("text", words) and at last ("done", times)."""
+        ask = {"messages": messages, "stream": True, "temperature": .2, "max_tokens": longest, "cache_prompt": True, "id_slot": place, **more}
         times = {}
         async with self.http.post("http://dory/v1/chat/completions", json=ask, timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200: raise RuntimeError(f"Dory answered with {r.status}")
@@ -87,10 +87,7 @@ class Helpers(helpers.Helpers):
                 m = json.loads(line[6:])
                 times = m.get("timings", times)
                 for choice in m["choices"]:
-                    delta = choice["delta"]
-                    if delta.get("content"): yield "text", delta["content"]
-                    for call in delta.get("tool_calls") or []:
-                        yield "call", (call["index"], call["function"].get("name") or "", call["function"].get("arguments") or "")
+                    if text := choice["delta"].get("content"): yield "text", text
         yield "done", times
 
     async def stop(self):

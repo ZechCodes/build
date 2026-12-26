@@ -35,9 +35,11 @@ silence in the middle of a sentence counts as a mute, so what was being said is 
 that it didn't catch that.
 
 In the Dory mode only words start a turn, never noise. Dory begins at the first short pause, and more words extend the request. A
-message or change waits for 1.6 seconds of quiet. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was
-heard. If nothing has been heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working, the
-conversation ends. Choosing the mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
+message or change waits for 1.6 seconds of quiet with the microphone open. If the user mutes sooner, everything since the last
+request is dropped, and the mode says so. The same happens when a button held to talk is let go sooner, because the bridge can't
+tell the two apart. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been
+heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working, the conversation ends. Choosing the
+mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
 
 Neither sound nor words are kept. `log.jsonl` in the state folder holds times, tool names and outcomes.
 

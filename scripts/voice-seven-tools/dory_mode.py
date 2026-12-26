@@ -16,7 +16,7 @@ from build_side import CHANGES, UNSURE, Side, places
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from dory_calls import UNREADABLE, Pieces, parse
 from dory_memory import Call, Memory, plain
-from hearing import Hearing
+from hearing import SECOND, Hearing
 from line import Line
 from voice import Voice
 
@@ -48,6 +48,7 @@ class Request:
         self.answers = False         # The last thing said was a question.
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
+        self.unfinished = False      # Muted too soon to know that this was all, so nothing is sent or changed for it.
         self.back = bool(W.TAKEN_BACK.search(raw))
         self.message, self.prefix, self.task, self.aside = None, "", None, None
         self.spoken_at = time.monotonic()
@@ -126,7 +127,8 @@ class DoryMode:
     async def from_app(self, message):
         kind = message.get("type")
         if kind == "input_audio_buffer.append":
-            if self.hearing.on_sound(base64.b64decode(message["audio"])): self.cut_by_mute()
+            said = self.hearing.text
+            if self.hearing.on_sound(base64.b64decode(message["audio"])): self.muted(said)
         elif kind == "session.update": await self.set_up(message["session"])
         elif kind == "conversation.item.create": self.take_item(message["item"])
         elif kind == "response.create":
@@ -159,13 +161,21 @@ class DoryMode:
         if item.get("type") == "function_call_output": return self.line.answered(item)
         self.update = " ".join(part.get("text", "") for part in item.get("content", []))
 
-    def cut_by_mute(self):
-        self.note("cut_by_mute")
+    def muted(self, said):
+        """If the user may not have finished, everything since the last request is dropped, and nothing more is sent or changed for that one."""
         r = self.current
+        self.note("muted", quiet=self.hearing.rest / SECOND, dropped=self.hearing.unfinished)
+        if not self.hearing.unfinished: return
+        self.held = ""
+        if r: r.unfinished = True
         if r and r.open:
             self.stop_work()
             self.forget(r)
-            self.current = None
+            self.prefix, self.current = r.prefix, None
+        elif not said or D.ASIDE.fullmatch(said): return
+        reply = Reply(self.memory.add("assistant", ""))
+        reply.sayings.append(self.voice.say(D.MUTED, reply))
+        reply.put()
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on."""
@@ -516,7 +526,10 @@ class DoryMode:
         r = call.request
         if r.by_app or r.back or self.only_read_about(call): return {"error": "not_asked", "hint": "Nothing was done. Only do this when the user asks for it."}
         if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
-        while not self.settled(r): await asyncio.sleep(TICK)
+        while not r.unfinished and not self.settled(r): await asyncio.sleep(TICK)
+        if r.unfinished:
+            self.note("not_changed", tool=tool, why="muted")
+            return {"error": "unfinished", "hint": D.UNFINISHED}
         call.sent_at = time.monotonic()
         r.changed.add((tool, text))
         self.close_request(r)

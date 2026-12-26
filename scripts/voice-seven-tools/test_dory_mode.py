@@ -12,6 +12,7 @@ MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "pr
 TOOLS = ["list_devices", "list_environments", "list_projects", "list_workspaces", "list_agents", "find_tasks", "list_requests", "status", "read_task",
          "read_review", "recent_messages", "navigate", "open_request", "send_instruction", "create_task", "answer_request", "submit_verdict", "get_context"]
 LOUD = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x20" * 960).decode()}
+SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x00" * 960).decode()}  # .04 s of a quiet room.
 MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
 QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08, "DEAF": .1},
          M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0, "ECHO": .2}, L: {"AHEAD": .05}}
@@ -395,14 +396,68 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.open_turn is None)
         self.assertEqual(self.stops, 0)
 
-    async def test_muting_in_the_middle_of_a_word_forgets_it(self):
-        self.replies["Tell Paper Mill"] = 'send("Paper Mill", "Run the tests.")'
-        await self.hear("Tell Paper Mill to run the tests")
-        await asyncio.sleep(.1)
-        await self.mode.from_app(LOUD)
+    async def closes_after(self, seconds):
+        """The microphone is closed so long after the last word."""
+        for _ in range(round(seconds / .04)): await self.mode.from_app(SOFT)
         await self.mode.from_app(MUTED)
-        await asyncio.sleep(.8)
-        self.assertEqual((self.changes(), self.helpers.spoken, self.count("cut_by_mute")), ([], [], 1))
+
+    async def test_what_was_said_right_before_muting_is_dropped(self):
+        for gap in (0, .04, .16, .28):  # In a word, on a soft sound, and between two words.
+            self.message()
+            await self.hear("Tell Paper Mill to run")
+            await asyncio.sleep(.1)
+            await self.closes_after(gap)
+            self.helpers.listener("Tell Paper Mill to run", True)
+            await asyncio.sleep(.8)
+            self.assertEqual((self.changes(), self.helpers.spoken.pop(), self.helpers.spoken), ([], D.MUTED, []), gap)
+            self.assertNotIn("Paper Mill", self.remembered())
+
+    async def test_words_that_parakeet_hears_only_after_the_mute_are_dropped(self):
+        self.message()
+        await self.mode.from_app(LOUD)
+        await self.closes_after(.08)
+        for words in ("Tell Paper Mill", "Tell Paper Mill to run"):  # The second time later than is usual.
+            self.helpers.listener(words, words.endswith("run"))
+            await asyncio.sleep(.8)
+        self.assertEqual((self.changes(), self.helpers.spoken, self.helpers.read), ([], [], []))
+
+    async def test_silence_after_muting_is_not_the_quiet_that_a_change_waits_for(self):
+        self.message()
+        H.QUIET = 1.0
+        await self.hear("Tell Paper Mill to run", True)
+        await self.until(lambda: self.helpers.read)
+        await self.closes_after(.6)
+        await asyncio.sleep(1.2)
+        self.assertEqual((self.changes(), self.helpers.spoken), ([], [D.MUTED]))
+        await self.mode.from_app(LOUD)
+        await asyncio.sleep(1.2)
+        self.assertEqual(self.changes(), [])
+
+    async def test_a_change_that_was_announced_is_not_made_after_muting(self):
+        self.replies["Tell Paper Mill"] = 'I am telling them now.\nsend("Paper Mill", "Run the tests.")'
+        self.replies["muted before"] = "It wasn't sent."
+        H.QUIET = 1.5
+        self.answers["send_instruction"] = {"status": "queued"}
+        await self.hear("Tell Paper Mill to run", True)
+        await self.until(lambda: self.count("first_sound"))
+        await self.closes_after(.6)
+        await self.until(lambda: self.count("answered"))
+        await asyncio.sleep(1.0)
+        self.assertEqual((self.changes(), self.facts("not_changed")), ([], [{"tool": "send_instruction", "why": "muted"}]))
+        self.assertEqual(self.helpers.spoken[-1], D.UNFINISHED)
+
+    async def test_an_answer_that_has_begun_goes_on_after_muting(self):
+        await self.begin_reply()
+        await self.closes_after(0)
+        await self.until(lambda: self.count("answered"))
+        self.assertIn("ten", self.remembered())
+        self.assertNotIn(D.MUTED, self.helpers.spoken)
+
+    async def test_a_message_is_sent_when_the_microphone_closes_after_enough_quiet(self):
+        self.message()
+        await self.hear("Tell Paper Mill to run the tests.", True)
+        await self.closes_after(H.QUIET + .1)
+        await self.until(self.changes)
 
     async def test_a_helper_that_ends_is_the_end_of_the_conversation(self):
         self.expect_end = True

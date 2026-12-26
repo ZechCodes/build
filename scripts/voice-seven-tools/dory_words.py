@@ -211,8 +211,13 @@ CONFIRMED = {
 }
 
 
+MUTED = "You muted before I could tell that you had finished, so I dropped that."
+UNFINISHED = "I haven't done that, because you muted before I could tell that you had finished. Say it again, and wait two seconds before you mute."
+
+
 def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
+    if result.get("error") == "unfinished": return UNFINISHED
     done = "error" not in result and result.get("note") is None and CONFIRMED.get((tool, result.get("status")))
     return done(given, result) if done else None
 

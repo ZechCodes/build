@@ -79,6 +79,9 @@ const readPending = (address) => {
   }
 };
 const uiWriterId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`;
+const journalFor = (address, debounceMs, enabled = debounceMs > 0) => ({
+  enabled, pending: enabled ? readPending(address) : undefined,
+});
 const journalFits = (storage, key, raw) => {
   if (raw.length > UI_JOURNAL_ENTRY_MAX_BYTES || bytes(raw) > UI_JOURNAL_ENTRY_MAX_BYTES) return false;
   const otherBytes = pendingEntries(storage).filter((entryKey) => entryKey !== key)
@@ -201,7 +204,7 @@ const NEWEST_WINS = Object.freeze({
  * values are saved. Patch writers may also combine pending edits. Enable
  * `journal` for immediate writes that must survive a reload before commit. */
 export function watchUiState(address, paint, {
-  debounceMs = 0, journal = debounceMs > 0, active = () => true, store = NEWEST_WINS, combine = (_, value) => value, observe,
+  debounceMs = 0, journal: onExit, active = () => true, store = NEWEST_WINS, combine = (_, value) => value, observe,
 } = {}) {
   const source = uiWriterId();
   let disposed = false;
@@ -234,7 +237,7 @@ export function watchUiState(address, paint, {
     return next;
   };
   const unwatch = subscribeUiRecords(address, () => { void read(); });
-  const journaled = journal ? readPending(address) : undefined;
+  const { enabled: journal, pending: journaled } = journalFor(address, debounceMs, onExit);
 
   const persist = async (value, sequence) => {
     const edit = retry === undefined ? value : combine(retry, value);

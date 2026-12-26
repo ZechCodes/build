@@ -27,12 +27,13 @@ it("keeps the final heading click when reload starts in the same turn", async ()
       page.waitForEvent("load"),
       page.evaluate(() => {
         document.querySelector("[data-inbox-group=working] .conversation-heading").click();
+        document.querySelector("[data-inbox-group=idle] .conversation-heading").click();
         document.querySelector("[data-inbox-group=unread] .conversation-heading").click();
         location.reload();
       }),
     ]);
     await mountGroupedInbox(page, basePath, false);
-    expect(await page.evaluate(() => window.firstOpen)).toEqual(["working"]);
+    expect(await page.evaluate(() => window.firstOpen)).toEqual(["working", "idle"]);
   });
 }, 30_000);
 

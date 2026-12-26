@@ -55,7 +55,6 @@ async function stand({ record, name, host, row, cold }) {
   const rows = () => [...document.querySelectorAll(row)];
   window.__pending = {
     sent, rows,
-    updateReaders(index, readers) { record.timeline[index].readers = readers; return publish(); },
     saved: async () => (await store.readUiRecord(drafts.taskCommentDraftAddress({ deviceId, projectId, taskId })))?.value.body,
     connect() {
       devices.adoptDeviceSession({ deviceId, call: callRpc });

@@ -26,6 +26,11 @@ const initial = {
   ],
 };
 
+const read = (page, reader, ...indices) => page.evaluate(batch =>
+  window.__layoutModules.receipts.applyCommentReads("pending-device", "pending-project", [batch]), {
+  reader, task_id: taskId, comment_ids: indices.map(index => initial.timeline[index].id),
+});
+
 const positions = page => page.evaluate(() => window.__pending.rows().flatMap(row =>
   [...row.querySelectorAll(".task-comment-author, .task-when, .chat-time, .message-copy, .message-reply, .task-comment-body")]
     .map(node => node.getBoundingClientRect().toJSON())));
@@ -38,7 +43,7 @@ for (const surface of ["chat", "page"]) {
       const labels = page.locator(".task-read-receipt");
       expect(await labels.allTextContents()).toEqual(["Read 0/3", "Read 1/3"]);
       const before = await positions(page);
-      await page.evaluate(reader => window.__pending.updateReaders(0, [reader]), project);
+      await read(page, project, 0);
       await expect.poll(() => labels.allTextContents()).toEqual(["Read", "Read 0/3", "Read 1/3"]);
       expect(await positions(page)).toEqual(before);
       const trigger = labels.nth(2);
@@ -74,6 +79,11 @@ for (const surface of ["chat", "page"]) {
         await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
         await captureLayout(page, `comment-readers-${surface}-${width}-${theme}.png`);
       }
+      // One batch reaches two comments, including the one currently open.
+      await read(page, { agent_id: "late", name: "Release review", read_at: at(20) }, 1, 2);
+      await expect.poll(() => labels.allTextContents()).toEqual(["Read", "Read 1/4", "Read 2/4"]);
+      expect(await tip.innerText()).toContain("Release review");
+      expect(await positions(page)).toEqual(before);
       if (hasTouch) await page.touchscreen.tap(5, 5);
       else await page.mouse.move(5, 5);
       await tip.waitFor({ state: "hidden" });

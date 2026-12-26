@@ -32,8 +32,26 @@ const read = (page, reader, ...indices) => page.evaluate(batch =>
 });
 
 const positions = page => page.evaluate(() => window.__pending.rows().flatMap(row =>
-  [...row.querySelectorAll(".task-comment-author, .task-when, .chat-time, .message-copy, .message-reply, .task-comment-body")]
+  [...row.querySelectorAll(".task-entry-head, .task-comment-author, .task-when, .chat-time, .message-copy, .message-reply, .task-comment-body")]
     .map(node => node.getBoundingClientRect().toJSON())));
+
+// Shrink this same header from a tablet to a narrow inset comment. The
+// short timestamp must remain visible beside the count until they cannot fit.
+function narrowerHeaders(button) {
+  const header = button.closest(".task-entry-head");
+  const name = header.querySelector(".task-actor-name");
+  const time = header.querySelector(".task-when");
+  const result = [302, 266, 242].map(width => {
+    header.style.width = width + "px";
+    return {
+      nameShortened: name.scrollWidth > name.clientWidth,
+      ageShortened: time.scrollHeight > time.clientHeight,
+      stacked: button.getBoundingClientRect().top >= time.getBoundingClientRect().bottom,
+    };
+  });
+  header.style.removeProperty("width");
+  return result;
+}
 
 for (const surface of ["chat", "page"]) {
   it.each([320, 820])(`puts comment readers beside the time in ${surface} at %ipx`, async width => {
@@ -46,6 +64,12 @@ for (const surface of ["chat", "page"]) {
       await read(page, project, 0);
       await expect.poll(() => labels.allTextContents()).toEqual(["Read", "Read 0/3", "Read 1/3"]);
       expect(await positions(page)).toEqual(before);
+      const onOneLine = await labels.evaluateAll(buttons => buttons.map(button => {
+        const time = button.closest(".task-entry-head").querySelector(".task-when, .chat-time").getBoundingClientRect();
+        const label = button.getBoundingClientRect();
+        return label.left > time.right && Math.abs(label.top - time.top) < 1;
+      }));
+      expect(onOneLine).toEqual([true, true, true]);
       const trigger = labels.nth(2);
       const tip = page.locator('[role="tooltip"]:visible');
       const fits = await trigger.evaluate(button => {
@@ -87,6 +111,13 @@ for (const surface of ["chat", "page"]) {
       if (hasTouch) await page.touchscreen.tap(5, 5);
       else await page.mouse.move(5, 5);
       await tip.waitFor({ state: "hidden" });
+      if (hasTouch && surface === "page") {
+        expect(await trigger.evaluate(narrowerHeaders)).toEqual([
+          { nameShortened: true, ageShortened: false, stacked: false },
+          { nameShortened: true, ageShortened: true, stacked: false },
+          { nameShortened: true, ageShortened: false, stacked: true },
+        ]);
+      }
       await page.evaluate(() => window.__layoutModules.receipts.rememberCommentReadSupport("pending-device", {}, () => true));
       await expect.poll(() => labels.count()).toBe(0);
     }, { width, height: 780, hasTouch });

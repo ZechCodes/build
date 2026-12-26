@@ -56,7 +56,7 @@ impl Window {
     async fn preview(&mut self, engine: &dyn Transcriber) -> Result<(), TranscribeError> {
         let new = &self.samples[self.previewed..];
         self.previewed = self.samples.len();
-        if !audible(new) {
+        if !new.chunks(SLICE).any(|slice| level(slice) > QUIET) {
             return Ok(());
         }
         match recognize(engine, &self.samples).await {
@@ -76,7 +76,9 @@ impl Window {
         let phrase = &self.samples[..end];
         let previewed = self.words.partial.len() > self.partial_prefix;
         match recognize(engine, phrase).await {
-            Ok(text) if text.is_empty() && (previewed || audible(phrase)) => {
+            // An empty answer is normal for a click. Only doubt it if it
+            // would erase words already previewed for this phrase.
+            Ok(text) if text.is_empty() && previewed => {
                 self.retry.get_or_insert(TranscribeError::SpeechMissed);
             }
             Err(error @ (TranscribeError::SpeechMissed | TranscribeError::LostTrack)) => {
@@ -128,10 +130,6 @@ async fn recognize(engine: &dyn Transcriber, samples: &[i16]) -> Result<String, 
         return Ok(String::new());
     }
     engine.transcribe(&WavAudio::from_samples(samples)).await
-}
-
-fn audible(samples: &[i16]) -> bool {
-    samples.chunks(SLICE).any(|slice| level(slice) > QUIET)
 }
 
 fn level(samples: &[i16]) -> u64 {

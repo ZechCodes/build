@@ -296,14 +296,10 @@ fn phrase(value: i16) -> Vec<i16> {
 
 #[tokio::test]
 async fn noise_before_speech_keeps_live_words_coming() {
-    for (sound, error) in [
-        (400, TranscribeError::SpeechMissed),
-        (400, TranscribeError::LostTrack),
-        (700, TranscribeError::SpeechMissed), // audible, but returned no words
-    ] {
+    for error in [TranscribeError::SpeechMissed, TranscribeError::LostTrack] {
         let engine = Uncertain(error);
         let mut window = Window::default();
-        window.extend(phrase(sound));
+        window.extend(phrase(400));
         let noise = window.hear(&engine, false).await.unwrap();
         assert_eq!(noise.settled_samples, 0);
         window.extend(vec![500; 16_000]);
@@ -311,6 +307,34 @@ async fn noise_before_speech_keeps_live_words_coming() {
         assert_eq!(speech.partial, "last");
         assert_eq!(window.hear(&engine, true).await.err(), Some(error));
     }
+}
+
+#[tokio::test]
+async fn a_click_at_stop_finishes_live_without_a_retry() {
+    let engine = Uncertain(TranscribeError::SpeechMissed);
+    let mut window = Window::default();
+    window.extend(phrase(300));
+    assert_eq!(window.hear(&engine, false).await.unwrap().settled, "first");
+    window.extend(vec![700; 320]); // one 20 ms click
+    let answer = window.hear(&engine, true).await.unwrap();
+    assert!(answer.done && answer.partial.is_empty());
+    assert_eq!(answer.settled, "first");
+    assert_eq!(answer.settled_samples, 24_320);
+}
+
+#[tokio::test]
+async fn a_click_between_phrases_still_settles_both() {
+    let engine = Uncertain(TranscribeError::SpeechMissed);
+    let mut window = Window::default();
+    window.extend(phrase(300));
+    window.extend(vec![700; 320]);
+    window.extend(vec![0; 11_200]);
+    window.extend(phrase(500));
+    let words = window.hear(&engine, false).await.unwrap();
+    assert_eq!(words.settled, "first last");
+    assert_eq!(words.settled_samples, 55_520);
+    assert!(words.partial.is_empty());
+    assert!(window.hear(&engine, true).await.unwrap().done);
 }
 
 #[tokio::test]

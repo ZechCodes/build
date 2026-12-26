@@ -9,7 +9,7 @@ import { sidePanelAtRest } from "./hostedChatShell.mjs";
 const modules = {
   ...projectFlowModules, toolbar: "src/core/toolbar.js", layout: "src/core/layoutController.js",
   voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
-  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js",
+  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js", settingsAccount: "src/core/settingsAccount.js",
   http: "src/core/httpConnections.js", tasks: "src/core/trackerCache.js",
   notify: "src/core/notify.js", toolFrames: "src/core/voiceAgent/toolFrames.js",
 };
@@ -527,7 +527,7 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
 async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting } = {}) {
-  const { app, cache, controller, contexts, events, http, preference, runtime, toolbar, toolFrames, voice } = window.__layoutModules;
+  const { app, cache, controller, contexts, events, http, preference, runtime, settingsAccount, toolbar, toolFrames, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = kind === "http"
     ? { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false }
@@ -595,7 +595,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   toolbar.initToolbar();
   voice.mountVoiceControls(controller.voiceController);
   runtime.mountVoiceRuntime();
-  const account = preference.captureVoiceSettingsAccount();
+  const account = settingsAccount.captureSettingsAccount();
   await preference.saveVoiceSettings(account, {
     enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never", ...permissions },
   });

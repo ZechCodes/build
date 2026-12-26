@@ -73,7 +73,7 @@ it.each(WIDTHS.flatMap((width) => ["light", "dark"].map((theme) => ({ width, the
       await captureLayout(page, `app-settings-index-${width}-${theme}.png`);
 
       const categories = await page.locator("[data-settings-section]").evaluateAll((links) => links.map((link) => link.dataset.settingsSection));
-      expect(categories).toHaveLength(10);
+      expect(categories).toHaveLength(11);
       for (const category of categories) {
         await page.evaluate((section) => window.__layoutModules.app.go({ name: "account", page: "settings", section }), category);
         await hashIs(page, `#/account/settings/${category}`);

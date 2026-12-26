@@ -45,11 +45,12 @@ export function standUp(page, settings) {
       "bridge.update_status": () => ({ state: "idle", running_version: "0.2.0" }),
       "settings.get": () => ({ projects_dir: "/home/ada/Projects", default_harness: "claude", agent_modes: {}, isolation: "worktree" }),
       "transcription.settings": () => machine.settings,
-      "transcription.configure": ({ mode, transcriber, server = {}, command = {} }) => {
+      // As the bridge does: what is not sent stays as it was.
+      "transcription.configure": ({ server = {}, command = {}, ...chosen }) => {
         const { key, ...address } = server;
         const known = machine.settings.server;
         machine.settings = {
-          mode, transcriber, ready: true,
+          ...machine.settings, ...chosen, ready: true,
           server: { ...known, ...address, key_set: key === undefined ? known.key_set : Boolean(key) },
           command: { ...machine.settings.command, ...command },
         };

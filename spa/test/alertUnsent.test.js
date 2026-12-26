@@ -231,6 +231,26 @@ describe("a reader who is busy with another alert", () => {
     expect(notice()).toBe("");
   });
 
+  it("can open an earlier unsent answer while the panel is folded", async () => {
+    await open([where, name]);
+    option("Production").click();
+    await send();
+    write("Beta");
+    part("fold").click();
+    held["al-where"].reject(dropped());
+    await vi.waitFor(() => expect(notice()).toBe("An earlier answer wasn't sent."));
+    expect(part("fold").getAttribute("aria-expanded")).toBe("false");
+    expect(part("back").closest("[hidden]")).toBeNull();
+    part("back").focus();
+    part("back").click();
+    expect(document.activeElement).toBe(part("fold"));
+    expect(part("fold").getAttribute("aria-expanded")).toBe("true");
+    expect(text()).toBe("Where to?");
+    expect(said()).toBe(UNSENT);
+    step();
+    expect(part("words").value).toBe("Beta");
+  });
+
   it("is told of a lost answer the same way", async () => {
     await open([where, name]);
     option("Production").click();

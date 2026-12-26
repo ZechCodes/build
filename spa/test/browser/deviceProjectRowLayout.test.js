@@ -1,8 +1,6 @@
-// #228: a device's project row ends in its Settings… button, pinned to the
-// row's right edge whatever the path, facts and source count before it take.
-// Checked in Chromium against the production renderer and styles, with the
-// panel standing on its own. (The settings pages wrap the row and start the
-// button on its own line; that is their rule, not this one.)
+// A device's project row is one link as wide as its list, and what it says of
+// the project stays inside it. Checked in Chromium against the production
+// renderer and styles, with the panel standing on its own.
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
@@ -13,40 +11,33 @@ const PROJECTS = [
     isolation_effective: "worktree", sources: [{ id: "source-1" }] },
 ];
 
-for (const { label, width, height } of [
-  { label: "desktop", width: 1280, height: 900 },
-  { label: "mobile", width: 390, height: 800 },
-]) {
-  it(`pins each project's Settings… button to the row's right edge on ${label}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
-      await mountLayout(page, '<div id="host" style="max-width:1100px;margin:0 auto;padding:0 16px"></div>', { basePath });
-      await loadBrowserModules(page, { panel: "src/views/deviceProjects.js" }, basePath);
-      await page.evaluate(async (projects) => {
-        const { panel } = window.__layoutModules;
-        const host = document.getElementById("host");
-        host.innerHTML = panel.deviceProjectsPanelHtml();
-        await panel.mountDeviceProjects(host, {
-          deviceId: "laptop",
-          callRpc: async () => ({ projects }),
-        });
-      }, PROJECTS);
-      await page.waitForFunction(() => document.querySelectorAll(".projrow .projsettings").length === 2);
+it.each([1280, 390, 320])("makes the whole row the link at %s px", async (width) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountLayout(page, '<div id="host" class="settings-content" style="max-width:1100px;margin:0 auto;padding:0 16px"></div>', { basePath });
+    await loadBrowserModules(page, { panel: "src/views/deviceProjects.js" }, basePath);
+    await page.evaluate(async (projects) => {
+      const { panel } = window.__layoutModules;
+      const host = document.getElementById("host");
+      host.innerHTML = panel.deviceProjectsPanelHtml();
+      await panel.mountDeviceProjects(host, { deviceId: "laptop", callRpc: async () => ({ projects }) });
+    }, PROJECTS);
+    await page.waitForFunction(() => document.querySelectorAll("a.projrow").length === 2);
 
-      const rows = await page.evaluate(() => [...document.querySelectorAll(".projrow")].map((row) => {
-        const box = row.getBoundingClientRect();
-        const button = row.querySelector(".projsettings").getBoundingClientRect();
-        const count = [...row.querySelectorAll("span")].find((span) => /sources?$/.test(span.textContent));
-        return { rowRight: box.right, buttonRight: button.right, buttonHeight: button.height,
-          countLines: Math.round(count.getBoundingClientRect().height / parseFloat(getComputedStyle(count).lineHeight)) };
-      }));
+    const rows = await page.evaluate(() => [...document.querySelectorAll("a.projrow")].map((row) => {
+      const box = row.getBoundingClientRect();
+      const list = row.parentElement.getBoundingClientRect();
+      const corner = document.elementFromPoint(box.right - 3, box.bottom - 3);
+      return {
+        height: box.height, spansList: box.left <= list.left + 1 && box.right >= list.right - 1,
+        cornerIsLink: corner === row, inside: [...row.children].every((part) => part.getBoundingClientRect().right <= box.right + 0.5),
+      };
+    }));
 
-      await captureLayout(page, `device-project-rows-${label}.png`);
-      expect(rows).toHaveLength(2);
-      for (const row of rows) {
-        expect(Math.abs(row.rowRight - row.buttonRight)).toBeLessThanOrEqual(1);
-        expect(row.buttonHeight).toBeLessThan(40);
-        expect(row.countLines).toBe(1);
-      }
-    }, { width, height });
-  });
-}
+    await captureLayout(page, `device-project-rows-${width}.png`);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toMatchObject({ spansList: true, cornerIsLink: true, inside: true });
+      expect(row.height).toBeGreaterThanOrEqual(44);
+    }
+  }, { width, height: 800 });
+});

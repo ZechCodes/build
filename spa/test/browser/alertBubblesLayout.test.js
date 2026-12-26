@@ -139,6 +139,10 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     expect(await level.getAttribute("aria-label")).toBe("Notify me about: Messages & Alerts");
     expect(await page.locator(".rail-watch").isVisible()).toBe(false);
     await captureLayout(page, `task-page-alerts-${name}.png`);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.locator("[data-alert-fold]").click();
+    expect((await page.locator(".alert-panel").boundingBox()).width).toBeLessThan(100);
+    await page.locator("[data-alert-fold]").click();
     await level.click();
     const choices = page.locator("[data-level-menu] .splitmenu [data-action]");
     await choices.first().waitFor();

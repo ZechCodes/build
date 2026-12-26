@@ -11,7 +11,6 @@ import { defaultHarnessPanelHtml, mountDefaultHarness } from "../core/defaultHar
 import { isolationPanelHtml, mountDeviceIsolation } from "../core/isolation.js";
 import { mountProjectAgentSetting, projectAgentPanelHtml } from "../core/projectAgentSetting.js";
 import { agentRolesPanelHtml, mountAgentRoles } from "../core/agentRolesPanel.js";
-import { mountTranscription, transcriptionPanelHtml } from "../core/transcriptionPanel.js";
 import { mountWatchSetting, watchSettingPanelHtml } from "../core/watchSetting.js";
 import { mountWorkspaceLifecycleSetting, workspaceLifecyclePanelHtml } from "../core/workspaceLifecycleSetting.js";
 
@@ -29,8 +28,6 @@ const BRIDGE_PANELS = [
   // When a workspace is quiet, and whether quiet ones lose their build output
   // (#167). The reclaim service acts on them with no browser open.
   { category: "workspaces", html: workspaceLifecyclePanelHtml, mount: mountWorkspaceLifecycleSetting },
-  // What turns a recording into text on this machine (#556).
-  { category: "transcription", html: transcriptionPanelHtml, mount: mountTranscription },
 ];
 
 /** The account's copy of what this machine offers is what these panels have

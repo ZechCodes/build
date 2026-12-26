@@ -52,3 +52,9 @@ export function deviceWork(feed, deviceId) {
   }));
   return { known: true, runningAgents: total(projects, "runningAgents"), workspaces: total(projects, "workspaces"), projects };
 }
+
+const counted = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
+/** The work on a device, or on one of its projects, in words. */
+export const workText = ({ runningAgents, workspaces }) =>
+  `${counted(runningAgents, "agent", "agents")} running · ${counted(workspaces, "workspace", "workspaces")}`;

@@ -2,11 +2,12 @@
 // button, the same for a conversation and for a task's reply boxes.
 //
 // A recording is sent as a message of its own, with the files in the tray and
-// without the words in the box: those stay a draft. Where the machine turns
-// recordings into text (core/transcriptionSettings.js), the text joins that
-// draft instead, and the recording is given up. A form with nobody to send a
+// without the words in the box: those stay a draft. Where recordings are turned
+// into text (core/chosenTranscription.js), the text joins that draft instead,
+// and the recording is given up. A form with nobody to send a
 // recording to (core/taskComposer.js) has only that second way.
 
+import { watchChosenTranscription } from "./chosenTranscription.js";
 import { composerExpansionOf } from "./composerExpansion.js";
 import { paintPrimaryButton } from "./composer.js";
 import { mountComposerVoice } from "./composerVoice.js";
@@ -14,7 +15,6 @@ import { primaryAction } from "./composerAction.js";
 import { notifyError } from "./notify.js";
 import { addToDraft, recordingTextFor } from "./recordingText.js";
 import { deviceModelsAddress, watchSettingsRecord } from "./settingsRecords.js";
-import { machineCall, watchTranscription } from "./transcriptionSettings.js";
 import { releaseVoiceRecorder, voiceRecorderFor } from "./voiceRecordings.js";
 import { TRANSCRIBED_MAX_MS } from "./wavRecording.js";
 
@@ -24,7 +24,7 @@ const ATTACHMENTS_MAX = 10;
 const MESSAGE_WORDS = Object.freeze({
   dictate: "Dictate a message", ready: "Recording stopped. Play, discard or send it.", added: "The text was added to your message.",
 });
-const NOBODY_LISTENS = Object.freeze({ enabled: false, reason: "This machine isn’t turning recordings into text." });
+const NOBODY_LISTENS = Object.freeze({ enabled: false, reason: "Recordings aren’t being turned into text." });
 const RECORDS = Object.freeze({ enabled: true, reason: "" });
 
 /** A field with no expansion of its own always stands open. */
@@ -79,12 +79,14 @@ export function mountVoiceMessage(root, {
     if (becomesText()) return dictates;
     return eitherWay() ? RECORDS : canListen(catalog);
   };
-  const transcribe = () => text.start(machineCall(deviceId));
+  const transcribe = () => text.start(transcription.call);
 
   const TEXT_STEPS = {
     none: () => { if (recorder.state().phase === "ready" && !sending && becomesText()) void transcribe(); },
     /** A failed one is an ordinary recording again once it need not be text. */
     failed: () => { if (deliver && !becomesText()) text.reset(); },
+    /** Kept as sound, until its recipient turns out to take text alone. */
+    sound: () => { if (hears() === false && becomesText()) text.reset(); },
     done() {
       if (field.readOnly || field.disabled) return; // asked again when the composer repaints
       addToDraft(field, text.take());
@@ -92,8 +94,9 @@ export function mountVoiceMessage(root, {
       voice.say(words.added);
     },
   };
-  /** Move the recording's text along, if there is anything to do. */
-  const advance = () => { if (!left) TEXT_STEPS[text.state().phase]?.(); };
+  /** Move the recording's text along, if there is anything to do and it is
+   *  known what is wanted. */
+  const advance = () => { if (!left && transcription.decided()) TEXT_STEPS[text.state().phase]?.(); };
   const advanceSoon = () => queueMicrotask(advance);
   const changed = () => {
     onChange();
@@ -103,13 +106,14 @@ export function mountVoiceMessage(root, {
     voice.refresh();
     changed();
   };
-  const transcription = watchTranscription(deviceId, recipientChanged);
+  const transcription = watchChosenTranscription(deviceId, recipientChanged);
   const leaveText = text.subscribe(({ phase, code }) => {
     if (phase === "failed" && code === "turned_off") void transcription.refresh();
     advanceSoon();
   });
   const voice = mountComposerVoice(root, {
     ids: { input: inputId }, recorder, availability, offered: () => canSend, readyWords: words.ready, onChange: changed, text, retry: () => void transcribe(),
+    sound: { offered: () => Boolean(deliver) && hears() === true, use: text.keep },
     startOptions: () => (becomesText() || eitherWay() ? { maxMs: TRANSCRIBED_MAX_MS } : undefined),
     expansion: composerExpansionOf(field) || standing(field),
     upload: async (file, base64) => {

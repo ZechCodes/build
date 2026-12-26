@@ -17,8 +17,9 @@
 }
 .alert-panel.is-ask { --alert-tone:var(--ask); }
 /* The rail's footer is capped at the pane, so there the box's rows come first. */
-.rail-footer > .alert-panel { flex:0 1 auto; min-height:84px; }
+.rail-footer > .alert-panel:not(.is-folded, .is-changing) { flex:0 1 auto; min-height:84px; }
 .alert-panel[hidden], .alert-panel [hidden], .alert-card [hidden] { display:none; }
+.alert-panel-content { display:flex; flex-direction:column; min-height:0; }
 .alert-panel-head { flex:none; display:flex; align-items:center; gap:2px; min-height:32px; padding:6px var(--alert-side) 4px; }
 .alert-panel-fold {
   flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:7px; min-height:32px; padding:0 6px;
@@ -26,14 +27,15 @@
   border:0; border-radius:10px; background:none; color:var(--ink); font:inherit; font-size:13px; font-weight:600; cursor:pointer;
 }
 .alert-panel-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.alert-panel-chevron { flex:none; display:inline-flex; color:var(--dim); transition:transform var(--motion-fast) var(--motion-ease); }
+.alert-panel-chevron { flex:none; display:inline-flex; color:var(--dim); }
 .alert-panel-chevron svg { width:14px; height:14px; }
-.alert-panel-fold[aria-expanded="false"] .alert-panel-chevron { transform:rotate(180deg); }
+
 .alert-panel-source {
   flex:none; display:inline-flex; align-items:center; min-height:32px; padding:0 4px; border-radius:8px; color:var(--accent);
   font-size:13px;
 }
 .alert-panel-fold:hover, .alert-panel-source:hover { background:var(--row-hover); }
+.alert-panel-steps[hidden] + .alert-panel-go { margin-inline-start:auto; }
 .alert-panel-steps { flex:none; display:flex; align-items:center; gap:2px; margin-inline-start:auto; }
 /* .mini: a release links styles.css after this sheet, and its .btn.mini padding
    would push the icon off centre (#654). */
@@ -58,6 +60,36 @@
   flex:none; display:inline-grid; place-items:center; width:18px; height:18px; border-radius:999px;
   font-size:12px; line-height:1; font-weight:700;
 }
+
+/* A single button changes between the card heading and the two halves of
+   the pill. The notice remains a separate action alongside the folded button. */
+.alert-panel-pill {
+  display:none; align-items:stretch; height:44px; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums;
+}
+.alert-panel-pill > span { display:grid; place-items:center; box-sizing:border-box; min-width:36px; padding-inline:9px; }
+.alert-panel-pill .alert-panel-count { font-size:14px; }
+.alert-panel.is-folded {
+  width:fit-content; border-radius:23px; align-self:flex-start;
+}
+.is-folded .alert-panel-content { flex-direction:row; align-items:center; }
+.is-folded .alert-panel-head { padding:0; }
+.is-folded .alert-panel-head > :not(.alert-panel-fold), .is-folded .alert-card { display:none; }
+.is-folded .alert-panel-fold { padding:0; margin:0; border-radius:22px; }
+.is-folded .alert-panel-fold:focus-visible { outline-offset:-3px; }
+.is-folded .alert-panel-fold > :not(.alert-panel-pill) { display:none; }
+.is-folded .alert-panel-pill { display:flex; }
+.is-folded .alert-panel-notice { flex:0 1 auto; min-width:0; min-height:44px; margin:0; padding-inline:10px 14px; border:0; }
+.is-folded .alert-panel-notice:focus-visible { outline-offset:-3px; }
+.is-folded .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-pill { border-radius:22px; overflow:hidden; }
+.alert-panel.is-changing { position:relative; }
+.is-changing .alert-panel-content { flex:none; }
+.is-changing .alert-panel-pill { display:flex; position:absolute; inset:0; height:auto; justify-content:space-between; }
+.is-changing .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-pill {
+  right:auto; bottom:auto; height:44px; border-radius:22px; overflow:hidden;
+}
+.is-changing .alert-panel-fold { background:none; }
+.is-changing .alert-panel-fold:focus-visible { outline:none; }
+.alert-panel.is-changing:has(.alert-panel-fold:focus-visible) { outline:2px solid var(--accent); outline-offset:1px; }
 
 .alert-card { min-height:0; min-width:0; display:flex; flex-direction:column; }
 .alert-card-body {
@@ -102,10 +134,20 @@
 .alert-card-actions { flex:none; display:flex; justify-content:flex-end; gap:6px; padding:8px var(--alert-side) 10px; }
 
 @media (any-pointer: coarse) {
-  .alert-panel-fold, .alert-panel-head .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:40px; }
-  .alert-panel-head .btn.mini { width:40px; }
+  .alert-panel-fold, .alert-panel-head .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
+  .alert-panel-head .btn.mini { width:44px; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }
+}
+/* The global .01ms reduced-motion rule otherwise starts a transition on
+   every property, including the old heading padding, for one frame. */
+@media (prefers-reduced-motion: reduce) {
+  .alert-panel, .alert-panel * { transition-property:none; }
+}
+/* Leave the whole question label on the narrowest touch screens. */
+@media (max-width:360px) and (any-pointer: coarse) {
+  .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-fold { gap:4px; padding-inline-end:0; font-size:12px; }
+  .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-chevron { display:none; }
 }
 /* A keyboard or a phone on its side: the answer keeps its row, the words scroll. */
 @media (max-height: 480px) { .alert-panel { max-height:50dvh; } }

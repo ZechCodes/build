@@ -121,7 +121,13 @@ export const taskBodyHtml = (task, context = {}) =>
 export const taskAttachmentsHtml = (attachments, { stateOf } = {}) =>
   attachmentListHtml(attachments, { stateOf, className: "task-page-attachments" });
 
-const whenHtml = (row) => (row.pending ? "<span class=\"task-when\">Sending…</span>" : row.at ? `<span class="task-when" title="${esc(row.at)}">${esc(ageText(row.at))}</span>` : "");
+function whenHtml(row) {
+  if (row.pending) return '<span class="task-when">Sending…</span>';
+  if (!row.at) return "";
+  const age = ageText(row.at);
+  const suffix = row.readers && age.endsWith(" ago") ? " data-ago" : "";
+  return `<span class="task-when" title="${esc(row.at)}"${suffix}>${esc(age)}</span>`;
+}
 
 const reviewVerdictHtml = (opinion, support) => ({
   approve: '<span class="task-review-verdict" data-verdict="approve">Approved</span>',

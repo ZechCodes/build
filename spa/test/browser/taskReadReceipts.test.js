@@ -123,3 +123,13 @@ for (const surface of ["chat", "page"]) {
     }, { width, height: 780, hasTouch });
   }, 30_000);
 }
+
+it('keeps "just now" together when the timestamp has no removable suffix', async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const fresh = { ...initial.timeline[2], created_at: new Date().toISOString(), readers: initial.timeline[1].readers };
+    await mountPendingTask(page, basePath, "page", { initial: { ...initial, timeline: [fresh] } });
+    const when = page.locator(".task-comment-stamp .task-when");
+    expect(await when.textContent()).toBe("just now");
+    expect(await when.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+  }, { width: 320, height: 780, hasTouch: true });
+}, 30_000);

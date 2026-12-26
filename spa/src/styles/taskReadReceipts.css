@@ -6,7 +6,7 @@
   display:flex; flex-wrap:wrap; align-items:center; gap:0 6px;
   font-size:11px; color:var(--secondary); font-variant-numeric:tabular-nums;
 }
-.task-entry-head .task-comment-stamp > .task-when {
+.task-entry-head .task-comment-stamp > .task-when[data-ago] {
   flex:1 1 min-content; white-space:normal; max-height:1lh; overflow:hidden;
 }
 .task-receipt-slot { flex:none; width:4.25em; min-width:max-content; height:1lh; }

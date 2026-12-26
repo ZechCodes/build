@@ -7,6 +7,7 @@ import re
 import whom
 from build_side import folded, letters
 from dory_calls import parse
+from own_words import own_words
 
 FOR_AN_AGENT = {"read": "name", "send_message": "agent"}
 THE_PROJECT_AGENT = re.compile("(?:the |my |our )?project agent")
@@ -30,6 +31,11 @@ class Chosen:
         if not device and before and not self.side.devices_in(r.text): name = f"{agent} on {before}"
         call.arguments = {**call.arguments, key: name}
 
+    def is_the_one(self, name, sent):
+        """Does the name mean the agent that a message went to?"""
+        agent, device = self.agent_and_device(name)
+        return bool(agent) and letters(agent) == letters(sent["agent"]) and device in (None, sent.get("device"))
+
     def the_project_agent(self, r):
         """The one of the request before this one, or that of the open project, or the last one there was."""
         spoken = [call for call in reversed(self.memory.calls) if call.request is not r and call.name in FOR_AN_AGENT and self.is_of_a_project(self.name_in(call))]
@@ -51,6 +57,7 @@ class Chosen:
 
     @staticmethod
     def only_the_message(r, call):
-        """ "Let Mira know that lunch is ready" is a message of "Lunch is ready." """
-        text = str((call.arguments or {}).get("message", ""))
-        if call.name == "send_message" and (rest := whom.repeated(text, r.text)): call.arguments = {**call.arguments, "message": rest}
+        """ "Let Mira know that I'm out" is a message of "I'm out." """
+        if call.name != "send_message" or not call.arguments: return
+        text = str(call.arguments.get("message", ""))
+        call.arguments = {**call.arguments, "message": own_words(whom.repeated(text, r.text) or text, r.text)}

@@ -1,4 +1,6 @@
 """Whom the user has already said they mean, in whole conversations: `python -m unittest test_chosen`."""
+import asyncio
+
 from stand_ins import NOTHING_OPEN, Conversation
 
 BUILDS = {"error": "ambiguous", "hint": "Ask which, then use the ID of that choice.", "choices": [
@@ -68,3 +70,9 @@ class Chosen(Conversation):
         self.replies["pass"] = 'send("Paper Mill", "Tell Mira that lunch is ready.")'
         await self.ask("Tell Paper Mill to pass it on to Mira that lunch is ready.")
         self.assertEqual(self.told()[-1]["text"], "Tell Mira that lunch is ready.")
+
+    async def test_naming_the_same_one_again_changes_nothing(self):
+        await self.choose()
+        await asyncio.sleep(.8)  # Longer than an echo takes.
+        await self.ask("I mean the project agent for Quince on Attic.")
+        self.assertEqual((self.helpers.spoken[-1], len(self.told())), ("Yes, it went to the project agent for Quince on Attic.", 2))

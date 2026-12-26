@@ -1913,8 +1913,8 @@ no voice and logs nothing. The file names either a loopback
 it and its folder belong to the bridge's account and are closed to all others.
 Programs under the same account can still open it. Voice is off for every
 account until its user turns it on and selects an inference device and model in
-App settings → Voice agent. Chromium then has voice controls at the desktop
-header and in the phone tray. Start uses the
+App settings → Voice agent. Chromium then has voice controls in the desktop's
+bottom bar and in the phone tray. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
 its [WebRTC peer](#voice-over-webrtc-1909). The cache can offer Start before the
 device has answered. Pressing it then says so (`voice_unanswered`); only a
@@ -8172,8 +8172,11 @@ The Agents button is an icon and caret at every width, named "Agents in
 {name} · {machine}"; under 560px an open workspace hides the machine's chip with
 the project's name, and that name and the tooltip still say it. A phone's branch
 row with a split button hides the chip the same way. The desktop voice controls
-(`voice-agent.css`) share the row too: beside them the navigation is icons up to
-1000px, and under 760px the project is its icon and the chip hides.
+are not in this row. They stand in `#status-tools`, in `#voice-desktop` left of
+the connection indicator (#674). `layout.css` shortens the console's head by
+`--status-room`, which holds their width while they show, so the terminal tabs
+scroll beside them. On a short bar the source picker narrows first, and the "Was
+that for voice?" question stands over the controls instead of beside them.
 `directoryRailMenu.js` owns the menu:
 opening, closing on a choice, Escape, an outside press or a wider head, and
 where focus goes. The list column's toggle stands at the navigation's end and
@@ -10520,9 +10523,10 @@ after the turn that made it. A phone, and a floating panel under 740 px, show
 one side at a time and are never greyed.
 
 Using a control marked `data-over-shade` is not turning to its side
-(`focusedSide.js`). The toolbar's voice controls carry the mark from when voice
+(`focusedSide.js`). The desktop voice controls carry the mark from when voice
 starts until it is off, so Mute and Stop take the first press and leave the
-reader where they are (#1967).
+reader where they are (#1967). They stand above the page's shade in the bottom
+bar, spared with the nav (`SPARED`); the connection indicator beside them does not.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and

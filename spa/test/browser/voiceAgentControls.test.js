@@ -1,67 +1,15 @@
 import epochGreeting from "../../../fixtures/api/v1/writes/epoch-greeting.json";
 import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
-import { clearFlowPage, flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
+import { clearFlowPage, flowTerminalShim, mountProjectFlow } from "./projectWorkspaceFlowFixture.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { sidePanelAtRest } from "./hostedChatShell.mjs";
+import { action, coveredControls, update, voiceFixture, voiceModules as modules } from "./voiceControlsFixture.mjs";
 
-const modules = {
-  ...projectFlowModules, toolbar: "src/core/toolbar.js", layout: "src/core/layoutController.js",
-  voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
-  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js", settingsAccount: "src/core/settingsAccount.js",
-  http: "src/core/httpConnections.js", tasks: "src/core/trackerCache.js",
-  notify: "src/core/notify.js", toolFrames: "src/core/voiceAgent/toolFrames.js",
-};
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 
-function mountVoiceFixture() {
-  const { voice } = window.__layoutModules;
-  const listeners = new Set();
-  const events = [];
-  let state = {
-    enabled: true, canStart: true, canTakeOver: false, connection: "off", mic: "released",
-    playback: "idle", mode: "open", hold: false, muted: false, pressed: false, inputLevel: 0,
-    outputLevel: 0, error: null, shortcut: null, destination: null, ignored: false,
-  };
-  const update = (patch) => {
-    state = { ...state, ...patch };
-    for (const listen of listeners) listen(state);
-  };
-  const controller = {
-    state: () => state,
-    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    start(options) {
-      events.push(["start", options]);
-      update({ connection: "live", mic: "ready", error: null, canTakeOver: false });
-    },
-    stop() { events.push(["stop"]); update({ connection: "off", hold: false, mic: "released" }); },
-    setMode(mode) { update({ mode, mic: mode === "ptt" ? "muted" : "ready" }); },
-    setShortcut(shortcut) { update({ shortcut }); },
-    setMuted(muted) { update({ muted, mic: muted || state.mode === "ptt" ? "muted" : "ready" }); },
-    answerIgnored() { events.push(["answer"]); update({ ignored: false }); },
-    setHold(hold) { update({ hold, playback: "idle", outputLevel: 0 }); },
-    press(owner) { events.push(["press", owner]); update({ pressed: true, mic: "ready" }); return true; },
-    release(owner) {
-      if (!state.pressed) return;
-      events.push(["release", owner]);
-      update({ pressed: false, mic: state.mode === "ptt" ? "muted" : "ready" });
-    },
-  };
-  window.__voiceFixture = { update, events, dispose: voice.mountVoiceControls(controller) };
-}
-
-async function voiceFixture(page, basePath) {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await mountProjectFlow(page, basePath, { modules, greeting: false });
-  await page.evaluate(() => window.__layoutModules.toolbar.initToolbar());
-  await clearFlowPage(page);
-  await page.evaluate(mountVoiceFixture);
-}
-
-const update = (page, state) => page.evaluate(state => window.__voiceFixture.update(state), state);
 const events = (page) => page.evaluate(() => window.__voiceFixture.events.map(([action]) => action));
-const action = (panel, name) => panel.locator(`[data-voice-action="${name}"]`);
 
 function swipe(page, selector, y) {
   return page.locator(selector).evaluate((element, y) => {
@@ -76,27 +24,14 @@ function swipe(page, selector, y) {
 
 const workspaceHeaderControls = [
   ".tb-project", ".tb-workspace-link", '[data-select="agents"]',
-  "[data-workspace-lock]", '[data-select="workspace-actions"]', '[data-voice-action="stop"]',
+  "[data-workspace-lock]", '[data-select="workspace-actions"]',
 ];
 
-/** The selectors whose control is missing, or is covered at its middle or near its corners.
- *  The machine chip is a pill, so its ends are tried at mid-height. */
-function coveredControls(bar, selectors) {
-  return selectors.filter((selector) => {
-    const control = bar.querySelector(selector);
-    const { left, top, width, height } = control?.getBoundingClientRect() ?? {};
-    if (!width || !height) return true;
-    const inset = control.matches(".chat-head-device") ? height / 2 : 3;
-    const points = [[left + width / 2, top + height / 2], [left + 2, top + inset], [left + width - 2, top + height - inset]];
-    return points.some(([x, y]) => !control.contains(document.elementFromPoint(x, y)));
-  });
-}
-
-it("keeps desktop voice beside cache-backed navigation and keeps a held press through a toolbar redraw", async () => {
+it("keeps desktop voice in the bottom bar and keeps a held press while the page changes", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
     const header = page.locator("#toolbar .toolbar");
-    const controls = header.locator("[data-voice-toolbar]");
+    const controls = page.locator("#voice-desktop");
     const start = action(controls, "start");
     await start.waitFor();
     expect(await header.locator(".chat-head-device").textContent()).toBe("Fixture computer");
@@ -129,6 +64,9 @@ it("keeps desktop voice beside cache-backed navigation and keeps a held press th
     expect(await events(page)).toEqual(["start", "press"]);
     await captureLayout(page, "voice-desktop-push-to-talk-pressed.png");
     await redrawToolbar(page);
+    await page.evaluate(() => window.__flowNavigate({
+      name: "workspace", deviceId: "flow-device", projectId: "p", workspaceId: "child", tab: "changes", sourceId: "code",
+    }));
     expect(await events(page)).toEqual(["start", "press"]);
     expect(await press.evaluate(el => el === document.activeElement)).toBe(true);
     await page.mouse.up();
@@ -147,11 +85,10 @@ it("keeps desktop voice beside cache-backed navigation and keeps a held press th
       window.__layoutModules.toolbar.toolbarRouteChanged();
     });
     await header.locator("[data-workspace-lock]").waitFor();
-    // The head shares its row with the navigation: 825px wide here, then 656px and 575px.
+    // Voice leaves the head alone, so the machine stands wherever the page has room for it.
     for (const width of [1024, 901, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      const chip = width === 1280 ? [".chat-head-device"] : [];
-      await expect.poll(() => header.evaluate(coveredControls, [...chip, ...workspaceHeaderControls]), { message: `${width}px` })
+      await expect.poll(() => header.evaluate(coveredControls, [".chat-head-device", ...workspaceHeaderControls]), { message: `${width}px` })
         .toEqual([]);
       expect(await header.locator(".tb-workspace-link .tb-name").evaluate((name) => name.clientWidth), `${width}px`)
         .toBeGreaterThanOrEqual(40);
@@ -171,23 +108,22 @@ const spokenStatus = (page) => page.locator('.sr-only[role="status"]').filter({ 
 it("asks beside the desktop controls whether ignored speech was for voice", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
-    const header = page.locator("#toolbar .toolbar");
-    const controls = header.locator("[data-voice-toolbar]");
+    const controls = page.locator("#voice-desktop");
     await action(controls, "start").click();
     const answer = action(controls, "answer");
     expect(await answer.isVisible()).toBe(false);
-    for (const width of [1280, 1024, 901]) {
+    for (const width of [1280, 1024, 901, 761]) {
       await page.setViewportSize({ width, height: 800 });
       await update(page, { ignored: false });
       const before = await action(controls, "stop").boundingBox();
       await update(page, { ignored: true });
       expect(await controls.getByText(notice).isVisible()).toBe(true);
-      await expect.poll(() => header.evaluate(coveredControls,
+      await expect.poll(() => page.locator("#status-tools").evaluate(coveredControls,
         ['[data-voice-action="answer"]', '[data-voice-action="mute"]', '[data-voice-action="stop"]']), { message: `${width}px` }).toEqual([]);
       expect(await action(controls, "stop").boundingBox(), `${width}px`).toEqual(before);
-      expect(await header.evaluate((bar) => bar.scrollWidth - bar.clientWidth), `${width}px`).toBeLessThanOrEqual(0);
+      expect(await page.locator(".console-head").evaluate((bar) => bar.scrollWidth - bar.clientWidth), `${width}px`).toBeLessThanOrEqual(0);
       const cut = await controls.getByText(notice).evaluate((words) => words.scrollWidth - words.clientWidth);
-      if (width !== 901) expect(cut, `${width}px`).toBeLessThanOrEqual(0);
+      if (width > 901) expect(cut, `${width}px`).toBeLessThanOrEqual(0);
       await captureLayout(page, `voice-ignored-desktop-${width}.png`);
     }
     expect(await spokenStatus(page)).toBe("Was that for voice? Press Answer to get a reply.");
@@ -217,7 +153,7 @@ async function pressesEnterOnAnswer(page, controls, withdrawn) {
 it("never ends voice when Enter is pressed again after Answer", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
-    const controls = page.locator("#toolbar [data-voice-toolbar]");
+    const controls = page.locator("#voice-desktop");
     await action(controls, "start").click();
     for (const withdrawn of [false, true]) await pressesEnterOnAnswer(page, controls, withdrawn);
     await update(page, { ignored: true });
@@ -287,7 +223,7 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     const controls = tray.locator(".voice-controls");
     await strip.waitFor();
     expect(await page.locator("#toolbar .chat-head-device").textContent()).toBe("Fixture computer");
-    expect(await page.locator("[data-voice-toolbar]").isVisible()).toBe(false);
+    expect(await page.locator("#voice-desktop").isVisible()).toBe(false);
     const visual = strip.locator(".voice-strip-track");
     expect((await visual.boundingBox()).height).toBe(12);
     expect((await strip.boundingBox()).height).toBeGreaterThanOrEqual(44);
@@ -355,9 +291,9 @@ it("keeps every notice off the phone voice strip", async () => {
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
 
-/** Redraw the toolbar, and prove everything but the voice controls is new. */
+/** Redraw the toolbar, and prove it is new. */
 const redrawToolbar = async (page) => {
-  await page.evaluate(() => { document.querySelector("#toolbar .toolbar > :not([data-voice-toolbar])").dataset.drawnBefore = ""; });
+  await page.evaluate(() => { document.querySelector("#toolbar .toolbar > *").dataset.drawnBefore = ""; });
   await page.evaluate(() => window.__layoutModules.toolbar.toolbarRouteChanged());
   expect(await page.locator("#toolbar [data-drawn-before]").count()).toBe(0);
 };
@@ -369,7 +305,7 @@ it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i
     await voiceFixture(page, basePath);
     const phone = width === 375;
     const prefix = phone ? "voice-phone" : "voice-desktop";
-    const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+    const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
     if (phone) await page.locator(".voice-strip").tap();
     await update(page, { destination });
     await action(controls, "start").click();
@@ -403,7 +339,7 @@ const focused = (locator) => locator.evaluate(element => element === document.ac
 /** The voice controls at one width, with the phone tray open. */
 async function shownControls(page, width) {
   if (width === 375) await page.locator(".voice-strip").tap();
-  return page.locator(width === 375 ? "#voice-tray" : "[data-voice-toolbar]");
+  return page.locator(width === 375 ? "#voice-tray" : "#voice-desktop");
 }
 
 it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar redraws at %i px", async (width) => {
@@ -450,11 +386,6 @@ it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar
     await update(page, { connection: "failed", mic: "released", error: "busy" });
     expect(await settings.count()).toBe(0);
     expect(await focused(action(controls, "error"))).toBe(true);
-    if (width === 375) return;
-    await update(page, { connection: "off", error: null });
-    await action(controls, "start").click();
-    await page.evaluate(() => window.__layoutModules.toolbar.stopToolbar());
-    expect(await dialog.count()).toBe(0);
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);
 
@@ -640,7 +571,7 @@ it.each([
     await page.evaluate(mountRuntimeFixture, { kind });
     const phone = width === 375;
     if (phone) await page.locator(".voice-strip").click();
-    const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+    const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
     await controls.getByRole("button", { name: "Start voice" }).click();
     expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats.grants)).toBe(0);
     const disclosure = page.getByRole("dialog", { name: "Start voice" });
@@ -690,7 +621,7 @@ it("keeps the Start dialog through a reconnect that still offers voice, and clos
     await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
     await clearFlowPage(page);
     await page.evaluate(mountRuntimeFixture, { hello: epochGreeting.result });
-    const controls = page.locator("[data-voice-toolbar]");
+    const controls = page.locator("#voice-desktop");
     await controls.getByRole("button", { name: "Start voice" }).click();
     const dialog = page.getByRole("dialog", { name: "Start voice" });
     await dialog.waitFor();
@@ -751,7 +682,7 @@ it.each([1280, 375])("speaks one summary after Hold and once the user stops talk
     await page.evaluate(mountRuntimeFixture);
     const phone = width === 375;
     if (phone) await page.locator(".voice-strip").click();
-    const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+    const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
     await controls.getByRole("button", { name: "Start voice" }).click();
     await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
     await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
@@ -823,7 +754,7 @@ it.each([1280, 375].flatMap((width) => cancellations.map((row) => [...row.slice(
       await page.evaluate(mountRuntimeFixture, { permissions: { create: "ask", message: "ask" }, ...writable });
       const phone = width === 375;
       if (phone) await page.locator(".voice-strip").click();
-      const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+      const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
       await controls.getByRole("button", { name: "Start voice" }).click();
       await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
       await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
@@ -864,7 +795,7 @@ it("lets the keyboard scroll the whole text that voice asks about", async () => 
       agentIdentities: { "project-pin": { thread_id: "thread-project-pin" } } });
     await clearFlowPage(page);
     await page.evaluate(mountRuntimeFixture, { permissions: { create: "ask" }, ...writable });
-    await page.locator("[data-voice-toolbar]").getByRole("button", { name: "Start voice" }).click();
+    await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
     await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
     await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
     await page.evaluate((body) => window.__voiceRuntimeEvidence.receive({

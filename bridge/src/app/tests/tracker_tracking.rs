@@ -1995,3 +1995,39 @@ fn the_prompt_says_a_notice_is_one_line_and_where_to_answer() {
         );
     }
 }
+
+#[test]
+fn comment_readers_survive_untracking_on_whole_and_paged_task_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project_id) = tracked(tmp.path());
+    let (_, watcher) = coding_agent(&mut state, &project_id, "Build checks");
+    let id = task_id(&filed(&mut state, &project_id, "Review"));
+    assert_eq!(
+        set_task_tracking(&mut state, &id, &watcher, true)["ok"],
+        true
+    );
+    let posted = state.handle(req("tasks.comment", json!({"task_id":id,"body":"Ready"})));
+    assert_eq!(posted["ok"], true, "{posted:?}");
+    let readers = json!([{"agent_id":watcher,"name":"Build checks","read_at":null}]);
+    assert_eq!(posted["result"]["comment"]["readers"], readers);
+    assert_eq!(
+        set_task_tracking(&mut state, &id, &watcher, false)["ok"],
+        true
+    );
+    let paged = json!({"task_id":id,"timeline_paged":true});
+    let with_secrets: crate::api::v1::tasks::TaskSecretDetail =
+        serde_json::from_value(state.tasks_secret_detail(&paged).unwrap()).unwrap();
+    for detail in [
+        state.handle(req("tasks.get", json!({"task_id":id})))["result"].clone(),
+        state.handle(req("tasks.get", paged))["result"].clone(),
+        json!(with_secrets),
+    ] {
+        let comment = detail["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["type"] == "comment")
+            .unwrap();
+        assert_eq!(comment["readers"], readers);
+    }
+}

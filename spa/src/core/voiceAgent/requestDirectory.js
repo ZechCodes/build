@@ -30,9 +30,11 @@ const ALERTS = {
 
 const keptAs = ({ answeredBy }) => answeredBy === "alert" ? ALERTS : COMMENTS;
 
-export function requestDirectory({ pending, resolve, isAsking, ids, memory, lifetime, scope }) {
+export function requestDirectory({ pending, resolve, isShared, isAsking, ids, memory, lifetime, scope }) {
   async function byId(id) {
     const named = ids.rowOf(id);
+    // Not even its outcome is told of a device the user has stopped sharing.
+    if (!isShared(named)) return about("request_unavailable");
     const { rows, unread } = await pending.of(named);
     if (unread.length) return about("request_not_read");
     const found = resolveVoiceTarget(id, { rows, kinds: ["requests"], ids });

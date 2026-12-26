@@ -13,6 +13,7 @@
   border:1px solid var(--alert-edge); border-radius:14px; color:var(--ink);
   /* It floats over the conversation: raised, tinted and edged by its kind. */
   background:color-mix(in srgb, var(--alert-tone) var(--alert-tint), var(--raised)); box-shadow:0 6px 20px var(--shadow);
+  --alert-pill-height:20px; --alert-pill-gap:4px;
   --alert-tone:var(--accent); --alert-tint:7%; --alert-edge:color-mix(in srgb, var(--alert-tone) 65%, var(--line));
 }
 .alert-panel.is-ask { --alert-tone:var(--ask); }
@@ -64,28 +65,31 @@
 /* A single button changes between the card heading and the two halves of
    the pill. The notice remains a separate action alongside the folded button. */
 .alert-panel-pill {
-  display:none; align-items:stretch; height:44px; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums;
+  display:none; align-items:stretch; height:var(--alert-pill-height); font-size:12px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums;
 }
-.alert-panel-pill > span { display:grid; place-items:center; box-sizing:border-box; min-width:36px; padding-inline:9px; }
-.alert-panel-pill .alert-panel-count { font-size:14px; }
+.alert-panel-pill > span { display:grid; place-items:center; box-sizing:border-box; min-width:20px; padding-inline:5px; }
 .alert-panel.is-folded {
-  width:fit-content; border-radius:23px; align-self:flex-start;
+  width:fit-content; border-radius:11px; align-self:flex-start; overflow:visible;
+  margin-bottom:var(--alert-pill-gap); box-shadow:0 1px 3px var(--shadow);
 }
 .is-folded .alert-panel-content { flex-direction:row; align-items:center; }
-.is-folded .alert-panel-head { padding:0; }
+.is-folded .alert-panel-head { padding:0; min-height:0; }
 .is-folded .alert-panel-head > :not(.alert-panel-fold), .is-folded .alert-card { display:none; }
-.is-folded .alert-panel-fold { padding:0; margin:0; border-radius:22px; }
-.is-folded .alert-panel-fold:focus-visible { outline-offset:-3px; }
+.is-folded .alert-panel-fold, .is-folded .alert-panel-notice {
+  min-height:0; height:var(--alert-pill-height); margin:0; padding:0; border-radius:999px;
+}
+.is-folded .alert-panel-fold:focus-visible, .is-folded .alert-panel-notice:focus-visible { outline-offset:-2px; }
 .is-folded .alert-panel-fold > :not(.alert-panel-pill) { display:none; }
-.is-folded .alert-panel-pill { display:flex; }
-.is-folded .alert-panel-notice { flex:0 1 auto; min-width:0; min-height:44px; margin:0; padding-inline:10px 14px; border:0; }
-.is-folded .alert-panel-notice:focus-visible { outline-offset:-3px; }
-.is-folded .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-pill { border-radius:22px; overflow:hidden; }
+.is-folded .alert-panel-pill { display:flex; border-radius:999px; overflow:hidden; }
+.is-folded .alert-panel-notice {
+  flex:0 1 auto; min-width:0; padding-inline:8px; gap:6px; border:0; font-size:12px; line-height:1; white-space:nowrap;
+}
+.is-folded [data-alert-notice] { overflow:hidden; text-overflow:ellipsis; }
 .alert-panel.is-changing { position:relative; }
 .is-changing .alert-panel-content { flex:none; }
 .is-changing .alert-panel-pill { display:flex; position:absolute; inset:0; height:auto; justify-content:space-between; }
 .is-changing .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-pill {
-  right:auto; bottom:auto; height:44px; border-radius:22px; overflow:hidden;
+  right:auto; bottom:auto; height:var(--alert-pill-height); border-radius:999px; overflow:hidden;
 }
 .is-changing .alert-panel-fold { background:none; }
 .is-changing .alert-panel-fold:focus-visible { outline:none; }
@@ -136,6 +140,16 @@
 @media (any-pointer: coarse) {
   .alert-panel-fold, .alert-panel-head .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
   .alert-panel-head .btn.mini { width:44px; }
+  /* Stop at the composer and at the seam between the two buttons. Borrow
+     the rest from the space above, leaving any controls there on top. */
+  .is-folded .alert-panel-fold, .is-folded .alert-panel-notice { position:relative; }
+  .is-folded .alert-panel-fold::after, .is-folded .alert-panel-notice::after {
+    content:""; position:absolute; height:44px; bottom:calc(-1px - var(--alert-pill-gap)); inset-inline:-8px;
+  }
+  .is-folded .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-fold::after { inset-inline-end:0; }
+  .is-folded .alert-panel-notice::after { inset-inline-start:0; }
+  .task-chat-scroll:has(+ .alert-panel.is-folded) :is(.task-chat-run, .task-chat-event a) { position:relative; z-index:1; }
+  .agent-observation-host:has(~ .alert-panel.is-folded), .task-comment-bar-actions:has(+ .alert-panel.is-folded) [data-task-comment-review] { z-index:1; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }
 }

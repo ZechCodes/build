@@ -48,29 +48,31 @@ function shareTaken({ used_bytes: used, available_bytes: available }) {
   return used / (used + available);
 }
 
-const olderNote = (age) => (age > STALE_AFTER_MS ? `Last measured ${agoText(age)}` : "");
+/** `updated` gives the age of the newest reading for all of them, so a reading
+ *  says its own only when that line would make it look newer than it is. */
+const olderNote = (age, newest) => (age - newest > STALE_AFTER_MS ? `Last measured ${agoText(age)}` : "");
 
 const joined = (...parts) => parts.filter(Boolean).join(" · ");
 
 /** One of the readings: `percent` and `text` are null when there is no number. */
-function measured(percent, text, reason, age) {
+function measured(percent, text, reason, age, newest) {
   const known = percent !== null;
-  return { percent, text: known ? text : null, age, note: joined(NOTES[reason] || (known ? "" : NOTES.warming_up), known && olderNote(age)) };
+  return { percent, text: known ? text : null, age, note: joined(NOTES[reason] || (known ? "" : NOTES.warming_up), known && olderNote(age, newest)) };
 }
 
-function cpuOf(held, now) {
+function cpuOf(held, now, newest) {
   const { busy_percent: busy, sampled_at: at, unavailable } = held.reading.cpu || {};
   const percent = isNumber(busy) ? Math.round(busy) : null;
-  return measured(percent, `${percent}%`, unavailable, sampleAgeMs(held, at, now));
+  return measured(percent, `${percent}%`, unavailable, sampleAgeMs(held, at, now), newest);
 }
 
-function memoryOf(held, now) {
+function memoryOf(held, now, newest) {
   const { used_bytes: used, total_bytes: total, sampled_at: at, unavailable } = held.reading.memory || {};
   const percent = isNumber(used) && total > 0 ? Math.round((used / total) * 100) : null;
-  return measured(percent, `${memoryText(used)}/${memoryText(total)} GB`, unavailable, sampleAgeMs(held, at, now));
+  return measured(percent, `${memoryText(used)}/${memoryText(total)} GB`, unavailable, sampleAgeMs(held, at, now), newest);
 }
 
-function driveOf(drive, held, now) {
+function driveOf(drive, held, now, newest) {
   const share = shareTaken(drive);
   const age = sampleAgeMs(held, drive.sampled_at, now);
   const known = share !== null;
@@ -83,7 +85,7 @@ function driveOf(drive, held, now) {
     age,
     text: known ? `${percent}%` : null,
     detail: known ? `${driveSizeText(drive.used_bytes)} used, ${driveSizeText(drive.available_bytes)} free` : "",
-    note: joined(DRIVE_NOTES[drive.status] || (known ? "" : NOTES.warming_up), known && olderNote(age)),
+    note: joined(DRIVE_NOTES[drive.status] || (known ? "" : NOTES.warming_up), known && olderNote(age, newest)),
   };
 }
 
@@ -104,16 +106,18 @@ function diskSummary(drives, fullest, drivesNote) {
   return { label: unread.length === 1 ? unread[0].label : "", text: null, note: joined(...reasons) };
 }
 
-const newestAge = (ages) => {
-  const known = ages.filter((age) => age !== null);
+function newestAge(held, now) {
+  const { cpu, memory, disks } = held.reading;
+  const samples = [cpu, memory, ...(disks?.drives || [])];
+  const known = samples.map((sample) => sampleAgeMs(held, sample?.sampled_at, now)).filter((age) => age !== null);
   return known.length ? Math.min(...known) : null;
-};
+}
 
 const ageText = (age) => (age > STALE_AFTER_MS ? `Last reading ${agoText(age)}` : `Updated ${agoText(age)}`);
 
-function drivesOf(held, now) {
+function drivesOf(held, now, newest) {
   const { drives: listed = [], partial, unavailable } = held.reading.disks || {};
-  const drives = listed.map((drive) => driveOf(drive, held, now));
+  const drives = listed.map((drive) => driveOf(drive, held, now, newest));
   const reason = NOTES[unavailable] || (drives.length ? "" : NOTES.warming_up);
   const drivesNote = joined(reason, partial && "Some storage couldn’t be matched to a drive");
   const fullest = fullestOf(drives);
@@ -127,15 +131,12 @@ function drivesOf(held, now) {
  */
 export function deviceReadings(held, served, now = Date.now()) {
   if (!held) return { message: served === false ? "Update the bridge to see usage" : "No reading yet" };
-  const cpu = cpuOf(held, now);
-  const memory = memoryOf(held, now);
-  const disks = drivesOf(held, now);
-  const age = newestAge([cpu.age, memory.age, ...disks.drives.map((drive) => drive.age)]);
+  const age = newestAge(held, now);
   return {
     message: null,
-    cpu,
-    memory,
-    ...disks,
+    cpu: cpuOf(held, now, age),
+    memory: memoryOf(held, now, age),
+    ...drivesOf(held, now, age),
     stale: age === null || age > STALE_AFTER_MS,
     updated: age === null ? "No reading yet" : ageText(age),
     outdated: served === false ? "Update the bridge to refresh usage" : "",

@@ -71,7 +71,7 @@ vi.mock("../src/core/deviceContexts.js", () => ({
   },
   routeContext: () => null,
 }));
-vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed }));
+vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed, subscribeFeed: () => () => {} }));
 import { renderDeviceSettings } from "../src/views/deviceSettings.js";
 import { mountConnectionStatus, unmountConnectionStatus } from "../src/connectionStatus.js";
 import { readCachedDevices } from "../src/devices.js";
@@ -300,11 +300,12 @@ describe("the machine's own panels", () => {
     expect((await readCached(deviceSettingsAddress("other"))).value.projects_dir).toBe("/announced-projects");
   });
 
-  it("leaves the machine's projects to its overview", async () => {
+  it("keeps the machine's projects and their folder in one category, and only its name in General", async () => {
     await renderDeviceSettings();
-    await vi.waitFor(() => expect(document.querySelector("#defaultharness")?.value).toBe("claude"));
-    expect(document.querySelector("[data-device-projects]")).toBeNull();
-    expect(session.call).not.toHaveBeenCalledWith("project.list");
+    const category = (id) => document.querySelector(`[data-settings-category="${id}"]`);
+    expect(category("projects").querySelector("[data-device-projects]")).not.toBeNull();
+    expect(category("projects").querySelector("#device-projects-path")).not.toBeNull();
+    expect(category("general").querySelector("a, #device-projects-path")).toBeNull();
   });
 
   it("mounts the agent modes, default harness and isolation panels over the same connection", async () => {
@@ -880,11 +881,13 @@ describe("webhooks on this machine", () => {
   const listed = webhookContract.methods["webhooks.list"].result;
 
   it("offers no webhooks until this machine's bridge has advertised them", async () => {
+    const rpc = vi.fn(async () => ({ projects: [] }));
+    knownDeviceContext.mockImplementation(() => ({ rpc }));
     await renderDeviceSettings();
     const panel = document.querySelector("#device-webhooks-panel");
     await vi.waitFor(() => expect(panel.textContent).toContain("Webhooks appear here once"));
     expect(panel.querySelector("button, [data-webhook-row]")).toBeNull();
-    expect(knownDeviceContext).not.toHaveBeenCalled();
+    expect(rpc.mock.calls.filter(([method]) => method.startsWith("webhooks."))).toEqual([]);
   });
 
   it("paints the cached device-wide list and asks through the machine's context", async () => {

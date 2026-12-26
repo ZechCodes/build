@@ -24,3 +24,8 @@ export const projectSettingsLinkId = (deviceId, projectId) =>
 
 export const projectSettingsSection = (section) => PROJECT_SETTINGS_SECTIONS.has(section) ? section : "general";
 export const isProjectSettings = (route) => route?.name === "project" && route.tab === PROJECT_SETTINGS;
+
+/** The pages to offer, as `[id, label]`. One for a feature the device's bridge
+ *  has not advertised is offered only while it is the page that stands. */
+export const offeredProjectSections = (selected, supports) =>
+  [...PROJECT_SETTINGS_SECTIONS].filter(([id]) => id === selected || id !== "webhooks" || supports.webhooks);

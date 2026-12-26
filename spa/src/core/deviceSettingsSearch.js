@@ -4,8 +4,8 @@ import { setting, settingElsewhere, settingsSearch } from "./settingsSearch.js";
 
 const SETTINGS = [
   setting("general", "Device label", "#device-label", "name rename machine title"),
-  setting("general", "Projects folder", "#device-projects-change", "directory path clone repositories location"),
-  setting("general", "Projects on this device", "#device-projects-overview", "add project list overview drives usage"),
+  setting("projects", "Projects on this device", "#newrepo", "add project new environment list path branch sources"),
+  setting("projects", "Projects folder", "#device-projects-change", "directory path clone repositories location"),
   setting("connection", "Connection type", "#device-transport", "webrtc https transport relay direct"),
   setting("connection", "Bridge address", "#device-bridge-url, [data-http-remove]", "url https personal tunnel remove"),
   setting("connection", "Browser network permission", "[data-http-permission]", "local network access allow"),
@@ -18,7 +18,7 @@ const SETTINGS = [
   setting("tasks", "Watch tasks agents file", "#watchagenttasks", "follow notify tracker"),
   setting("workspaces", "Idle threshold", "#workspaceidlehours", "quiet hours inactive"),
   setting("workspaces", "Prune build output", "#workspaceprune", "disk space clean target reclaim"),
-  settingElsewhere("App settings › Transcription", appSettingsRoute("transcription"),
+  settingElsewhere("App settings", "Transcription", appSettingsRoute("transcription"),
     "Transcription", "#transcription-mode", "recordings into text voice dictation speech whisper transcriber"),
   setting("webhooks", "Webhooks", "#device-webhooks-panel button", "hooks http calls inbound events"),
   setting("updates", "Bridge updates", "[data-bridge-check]", "version upgrade install release check"),

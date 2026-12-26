@@ -58,13 +58,15 @@ Wire 3.73.0.
 - Work assigned to you is followed, so its messages reach you. After the update
   this includes unfinished tasks you already had. Tasks you stopped watching stay
   muted (#533, #559).
-- Recordings can become text. In a device's settings, Transcription picks when
-  (off, when the model can't take audio, or always) and what does it: a server
+- Recordings can become text. App settings › Transcription picks when (off, when
+  the model can't take audio, or always) and which of your devices does it, for
+  every chat and task in this browser. If that device can't be reached, the
+  recording is kept and no other device is used (#673). The device can use a server
   with OpenAI's `/v1/audio/transcriptions`, or a program on the machine. After
   Stop the text joins the draft to edit and send (#556, wire 3.72.0).
 - Build can download its own transcription engine, so recordings become text on
   your machine with no server or program to set up. Install, cancel or remove it
-  in the device's Transcription settings. It understands English only, and the
+  in App settings › Transcription. It understands English only, and the
   download is over 140 MB (#557, wire 3.73.0).
 - Attachments open in a preview: PDFs, text, code, Markdown and HTML. A text file
   over 1 MiB shows only its first part, and Download still gives the whole file

@@ -4,7 +4,7 @@ import { clearFlowPage, mountProjectFlow, projectFlowModules } from "./projectWo
 export const voiceModules = {
   ...projectFlowModules, toolbar: "src/core/toolbar.js", layout: "src/core/layoutController.js",
   voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
-  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js",
+  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js", settingsAccount: "src/core/settingsAccount.js",
   http: "src/core/httpConnections.js", tasks: "src/core/trackerCache.js",
   notify: "src/core/notify.js", toolFrames: "src/core/voiceAgent/toolFrames.js",
 };

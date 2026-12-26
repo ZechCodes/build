@@ -30,14 +30,17 @@ import { routeChanged } from "./core/cacheSync.js";
 import { canAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged, resetDeviceContexts } from "./core/deviceContexts.js";
 import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
 import { appSettingsCategory, isAppSettings, isAppSettingsIndex } from "./core/appSettingsRoute.js";
-import { deviceSettingsCategory, isDeviceSettingsIndex, sameDeviceSettings } from "./core/deviceSettingsRoute.js";
+import {
+  deviceProjectsRoute, deviceSettingsCategory, isDeviceProjectList, isDeviceSettings, isDeviceSettingsIndex, openDeviceProject, sameDeviceSettings,
+} from "./core/deviceSettingsRoute.js";
 import { isDeviceDashboard } from "./core/deviceDashboardRoute.js";
 import {
   arriveAtEntry, focusPageUnder, forgetDeviceDialog, isOnDeviceDialog, leaveDeviceDialog, pageHash, pushDeviceDialog, replacePage,
 } from "./core/deviceDialogHistory.js";
-import { isProjectSettings } from "./core/projectSettingsRoute.js";
+import { isProjectSettings, projectSettingsLinkId } from "./core/projectSettingsRoute.js";
+import { elementById, returnFocus } from "./core/returnFocus.js";
 import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeSettingsHistory } from "./core/settingsHistory.js";
-import { routeProjectKey } from "./core/deviceKey.js";
+import { deviceKey, routeProjectKey } from "./core/deviceKey.js";
 import {
   focusSettingsHeading, focusSettingsSection, restoreProjectSettingsTrigger,
   leaveProjectSettings, projectSettingsOrigin, rememberProjectSettingsRail,
@@ -376,11 +379,19 @@ export function replaceChatSelection(place) {
 
 // A deleted project may still be named by a Back or Forward entry.
 const deletedProjects = new Set();
-const survivingRoute = route => deletedProjects.has(routeProjectKey(route)) ? { name: "inbox" } : route;
+const openProjectKey = route => {
+  const opened = openDeviceProject(route);
+  return opened ? deviceKey(route.id, opened.projectId) : routeProjectKey(route);
+};
+const withoutProject = route => isDeviceSettings(route) ? deviceProjectsRoute(route.id) : { name: "inbox" };
+const survivingRoute = route => deletedProjects.has(openProjectKey(route)) ? withoutProject(route) : route;
 
-export function returnAfterProjectDeletion(route) {
+/** `leave` is the way off the page of the project, for a page that is not the
+ *  project's own. */
+export function returnAfterProjectDeletion(route, leave) {
   deletedProjects.add(routeProjectKey(route));
   if (survivingRoute(App.route) === App.route) return;
+  if (leave) return leave();
   const origin = routeFromHash(projectSettingsOrigin());
   if (survivingRoute(origin) === origin && leaveProjectSettings()) return;
   return go({ name: "inbox" });
@@ -404,6 +415,9 @@ export function markRoute(route, { automaticReviewOpening = false, preserveHash 
   rememberChatHistory(App.route);
 }
 
+/** A settings page has one link; an older one to it is written again as that. */
+const isSettingsPage = (route) => (isProjectSettings(route) || isDeviceSettings(route)) && Boolean(route.section);
+
 /** The route of the page the URL names, or of the one under the Device dialog.
  *
  *  A pre-redesign `term-<n>` URL also names a terminal, and the canonical URL
@@ -423,7 +437,7 @@ function readRoute() {
   if (surviving !== requested) replacePage(null, hashFromRoute(surviving));
   const route = restoreProjectSettingsRail(App.route, surviving);
   const settings = route.name === "resolve" ? route.route : route;
-  if (isProjectSettings(settings) && settings.section) {
+  if (isSettingsPage(settings)) {
     const canonical = hashFromRoute(settings);
     if (canonical !== hash) replacePage(history.state, canonical);
   }
@@ -559,7 +573,16 @@ const SETTINGS_SURFACES = [
   { stays: sameDeviceSettings, isIndex: isDeviceSettingsIndex, category: deviceSettingsCategory },
 ];
 
+/** Back from a project to its device's list lands on that project's row. */
+function returnToProjectRow(previous, route) {
+  const left = sameDeviceSettings(previous, route) && isDeviceProjectList(route) && openDeviceProject(previous);
+  if (!left) return false;
+  returnFocus(() => elementById(projectSettingsLinkId(previous.id, left.projectId)));
+  return true;
+}
+
 function returnFromSettings(previous, route) {
+  if (returnToProjectRow(previous, route)) return;
   const surface = SETTINGS_SURFACES.find(({ stays }) => stays(previous, route));
   if (surface?.isIndex(route)) focusSettingsSection(surface.category(previous));
   else if (!surface && settingsReturn()) restoreSettingsTrigger();

@@ -31,7 +31,7 @@ const chooseBuiltIn = () => {
 async function mount(first, serves = ENGINE) {
   status = first;
   await rememberDeviceMethodSupport("d1", serves);
-  document.body.innerHTML = `<div id="host">${transcriptionPanelHtml()}</div>`;
+  document.body.innerHTML = `<div id="host">${transcriptionPanelHtml("Laptop")}</div>`;
   host = document.querySelector("#host");
   mountTranscription(host, { callRpc: call, deviceId: "d1", deviceName: () => "Laptop", pollMs: 5 });
   await vi.waitFor(() => expect(panelLine("unavailable")).toBe(""));
@@ -117,13 +117,13 @@ describe("the built-in transcriber", () => {
 
   it("offers nothing on a machine it is not built for", async () => {
     await mount({ ...ABSENT, offer: null });
-    await vi.waitFor(() => expect(line("message")).toBe("Build has no transcription engine for this machine."));
+    await vi.waitFor(() => expect(line("message")).toBe("Build has no transcription engine for Laptop."));
     expect(offered()).toEqual([]);
   });
 
   it("asks an older machine to update, and asks it nothing", async () => {
     await mount(ABSENT, ["transcription.start"]);
-    await vi.waitFor(() => expect(line("message")).toBe("Update Build on this device to use this transcriber."));
+    await vi.waitFor(() => expect(line("message")).toBe("Update Build on Laptop to use this transcriber."));
     expect(offered()).toEqual([]);
     expect(asked("transcription.engine_status")).toEqual([]);
   });
@@ -132,7 +132,7 @@ describe("the built-in transcriber", () => {
     await mount(at("installed"));
     find("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     await vi.waitFor(() => expect(panelLine("status")).toBe("Saved."));
-    expect(asked("transcription.configure")).toEqual([{ mode: "off", transcriber: "built_in" }]);
+    expect(asked("transcription.configure")).toEqual([{ transcriber: "built_in" }]);
     expect(line("message")).toBe("Installed on Laptop.");
   });
 

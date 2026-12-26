@@ -32,7 +32,8 @@ const PANELS = {
   transcribing: `${DISCARD}<span class="composer-voice-busy" aria-hidden="true"></span>
     <span class="composer-voice-words"></span>`,
   failed: `${DISCARD}<span class="composer-voice-words is-error"></span>
-    <button type="button" class="btn mini" data-voice="retry">Retry</button>`,
+    <span class="composer-voice-choices"><button type="button" class="btn mini" data-voice="sound" hidden>Use the sound</button>
+    <button type="button" class="btn mini" data-voice="retry">Retry</button></span>`,
 };
 /** Where the focus goes when the control that had it is gone. Never Discard,
  *  which a second press of the same key would set off: a state with nothing
@@ -91,6 +92,7 @@ const DEFAULTS = {
   text: NO_TEXT,
   startOptions: () => undefined,
   retry: () => {},
+  sound: { offered: () => false, use: () => {} },
   onChange: () => {},
   onError: () => {},
   now: Date.now,
@@ -106,11 +108,12 @@ const DEFAULTS = {
  * `readyWords` is read out for a recording that stopped.
  * `onChange()` hears every phase change, so the primary button can repaint.
  * `text` is the recording's text on its way, `retry()` asks for it again, and
- * `startOptions()` is what the recorder is started with.
+ * `startOptions()` is what the recorder is started with. `sound.use()` leaves a
+ * recording whose text failed as sound, where `sound.offered()`.
  */
 export function mountComposerVoice(root, options) {
   const {
-    ids, recorder, expansion, upload, availability, offered, readyWords, text, startOptions, retry,
+    ids, recorder, expansion, upload, availability, offered, readyWords, text, startOptions, retry, sound,
     onChange, onError, now, watch, createUrl, revokeUrl,
   } = { ...DEFAULTS, ...options };
   const parts = composerPartIds(ids.input);
@@ -165,8 +168,15 @@ export function mountComposerVoice(root, options) {
       };
     },
     transcribing: (state) => words(workingWords(state)),
-    failed: () => words(text.state().message),
+    failed() {
+      offerSound();
+      return words(text.state().message);
+    },
   };
+  function offerSound() {
+    const button = panel.querySelector("[data-voice=sound]");
+    if (button) button.hidden = !sound.offered();
+  }
   function words(message) {
     panel.querySelector(".composer-voice-words").textContent = message;
     spoken.textContent = message;
@@ -247,6 +257,7 @@ export function mountComposerVoice(root, options) {
     if (target.closest("[data-voice=discard]")) recorder.discard();
     if (target.closest("[data-voice=stop]")) void recorder.stop();
     if (target.closest("[data-voice=retry]")) retry();
+    if (target.closest("[data-voice=sound]")) sound.use();
   });
   const stops = [recorder.subscribe(paint), text.subscribe(() => { if (recorder.state().phase === "ready") paint(); })];
   paint();
@@ -257,8 +268,11 @@ export function mountComposerVoice(root, options) {
     say(message) { spoken.textContent = message; },
     discard: () => recorder.discard(),
     /** The recipient changed: the recording stays, the microphone's own
-     *  availability is asked again. */
-    refresh: () => paintMic(recorder.state()),
+     *  availability and a failed one's choices are asked again. */
+    refresh() {
+      paintMic(recorder.state());
+      offerSound();
+    },
     /** Upload the reviewed recording and answer its descriptor, or null when
      *  there is none. A retried send reuses the upload that already landed. */
     async attachment() {

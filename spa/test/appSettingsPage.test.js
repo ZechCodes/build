@@ -82,7 +82,7 @@ describe("the App settings page", () => {
   it("links to every category and mounts each one", async () => {
     await visit(settings());
     const links = [...root().querySelectorAll("[data-settings-section]")];
-    expect(links).toHaveLength(10);
+    expect(links).toHaveLength(11);
     for (const { dataset: { settingsSection }, hash, textContent } of links.map((link) => ({ dataset: { ...link.dataset }, hash: link.hash, textContent: link.textContent }))) {
       expect(hash).toBe(`#/account/settings/${settingsSection}`);
       await visit(settings(settingsSection));

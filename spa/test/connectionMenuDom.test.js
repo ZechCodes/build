@@ -133,6 +133,13 @@ describe("machine readings in the connection menu", () => {
     expect(readings("a")).toBe("No reading yet");
   });
 
+  it("says how old an offline device's reading is once", async () => {
+    await writeDeviceMetrics("b", reading, Date.now() - 12 * 60_000);
+    await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
+    expect(readings("b")).toContain("Last reading 12 min ago");
+    expect(readings("b").match(/min ago/g)).toHaveLength(1);
+  });
+
   const unread = (status) => ({ id: "drv_archive", label: "Archive", status, used_bytes: null, available_bytes: null, sampled_at: null });
   const withDisks = (disks) => ({ ...reading, disks: { ...reading.disks, partial: false, ...disks } });
 

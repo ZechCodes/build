@@ -80,10 +80,10 @@ const rowHtml = (row, ui) => `<div class="srow inbox-entry project-row${row.mute
 
 /** A project nobody has cut a workspace in yet. That is the first state of
  *  every project, not a broken one, so the page says what to do about it and
- *  points at the control that does it: the Agents menu in the bar. */
+ *  names the control that does it: the Agents menu in the project's bar. */
 const emptyHtml = () => `<div class="empty project-empty">
     <h2>No workspaces yet</h2>
-    <p>Create one from the Agents menu above: each is a separate checkout of the project sources.</p>
+    <p>Create one from the project’s Agents menu: each is a separate checkout of the project sources.</p>
   </div>`;
 
 /** One of the two filters (#167), as first stood up; `paintFilters` says

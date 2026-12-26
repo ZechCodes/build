@@ -151,7 +151,7 @@ describe("the composer's voice mode", () => {
     says({ phase: "working" });
     expect(controls()).toEqual(["discard"]);
     says({ phase: "failed", message: "No answer." });
-    expect(controls()).toEqual(["discard", "retry"]);
+    expect(controls()).toEqual(["discard", "sound", "retry"]);
     for (const state of ["working", "failed"]) {
       says({ phase: state, message: "" });
       expect(part("voice").firstElementChild).toBe(control("discard"));

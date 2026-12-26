@@ -274,7 +274,6 @@ it.each([
 }, 30_000);
 
 const callerOrigins = [
-  { name: "Device Projects", hash: "#/device/flow-device/overview", row: "#projlist a.projsettings" },
   { name: "Account Environments", hash: "#/account/environments", row: '[data-environments-device="flow-device"] [data-environment-project="p"]' },
 ];
 const background = "#/device/other-device/project/p/changes?source=docs";

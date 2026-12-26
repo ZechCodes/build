@@ -8,7 +8,8 @@ import { deviceTransportFor, onHttpPreferencesChanged } from "../httpConnections
 import { subscribeCache } from "../localCache.js";
 import { mountBuildVoiceTools } from "./buildTools.js";
 import { installVoiceSession, voiceController } from "./controller.js";
-import { captureVoiceSettingsAccount, watchVoiceSettings } from "./settings.js";
+import { captureSettingsAccount } from "../settingsAccount.js";
+import { watchVoiceSettings } from "./settings.js";
 import { mountVoiceLifecycle, voicePhoneDetector } from "./lifecycle.js";
 import { captureVoiceAuthority } from "./authority.js";
 import { mountSpokenUpdates } from "./spokenUpdates.js";
@@ -25,7 +26,7 @@ export function resetVoiceRuntime() {
 
 export function mountVoiceRuntime() {
   resetVoiceRuntime();
-  const account = captureVoiceSettingsAccount();
+  const account = captureSettingsAccount();
   if (!account || !voiceProofBrowser()) return;
   let active = true;
   const current = () => active && account.current();

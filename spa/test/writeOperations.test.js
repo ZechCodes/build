@@ -89,6 +89,28 @@ describe('write recovery protocol', () => {
     expect(session.callRaw.mock.calls.some(([method])=>method==='tasks.update')).toBe(false);
     await service.close();
   });
+  it('retains a queued reply as unapplied when the current greeting lacks reply support', async () => {
+    const { service, session, cache } = setup(async (method, params) => {
+      if (method === 'writes.status') {
+        return { operations: params.operation_ids.map(operation_id => ({ operation_id, state: 'not_found' })) };
+      }
+      return method === 'writes.subscribe' ? { operations: [] } : ack('pending-reply');
+    });
+    const params = { body: 'queued reply', reply_to: 'original' };
+    await cache.put({
+      operationId: 'pending-reply', request: { method: 'thread.post', params }, revision: 0, state: 'queued',
+      journalIncarnation: 'journal-A', acknowledged: false, draft: { body: params.body },
+    });
+    await service.bind({ session, greeting: { ...greeting, ack_confirm_methods: ['thread.post'] } });
+
+    expect(cache.rows.get('pending-reply')).toMatchObject({
+      state: 'failed', request: { params }, draft: { body: params.body },
+      confirmation: { effect: 'unapplied', error: { code: 'unsupported_feature' } },
+    });
+    expect(session.callRaw).not.toHaveBeenCalledWith('thread.post', expect.anything(), expect.anything());
+    await service.close();
+  });
+
   it('quarantines another journal without sending its intent', async()=>{
     const {service,cache,session,bind}=setup(async()=>({operations:[]}));
     await cache.put({operationId:'old',request:{method:'tasks.update',params:{}},revision:0,state:'queued',acknowledged:false,journalIncarnation:'old-journal'});

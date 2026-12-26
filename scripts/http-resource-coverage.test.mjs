@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["18187eb6", "7eacaa43", "12f78c6e", "f08eb8e8", "9fe81e10", "825e7f51", "ff9d47ad", "c014b462"].join("");
+const baseCapabilitiesFingerprint = ["6a3a14fe", "1c1aca0a", "4d818355", "c4af6261", "95696d80", "e137dafe", "fb9aa50f", "6e3f36e8"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -193,7 +193,8 @@ const metadataUses = {
     ["threads.postOperations",". has ( [\"threads.postOperations\"] ) , attachmentChunks",baseCapabilitiesFingerprint],
     ["thread.attachmentChunks",". has ( [\"thread.attachmentChunks\"] ) , leanActivity",baseCapabilitiesFingerprint],
     ["threads.leanActivity",". has ( [\"threads.leanActivity\"] ) , dismissFailed",baseCapabilitiesFingerprint],
-    ["threads.dismissFailed",". has ( [\"threads.dismissFailed\"] ) , userMessages",baseCapabilitiesFingerprint],
+    ["threads.dismissFailed",". has ( [\"threads.dismissFailed\"] ) , replies",baseCapabilitiesFingerprint],
+    ["thread.replies",". has ( [\"thread.replies\"] ) , userMessages",baseCapabilitiesFingerprint],
     ["branches.finishDelete",". has ( [\"branches.finishDelete\"] ) } ,",baseCapabilitiesFingerprint],
     ["push.registerKey",". has ( [\"push.registerKey\"] ) , revokeKey",baseCapabilitiesFingerprint],
     ["push.revokeKey",". has ( [\"push.revokeKey\"] ) } ,",baseCapabilitiesFingerprint],
@@ -352,6 +353,8 @@ const metadataUses = {
   ],
   "core/writeOperations.js": [
     ["bridge.epoch","?. includes ( [\"bridge.epoch\"] ) && greeting","428ea3a7d297cf7ceb2ece1d250853754aef00a51d4e20d5bb94f00d77da4dcc"],
+    // #693: the thread.post replay guard checks the greeting before it sends reply_to.
+    ["thread.replies","?. includes ( [\"thread.replies\"] ) ) {","d358c9ba99c10e4fbb7a2794302916b188916b2b48b5900c7c6fa25c656a6966"],
     ["writes.confirmed","{ type : [\"writes.confirmed\"] , operation_id :","31545bdb087ec26aef325f6b4cf1527dafc45363de18af59526ee77e727625ed"],
     ["writes.progress","?. type !== [\"writes.progress\"] ) return applyFrame","5f285552dbc8815a63d3a48a44366608ef6006aed58f2e6fd0da7eba36c92859"],
     ["writes.confirmed",". type === [\"writes.confirmed\"] ) await confirm","fc7814e39ce3ed405f1ea69157ed241114a19cae1bc1e82c992227434461e8e9"],
@@ -407,6 +410,9 @@ const stagedConsumerExclusions = {};
 // taskReviewActions/Feedback now delegate to the inventoried taskReviewMerge/Batch
 // modules; neither delegating view has its own RPC/producer occurrence.
 // #894 finite metadata/call-edge audit: docs/task-query-cost/http-resource-coverage-audit.md
+// #693: Reply uses the existing thread.post and tasks.comment writes with reply_to.
+// The greeting and replay guard inspect thread.replies. The remaining changes
+// carry quote data in drafts, cache rows and overlays or navigate existing history.
 const sourceFingerprintParts = {
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
@@ -496,7 +502,7 @@ const sourceFingerprintParts = {
   // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
   // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
-  "core/agentRail.js": ["803df0f9", "fdd2b41b", "c16e4c99", "b4436436", "911c3059", "ede303bd", "820456bb", "e900fc0f"],
+  "core/agentRail.js": ["fed6fb86", "71f7359e", "1f2786af", "3f2ef1b8", "a3dd0e84", "adfffde2", "7318d129", "bbd58679"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -514,7 +520,7 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  "core/bridgeApi/v1/index.js": ["eed6c059", "1c9a1f21", "3eae436c", "12271afa", "d4245de3", "9cb7aeed", "e0136379", "efba0478"],
+  "core/bridgeApi/v1/index.js": ["49c9b236", "cdc7e760", "835ba31d", "250f53cf", "665ce537", "cce07810", "360f0b24", "288f6a6f"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -546,7 +552,7 @@ const sourceFingerprintParts = {
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
-  "core/changeEvents.js": ["49797356", "a3c2c0be", "68bf5a98", "e9c1e029", "bc2657db", "427f2c31", "4e120dae", "a9c83312"],
+  "core/changeEvents.js": ["ce04718a", "f48c6e8f", "87bdce50", "9bb446e6", "8052d723", "49f3f4b2", "fc454e8c", "23972f96"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -557,7 +563,7 @@ const sourceFingerprintParts = {
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   // #295 copies an unconfirmed recording locally. Voice instructions preserve the composer draft.
   // #448: only what the agents overview used is gone; no RPC, alias or producer edge changes.
-  "core/chatRepository.js": ["f50b09d3", "b5cc5079", "4e81e408", "298ae7a9", "7ab35fc5", "0d940ff9", "f50abfb1", "f980ea1f"],
+  "core/chatRepository.js": ["758ba0f7", "9c83fe3e", "5e8a657d", "80a5c7a8", "b78ae30f", "f1f2b04f", "e5eda4cb", "fd6b2cf1"],
   // #481: the remembered code wrap choice; no bridge call.
   "core/codeWrap.js": ["c7c45d5f", "f5fd772f", "34b3c27d", "fa2a96e5", "c5a85bad", "af2321d9", "61a85b48", "371cbf21"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
@@ -578,7 +584,7 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["4bb9621e", "02c2486f", "11845c0d", "b232ee1b", "9f9b68b2", "bb315daa", "7919bd10", "5fc6006b"],
+  "core/deviceContexts.js": ["256f9c63", "4fdbfde9", "8b07e6fc", "f0eb0828", "2c66736f", "d5809432", "db0452ac", "92d5d9f6"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
@@ -769,7 +775,7 @@ const sourceFingerprintParts = {
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
   // #701: Chat shares the status notice. Attach and comment calls are unchanged.
-  "core/taskChatComposer.js": ["7c678c4c", "1768f32a", "ef5d68f0", "b2ae5d85", "1e6a6dae", "687df48a", "fc832bbb", "03f6d53e"],
+  "core/taskChatComposer.js": ["5000b00d", "60abbf9b", "497389bb", "5589ec0a", "dbcd5584", "3a0fc3b1", "1482b3af", "52bf8bc1"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
@@ -847,7 +853,7 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["3d07c2b8", "2262088d", "83f2e467", "b2a227b8", "6c15e352", "3e671cb7", "80879fd8", "c328991b"],
+  "core/trackerTaskPage.js": ["c2cad44c", "e03e6aaf", "98a09eaa", "41ada492", "33adbfe0", "a547837e", "1fca4269", "90afca30"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -942,11 +948,11 @@ const sourceFingerprintParts = {
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
-  "core/writeOperationEffects.js": ["094c4cb9", "5f23d1f3", "7dc8c777", "d5e4197c", "136c05de", "8b5586d9", "4a9df578", "be78db7a"],
+  "core/writeOperationEffects.js": ["354f7903", "1a4a8057", "94a50e00", "74cd36c5", "8c175106", "1c71960e", "032ddd50", "403e9336"],
   "core/writeOperationIntent.js": ["f91893fa", "a8a72805", "d4edc518", "cf01ddd6", "d1b2fb80", "2db8d877", "af171ff4", "cd082a67"],
   "core/writeOperationRefresh.js": ["cc32ed96", "760bc66e", "7cd0dfca", "6bf091fb", "05de7390", "1290568d", "a497f8b4", "6330376b"],
   // #1201 exposes the existing initialization promise to cache boot.
-  "core/writeOperations.js": ["c3bf2f38", "34c06b10", "94fa4ade", "941ec00f", "9d1a00e5", "4b8f2277", "82c77a9f", "535890f6"],
+  "core/writeOperations.js": ["3be8ee30", "0ab23c10", "c5b29e33", "b54d28f6", "98a37baa", "e3418452", "ef518bee", "bba8c3fb"],
   "push.js": ["db12600b", "f62bc315", "b24af0c7", "8d28b42d", "e7624b01", "0ac3ec3a", "d5efdc06", "9818f06a"],
   // #1065: browser teardown follows its containing overlay or page host; filesystem RPC edges are unchanged.
   // #1488: Opt-in Cancel markup for the wizard leaves filesystem methods and arguments unchanged.

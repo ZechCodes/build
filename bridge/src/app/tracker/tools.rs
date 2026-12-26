@@ -716,6 +716,7 @@ impl AppState {
             body,
             anchor: metadata.anchor.map(Box::new),
             reply_to: metadata.reply_to,
+            reply_quote: metadata.reply_quote,
             opinion: metadata.opinion.map(Box::new),
             mentions_user: asks.alert.as_ref().is_some_and(AlertDraft::is_ask),
             ask_pending: false,

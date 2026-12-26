@@ -83,6 +83,25 @@ function submit(controller, body) {
 }
 
 describe("Retry", () => {
+  it("keeps the quote through a queued edit and a same-ID retry", async () => {
+    const quote = { message_id: "earlier", author: "Agent", excerpt: "Original text", sequence: 1 };
+    const { controller, call } = open(bridge(accepts), ["threads.postOperations", "thread.replies"]);
+    controller.writeDraft({ body: "first text", reply: quote });
+    const submission = controller.captureSubmission({ body: "first text" });
+    const staged = threadSend.stageSubmission(threadAddress, submission);
+    await staged.persisted;
+    const { applied } = await conversationCache.editPendingPost(threadAddress, submission.operationId, "edited in queue");
+    expect(applied).toBe(true);
+    expect(await rowOf(submission.operationId)).toMatchObject({ body: "edited in queue", reply_to: quote });
+
+    const claimed = await staged.claim();
+    await conversationCache.acknowledgeProvisionalMessage(threadAddress, submission.operationId, null, "uncertain", { retryable: true });
+    await controller.retryCachedPost(claimed.operationId);
+    expect(postsIn(call)).toEqual([expect.objectContaining({
+      operation_id: submission.operationId, body: "edited in queue", reply_to: quote.message_id,
+    })]);
+  });
+
   it.each(["uncertain", "failed"])("makes an %s row a fresh send at the end before the wire answers", async (status) => {
     await seed("lost", status);
     await seed("other", "uncertain");
@@ -229,6 +248,19 @@ describe("Dismiss", () => {
 });
 
 describe("Edit", () => {
+  it("saves a failed message's quote with the edited draft and reuses it on send", async () => {
+    const quote = { message_id: "earlier", author: "Agent", excerpt: "Original text", sequence: 1 };
+    await seed("lost", "uncertain", { sent: { ...message, reply_to: quote } });
+    const first = open(bridge(accepts), ["threads.postOperations", "thread.replies"]);
+    await expect(first.controller.resolveFailedPost({ operationId: "lost", edit: true })).resolves.toBe(true);
+
+    const reopened = open(bridge(accepts), ["threads.postOperations", "thread.replies"]);
+    await vi.waitFor(() => expect(reopened.controller.readDraft()).toMatchObject({ body: message.body, reply: quote }));
+    reopened.controller.writeDraft({ body: "edited reply" });
+    await submit(reopened.controller, "edited reply").sent;
+    expect(postsIn(reopened.call)).toEqual([expect.objectContaining({ body: "edited reply", reply_to: "earlier" })]);
+  });
+
   it("moves an uncertain message and its attachment into the saved draft", async () => {
     await seed("lost", "uncertain");
     const { controller, call } = open();

@@ -296,6 +296,7 @@ fn rejected_review_reopens_with_original_workspace_and_new_revision() {
         body: "Stop this approach".into(),
         anchor: None,
         reply_to: None,
+        reply_quote: None,
         opinion: None,
         mentions_user: false,
         ask_pending: false,

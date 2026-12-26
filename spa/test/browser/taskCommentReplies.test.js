@@ -9,7 +9,7 @@ import { deviceShim } from "./taskIdentityHarness.mjs";
 const PARENT = "tc-replies04";
 const REPLY = "tc-replies26";
 const replySelector = `[data-comment-id="${REPLY}"]`;
-const quoteSelector = `${replySelector} .tracker-task-comment-reply[data-comment-jump="${PARENT}"]`;
+const quoteSelector = `${replySelector} .reply-quote[data-quote-jump="${PARENT}"]`;
 const parentSelector = `[data-comment-id="${PARENT}"]`;
 const PARENT_TEXT = "Keep this exact parent visible when the reply is opened.";
 const PARENT_AGENT = "agent-replies-parent";

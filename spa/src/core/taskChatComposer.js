@@ -22,7 +22,8 @@ import { mountTaskCommentStatus } from "./taskCommentStatus.js";
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
-import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
+import { mountCommentReply } from "./taskCommentReplies.js";
+import { availableCommentDraft, commentReplyParams, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
 import { sendTaskWords } from "./taskCommentSend.js";
 import { taskCommentOutbox } from "./taskCommentOutbox.js";
@@ -125,6 +126,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     changed();
   });
 
+  const quoting = mountCommentReply(field, saved);
   const secrets = mountTaskCommentSecrets(state, reply, {
     saved: () => saved, tray: () => attachments, clearDraft, refresh, onChange: onSecrets,
     eligible: () => canReply() && !readOnly(),
@@ -151,7 +153,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   });
 
   let voice = null;
-  const hasContent = () => Boolean(reply.draft.trim()) || reply.files.length > 0;
+  const hasContent = () => Boolean(saved.reply() || reply.draft.trim()) || reply.files.length > 0;
   const busy = () => !canReply() || reply.sending || submitted.held() || secrets.locked() || Boolean(attachments?.busy());
   const carries = () => saved.availableFiles().length > 0 || secrets.hasContent();
   const canSend = () => !busy() && (Boolean(reply.draft.trim()) || carries());
@@ -163,6 +165,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
       expansion.fit();
       selection.drawn();
     }
+    quoting.sync(saved.reply());
     submitted.resolve();
     syncTerminalControls();
     voice?.paintSend(send, {
@@ -184,7 +187,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   }
 
   async function clearDraft() {
-    if (reply.draft || reply.operationId || reply.files.length) await saved.write({ body: "" });
+    if (reply.draft || reply.operationId || reply.files.length || saved.reply()) await saved.write({ body: "" });
     if (!state.disposed && reply.files.length) attachments?.clear({ saveDraft: false });
   }
 
@@ -298,7 +301,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (state.disposed || !draft || hasContent() || voice.holds(draft.attachments)) return true;
     reply.files = draft.files || [];
     attachments?.restoreDraft();
-    await saved.write(taskCommentDraftValue(draft.body || "", reply.files));
+    await saved.write({ ...taskCommentDraftValue(draft.body || "", reply.files), reply: draft.reply });
     return true;
   }
 
@@ -307,11 +310,11 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     await refresh();
     if (terminal()) throw new Error(taskCommentRestriction(state.task));
     const draft = row.draft || {};
-    const params = { task_id: state.taskId, body: draft.body || "", ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
+    const params = { task_id: state.taskId, body: draft.body || "", ...commentReplyParams(draft.reply), ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
     const sent = saved.capture();
     await post(params, draft);
     voice.landed(params.attachments, false);
-    await saved.settle({ body: sent.body, files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
+    await saved.settle({ body: sent.body, files: draft.files, reply: draft.reply, parts: sent.body.trim() === params.body ? sent.parts : [] });
     void refresh();
   }
 
@@ -357,6 +360,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   return {
     sync,
+    selectReply: quoting.select,
     focus: () => field.focus({ preventScroll: true }),
     /** The reply on its way with secrets, for the transcript. */
     pendingRows: secrets.pendingRows,
@@ -370,6 +374,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
       selection.dispose();
       mentionMenu.dispose();
       recovery.dispose();
+      quoting.dispose();
       saved.dispose();
     },
   };

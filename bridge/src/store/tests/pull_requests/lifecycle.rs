@@ -10,6 +10,7 @@ fn opinion(task_id: &str, author: Actor, verdict: ReviewVerdict) -> TaskComment 
         body: "Review opinion".into(),
         anchor: None,
         reply_to: None,
+        reply_quote: None,
         opinion: Some(Box::new(ReviewOpinion {
             snapshot_id: "snapshot-1".into(),
             verdict,

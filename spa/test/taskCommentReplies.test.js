@@ -16,6 +16,7 @@ const parent = { type: "comment", id: "tc-parent", author: { kind: "agent", agen
   created_at: "2026-10-07T10:00:00Z" };
 const reply = { type: "comment", id: "tc-reply", author: { kind: "user" },
   body: "I checked it.", reply_to: parent.id, created_at: "2026-10-07T10:10:00Z" };
+const between = { ...reply, id: "tc-other", reply_to: null, body: "An intervening comment." };
 const context = { deviceId: "device", projectId: "project", identities: {
   "agent-one": { name: 'Ada <&"', provider: "codex", available: true, workspace_id: "ws" },
 } };
@@ -26,10 +27,17 @@ const render = (timeline, reading = context) => {
 };
 
 describe("task comment reply quotes", () => {
+  it("omits only the task page quote directly below its source", () => {
+    const direct = render([parent, reply]);
+    expect(direct.querySelector(".reply-quote")).toBeNull();
+    expect(direct.querySelector(".task-comment-indented")).not.toBeNull();
+    expect(render([parent, between, reply]).querySelector("[data-quote-jump]")).not.toBeNull();
+  });
+
   it("offers a deliberate seek for an unloaded parent in a paged timeline", () => {
-    const quote = render([reply], { ...context, canSeekComment: true }).querySelector(".tracker-task-comment-reply");
+    const quote = render([reply], { ...context, canSeekComment: true }).querySelector(".reply-quote");
     expect(quote.tagName).toBe("BUTTON");
-    expect(quote.dataset.commentJump).toBe(parent.id);
+    expect(quote.dataset.quoteJump).toBe(parent.id);
     expect(quote.textContent).toContain("Reply to an earlier comment");
   });
 
@@ -38,16 +46,14 @@ describe("task comment reply quotes", () => {
     expect(host.querySelector('[data-comment-id="tc-parent"] .task-comment-replies').textContent).toBe("Show reply");
   });
 
-  it("quotes the parent's mark, name, relative time and bounded plain excerpt in one named control", () => {
-    const host = render([parent, reply]);
-    const quote = host.querySelector('[data-comment-id="tc-reply"] .tracker-task-comment-reply');
+  it("quotes the parent's name and bounded plain excerpt in one named control", () => {
+    const host = render([parent, between, reply]);
+    const quote = host.querySelector('[data-comment-id="tc-reply"] .reply-quote');
     expect(quote).not.toBeNull();
     expect(quote.tagName).toBe("BUTTON");
     expect(quote.getAttribute("aria-label")).toBe('Go to the comment by Ada <&"');
-    expect(quote.dataset.commentJump).toBe(parent.id);
-    expect(quote.querySelector(".task-avatar").outerHTML).toBe(host.querySelector('[data-comment-id="tc-parent"] .task-avatar').outerHTML);
-    expect(quote.querySelector(".task-when").outerHTML).toBe(host.querySelector('[data-comment-id="tc-parent"] .task-when').outerHTML);
-    const excerpt = quote.querySelector(".task-reply-excerpt").textContent;
+    expect(quote.dataset.quoteJump).toBe(parent.id);
+    const excerpt = quote.querySelector(".reply-excerpt").textContent;
     expect(excerpt).toMatch(/^Check the patch with care\. More detail\./);
     expect(excerpt.length).toBeLessThanOrEqual(120);
     expect(excerpt).toMatch(/…$/);
@@ -58,11 +64,19 @@ describe("task comment reply quotes", () => {
   });
 
   it("shows an unavailable parent as text without exposing its id or offering a jump", () => {
-    const quote = render([reply]).querySelector(".tracker-task-comment-reply");
+    const quote = render([reply]).querySelector(".reply-quote");
     expect(quote).not.toBeNull();
-    expect(quote.textContent).toBe("Reply to a comment");
+    expect(quote.textContent).toBe("↩ Reply to a comment");
     expect(quote.matches("button, a, [role=button]")).toBe(false);
-    expect(quote.hasAttribute("data-comment-jump")).toBe(false);
+    expect(quote.hasAttribute("data-quote-jump")).toBe(false);
+  });
+
+  it("keeps a stored excerpt legible when the parent is no longer available", () => {
+    const sent = { ...reply, reply_quote: { author: "Ada", excerpt: "**Check** the patch" } };
+    const quote = render([sent]).querySelector(".reply-quote");
+    expect(quote.textContent).toBe("↩ Ada: Check the patch");
+    expect(quote.tagName).toBe("DIV");
+    expect(render([sent], { ...context, canSeekComment: true }).querySelector("[data-quote-jump]").dataset.quoteJump).toBe(parent.id);
   });
 
   it("counts direct replies and points to the first one in timeline order", () => {
@@ -77,12 +91,12 @@ describe("task comment reply quotes", () => {
   });
 
   it("refreshes a quote from the current cached rows without adding a context line", () => {
-    const next = render([{ ...parent, body: "Updated plain body", author_context: { tokens: 200000 } }, reply], {
+    const next = render([{ ...parent, body: "Updated plain body", author_context: { tokens: 200000 } }, between, reply], {
       ...context, identities: { "agent-one": { ...context.identities["agent-one"], name: "Updated author" } },
-    }).querySelector('[data-comment-id="tc-reply"] .tracker-task-comment-reply');
+    }).querySelector('[data-comment-id="tc-reply"] .reply-quote');
     expect(next).not.toBeNull();
     expect(next.textContent).toContain("Updated author");
-    expect(next.querySelector(".task-reply-excerpt").textContent).toBe("Updated plain body");
+    expect(next.querySelector(".reply-excerpt").textContent).toBe("Updated plain body");
     expect(next.textContent).not.toContain("200000");
   });
 });
@@ -118,7 +132,7 @@ describe("deliberate reply navigation", () => {
     const navigation = createTaskReplyNavigation(host, { reveal });
     navigation.wire();
     expect(reveal).not.toHaveBeenCalled();
-    host.querySelector("button[data-comment-jump]").click();
+    host.querySelector("button[data-quote-jump]").click();
     expect(reveal).toHaveBeenCalledWith(parent.id);
     host.prepend(render([parent]).firstElementChild.firstElementChild);
     navigation.dispose();
@@ -127,15 +141,25 @@ describe("deliberate reply navigation", () => {
     expect(host.scrollTo).not.toHaveBeenCalled();
   });
 
+  it("leaves alert answer jumps with the alert navigation handler", () => {
+    const host = render([parent, between, reply]);
+    const button = host.querySelector("button[data-quote-jump]");
+    button.parentElement.dataset.alertAnswer = "";
+    const navigation = createTaskReplyNavigation(host);
+    navigation.wire();
+    expect(button.onclick).toBeNull();
+    navigation.dispose();
+  });
+
   it("scrolls once on activation, keeps the arrival mark through a paint, then removes it", () => {
     vi.useFakeTimers();
-    const host = render([parent, reply]);
+    const host = render([parent, between, reply]);
     host.scrollTo = vi.fn();
     const navigation = createTaskReplyNavigation(host);
     try {
       navigation.wire();
       expect(host.scrollTo).not.toHaveBeenCalled();
-      host.querySelector('[data-comment-id="tc-reply"] button[data-comment-jump]').click();
+      host.querySelector('[data-comment-id="tc-reply"] button[data-quote-jump]').click();
       expect(host.scrollTo).toHaveBeenCalledTimes(1);
       const row = host.querySelector('[data-comment-id="tc-parent"]');
       expect(row.classList.contains("task-comment-target")).toBe(true);
@@ -153,7 +177,7 @@ describe("deliberate reply navigation", () => {
   });
 
   it("jumps from the reply count to the first reply and unwires on disposal", () => {
-    const host = render([parent, reply]);
+    const host = render([parent, between, reply]);
     host.scrollTo = vi.fn();
     const navigation = createTaskReplyNavigation(host);
     navigation.wire();

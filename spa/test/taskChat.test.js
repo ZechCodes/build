@@ -732,6 +732,33 @@ describe("a task open in the chat and on its full page", () => {
 
   afterEach(() => page.dispose());
 
+  it("shares the selected parent, cancels without losing text, and sends the chosen comment", async () => {
+    const target = id("tc", 5);
+    const press = (root) => root.querySelector(`[data-reply-to="${target}"]`).click();
+    const preview = (root) => root.querySelector("[data-task-composer] .reply-quote");
+    type(field(), "Thanks @agent:agent-1");
+    press(host);
+    expect(document.activeElement).toBe(field());
+    expect(preview(host).textContent).toContain("On it.");
+    await vi.waitFor(() => expect(preview(pageHost)?.textContent).toContain("On it."));
+    pageField().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.waitFor(() => expect(preview(host)).toBeNull());
+    expect(field().value).toBe("Thanks @agent:agent-1");
+    press(pageHost);
+    expect(document.activeElement).toBe(pageField());
+    pageHost.querySelector('[aria-label="Cancel reply"]').click();
+    expect(preview(pageHost)).toBeNull();
+    press(pageHost);
+    await vi.waitFor(() => expect(preview(host)?.textContent).toContain("On it."));
+    send().click();
+    expect(preview(host)).toBeNull();
+    expect(host.querySelector("[data-pending-task-comment] .reply-quote").textContent).toContain("On it.");
+    await vi.waitFor(() => expect(listed("tasks.comment")[0]?.[1]).toMatchObject({
+      reply_to: target, body: "Thanks @agent:agent-1",
+    }));
+    await vi.waitFor(() => expect(preview(pageHost)).toBeNull());
+  });
+
   it("shares one draft: what is typed in either reaches the other", async () => {
     type(pageField(), "Typed on the page");
     await vi.waitFor(() => expect(field().value).toBe("Typed on the page"));

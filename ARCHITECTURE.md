@@ -2308,7 +2308,13 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.74.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.75.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.75.0 adds `thread.replies` (#693). A `thread.post` can name the original
+  message ID in `reply_to`. The bridge resolves it within the conversation's
+  retained history. The stored message, conversation pages and agent delivery
+  carry `reply_to` with `message_id`, `sequence`, `author` and a one-line
+  `excerpt` of up to 160 characters. The delivery template identifies the
+  object as quoted history and the body as the reviewer's new words.
   3.74.0 adds `transcription.live_start`, `.live_append`, `.live_status` and
   `.live_cancel` behind `transcription.live` (#689). All four are optional.
   The opening lists 218 operations.
@@ -7472,7 +7478,10 @@ A user comment on a task an agent holds is that agent's to answer: the holder
 gets the full notice and every other tracker gets the not-for-you words
 naming the holder (`comment_addressee`, `recipient_line`). A `reply_to` naming
 a current tracker's comment makes it that tracker's instead; a reply to the
-user's own comment stays the holder's. With the task user-held or unassigned,
+user's own comment stays the holder's. The task keeps the comment ID in
+`reply_to` and a snapshot of the author and excerpt in `reply_quote` (#693).
+The full notice labels the quoted comment and keeps it separate from the
+new words. With the task user-held or unassigned,
 every tracker gets the full notice. An agent's comment also says who else was
 told of it (`app/tracker/comment_audience.rs`): "user notified" when the task's
 level lets it through (any comment at `messages`, one with an alert at
@@ -10156,6 +10165,11 @@ decides what is routine, and it logs out every held token in all other cases.
 
 ### Capability gating
 
+- The chat repository remembers `thread.replies` in the device's
+  `thread-reply-support` cache entry. Only a device with that capability
+  offers Reply in agent chat. Dispatch checks support again, including
+  queued sends, so a downgrade cannot drop the reply silently.
+
 - `hello()` in `spa/src/core/changeEvents.js` sends `session.hello` with the
   client's `api_range` over the authenticated bridge connection.
   `greetBridge()` then selects an adapter and arms the change subscriptions.
@@ -11013,6 +11027,20 @@ never sends a mode. Old `#/device/<id>/settings/transcription` links and device
 settings search lead to this page. `transcriptionEngine.js` is its part for the
 built-in engine: what it costs, then downloading, cancelling and removing it. Its cached
 status is asked for again each second while an install runs.
+
+### Message replies (#693)
+
+`copyButton.js` puts Reply beside Copy. The task page keeps the existing
+review composer for review comments. Other comments use the draft shared
+by task chat and the task page. Agent chat keeps the selection in the
+conversation draft. `replyComposer.js` shows it above the field, with × or
+Escape to clear only the selection. Sending captures it with the words
+or recording for recovery and retry.
+
+`replyQuote.js` escapes a single line of text. A known missing source has
+no jump button. To visit an earlier page the reader presses the line, which
+uses the agent message or task comment history loader and arrival mark.
+Alert answers own the jumps inside `[data-alert-answer]`.
 
 ### Copy buttons and code wrapping (#481)
 

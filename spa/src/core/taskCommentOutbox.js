@@ -42,6 +42,7 @@ function createEntry(operationId, params, { at = Date.now(), known = null, hold 
 function saysTheSame(entry, row) {
   const [sent] = entry.rows;
   if (row.type !== "comment" || row.pending || row.actor?.kind !== "user") return false;
+  if (row.replyTo !== sent.replyTo) return false;
   if (row.body.trim() !== sent.body.trim() || row.attachments.length !== sent.attachments.length) return false;
   return entry.known ? !entry.known.has(row.key) : Date.parse(row.at) >= entry.at - CLOCK_SLACK_MS;
 }
@@ -90,8 +91,8 @@ function createOutbox({ taskId, projectId }, forget) {
       return false;
     }
     if (operation.acknowledged) return false;
-    const { body = "", attachments } = operation.draft || {};
-    entries = [...entries, createEntry(operation.operationId, { body, attachments }, { at: operation.createdAt })];
+    const { body = "", attachments, reply } = operation.draft || {};
+    entries = [...entries, createEntry(operation.operationId, { body, attachments, reply_to: reply?.message_id, reply_quote: reply }, { at: operation.createdAt })];
     return true;
   }
 
@@ -117,7 +118,7 @@ function createOutbox({ taskId, projectId }, forget) {
     add(operationId, params, hold, rows) {
       forgetLanded();
       const known = new Set([...settledIds, ...rows.map((row) => row.key)]);
-      entries = [...entries, createEntry(operationId, params, { known, hold })];
+      entries = [...entries, createEntry(operationId, { ...params, reply_quote: hold.reply }, { known, hold })];
       announce();
     },
     /** The send never left: its words and files go back to the draft. */
@@ -150,6 +151,7 @@ function createOutbox({ taskId, projectId }, forget) {
     },
     holds: (operationId) => Boolean(find(operationId)?.hold),
     holding: () => holds().length > 0,
+    holdsReply: reply => Boolean(reply && holds().some(hold => hold.reply?.selection === reply.selection)),
     held: () => ({ parts: holds().flatMap((hold) => hold.parts), files: holds().flatMap((hold) => hold.files || []) }),
     /** One surface's reading of the entries: the rows still pending, the same
      *  array until they change, and which pending row each comment replaced. */

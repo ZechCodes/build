@@ -376,6 +376,7 @@ fn activity(cast: &Cast, task_id: &str, index: usize) -> (Vec<TaskComment>, Vec<
             body: format!("note {n}"),
             anchor: None,
             reply_to: None,
+            reply_quote: None,
             opinion: None,
             mentions_user: false,
             ask_pending: false,

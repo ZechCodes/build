@@ -981,6 +981,7 @@ impl Thread {
             operation_id: None,
             delivery_status: None,
             viewing_context: None,
+            reply_to: None,
             body,
             created_at: now,
             seen_at: None,
@@ -1184,6 +1185,7 @@ impl Thread {
         message.secrets.clear();
         message.links.clear();
         message.viewing_context = None;
+        message.reply_to = None;
         message.anchor = None;
         message.metadata = Default::default();
         self.next_sequence += 1;

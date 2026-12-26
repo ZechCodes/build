@@ -156,6 +156,7 @@ fn comment_for(task: &Task) -> TaskComment {
         body: "fixture comment".into(),
         anchor: None,
         reply_to: None,
+        reply_quote: None,
         opinion: None,
         mentions_user: false,
         ask_pending: false,

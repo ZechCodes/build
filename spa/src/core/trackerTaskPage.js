@@ -86,7 +86,7 @@ import { createTaskMetadataActions } from "./taskMetadataActions.js";
 import { createTaskLevelControl } from "./taskLevelControl.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
-import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
+import { availableCommentDraft, commentRecoveryDraft, commentReplyParams, consumeTaskCommentDraft, postTaskRecording,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
 import { taskCommentOutbox, watchTaskCommentOutbox } from "./taskCommentOutbox.js";
 import { sendTaskWords } from "./taskCommentSend.js";
@@ -102,7 +102,7 @@ import { createTaskBodyWrites } from "./taskBodyWrites.js";
 import { createTaskBodyDisclosure } from "./taskBodyDisclosure.js";
 import { createTaskBodyEditor } from "./taskBodyEditor.js";
 import { readTaskChecklistSupport, taskChecklistSupportAddress } from "./taskChecklistSupport.js";
-import { createTaskReplyNavigation } from "./taskCommentReplies.js";
+import { createTaskReplyNavigation, mountCommentReply } from "./taskCommentReplies.js";
 import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
@@ -193,6 +193,7 @@ export function mountTaskPage(host, options) {
   const archiveView = mountArchivedProjectView(host, { ...options, onArchiveChanged: () => paint() });
   options = { ...options, callRpc: archiveView.callRpc };
   wireReaderMotion(host);
+  let quoting;
   const replyNavigation = createTaskReplyNavigation(host, { reveal: readCommentAnchor });
   // A plain visit can acquire a saved revision in its URL without selecting a
   // review target. Explicit comment and review links own their own position.
@@ -477,7 +478,7 @@ export function mountTaskPage(host, options) {
     anchorRows: state.anchorRows,
     timelineMore: Boolean(state.timelineCursor),
     partialTimeline: state.partialTimeline,
-    canSeekComment: state.timelinePaged,
+    canSeekComment: state.partialTimeline,
     reviewSnapshots: state.reviewSnapshots,
     review: state.review,
     reviewSupport: state.reviewSupport,
@@ -770,11 +771,13 @@ export function mountTaskPage(host, options) {
       commentBar.fit();
     }
     resolveSubmittedCommentOwnership();
+    quoting?.sync(commentDraft.reply());
     syncCommentControls(field, send, terminal);
     consumeSubmittedCommentDraft();
   }
 
-  const hasUnsentDraft = () => Boolean(state.draft.trim() || state.files.length || secretComment.hasContent() || voice?.active());
+  const hasUnsentDraft = () => Boolean(commentDraft.reply() || state.draft.trim() || state.files.length
+    || secretComment.hasContent() || voice?.active());
 
   function syncCommentControls(field, send, terminal) {
     field.readOnly = terminal || state.sending || secretComment.locked();
@@ -1371,7 +1374,7 @@ export function mountTaskPage(host, options) {
   }
 
   async function clearCommentDraft() {
-    if (state.draft || state.draftOperationId || state.files.length) await commentDraft.write({ body: "" });
+    if (state.draft || state.draftOperationId || state.files.length || commentDraft.reply()) await commentDraft.write({ body: "" });
     if (!state.disposed && state.files.length) comments?.clear({ saveDraft: false });
   }
 
@@ -1391,7 +1394,7 @@ export function mountTaskPage(host, options) {
     }).finally(() => { consumingCommentDraft = null; }).catch(() => {});
   }
 
-  const commentBoxOccupied = () => Boolean(state.draft) || state.files.length > 0;
+  const commentBoxOccupied = () => Boolean(state.draft || commentDraft.reply()) || state.files.length > 0;
 
   async function restoreCommentDraft(saved) {
     await commentDraft.ready;
@@ -1399,7 +1402,7 @@ export function mountTaskPage(host, options) {
     if (state.disposed || !saved || commentBoxOccupied() || voice.holds(saved.attachments)) return true;
     state.files = saved.files || [];
     comments?.restoreDraft();
-    await commentDraft.write(taskCommentDraftValue(saved.body || "", state.files));
+    await commentDraft.write({ ...taskCommentDraftValue(saved.body || "", state.files), reply: saved.reply });
     return true;
   }
 
@@ -1407,7 +1410,7 @@ export function mountTaskPage(host, options) {
     await refresh();
     if (isFinished(state.task)) throw new Error("Change the task status before retrying.");
     const draft = row.draft || {};
-    const params = { task_id: state.taskId, body: draft.body || "", ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
+    const params = { task_id: state.taskId, body: draft.body || "", ...commentReplyParams(draft.reply), ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
     const sent = commentDraft.capture();
     try {
       await postComment(params, draft);
@@ -1416,7 +1419,7 @@ export function mountTaskPage(host, options) {
       throw error;
     }
     voice?.landed(params.attachments, false);
-    await commentDraft.settle({ body: sent.body, files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
+    await commentDraft.settle({ body: sent.body, files: draft.files, reply: draft.reply, parts: sent.body.trim() === params.body ? sent.parts : [] });
     void refresh();
   }
 
@@ -1458,6 +1461,7 @@ export function mountTaskPage(host, options) {
   function wireComposer() {
     const form = host.querySelector("[data-task-composer]");
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
+    quoting = mountCommentReply(field, commentDraft);
     wireCommentAttachments(form);
     secretComment.attach(form);
     const inputRange = trackDraftInput(field);
@@ -1585,6 +1589,9 @@ export function mountTaskPage(host, options) {
     const older = host.querySelector("[data-task-timeline-older]");
     if (older) older.onclick = () => void readOlderHistory();
     replyNavigation.wire();
+    host.querySelectorAll(".task-entry-head [data-reply-to]").forEach(button => {
+      button.onclick = () => quoting.select(button.dataset.replyTo, pageContext());
+    });
     host.querySelectorAll("[data-task-ask-dismiss]").forEach((button) => {
       button.onclick = () => void dismissAsk(button.dataset.taskAskDismiss);
     });
@@ -1594,7 +1601,8 @@ export function mountTaskPage(host, options) {
     host.querySelectorAll('[data-review-reply]').forEach((button) => {
       button.onclick = () => {
         const row = [...state.anchorRows, ...state.rows].find((item) => item.key === button.dataset.reviewReply);
-        if (row) void reviewPage?.reply({ ...row, id: row.key });
+        if (!reviewPage) return quoting.select(button.dataset.reviewReply, pageContext());
+        if (row) void reviewPage.reply({ ...row, id: row.key });
       };
     });
   }
@@ -1708,6 +1716,7 @@ export function mountTaskPage(host, options) {
       stopPreview();
       openingHistory.dispose();
       replyNavigation.dispose();
+      quoting?.dispose();
       bodyWrites.dispose();
       bodyEditor.dispose();
       bodyDisclosure.dispose();

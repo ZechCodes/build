@@ -42,6 +42,7 @@ const askFields = (entry) => ({
   mentionsUser: entry.mentions_user === true,
   askPending: entry.ask_pending === true,
   alert: entry.alert || null,
+  ...(entry.reply_quote ? { replyQuote: entry.reply_quote } : {}),
 });
 
 const commentRow = (entry, base) => ({

@@ -684,6 +684,9 @@ pub struct ThreadMessage {
     /// the body, and old records remain byte-compatible when it is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewing_context: Option<Box<ViewingContext>>,
+    /// Historical message quoted by this post, frozen at acceptance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<Box<super::MessageReply>>,
     /// Completion is metadata on an otherwise ordinary message. Set by a
     /// completed [`outcome`](Self::outcome) and by nothing else, so a client
     /// that knows only this field renders a completion exactly as it always

@@ -125,7 +125,7 @@ const NO_CAPABILITIES = Object.freeze({
   conversations: Object.freeze({ settings: false, reset: false }),
   github: Object.freeze({ repos: false }),
   messages: Object.freeze({ context: false }),
-  threads: Object.freeze({ postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false, userMessages: false }),
+  threads: Object.freeze({ postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false, userMessages: false, replies: false }),
   branches: Object.freeze({ finishDelete: false }),
   push: Object.freeze({ registerKey: false, revokeKey: false }),
   inbox: Object.freeze({ messageFacts: false }),

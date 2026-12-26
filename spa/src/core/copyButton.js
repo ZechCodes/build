@@ -7,7 +7,7 @@
 // changes the words changes what is copied with them. Code needs none: its block
 // already holds it whole.
 
-import { ICON_CHECK, ICON_COPY, ICON_WRAP_TEXT } from "./icons.js";
+import { ICON_CHECK, ICON_COPY, ICON_REPLY, ICON_WRAP_TEXT } from "./icons.js";
 import { codeWraps } from "./codeWrap.js";
 import { esc } from "./text.js";
 
@@ -54,3 +54,19 @@ export const messageCopyButtonHtml = (markdown) =>
  *  or the project's own. */
 export const commentCopyButtonHtml = (row) =>
   row.actor && row.actor.kind !== "user" ? messageCopyButtonHtml(row.body) : "";
+
+const REPLY_ICON = bare(ICON_REPLY);
+
+const replyButtonHtml = (id, review = false) => {
+  const attribute = review ? "data-review-reply" : "data-reply-to";
+  return `<button type="button" class="message-reply${review ? " task-comment-reply" : ""}" ${attribute}="${esc(id)}" aria-label="Reply" title="Reply">${REPLY_ICON}</button>`;
+};
+
+export const commentReplyButtonHtml = (row, context, review = false) =>
+  row.pending || context.taskFinished || context.readOnly || context.readOnlyReview ? "" : replyButtonHtml(row.key, review);
+
+// Float the buttons together so their targets stay beside one another when
+// the pair is raised into the speaker's line. Each helper escapes its input.
+export const messageButtonsHtml = (markdown, replyId) => replyId
+  ? `<div class="message-actions">${messageCopyButtonHtml(markdown)}${replyButtonHtml(replyId)}</div>`
+  : messageCopyButtonHtml(markdown);

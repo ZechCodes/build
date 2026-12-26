@@ -40,6 +40,7 @@ import "../styles/tasks.css";
 import "../styles/chatHead.css";
 import "../styles/taskChat.css";
 import { App } from "../app.js";
+import { isFinished } from "./trackerModel.js";
 import { onDevicesChanged } from "../devices.js";
 import { projectDeviceName } from "./projectDevice.js";
 import { messageOf } from "./text.js";
@@ -70,7 +71,7 @@ import { createTaskChatControls } from "./taskChatControls.js";
 import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
-import { createTaskReplyNavigation } from "./taskCommentReplies.js";
+import { createTaskReplyNavigation, commentReplyIndex } from "./taskCommentReplies.js";
 import { walkOlderPages, WALK } from "./olderPageWalk.js";
 import { onAlertsChanged } from "./alertStore.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
@@ -151,6 +152,8 @@ export function mountTaskChat(host, options) {
       projectName: projectName(feed, state.projectKey), projectBadge: projectBadgeAt(feed, state.projectKey),
       deviceName: projectDeviceName(state, App.devices),
       agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
+      replyIndex: commentReplyIndex(state.rows), canSeekComment: Boolean(state.cursor),
+      taskFinished: isFinished(state.task), readOnly: readOnly(),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
       taskSecrets: taskSecrets.model(), pendingRows: composer.pendingRows(), outgoing: outgoing.read(),
     };
@@ -311,6 +314,7 @@ export function mountTaskChat(host, options) {
 
   const route = () => ({ name: "trackerTask", deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId });
   const PRESSES = [
+    ["[data-reply-to]", (pressed) => composer.selectReply(pressed.dataset.replyTo, { ...context(), rows: state.rows })],
     ["[data-task-chat-run]", (pressed) => toggleRun(pressed.dataset.taskChatRun)],
     ["[data-task-chat-dismiss]", (pressed) => void dismissAsk(pressed.dataset.taskChatDismiss)],
     ["[data-task-chat-earlier]", () => void reads.readOlder(state.cursor)],

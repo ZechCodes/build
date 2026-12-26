@@ -8,7 +8,7 @@ import { provisionalThreadItem } from "./thread.js";
 const paramsOf = (record) => record.request?.params || record.params || {};
 const methodOf = (record) => record.request?.method || record.method;
 const resourceFields = ["task_id", "comment_id", "workspace_id", "agent_id", "conversation_id", "thread_id", "message_id"];
-const commentFields = ["author", "attachments", "refs", "mentions_user", "reply_to", "author_context", "anchor", "opinion"];
+const commentFields = ["author", "attachments", "refs", "mentions_user", "reply_to", "reply_quote", "author_context", "anchor", "opinion"];
 const fieldsOf = (source, fields) => Object.fromEntries(fields.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 const wireEffects = (frame) => Array.isArray(frame.result?.overlay) ? frame.result.overlay : [];
 const localTimestamp = (record) => new Date(record.createdAt ?? Date.now()).toISOString();
@@ -66,7 +66,10 @@ const messageIdentity = (effect, frame) => effect?.message?.message_id || effect
 function threadItem(effect, frame, record, deliveryStatus) {
   const params = paramsOf(record);
   const normalized = effect?.message || effect || {};
-  const message = { ...record.draft, ...params, ...fieldsOf(normalized, ["body", "attachments", "viewing_context"]) };
+  const message = {
+    ...record.draft, ...params, reply_to: record.draft?.reply,
+    ...fieldsOf(normalized, ["body", "attachments", "viewing_context", "reply_to"]),
+  };
   const sequence = messageSequence(normalized, frame);
   const value = provisionalThreadItem({ operationId: record.operationId, message, sequence, deliveryStatus });
   value.data.created_at = normalized.created_at || frame.result?.accepted_at || localTimestamp(record);

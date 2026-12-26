@@ -10,7 +10,7 @@ const SIZES = [["laptop", { width: 1180, height: 840 }], ["phone", { width: 390,
 /** Every line of words a button lies on, by the button's name and the words. */
 const coveredWords = (page) => page.evaluate(() => {
   const root = document.querySelector("#conversation, #task-pane");
-  const buttons = [...root.querySelectorAll(".copy-button")].filter((button) => button.getClientRects().length);
+  const buttons = [...root.querySelectorAll(".copy-button, .message-reply")].filter((button) => button.getClientRects().length);
   const words = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const found = [];
   while (words.nextNode()) {
@@ -41,7 +41,7 @@ for (const [surface, mount] of SURFACES) for (const [size, viewport] of SIZES) {
       const { buttons, found } = await coveredWords(page);
       expect(buttons).toBeGreaterThan(8);
       expect(found).toEqual([]);
-      const sizes = await page.locator(".copy-button:visible").evaluateAll((all) =>
+      const sizes = await page.locator(".copy-button:visible, .message-reply:visible").evaluateAll((all) =>
         all.map((button) => Math.min(button.offsetWidth, button.offsetHeight)));
       expect(Math.min(...sizes)).toBe(viewport.hasTouch ? 44 : 24);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -50,7 +50,7 @@ for (const [surface, mount] of SURFACES) for (const [size, viewport] of SIZES) {
 }
 
 for (const [surface, mount] of SURFACES) for (const [size, viewport] of SIZES) {
-  it(`sets each copy icon as far in as what stands opposite it in ${surface} on a ${size}`, async () => {
+  it(`sets the outer action icon as far in as what stands opposite it in ${surface} on a ${size}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mount(page, basePath);
       const insets = await copyIconInsets(page);
@@ -77,7 +77,7 @@ it.each(SIZES)("keeps a quote's copy button whole in a folded hand-off, and copy
   await session.withPage(async ({ page, basePath }) => {
     await mountTask(page, basePath);
     const gap = await page.locator(".task-entry-head > .message-copy:visible").first().evaluate((copy) => {
-      copy.insertAdjacentHTML("afterend", '<button class="task-comment-reply" type="button" aria-label="Reply"></button>');
+      if (!copy.nextElementSibling?.matches(".message-reply")) throw new Error("Missing Reply beside Copy");
       return copy.nextElementSibling.getBoundingClientRect().left - copy.getBoundingClientRect().right;
     });
     expect(gap).toBeGreaterThanOrEqual(0);

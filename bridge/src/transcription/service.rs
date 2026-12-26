@@ -22,6 +22,9 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::AbortHandle;
 
+mod live;
+pub(crate) use live::LiveWords;
+
 /// Transcriptions running at once.
 const MAX_RUNNING: usize = 2;
 /// Jobs kept, running or finished.
@@ -57,6 +60,7 @@ pub struct TranscriptionService {
     scratch: ScratchRoot,
     engine: Arc<EngineService>,
     jobs: Mutex<HashMap<String, Job>>,
+    live: Mutex<HashMap<String, live::Session>>,
     running: Arc<Semaphore>,
 }
 
@@ -68,6 +72,7 @@ impl TranscriptionService {
             engine: EngineService::open(state_root, scratch.clone()),
             scratch,
             jobs: Mutex::default(),
+            live: Mutex::default(),
             running: Arc::new(Semaphore::new(MAX_RUNNING)),
         })
     }
@@ -79,6 +84,9 @@ impl TranscriptionService {
     pub fn configure(&self, update: SettingsUpdate) -> Result<SettingsView, SettingsError> {
         let installed = self.engine.is_installed();
         let settings = self.store.update(update, installed)?;
+        if settings.mode == Mode::Off || settings.transcriber != TranscriberKind::BuiltIn {
+            self.live.lock().unwrap().clear();
+        }
         Ok(settings.view(installed))
     }
 

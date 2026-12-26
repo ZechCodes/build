@@ -49,10 +49,22 @@ fn retained_refs(repo: &Repository) -> Result<Tips, Error> {
         {
             continue;
         }
+        // A default-branch rename can leave origin/HEAD pointing nowhere.
+        // Only a missing ref is harmless. A missing object still fails below.
+        let name = name.to_vec();
+        let direct = if reference.symbolic_target_bytes().is_some() {
+            match reference.resolve() {
+                Ok(target) => target,
+                Err(e) if e.code() == git2::ErrorCode::NotFound => continue,
+                Err(e) => return Err(e),
+            }
+        } else {
+            reference
+        };
         // Tags can also point to trees and blobs.
-        let object = reference.peel(git2::ObjectType::Any)?;
+        let object = direct.peel(git2::ObjectType::Any)?;
         if let Some(commit) = object.as_commit() {
-            tips.insert(name.to_vec(), commit.id());
+            tips.insert(name, commit.id());
         }
     }
     Ok(tips)

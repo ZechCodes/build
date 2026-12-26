@@ -5608,6 +5608,44 @@ selector with preserved saved choices. A current bridge's transient attention
 flag includes review notices and applies the reopening cutoff before the SPA
 decides what belongs in Needs you.
 
+### Comment read receipts
+
+Wire 3.78.0 (`tasks.commentReads`, #713) adds optional `readers` to
+device comment projections. Each row holds `agent_id`, the saved display
+`name` and a nullable RFC 3339 `read_at`. A new user or agent comment
+captures its task trackers except the author in the comment transaction.
+`tracker_comment_audiences` distinguishes an empty audience from an old
+comment with no record. The additive migration leaves historical and
+rollback-era comments alone. Reading can add a later agent once. Leaving
+the task or changing a name does not rewrite the snapshot.
+
+The bridge counts the first successful handoff of the whole body. The MCP
+socket observes the final result after authorization and pagination. The
+adapter confirms after flushing its answer, dropping evidence on a failed
+write or oversized replacement. Older adapters provide only socket delivery.
+A task read, assignment or retry contributes its returned timeline. A single
+comment read contributes that comment. A reply quote or alert in an agent
+result can contribute its source only if the full text matches. Build marks
+the quoted passage in task replies and alert notices for delivery and for
+bounded conversation search. Native and legacy transports count sent or
+seen messages. A review verdict carries the reason across its message parts.
+The anchor list, bare notices, pending messages and device reads contribute
+nothing.
+
+A per-store worker receives these batches without acquiring the application
+lock. It compares excerpts to stored text, verifies verdict operations and
+upserts first reads in `tracker_comment_readers` with one statement per
+task and agent. Only changed IDs produce a `comment_reads` patch on the
+project subscription, grouped with the reader and task ID. Normal task
+activity, notification, delivery, ordering and unread cursors are untouched.
+The pending buffer falls back to task invalidation above 1,024 IDs.
+
+Task chat and the task page request that kind only when advertised. They
+merge the patch into cached timeline and anchor pages. Overlapping pages
+preserve known first reads. Both views reserve room beside the time and
+show a named breakdown on hover, focus or tap. A cached capability
+downgrade hides receipts. Old rows without an audience stay unlabelled.
+
 ### Task reviews
 
 Reviews have one creation flow: Request review in a managed workspace publishes

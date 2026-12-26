@@ -110,7 +110,7 @@ fn deletion_preview_refuses_changes_even_at_same_count_and_retries_after_restart
 }
 
 #[test]
-fn deletion_preview_blocks_locked_and_provisioning_workspaces_and_legacy_deletion() {
+fn deletion_preview_covers_locks_without_changing_legacy_deletion() {
     let root = tempfile::tempdir().unwrap();
     let (_home, mut app, id) = tracked(root.path());
     let ws = workspace(&mut app, &id, "Important");
@@ -121,24 +121,42 @@ fn deletion_preview_blocks_locked_and_provisioning_workspaces_and_legacy_deletio
         "Finish its workspaces before deleting tasks"
     );
     let params = confirm(&preview(&mut app, &id));
+    let record = app.workspaces.set_locked(&ws, true).unwrap();
+    let stale = app.handle(req("project.delete", params));
+    assert_eq!(stale["ok"], false, "{stale}");
+    let legacy = app.handle(req(
+        "project.delete",
+        json!({"project_id":id,"confirm":true}),
+    ));
+    assert_eq!(legacy["error_code"], "locked", "{legacy}");
+    assert!(record.root.exists());
+    let locked = preview(&mut app, &id);
+    assert_eq!(locked["workspaces"][0]["locked"], true);
+    call(&mut app, "project.delete", confirm(&locked));
+    assert!(!record.root.exists());
+}
+
+#[test]
+fn deletion_preview_waits_for_provisioning_and_filesystem_claims() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, mut app, id) = tracked(root.path());
+    let ws = workspace(&mut app, &id, "Important");
+    let params = confirm(&preview(&mut app, &id));
+    let lease = app.claim_project_filesystem(&id);
+    let busy = preview(&mut app, &id);
+    assert_eq!(busy["retryable"], true);
+    assert!(busy["confirmation"].is_null());
+    drop(lease);
     let mut record = app.workspaces.get(&ws).unwrap().clone();
-    for locked in [true, false] {
-        record.locked = locked;
-        if !locked {
-            record.status = crate::workspace::WorkspaceStatus::Provisioning;
-        }
-        crate::workspace::persist_review_workspace(&record).unwrap();
-        app.workspaces.reload().unwrap();
-        let blocked = preview(&mut app, &id);
-        assert!(
-            blocked["blockers"].to_string().contains("Important"),
-            "{blocked}"
-        );
-        assert!(blocked["confirmation"].is_null());
-        assert_eq!(
-            app.handle(req("project.delete", params.clone()))["ok"],
-            false
-        );
-        assert!(record.root.exists());
-    }
+    record.status = crate::workspace::WorkspaceStatus::Provisioning;
+    crate::workspace::persist_review_workspace(&record).unwrap();
+    app.workspaces.reload().unwrap();
+    let blocked = preview(&mut app, &id);
+    assert!(
+        blocked["blockers"].to_string().contains("Important"),
+        "{blocked}"
+    );
+    assert!(blocked["confirmation"].is_null());
+    assert_eq!(app.handle(req("project.delete", params))["ok"], false);
+    assert!(record.root.exists());
 }

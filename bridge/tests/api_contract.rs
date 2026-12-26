@@ -1154,7 +1154,7 @@ fn directly_precedes(previous: (u64, u64, u64), current: (u64, u64, u64)) -> boo
 
 /// Minors given to a change that has not landed. Take one off once it has its
 /// manifest. `apiContract.test.js` has the same list.
-const HELD_MINORS: [(u64, u64); 0] = [];
+const HELD_MINORS: [(u64, u64); 3] = [(3, 74), (3, 75), (3, 76)];
 
 /// Whether `current` may serve less than `previous` did: only the first
 /// release of a new major, which is what makes it one. A later patch of it

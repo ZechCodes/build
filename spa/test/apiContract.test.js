@@ -482,7 +482,7 @@ const manifest = manifestNames.length === 1 ? readJson(apiDirectory + manifestNa
 
 /** Minors given to a change that has not landed. Take one off once it has its
  *  manifest. `api_contract.rs` has the same list. */
-const HELD_MINORS = [];
+const HELD_MINORS = ["3.74", "3.75", "3.76"];
 const onlyHeldBetween = (was, now) => Array.from({ length: now.minor - was.minor - 1 }, (_, index) => `${now.major}.${was.minor + 1 + index}`)
   .every((minor) => HELD_MINORS.includes(minor));
 

@@ -216,6 +216,7 @@ pub enum ProjectDeletePreview {
         conversations: usize,
         kept_paths: Vec<String>,
         blockers: Vec<String>,
+        retryable: bool,
     },
 }
 

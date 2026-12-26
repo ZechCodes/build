@@ -176,7 +176,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "term.websocket",
     "environments.delete", // Since 3.41.0: delete empty environments from settings.
     "projects.deleteTasks", // Since 3.41.0: deliberate project and task deletion.
-    "projects.deletePreview", // Since 3.74.0: preview and confirm unfinished work.
+    "projects.deletePreview", // Since 3.77.0: preview and confirm unfinished work.
     SECRETS_ENVIRONMENT_SCOPE_CAPABILITY, // Since 3.40.0: environment secrets in settings/composer.
     "projects.archive",    // Since 3.39.0: retained archived projects and restore.
     "projects.rename",     // Since 3.39.0: project display-name edits.

@@ -509,7 +509,7 @@
     ]
   },
   "project_delete_preview": {
-    "since": "3.74.0",
+    "since": "3.77.0",
     "capabilities": ["projects.deletePreview"]
   },
   "terminal_websocket": {

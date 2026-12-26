@@ -1,18 +1,19 @@
 {
   "method": "project.delete_preview",
-  "since": "3.74.0",
+  "since": "3.77.0",
   "params": { "project_id": "proj-1" },
   "result": {
     "project_id": "proj-1",
     "project_name": "Example",
     "confirmation": "example",
     "workspaces": [
-      { "id": "ws-1", "name": "Navigation", "unsaved_files": 2, "unique_commits": 1, "open_reviews": 1, "unchecked": false }
+      { "id": "ws-1", "name": "Navigation", "unsaved_files": 2, "unique_commits": 1, "open_reviews": 1, "unchecked": false, "locked": false }
     ],
     "agents": [{ "id": "agent-1", "name": "Navigation" }],
     "tasks": 5,
     "conversations": 3,
     "kept_paths": ["/projects/example"],
+    "retryable": false,
     "blockers": []
   },
   "errors": ["not_found", "invalid_params", "unavailable", "internal"]

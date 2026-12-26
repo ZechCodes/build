@@ -13641,7 +13641,8 @@
                             "unsaved_files": 2,
                             "unique_commits": 1,
                             "open_reviews": 1,
-                            "unchecked": false
+                            "unchecked": false,
+                            "locked": false
                           }
                         ],
                         "agents": [
@@ -13655,6 +13656,7 @@
                         "kept_paths": [
                           "/projects/example"
                         ],
+                        "retryable": false,
                         "blockers": []
                       }
                     }

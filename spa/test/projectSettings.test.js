@@ -1559,6 +1559,44 @@ describe("project deletion preview", () => {
     await wait(() => expect(modal()).toBeNull());
   });
 
+  it("shows kept branches beside the workspace without adding them to losses", async () => {
+    const workspaces = [
+      { ...clean, kept_commits: [{ branch: "build/<input>", count: 2 }] },
+      { ...clean, id: "b", name: "Icons", unsaved_files: 1, kept_commits: [{ branch: "icons", count: 1 }] },
+    ];
+    await clickDelete(device(() => ({ ...initial, workspaces })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 1 unsaved file"));
+    expect(modal().textContent).toMatch(/Website[\s\S]*2 commits stay on branch build\/<input> in the original repository\./);
+    expect(modal().textContent).toMatch(/Icons[\s\S]*1 commit stays on branch icons in the original repository\./);
+    expect(modal().querySelector("input")).toBeNull();
+    expect(modal().querySelector(".deletion-risk").textContent).not.toContain("Website");
+    expect(modal().textContent).not.toContain("Ignored files");
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("warns once for ignored files without calling those workspaces safe or counting the files", async () => {
+    const workspaces = [{ ...clean, ignored_files: true }, { ...clean, id: "b", name: "Icons", ignored_files: true }];
+    await clickDelete(device(() => ({ ...initial, workspaces })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project"));
+    const warning = "Ignored files, such as .env and build output, will also be deleted.";
+    expect(modal().textContent.split(warning)).toHaveLength(2);
+    expect(modal().textContent).not.toContain("no work to lose");
+    expect(modal().textContent).toContain("Website");
+    expect(modal().textContent).toContain("Icons");
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("describes commits lost with the checkout even when other local branches contain them", async () => {
+    await clickDelete(device(() => ({ ...initial, workspaces: [{ ...clean, unique_commits: 3 }] })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 3 commits"));
+    expect(modal().textContent).toContain("3 commits only in this workspace");
+    expect(modal().textContent).not.toContain("no other branch");
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
   it("warns about an interrupted creation without blocking deletion", async () => {
     await clickDelete(device(() => ({ ...initial, cancelled_creations: 1 })));
     await wait(() => expect(ok()?.disabled).toBe(false));

@@ -217,16 +217,14 @@ class DoryMode:
         self.start(self.line.release())
 
     # Listening
-    def spoken(self): return " ".join(saying.text for saying in self.voice.lately)
-
     def asked(self):
         """Was the last thing said a question, just now?"""
         lately = self.voice.lately
         return bool(lately) and lately[-1].text.endswith("?") and time.monotonic() - self.voice.ended_at < QUESTION
 
     def is_echo(self, text):
-        if self.voice.playing: return D.echoes(text, self.spoken())
-        return len(D.folded(text)) > 2 and time.monotonic() - self.voice.ended_at < ECHO and D.echoes(text, self.spoken(), ended=True)
+        if self.voice.playing: return D.echoes(text, self.voice.said())
+        return len(D.folded(text)) > 2 and time.monotonic() - self.voice.ended_at < ECHO and D.echoes(text, self.voice.said(), ended=True)
 
     def ignore(self, why):
         self.note("not_taken", why=why, words=len(self.hearing.take().split()))
@@ -385,8 +383,9 @@ class DoryMode:
         if not last or not last.outcome or last.outcome.get("error") != "ambiguous": return None
         choices, wanted = last.outcome.get("choices") or [], NAMED[last.name]
         r.unsettled = last if last.change and undecided(r.text) else None
-        if r.unsettled and question(choices) and about(choices, r.text): return self.say_itself(r, question(choices))
-        if not r.answers: return None
+        if r.unsettled and not last.passed and question(choices) and about(choices, r.text): return self.say_itself(r, question(choices))
+        last.passed = last.passed or not (picked(choices, r.text) or about(choices, r.text))
+        if not r.answers or last.passed: return None
         left = picked(choices, r.text)
         if len(left) == 1:
             line = written(last.name, {**last.arguments, wanted: called(left[0], choices)})

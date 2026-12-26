@@ -6,6 +6,7 @@ import dory_mode as M
 import dory_words as D
 import hearing as H
 import line as L
+import voice as V
 from dory_helpers import ASIDE, MAIN
 
 MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
@@ -16,7 +17,7 @@ LOUD = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x2
 SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x00" * 960).decode()}  # .04 s of a quiet room.
 MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
 QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08, "DEAF": .1},
-         M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0, "ECHO": .2}, L: {"AHEAD": .05}}
+         M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0, "ECHO": .2}, L: {"AHEAD": .05}, V: {"PACE": 48}}
 AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Workshop", "status": "working"}
 
 
@@ -308,6 +309,13 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.ask("No, on the beast.")
         self.assertEqual(self.called()[-1], ("send_instruction", {"agent": "agent-0", "text": "Run the tests."}))
 
+    async def test_an_answer_is_not_for_a_question_from_before_something_else(self):
+        await self.ask_which_to_tell()
+        self.replies |= {"Look at Plum": "Which Plum do you mean?", "the beast": "Here is Plum."}
+        await self.ask("Look at Plum.")
+        await self.ask("On the beast.")
+        self.assertEqual((len(self.changes()), self.helpers.spoken[-1]), (1, "Here is Plum."))
+
     async def test_dory_cannot_send_it_either_while_that_is_open(self):
         await self.ask_which_to_tell()
         self.replies |= {"rather not": 'send("Pear\'s agent on The Beast", "Run the tests.")', "not tell Pear": 'send("Paper Mill", "Run the tests.")', "Result of send": "Sent."}
@@ -496,6 +504,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_our_own_voice_does_not_stop_the_reply_or_start_another(self):
         await self.begin_reply()
+        await asyncio.sleep(.55)  # An echo repeats what has been played.
         await self.hear("Two three four five", True)
         await self.until(lambda: self.count("answered"))
         await self.hear("eight nine ten", True)
@@ -508,6 +517,16 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.ask("Look at Pear.")
         await self.ask("On the beast.")
         self.assertEqual((self.helpers.spoken[-1], self.facts("not_taken")), ("The beast it is.", []))
+
+    async def test_an_answer_before_its_word_is_played_is_no_echo(self):
+        self.helpers.lasts = 2.0
+        self.replies |= {"Look": "Do you mean the one that is on the beast or on Goblin?", "Goblin": "Goblin it is."}
+        await self.hear("Look at Pear.", True)
+        await self.until(self.playing)
+        await asyncio.sleep(.2)
+        await self.hear("Goblin.", True)
+        await self.until(lambda: self.helpers.spoken[-1] == "Goblin it is.")
+        self.assertEqual((self.stops, self.facts("not_taken")), (1, []))
 
     async def test_the_end_of_what_we_said_is_not_an_answer(self):
         self.replies["Look"] = "Do you mean Pear on the beast or on Goblin?"
@@ -584,7 +603,8 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_mute_when_nothing_was_said_makes_no_sound(self):
         await self.begin_reply()
-        for words in ("", "mm-hm", " ".join(self.helpers.spoken).split(".")[0]):  # A noise, a hum, and Dory's own voice.
+        await asyncio.sleep(.4)
+        for words in ("", "mm-hm", "One two three"):  # A noise, a hum, and Dory's own voice.
             await self.mode.from_app(LOUD)
             await self.mode.from_app(MUTED)
             if words: self.helpers.listener(words, True)

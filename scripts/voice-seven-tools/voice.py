@@ -5,6 +5,7 @@ from chime import Chime
 from line import RATE
 
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
+SOON = .5  # Seconds by which that guess, and the time at which a word is played, may be out.
 
 
 class Saying:
@@ -35,6 +36,12 @@ class Voice:
 
     @property
     def busy(self): return bool(self.line.turn or self.waiting or self.now)
+
+    def said(self):
+        """What has been said lately, up to the words that are being played."""
+        turn = self.line.turn
+        samples = turn and turn.samples - max(0.0, self.line.left() - SOON) * RATE
+        return " ".join(saying.heard(turn, samples) if turn else saying.text for saying in self.lately)
 
     @property
     def to_say(self): return any(saying.text for saying in (self.now, *self.waiting) if saying)

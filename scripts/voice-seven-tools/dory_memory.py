@@ -16,6 +16,7 @@ class Call:
         self.name, self.arguments, self.request, self.message = name, arguments, request, message
         self.change, self.sent_at, self.wanted = name in CHANGING, None, True
         self.outcome, self.task, self.instead = None, None, None  # `instead`: the result of a call that was given up.
+        self.passed = False                       # It fitted several things, and the user has gone on to something else since.
         self.started, self.told = None, None      # Where the memory says that the call has begun, and what came of it.
 
     @property

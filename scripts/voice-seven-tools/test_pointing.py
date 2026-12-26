@@ -105,6 +105,26 @@ class Pointing(Conversation):
         await self.ask("What's going on here?")
         self.assertEqual(self.helpers.spoken, ["That's the chat with Paper Mill. There's a question on it from Paper Mill.", "I see nothing open on your screen."])
 
+    async def test_a_list_is_not_limited_to_the_open_project_unless_they_said_so(self):
+        self.answers |= {"find_tasks": {"status": "looked_up", "total": 0, "rows": []}}
+        self.replies |= {"Which tasks": 'search("task", status="in progress", place="Pear on Workshop")', "[Result": "None."}
+        self.open(**CHAT)
+        await self.ask("Which tasks are in progress?")
+        self.assertEqual(self.arguments("find_tasks"), [{"status": "in progress"}])
+        self.assertNotIn("Pear on", self.last_read())
+        for words in ("Which tasks are in progress here?", "Which tasks are in progress in this project?", "Which tasks in Pear are in progress?"):
+            with self.subTest(words):
+                await self.ask(words)
+                self.assertEqual(self.arguments("find_tasks")[-1]["project"], "Pear")
+
+    async def test_a_follow_up_stays_in_the_project_they_were_talking_about(self):
+        self.answers |= {"find_tasks": {"status": "looked_up", "total": 0, "rows": []}}
+        self.replies |= {"Which tasks in Pear": 'search("task", status="in progress", place="Pear")', "in review": 'search("task", status="in review", place="Pear")', "[Result": "None."}
+        self.open(**CHAT)
+        await self.ask("Which tasks in Pear are in progress?")
+        await self.ask("And which are in review?")
+        self.assertEqual(self.arguments("find_tasks")[-1], {"status": "in review", "project": "Pear"})
+
     async def test_a_message_to_this_agent_goes_to_the_open_chat(self):
         self.open(**CHAT)
         self.replies["run the tests"] = 'send("this agent", "Run the tests.")'

@@ -695,7 +695,7 @@ class DoryMode(Pointing):
         first = not r.tried
         r.tried, r.sends = r.tried or tool != "say", r.sends or tool == "send_message"
         if arguments and not exactly:
-            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device): put_right(r, call)
+            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_place): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
             for put_right in (self.by_screen, self.by_question): put_right(r, call)   # The IDs aren't for Dory.

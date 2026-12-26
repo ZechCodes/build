@@ -97,6 +97,11 @@ def says(name, words):
     return any("".join(words[at:end]) in (name, f"{name}s") for at in range(len(words)) for end in range(at + 1, len(words) + 1))
 
 
+def shares_a_word(name, words):
+    """Is any telling word of the name among the words?"""
+    return bool({word for word in folded(name).split() if len(word) > 2 and word != "the"} & set(folded(words).split()))
+
+
 def form(names):
     """What Dory has to write when the user has said who a message is for: everything but the message is given."""
     lines = [f"send({json.dumps(name, ensure_ascii=False)}, ".replace("\\", "\\\\").replace('"', '\\"') for name in names]

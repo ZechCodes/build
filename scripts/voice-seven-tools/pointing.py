@@ -97,6 +97,16 @@ class Pointing:
         row = r.screen and told and THIS.fullmatch(told) and r.screen.meant(told) == "agent" and r.screen.row("agent")
         return [row["name"]] if row else []
 
+    def by_place(self, r, call):
+        """A list is limited to what is open only if the user said so, or was just talking about it."""
+        place = str((call.arguments or {}).get("place", ""))
+        if call.name != "search" or not r.screen or not place or r.screen.points_at_place(r.text): return
+        last = next((one for one in reversed(self.memory.calls) if one.request is not r), None)
+        spoken = f"{r.text} {r.before} {r.said} {json.dumps(last.arguments) if last and self.just_before(last) else ''}"
+        if r.screen.is_place(place) and not whom.shares_a_word(place, spoken):
+            self.note("not_limited", what="place")
+            call.arguments = {key: value for key, value in call.arguments.items() if key != "place"}
+
     def by_screen(self, r, call):
         """What the user points at goes by its ID, whatever Dory calls it."""
         key = NAMES.get(call.name)

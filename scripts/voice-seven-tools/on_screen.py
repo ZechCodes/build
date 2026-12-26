@@ -5,6 +5,7 @@ Dory reads them as information, without the square brackets that only the app's 
 """
 import asyncio, re, time
 
+from build_side import letters
 from questions import Question, short
 
 ANSWER = 3.0   # Longest wait for Build's answer. The user may have set lookups to Ask, and then every fetch puts a question on the screen...
@@ -20,6 +21,7 @@ NOUN = rf"(?P<noun>(?:project )?agent|chat|{'|'.join(KINDS[1:])})"
 # "This agent", "the open task" and "the task on screen".
 THIS = re.compile(rf"\b(?:(?:this|the (?:current|open|currently open)) {NOUN}|(?:the )?{NOUN.replace('noun', 'shown')} (?:on (?:the |my )?screen|i'm looking at|i have open))\b", re.I)
 HERE = re.compile(r"(?:this(?: one)?|it|here|the (?:current|open) one|)", re.I)
+IN_HERE = re.compile(r"\b(?:here|in this(?: one)?)\b", re.I)
 STATUS = re.compile(rf"{LEAD}(?:what(?:'s| is) (?:the )?(?:status|state|progress) (?:of|on|with)|what(?:'s| is) (?:going on|happening) (?:with|in|on)|how(?:'s| is)|where are we (?:on|with)) {THIS.pattern}"
                     r"(?: (?:going|doing|coming along|getting on))?(?: right now| now| at the moment)?", re.I)
 GOING_ON = re.compile(rf"{LEAD}what(?:'s| is) (?:going on|happening)(?: over)? here(?: right now| now| at the moment)?", re.I)
@@ -102,6 +104,14 @@ class Screen:
         """The kind of thing that the words point at, such as "this task"; None if they point at nothing."""
         found = THIS.search(words)
         return found and self.kind(noun_in(found))
+
+    def points_at_place(self, words): return bool(THIS.search(words) or IN_HERE.search(words))
+
+    def is_place(self, name):
+        """Is it the open project, or where that is?"""
+        project = self.rows.get("project") or {}
+        known = [letters(str(project[key])) for key in ("id", "name", "environment", "device") if project.get(key)]
+        return any(letters(part) in known for part in [name, *re.split(r" on |, ", name)])
 
     def kind(self, noun):
         if noun != "chat": return "agent" if noun.endswith("agent") else noun

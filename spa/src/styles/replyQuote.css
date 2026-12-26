@@ -11,4 +11,9 @@
 button.reply-quote { cursor:pointer; width:100%; }
 button.reply-quote:hover { background:var(--hover); color:var(--text); }
 button.reply-quote:focus-visible { outline:2px solid var(--accent); }
-@media (any-pointer:coarse) { button.reply-quote { min-height:44px; } }
+@media (any-pointer:coarse) {
+  /* Keep the same line on touch. Extend upward only, stopping at the
+     bottom of the quote so the reply below keeps all its taps. */
+  button.reply-quote { position:relative; }
+  button.reply-quote::after { content:""; position:absolute; inset:auto 0 0; height:44px; }
+}

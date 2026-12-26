@@ -57,9 +57,9 @@ class Voice:
         self.news.set()
         return saying
 
-    def chime(self):
+    def chime(self, sound):
         """Before anything that is still to be said."""
-        self.waiting.insert(0, Saying("", Chime()))
+        self.waiting.insert(0, Saying("", Chime(sound)))
         self.news.set()
 
     async def talk(self):

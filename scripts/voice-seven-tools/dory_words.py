@@ -290,10 +290,8 @@ CONFIRMED = {
 # Who or what is asked for again when Build has nothing by the name.
 UNKNOWN = {"send_message": ("agent", "an agent"), "open": ("name", "anything")}
 STUCK = "Sorry, I couldn't work out how to do that. Could you say it another way?"
-UNFINISHED = "You muted before I could tell that you had finished, so I haven't done that."
 MISSED = "Sorry, this computer is busy and I couldn't keep up, so I missed that. Please say it again."
 NOT_HEARD = "I missed some of what you were saying, so I haven't done that."
-BROKEN_OFF = {"unfinished": UNFINISHED, "not_heard": NOT_HEARD}  # Why something is no longer sent or changed.
 
 
 # What Build's app tells a model that calls things by their IDs. Dory never sees one.
@@ -327,7 +325,7 @@ TOO_LATE = {"send_message": "It was already sent."}  # What was done can't be ta
 
 def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
-    if result.get("error") in BROKEN_OFF: return BROKEN_OFF[result["error"]]
+    if result.get("error") == "not_heard": return NOT_HEARD
     if result.get("error") == "ambiguous": return question(result.get("choices") or [])
     if result.get("error") == "no_exact_match" and tool in UNKNOWN: return whom.not_found(given[UNKNOWN[tool][0]], result.get("choices") or [], UNKNOWN[tool][1])
     done = "error" not in result and result.get("note") is None and CONFIRMED.get((tool, result.get("status")))

@@ -1,9 +1,10 @@
-"""Two soft falling notes, which say without words that something was dropped."""
+"""Two soft notes. Rising, they say that the user can begin to talk; falling, that what they said was cut off and dropped."""
 import array, math
 
 from line import RATE
 
-NOTES = 659.3, 494.0   # Hertz.
+CUT_OFF = True         # Play the falling notes. The app is going to play its own whenever the user mutes; then this is False.
+LOW, HIGH = 494.0, 659.3   # Hertz.
 STEP = .13             # Seconds from one note to the next.
 LASTS = .32   # Whole blocks of 40 ms.
 PEAK = .16             # Each note begins about as loud as the voice, and fades.
@@ -16,19 +17,24 @@ def note(pitch, at):
     return min(1, at / RISE) * math.exp(-at / FADE) * (math.sin(turn) + .2 * math.sin(2 * turn))
 
 
-def sample(number):
+def sample(notes, number):
     at = number / RATE
     end = min(1, (LASTS - at) / RISE)   # No click when it stops.
-    return round(32767 * PEAK * end * sum(note(pitch, at - which * STEP) for which, pitch in enumerate(NOTES)))
+    return round(32767 * PEAK * end * sum(note(pitch, at - which * STEP) for which, pitch in enumerate(notes)))
 
 
-SOUND = array.array("h", map(sample, range(int(LASTS * RATE)))).tobytes()
+def sound(*notes): return array.array("h", (sample(notes, number) for number in range(int(LASTS * RATE)))).tobytes()
+
+
+RISING, FALLING = sound(LOW, HIGH), sound(HIGH, LOW)
 
 
 class Chime:
     """Takes the place of a sentence's sound."""
-    samples = len(SOUND) // 2
+    samples = len(RISING) // 2
+
+    def __init__(self, sound): self.sound = sound
 
     def stop(self): pass
 
-    async def __aiter__(self): yield SOUND
+    async def __aiter__(self): yield self.sound

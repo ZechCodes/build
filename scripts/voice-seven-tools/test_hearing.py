@@ -39,5 +39,15 @@ class Mutes(unittest.TestCase):
         self.hear(*[bytes(BLOCK)] * 20, b"\1\1" * 960)
         self.assertIsNone(self.hearing.opened())
 
+    def test_a_mute_ends_a_request_no_sooner_than_any_other_quiet(self):
+        for quiet in (bytes(BLOCK), b"\1\0" * 960):
+            self.hear(b"\0\x20" * 960)
+            self.hearing.on_words("tell mira to run the tests", True)
+            self.hear(*[quiet] * 38)
+            self.assertFalse(self.hearing.finished())
+            self.hear(*[quiet] * 3)
+            self.assertTrue(self.hearing.finished())
+            self.assertEqual(self.hearing.take(), "tell mira to run the tests")
+
 
 if __name__ == "__main__": unittest.main()

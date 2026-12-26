@@ -23,7 +23,7 @@ work as they do today.
   network, no home folder and nothing to write to.
 - `dory_mode.py`: the Dory mode. `dory_words.py` holds what Dory is told and what the mode knows about wording, `dory_calls.py` how
   Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py` decides when the
-  user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of what was heard of a reply, `chime.py` makes the two notes for a mute that came too soon, and `line.py` is the bridge's side of the conversation.
+  user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off, `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py` is the bridge's side of the conversation.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox. `helpers.py` starts and watches the helpers.
 - `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
 
@@ -35,9 +35,13 @@ silence in the middle of a sentence counts as a mute, so what was being said is 
 that it didn't catch that.
 
 In the Dory mode only words start a turn, never noise. Dory begins at the first short pause, and more words extend the request. A
-message or change waits for 1.6 seconds of quiet with the microphone open. If the user mutes sooner, everything since the last
-request is dropped, and two soft falling notes say so. If Dory had already said something about it, it says that nothing was done. The same happens when a button held to talk is let go sooner, because the bridge can't
-tell the two apart. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been
+message or change waits for 1.6 seconds of quiet. Muting, or letting go of a button held to talk, means "I've finished", never
+"cancel": it is quiet like any other, so what was asked is answered and what was to be sent is sent. That also makes it harmless
+when a phone's filter gives pure silence in the middle of a sentence. Only a request that stops in the middle of a phrase ("tell
+Mira to") is dropped, with two soft falling notes. `CUT_OFF` in `chime.py` turns those notes off, for when the app has its own
+sounds for muting. Two rising notes say once, at the start, that the user can talk. If Parakeet falls more than 5 seconds behind,
+what it missed is dropped along with the request it belonged to, and Dory asks for it again; the conversation ends if it hasn't
+caught up 10 seconds later. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been
 heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working, the conversation ends. Choosing the
 mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
 

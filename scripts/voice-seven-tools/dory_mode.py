@@ -10,14 +10,17 @@ is said without asking Dory again.
 """
 import asyncio, base64, functools, json, time
 
+import chime
 import dory_words as D
+import hearing as H
 import needle_words as W
 import whom
 from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
+from cut_off import cut_off
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
-from hearing import SECOND, Hearing
+from hearing import Hearing
 from lag import Lag
 from line import Line
 from voice import Voice
@@ -34,6 +37,7 @@ TRIES = 3           # How often a lookup is tried when the user talks over it.
 ECHO = 1.5          # Our own voice can still come in this long after it has ended.
 LATELY = 30.0       # How long an agent that was spoken of is still the one that is meant.
 QUESTION = 20.0     # How long a short answer still belongs to a question.
+WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
 
 WORKING = "[The user has been waiting for {seconds} seconds. Tell them in one short sentence what you are doing right now.{more}]"
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a tool nor say that something is done.
@@ -51,6 +55,7 @@ STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I co
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
 NOT_THEM = plain({"error": "not_asked", "hint": "Nothing was sent, because the user named someone else. Never pick another agent for them."})
+CUT_OFF = "Nothing was sent or changed, because the user's words stop in the middle. Ask them for the rest."
 SAID = "Said."
 WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, because the user went on talking. Call it again if they still want it."})
 
@@ -74,7 +79,7 @@ class Request:
         self.answers = False         # The last thing said was a question.
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
-        self.broken_off = None       # Why it isn't known whether this was all: one of D.BROKEN_OFF. Nothing is sent or changed for it.
+        self.not_all_heard = False   # Parakeet missed some of it, so nothing is sent or changed for it.
         self.back = bool(W.TAKEN_BACK.search(raw))
         self.message, self.prefix, self.task, self.aside = None, "", None, None
         self.spoken_at = time.monotonic()
@@ -124,7 +129,9 @@ class DoryMode:
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
-        self.owned_up = False   # The chime has said that what was said before this mute was dropped.
+        self.began_at, self.ready = time.monotonic(), None   # `ready`: when Parakeet first took in sound.
+        self.greeted = False    # The user knows that they can talk.
+        self.came_of = None     # What became of the words before this mute.
         self.update, self.updates, self.spare = "", [], {}
         self.tasks, self.failed = set(), None
         helpers.listen(self.on_words)
@@ -150,6 +157,7 @@ class DoryMode:
 
     async def close(self):
         self.helpers.leave()
+        if self.hearing.closed_at: self.opened(time.monotonic() - self.hearing.closed_at)
         self.note("listened", words=self.hearing.words, behind=round(self.lag.worst, 1), losses=self.lag.losses)
         tasks = list(self.tasks)
         for task in tasks: task.cancel()
@@ -159,9 +167,8 @@ class DoryMode:
     async def from_app(self, message):
         kind = message.get("type")
         if kind == "input_audio_buffer.append":
-            said = self.hearing.text
-            if self.hearing.on_sound(base64.b64decode(message["audio"])): self.muted(said)
-            if seconds := self.hearing.opened(): self.note("opened", seconds=round(seconds, 2))
+            if self.hearing.on_sound(base64.b64decode(message["audio"])): self.muted()
+            if seconds := self.hearing.opened(): self.opened(seconds)
         elif kind == "session.update": await self.set_up(message["session"])
         elif kind == "conversation.item.create": self.take_item(message["item"])
         elif kind == "response.create":
@@ -194,48 +201,63 @@ class DoryMode:
         if item.get("type") == "function_call_output": return self.line.answered(item)
         self.update = " ".join(part.get("text", "") for part in item.get("content", []))
 
-    def muted(self, said):
-        """If the user may not have finished, everything since the last request is dropped, and nothing more is sent or changed for that one."""
-        self.note("muted", quiet=self.hearing.rest / SECOND, dropped=self.hearing.unfinished, faded=self.hearing.faded, playing=self.voice.playing)
-        if not self.hearing.unfinished: return
-        self.owned_up = self.hearing.lost = False
-        if self.break_off("unfinished"): self.own_up()
-        else: self.dropped(said)
+    # Exact silence: the user has muted or let go of the button, or the phone filters the sound. All of it is just quiet.
+    def muted(self):
+        self.came_of = "nothing"
+        self.note("muted", quiet=round(min(99, self.hearing.quiet()), 2), faded=self.hearing.faded, playing=self.voice.playing)
 
-    def break_off(self, why):
-        """More was said than is known. True when a request is dropped for it. One that was answered already is only kept from changing anything."""
-        self.held, r = "", self.current
-        if r: r.broken_off = why
-        if not (r and r.open): return False
+    def opened(self, seconds):
+        r = self.current
+        waiting = self.hearing.text or r and r.open
+        self.note("opened", seconds=round(seconds, 2), came_of="went_on" if waiting else self.came_of)
+
+    def cut_off(self, r): return cut_off(r.text, self.side.names.values())
+
+    def drop_cut_off(self, r):
+        """The user muted in the middle of a phrase and didn't go on, so there is nothing to do."""
+        self.note("cut_off", words=len(r.text.split()))
+        self.came_of = "cut_off"
+        self.drop(r)
+        self.hearing.take()
+        if chime.CUT_OFF: self.play_notes(chime.FALLING, "chimed")
+
+    def drop(self, r):
         self.stop_work()
         self.forget(r)
         self.prefix, self.current = r.prefix, None
-        return True
 
-    def on_words(self, words, ended):
-        dropped = self.hearing.on_words(words, ended)
-        if not self.hearing.lost: self.dropped(dropped)
+    def play_notes(self, sound, event, **facts):
+        self.note(event, **facts)
+        self.voice.chime(sound)
+
+    def greet(self):
+        """Two rising notes, once, as soon as words are really heard. Someone who is talking already doesn't need them, but noise isn't talking."""
+        if not self.helpers.heard or not self.memory.always[0]["content"]: return
+        now = time.monotonic()
+        self.ready = self.ready or now
+        talking = bool(self.hearing.text or self.current)
+        if not talking and self.hearing.quiet() < H.STILL and now - self.ready < WORDS_COME: return
+        self.greeted = True
+        facts = {"seconds": now - self.began_at}
+        if talking or self.voice.busy: self.note("ready", notes=False, **facts)
+        else: self.play_notes(chime.RISING, "ready", notes=True, **facts)
+
+    def on_words(self, words, ended): self.hearing.on_words(words, ended)
 
     def missed(self, seconds):
         """Parakeet was too far behind, so what was said in the last seconds isn't heard, and what it belongs to is dropped."""
         lost = self.hearing.missed(seconds)
         self.note("fell_behind", seconds=round(seconds, 1), dropped=lost)
-        if lost: self.break_off("not_heard")
+        if not lost: return
+        self.held, r = "", self.current
+        if r: r.not_all_heard = True
+        if r and r.open: self.drop(r)
 
     def say_missed(self):
         """Once Parakeet hears again and the user has finished, they are asked for it again."""
         if self.lag.lost_at or not self.hearing.finished() or self.voice.busy: return
         self.hearing.lost = False
         self.voice.say(D.MISSED)
-
-    def dropped(self, words):
-        """Words said right before a mute, some of which come only after it."""
-        if words and not self.owned_up and not D.ASIDE.fullmatch(words) and not self.is_echo(words): self.own_up()
-
-    def own_up(self):
-        self.owned_up = True
-        self.note("chimed")
-        self.voice.chime()
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on."""
@@ -268,6 +290,7 @@ class DoryMode:
     def step(self):
         if seconds := self.lag.lost(): self.missed(seconds)
         if self.hearing.lost: self.say_missed()
+        if not self.greeted: self.greet()
         text, r = self.hearing.text, self.current
         self.tell_talking(text)
         if text and self.voice.playing and not (r and r.open and text == r.raw): return self.talked_over(text)
@@ -275,6 +298,7 @@ class DoryMode:
             r.stale = True
             self.stop_work()
         if text and self.hearing.paused() and not (r and r.open and not r.stale): return self.consider(text)
+        if r and r.open and not r.stale and self.hearing.closed and self.hearing.finished() and self.cut_off(r): return self.drop_cut_off(r)
         if not text and not self.voice.busy: self.when_quiet()
         self.nudge()
 
@@ -375,7 +399,7 @@ class DoryMode:
     def close_request(self, r):
         """Something has been heard or sent, so the next words are a new request."""
         if r.open:
-            r.open = False
+            r.open, self.came_of = False, "dealt_with"
             self.hearing.take()
 
     async def work(self, r):
@@ -623,7 +647,7 @@ class DoryMode:
     def may_speak(self, r):
         text = self.hearing.text
         if r is not self.current or r.stale: return False
-        if r.open: return text == r.raw and self.hearing.sure()
+        if r.open: return text == r.raw and self.hearing.sure() and not (self.hearing.closed and self.cut_off(r))
         return not text or bool(D.ASIDE.fullmatch(text))
 
     def say(self, r, text, reply=None):
@@ -790,10 +814,11 @@ class DoryMode:
             r.changed.add((tool, text))
             return {"error": "already_done", "hint": "This was already done before, and the user didn't ask for it a second time. Tell them that it was."}
         if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
-        while not r.broken_off and not self.settled(r): await asyncio.sleep(TICK)
-        if r.broken_off:
-            self.note("not_changed", tool=tool, why=r.broken_off)
-            return {"error": r.broken_off, "hint": D.BROKEN_OFF[r.broken_off]}
+        while not r.not_all_heard and not self.settled(r): await asyncio.sleep(TICK)
+        for why, hint in (("not_heard", r.not_all_heard and D.NOT_HEARD), ("cut_off", self.cut_off(r) and CUT_OFF)):
+            if not hint: continue
+            self.note("not_changed", tool=tool, why=why)
+            return {"error": why, "hint": hint}
         call.sent_at = time.monotonic()
         r.changed.add((tool, text))
         self.close_request(r)

@@ -20,7 +20,7 @@ TOOLS = ["list_devices", "list_environments", "list_projects", "list_workspaces"
 LOUD = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x20" * 960).decode()}
 SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x00" * 960).decode()}  # .04 s of a quiet room.
 MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
-QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08, "DEAF": .1},
+QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08},
          M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0, "ECHO": .2}, L: {"AHEAD": .05}, V: {"PACE": 48, "LEAD": 0}}
 AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Workshop", "status": "working"}
 
@@ -40,7 +40,7 @@ class Sound:
 
 class Helpers:
     """Dory answers with what the test has written down for the last thing it reads."""
-    behind, heard, starts = 0, 100, 0
+    behind, heard, starts = 0, 0, 0
 
     def __init__(self):
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
@@ -154,12 +154,16 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
 
     def playing(self): return self.open_turn is not None and self.mode.line.turn is not None
     def count(self, event): return sum(name == event for name, _ in self.notes)
-    def chimes(self):
-        """How often the two notes were heard, whole and in a turn of their own."""
+    def sounds(self):
+        """What was played in each turn."""
         heard = {}
         for m in self.app:
             if m["type"] == "response.output_audio.delta": heard[m["turn"]] = heard.get(m["turn"], b"") + base64.b64decode(m["delta"])
-        self.assertEqual(sum(sound == chime.SOUND for sound in heard.values()), self.count("chimed"))
+        return list(heard.values())
+
+    def chimes(self):
+        """How often the falling notes were heard, whole and in a turn of their own."""
+        self.assertEqual(self.sounds().count(chime.FALLING), self.count("chimed"))
         return self.count("chimed")
 
     def facts(self, event): return [facts for name, facts in self.notes if name == event]
@@ -781,26 +785,77 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.helpers.behind = 5.5
         with mock.patch.object(lag, "PATIENCE", .2), self.assertRaisesRegex(RuntimeError, "keep up"): await asyncio.wait_for(self.running, 2)
 
-    async def test_what_was_said_right_before_muting_is_dropped(self):
-        for gap in (0, .04, .16, .28):  # In a word, on a soft sound, and between two words.
-            self.message()
-            await self.hear("Tell Paper Mill to run")
-            await asyncio.sleep(.1)
+    async def test_a_lookup_is_answered_after_a_mute(self):
+        for gap in (0, .04, .16, .28):
+            self.replies["projects"] = "Three."
+            await self.hear("What projects do I have")
             await self.closes_after(gap)
-            self.helpers.listener("Tell Paper Mill to run", True)
-            await asyncio.sleep(.8)
-            self.assertEqual((self.changes(), self.helpers.spoken), ([], []), gap)
-            self.assertNotIn("Paper Mill", self.remembered())
-        self.assertEqual(self.chimes(), 4)
+            await self.until(lambda: self.count("answered") > self.asked)
+            self.asked += 1
+            await self.mode.from_app(SOFT)
+            self.helpers.listener("What projects do I have?", True)  # Parakeet's end mark, which comes late.
+        self.assertEqual((self.helpers.spoken, self.chimes()), (["Three."] * 4, 0))
+        self.assertEqual([facts["came_of"] for facts in self.facts("opened")], ["dealt_with"] * 4)
 
-    async def test_words_that_parakeet_hears_only_after_the_mute_are_dropped(self):
+    async def test_a_message_is_sent_after_a_mute_once_it_has_been_silent_for_long_enough(self):
         self.message()
-        await self.mode.from_app(LOUD)
-        await self.closes_after(.08)
-        for words in ("Tell Paper Mill", "Tell Paper Mill to run"):  # The second time later than is usual.
-            self.helpers.listener(words, words.endswith("run"))
-            await asyncio.sleep(.8)
-        self.assertEqual((self.changes(), self.helpers.spoken, self.helpers.read, self.chimes()), ([], [], [], 1))
+        begun = time.monotonic()
+        await self.hear("Tell Paper Mill to run the tests")
+        await self.closes_after(0)
+        await self.until(self.changes)
+        self.assertGreater(time.monotonic() - begun, H.QUIET)
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual((self.changes(), self.helpers.spoken[-1], self.chimes()), (["send_instruction"], "I've sent that to Paper Mill.", 0))
+
+    async def test_words_that_parakeet_hears_only_after_the_mute_belong_to_what_was_said_before_it(self):
+        self.message()
+        await self.hear("Tell Paper Mill")
+        await self.closes_after(0)
+        await asyncio.sleep(.1)
+        self.helpers.listener("Tell Paper Mill to run the tests", True)
+        await self.until(self.changes)
+        self.assertEqual((self.chimes(), "Tell Paper Mill to run the tests" in self.remembered()), (0, True))
+
+    async def test_a_request_that_a_mute_cuts_off_is_dropped_with_two_notes(self):
+        self.message()
+        self.replies["Result of open"] = "Open what?"
+        for words in ("Tell Paper Mill to", "Tell Paper Mill to run the", "Open the"):
+            before = self.count("chimed")
+            await self.hear(words, True)
+            await self.closes_after(0)
+            await self.until(lambda: self.count("chimed") > before)
+            await asyncio.sleep(.4)
+            self.assertEqual(self.changes(), [], words)
+            self.assertNotIn(words, self.remembered())
+            await self.mode.from_app(SOFT)
+        self.assertEqual(self.sounds(), [chime.FALLING] * 3)  # And no reply.
+        self.assertEqual([facts["came_of"] for facts in self.facts("opened")], ["cut_off"] * 3)
+
+    async def test_the_two_notes_can_be_turned_off(self):
+        self.message()
+        with mock.patch.object(chime, "CUT_OFF", False):
+            await self.hear("Tell Paper Mill to", True)
+            await self.closes_after(0)
+            await self.until(lambda: self.count("cut_off"))
+            await asyncio.sleep(.2)
+        self.assertEqual((self.sounds(), self.changes()), ([], []))
+
+    async def test_silence_from_the_phone_in_the_middle_of_a_sentence_costs_nothing(self):
+        self.message()
+        for words in ("Tell Paper Mill to", "Tell Paper Mill to run the"):
+            await self.hear(words)
+            await self.closes_after(0)
+            await asyncio.sleep(.15)
+        await self.hear("Tell Paper Mill to run the tests", True)
+        await self.until(self.changes)
+        self.assertEqual((self.changes(), self.chimes()), (["send_instruction"], 0))
+        self.assertEqual([facts["came_of"] for facts in self.facts("opened")], ["went_on"] * 2)
+
+    async def test_words_cut_off_with_the_microphone_open_are_asked_about_and_never_sent(self):
+        self.replies |= {"Tell Paper Mill": 'send("Paper Mill", "Run the.")', "Result of send": "What should it run?"}
+        await self.ask("Tell Paper Mill to run the")
+        self.assertEqual((self.changes(), self.helpers.spoken, self.chimes()), ([], ["What should it run?"], 0))
+        self.assertEqual(self.facts("not_changed"), [{"tool": "send_instruction", "why": "cut_off"}])
 
     async def test_a_mute_when_nothing_was_said_makes_no_sound(self):
         await self.begin_reply()
@@ -813,46 +868,87 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.count("chimed"), self.count("interrupted"), self.playing()), (0, 0, True))
 
     async def test_the_notes_are_not_a_reply(self):
-        self.replies |= {"garden gnome": "Do you mean Garden Gate?", "Yes": "Fine."}
+        self.replies |= {"garden gnome": "Do you mean Garden Gate?", "Yes": "Fine.", "The other": "Hm."}
         await self.ask("Look at garden gnome.")
         remembered = self.remembered()
-        await self.mode.from_app(LOUD)
+        await self.hear("The other and", True)
         await self.mode.from_app(MUTED)
-        self.helpers.listener("The other", True)
         await self.until(lambda: self.open_turn)
-        await asyncio.sleep(H.DEAF)
         await self.hear("Yes.", True)  # Said over the notes, and still an answer to the question before them.
-        await self.until(lambda: self.count("answered") == 2)
-        self.assertEqual((self.helpers.spoken[-1], self.stops, self.count("interrupted")), ("Fine.", 0, 0))
+        await self.until(lambda: self.helpers.spoken[-1] == "Fine." and self.mode.voice.lately[-1].text == "Fine.")
+        self.assertEqual((self.stops, self.count("interrupted")), (0, 0))
         self.assertTrue(self.remembered().startswith(remembered))
-        self.assertEqual(self.mode.voice.lately[-1].text, "Fine.")
 
-    async def test_silence_after_muting_is_not_the_quiet_that_a_change_waits_for(self):
-        self.message()
-        H.QUIET = 1.0
-        await self.hear("Tell Paper Mill to run", True)
-        await self.until(lambda: self.helpers.read)
-        await self.closes_after(.6)
-        await asyncio.sleep(1.2)
-        self.assertEqual((self.changes(), self.helpers.spoken), ([], []))
-        self.assertEqual(self.chimes(), 1)
-        await self.mode.from_app(LOUD)
-        await asyncio.sleep(1.2)
-        self.assertEqual(self.changes(), [])
+    async def test_exact_silence_changes_nothing_wherever_it_comes(self):
+        """A short one from the phone's filter and a real mute, while a reply plays and just after it."""
+        for gap in (.1, .4):
+            self.replies["say a lot"] = ["One two three four five six seven."]
+            await self.hear("Please say a lot", True)
+            await self.until(self.playing)
+            await self.mode.from_app(MUTED)
+            await asyncio.sleep(gap)
+            await self.mode.from_app(SOFT)
+            await self.until(lambda: self.count("answered") > self.asked)
+            self.asked += 1
+            await self.mode.from_app(MUTED)
+            await asyncio.sleep(gap)
+            await self.mode.from_app(SOFT)
+        self.assertEqual((self.helpers.spoken, self.count("interrupted"), self.stops, self.chimes()), (["One two three four five six seven."] * 2, 0, 0, 0))
+        self.replies["projects"] = "Three."
+        await self.ask("What projects do I have?")
+        self.assertEqual(self.helpers.spoken[-1], "Three.")
 
-    async def test_a_change_that_was_announced_is_not_made_after_muting(self):
+    async def test_work_that_has_started_goes_on_after_a_mute(self):
         self.replies["Tell Paper Mill"] = 'I am telling them now.\nsend("Paper Mill", "Run the tests.")'
-        self.replies["muted before"] = "It wasn't sent."
-        H.QUIET = 1.5
-        self.answers["send_instruction"] = {"status": "queued"}
-        await self.hear("Tell Paper Mill to run", True)
+        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill", "project": "Pear", "device": "Workshop"}}
+        await self.hear("Tell Paper Mill to run the tests", True)
         await self.until(lambda: self.count("first_sound"))
-        await self.closes_after(.6)
+        await self.closes_after(0)
         await self.until(lambda: self.count("answered"))
-        await asyncio.sleep(1.0)
-        self.assertEqual((self.changes(), self.facts("not_changed")), ([], [{"tool": "send_instruction", "why": "unfinished"}]))
-        self.assertEqual(self.chimes(), 0)
-        self.assertEqual(self.helpers.spoken[-1], D.UNFINISHED)
+        self.assertEqual((self.changes(), self.helpers.spoken[-1], self.chimes()), (["send_instruction"], "I've sent that to Paper Mill.", 0))
+
+    async def test_taking_it_back_counts_after_a_mute(self):
+        self.message()
+        self.replies["No wait"] = "Okay, I won't."
+        await self.hear("Tell Paper Mill to run the tests")
+        await self.closes_after(0)
+        await asyncio.sleep(.1)
+        await self.hear("Tell Paper Mill to run the tests. No wait, don't.", True)
+        self.replies = self.helpers.replies = {"No wait": "Okay, I won't."}
+        await self.closes_after(0)
+        await self.until(lambda: self.count("answered") > 1)
+        self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], "Okay, I won't."))
+
+    # The rising notes
+    async def test_two_rising_notes_say_once_that_the_user_can_talk(self):
+        await asyncio.sleep(.05)
+        self.assertEqual(self.sounds(), [], "Parakeet hasn't taken in any sound.")
+        self.helpers.heard = 960
+        await self.until(lambda: self.sounds() and not self.open_turn)
+        self.replies["projects"] = "Three."
+        await self.ask("What projects do I have?")
+        for _ in range(2):
+            await self.closes_after(0)
+            await self.mode.from_app(SOFT)
+        await asyncio.sleep(.1)
+        self.assertEqual((self.sounds().count(chime.RISING), len(self.sounds()), self.chimes()), (1, 2, 0))
+        self.assertEqual([facts["notes"] for facts in self.facts("ready")], [True])
+
+    async def test_someone_who_is_talking_already_hears_no_notes(self):
+        self.replies["projects"] = "Three."
+        await self.mode.from_app(LOUD)
+        self.helpers.heard = 960
+        await asyncio.sleep(.02)
+        await self.ask("What projects do I have?")
+        self.assertEqual((len(self.sounds()), [facts["notes"] for facts in self.facts("ready")]), (1, [False]))
+
+    async def test_the_notes_come_through_noise(self):
+        self.helpers.heard = 960
+        with mock.patch.object(M, "WORDS_COME", .1):
+            while not self.sounds():
+                await self.mode.from_app(LOUD)
+                await asyncio.sleep(.01)
+        self.assertEqual(self.sounds()[0], chime.RISING[:len(self.sounds()[0])])
 
     async def test_an_answer_that_has_begun_goes_on_after_muting(self):
         await self.begin_reply()

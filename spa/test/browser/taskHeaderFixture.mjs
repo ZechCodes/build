@@ -14,7 +14,10 @@ export const headerViewport = (width) => ({ width, height: width === 1280 ? 800 
 
 function headerRecord({ longTimeline = false, parent = null, status } = {}) {
   const { task, timeline } = structuredClone(answer.result);
-  if (status) Object.assign(task, { status, state: status === "closed" ? "closed" : "open" });
+  if (status) {
+    task.status = status;
+    task.state = status === "closed" ? "closed" : "open";
+  }
   task.number = 1432;
   task.read_through = timeline[2].id;
   task.title = "Task header chips + info modal";

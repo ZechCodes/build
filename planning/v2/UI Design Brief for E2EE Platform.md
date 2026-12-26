@@ -257,6 +257,13 @@ the controls and scrolls internally past 40% of the visible viewport. When the
 review header offers verdicts, the bar mirrors its Approve action and puts the
 other verdicts in an upward-opening menu on phones.
 
+On a finished task, the same composer shows why comments are off. Change
+status opens Task info. Closed reviews offer Reopen review when available,
+and merged reviews have no action. The switch is immediate on first paint
+and with reduced motion. Otherwise the box eases into place. Finishing the
+task stops the microphone and keeps the draft, files and recording for when
+the task reopens. Focus follows the switch only from within the composer.
+
 #### Task header and info
 
 The full header places the issue number and status on the same row as Watch

@@ -96,10 +96,12 @@ fn prepare_history(
             None => context.history(None, &target.issued.owner, &params, query, fallback)?,
         };
         Ok(
-            ReadWork::external(move || Ok(work.render())).finish_with(move |latest, value| {
-                latest.addresses.validate(&target.issued)?;
-                Ok(value)
-            }),
+            ReadWork::with_excerpts(move |excerpts| Ok(work.render(excerpts))).finish_with(
+                move |latest, value| {
+                    latest.addresses.validate(&target.issued)?;
+                    Ok(value)
+                },
+            ),
         )
     })
 }

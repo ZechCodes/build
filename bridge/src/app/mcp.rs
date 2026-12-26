@@ -146,7 +146,11 @@ impl ControlPlane {
     /// Route exact supported reads independently; other frames take a writer
     /// turn. The arrival timer includes permit, pool and app-lock waits.
     #[cfg(unix)]
-    async fn answer(self: &Arc<Self>, state: Arc<AppMutex>, frame: Value) -> Option<Value> {
+    async fn answer(
+        self: &Arc<Self>,
+        state: Arc<AppMutex>,
+        frame: Value,
+    ) -> Option<(Value, crate::thread::CommentExcerpts)> {
         let arrived = self.clock.queued();
         if let Some(action) = read_lane::action(&frame) {
             let timer = arrived.start(control_timing::READ);
@@ -154,7 +158,9 @@ impl ControlPlane {
         }
         let timer = arrived.start_internal(control_timing::writer(&frame));
         let turn = Turn::take(self, &timer).await;
-        answer_off_the_workers(state, frame, timer, turn).await
+        answer_off_the_workers(state, frame, timer, turn)
+            .await
+            .map(|response| (response, Default::default()))
     }
 
     /// The most writer/report frames admitted to the mutation lane at once.
@@ -364,7 +370,7 @@ pub(in crate::app) async fn handle_done_stream(
         #[cfg(test)]
         let tool = read_lane::action(&frame).map(|action| action.tool_name());
         let reader = comment_receipts::Reader::capture(&plane, &frame);
-        if let Some(response) = plane.answer(Arc::clone(&state), frame).await {
+        if let Some((response, excerpts)) = plane.answer(Arc::clone(&state), frame).await {
             #[cfg(test)]
             let serialized = match tool {
                 Some(tool) => plane
@@ -380,7 +386,8 @@ pub(in crate::app) async fn handle_done_stream(
             {
                 break;
             }
-            pending = reader.and_then(|reader| reader.sent(&response, &plane.comment_reads));
+            pending =
+                reader.and_then(|reader| reader.sent(&response, excerpts, &plane.comment_reads));
         }
     }
 }

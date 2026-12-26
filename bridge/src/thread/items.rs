@@ -1879,11 +1879,11 @@ pub(super) const EXCERPT_MAX_CHARS: usize = 200;
 
 /// One line of the item, centred on what was asked for when that is somewhere
 /// in the middle of a long body.
-pub(super) fn excerpt_around(text: &str, needle: Option<&str>) -> String {
+pub(super) fn excerpt_around(text: &str, needle: Option<&str>) -> (String, std::ops::Range<usize>) {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let characters: Vec<char> = flat.chars().collect();
     if characters.len() <= EXCERPT_MAX_CHARS {
-        return flat;
+        return (flat, 0..characters.len());
     }
     let lowered = flat.to_lowercase();
     let match_start = needle
@@ -1901,7 +1901,7 @@ pub(super) fn excerpt_around(text: &str, needle: Option<&str>) -> String {
     if end < characters.len() {
         excerpt.push('…');
     }
-    excerpt
+    (excerpt, start..end)
 }
 
 impl Default for AgentIdentity {

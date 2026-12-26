@@ -2,8 +2,8 @@
 //! Both the independent read service and deferred writes reach this boundary.
 use super::ControlPlane;
 use crate::app::comment_reads::CommentReads;
+use crate::thread::CommentExcerpts;
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 pub(super) struct Reader {
     agent: String,
@@ -30,11 +30,16 @@ impl Reader {
         })
     }
 
-    pub(super) fn sent(self, reply: &Value, reads: &CommentReads) -> Option<Pending> {
+    pub(super) fn sent(
+        self,
+        reply: &Value,
+        hits: CommentExcerpts,
+        reads: &CommentReads,
+    ) -> Option<Pending> {
         if reply["ok"] != true {
             return None;
         }
-        let evidence = evidence(&reply["result"])?;
+        let evidence = evidence(&reply["result"], hits)?;
         let pending = Pending {
             reader: self,
             evidence,
@@ -57,7 +62,7 @@ pub(super) struct Pending {
 
 enum Evidence {
     Full { task: String, ids: Vec<String> },
-    Excerpts(BTreeMap<String, Vec<(String, String)>>),
+    Excerpts(CommentExcerpts),
 }
 
 impl Pending {
@@ -82,7 +87,7 @@ impl Pending {
     }
 }
 
-fn evidence(result: &Value) -> Option<Evidence> {
+fn evidence(result: &Value, hits: CommentExcerpts) -> Option<Evidence> {
     // get_task and assign_task (including retry) use the full timeline
     // projection. list_tasks hydrates timelines internally but returns none.
     if let Some(timeline) = result["timeline"].as_array() {
@@ -103,7 +108,7 @@ fn evidence(result: &Value) -> Option<Evidence> {
             ids: vec![id],
         });
     }
-    excerpts(result)
+    excerpts(result, hits)
 }
 
 fn full_body_id(row: &Value, key: &str) -> Option<String> {
@@ -113,8 +118,7 @@ fn full_body_id(row: &Value, key: &str) -> Option<String> {
 
 // The worker compares these strings with the source comment. An alert can
 // carry just the first line or custom text. A reply quote can be shortened.
-fn excerpts(result: &Value) -> Option<Evidence> {
-    let mut rows = BTreeMap::<String, Vec<(String, String)>>::new();
+fn excerpts(result: &Value, mut rows: CommentExcerpts) -> Option<Evidence> {
     for alert in result["alerts"]
         .as_array()
         .into_iter()

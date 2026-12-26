@@ -62,6 +62,7 @@ pub(crate) fn may_return_comment(request: &Value) -> bool {
         request["action"].as_str(),
         Some(
             "tracker_get_task"
+                | "search_conversation"
                 | "tracker_read_comment"
                 | "tracker_assign_task"
                 | "tracker_retry_task_delivery"

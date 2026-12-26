@@ -243,11 +243,12 @@ async fn comment_receipts_from_search_only_include_complete_tagged_passages_in_r
             for (id, prefix) in [
                 (&hidden, String::new()),
                 (&visible, "π\n\t  ".repeat(70)),
-                (&cut, "x".repeat(176)),
+                (&cut, format!("{quote}{}", "x".repeat(149))),
             ] {
                 thread
                     .post_user_from_build(format!("find {prefix}{quote}"), "2026-12-26T12:00:00Z");
-                thread.quoted_comment(&f.task, id, quote);
+                let start = "find ".len() + prefix.len();
+                thread.quoted_comment(&f.task, id, start..start + quote.len());
             }
             Ok(())
         })

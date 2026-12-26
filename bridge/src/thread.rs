@@ -44,6 +44,7 @@ pub use items::{
     WebhookProvenance, AGENT_MESSAGE_REASON, EVENT_ROLE, MAX_MESSAGE_OPTIONS,
     MAX_OPTION_LABEL_CHARS, MAX_OPTION_MESSAGE_BYTES,
 };
+pub(crate) use metadata::CommentExcerpts;
 pub use metadata::{ConversationHit, ConversationQuery, ItemMetadata, WorktreeScope};
 use paging::default_query_limit;
 pub use paging::{

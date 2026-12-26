@@ -8,7 +8,7 @@ import { alertOutcomeHtml } from "../src/core/alertOutcome.js";
 const device = "reply-device";
 const place = { kind: "agent", agentId: "agent-1", entityId: "run-1" };
 const user = { kind: "user" };
-const ask = alertOf({ text: "Ship <today>?", options: [{ id: "a", label: "A" }, { id: "b", label: "B & <C>" }] });
+const ask = alertOf({ text: "Ship \"today\" & tomorrow?", options: [{ id: "a", label: "A" }, { id: "b", label: "B & <C>" }] });
 const answered = { ...ask, revision: ask.revision + 1, state: "answered",
   resolution: { at: "2026-12-23T09:04:00Z", by: user, option_ids: ["a", "b"], text: "<img>\nShip it" } };
 beforeAll(() => cacheAlertSupport(device));
@@ -23,7 +23,7 @@ it("draws a cached answer without its page, merging the loaded copy once and onl
   const html = answerRowHtml(rows()[0], { tag: "div" });
   document.body.innerHTML = alertOutcomeHtml(device, ask) + html;
   const row = document.querySelector("[data-alert-answer]");
-  expect(row.getAttribute("aria-label")).toBe("Your answer to: Ship <today>?");
+  expect(row.getAttribute("aria-label")).toBe("Your answer to: Ship \"today\" & tomorrow?");
   expect(row.textContent).toContain("You answered");
   expect(row.querySelector("time").dateTime).toBe(answered.resolution.at);
   expect(row.querySelectorAll(".alert-answer-option")).toHaveLength(2);

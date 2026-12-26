@@ -144,3 +144,38 @@ async fn comment_receipts_from_alerts_require_the_whole_body() {
     );
     assert_eq!(receipts(&f), [full_id]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_from_reply_quotes_exclude_shortened_excerpts() {
+    let f = Fixture::new();
+    let long = {
+        let mut app = f.state.lock().unwrap();
+        let added = app.handle(req(
+            "tasks.comment",
+            json!({"task_id":f.task,"body":"Long sentence. ".repeat(40)}),
+        ));
+        assert_eq!(added["ok"], true, "{added}");
+        added["result"]["comment"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let short = history_reviews::comment(&f);
+    for id in [long, short.clone()] {
+        let action = BridgeAction::TrackerReviewCommentTask {
+            task_id: f.task.clone(),
+            body: "My response".into(),
+            refs: vec![],
+            attachments: vec![],
+            track: None,
+            alert: None,
+            anchor: None,
+            opinion: None,
+            reply_to: Some(id),
+        };
+        let answer = f.reply(f.frame(action)).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert!(answer["result"]["comment"]["reply_quote"]["excerpt"].is_string());
+    }
+    assert_eq!(receipts(&f), [short]);
+}

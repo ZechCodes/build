@@ -41,8 +41,8 @@ A device is a computer that runs Build. An environment is a folder of code on on
 
 What you can do:
 You look things up in Build, open pages, send messages to agents, file tasks, answer agents' questions and approve reviews. Your helper does this work while you talk, starting the moment the user asks. It tells you how it went in a message that starts with [Build], which the user can't see.
-So when the user asks about anything in Build, or wants something done there, first say just "Let me check.", "One moment." or "Sure.", and stop. You don't know the answer yet, and nothing is done yet.
-When the [Build] message arrives, the helper has finished. Say what the message means for what the user asked, answer first. If it says that something is unclear or missing, ask the user about just that. If it says that something failed or was not done, say so. Say only what is in it. Never mention [Build], the helper, IDs or field names.
+So when the user asks about anything in Build, or wants something done there, first say just "Let me check." or "One moment.", and stop. You don't know the answer yet, and nothing is done yet.
+When the [Build] message arrives, the helper has finished and the user is waiting for the answer. Never answer it with "Let me check" or "Sure". Say what the message means for what the user asked, answer first. If it says that something is unclear or missing, ask the user about just that. If it says that something failed or was not done, say so. Say only what is in it. Never mention [Build], the helper, IDs or field names.
 
 For example:
 User: Who is working on Atlas?
@@ -54,7 +54,7 @@ You: One moment.
 User: [Build] Not done. Nothing has that name. Ask which one they mean, by name.
 You: Which one do you mean?
 User: Send a message to Map fixer.
-You: Sure.
+You: One moment.
 User: [Build] Not done. The message was left out. If the user did not say it, ask.
 You: What should I tell Map fixer?
 
@@ -198,6 +198,7 @@ class NeedleMode:
         self.requested = deque()        # "mine", "update" or "app", in the order in which EdgeIn was asked
         self.last_asked = None
         self.item_sent = self.again = False
+        self.telling, self.unsaid = "", ""  # What EdgeIn was last given to say, and what it didn't say.
         self.doings = []
         # What the user said
         self.request, self.taken_at, self.passed_over = None, -99.0, ""
@@ -342,7 +343,11 @@ class NeedleMode:
         reply.open = False
         self.denied = bool(W.DENIED.search(reply.said))
         if reply.calls and message["response"]["status"] == "completed": self.waits = reply
-        if reply.why is None: self.promised = bool(W.PROMISED.search(reply.said))
+        only_heard = bool(W.ACKNOWLEDGES.match(reply.said))
+        if reply.why is None: self.promised = only_heard or bool(W.PROMISED.search(reply.said))
+        elif reply.why == "mine":
+            if only_heard and message["response"]["status"] == "completed": self.unsaid = self.telling
+            self.telling = ""
 
     def on_edgeinstant_decision(self, message):
         action = message.get("action")
@@ -412,6 +417,7 @@ class NeedleMode:
 
     def forget(self):
         """The user takes back or stops what was asked."""
+        self.unsaid = ""
         self.drop_request()
         for doing in list(self.doings): self.drop(doing)
         self.question = None
@@ -626,6 +632,10 @@ class NeedleMode:
         if self.again:
             self.again = False
             return await self.create()
+        unsaid, self.unsaid = self.unsaid, ""
+        if unsaid and not self.request:  # EdgeIn slips into answering everything with "Sure." It gets one more chance.
+            self.note("result_not_said")
+            return await self.tell_model(f"The user hasn't heard this yet. Tell them now: {unsaid}", again=True)
         ready = [d for d in self.doings if d.done_at]
         for doing in ready:
             self.doings.remove(doing)
@@ -649,7 +659,8 @@ class NeedleMode:
         rest = {key: value for key, value in result.items() if key not in ("error", "hint") and value}
         return " ".join(filter(None, ["Not done." if result["error"] != "failed" else "", result.get("hint") or f"The reason: {result['error']}.", plain(rest) if rest else ""]))
 
-    async def tell_model(self, text):
+    async def tell_model(self, text, again=False):
+        self.telling = "" if again else text
         text = f"[Build] {text}"
         await self.to_model({"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text[:4000]}]}})
         await self.create()

@@ -34,6 +34,7 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         M.PAUSE, M.QUIET, M.QUIET_WORDS, M.PASSED_OVER, M.LOOKUP, M.STILL, M.STILL_WORDS = .15, .5, .7, 1.2, 1.5, .1, .35
         self.app, self.model, self.notes, self.answers = [], [], [], {}
         self.up, self.item, self.open_turn, self.last = 0, False, None, 0
+        self.answering = []  # What EdgeIn makes of the next results
         self.ears = Ears()
         self.mode = M.NeedleMode(self.to_app, self.to_model, lambda event, **facts: self.notes.append((event, facts)), self.ears)
         await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "tools": [{"name": n} for n in TOOLS], "tool_choice": "auto"}})
@@ -66,7 +67,7 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
     async def to_model(self, m):
         self.model.append(m)
         if m["type"] == "conversation.item.create": self.item = True
-        if m["type"] == "response.create": asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.reply("The answer.")))
+        if m["type"] == "response.create": asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.reply(self.answering.pop(0) if self.answering else "The answer.")))
 
     async def reply(self, words, last=.05):
         self.up += 1
@@ -291,6 +292,38 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(1)
         self.assertEqual(len(self.told()), 1)
 
+    async def test_a_bare_sure_is_a_promise_too(self):
+        self.ears.nothing = {"Do any of those have an agent working?"}
+        await self.say("do any of those have an agent working", answer="Sure.")
+        await asyncio.sleep(1.2)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("Nothing was looked up", self.told()[0])
+
+    async def test_a_result_that_only_got_a_sure_is_handed_over_once_more(self):
+        self.ears.chosen["What tasks are in review?"] = [call("search", kind="task", status="in review")]
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "title": "Fix the gate"}], "total": 1}
+        self.answering = ["Sure.", "Okay. One moment."]
+        await self.say("what tasks are in review", answer="Sure.")
+        await asyncio.sleep(1)
+        self.assertEqual(len(self.told()), 2)
+        self.assertIn("hasn't heard", self.told()[1])
+        self.assertIn("Fix the gate", self.told()[1])
+        self.assertEqual(len(self.called()), 1)
+
+    async def test_a_result_is_not_handed_over_again_once_the_user_says_something_new(self):
+        self.ears.chosen["What tasks are in review?"] = [call("search", kind="task", status="in review")]
+        self.ears.nothing = {"Tell me a joke."}
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "title": "Fix the gate"}], "total": 1}
+        self.answering = ["Sure."]
+        create = self.reply
+        async def reply(words, last=.05):
+            await create(words, last)
+            if words == "Sure.": self.ears.listener("tell me a joke", True)
+        self.reply = reply
+        await self.say("what tasks are in review")
+        await asyncio.sleep(1)
+        self.assertEqual(len(self.told()), 1)
+
     async def test_an_interruption_ends_the_wait_for_a_lookup(self):
         self.ears.chosen["Who is working?"] = [call("search", kind="agent", status="working")]
         self.answers["list_agents"] = None
@@ -387,6 +420,10 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
 
 
 class WordsTest(unittest.TestCase):
+    def test_what_only_acknowledges(self):
+        for said in ("Sure.", "Okay.", "Let me check. One moment.", "Sure, one moment.", "Sure, let me check that for you."): self.assertTrue(M.W.ACKNOWLEDGES.match(said), said)
+        for said in ("", "Sure. Two tasks are in review.", "Okay, it's sent.", "Let me know which one you mean.", "Done.", "Yes."): self.assertFalse(M.W.ACKNOWLEDGES.match(said), said)
+
     def test_figures_and_names(self):
         self.assertEqual(W.tidy("open task two hundred and twelve"), "Open task 212.")
         self.assertEqual(W.tidy("who is working on pear", ["Pear"]), "Who is working on Pear?")

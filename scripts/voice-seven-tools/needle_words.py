@@ -96,6 +96,8 @@ TELLS_THEM = re.compile(r"(please )?(tell|ask) (him|her|them|it)\b", re.I)
 OPENS = re.compile(r"(please |can you |could you )*(open|show me|go to|take me) ", re.I)
 # EdgeIn said it would look something up.
 PROMISED = re.compile(r"\b(let me|i'll|i will|i'm going to|checking|looking|one (moment|second|sec)|just a|hang on|hold on|on it|i('m| am) (opening|sending|telling|asking|creating|filing|adding|getting|finding|searching|approving|rejecting|answering))\b", re.I)
+# All that EdgeIn said was that it heard the user.
+ACKNOWLEDGES = re.compile(r"((sure( thing)?|okay|ok|all right|alright|of course|got it|certainly|absolutely|will do|on it|just|(one|a) (moment|second|sec)|hang on|hold on|please|(let me|i'll|i will) (check|look|see|do)( (that|it|this|on that|into that|that up|it up))?|for you|now)\W*)+$", re.I)
 # EdgeIn said that it can't.
 DENIED = re.compile(r"\b(can't|cannot|can not|unable|not able|don't have|do not have|no access)\b", re.I)
 # What was just talked about, or is on screen.

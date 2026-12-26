@@ -1,4 +1,6 @@
 #[cfg(unix)]
+mod comment_receipts;
+#[cfg(unix)]
 mod read_lane;
 mod task_secret_capability;
 #[cfg(all(test, unix))]
@@ -93,6 +95,8 @@ pub(in crate::app) struct ControlPlane {
     clock: Arc<FrameClock>,
     turns: Arc<tokio::sync::Semaphore>,
     owners: ReadContextSlot,
+    #[cfg(unix)]
+    comment_reads: crate::app::comment_reads::CommentReads,
     #[cfg(test)]
     legacy_task_secret_admission: bool,
     #[cfg(unix)]
@@ -125,6 +129,8 @@ impl ControlPlane {
         Arc::new(ControlPlane {
             clock: Arc::clone(&app.frame_clock),
             owners: Arc::clone(&app.read_context),
+            #[cfg(unix)]
+            comment_reads: app.comment_reads.clone(),
             #[cfg(unix)]
             reads: read_lane::service::McpReadService::capture(app),
             turns: Arc::new(tokio::sync::Semaphore::new(CONTROL_FRAMES_AT_THE_LOCK)),
@@ -342,12 +348,22 @@ pub(in crate::app) async fn handle_done_stream(
 ) {
     let (read_half, mut write_half) = stream.into_split();
     let mut lines = tokio::io::BufReader::new(read_half).lines();
+    let mut pending: Option<comment_receipts::Pending> = None;
     while let Ok(Some(line)) = lines.next_line().await {
+        // An opted-in adapter confirms on this same connection after its
+        // stdout flush. EOF, cancellation or a different frame discards it.
+        if let Some(read) = pending.take() {
+            if line.is_empty() {
+                read.delivered(&plane.comment_reads);
+                continue;
+            }
+        }
         let Ok(frame) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         #[cfg(test)]
         let tool = read_lane::action(&frame).map(|action| action.tool_name());
+        let reader = comment_receipts::Reader::capture(&plane, &frame);
         if let Some(response) = plane.answer(Arc::clone(&state), frame).await {
             #[cfg(test)]
             let serialized = match tool {
@@ -358,9 +374,21 @@ pub(in crate::app) async fn handle_done_stream(
             };
             #[cfg(not(test))]
             let serialized = response.to_string();
-            let _ = write_half.write_all(serialized.as_bytes()).await;
-            let _ = write_half.write_all(b"\n").await;
-            let _ = write_half.flush().await;
+            if write_half.write_all(serialized.as_bytes()).await.is_err()
+                || write_half.write_all(b"\n").await.is_err()
+                || write_half.flush().await.is_err()
+            {
+                break;
+            }
+            let Some(reader) = reader else { continue };
+            let confirm = reader.confirm_output;
+            if let Some(read) = reader.pending(&response) {
+                if confirm {
+                    pending = Some(read);
+                } else {
+                    read.delivered(&plane.comment_reads);
+                }
+            }
         }
     }
 }

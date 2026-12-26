@@ -179,3 +179,53 @@ async fn comment_receipts_from_reply_quotes_exclude_shortened_excerpts() {
     }
     assert_eq!(receipts(&f), [short]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_follow_the_stdio_flush_not_the_daemon_write() {
+    struct Output(bool);
+    impl std::io::Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.0 {
+                Ok(())
+            } else {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+    }
+
+    let f = Fixture::new();
+    let id = history_reviews::comment(&f);
+    let path = f._root.path().join("comment-reads.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    for delivered in [false, true] {
+        let socket = path.clone();
+        let agent = f.agent.clone();
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"read_comment","arguments":{"comment_id":id}}})
+        .to_string();
+        let adapter = tokio::task::spawn_blocking(move || {
+            crate::mcp::DoneServer::for_owner(agent).run_stdio_with_daemon(
+                request.as_bytes(),
+                Output(delivered),
+                |_| unreachable!(),
+                socket.to_str(),
+                Some(TOKEN),
+            )
+        });
+        let (daemon, _) = tokio::time::timeout(WATCHDOG, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(
+            WATCHDOG,
+            handle_done_stream(f.state.clone(), daemon, f.plane.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(adapter.await.unwrap().is_ok(), delivered);
+        assert_eq!(receipts(&f).contains(&id), delivered);
+    }
+}

@@ -188,3 +188,13 @@ fn assert_unknown_outcome(error: &str) {
         "{error}"
     );
 }
+
+#[test]
+fn comment_receipts_respect_the_pi_extension_frame_limit_including_newline() {
+    assert!(can_confirm(true, 8 * 1024 * 1024 - 1));
+    assert!(!can_confirm(true, 8 * 1024 * 1024));
+    assert!(can_confirm(false, 8 * 1024 * 1024));
+    assert!(
+        include_str!("../../harness/build-tools.ts").contains("MAX_FRAME_BYTES = 8 * 1024 * 1024;")
+    );
+}

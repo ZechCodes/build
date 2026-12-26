@@ -100,6 +100,13 @@ impl AppState {
     }
 }
 
+impl super::TaskReadContext {
+    #[cfg(unix)]
+    pub(in crate::app) fn reader_workspace_name(&self, agent: &str) -> Option<&str> {
+        self.identities.live.get(agent)?.workspace_name.as_deref()
+    }
+}
+
 impl TaskIdentityContext {
     /// Page readers resolve only referenced agents through maintained point
     /// facts. They never restore the device's entire historical roster set.

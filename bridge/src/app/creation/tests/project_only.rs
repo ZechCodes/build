@@ -251,16 +251,16 @@ fn project_agent_save_survives_restart_before_its_checkpoint_without_launching()
 #[test]
 fn project_agent_failure_keeps_the_project_for_conversation_retry() {
     let f = Fixture::new();
-    let scratch = f
-        .state
-        .lock()
-        .unwrap()
-        .state_root
-        .join(crate::app::projects::PROJECT_SCRATCH_DIR_NAME);
-    std::fs::write(&scratch, b"obstructed scratch root").unwrap();
     let id = operation(1059107);
     let params = json!({"environment_id":"env-1","name":"Project and agent","project_agent":{},"workspace":{}});
-    submit(&f, "environment.create_project", params, &id).unwrap();
+    let accepted = submit(&f, "environment.create_project", params, &id).unwrap();
+    // Block only this project's scratch directory. Its parent must remain traversable.
+    let scratch = crate::app::projects::scratch_dir(
+        &f.state.lock().unwrap().state_root,
+        accepted.execution["project_key"].as_str().unwrap(),
+    );
+    std::fs::create_dir_all(scratch.parent().unwrap()).unwrap();
+    std::fs::write(&scratch, b"not a directory").unwrap();
     f.run(&id);
     let record = f.record(&id);
     assert_eq!(record.state, "failed", "{record:?}");

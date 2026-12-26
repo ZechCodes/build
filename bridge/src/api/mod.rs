@@ -220,6 +220,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "tasks.attachmentChunks",
     "tasks.attachments",
     "tasks.bodyPrecondition", // Since 3.10.0: expected_body_hash on tasks.update (#347).
+    "tasks.commentReads",
     "tasks.commentUserMentions",
     "tasks.commentUserNotifies",
     "tasks.review.commits", // Since 3.28.0: bounded revision commit pages (#968).

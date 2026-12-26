@@ -161,7 +161,7 @@ export function createTaskChatReads(state, { host }) {
     refresh: () => void refresh(),
     entity: state.projectId,
     deviceId: state.deviceId,
-    kinds: tasksPushKinds(state.deviceId),
+    kinds: tasksPushKinds(state.deviceId, { comments: true }),
     mode: "realtime",
     onChanges: (items) => { if (namesTask(items, state.taskId)) void refresh(); },
   });

@@ -72,3 +72,13 @@ describe("a bridge that does not", () => {
     }
   });
 });
+
+it("requests comment read updates only when both the kind and capability are advertised", () => {
+  capabilities = carrying([...SIX, "comment_reads"]);
+  expect(tasksPushKinds("d", { comments: true })).toEqual(["tasks"]);
+  capabilities.tasks = { commentReads: true };
+  expect(tasksPushKinds("d", { comments: true })).toEqual(["tasks", "comment_reads"]);
+  expect(inboxPushKinds("d")).toEqual(["state", "thread", "tasks"]);
+  capabilities.changes.kinds = SIX;
+  expect(tasksPushKinds("d", { comments: true })).toEqual(["tasks"]);
+});

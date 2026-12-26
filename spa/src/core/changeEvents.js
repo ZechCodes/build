@@ -1043,15 +1043,25 @@ function captureCoverage(watcher, state, id) {
     && state.live.get(id) === wire && current();
 }
 
-function dispatchItems(payload, deviceId) {
-  const list = (Array.isArray(payload.items) ? payload.items.filter(Boolean) : [])
-    .filter((item) => !item.project_source || bridgeCapabilities(deviceId).changes.projectSources);
-  if (!list.length) return false;
-  if (bridgeCapabilities(deviceId).tasks.commentReads) {
-    for (const item of list) {
-      if (Array.isArray(item.comment_reads)) void applyCommentReads(deviceId, item.entity_id, item.comment_reads);
+// Receipts update the cached timeline directly. Never let an isolated
+// patch reach a watcher as a bare "something moved" invalidation.
+function consumeCommentReads(items, deviceId) {
+  return items.flatMap((item) => {
+    if (!item.comment_reads) return [item];
+    const { comment_reads: batches, ...rest } = item;
+    if (bridgeCapabilities(deviceId).tasks.commentReads && Array.isArray(batches)) {
+      void applyCommentReads(deviceId, item.entity_id, batches);
     }
-  }
+    return Object.keys(rest).some(key => key !== "entity_id") ? [rest] : [];
+  });
+}
+
+function dispatchItems(payload, deviceId) {
+  const items = (Array.isArray(payload.items) ? payload.items.filter(Boolean) : [])
+    .filter((item) => !item.project_source || bridgeCapabilities(deviceId).changes.projectSources);
+  if (!items.length) return false;
+  const list = consumeCommentReads(items, deviceId);
+  if (!list.length) return true;
   invalidateReverseTaskPages(list, deviceId);
   const boardIsNews = boardItemIsNews(list, bridgeFor(deviceId));
   for (const watcher of audienceFor(payload.subscription_id, deviceId)) {

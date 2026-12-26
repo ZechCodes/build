@@ -288,7 +288,7 @@ async fn the_greeting_announces_push_events() {
         json!({
             "subscriptions": true,
             "mode": "subscriptions",
-            "kinds": ["state", "thread", "git", "files", "files.hints", "terminals", "tasks", "compaction.changed", "secrets.changed"],
+            "kinds": ["state", "thread", "git", "files", "files.hints", "terminals", "tasks", "comment_reads", "compaction.changed", "secrets.changed"],
             "items": "bodies",
             "batch_ms": { "min": 1000, "max": 600_000 },
         }),

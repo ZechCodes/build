@@ -7,6 +7,7 @@
 // `deviceId`/`projectId` of a work route: it is a page about the machine, so
 // neither the rail nor the terminals follow it.
 
+import { appSettingsRoute } from "./appSettingsRoute.js";
 import { deviceProjectsRoute, deviceSettingsPlace, deviceSettingsRoute } from "./deviceSettingsRoute.js";
 
 export const DASHBOARD_RANGES = Object.freeze(["1h", "24h", "7d", "30d"]);
@@ -30,7 +31,9 @@ const DEVICE_PAGES = {
   overview: (id) => deviceOverviewRoute(id),
   // The overview listed the projects until they moved into settings.
   projects: (id, project) => (project ? deviceProjectRoute(id, project) : deviceProjectsRoute(id)),
-  settings: deviceSettingsPlace,
+  // Transcription was a category of each device's until it became an app setting.
+  settings: (id, category, ...place) =>
+    (category === "transcription" ? appSettingsRoute(category) : deviceSettingsPlace(id, category, ...place)),
 };
 
 /** The page `#/device/<id>/<page>/…` names, the rest being that page's own.

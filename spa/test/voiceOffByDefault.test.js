@@ -7,7 +7,8 @@ import { voiceController } from "../src/core/voiceAgent/controller.js";
 import { mountVoiceControls } from "../src/core/voiceAgent/controls.js";
 import { rememberVoiceProvider } from "../src/core/voiceAgent/providerCache.js";
 import { mountVoiceRuntime, resetVoiceRuntime } from "../src/core/voiceAgent/runtime.js";
-import { captureVoiceSettingsAccount, readVoiceSettings, saveVoiceSettings } from "../src/core/voiceAgent/settings.js";
+import { captureSettingsAccount } from "../src/core/settingsAccount.js";
+import { readVoiceSettings, saveVoiceSettings } from "../src/core/voiceAgent/settings.js";
 import { rememberVoiceControls } from "../src/core/voiceAgent/support.js";
 
 const MODEL = "EdgeIn-Omni-2B-INT8";
@@ -22,7 +23,7 @@ let cleanups;
 function signIn() {
   document.head.innerHTML = `<meta name="build-account-id" content="00000000-0000-4000-8000-${String(++accounts).padStart(12, "0")}">`;
   App.accountEpoch += 1;
-  return captureVoiceSettingsAccount();
+  return captureSettingsAccount();
 }
 
 beforeEach(() => {

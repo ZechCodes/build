@@ -7,7 +7,8 @@ import { runTranscription } from "./transcriptionJob.js";
 import { recordingAsWav } from "./wavRecording.js";
 
 /** `none`, then `working`, then `failed` with why, or `done` until a view
- *  takes the text, then `taken` until the recording itself is given up. */
+ *  takes the text, then `taken` until the recording itself is given up. `sound`
+ *  is a recording that is to stay one. */
 const NONE = Object.freeze({ phase: "none", message: "", code: "" });
 
 const texts = new WeakMap();
@@ -60,6 +61,8 @@ function createRecordingText(recorder, transcribe) {
     state: () => current,
     start,
     reset,
+    /** Leave it a recording, though its text failed. */
+    keep() { if (current.phase === "failed") move({ phase: "sound" }); },
     /** The finished text, once: the view that gets it puts it in its field. */
     take() {
       if (current.phase !== "done") return "";

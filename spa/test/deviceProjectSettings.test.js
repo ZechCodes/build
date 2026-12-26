@@ -179,4 +179,15 @@ describe("a project's settings in its device's", () => {
     find("[data-setting-result]").click();
     await headed("Docs: Secrets");
   });
+
+  it("says what is kept in App settings is there, with no device's name before it", async () => {
+    await start(LIST);
+    const field = find("[role=search] input");
+    field.value = "whisper";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    const [result, ...others] = root().querySelectorAll("[data-setting-result]");
+    expect(others).toEqual([]);
+    expect(result.getAttribute("href")).toBe("#/account/settings/transcription");
+    expect(result.querySelector("small").textContent).toBe("App settings › Transcription");
+  });
 });

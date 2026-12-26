@@ -32,19 +32,21 @@ export const SELECT_SOURCES = {
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite",
   "core/trackerAssigneeControl.js": "task controls",
   "core/trackerTaskInfo.js": "task controls / Task info",
-  "core/transcriptionPanel.js": "device settings",
+  "core/transcriptionPanel.js": "transcription settings",
   "core/workspaceReviewForm.js": "Request review",
   "sheets/environmentSettings.js": "environment settings",
   "sheets/newRepo.js": "new project",
   "sheets/workspaceSettings.js": "workspace settings",
   "views/appSettings/newWork.js": "local settings",
+  "views/appSettings/transcription.js": "transcription settings",
   "views/appSettings/voice.js": "appSettingsPage.test.js / Voice agent device, model and permissions selectors",
 };
 
 export const SELECT_SURFACES = [
   { name: "project Terminal", selectors: ['[aria-label="Terminal source"]'] },
   { name: "local settings", selectors: ["#creationdev", "#defprovider", "[data-harness-model]", "[data-harness-effort]"] },
-  { name: "device settings", selectors: ["#device-transport", "[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]', "#transcription-mode", "#transcription-transcriber"] },
+  { name: "device settings", selectors: ["#device-transport", "[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
+  { name: "transcription settings", selectors: ["#transcription-mode", "#transcription-device", "#transcription-transcriber"] },
   { name: "task controls", selectors: ["#task-status", "#task-priority", "[data-waiting-choice]", "#assign-assignee", "#assign-isolation", "#assign-choice-provider", "#assign-choice-model", "#assign-choice-effort", "#capture-project", "#create-work-isolation", ".diffsort-select", "select.mini"] },
   { name: "new environment", selectors: ["#create-environment-device", "#create-environment-isolation"] },
   { name: "workspace advanced folders", selectors: ["#create-work-isolation", "[data-create-advanced][open]"] },
@@ -75,7 +77,7 @@ const transcription = { mode: "always", transcriber: "server", ready: true, serv
 const settings = { projects_dir: "/code", default_harness: "claude_adk", project_agent: { provider: "claude_adk", model: "claude-opus-4", effort: "high" }, agent_modes: { claude: "headless", codex: "tui" }, role_models: [{ model: "gpt-6", roles: ["implementer"], capability: "scoped" }], isolation: "worktree", isolation_available: { rift: true }, watch_tasks: true, workspace_idle_minutes: 15, workspace_reclaim_build_artifacts: false };
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js",
-  settings: "src/views/appSettings/newWork.js", panels: "src/views/devicePanels.js", methodSupport: "src/core/deviceMethodSupport.js", contexts: "src/core/deviceContexts.js",
+  settings: "src/views/appSettings/newWork.js", transcription: "src/views/appSettings/transcription.js", panels: "src/views/devicePanels.js", methodSupport: "src/core/deviceMethodSupport.js", contexts: "src/core/deviceContexts.js",
   defaults: "src/core/harnessDefaults.js", taskInfo: "src/core/trackerTaskInfo.js", assignee: "src/core/trackerAssigneeControl.js",
   capture: "src/core/captureDecision.js", create: "src/core/createWorkspaceWizard.js", legacyCreate: "src/core/createWorkspaceLegacy.js", sort: "src/core/diffSort.js",
   compose: "src/core/composeView.js", workspace: "src/sheets/workspaceSettings.js", newRepo: "src/sheets/newRepo.js",
@@ -139,13 +141,17 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
     m.defaults.mountHarnessDefaults(root, { catalog });
   }
   if (name === "device settings") {
-    await m.methodSupport.rememberDeviceMethodSupport(device.id, ["transcription.settings", "transcription.start"]);
-    await m.cache.writeCached({ deviceId: device.id, entityId: "", kind: "transcription" }, transcription);
     root.innerHTML = `<div id="device-bridge-panels">${m.panels.devicePanelHostsHtml()}</div>`;
     disposers.push(m.panels.standUpDevicePanels({ bridgeHost: root.firstElementChild, callRpc, device }));
     const transportHost = document.createElement("section");
     root.append(transportHost);
     disposers.push(m.httpControls.mountHttpTransportControls(transportHost, device.id));
+  }
+  if (name === "transcription settings") {
+    document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="11111111-1111-4111-8111-111111111111">');
+    await m.methodSupport.rememberDeviceMethodSupport(device.id, ["transcription.settings", "transcription.start"]);
+    await m.cache.writeCached({ deviceId: device.id, entityId: "", kind: "transcription" }, transcription);
+    m.transcription.mountTranscriptionSettings({ root, registerDispose: (dispose) => disposers.push(dispose), isCurrent: () => true });
   }
   // Render the production page bodies, including both remote and local-folder
   // rows. These surfaces are shared by input and native-select paint checks.

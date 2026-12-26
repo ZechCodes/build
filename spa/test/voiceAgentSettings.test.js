@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { updateUiState } from "../src/core/localUiState.js";
 import { readUiRecord, wipeUiRecords } from "../src/core/localUiStore.js";
-import { captureVoiceSettingsAccount, readVoiceSettings, saveVoiceSettings, voiceSettingsAddress, watchVoiceSettings } from "../src/core/voiceAgent/settings.js";
+import { captureSettingsAccount } from "../src/core/settingsAccount.js";
+import { readVoiceSettings, saveVoiceSettings, voiceSettingsAddress, watchVoiceSettings } from "../src/core/voiceAgent/settings.js";
 import { createVoicePolicy, VOICE_PERMISSION_ROWS, voicePermission } from "../src/core/voiceAgent/policy.js";
 
 let A;
@@ -19,7 +20,7 @@ function signIn(id) {
   meta.content = id;
   document.head.append(meta);
   App.accountEpoch += 1;
-  return captureVoiceSettingsAccount();
+  return captureSettingsAccount();
 }
 
 afterEach(() => signIn(""));

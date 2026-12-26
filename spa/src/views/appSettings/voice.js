@@ -6,7 +6,8 @@ import { subscribeCache } from "../../core/localCache.js";
 import { VOICE_PERMISSION_CHOICES, VOICE_PERMISSION_ROWS } from "../../core/voiceAgent/permissionRows.js";
 import { readVoiceProvider, voiceProviderAddress } from "../../core/voiceAgent/providerCache.js";
 import { SPOKEN_UPDATE_CHOICES, SPOKEN_UPDATE_ROWS } from "../../core/voiceAgent/updateRows.js";
-import { captureVoiceSettingsAccount, readVoiceSettings, saveVoiceSettings, watchVoiceSettings } from "../../core/voiceAgent/settings.js";
+import { captureSettingsAccount } from "../../core/settingsAccount.js";
+import { readVoiceSettings, saveVoiceSettings, watchVoiceSettings } from "../../core/voiceAgent/settings.js";
 
 const permissionId = (key) => `voice-permission-${key}`;
 const updateId = (key) => `voice-update-${key}`;
@@ -204,7 +205,7 @@ function watchProviders(active, apply) {
 }
 
 export function mountVoiceSettings({ root, registerDispose, isCurrent }) {
-  const account = captureVoiceSettingsAccount();
+  const account = captureSettingsAccount();
   if (!account) {
     root.innerHTML = `<p class="settings-intro">Sign in to change voice settings.</p>`;
     return;

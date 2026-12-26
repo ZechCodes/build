@@ -57,11 +57,12 @@ function frameHtml(surface) {
     </div>`;
 }
 
-/** A result's own `route` and `place` stand for its category's. */
+/** A result's own `route` and `place` stand for its category's, and its own
+ *  `trail` for the surface's when it is kept on another. */
 const routeOf = ({ route }, { category, route: own }) => own ?? route(category);
 
 const resultHtml = (surface) => (entry, index) =>
-  `<li><a href="${hrefTo(routeOf(surface, entry))}" data-setting-result="${index}">${esc(entry.name)}<small>${esc(surface.trail())} › ${esc(entry.place ?? surface.categories.get(entry.category))}</small></a></li>`;
+  `<li><a href="${hrefTo(routeOf(surface, entry))}" data-setting-result="${index}">${esc(entry.name)}<small>${esc(entry.trail ?? surface.trail())} › ${esc(entry.place ?? surface.categories.get(entry.category))}</small></a></li>`;
 
 const foundText = (count, title) =>
   count ? `${count} ${count === 1 ? "setting" : "settings"} found` : `No ${title} match.`;

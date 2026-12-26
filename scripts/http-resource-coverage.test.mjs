@@ -843,8 +843,8 @@ const sourceFingerprintParts = {
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
   "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
-  // chosen device is off; otherwise hands that one device's caller to the job and the panel.
-  "core/chosenTranscription.js": ["22c12072", "dae98055", "7dab61bb", "2d2019ce", "c152244a", "23d933c3", "f4f6bf9f", "a158f81f"],
+  // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
+  "core/chosenTranscription.js": ["f6194f51", "2c0f90d4", "f3d1f9aa", "812fee57", "a2bed2b3", "75b6e1b4", "84357680", "108feae7"],
   // #557: literal transcription.engine_status, install, cancel and remove for the mounted device.
   "core/transcriptionEngine.js": ["6722b86c", "9aae5702", "0eecc261", "8f1295f7", "904552e8", "ffd1e824", "6b6fa1e2", "4f44668d"],
   // #556: literal transcription.start, status and cancel on the caller it is given.

@@ -251,6 +251,27 @@ it.each(PAGE_SIZES)("names a chosen device that cannot be asked at $label px", a
   }, size);
 }, 60_000);
 
+it.each(PAGE_SIZES)("says what choosing a device that is off does before it is saved at $label px", async ({ label, ...size }) => {
+  await browser.withPage(async ({ page, basePath }) => {
+    const held = { mode: "always", deviceId: DESKTOP.id };
+    await openSettings(page, basePath, { settings: { ...SETTINGS, mode: "off" }, devices: [LAPTOP, DESKTOP], choice: held });
+    await page.locator("#transcription-device").selectOption(DEVICE);
+    await status(page, "Not saved yet. Transcription is off on Laptop.");
+    await page.locator("#transcription-turns-on-note", { hasText: "Choosing Laptop also turns transcription on there" }).waitFor();
+    expect(await savedChoice(page)).toEqual(held);
+    expect(await asked(page, "transcription.configure")).toEqual([]);
+    for (const part of [".transcription-choice-status", "#transcription-turns-on-note"]) expect(await overflow(page, part)).toBeLessThanOrEqual(0);
+    await captureLayout(page, `transcription-settings-turns-on-${label}.png`);
+
+    await page.locator("[data-choice=action]", { hasText: "Turn it on" }).click();
+    await page.waitForFunction(() => document.querySelector("[data-choice=status]").textContent === "");
+    expect(await savedChoice(page)).toEqual({ mode: "always", deviceId: DEVICE });
+    expect(await asked(page, "transcription.configure")).toEqual([{ mode: "when_needed" }]);
+    await page.locator("#transcription-turns-on-note").waitFor({ state: "hidden" });
+    await captureLayout(page, `transcription-settings-chosen-${label}.png`);
+  }, size);
+}, 60_000);
+
 it.each(PAGE_SIZES)("keeps a recording its chosen device cannot take, and offers the sound at $label px", async ({ label, ...size }) => {
   await browser.withPage(async ({ page, basePath }) => {
     await mountChat(page, basePath, { hears: true, choice: { mode: "always", deviceId: DESKTOP.id } });

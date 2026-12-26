@@ -147,13 +147,19 @@ describe("a chosen device that cannot do it", () => {
 describe("making sure a device takes recordings", () => {
   it.each(["when_needed", "always"])("leaves one that is on alone: %s", async (mode) => {
     await machine("desk", { mode, ready: true });
-    await machineTakesRecordings("desk");
+    await machineTakesRecordings("desk", { mayTurnOn: true });
+    expect(asked("desk", "transcription.configure")).toEqual([]);
+  });
+
+  it("leaves one that is off alone, and says so, unless it may be turned on", async () => {
+    await machine("desk", { mode: "off", ready: true });
+    expect(await machineTakesRecordings("desk")).toBe(false);
     expect(asked("desk", "transcription.configure")).toEqual([]);
   });
 
   it("turns one that is off on for models that cannot take audio, never always", async () => {
     await machine("desk", { mode: "off", ready: true });
-    await machineTakesRecordings("desk");
+    await machineTakesRecordings("desk", { mayTurnOn: true });
     expect(asked("desk", "transcription.configure")).toEqual([{ mode: "when_needed" }]);
     expect(await readCached(transcriptionAddress("desk"))).toMatchObject({ value: { mode: "when_needed" } });
   });
@@ -161,29 +167,29 @@ describe("making sure a device takes recordings", () => {
   it("goes by what the device says now, not by what was cached", async () => {
     await writeCached(transcriptionAddress("desk"), ON);
     await machine("desk", { mode: "off", ready: true });
-    await machineTakesRecordings("desk");
+    await machineTakesRecordings("desk", { mayTurnOn: true });
     expect(asked("desk", "transcription.configure")).toEqual([{ mode: "when_needed" }]);
   });
 
   it("refuses one with no transcriber set up, and changes nothing there", async () => {
     await machine("desk", { mode: "off", ready: false });
-    await expect(machineTakesRecordings("desk")).rejects.toThrow("Set up a transcriber on Desktop first.");
+    await expect(machineTakesRecordings("desk", { mayTurnOn: true })).rejects.toThrow("Set up a transcriber on Desktop first.");
     expect(asked("desk", "transcription.configure")).toEqual([]);
   });
 
   it("passes on why it could not be turned on", async () => {
     await machine("desk", { mode: "off", ready: true }, { "transcription.configure": () => { throw new Error("The disk is full."); } });
-    await expect(machineTakesRecordings("desk")).rejects.toThrow("The disk is full.");
+    await expect(machineTakesRecordings("desk", { mayTurnOn: true })).rejects.toThrow("The disk is full.");
   });
 
   it("takes an away device's word only if it last said it was on", async () => {
     const desk = await machine("desk", ON);
     setContextOffline("desk", { offline: true });
-    await expect(machineTakesRecordings("desk")).rejects.toThrow("Desktop isn’t connected.");
+    await expect(machineTakesRecordings("desk", { mayTurnOn: true })).rejects.toThrow("Desktop isn’t connected.");
     await writeCached(transcriptionAddress("desk"), { mode: "off", ready: true });
-    await expect(machineTakesRecordings("desk")).rejects.toThrow("Desktop isn’t connected.");
+    await expect(machineTakesRecordings("desk", { mayTurnOn: true })).rejects.toThrow("Desktop isn’t connected.");
     await writeCached(transcriptionAddress("desk"), ON);
-    await machineTakesRecordings("desk");
+    await machineTakesRecordings("desk", { mayTurnOn: true });
     expect(desk.calls).toEqual([]);
   });
 });

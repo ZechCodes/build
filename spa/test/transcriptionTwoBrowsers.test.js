@@ -48,7 +48,7 @@ async function browser() {
   expect(await readTranscriptionChoice(captureSettingsAccount())).toEqual({ mode: "", deviceId: "" });
   return {
     async choose(mode, deviceId) {
-      if (mode !== "off") await machineTakesRecordings(deviceId);
+      if (mode !== "off") await machineTakesRecordings(deviceId, { mayTurnOn: true });
       await saveTranscriptionChoice(captureSettingsAccount(), { mode, deviceId });
     },
     /** Which of a chat's recordings become text here, by whether its model hears. */

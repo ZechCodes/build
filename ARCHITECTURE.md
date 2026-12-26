@@ -10888,7 +10888,9 @@ account in this browser, and `chosenTranscription.js` turns it into the calls of
 that one device. Until something is chosen, each chat goes by its own device's
 `transcription` settings, cached per device by `transcriptionSettings.js`. A
 chosen device that is away, too old, unpaired or not set up fails the recording
-and is named; no other device is ever asked. While the choice is still being
+and is named; no other device is ever asked. Choosing a device that is off turns
+it on there, which reaches browsers with nothing chosen, so the page says so
+first and holds the choice until it has. While the choice is still being
 read, nothing is decided and the recording waits. `wavRecording.js` has the browser decode its own recording, WebM or
 MP4, and write 16 kHz mono WAV. `transcriptionJob.js` runs the job on the
 machine. `recordingText.js` holds one recording's text per recorder, so leaving

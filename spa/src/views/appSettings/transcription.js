@@ -4,8 +4,10 @@
 // The choice is this browser's (core/transcriptionChoice.js). A device is made
 // to take recordings before a choice of it is saved, so what is shown as saved
 // works; a choice that could not be saved stays on the page with the reason.
+// Turning a device on reaches other browsers, so the page says that first.
 import { App } from "../../appState.js";
 import { machineTakesRecordings, namedCall, transcriberName, whyNotAsked } from "../../core/chosenTranscription.js";
+import { isOnHostedHttps } from "../../core/deviceConnections.js";
 import { awaitingFirstAnswer, contextFor, onDeviceStateChanged } from "../../core/deviceContexts.js";
 import { onDeviceMethodSupportChanged, readDeviceMethodSupport } from "../../core/deviceMethodSupport.js";
 import { shownDeviceName } from "../../core/devicePolicy.js";
@@ -39,10 +41,10 @@ const page = `
           <p data-choice="status" role="status" aria-live="polite"></p>
           <button type="button" class="btn" data-choice="action" hidden></button>
         </div>
-        <p id="transcription-turns-on-note" class="settings-intro">If transcription is off on that device, choosing it here also turns it on there, for models that can’t take audio. Browsers still set to “As set on each device” then use it for chats on that device.</p>
-        <p id="transcription-scope-note" class="settings-intro">Your choice covers every chat and task you open in this browser, whichever device they run on. Other browsers keep their own.</p>
-        <p class="settings-intro">Recordings go straight from this browser to the chosen device. On hosted HTTPS, Cloudflare can read the audio.</p>
-        <p class="settings-intro">If that device can’t be reached, the recording is kept so you can try again. Build never sends it to another device.</p>
+        <p id="transcription-turns-on-note" class="settings-intro" hidden></p>
+        <p id="transcription-scope-note" class="settings-intro">Your choice covers every chat and task in this browser.</p>
+        <p class="settings-intro">If that device can’t be reached, the recording is kept. Build never sends it to another device.</p>
+        <p class="settings-intro" data-choice="hosted" hidden>Recordings go straight from this browser to the chosen device. On hosted HTTPS, Cloudflare can read the audio.</p>
       </section>
     </fieldset>
     <div data-choice="setup"></div>
@@ -80,6 +82,12 @@ async function likelyDevice() {
 }
 
 const TRY_AGAIN = "Try again";
+const TURN_ON = "Turn it on";
+
+function turnsOnText(deviceId) {
+  const name = shownDeviceName(App.devices, deviceId) || "this device";
+  return `Choosing ${name} also turns transcription on there, for models that can’t take audio. Browsers set to “${EACH_DEVICE.label}” then use it for chats on ${name}.`;
+}
 
 /** What stands in the way of a saved choice of a device, or nothing. */
 function troubleWith(deviceId, settings) {
@@ -89,7 +97,7 @@ function troubleWith(deviceId, settings) {
   if (!settings) return {};
   if (!settings.ready) return { message: `Set up a transcriber on ${name} first. Recordings are kept until you do.` };
   return settings.mode === "off"
-    ? { message: `Transcription is off on ${name}, so it refuses recordings.`, action: "Turn it on" } : {};
+    ? { message: `Transcription is off on ${name}, so it refuses recordings.`, action: TURN_ON } : {};
 }
 
 /** The setup of one device at a time, stood up again when it is another's. */
@@ -131,9 +139,12 @@ function followDevice(onChange, onReady) {
 function choiceForm(root, { active, save }) {
   const find = (selector) => root.querySelector(selector);
   const [fieldset, mode, device] = ["fieldset", "#transcription-mode", "#transcription-device"].map(find);
-  const [status, action, setup] = ["status", "action", "setup"].map((name) => find(`[data-choice=${name}]`));
+  const [status, action, setup, hosted] = ["status", "action", "setup", "hosted"].map((name) => find(`[data-choice=${name}]`));
+  const turnsOn = find("#transcription-turns-on-note");
   const showSetup = setupOf(setup);
   let saved, likely = null, draft = null, problem = "", saving = false;
+  // The device a choice waits on, found to be off before the page had said so.
+  let foundOff = "";
 
   const shown = () => {
     const choice = draft || saved || NO_CHOICE;
@@ -146,6 +157,7 @@ function choiceForm(root, { active, save }) {
     if (saving) return { message: "Saving…" };
     if (problem) return { message: `Not saved. ${problem}`, action: TRY_AGAIN };
     const { mode: kind, deviceId } = shown();
+    if (foundOff) return { message: `Not saved yet. Transcription is off on ${transcriberName(foundOff)}.`, action: TURN_ON };
     return kind && kind !== "off" ? troubleWith(deviceId, chosen.settings()) : {};
   };
   const paintStanding = () => {
@@ -153,6 +165,13 @@ function choiceForm(root, { active, save }) {
     if (status.textContent !== message) status.textContent = message;
     action.hidden = !offered;
     action.textContent = offered;
+  };
+  const paintNotes = (deviceId) => {
+    const off = Boolean(deviceId) && (foundOff === deviceId || chosen.settings()?.mode === "off");
+    // Emptied as well: a hidden description is still read out.
+    turnsOn.textContent = off ? turnsOnText(deviceId) : "";
+    turnsOn.hidden = !off;
+    hosted.hidden = !deviceId || !isOnHostedHttps(deviceId);
   };
   function paint() {
     if (!active()) return;
@@ -163,25 +182,31 @@ function choiceForm(root, { active, save }) {
     chosen.follow(now.deviceId);
     showSetup(now.deviceId);
     paintStanding();
+    paintNotes(now.deviceId);
   }
 
-  async function settle({ mode: kind, deviceId }, wanted) {
+  async function settle(wanted, mayTurnOn) {
+    const { mode: kind, deviceId } = wanted;
     if (kind !== "off") {
       if (!deviceId) throw new Error("Choose a device.");
-      await machineTakesRecordings(deviceId);
+      const takes = await machineTakesRecordings(deviceId, { mayTurnOn });
+      if (!takes) {
+        if (draft === wanted) foundOff = deviceId;
+        return;
+      }
     }
     if (draft !== wanted || !active()) return;
     if (!await save({ mode: kind, deviceId })) throw new Error("This change could not be saved.");
     if (draft === wanted) [saved, draft] = [{ mode: kind, deviceId }, null];
   }
   /** Save what is shown. A later edit takes over from one still being saved. */
-  async function commit() {
+  async function commit(mayTurnOn = !turnsOn.hidden) {
     const wanted = draft = shown();
-    [saving, problem] = [true, ""];
+    [saving, problem, foundOff] = [true, "", ""];
     paint();
     let failure = "";
     try {
-      await settle(wanted, wanted);
+      await settle(wanted, mayTurnOn);
     } catch (error) {
       failure = error.message || String(error);
     }
@@ -190,9 +215,11 @@ function choiceForm(root, { active, save }) {
     paint();
   }
   const edit = (part) => {
-    draft = { ...shown(), ...part };
-    [saving, problem] = [false, ""];
-    if (draft.mode) void commit();
+    const before = shown();
+    draft = { ...before, ...part };
+    [saving, problem, foundOff] = [false, "", ""];
+    // What the page says of turning a device on was said of the one it showed.
+    if (draft.mode) void commit(!turnsOn.hidden && draft.deviceId === before.deviceId);
     else paint();
   };
   mode.onchange = () => edit({ mode: mode.value });

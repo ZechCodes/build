@@ -108,15 +108,17 @@ async function settingsNow(deviceId) {
 }
 
 /**
- * Make sure a device takes the recordings it is about to be chosen for: its own
+ * Whether a device takes the recordings it is about to be chosen for: its own
  * switch refuses them while it is off. Browsers with nothing chosen go by that
- * switch, so it is moved only when it is off, and only as far as models that
- * cannot take audio. Throws why it could not be.
+ * switch, so it is moved only when it is off and `mayTurnOn` says so, and only
+ * as far as models that cannot take audio. Throws why it could not be.
  */
-export async function machineTakesRecordings(deviceId) {
+export async function machineTakesRecordings(deviceId, { mayTurnOn = false } = {}) {
   const settings = await settingsNow(deviceId);
   if (!settings.ready) throw new Error(`Set up a transcriber on ${transcriberName(deviceId)} first.`);
-  if (settings.mode !== "off") return;
+  if (settings.mode !== "off") return true;
+  if (!mayTurnOn) return false;
   await writeCached(transcriptionAddress(deviceId),
     await machineCall(deviceId)("transcription.configure", { mode: "when_needed" }));
+  return true;
 }

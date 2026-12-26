@@ -17,13 +17,13 @@ const OFF = { ...SETTINGS, mode: "off" };
 const BARE = { ...OFF, ready: false, server: { url: "", model: "", key_set: false } };
 let root, machines, disposers, accounts = 0;
 
-async function machine(id, settings, { serves = ["transcription.start"], configure = (value) => value } = {}) {
+async function machine(id, settings, { serves = ["transcription.start"], configure = (value) => value, session = {} } = {}) {
   const one = machines[id] = { settings, calls: [] };
   const answers = {
     "transcription.settings": () => one.settings,
     "transcription.configure": (params) => (one.settings = configure({ ...one.settings, ...params, ready: one.settings.ready || Boolean(params.server?.url) })),
   };
-  adoptDeviceSession({ deviceId: id, close() {}, peer() {}, onCarrier() {}, onPush() {},
+  adoptDeviceSession({ ...session, deviceId: id, close() {}, peer() {}, onCarrier() {}, onPush() {},
     call: async (method, params) => { one.calls.push([method, params]); return (answers[method] || (() => ({})))(params); } });
   await rememberDeviceMethodSupport(id, serves);
   await vi.waitFor(() => expect(servesTranscription(id)).toBe(serves.includes("transcription.start")));
@@ -33,10 +33,14 @@ const configured = (id) => machines[id].calls.filter(([name]) => name === "trans
 const at = (name) => root.querySelector(`#transcription-${name}`);
 const status = () => root.querySelector("[data-choice=status]").textContent;
 const action = () => root.querySelector("[data-choice=action]");
+const turnsOn = () => at("turns-on-note");
+const hosted = () => root.querySelector("[data-choice=hosted]");
 const setup = () => root.querySelector("[data-transcription=panel]");
 const pick = (name, value) => { at(name).value = value; at(name).dispatchEvent(new Event("change", { bubbles: true })); };
 const saved = () => readTranscriptionChoice(captureSettingsAccount());
 const says = (text) => vi.waitFor(() => expect(status()).toContain(text));
+
+const saysItTurnsOn = () => vi.waitFor(() => expect(turnsOn().hidden).toBe(false));
 
 async function open() {
   mountTranscriptionSettings({ root, registerDispose: (dispose) => disposers.push(dispose), isCurrent: () => true });
@@ -74,13 +78,34 @@ describe("before anything is chosen", () => {
     expect(configured("desk")).toEqual([]);
   });
 
-  it("says where recordings go and what choosing a device does there", async () => {
-    await machine("desk", OFF);
+  it("says what the choice covers and that no other device is ever sent a recording", async () => {
+    await machine("desk", SETTINGS);
     await open();
-    expect(root.textContent).toContain("straight from this browser to the chosen device");
-    expect(root.textContent).toContain("Cloudflare can read the audio");
+    expect(at("scope-note").textContent).toContain("every chat and task in this browser");
     expect(root.textContent).toContain("Build never sends it to another device");
-    expect(root.textContent).toContain("choosing it here also turns it on there");
+  });
+
+  it("says choosing a device turns it on there only while it is off", async () => {
+    await machine("desk", OFF);
+    await machine("lap", SETTINGS);
+    await open();
+    pick("device", "desk");
+    await vi.waitFor(() => expect(turnsOn().hidden).toBe(false));
+    expect(turnsOn().textContent).toContain("Choosing Desktop also turns transcription on there");
+    pick("device", "lap");
+    // It describes both menus, and a hidden description is still read out.
+    await vi.waitFor(() => expect([turnsOn().hidden, turnsOn().textContent]).toEqual([true, ""]));
+  });
+
+  it("says Cloudflare can read the audio only of a device on hosted HTTPS", async () => {
+    await machine("desk", SETTINGS, { session: { transport: "http", transportSource: "hosted" } });
+    await machine("lap", SETTINGS, { session: { transport: "http", transportSource: "personal" } });
+    await open();
+    pick("device", "desk");
+    await vi.waitFor(() => expect(hosted().hidden).toBe(false));
+    expect(hosted().textContent).toContain("Cloudflare can read the audio");
+    pick("device", "lap");
+    await vi.waitFor(() => expect(hosted().hidden).toBe(true));
   });
 
   it("shows another device's setup without choosing it", async () => {
@@ -97,6 +122,7 @@ describe("choosing", () => {
   it("turns a device that is off on, as far as models that cannot take audio, then saves", async () => {
     await machine("desk", OFF);
     await open();
+    await saysItTurnsOn();
     pick("mode", "always");
     await vi.waitFor(async () => expect(await saved()).toEqual({ mode: "always", deviceId: "desk" }));
     expect(configured("desk")).toEqual([{ mode: "when_needed" }]);
@@ -115,6 +141,7 @@ describe("choosing", () => {
     let full = true;
     await machine("desk", OFF, { configure: (value) => { if (full) throw new Error("The disk is full."); return value; } });
     await open();
+    await saysItTurnsOn();
     pick("mode", "always");
     await says("Not saved. The disk is full.");
     expect(await saved()).toEqual(NO_CHOICE);
@@ -201,6 +228,35 @@ describe("a saved choice", () => {
     expect(at("device").selectedOptions[0].textContent).toBe("Saved device (unavailable)");
     await says("no longer paired");
     expect(setup()).toBeNull();
+  });
+
+  it("moves to a device that is off only after saying that turns it on", async () => {
+    await machine("desk", SETTINGS);
+    await machine("lap", OFF);
+    await choose();
+    await open();
+    pick("device", "lap");
+    await says("Not saved yet. Transcription is off on Laptop.");
+    expect(turnsOn().hidden).toBe(false);
+    expect(configured("lap")).toEqual([]);
+    expect(await saved()).toEqual({ mode: "always", deviceId: "desk" });
+    expect(action().textContent).toBe("Turn it on");
+    action().click();
+    await vi.waitFor(async () => expect(await saved()).toEqual({ mode: "always", deviceId: "lap" }));
+    expect(configured("lap")).toEqual([{ mode: "when_needed" }]);
+    await vi.waitFor(() => expect([status(), turnsOn().hidden]).toEqual(["", true]));
+  });
+
+  it("goes by what the device says now, not by what it said last", async () => {
+    await machine("desk", SETTINGS);
+    await machine("lap", SETTINGS);
+    machines.lap.settings = OFF;
+    await choose();
+    await open();
+    pick("device", "lap");
+    await says("Not saved yet. Transcription is off on Laptop.");
+    expect(turnsOn().hidden).toBe(false);
+    expect(configured("lap")).toEqual([]);
   });
 
   it("offers to turn its device on again when somebody turned it off", async () => {

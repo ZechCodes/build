@@ -193,6 +193,8 @@ impl AppState {
 }
 
 #[cfg(test)]
+mod absent_config_tests;
+#[cfg(test)]
 mod tests;
 
 fn validate_parked_sources(entry: &serde_json::Value, state_root: &Path) -> Result<(), String> {

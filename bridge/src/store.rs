@@ -432,20 +432,30 @@ pub struct Store {
     renamed_tasks: bool,
 }
 
+/// What the caller knows about the config that owns secret membership.
+#[derive(Clone, Copy)]
+enum ConfigAuthority<'a> {
+    Loaded(&'a serde_json::Value),
+    /// The caller looked, and there is no config file.
+    Absent,
+    /// The caller has no config and doesn't know whether there is one.
+    NotOffered,
+}
+
 impl Store {
     /// Open (creating if absent) the store under `dir`.
     ///
     /// Fails rather than degrading: a store that cannot be opened is a daemon
     /// that would silently orphan every worktree it cannot see.
     pub fn new(dir: impl Into<PathBuf>) -> Result<Self, StoreError> {
-        Self::open(dir.into(), false, None)
+        Self::open(dir.into(), false, ConfigAuthority::NotOffered)
     }
 
     /// Cold restore boundary. All handles to the previous database must be
     /// closed before restoring its files. Use this for in-place restores,
     /// which cannot be distinguished from an intact restart by file identity.
     pub fn new_after_restore(dir: impl Into<PathBuf>) -> Result<Self, StoreError> {
-        Self::open(dir.into(), true, None)
+        Self::open(dir.into(), true, ConfigAuthority::NotOffered)
     }
 
     /// Open with authoritative configuration successfully loaded by the caller.
@@ -454,7 +464,14 @@ impl Store {
         dir: impl Into<PathBuf>,
         config: &serde_json::Value,
     ) -> Result<Self, StoreError> {
-        Self::open(dir.into(), false, Some(config))
+        Self::open(dir.into(), false, ConfigAuthority::Loaded(config))
+    }
+
+    /// Open for a caller that looked for the config file and found none, as on
+    /// a bridge that was paired but never given a project. A pre-27 store
+    /// upgrades only when it holds no secret state for that config to place.
+    pub fn new_with_absent_config(dir: impl Into<PathBuf>) -> Result<Self, StoreError> {
+        Self::open(dir.into(), false, ConfigAuthority::Absent)
     }
 
     fn validate_schema_authority(
@@ -481,8 +498,13 @@ impl Store {
     fn open(
         dir: PathBuf,
         restored: bool,
-        secret_config: Option<&serde_json::Value>,
+        authority: ConfigAuthority<'_>,
     ) -> Result<Self, StoreError> {
+        let empty_config = serde_json::json!({});
+        let mut secret_config = match authority {
+            ConfigAuthority::Loaded(config) => Some(config),
+            ConfigAuthority::Absent | ConfigAuthority::NotOffered => None,
+        };
         crate::private_dir::create_all(&dir).map_err(|cause| StoreError::Unopenable {
             path: dir.clone(),
             cause: cause.to_string(),
@@ -508,14 +530,21 @@ impl Store {
                 )
                 .optional()
                 .unwrap_or(None);
+            // Without secret state there is no grant an empty config could
+            // drop. A store whose version or tables can't be read is refused.
+            if matches!(authority, ConfigAuthority::Absent)
+                && stored.is_some_and(|found| found < 27)
+                && secrets::holds_no_secret_state(&probe).unwrap_or(false)
+            {
+                secret_config = Some(&empty_config);
+            }
             Self::validate_schema_authority(stored, true, secret_config)?;
             stored
         } else {
+            // A genuinely fresh database may use an empty initial authority.
+            secret_config = secret_config.or(Some(&empty_config));
             None
         };
-        // Only a genuinely fresh database may use an empty initial authority.
-        let empty_config = serde_json::json!({});
-        let secret_config = secret_config.or_else(|| (!existing_database).then_some(&empty_config));
         let mut conn =
             Connection::open(&database_path).map_err(|cause| StoreError::Unopenable {
                 path: database_path.clone(),

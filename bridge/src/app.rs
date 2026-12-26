@@ -1171,6 +1171,9 @@ impl AppState {
         let stored = load_stored_tasks(
             dir.to_path_buf(),
             self.config_loaded_from_disk.then_some(&config),
+            // `with_config` sets the path only after an unreadable or invalid
+            // file has already stopped startup, so what is left is no file.
+            self.config_path.is_some() && !self.config_loaded_from_disk,
         )?;
         self.restore_stored_tasks(stored)?;
         self.task_admission_seed = arc_swap::ArcSwap::from_pointee(

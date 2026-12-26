@@ -290,7 +290,7 @@ class Side:
         """What Build calls the agent of a project; None if the name is not for one. `by_project`: the project's name alone will do."""
         name = re.sub(r"^the ", "", folded(name))
         said = PROJECT_AGENT.fullmatch(name)
-        where = (said[1] or said[2] + said[3]) if said else by_project and name
+        where = (said[1] or self.owner(said[2]) + said[3]) if said else by_project and name
         if not where:
             return None
         parts, near = WITH_PLACE.fullmatch(where), near and said
@@ -300,13 +300,17 @@ class Side:
         project = project or self.known(where, "project", near)
         return f"Project agent for {project}{device and f' on {device}'}" if project and device is not None else None
 
+    def owner(self, name):
+        """The project in "orchards agent", which is how a listener writes "Orchard's agent"."""
+        return name if self.known(name, "project") else name.removesuffix("s")
+
     def project_agent_in(self, words):
         """The project's agent that a sentence is about, such as "What did Pear's agent say?"; None if it is about none or several."""
         words, found = folded(words), set()
         projects = (re.sub("^the ", "", folded(place["name"])) for place in self.places if place["kind"] == "project")
         for project in sorted(projects, key=len, reverse=True):
             name = rf"(?:the )?{re.escape(project)}"
-            phrase = re.compile(rf"\bagent (?:for|on|in|of|at|from) {name}\b|\b{name}(?:'s)? (?:project )?agent\b")
+            phrase = re.compile(rf"\bagent (?:for|on|in|of|at|from) {name}\b|\b{name}(?:'?s)? (?:project )?agent\b")
             found |= {self.project_agent(said[0] + self.device_after(words[said.end():]), by_project=False) for said in phrase.finditer(words)}
             words = phrase.sub(" ", words)  # "The agent for Pear Tree" isn't about Pear.
         return found.pop() if len(found) == 1 else None
@@ -315,6 +319,26 @@ class Side:
         """ " on goblin", if that is what comes next."""
         devices = (folded(place["name"]) for place in self.places if place["kind"] == "device")
         return next((f" on {device}" for device in devices if re.match(rf" (?:on|in|at) (?:the )?{re.escape(re.sub('^the ', '', device))}\b", words)), "")
+
+    def split(self, name):
+        """The name of an agent, and the device in it if there is one."""
+        parts = WITH_PLACE.fullmatch(name)
+        device = parts and self.known(parts[2], "device")
+        return (parts[1], device) if device else (name, "")
+
+    @staticmethod
+    def gives(device, words): return bool(re.search(rf"\b{re.escape(re.sub('^the ', '', folded(device)))}\b", folded(words)))
+
+    def only_gives(self, device, words):
+        """Is it the one device that the words name?"""
+        return [place["name"] for place in self.places if place["kind"] == "device" and self.gives(place["name"], words)] == [device]
+
+    def as_named(self, name, words, named):
+        """The agent that a message is for, as the user's words name it, and a device in `name` that they don't give. `named`: they say who it is for."""
+        agent, device = self.split(self.project_agent(name, by_project=True) or name)
+        meant, where = self.split(self.project_agent_in(words) or "")
+        if meant == agent and where: return f"{agent} on {where}", ""
+        return (name, "") if not device or self.gives(device, words) or not named and meant != agent and folded(agent) not in folded(words) else (agent, device)
 
     def known(self, name, kind, near=False):
         """The name that Build has for a place."""

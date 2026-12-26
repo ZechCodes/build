@@ -247,7 +247,7 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
     # The agent of a project
     async def test_a_projects_agent_is_found_however_it_is_called(self):
         agent = "Project agent for Orchard"
-        for name, meant in (("Orchard", agent), ("Orchard's agent", agent), ("the agent for Orchard", agent), ("the project agent on Orchard", agent),
+        for name, meant in (("Orchard", agent), ("Orchard's agent", agent), ("Orchards agent", agent), ("the agent for Orchard", agent), ("the project agent on Orchard", agent),
                             ("Orchard project agent", agent), ("Orchard's project agent on the Beast", agent + " on Beast"),
                             ("agent for the Orchard project on Beast", agent + " on Beast"), ("Orchard on Beast", agent + " on Beast")):
             with self.subTest(name=name):
@@ -258,7 +258,7 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_project_whose_agent_a_sentence_is_about(self):
         self.side.places += [{"kind": "project", "name": name} for name in ("Pear", "Pear Tree")]
-        for words, meant in (("What did Pear's agent say?", "Pear"), ("What did the project agent for Pear say?", "Pear"), ("Tell the Pear agent to go on.", "Pear"),
+        for words, meant in (("What did Pear's agent say?", "Pear"), ("Tell pears agent on the Beast to go on.", "Pear on Beast"), ("What did the project agent for Pear say?", "Pear"), ("Tell the Pear agent to go on.", "Pear"),
                              ("Tell the agent on Pear Tree to go on.", "Pear Tree"), ("Ask Pear's agent on the Beast if it is done.", "Pear on Beast"),
                              ("What is Pear about?", None), ("Tell Pear's agent and Orchard's agent to stop.", None), ("What did the agent say?", None)):
             with self.subTest(words): self.assertEqual(self.side.project_agent_in(words), meant and f"Project agent for {meant}")

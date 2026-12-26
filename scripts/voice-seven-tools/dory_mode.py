@@ -30,6 +30,7 @@ LOOKUP = 15.0       # Longest wait for a lookup.
 CHANGE = 300.0      # The user may have to approve on screen first.
 TRIES = 3           # How often a lookup is tried when the user talks over it.
 ECHO = 1.5          # Our own voice can still come in this long after it has ended.
+LATELY = 30.0       # How long an agent that was spoken of is still the one that is meant.
 QUESTION = 20.0     # How long a short answer still belongs to a question.
 
 WORKING = "[The user has been waiting for {seconds} seconds. Tell them in one short sentence what you are doing right now.{more}]"
@@ -38,13 +39,15 @@ APPROVAL = " It may be waiting for the user to approve it on the screen."
 # What Dory is told when its reply can't be right.
 WRONG = {
     "promised": "[You said that you would do it, but called no tool. Call it now.]",
-    "claimed": "[Nothing has been sent or changed yet. Call the tool now, or tell the user that it was not done.]",
+    "unsent": "[Nothing has been sent yet, and the user wants a message sent. Call send now, or ask the user who it is for.]",
+    "claimed": "[Nothing has been sent or changed for these last words. Call the tool now, or tell the user that it was not done.]",
     "unopened": "[Nothing was opened. Call open now, or ask the user which one they mean.]",
     "gave_up": "[You gave up without looking. Call the tool that can find it. If no tool can do what the user wants, say so in one short sentence.]",
     "asked_for_id": "[Never ask for an ID or speak of one. Call the tool with the name, or ask the user for the name, project or device.]",
 }
-STILL_WRONG = {"claimed": "I couldn't do that.", "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
+STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
+A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
 WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, because the user went on talking. Call it again if they still want it."})
 
 
@@ -68,6 +71,7 @@ class Request:
         self.answering = False       # Dory is writing a sentence that will be said.
         self.changed, self.corrected = set(), False
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
+        self.sends = False           # Dory has tried to send a message.
         self.tried = False           # Dory has called something other than `say`, readable or not.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.replies, self.took, self.doing = [], {"dory": 0.0, "tool": 0.0}, None
@@ -361,8 +365,9 @@ class DoryMode:
         """The user only asked for silence, to open one thing by its name, or said which one they mean, so Dory needn't be asked."""
         if D.only_stop(r.text): return self.go_quiet(r)
         if r.runs > 1: return None
+        if r.back and (last := self.last_change(r)) and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
-        return self.open_by_place(r) or self.finish_with(r)
+        return self.open_by_place(r) or self.send_there(r) or self.finish_with(r)
 
     def call_for(self, r, line, exactly=None):
         """A call that Dory need not write."""
@@ -376,6 +381,13 @@ class DoryMode:
         found = next((call.outcome["rows"] for call in reversed(self.memory.calls) if call.outcome and call.outcome.get("rows")), [])
         row = D.by_place(r.text, found)
         return self.call_for(r, written("open", {"name": row["name"]}), {"name": row["id"]}) if row else None
+
+    def send_there(self, r):
+        """ "No, on Goblin" right after something was sent to The Beast: the same message is for the agent on Goblin."""
+        last, device = self.last_change(r), self.side.known(D.elsewhere(r.text), "device")
+        sent = last and last.name == "send_message" and self.just_before(last) and last.outcome.get("sent_to")
+        if not device or not sent or device == sent.get("device"): return None
+        return self.call_for(r, written("send_message", {**last.arguments, "agent": f"{sent['agent']} on {device}"}))
 
     def finish_with(self, r):
         """ "On Goblin" says which of several things the last call was for. It is made again for that one, but "not Goblin" never picks what is changed."""
@@ -482,7 +494,7 @@ class DoryMode:
         why = not calls and self.wrong(r, reply)
         if not why: return False
         if r.corrected:
-            if why in STILL_WRONG and why in reply.held: self.say(r, STILL_WRONG[why])
+            if why in STILL_WRONG and (why in reply.held or not reply.sayings): self.say(r, STILL_WRONG[why])
             return False
         self.note("corrected", why=why)
         r.corrected = True
@@ -492,17 +504,29 @@ class DoryMode:
     @staticmethod
     def wrong(r, reply):
         if reply.held: return reply.held[0]
-        if r.tried: return None
         text = reply.message["content"]
+        if D.is_message(r.text) and not r.sends and not r.back and not text.endswith("?"): return "unsent"
+        if r.tried: return None
         if reply.sayings and len(reply.sayings) < 3 and W.PROMISED.search(text): return "promised"
         return "unopened" if D.OPENS.match(r.text) and not text.endswith("?") else None
 
-    @staticmethod
-    def not_to_say(r, sentence):
+    def not_to_say(self, r, sentence):
         """Why a sentence is kept back: it says that something was done that wasn't, or gives up too early."""
         if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
-        if not r.changed and not r.by_app and D.wants_change(r.text) and D.claims(sentence): return "claimed"
+        if not r.changed and not r.by_app and D.claims(sentence) and (
+                D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         return "gave_up" if not r.tried and not r.corrected and not r.by_app and D.GAVE_UP.search(sentence) else None
+
+    def last_change(self, r):
+        """What was sent or changed last before this request; None if that didn't work."""
+        last = next((call for call in reversed(self.memory.calls) if call.change and call.request is not r and call.outcome), None)
+        return last if last and "error" not in last.outcome else None
+
+    def was_sent(self, r, sentence):
+        """Is the last message there where the sentence says?"""
+        last = self.last_change(r)
+        where = last and last.outcome.get("sent_to", {}).get("device")
+        return bool(where) and self.side.gives(where, sentence)
 
     # Talking
     def may_speak(self, r):
@@ -541,17 +565,22 @@ class DoryMode:
     def call(self, r, reply, line, exactly=None):
         """Begins what Dory wrote. `exactly`: the arguments, when they say more than the line."""
         name, tool, arguments = parse(line)
-        reply.lines.append(line)
         call = Call(name, tool, exactly or arguments, r, reply.message)
+        first = not r.tried
+        r.tried, r.sends = r.tried or tool != "say", r.sends or tool == "send_message"
+        if arguments and not exactly:
+            for put_right in (self.by_number, self.by_project, self.by_device): put_right(r, call)
+        call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         self.memory.calls.append(call)
-        r.tried = r.tried or tool != "say"
+        reply.lines.append(call.line)
         if arguments is None: call.instead = UNREADABLE
         elif tool == "say": self.say_now(r, call)
         elif tool == "send_message" and D.NO_MESSAGE.fullmatch(r.text): call.instead = NO_MESSAGE
+        elif first and tool == "read" and D.is_message(r.text):
+            self.note("not_looked_up", tool=tool)
+            call.instead = A_MESSAGE
         else:
             r.calls += 1
-            self.by_number(r, call)
-            self.by_project(r, call)
             spare = self.spare.pop(call.key, None)
             call.task = self.start(self.perform_with(call, spare) if spare else self.perform(call))
         return call
@@ -581,6 +610,26 @@ class DoryMode:
         name = str((call.arguments or {}).get(key, ""))
         if call.name not in ("read", "send_message") or not D.PROJECT_AGENT.match(name) or self.side.project_agent(name, by_project=False): return
         if meant := self.side.project_agent_in(r.text): call.arguments = {**call.arguments, key: meant}
+
+    def by_device(self, r, call):
+        """A device from before doesn't decide who a message is for, unless that agent was the last thing spoken of. Build asks if it has to be known."""
+        name = str(call.arguments.get("agent", ""))
+        if call.name != "send_message" or not name: return
+        agent, device = self.side.as_named(name, r.text, D.is_message(r.text))
+        if not device or not self.just_about(r, agent, device): call.arguments = {**call.arguments, "agent": agent}
+
+    def just_before(self, call):
+        """Is it from the request before this one?"""
+        return call.request.message in self.memory.requests[-2:-1]
+
+    def just_about(self, r, agent, device):
+        """Was the request before this one about that agent, and was its device spoken of?"""
+        last = next((call for call in reversed(self.memory.calls) if call.request is not r), None)
+        if not last or last.name not in ("read", "send_message") or time.monotonic() - self.voice.ended_at > LATELY: return False
+        before, name = last.request, str((parse(last.line)[2] or {}).get(NAMED[last.name], ""))
+        aloud = " ".join([before.text, *(saying.text for reply in before.replies for saying in reply.sayings)])
+        same = self.side.split(self.side.project_agent(name, by_project=True) or name) == (agent, device)
+        return same and self.just_before(last) and self.side.only_gives(device, aloud)
 
     async def perform(self, call):
         begun = time.monotonic()
@@ -613,6 +662,9 @@ class DoryMode:
         """Sends or changes something, once: only for what the user said, and only when they have finished."""
         r = call.request
         if r.by_app or r.back or self.only_read_about(call): return {"error": "not_asked", "hint": "Nothing was done. Only do this when the user asks for it."}
+        if self.repeats(call):
+            r.changed.add((tool, text))
+            return {"error": "already_done", "hint": "This was already done before, and the user didn't ask for it a second time. Tell them that it was."}
         if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
         while not r.unfinished and not self.settled(r): await asyncio.sleep(TICK)
         if r.unfinished:
@@ -626,6 +678,13 @@ class DoryMode:
         self.note("change_dropped", tool=tool)
         what, where = UNSURE[tool]
         return {"error": "not_known", "hint": f"It is not known whether {what}. Tell the user that you're not sure, and that {where} will show it. Do not try again unless they ask."}
+
+    def repeats(self, call):
+        """Exactly what was done last, though the user asked neither for a change nor for it to be done again."""
+        r = call.request
+        last = self.last_change(r)
+        same = last and parse(last.line) == parse(call.line)
+        return same and not r.answers and not D.wants_change(r.text) and not D.AGAIN.search(r.text)
 
     def only_read_about(self, call):
         """The user asked for no change, and Dory wants one after it has read something: that may be what it was told to do there."""

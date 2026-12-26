@@ -206,6 +206,32 @@ NO_MESSAGE = re.compile(r"(?:(?:please|can you|could you|i want to|i'd like to|l
                         r"(?!.*\b(?:that|saying|say|about|ask|asking|telling)\b)[\w'-]+(?: [\w'-]+){0,2}\W*", re.I)
 
 
+# "Tell Mira to go on" says who and what, so it is a message and never something to look up.
+WHAT = (r"(?:to|that|if|whether|about|what|when|why|how|where|who|which|we|i|i'm|it|it's|they|there|he|she|this|please|not|(?<!\bon )(?<!\bin )(?<!\bat )(?<!\bfor )the)"
+        r" [\w#]")
+WHO = r"(?!me\b|us\b|for\b|about\b|if\b|whether\b|what\b|how\b)(?:(?:the|my|an?) )?[\w#'-]+(?: [\w#'-]+)*? "
+MESSAGE = re.compile(rf"(?:(?:and|so|now|then|okay|ok|well|yes|no|please|just|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and) )*"
+                     rf"(?:(?:tell|ask|message) {WHO}{WHAT}|let {WHO}know [\w#])")
+AGAIN = re.compile(r"\b(?:again|once more|repeat|another|twice|resend)\b", re.I)
+ELSEWHERE = re.compile(r"(?:(?:no|oh|sorry|wait|actually|i meant|i mean|i said|the one) )*(?:on |in )?(.*?)(?: (?:instead|please|too|as well))*")
+ASKS = re.compile(r"\?\W*$|\b(?:did|have|has|was|were|is|are|does|do you|what|who|when|where|which|how|why|whether|if)\b", re.I)
+# Dory says that it has sent or changed something itself.
+OWN_CLAIM = re.compile(r"\bI(?:['’]ve| have)?(?: just| now| already)? (?:sent|told|messaged|asked|filed|created|approved|rejected|answered|submitted|let)\b", re.I)
+
+
+def is_message(words): return bool(MESSAGE.match(" ".join(re.findall(r"[\w#'-]+", words.lower().replace("’", "'")))))
+
+
+def elsewhere(words):
+    """ "Goblin" in "No, I meant the one on Goblin": what is left without the words around it."""
+    return ELSEWHERE.fullmatch(" ".join(folded(words)))[1]
+
+
+def is_correction(words):
+    """Something short that isn't a question, such as "No, on the beast"."""
+    return len(folded(words)) <= 8 and not ASKS.search(words) and not ASIDE.fullmatch(words)
+
+
 def number_in(words):
     """The number of the only task that the words are about."""
     numbers = set(NUMBER.findall(words))
@@ -295,6 +321,9 @@ def for_dory(result):
     return result
 
 
+TOO_LATE = {"send_message": "It was already sent."}  # What was done can't be taken back.
+
+
 def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
     if result.get("error") == "unfinished": return UNFINISHED
@@ -312,9 +341,13 @@ def claims(sentence): return bool(CLAIMS.search(sentence)) and not DENIES.search
 def folded(words): return re.findall(r"[\w']+", words.lower())
 
 
+ANSWERS = {"no", "not", "yes", "nope", "yeah"}  # A user begins with one of these. What is played doesn't change into it.
+
+
 def echoes(words, spoken, ended=False):
     """Are these words what the speaker has just been playing? Once it has ended, only its last words can still come in."""
     words, spoken = folded(words), folded(spoken)
+    if words and words[0] in ANSWERS and words[0] not in spoken: return False
     if ended: spoken = spoken[-len(words) - 1:]
     if not words or len(words) > len(spoken): return False
     needed = len(words) if len(words) < 4 else .75 * len(words)

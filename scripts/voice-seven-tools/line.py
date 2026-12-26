@@ -8,7 +8,8 @@ import asyncio, base64, json, time
 from collections import deque
 
 RATE = 24_000
-PIECE = 1920        # Samples in one message, 80 ms.
+BLOCK = 960         # Samples that the bridge plays every 40 ms, also if it gets fewer.
+PIECE = 2 * BLOCK   # Samples in one message, 80 ms.
 AHEAD = .4          # Seconds of sound sent before they are due. The bridge ends the conversation when it has to keep more than a second.
 CUT = 2.0           # Longest wait for the app to say how much was heard.
 OPEN_CALLS = 6      # The bridge allows eight.

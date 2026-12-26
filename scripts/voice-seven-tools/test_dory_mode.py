@@ -17,7 +17,7 @@ LOUD = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x2
 SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x00" * 960).decode()}  # .04 s of a quiet room.
 MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
 QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08, "DEAF": .1},
-         M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0, "ECHO": .2}, L: {"AHEAD": .05}, V: {"PACE": 48}}
+         M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0, "ECHO": .2}, L: {"AHEAD": .05}, V: {"PACE": 48, "LEAD": 0}}
 AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Workshop", "status": "working"}
 
 
@@ -208,6 +208,23 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.ask("Tell me about yourself.")
         self.assertEqual(self.helpers.spoken, ["I'm the voice of Build.", "I can open pages."])
         self.assertEqual(sum(m["type"] == "response.output_item.added" for m in self.app), 1)
+
+    async def test_sound_that_comes_too_late_is_counted(self):
+        class Slow(Sound):
+            async def __aiter__(self):
+                yield b"\x01\x10" * 700
+                yield b"\x01\x10" * 1000
+                await asyncio.sleep(.2)
+                yield b"\x01\x10" * 1700
+        self.mode.voice.speak = lambda text: Slow(0)
+        self.replies["yourself"] = "I open pages."
+        await self.ask("Tell me about yourself.")
+        await self.until(lambda: self.count("played"))
+        sizes = [len(base64.b64decode(m["delta"])) for m in self.app if m["type"] == "response.output_audio.delta"]
+        self.assertEqual((sizes, [size % 1920 for size in sizes]), ([1920, 3840, 1920], [0, 0, 0]))
+        facts = next(facts for event, facts in self.notes if event == "played")
+        self.assertEqual((facts["pieces"], facts["late"], facts["by_speech"], facts["within"]), (3, 1, 1, 1))
+        self.assertTrue(.1 < facts["worst"] < .2, facts)
 
     # Tools
     async def test_a_lookup_is_answered_from_its_result(self):

@@ -5,7 +5,7 @@ from line import RATE
 
 NOTES = 659.3, 494.0   # Hertz.
 STEP = .13             # Seconds from one note to the next.
-LASTS = .3
+LASTS = .32   # Whole blocks of 40 ms.
 PEAK = .16             # Each note begins about as loud as the voice, and fades.
 RISE, FADE = .008, .06 # Seconds.
 

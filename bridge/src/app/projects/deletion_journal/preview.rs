@@ -20,6 +20,7 @@ pub(super) struct Inputs {
     pub(super) blockers: Vec<String>,
     files_busy: bool,
     project_name: String,
+    repo_path: PathBuf,
     kept: BTreeSet<PathBuf>,
     original_checkouts: BTreeSet<String>,
     agents: Vec<Value>,
@@ -114,6 +115,7 @@ impl Inputs {
         blockers.extend(agents::blocker(app, plan));
         Self {
             project_name: project.name.clone(),
+            repo_path: project.repo_path.clone(),
             original_checkouts: captured
                 .workspaces
                 .iter()
@@ -173,7 +175,7 @@ impl Inputs {
         };
         if plan.is_some() {
             for (id, path) in &self.runs {
-                let (risk, digest) = loss::run_checkout(path);
+                let (risk, digest) = loss::run_checkout(path, &self.repo_path);
                 losses.insert(id.clone(), risk);
                 if let Some(digest) = digest {
                     evidence.insert(path.clone(), digest);
@@ -311,6 +313,7 @@ fn workspace_rows(
             && row["locked"] == false
             && row["unsaved_files"] == 0
             && row["unique_commits"] == 0
+            && row["stashes"] == 0
             && row["open_reviews"] == 0
     });
     rows
@@ -332,6 +335,7 @@ fn loss_row(
         "id":id, "name":name, "locked":false, "provisioning":false,
         "unchecked": risk.unchecked || interrupted,
         "unsaved_files":risk.unsaved_files, "unique_commits":risk.unique_commits,
+        "kept_commits":risk.kept_commits, "ignored_files":risk.ignored_files, "stashes":risk.stashes,
         "open_reviews":usize::from(history.reviews.contains(id)),
     })
 }

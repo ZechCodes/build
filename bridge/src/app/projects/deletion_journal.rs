@@ -303,7 +303,7 @@ fn validate_plan(
                     .join(".git")
                     .try_exists()
                     .map_err(|e| e.to_string())?)
-            && loss::checkout_digest(&checkout.path) != checkout.git_evidence
+            && loss::checkout_digest(&checkout.path, &checkout.source) != checkout.git_evidence
         {
             return Err("Project deletion-pending checkout changed; restart to preserve it and review again".into());
         }

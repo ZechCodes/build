@@ -6,10 +6,21 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod commits;
+
+#[derive(serde::Serialize)]
+pub(super) struct KeptCommits {
+    branch: String,
+    count: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Loss {
     pub(super) unsaved_files: usize,
     pub(super) unique_commits: usize,
+    pub(super) stashes: usize,
+    pub(super) kept_commits: Vec<KeptCommits>,
+    pub(super) ignored_files: bool,
     pub(super) unchecked: bool,
     /// Bound to the confirmation only. A retry can legitimately see deleted
     /// files after an interrupted cleanup.
@@ -33,11 +44,14 @@ pub(super) fn inspect(
                 // A plain copy has no published baseline, just as for Done.
                 let reading = directory
                     .is_git
-                    .then(|| checkout(&directory.path, Some(&mut status)))
+                    .then(|| checkout(&directory.path, &directory.source_path, Some(&mut status)))
                     .flatten();
                 if let Some((counts, digest)) = reading {
                     loss.unsaved_files += counts.unsaved_files;
                     loss.unique_commits += counts.unique_commits;
+                    loss.stashes += counts.stashes;
+                    loss.kept_commits.extend(counts.kept_commits);
+                    loss.ignored_files |= counts.ignored_files;
                     loss.unchecked |= counts.unchecked;
                     evidence.insert(directory.path.clone(), digest);
                 } else {
@@ -81,13 +95,13 @@ fn generated(root: &Path, path: &Path) -> bool {
         || relative.to_str().is_some_and(crate::diff::is_mcp_config)
 }
 
-pub(super) fn checkout_digest(path: &Path) -> Option<String> {
-    checkout(path, None).map(|(_, digest)| digest)
+pub(super) fn checkout_digest(path: &Path, source: &Path) -> Option<String> {
+    checkout(path, source, None).map(|(_, digest)| digest)
 }
 
-pub(super) fn run_checkout(path: &Path) -> (Loss, Option<String>) {
+pub(super) fn run_checkout(path: &Path, source: &Path) -> (Loss, Option<String>) {
     let mut status = Sha256::new();
-    if let Some((mut risk, evidence)) = checkout(path, Some(&mut status)) {
+    if let Some((mut risk, evidence)) = checkout(path, source, Some(&mut status)) {
         risk.status_evidence = format!("{:x}", status.finalize());
         return (risk, Some(evidence));
     }
@@ -100,7 +114,7 @@ pub(super) fn run_checkout(path: &Path) -> (Loss, Option<String>) {
     )
 }
 
-fn checkout(path: &Path, status: Option<&mut Sha256>) -> Option<(Loss, String)> {
+fn checkout(path: &Path, source: &Path, status: Option<&mut Sha256>) -> Option<(Loss, String)> {
     let repo = Repository::open(path).ok()?;
     if repo.workdir()?.canonicalize().ok()? != path.canonicalize().ok()? {
         return None;
@@ -112,9 +126,8 @@ fn checkout(path: &Path, status: Option<&mut Sha256>) -> Option<(Loss, String)> 
         unchecked: state != git2::RepositoryState::Clean,
         ..Loss::default()
     };
-    match unique_commits(&repo, &mut hash) {
-        Ok(count) => loss.unique_commits = count,
-        Err(_) => loss.unchecked = true,
+    if commits::inspect(&repo, source, &mut hash, &mut loss).is_err() {
+        loss.unchecked = true;
     }
     if staged(&repo, &mut hash).is_err() {
         loss.unchecked = true;
@@ -128,31 +141,6 @@ fn checkout(path: &Path, status: Option<&mut Sha256>) -> Option<(Loss, String)> 
         }
     }
     Some((loss, format!("{:x}", hash.finalize())))
-}
-
-/// Done compares with a push target. Here a commit reachable from any
-/// other local branch or remote-tracking branch is already accounted for.
-fn unique_commits(repo: &Repository, hash: &mut Sha256) -> Result<usize, git2::Error> {
-    let head = repo.head()?;
-    let tip = head.peel_to_commit()?.id();
-    hash.update(head.name_bytes());
-    hash.update([0]);
-    hash.update(tip.as_bytes());
-    let mut walk = repo.revwalk()?;
-    walk.push(tip)?;
-    for branch in repo.branches(None)? {
-        let (branch, _) = branch?;
-        if branch.get().name_bytes() != head.name_bytes() {
-            walk.hide(branch.get().peel_to_commit()?.id())?;
-        }
-    }
-    let mut commits = walk.collect::<Result<Vec<_>, _>>()?;
-    commits.sort_unstable();
-    hash.update((commits.len() as u64).to_be_bytes());
-    for commit in &commits {
-        hash.update(commit.as_bytes());
-    }
-    Ok(commits.len())
 }
 
 fn staged(repo: &Repository, hash: &mut Sha256) -> Result<(), git2::Error> {
@@ -175,18 +163,23 @@ fn changes(repo: &Repository, hash: &mut Sha256, loss: &mut Loss) -> Result<(), 
     options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
-        .include_ignored(false)
+        .include_ignored(true)
+        .recurse_ignored_dirs(false)
         .include_unreadable(true)
         .update_index(false);
     let statuses = repo.statuses(Some(&mut options))?;
     hash.update((statuses.len() as u64).to_be_bytes());
     for entry in statuses.iter() {
+        if entry.status().contains(git2::Status::IGNORED) {
+            loss.ignored_files = true;
+        } else {
+            loss.unsaved_files += 1;
+        }
         loss.unchecked |= entry.status().contains(git2::Status::WT_UNREADABLE);
         hash.update(entry.path_bytes());
         hash.update([0]);
         hash.update(entry.status().bits().to_be_bytes());
     }
-    loss.unsaved_files = statuses.len();
     Ok(())
 }
 

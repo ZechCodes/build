@@ -33,7 +33,7 @@ fn read(workspace: &Workspace) -> (Loss, BTreeMap<PathBuf, String>) {
 }
 
 #[test]
-fn counts_only_commits_missing_from_all_other_branches_and_remote_refs() {
+fn linked_branch_reports_retained_commits_separately() {
     let (_temp, workspace) = fixture();
     let path = &workspace.directories[0].path;
     let (clean, first) = read(&workspace);
@@ -44,20 +44,22 @@ fn counts_only_commits_missing_from_all_other_branches_and_remote_refs() {
 
     git_in(path, &["commit", "--allow-empty", "-m", "local"]);
     let (local, second) = read(&workspace);
-    assert_eq!(local.unique_commits, 1);
+    assert_eq!(local.unique_commits, 0);
+    assert_eq!(local.kept_commits[0].count, 1);
     assert_ne!(first, second);
     git_in(
         path,
         &["commit", "--amend", "--allow-empty", "-m", "edited"],
     );
     let (amended, third) = read(&workspace);
-    assert_eq!(amended.unique_commits, 1);
+    assert_eq!(amended.unique_commits, 0);
+    assert_eq!(amended.kept_commits[0].count, 1);
     assert_ne!(second, third);
     git_in(path, &["branch", "saved"]);
-    assert_eq!(read(&workspace).0.unique_commits, 0);
+    assert!(read(&workspace).0.kept_commits.is_empty());
     git_in(path, &["branch", "-D", "saved"]);
     git_in(path, &["update-ref", "refs/remotes/other/topic", "HEAD"]);
-    assert_eq!(read(&workspace).0.unique_commits, 0);
+    assert!(read(&workspace).0.kept_commits.is_empty());
 }
 
 #[test]
@@ -111,12 +113,15 @@ fn linked_checkout_digest_observes_detached_head_without_writing_the_index() {
     let index = repo.path().join("index");
     git_in(path, &["checkout", "--detach"]);
     let bytes = fs::read(&index).unwrap();
-    let first = checkout_digest(path).unwrap();
+    let first = checkout_digest(path, &workspace.directories[0].source_path).unwrap();
     assert_eq!(read(&workspace).0.unique_commits, 0);
     assert_eq!(fs::read(&index).unwrap(), bytes);
     git_in(path, &["commit", "--allow-empty", "-m", "detached"]);
     assert_eq!(read(&workspace).0.unique_commits, 1);
-    assert_ne!(checkout_digest(path).unwrap(), first);
+    assert_ne!(
+        checkout_digest(path, &workspace.directories[0].source_path).unwrap(),
+        first
+    );
 }
 
 #[test]
@@ -129,9 +134,15 @@ fn partial_cleanup_changes_preview_but_preserves_checkout_identity_for_retry() {
     assert_eq!(after.unsaved_files, 1);
     assert_ne!(before.status_evidence, after.status_evidence);
     assert_eq!(evidence, refreshed);
-    assert_eq!(checkout_digest(path).as_ref(), evidence.get(path));
+    assert_eq!(
+        checkout_digest(path, &workspace.directories[0].source_path).as_ref(),
+        evidence.get(path)
+    );
     git_in(path, &["add", "-u"]);
-    assert_ne!(checkout_digest(path).as_ref(), evidence.get(path));
+    assert_ne!(
+        checkout_digest(path, &workspace.directories[0].source_path).as_ref(),
+        evidence.get(path)
+    );
 }
 
 #[test]

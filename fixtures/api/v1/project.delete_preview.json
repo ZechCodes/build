@@ -7,7 +7,7 @@
     "project_name": "Example",
     "confirmation": "example",
     "workspaces": [
-      { "id": "ws-1", "name": "Navigation", "unsaved_files": 2, "unique_commits": 1, "open_reviews": 1, "unchecked": false, "locked": false, "provisioning": false }
+      { "id": "ws-1", "name": "Navigation", "unsaved_files": 2, "unique_commits": 1, "kept_commits": [], "stashes": 1, "ignored_files": true, "open_reviews": 1, "unchecked": false, "locked": false, "provisioning": false }
     ],
     "agents": [{ "id": "agent-1", "name": "Navigation" }],
     "tasks": 5,

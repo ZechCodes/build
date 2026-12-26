@@ -200,7 +200,11 @@ fn deletion_preview_rechecks_commits_and_respects_independent_git_locks() {
     let refused = app.handle(req("project.delete", before));
     assert_eq!(refused["ok"], false, "{refused}");
     let after = preview(&mut app, &id);
-    assert_eq!(after["workspaces"][0]["unique_commits"], 1, "{after}");
+    assert_eq!(after["workspaces"][0]["unique_commits"], 0, "{after}");
+    assert_eq!(
+        after["workspaces"][0]["kept_commits"][0]["count"], 1,
+        "{after}"
+    );
     let source = app.projects.get(&id).unwrap().repo_path.clone();
     git_in(&source, &["worktree", "lock", path.to_str().unwrap()]);
     let blocked = preview(&mut app, &id);

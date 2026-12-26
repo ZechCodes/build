@@ -4644,6 +4644,25 @@ destination, and no MCP tool reaches it.
   event: `spa/src/core/riftInstall.js` polls while an attempt runs, then pulls
   `settings.get` into the cache. The isolation preference is never written.
 
+**Shared Rift sources.** Rift 0.0.13 writes the registry row ID in the
+source's `.rift` marker. Build still uses a separate `.rift/registry.sqlite`
+under each project's checkouts. On first use of a marked source in another
+project, Build matches the ID and canonical path to a root row in a Build
+registry and inserts just that root row into the receiving registry. The
+write checks the pinned schema and runs under a source lock in a SQLite
+transaction. Existing checkouts and markers keep their original format, so
+older bridges can open workspaces created after this change. Each project's
+Rift list, removal and garbage collection use its private registry. Project
+deletion and its journal continue to use the recorded project registry.
+
+A cache of verified source registrations beside the project checkouts
+survives deletion. Build can look for proof in the private registries when
+it cannot read this cache. Ordinary initialization continues through the
+installed Rift even if its registry format differs from the pinned schema.
+The creation wizard checks inherited and added sources before publishing
+the new project. A marker with no matching Build record
+refuses Rift without changing the source or its registry.
+
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in
 `bridge/src/isolation/directory.rs` directly. That function makes a plain copy
@@ -9601,10 +9620,14 @@ Words written beside a staged secret are never sent without it.
   in-memory entry per operation, shared by the task page and the task chat, and
   both draw it as a pending row and empty their reply boxes in the same turn as
   Send. The saved draft keeps the words until the write queue has admitted the
-  operation, and sends leave in the order they were made. Rows are matched to
-  comments by the comment ID the operation reserved. A push that arrives before
-  the answer is matched to a comment that was not there at Send with the same
-  words and number of files. The row keeps its element when the comment lands.
+  operation, and sends leave in the order they were made. When a cached task
+  opens before its device has a session, the outbox holds ordinary replies
+  until the same device adopts its first session. That session handles the
+  greeting. A failed opening returns the draft, and a replacement session
+  never replays the send. Rows are matched to comments by the comment ID the
+  operation reserved. A push that arrives before the answer is matched to a
+  comment that was not there at Send with the same words and number of files.
+  The row keeps its element when the comment lands.
   The task chat keeps a reader who is at its end there while the reply box or a
   phone keyboard takes height from it (`keepEndInView.js`), so their send shows.
   After a reload the write queue's journal restores the entries. A send that
@@ -10772,6 +10795,14 @@ greeting, trying a failed read again with the next read of the alerts.
   panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
   same operation id again after the next greeting, or the next push that ends an
   alert, and takes `applied` from that.
+- **Answers in history.** Agent chat, task chat and task comments draw an
+  answer at the time of resolution. `alertReplies.js` merges the device's
+  cached alerts with those embedded in loaded messages by id and revision.
+  Pending answers appear at the end until the reply supplies a timestamp.
+  The quote can land on an older page through the same history loader as the
+  panel. The summary on the original message jumps back to the answer.
+  These rows have no message sequence or comment id and do not contribute to
+  unread counts, search or copied conversations.
 - **Unsent answers.** When an answer or a clear fails or loses, its draft holds
   `unsent` and the panel returns to that alert. A reader who has begun another
   answer, has focus in its field, or came to that alert from Needs you is left

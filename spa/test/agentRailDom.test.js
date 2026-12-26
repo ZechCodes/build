@@ -4392,7 +4392,9 @@ describe("a message that raised an alert", () => {
 
   it("says how the alert ended as soon as it does, with nothing new in the thread", async () => {
     await cacheAlertSupport("dev-1");
-    const alert = alertOf({ id: "al-rail", options: [{ id: "one", label: "Blue" }] });
+    const alert = alertOf({ id: "al-rail", options: [{ id: "one", label: "Blue" }],
+      source: { kind: "agent", entity_id: "run-3", agent_id: "ag-1", message_id: "message-1" },
+      place: { project_id: "p1", agent_id: "ag-1" } });
     payload = branchRow({ run: { run_id: "run-3", thread: { sessions: [], thread_total: 1, thread_last_sequence: 1, items: [
       { type: "message", data: { id: "message-1", sequence: 1, role: "agent", body: "Which one?", options: alert.options, alert } },
     ] } } });
@@ -4400,8 +4402,12 @@ describe("a message that raised an alert", () => {
     await mount({}, () => waitForRailPaint(() => expect(body().textContent).toContain("Which one?")));
     expect(body().querySelector(".thread-option, .alert-outcome")).toBeNull();
     await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
-      resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
-    await vi.waitFor(() => expect(body().querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Blue"));
+      resolution: { by: { kind: "user" }, option_ids: ["one"], at: "2026-12-23T09:01:00Z" } }]);
+    await vi.waitFor(() => expect(body().querySelector(".alert-outcome")?.textContent).toBe("Answered · Blue"));
+    expect(body().querySelectorAll(".thread-message")).toHaveLength(1);
+    const answer = body().querySelector('[data-alert-answer="al-rail"]');
+    expect(answer.textContent).toContain("Blue");
+    expect(answer.hasAttribute("data-sequence")).toBe(false);
   });
 });
 

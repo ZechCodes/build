@@ -55,7 +55,7 @@ const uploads = new WeakMap();
  */
 export function mountVoiceMessage(root, {
   key, deviceId, inputId, noun, availability: canListen = () => NOBODY_LISTENS, upload, deliver = null, tray, queued = () => false, onChange,
-  words = MESSAGE_WORDS, recorder: given,
+  words = MESSAGE_WORDS, recorder: given, suspended = () => false,
 }) {
   const recorder = given || voiceRecorderFor(key);
   const field = root.querySelector(`#${inputId}`);
@@ -98,7 +98,9 @@ export function mountVoiceMessage(root, {
   };
   /** Move the recording's text along, if there is anything to do and it is
    *  known what is wanted. */
-  const advance = () => { if (!left && transcription.decided()) TEXT_STEPS[text.state().phase]?.(); };
+  const advance = () => {
+    if (!left && !suspended() && transcription.decided()) TEXT_STEPS[text.state().phase]?.();
+  };
   const advanceSoon = () => queueMicrotask(advance);
   const composingNow = () => { composing = true; };
   const composed = () => { composing = false; advanceSoon(); };
@@ -118,7 +120,8 @@ export function mountVoiceMessage(root, {
     advanceSoon();
   });
   const voice = mountComposerVoice(root, {
-    ids: { input: inputId }, recorder, availability, offered: () => canSend, readyWords: words.ready, onChange: changed, text, retry: () => void transcribe(),
+    ids: { input: inputId }, recorder, availability, offered: () => canSend, suspended,
+    readyWords: words.ready, onChange: changed, text, retry: () => void transcribe(),
     sound: { offered: () => Boolean(deliver) && hears() === true, use: text.keep },
     startOptions() {
       const dictate = becomesText();

@@ -38,7 +38,8 @@ import { createReadRetry } from "./transientRead.js";
 import { deviceSession, deviceWatch } from "./deviceReconnect.js";
 import { trailingRead } from "./trailingRead.js";
 import { onReaderReturns, readerIsHere } from "./readerPresence.js";
-import { isFinished, isPullRequestTask, taskCommentRestriction } from "./trackerModel.js";
+import { mountTaskCommentStatus } from "./taskCommentStatus.js";
+import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { timelineRows } from "./trackerTimeline.js";
 import { taskLinkRows } from "./trackerLinks.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
@@ -544,7 +545,11 @@ export function mountTaskPage(host, options) {
     if (!commentBar) {
       host.insertAdjacentHTML("beforeend", TASK_COMMENT_BAR);
       const bar = host.querySelector("[data-task-comment-bar]");
-      commentBar = mountTaskCommentBar(host, bar, bar.querySelector("textarea"), timelineEnd);
+      const field = bar.querySelector("textarea");
+      commentBar = mountTaskCommentBar(host, bar, field, timelineEnd);
+      syncCommentStatus = mountTaskCommentStatus(field, state, {
+        readOnly: archiveView.readOnly, reviewSupport: () => state.reviewSupport, openStatus: header.openStatus, refresh,
+      });
       commentReviewActions = mountTaskCommentReviewActions(host, bar.querySelector("[data-task-comment-review]"));
       wireComposer();
     }
@@ -759,7 +764,7 @@ export function mountTaskPage(host, options) {
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
     if (!field) return;
     const send = field.form.querySelector('button[type="submit"]');
-    const terminal = syncTerminalComment(field);
+    const terminal = isFinished(state.task);
     if (field.value !== state.draft) {
       takeDraftInto(field, state.draft);
       commentBar.fit();
@@ -769,29 +774,16 @@ export function mountTaskPage(host, options) {
     consumeSubmittedCommentDraft();
   }
 
+  const hasUnsentDraft = () => Boolean(state.draft.trim() || state.files.length || secretComment.hasContent() || voice?.active());
+
   function syncCommentControls(field, send, terminal) {
     field.readOnly = terminal || state.sending || secretComment.locked();
     const hasAttachments = commentDraft.availableFiles().length > 0 || secretComment.hasContent();
+    syncCommentStatus(hasUnsentDraft());
     voice?.paintSend(send, {
       label: commentSendLabel(state.sending), busy: field.readOnly || hasSubmittedComment() || Boolean(comments?.busy()),
       hasText: Boolean(state.draft.trim()), hasAttachments, takesComments: !terminal,
     });
-  }
-
-  function syncTerminalComment(field) {
-    const task = state.task;
-    const terminal = isFinished(task);
-    const notice = field.form.querySelector("[data-task-comment-terminal]");
-    const pr = isPullRequestTask(task);
-    const message = taskCommentRestriction(task);
-    field.form.querySelector("[data-task-comment-restriction]").hidden = notice.hidden = !terminal;
-    if (notice.textContent !== message) notice.textContent = message;
-    const status = field.form.querySelector("[data-task-comment-status]");
-    status.hidden = !terminal || pr || archiveView.readOnly();
-    if (terminal) field.setAttribute("aria-describedby", notice.id);
-    else field.removeAttribute("aria-describedby");
-    field.form.querySelector(".composer-attach").hidden = terminal;
-    return terminal;
   }
 
   /** The comment a link routed to: marked on every paint that stood its row
@@ -1429,6 +1421,7 @@ export function mountTaskPage(host, options) {
   }
 
   /// The tray stays mounted with the comment bar as uploads settle.
+  let syncCommentStatus;
   let comments = null;
   let voice = null;
 
@@ -1466,8 +1459,6 @@ export function mountTaskPage(host, options) {
     const form = host.querySelector("[data-task-composer]");
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
     wireCommentAttachments(form);
-    const status = form.querySelector("[data-task-comment-status]");
-    status.onclick = () => header.openStatus(status);
     secretComment.attach(form);
     const inputRange = trackDraftInput(field);
     field.oninput = (event) => {

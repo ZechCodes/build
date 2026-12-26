@@ -32,14 +32,15 @@ function bareWorkspace(result) {
   return result.project_id && (result.workspace_id || result.id) ? result : null;
 }
 
-function progressSteps(record, phase, resources) {
+function progressSteps(record, phase, resources, error) {
   const progress = record?.progress || [];
   const held = Array.isArray(progress) ? progress : progress.steps || [];
   const names = creationStepNames(record?.request?.method);
   return names.map(step => {
     const current = held.find(item => item.step === step);
     const state = stepState(current, step, phase, resources, names);
-    return { step, label: STEP_LABELS[step], state, detail: current?.detail || "" };
+    const detail = current?.detail || "";
+    return { step, label: STEP_LABELS[step], state, detail: detail === error ? "" : detail };
   });
 }
 
@@ -86,10 +87,10 @@ export function createWorkspaceProgressModel(record, support = {}) {
   const resources = resourcesOf(record);
   const { environment, project, workspace } = resources;
   const phase = outcomePhase(record);
-  const steps = progressSteps(record, phase, resources);
   const status = { done: "Done", failed: "Failed", checking: "Checking…", creating: "Creating…" }[phase];
   const error = phase === "failed" ? failureText(record, workspace) : "";
-  return { record, phase, status, steps, environment, project, workspace, error,
+  const steps = progressSteps(record, phase, resources, error);
+  return { record, phase, status, steps, environment, project, workspace,
     message: outcomeMessage(phase, resources, error), ...recoveryActions(record,outcomeActions(phase, resources),support) };
 }
 
@@ -157,8 +158,7 @@ function progressBodyHtml(model, targetSummary, actionError, target) {
   return `<h3 id="create-workspace-progress-title" aria-live="polite">${esc(model.status)}</h3>
     <p class="create-target-summary">${targetSummaryHtml(target, targetSummary, model.environment)}</p>${targetOutcomeHtml(target)}
     <ol class="create-progress-steps" aria-label="Creation steps">${model.steps.map(stepHtml).join("")}</ol>
-    <p role="status" aria-live="polite">${esc(model.message)}</p>
-    ${model.error ? `<p class="warn create-error">${esc(model.error)}</p>` : ""}
+    <p class="create-progress-outcome" role="status" aria-live="polite">${esc(model.message)}</p>
     ${model.unavailable ? `<p class="sub" role="status">${esc(model.unavailable)}</p>` : ""}
     ${actionError ? `<p class="warn create-error" role="alert">${esc(actionError)}</p>` : ""}
     <div class="row create-row">${model.actions.map(([action, label]) => `<button class="btn" type="button" data-progress-action="${action}">${esc(label)}</button>`).join("")}

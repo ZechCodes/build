@@ -62,6 +62,7 @@ impl WorktreeManager {
                 destination.display()
             )));
         }
+        let _rift_checkout = self.lock_rift_checkout(isolation)?;
         let backend = self.backend(isolation)?;
         let repo = git2::Repository::open(&self.repo_path)?;
         let base_commit = match start {

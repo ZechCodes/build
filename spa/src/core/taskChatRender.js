@@ -12,6 +12,7 @@
 import { commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
+import { taskAnswerHtml } from "./taskAnswerRows.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
@@ -60,7 +61,6 @@ const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
   : taskBack + taskCrumbs(hosted) + taskHeading + taskActions + headerSlot + taskOpen}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
-  <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
   ${composerPreviewsHtml(inputId)}
   ${taskSecretFormStatusHtml}
@@ -233,7 +233,7 @@ const eventHtml = (item, context) =>
 const dayHtml = (item) => `<li class="task-chat-day" role="separator" data-chat-day="${esc(item.key)}"><span>${esc(item.label)}</span></li>`;
 const unreadHtml = () => '<li class="task-chat-unread" role="separator" data-task-chat-unread><span>Unread</span></li>';
 
-const ITEM_HTML = Object.freeze({ message: messageHtml, actions: actionsHtml, event: eventHtml, day: dayHtml, unread: unreadHtml });
+const ITEM_HTML = Object.freeze({ message: messageHtml, answer: taskAnswerHtml, actions: actionsHtml, event: eventHtml, day: dayHtml, unread: unreadHtml });
 
 /** One transcript item as one element's markup. */
 export const taskChatItemHtml = (item, context) => ITEM_HTML[item.type](item, context);

@@ -6,6 +6,7 @@ import { actorName } from "./trackerLineWords.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { ageText } from "./trackerChips.js";
 import { agentFromGroups, agentModelBadgeHtml } from "./agentModelBadge.js";
+import { wireAnswerJumps } from "./alertReplies.js";
 import { createArrivalMark } from "./arrivalMark.js";
 import { notifyError } from "./notify.js";
 
@@ -89,11 +90,14 @@ export function createTaskReplyNavigation(host, { reveal = () => false, rowOf = 
   };
   const activate = (event) => void seek(event.currentTarget.dataset.commentJump).catch(() => {});
   const buttons = () => host.querySelectorAll(".task-comment-card button[data-comment-jump]");
+  // The alert panel and a quoted question both open the original comment,
+  // including a comment on an older page.
+  async function go(id) {
+    if (await seek(id) === false) notifyError("Could not find that comment", "");
+  }
+  const stopAnswers = wireAnswerJumps(host, ({ commentId }) => go(commentId), "task");
   return {
-    /** Go to a comment the reader asked for by name (core/alertPanel.js). */
-    async go(id) {
-      if (await seek(id) === false) notifyError("Could not find that comment", "");
-    },
+    go,
     wire() {
       buttons().forEach((button) => { button.onclick = activate; });
       // The keyed painter owns class attributes; keep a still-live arrival
@@ -102,6 +106,7 @@ export function createTaskReplyNavigation(host, { reveal = () => false, rowOf = 
     },
     dispose() {
       navigation += 1;
+      stopAnswers();
       buttons().forEach((button) => { button.onclick = null; });
       arrival.clear();
     },

@@ -651,6 +651,50 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await vi.waitFor(() => expect(send().disabled).toBe(false));
   });
 
+  it("stops and keeps an active recording when the task finishes", async () => {
+    await mount();
+    await canListen();
+    type("A thought for later");
+    recorder.stop.mockImplementationOnce(async () => recorder.move(READY));
+    recorder.move(RECORDING);
+
+    await holdTask({ status: "done" });
+    await vi.waitFor(() => expect(recorder.stop).toHaveBeenCalledOnce());
+    expect(recorder.state().recording).toBe(READY.recording);
+    expect(recorder.discard).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
+    expect(field().value).toBe("A thought for later");
+
+    await holdTask();
+    await canSend();
+    send().click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0][1].attachments).toEqual([VOICE]);
+  });
+
+  it("cancels a pending microphone request when the task finishes", async () => {
+    await mount();
+    await canListen();
+    recorder.move({ phase: "requesting" });
+
+    await holdTask({ status: "closed" });
+    await vi.waitFor(() => expect(recorder.discard).toHaveBeenCalledOnce());
+    expect(recorder.state().phase).toBe("idle");
+    mic().click();
+    expect(recorder.start).not.toHaveBeenCalled();
+  });
+
+  it("pauses playback and keeps the recording when the task finishes", async () => {
+    await mount();
+    await canListen();
+    recorder.move(READY);
+
+    await holdTask({ status: "done" });
+    await vi.waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledOnce());
+    expect(recorder.state().recording).toBe(READY.recording);
+    expect(recorder.discard).not.toHaveBeenCalled();
+  });
+
   it("sends the files in the tray with the recording", async () => {
     await mount();
     await canListen();
@@ -759,6 +803,30 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await vi.waitFor(() => expect(host.textContent).toContain("Hear this"));
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(host.querySelector(".composer-mic:not([hidden])")).toBeNull();
+    });
+
+    it("keeps an in-flight transcription until the task reopens", async () => {
+      await transcribes("always");
+      const result = Promise.withResolvers();
+      const { recordingTextFor } = await import("../src/core/recordingText.js");
+      const text = recordingTextFor(recorder, () => result.promise);
+      await mount();
+      await canListen();
+      type("My note:");
+      recorder.move(READY);
+      await vi.waitFor(() => expect(text.state().phase).toBe("working"));
+
+      await holdTask({ status: "done" });
+      await vi.waitFor(() => expect(field().readOnly).toBe(true));
+      result.resolve("Keep this for later.");
+      await vi.waitFor(() => expect(text.state().phase).toBe("done"));
+      expect(field().value).toBe("My note:");
+      expect(recorder.state().recording).toBe(READY.recording);
+
+      await holdTask();
+      await vi.waitFor(() => expect(field().value).toBe("My note: Keep this for later."));
+      expect(recorder.state().phase).toBe("idle");
+      expect(sent()).toEqual([]);
     });
   });
 });

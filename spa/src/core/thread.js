@@ -1,4 +1,5 @@
 import { alertOutcomeHtml } from "./alertOutcome.js";
+import { answerRowHtml, answerRows, interleaveAnswers } from "./alertReplies.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { messageCopyButtonHtml } from "./copyButton.js";
 import { agentName } from "./agentName.js";
@@ -1219,11 +1220,14 @@ const unreadStartsBetween = (previous, current, unreadFrom) =>
 /// Whether the message at `index` goes on under the head its speaker already
 /// has (`thread-continues`): the same side spoke last, a little while ago, on
 /// this side of the unread line.
-function continuesRunAt(topLevelItems, index, unreadFrom) {
+function continuesRunAt(topLevelItems, index, { unreadFrom, answers }) {
   const current = runSideOf(topLevelItems[index]);
   if (!current) return false;
   const previous = runSideOf(drawnBefore(topLevelItems, index, current.speaker === "agent"));
-  return continuesSpeakerRun(previous, current) && !unreadStartsBetween(previous, current, unreadFrom);
+  if (!continuesSpeakerRun(previous, current) || unreadStartsBetween(previous, current, unreadFrom)) return false;
+  if (!answers.length) return true;
+  const from = Date.parse(previous.createdAt), to = Date.parse(current.createdAt);
+  return !answers.some(({ time }) => time >= from && time < to);
 }
 
 /** One formatter for every tick: `toLocaleString` stands a new one up per
@@ -2118,7 +2122,7 @@ function rowsOfTimeline({ agentLabel, folding, topLevelItems, lastSpoken }, from
     if (item.type !== "message") return [activityRow(item, index, agentLabel, folding)];
     // A speaker going on is read against what was drawn before this row,
     // which is there to read even when the slice starts below it.
-    const continues = continuesRunAt(topLevelItems, index, view.unreadFrom);
+    const continues = continuesRunAt(topLevelItems, index, view);
     return messageRow(item, index, agentLabel, { threadId, spoken: index === lastSpoken, continues, view });
   });
 }
@@ -2265,6 +2269,7 @@ export function timelineEntries(
 ) {
   const view = {
     taskEvents: threadTaskEvents(sourceItems),
+    answers: threadAnswers(sourceItems, place),
     sourceItems,
     agentLabel,
     ...speakingAt(speakers, agentLabel, place, now),
@@ -2289,10 +2294,11 @@ export function timelineEntries(
   const { duplicateOf } = view.taskEvents;
   const sliced = slicedSpans(spans, slice, unreadFrom, timeline.folding, duplicateOf);
   const entries = foldActivityRuns(rowsOfTimeline(timeline, firstItemOf(sliced), threadId, view), digests, view);
+  const shown = withAnswerRows(entries, view);
   return {
     entries: [
       ...topRow(slice, sliced, olderOnBridge, historyStartEntry),
-      ...withDateLines(withUnreadLine(entries, unreadFrom, sourceItems), view.now),
+      ...withDateLines(withUnreadLine(shown, unreadFrom, sourceItems), view.now),
     ],
     userTicks: userMessageTicksOf(timeline.topLevelItems, userMarksAbove),
     previewDigests: trailingPreviewDigests(entries),
@@ -2381,6 +2387,25 @@ function firstUnreadEntry(entries, agentSequences, unreadFrom) {
 /// When an entry happened: a message or an event by its own record, a run of
 /// activity by the first thing in it.
 const entryCreatedAt = (entry) => entry.createdAt ?? entry.item?.data?.created_at;
+
+function threadAnswers(items, place) {
+  if (!place?.agentId || !items.length) return [];
+  const { deviceId, agentId, entityId } = place;
+  return answerRows(deviceId, { kind: "agent", agentId, entityId }, items.map((item) => item.data?.alert));
+}
+
+// A reply is drawn between entries, after slicing and folding the actual
+// history. It owns no sequence, activity, user tick or unread marker.
+function withAnswerRows(entries, { answers, agentLabels, now }) {
+  if (!answers.length || !entries.length) return entries;
+  // A reset can reuse this agent's message numbers. Keep only answers in
+  // the drawn window or attached to a question we actually drew.
+  const floor = Date.parse(entryCreatedAt(entries[0]));
+  const attached = new Set(entries.map((entry) => entry.item?.data?.alert?.id));
+  const visible = answers.filter(({ time, alert }) => !Number.isFinite(floor) || time >= floor || attached.has(alert.id));
+  return interleaveAnswers(entries, visible, entryCreatedAt, (answer) =>
+    withLazyHtml({ key: answer.key, createdAt: answer.at }, () => answerRowHtml(answer, { agentLabels, tag: "div", now })));
+}
 
 /// The entries with a line ruled above the first of each day.
 ///

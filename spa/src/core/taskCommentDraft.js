@@ -266,8 +266,8 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
 }
 
 /** Who is sending: the account, device and task a send began under. */
-export function taskCommentSender(state) {
-  const owner = captureTaskAction(state), scopeCurrent = taskCommentScope(state);
+export function taskCommentSender(state, owner = captureTaskAction(state)) {
+  const scopeCurrent = taskCommentScope(state);
   const accept = () => scopeCurrent() && owner.accept();
   return {
     address: taskCommentDraftAddress(state), accept, scopeCurrent, service: state.writeOperations,

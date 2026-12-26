@@ -4,8 +4,8 @@ import { motionTiming } from "./motionTokens.js";
 
 function shape(host) {
   const { width, height } = host.getBoundingClientRect();
-  const { borderRadius, borderColor, backgroundColor } = getComputedStyle(host);
-  return { width: `${width}px`, height: `${height}px`, borderRadius, borderColor, backgroundColor };
+  const { borderRadius, borderColor, backgroundColor, marginBottom, boxShadow } = getComputedStyle(host);
+  return { width: `${width}px`, height: `${height}px`, borderRadius, borderColor, backgroundColor, marginBottom, boxShadow };
 }
 
 function measure(host, parts, folding, paint) {

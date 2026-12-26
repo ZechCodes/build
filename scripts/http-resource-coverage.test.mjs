@@ -495,7 +495,8 @@ const sourceFingerprintParts = {
   // #581: reads the composer's caret through a shared helper; RPC calls are unchanged.
   // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
   // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
-  "core/agentRail.js": ["bd9ce450", "e4d86156", "240a15e0", "e35f3d7a", "a4085872", "c0c3a19b", "3cc6aa21", "9d643874"],
+  // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
+  "core/agentRail.js": ["803df0f9", "fdd2b41b", "c16e4c99", "b4436436", "911c3059", "ede303bd", "820456bb", "e900fc0f"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -761,12 +762,14 @@ const sourceFingerprintParts = {
   "core/conversationHost.js": ["f8a53a11", "929edeec", "87def671", "b520f8d2", "69359c03", "428f6d68", "a6bb93f3", "de003f8a"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
-  "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
+  // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
+  "core/taskActionDispatch.js": ["78be13f3", "6d7cb561", "0c2fd44c", "9f780f96", "83e819e4", "046bfe2a", "efce378f", "a2201e8c"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
-  "core/taskChatComposer.js": ["3b8d758e", "6e066bb6", "892cc275", "bd5e3b7f", "60b7b8c8", "1cf43110", "f50b7acd", "2b264098"],
+  // #701: Chat shares the status notice. Attach and comment calls are unchanged.
+  "core/taskChatComposer.js": ["7c678c4c", "1768f32a", "ef5d68f0", "b2ae5d85", "1e6a6dae", "687df48a", "fc832bbb", "03f6d53e"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
@@ -777,7 +780,10 @@ const sourceFingerprintParts = {
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
   // #467: wires the files of the task's own message as well as its comments'; the forwarded read is still only tasks.attachment.
   // #568: compares the project's badge before repainting; RPC calls are unchanged.
-  "core/taskChatTranscript.js": ["7ae190b5", "dbc1cb05", "c2e621a3", "4b1080be", "8636e168", "2445f857", "5407858e", "12f1c8a3"],
+  // #692: interleave cached answers for display. The only forwarded call is still tasks.attachment.
+  "core/taskChatTranscript.js": ["6f1c7393", "1da492c8", "3c86fb7e", "06b66ac9", "680d0738", "8b130900", "05132d1d", "66cb1fbc"],
+  // #701: Reopen uses the existing versioned review repository. Status opens Task info.
+  "core/taskCommentStatus.js": ["b1333806", "dcadba97", "97cdfaf3", "ebc6d9b5", "a2ac287c", "12e7e05b", "a23efb2e", "899dcca4"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
@@ -839,7 +845,8 @@ const sourceFingerprintParts = {
   // #506: the level menu wiring moved to taskLevelControl.js, shared with the task chat. Picks still go through levelChanges.js.
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
-  "core/trackerTaskPage.js": ["0fef66c2", "5e5454d4", "64f19cd4", "f21e6dfa", "fb6c311a", "6f373ca8", "054ffc42", "59040b39"],
+  // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
+  "core/trackerTaskPage.js": ["3d07c2b8", "2262088d", "83f2e467", "b2a227b8", "6c15e352", "3e671cb7", "80879fd8", "c328991b"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -1026,7 +1033,7 @@ const sourceFingerprintParts = {
   "core/taskTimelinePages.js": ["c150fecd", "4e29697a", "50598925", "dddc95ba", "1b47860c", "d37d1f4e", "0d0c5b8e", "e257814a"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
-  "core/createWorkspaceProgress.js": ["1ec61f87", "63a4d275", "fc371363", "93b0c6bf", "c5a02aa4", "e394f003", "c3af3e17", "a295b596"],
+  "core/createWorkspaceProgress.js": ["2576a6a6", "d55df676", "36776362", "276027ef", "a20b9e80", "23bd414f", "f03bbcd4", "90600f99"],
   // #1087: project and environment discards keep their existing methods/selectors,
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.

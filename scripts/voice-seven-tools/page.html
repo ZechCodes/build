@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Build voice</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.35rem; margin: 0 0 .25rem; }
+  p { margin: 0 0 1.25rem; opacity: .75; }
+  fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: .5rem; }
+  label { display: grid; grid-template-columns: auto 1fr; gap: 0 .75rem; padding: .85rem 1rem; border: 1px solid #8886; border-radius: .6rem; cursor: pointer; }
+  label:has(:checked) { border-color: #3b82f6; box-shadow: inset 0 0 0 1px #3b82f6; }
+  label:has(:focus-visible) { outline: 2px solid #3b82f6; outline-offset: 2px; }
+  input { grid-row: span 2; margin: .3rem 0 0; }
+  b { font-weight: 600; }
+  small { font-size: .9rem; opacity: .75; }
+  output { display: block; min-height: 1.5rem; margin-top: 1.25rem; }
+</style>
+<h1>Who acts when you talk to Build</h1>
+<p>A change applies the next time you start voice.</p>
+<fieldset aria-label="Mode" id="modes"></fieldset>
+<output id="state"></output>
+<script>
+  const modes = document.querySelector('#modes'), state = document.querySelector('#state')
+  let saving = 0
+  function paint(now) {
+    if (!modes.children.length) for (const mode of now.modes) {
+      const label = document.createElement('label'), input = document.createElement('input')
+      const title = document.createElement('b'), about = document.createElement('small')
+      Object.assign(input, { type: 'radio', name: 'mode', value: mode.name })
+      input.onchange = () => choose(mode.name)
+      title.textContent = mode.title; about.textContent = mode.about
+      label.append(input, title, about); modes.append(label)
+    }
+    for (const input of modes.querySelectorAll('input')) input.checked = input.value === now.on
+    const title = now.modes.find(mode => mode.name === now.on).title
+    state.textContent = now.trouble ? now.trouble
+      : !now.ready ? `Getting ${title} ready…`
+      : now.talking ? `${title} is on. The conversation that is open now keeps the mode it started with.`
+      : `${title} is on.`
+  }
+  async function ask(options) {
+    const mine = saving
+    try {
+      const reply = await fetch('/mode', options)
+      if (!reply.ok) throw new Error()
+      const now = await reply.json()
+      if (mine === saving) paint(now)
+    } catch { if (mine === saving) state.textContent = 'The voice program isn’t running.' }
+  }
+  function choose(mode) {
+    saving++
+    return ask({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) })
+  }
+  ask(); setInterval(ask, 2000)
+</script>
+</html>

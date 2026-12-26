@@ -514,7 +514,8 @@ const sourceFingerprintParts = {
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   "core/bridgeApi/v1/index.js": ["eed6c059", "1c9a1f21", "3eae436c", "12271afa", "d4245de3", "9cb7aeed", "e0136379", "efba0478"],
-  "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
+  // #689: transcription is excluded from durable writes.
+  "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
   "core/bridgeUpdates.js": ["7ab4b32a", "b965bb61", "7ab35b90", "8c80845d", "6416862f", "75d5876a", "6706dcc5", "79c06beb"],
@@ -849,7 +850,10 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
-  "core/chosenTranscription.js": ["f6194f51", "2c0f90d4", "f3d1f9aa", "812fee57", "a2bed2b3", "75b6e1b4", "84357680", "108feae7"],
+  // #689: watches the chosen transcriber's settings and supplies its caller for live audio.
+  "core/chosenTranscription.js": ["9400a466", "ecee1acb", "b6b0308e", "d6060caa", "657f496a", "ebaff4a5", "83243c97", "f057e736"],
+  // #689: literal live_start, live_append, live_status and live_cancel, all on the initial caller.
+  "core/liveTranscription.js": ["58d4753c", "4c6855dd", "91c20f2b", "1bdecc37", "21eb235b", "98887bb2", "06f6154f", "26d8f352"],
   // #557: literal transcription.engine_status, install, cancel and remove for the mounted device.
   "core/transcriptionEngine.js": ["6722b86c", "9aae5702", "0eecc261", "8f1295f7", "904552e8", "ffd1e824", "6b6fa1e2", "4f44668d"],
   // #556: literal transcription.start, status and cancel on the caller it is given.
@@ -1102,7 +1106,8 @@ const dynamicSites = {
   ],
   "core/bridgeApi/v1/writeMethods.js": [
     "producer \"changes.\"",
-    "producer \"rtc.\""
+    "producer \"rtc.\"",
+    "producer \"transcription.\""
   ],
   "core/bridgeUpdatePanel.js": [
     "callRpc ( method )"

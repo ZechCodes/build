@@ -90,6 +90,19 @@ describe("HTTP session adapter and fences", () => {
     }
   });
 
+  it("refuses live audio locally when the opening omits its optional route", async () => {
+    const operation_ids = resources.transport.operation_ids.filter((name) => name !== "transcription_live_append");
+    const { endpoint } = make({
+      open: vi.fn().mockResolvedValue({ ...opening, transport: { ...resources.transport, operation_ids } }),
+    });
+    const session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
+    session.allowRefresh();
+    await expect(session.rawCall("transcription.live_append", { session_id: "live", audio_b64: "AAA=", sequence: 0 }))
+      .rejects.toMatchObject({ code: "unsupported" });
+    expect(endpoint.request).not.toHaveBeenCalled();
+    session.close();
+  });
+
   it("keeps failed-message dismissal optional for older HTTP openings", async () => {
     const dismissalRoute = {
       method: "thread.dismiss_failed", operationId: failedMessageDismissal, verb: "POST",

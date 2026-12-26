@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
+import hello from "../../fixtures/api/v1/session.hello.json";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
+const { greetBridge } = await import("../src/core/changeEvents.js");
 const { contextFor } = await import("../src/core/deviceContexts.js");
-const { rememberDeviceMethodSupport } = await import("../src/core/deviceMethodSupport.js");
+const { readDeviceMethodSupport, rememberDeviceMethodSupport } = await import("../src/core/deviceMethodSupport.js");
 const { machineCall, servesLiveTranscription, servesTranscription, watchTranscription } = await import("../src/core/transcriptionSettings.js");
 
 let watched;
@@ -37,10 +39,12 @@ it("uses live transcription only when the chosen device advertises the whole cap
     "transcription.live_status", "transcription.live_cancel",
   ];
   expect(servesLiveTranscription("unknown")).toBe(false);
-  await rememberDeviceMethodSupport("live", methods);
+  await greetBridge(async () => hello.result, { deviceId: "live" });
   await vi.waitFor(() => expect(servesLiveTranscription("live")).toBe(true));
+  expect((await readDeviceMethodSupport("live")).methods).toEqual(expect.arrayContaining(methods));
   for (const missing of methods) {
     await rememberDeviceMethodSupport("older", methods.filter((name) => name !== missing));
+    await readDeviceMethodSupport("older");
     expect(servesLiveTranscription("older")).toBe(false);
   }
 });

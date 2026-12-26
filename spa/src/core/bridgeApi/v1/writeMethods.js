@@ -8,7 +8,9 @@ const exemptMethods = new Set([
 
 function isWriteMethod(method) {
   return typeof method === "string" && /^[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+$/.test(method)
-    && !exemptMethods.has(method) && !method.startsWith("rtc.") && !method.startsWith("changes.");
+    && !exemptMethods.has(method) && !method.startsWith("rtc.") && !method.startsWith("changes.")
+    // Keep audio, transcripts and settings out of the journal even on a mismatched greeting.
+    && !method.startsWith("transcription.");
 }
 
 /** A list admits exact semantic methods only; a wildcard never grants writes. */

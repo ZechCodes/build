@@ -152,3 +152,33 @@ it("keeps the discussion opened from Projects even if the page behind it names a
     expect(new URL(page.url()).hash).toBe(hash);
   }, wide);
 }, 60_000);
+
+it("remembers switching to a second agent in the same project's Agents panel", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    await page.evaluate(async deviceId => {
+      const { cache } = window.__layoutModules;
+      const scope = { deviceId, entityId: "watched-project-run" };
+      const address = { ...scope, kind: "row" };
+      const owner = (await cache.readCached(address)).value;
+      const worker = { id: "worker", ordinal: 2, name: "Worker", provider: "codex", state: "live",
+        created_by: owner.agents[0].id, working: true, unread_count: 0 };
+      await cache.writeCached({ deviceId, entityId: "", kind: "agent-lineage-support" }, { namesMakers: true });
+      const roster = { ...owner, agents: [...owner.agents, worker] };
+      await cache.writeCached(address, roster);
+      await cache.writeCached({ ...scope, kind: "project-agents" }, roster);
+      await cache.writeCached({ deviceId, entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
+      await cache.writeCached({ ...scope, kind: "thread", sub: worker.id }, {
+        items: [{ type: "message", data: { sequence: 1, role: "agent", body: "Worker response" } }], deliveredSequence: 1,
+      });
+    }, WATCH_DEVICE);
+    await page.locator(agent).first().click();
+    await message(page).waitFor();
+    await page.locator('[data-floating-panel="subagents"]').click();
+    await page.locator('[data-build-agent="worker"]').click();
+    const response = page.getByText("Worker response", { exact: true }).first();
+    await response.waitFor();
+    await reload(page, basePath);
+    await response.waitFor();
+  }, wide);
+}, 60_000);

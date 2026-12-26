@@ -10,7 +10,7 @@ import { chatRowKey, everyAgentRow, taskConversationKey, TASK_ROW } from "./inbo
 import { layoutState, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { initialUiState, uiAddress, updateUiState, writeTabUiState } from "./localUiState.js";
 import { hasChatPlace, takePushOpenMark } from "./router.js";
-import { chosenChat, openChatRoute, releaseChat } from "./shell.js";
+import { chosenChat, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
 import { readTasksRecord } from "./trackerCache.js";
 
 const ADDRESS = uiAddress({ view: "inbox", kind: "layout", sub: "panel" });
@@ -85,8 +85,17 @@ function rememberPanel(epoch, publish) {
     if (share) void updateUiState(ADDRESS, () => next, () => epoch === App.accountEpoch);
   };
   save(publish);
-  subscribeConversation(() => save());
-  subscribeLayout(() => save());
+  // A switch within the same rail announces its route just before changing
+  // its selection. Read both together, once the whole switch has settled.
+  let queued = false;
+  const changed = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; save(); });
+  };
+  subscribeChat(changed);
+  subscribeConversation(changed);
+  subscribeLayout(changed);
 }
 
 export async function restoreInboxPanel() {

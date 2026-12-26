@@ -2948,13 +2948,13 @@ mod subscriptions {
         for _ in 0..6 {
             bus.note_comment_reads("p", batch.clone());
         }
-        settle(Duration::from_millis(30)).await;
+        settle(DEFAULT_COALESCE_WINDOW).await;
         let sent = frames(drained(&mut rx, &key));
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["items"][0]["tasks"]["truncated"], true);
         bus.note_tasks("p", &["new".into()]);
         bus.note_comment_reads("p", batch.clone());
-        settle(Duration::from_millis(30)).await;
+        settle(DEFAULT_COALESCE_WINDOW).await;
         let sent = frames(drained(&mut rx, &key));
         assert_eq!(sent.len(), 2);
         for frame in sent {

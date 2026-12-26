@@ -340,6 +340,7 @@ impl AppState {
             .transpose()?;
         if let Some(committed) = &sequence {
             self.apply_committed_thread_items(committed);
+            self.delivered_comments(owner_id, agent_id, committed);
         }
         self.edit_agent_conversation(owner_id, agent_id, |thread, _| {
             thread.set_legacy_delivery_status(start_sequence, end_sequence, status);

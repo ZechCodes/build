@@ -177,8 +177,9 @@ struct Words<'a> {
 
 impl Words<'_> {
     fn post(&self, thread: &mut Thread, task: Option<&Task>, now: &str) {
-        thread.post_user_from_build(self.body(), now);
-        thread.quoted_alert(self.alert);
+        let (body, bytes) = self.body();
+        thread.post_user_from_build(body, now);
+        thread.quoted_alert(self.alert, bytes);
         if let Some(task) = task {
             thread.wear_task(notice_envelope(task));
         }
@@ -188,7 +189,7 @@ impl Words<'_> {
         self.alert.raised_by.agent_id() == Some(self.recipient)
     }
 
-    fn body(&self) -> String {
+    fn body(&self) -> (String, std::ops::Range<usize>) {
         let resolution = self.alert.resolution.as_ref();
         let whose = if self.is_own() {
             "Your".to_owned()
@@ -205,20 +206,23 @@ impl Words<'_> {
             (_, true) => MESSAGE_ALERT_DISMISSED,
             (_, false) => MESSAGE_ALERT_DISMISSED_FOR_OWNER,
         };
-        fill(
-            template,
-            &[
-                ("whose", &whose),
-                ("raiser", &self.names.raiser),
-                ("source", &self.names.source),
-                ("resolver", &self.names.resolver),
-                ("unanswered", self.unanswered()),
-                ("text", &self.alert.text),
-                ("answer", &self.alert.answer_words()),
-                ("reason", &reason),
-                ("note", &self.note()),
-            ],
-        )
+        let note = self.note();
+        let answer = self.alert.answer_words();
+        super::holder_notice::with_text(template, self.alert, |part| {
+            fill(
+                part,
+                &[
+                    ("whose", &whose),
+                    ("raiser", &self.names.raiser),
+                    ("source", &self.names.source),
+                    ("resolver", &self.names.resolver),
+                    ("unanswered", self.unanswered()),
+                    ("answer", &answer),
+                    ("reason", &reason),
+                    ("note", &note),
+                ],
+            )
+        })
     }
 
     fn unanswered(&self) -> &'static str {
@@ -309,7 +313,7 @@ mod tests {
     }
 
     fn said(alert: &Alert, recipient: &str, finished: bool) -> String {
-        words(alert, recipient, finished).body()
+        words(alert, recipient, finished).body().0
     }
 
     #[test]
@@ -347,7 +351,8 @@ mod tests {
                 commented_since: true,
                 ..words(&alert, recipient, false)
             }
-            .body();
+            .body()
+            .0;
             assert!(!words.contains("without an answer"), "{words}");
             assert!(words.contains("Read the later comments"), "{words}");
             assert!(!words.contains('{'), "{words}");

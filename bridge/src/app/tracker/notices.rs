@@ -59,7 +59,7 @@ pub(super) struct NoticeRecipient {
 pub(super) struct NoticeWords {
     line: String,
     recordings: Vec<MessageAttachment>,
-    quoted: Option<(String, String)>,
+    quoted: Option<(String, std::ops::Range<usize>)>,
 }
 
 #[cfg(test)]
@@ -219,13 +219,12 @@ impl AppState {
                 let quote = quote
                     .as_deref()
                     .filter(|_| addressing.includes_quote(&agent_id));
-                let quoted = quote.and_then(|_| {
-                    Some((
-                        replied.as_ref()?.id.clone(),
-                        comment?.reply_quote.as_ref()?.excerpt.clone(),
-                    ))
-                });
                 let line = Addressing::with_quote(line, quote);
+                let quoted = quote.and_then(|_| {
+                    let excerpt = &comment?.reply_quote.as_ref()?.excerpt;
+                    let start = line.strip_suffix(excerpt.as_str())?.len();
+                    Some((replied.as_ref()?.id.clone(), start..line.len()))
+                });
                 let recordings = if addressing.is_for(&agent_id) {
                     comment_recordings(write)
                 } else {
@@ -392,8 +391,8 @@ impl AgentWrite<'_> {
             #[cfg(test)]
             probe_tracker_notice_save(agent_id);
             thread.post_user_from_build(line, now);
-            if let Some((id, excerpt)) = quoted {
-                thread.quoted_comment(&envelope.task_id, &id, &excerpt);
+            if let Some((id, bytes)) = quoted {
+                thread.quoted_comment(&envelope.task_id, &id, bytes);
             }
             thread.wear_attachments(recordings);
             // Both: the envelope says WHICH task, the notice says what

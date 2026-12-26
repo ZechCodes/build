@@ -80,6 +80,6 @@ export function mountProjectLifecycle(host, overlay, { context, project, support
 function restoreActionFocus(host, control) {
   const { activeElement, body } = host.ownerDocument;
   if (activeElement !== body) return;
-  const target = control.isConnected ? control : host.querySelector("#project-settings-heading");
+  const target = control.isConnected ? control : host.ownerDocument.querySelector("#project-settings-heading");
   target?.focus({ preventScroll: true });
 }

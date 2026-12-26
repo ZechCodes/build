@@ -118,6 +118,20 @@ it("handles Escape locally and preserves an open picker through a harmless rewir
   expect(document.activeElement).toBe(trigger());
 });
 
+it("keeps the picker open during focus transfer between its columns", async () => {
+  mountProjectAgentPicker(host, { catalog, defaultChoice: { provider: "codex" } });
+  trigger().click();
+  const provider = document.activeElement;
+  const model = models()[1];
+  const activeElement = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+  provider.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: model }));
+  await Promise.resolve();
+  activeElement.mockRestore();
+  model.focus();
+  expect(trigger().getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(model);
+});
+
 it("can use Default before settings arrive or when the chosen harness lists no models", () => {
   const onChange = vi.fn();
   mountProjectAgentPicker(host, { onChange });

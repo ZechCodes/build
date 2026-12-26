@@ -135,8 +135,9 @@ export function mountProjectAgentPicker(host, options = {}) {
   update(options);
 
   trigger.onclick = () => popup.hidden ? show() : hide(true);
-  host.addEventListener("focusout", () => {
-    queueMicrotask(() => { if (!host.contains(document.activeElement)) hide(false); });
+  host.addEventListener("focusout", event => {
+    // Repainting a focused choice may blur it before its replacement takes focus.
+    if (event.relatedTarget && !host.contains(event.relatedTarget)) hide(false);
   });
   popup.onclick = selectOption;
   popup.onchange = event => commit({ ...browsing, effort: event.target.value });

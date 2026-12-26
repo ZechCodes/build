@@ -507,6 +507,23 @@ it("folds straight to a touch-sized pill with reduced motion, and only updates i
   }, narrow);
 }, 60_000);
 
+it("keeps Show in reach beside the folded pill on a narrow phone", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath);
+    await holdAnswers(page);
+    await answerFirst(page);
+    await page.locator("[data-alert-words]").fill("A draft");
+    await fail(page, choice.id);
+    await notice(page).waitFor();
+    await page.locator("[data-alert-fold]").click();
+    await page.waitForFunction(() => document.querySelector(".alert-panel").classList.contains("is-folded"));
+    await fitsWith(page, page.locator(".alert-panel-notice-go"));
+    await notice(page).click();
+    await showing(page, choice);
+    expect(await unsent(page).isVisible()).toBe(true);
+  }, narrow);
+}, 60_000);
+
 it("resizes the card and the space it takes together and reverses mid-fold", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await open(page, basePath);

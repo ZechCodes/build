@@ -2,6 +2,7 @@
 import json, re
 
 import needle_words as W
+import whom
 from build_side import identity
 from which import in_speech, question
 
@@ -33,8 +34,8 @@ Using tools
 - Everything else about Build needs a tool: tasks, agents, workspaces, requests, reviews, and what anyone is doing. Call it at once, without asking which project. Never guess, and never say that you will check without calling the tool.
 - To send, create, answer, approve, reject or open something, call its tool. It has happened only when a result says so.
 - The result comes after the call, in square brackets. Do not repeat a call that has started.
-- To read about an agent or send it a message, use the name the user said. Don't search for the agent first: the tool finds it.
-- Every project has its own agent, the project agent. "Tidepool's agent" means "Project agent for Tidepool", "the agent for Larkspur" means "Project agent for Larkspur", and "what's the latest from Quill" means "Project agent for Quill".
+- Agents have names of their own, and they are not in the list of projects below. To read about an agent or send it a message, write its name exactly as the user said it. The tool finds it: don't search for it first, and never put a project in its place.
+- Every project also has a project agent. Only when the user says "Tidepool's agent" or "the agent for Tidepool" do you write "Project agent for Tidepool".
 - Things can have the same name. Then add the place to the name: "Project agent for Tidepool on Attic". When you ask which one, say the project or the device.
 - An answer such as "Attic" or "the second one" finishes what the user asked before. Make that call again, for the one they mean.
 - Never ask for an ID or a number. The user doesn't know them, and names are enough. Never say that you can't find or do something before you have called a tool for it.
@@ -51,10 +52,11 @@ Examples of what the user says, and what you write
 - "What does task 31 say?" read("#31")
 - "Open task 31." open("#31", "task")
 - "Tell Mira to run the tests again." send("Mira", "Run the tests again.")
+- "Ask Copper kettle if it's done." send("Copper kettle", "Are you done?")
+- "What did Night owl say last?" read("Night owl", "messages")
+- "Has Copper kettle finished yet?" read("Copper kettle", "status")
 - "Approve 31." approve("#31")
-- "What did the project agent on Larkspur say?" read("Project agent for Larkspur", "messages")
 - "What did Tidepool's agent say?" read("Project agent for Tidepool", "messages")
-- "What's the latest from Quill?" read("Project agent for Quill", "messages")
 - "Ask Cedar's agent on Attic if the build is green." send("Project agent for Cedar on Attic", "Is the build green?")
 - "Look up the Foxglove project." read("Foxglove", "status")
 - "Tell her to stop." If nobody was mentioned, you ask who they mean.
@@ -183,7 +185,8 @@ NO_CHANGE = re.compile(r"\b(?:did|does)\b[^.?!,;]*?" + CHANGES.pattern + r"|\b(?
 # Dory says that something has been sent or changed.
 CLAIMS = re.compile(r"\b(sent|told|messaged|filed|created|approved|rejected|answered|submitted|let (him|her|them|\w+) know|done)\b", re.I)
 # Dory gives up, or asks for what only a machine would know.
-GAVE_UP = re.compile(r"\bI(?: am|['’]m)? (?:currently |really )?(?:can['’]t|cannot|can not|unable|not able|don['’]t (?:have|see|know)|do not (?:have|see|know)|have no|need more)\b", re.I)
+GAVE_UP = re.compile(r"\bI(?: am|['’]m)? (?:currently |really )?(?:can['’]t|cannot|can not|unable|not able|don['’]t (?:have|see|know)|do not (?:have|see|know)|have no|need (?:more|to know))\b", re.I)
+OFFERS = re.compile(r"\b(?:do|did) you mean\b.*\?", re.I)
 WANTS_ID = re.compile(r"\b(?:IDs?|identifiers?)\b")
 DENIES = re.compile(r"\b(not|never|nothing|no|unable|if|whether|before|once|when|waiting)\b|n['’]t\b", re.I)
 
@@ -201,25 +204,11 @@ NO_NAME = re.compile(r"\b(?:it|its|that|this|these|those|them|ones?|first|second
                      r"his|her|their|and|or|then|also|both|projects|workspaces|tasks|reviews|requests|chats|agents)\b|['’]s(?: |$)|[,.?!;] ", re.I)
 PLACES = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}
 OPEN_PLACE = re.compile(OPENS.pattern + rf"the ({'|'.join(PLACES)})(?: (?:one|{PAGE}))?(?: please)?\W*", re.I)
-# A message was asked for, but not what it should say.
-NO_MESSAGE = re.compile(r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:send|write|leave) (?:a |an? new |another )?(?:message|note) to "
-                        r"(?!.*\b(?:that|saying|say|about|ask|asking|telling)\b)[\w'-]+(?: [\w'-]+){0,2}\W*", re.I)
-
-
-# "Tell Mira to go on" says who and what, so it is a message and never something to look up.
-WHAT = (r"(?:to|that|if|whether|about|what|when|why|how|where|who|which|we|i|i'm|it|it's|they|there|he|she|this|please|not|(?<!\bon )(?<!\bin )(?<!\bat )(?<!\bfor )the)"
-        r" [\w#]")
-WHO = r"(?!me\b|us\b|for\b|about\b|if\b|whether\b|what\b|how\b)(?:(?:the|my|an?) )?[\w#'-]+(?: [\w#'-]+)*? "
-MESSAGE = re.compile(rf"(?:(?:and|so|now|then|okay|ok|well|yes|no|please|just|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and) )*"
-                     rf"(?:(?:tell|ask|message) {WHO}{WHAT}|let {WHO}know [\w#])")
 AGAIN = re.compile(r"\b(?:again|once more|repeat|another|twice|resend)\b", re.I)
 ELSEWHERE = re.compile(r"(?:(?:no|oh|sorry|wait|actually|i meant|i mean|i said|the one) )*(?:on |in )?(.*?)(?: (?:instead|please|too|as well))*")
 ASKS = re.compile(r"\?\W*$|\b(?:did|have|has|was|were|is|are|does|do you|what|who|when|where|which|how|why|whether|if)\b", re.I)
 # Dory says that it has sent or changed something itself.
 OWN_CLAIM = re.compile(r"\bI(?:['’]ve| have)?(?: just| now| already)? (?:sent|told|messaged|asked|filed|created|approved|rejected|answered|submitted|let)\b", re.I)
-
-
-def is_message(words): return bool(MESSAGE.match(" ".join(re.findall(r"[\w#'-]+", words.lower().replace("’", "'")))))
 
 
 def elsewhere(words):
@@ -292,6 +281,8 @@ CONFIRMED = {
 }
 
 
+# Who or what is asked for again when Build has nothing by the name.
+UNKNOWN = {"send_message": ("agent", "an agent"), "open": ("name", "anything")}
 UNFINISHED = "You muted before I could tell that you had finished, so I haven't done that."
 
 
@@ -328,6 +319,7 @@ def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
     if result.get("error") == "unfinished": return UNFINISHED
     if result.get("error") == "ambiguous": return question(result.get("choices") or [])
+    if result.get("error") == "no_exact_match" and tool in UNKNOWN: return whom.not_found(given[UNKNOWN[tool][0]], result.get("choices") or [], UNKNOWN[tool][1])
     done = "error" not in result and result.get("note") is None and CONFIRMED.get((tool, result.get("status")))
     return done(given, result) if done else None
 

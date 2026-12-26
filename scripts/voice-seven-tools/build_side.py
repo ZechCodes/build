@@ -5,7 +5,8 @@
     result = await side.do("send_message", {"agent": "Mira", "message": "..."}, said=None)
 
 Build's app does most of the work: it knows what is on screen, finds things by name, number or ID, and refuses a name that is only
-nearly right. A near name is picked here only to look something up or to open it, never to send or change anything. The same goes
+nearly right. A near name is picked here only to look something up or to open it, never to send or change anything, unless only the
+spaces in it differ. The same goes
 for the one of several that is in the project open on screen. A project's name, or "its agent", stands for the project's own agent.
 `said` is everything the user said, when that is known. It is then sent in place of the model's own wording.
 """
@@ -104,9 +105,14 @@ def bare(name):
     return re.sub(rf"^({NOUNS}) (?=.)|(?<=.) ({NOUNS})$", "", name)
 
 
+def letters(name):
+    """A name as it sounds: "Shop builder" and "Shopbuilder" are the same."""
+    return re.sub(r"\W|_", "", bare(name))
+
+
 def likeness(one, other):
     """How much two names share, from 0 to 1, in pairs of neighbouring letters."""
-    one, other = ({name[i:i + 2] for i in range(len(name) - 1)} for name in (re.sub(r"\W", "", bare(n)) for n in (one, other)))
+    one, other = ({name[i:i + 2] for i in range(len(name) - 1)} for name in (letters(one), letters(other)))
     return 2 * len(one & other) / (len(one) + len(other)) if one and other else 0
 
 
@@ -214,6 +220,8 @@ def brief(answer, offset=0):
 
 
 class Side:
+    project_alone = True  # Whether a message to a project's name goes to its agent. Only so if the user called the agent that.
+
     def __init__(self, use):
         self.names = {}  # What each ID that Build has listed in this conversation is the name of.
         self.use = self.remembering(use)
@@ -319,6 +327,10 @@ class Side:
         """ " on goblin", if that is what comes next."""
         devices = (folded(place["name"]) for place in self.places if place["kind"] == "device")
         return next((f" on {device}" for device in devices if re.match(rf" (?:on|in|at) (?:the )?{re.escape(re.sub('^the ', '', device))}\b", words)), "")
+
+    def other_project(self, sentence, words):
+        """Does a sentence name a project that the user's words don't?"""
+        return any(place["kind"] == "project" and self.gives(place["name"], sentence) and not self.gives(place["name"], words) for place in self.places)
 
     def split(self, name):
         """The name of an agent, and the device in it if there is one."""
@@ -460,8 +472,11 @@ class Side:
     async def send_message(self, given, said):
         text = said or given["message"]
         answer = await self.use("send_instruction", {"agent": given["agent"], "text": text})
-        own = unknown(answer) and self.project_agent(given["agent"], by_project=True)
-        return await self.use("send_instruction", {"agent": own, "text": text}) if own else answer
+        if not unknown(answer):
+            return answer
+        same = [choice for choice in answer.get("choices") or [] if letters(choice["name"]) == letters(given["agent"])]
+        meant = same[0]["id"] if len(same) == 1 else self.project_agent(given["agent"], by_project=self.project_alone)
+        return await self.use("send_instruction", {"agent": meant, "text": text}) if meant else answer
 
     async def create_task(self, given, said):
         title, body = title_of(given["task"]), said or given["task"]

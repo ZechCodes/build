@@ -12,14 +12,15 @@ import asyncio, base64, functools, json, time
 
 import dory_words as D
 import needle_words as W
-from build_side import CHANGES, UNSURE, Side, places
+import whom
+from build_side import CHANGES, UNSURE, Side, letters, places, unknown
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from dory_calls import UNREADABLE, Pieces, parse, written
 from dory_memory import Call, Memory, plain
 from hearing import SECOND, Hearing
 from line import Line
 from voice import Voice
-from which import about, called, picked, question, undecided
+from which import about, called, in_speech, picked, question, undecided
 
 TICK = .04
 NUDGE = 1.3         # Seconds of silence after the end of a request before Dory is asked to say something, which is heard at about two...
@@ -48,6 +49,7 @@ WRONG = {
 STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
+NOT_THEM = plain({"error": "not_asked", "hint": "Nothing was sent, because the user named someone else. Never pick another agent for them."})
 WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, because the user went on talking. Call it again if they still want it."})
 
 
@@ -60,6 +62,7 @@ class Request:
 
     def __init__(self, raw="", text="", by_app=False):
         self.raw, self.text, self.by_app = raw, text, by_app
+        self.before = ""             # What the user said before that.
         self.answers = False         # The last thing said was a question.
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
@@ -308,7 +311,7 @@ class DoryMode:
         self.memory.trim()
         self.memory.news(speaking=True)
         r.message = self.memory.request(r.prefix + r.text)
-        r.answers = self.asked()
+        r.answers, r.before = self.asked(), old.before if old and old.open else old.text if old else ""
         self.prefix, self.held, self.current = "", "", r
         r.task = self.start(self.work(r))
 
@@ -367,7 +370,8 @@ class DoryMode:
         if r.runs > 1: return None
         if r.back and (last := self.last_change(r)) and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
-        return self.open_by_place(r) or self.send_there(r) or self.finish_with(r)
+        if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
+        return self.open_by_place(r) or self.send_there(r) or self.finish_with(r) or self.find_again(r)
 
     def call_for(self, r, line, exactly=None):
         """A call that Dory need not write."""
@@ -386,7 +390,10 @@ class DoryMode:
         """ "No, on Goblin" right after something was sent to The Beast: the same message is for the agent on Goblin."""
         last, device = self.last_change(r), self.side.known(D.elsewhere(r.text), "device")
         sent = last and last.name == "send_message" and self.just_before(last) and last.outcome.get("sent_to")
-        if not device or not sent or device == sent.get("device"): return None
+        if not device or not sent: return None
+        if D.ASKS.search(r.text):
+            return self.say_itself(r, f"{'Yes' if device == sent.get('device') else 'No'}, it went to {in_speech(sent['agent'])} on {sent['device']}.") if sent.get("device") else None
+        if device == sent.get("device"): return None
         return self.call_for(r, written("send_message", {**last.arguments, "agent": f"{sent['agent']} on {device}"}))
 
     def finish_with(self, r):
@@ -404,6 +411,15 @@ class DoryMode:
             return self.call_for(r, line, {**last.arguments, wanted: left[0]["id"]})
         last.outcome = {**last.outcome, "choices": left or choices}
         return self.say_itself(r, question(left)) if question(left) else None
+
+    def find_again(self, r):
+        """ "Yes", or "No, Relay fixer", after Build knew nothing by the name that something was for."""
+        last = self.memory.calls and self.memory.calls[-1]
+        if not last or not r.answers or not last.outcome or last.outcome.get("error") != "no_exact_match" or last.name not in D.UNKNOWN or not self.just_before(last): return None
+        wanted, offered = NAMED[last.name], last.outcome.get("choices") or []
+        meant = next((row for row in offered if whom.YES.fullmatch(r.text) or letters(row["name"]) == letters(r.text)), None) if len(offered) == 1 else None
+        name = meant["name"] if meant else whom.instead(r.text, self.side)
+        return self.call_for(r, written(last.name, {**last.arguments, wanted: name}), {**last.arguments, wanted: meant["id"] if meant else name}) if name else None
 
     def say_itself(self, r, sentence):
         """A reply that Dory need not write."""
@@ -477,7 +493,7 @@ class DoryMode:
             for kind, piece in found:
                 if kind == "call": calls.append(self.call(r, reply, piece))
                 else: self.say_reply(r, reply, piece)
-        async for kind, what in self.helpers.write(ask):
+        async for kind, what in self.helpers.write(ask, **self.form(r)):
             if kind == "text":
                 take(pieces.add(what))
                 r.answering = pieces.is_sentence()
@@ -488,6 +504,11 @@ class DoryMode:
         self.writing, r.answering = None, False
         if not reply.put(): self.memory.remove(reply.message)
         return reply, calls
+
+    def form(self, r):
+        """When the user has said who a message is for, Dory only writes the message: it mixes up names, or says that there is no such agent."""
+        names = [] if r.runs > 1 or r.back or r.by_app else whom.first_named(r.text, self.side)
+        return {"grammar": whom.form(names)} if names else {}
 
     def correct(self, r, reply, calls):
         """Dory called nothing, and what it wrote instead can't be right. It gets one more chance."""
@@ -505,7 +526,7 @@ class DoryMode:
     def wrong(r, reply):
         if reply.held: return reply.held[0]
         text = reply.message["content"]
-        if D.is_message(r.text) and not r.sends and not r.back and not text.endswith("?"): return "unsent"
+        if whom.is_message(r.text) and not r.sends and not r.back and not text.endswith("?"): return "unsent"
         if r.tried: return None
         if reply.sayings and len(reply.sayings) < 3 and W.PROMISED.search(text): return "promised"
         return "unopened" if D.OPENS.match(r.text) and not text.endswith("?") else None
@@ -515,7 +536,8 @@ class DoryMode:
         if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
         if not r.changed and not r.by_app and D.claims(sentence) and (
                 D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
-        return "gave_up" if not r.tried and not r.corrected and not r.by_app and D.GAVE_UP.search(sentence) else None
+        if r.tried or r.corrected or r.by_app: return None
+        return "gave_up" if D.GAVE_UP.search(sentence) or D.OFFERS.search(sentence) and self.side.other_project(sentence, r.text) else None
 
     def last_change(self, r):
         """What was sent or changed last before this request; None if that didn't work."""
@@ -543,7 +565,8 @@ class DoryMode:
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
         if not sentence: return
-        if why := self.not_to_say(r, sentence): reply.held.append(why)
+        given_up = "gave_up" in reply.held and "gave_up"  # What it says after that belongs to it.
+        if why := given_up or self.not_to_say(r, sentence): reply.held.append(why)
         else: reply.sayings.append(self.say(r, sentence, reply))
 
     def sounded(self, r, now):
@@ -568,14 +591,15 @@ class DoryMode:
         first = not r.tried
         r.tried, r.sends = r.tried or tool != "say", r.sends or tool == "send_message"
         if arguments and not exactly:
-            for put_right in (self.by_number, self.by_project, self.by_device): put_right(r, call)
+            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         self.memory.calls.append(call)
         reply.lines.append(call.line)
-        if arguments is None: call.instead = UNREADABLE
+        if call.instead: pass
+        elif arguments is None: call.instead = UNREADABLE
         elif tool == "say": self.say_now(r, call)
-        elif tool == "send_message" and D.NO_MESSAGE.fullmatch(r.text): call.instead = NO_MESSAGE
-        elif first and tool == "read" and D.is_message(r.text):
+        elif tool == "send_message" and whom.NO_MESSAGE.fullmatch(whom.in_line(r.text)): call.instead = NO_MESSAGE
+        elif first and tool == "read" and whom.is_message(r.text):
             self.note("not_looked_up", tool=tool)
             call.instead = A_MESSAGE
         else:
@@ -596,6 +620,21 @@ class DoryMode:
         number = D.number_in(r.text)
         if number and call.name == "search": call.name, call.arguments = "read", {"name": f"#{number}", "what": "details"}
 
+    def by_user(self, r, call):
+        """The user's name for who a message is for counts, whatever Dory writes."""
+        name = str(call.arguments.get("agent", ""))
+        if call.name != "send_message" or not name: return
+        sent = sum(one.name == "send_message" and one.request is r for one in self.memory.calls)
+        right = whom.right_name(name, self.naming(r), self.side, sent)
+        if right != name: self.note("put_right", what="agent", refused=right is None)
+        if right is None: call.instead = NOT_THEM
+        else: call.arguments = {**call.arguments, "agent": right}
+
+    def naming(self, r):
+        """The words that say who a message is for: those before, if they only asked for a message and Dory has asked what it should say."""
+        asked = r.answers and whom.NO_MESSAGE.fullmatch(whom.in_line(r.before)) and not whom.named(r.text, self.side)
+        return r.before if asked else r.text
+
     @staticmethod
     def still_ambiguous(call):
         """The user has only ruled out or asked about some of those that a change may be for, so Dory mustn't pick one."""
@@ -614,7 +653,7 @@ class DoryMode:
         """A device from before doesn't decide who a message is for, unless that agent was the last thing spoken of. Build asks if it has to be known."""
         name = str(call.arguments.get("agent", ""))
         if call.name != "send_message" or not name: return
-        agent, device = self.side.as_named(name, r.text, D.is_message(r.text))
+        agent, device = self.side.as_named(name, r.text, whom.is_message(r.text))
         if not device or not self.just_about(r, agent, device): call.arguments = {**call.arguments, "agent": agent}
 
     def just_before(self, call):
@@ -632,10 +671,27 @@ class DoryMode:
 
     async def perform(self, call):
         begun = time.monotonic()
-        result = self.still_ambiguous(call) or await self.side.with_use(functools.partial(self.use, call)).do(call.name, call.arguments)
+        side = self.side.with_use(functools.partial(self.use, call))
+        name = str((call.arguments or {}).get(NAMED.get(call.name), ""))
+        side.project_alone = self.may_be_a_project(call, name)
+        result = self.still_ambiguous(call) or await side.do(call.name, call.arguments)
+        if unknown(result): result = {**result, "choices": self.near(call, name, result.get("choices") or [])}
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
         return in_words(result)
+
+    @staticmethod
+    def near(call, name, choices):
+        """What an unknown name may have been meant for. The app adds names that are nothing like it."""
+        return list(filter(None, [whom.offer(name, choices)])) if call.name in D.UNKNOWN else whom.like(name, choices)
+
+    def may_be_a_project(self, call, name):
+        """Is a project's name alone enough for its agent? Only if the user called the agent that, or it is the one they were just talking about."""
+        r = call.request
+        if whom.says_project(name, self.naming(r), self.side): return True
+        last = next((one for one in reversed(self.memory.calls) if one.request is not r and one.name in ("read", "send_message")), None)
+        about = last and str((last.arguments or {}).get(NAMED[last.name], ""))
+        return bool(about) and not whom.named(r.text, self.side) and self.just_before(last) and whom.same(about, name, self.side)
 
     @staticmethod
     async def perform_with(call, spare):

@@ -1,0 +1,142 @@
+"""Who a message is for and whom a question is about, as the user says it. A name from their words goes to Build as it is: Dory mixes up names."""
+import json, re
+
+from build_side import NOUNS, PROJECT_AGENT, WITH_PLACE, closest, folded, letters, likeness
+from which import OF_A_PROJECT, in_speech
+
+# "Tell Mira to go on" says who and what, so it is a message and never something to look up.
+WHAT = (r"(?:to|that|if|whether|about|what|when|why|how|where|who|which|we|i|i'm|it|it's|they|there|he|she|this|please|not|(?<!\bon )(?<!\bin )(?<!\bat )(?<!\bfor )the)"
+        r" [\w#]")
+WHO = r"(?!(?:me|us|for|about|if|whether|what|how)\b)(?:(?:the|my|an?) )?[\w#'-]+(?: [\w#'-]+)*?"
+LEAD = r"(?:(?:and|so|now|then|okay|ok|well|yes|no|please|just|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and) )*"
+A_NOTE = r"(?:a |an? new |another )?(?:message|note)"
+SAYING = r"(?:that|saying|to say|asking|telling (?:it|him|her|them)) [\w#]"
+MESSAGE = re.compile(rf"{LEAD}(?:(?:tell|ask|message) (?P<told>{WHO}) {WHAT}|let (?P<let>{WHO}) know [\w#]"
+                     rf"|(?:send|write|leave) (?:{A_NOTE} to (?P<to>{WHO})|(?P<sent>{WHO}) {A_NOTE}) {SAYING})", re.I)
+AND_TELL = re.compile(rf"\b(?:and|then|also) (?:(?:then|also|please) )*(?:tell|ask|message) (?P<told>{WHO}) {WHAT}", re.I)
+# A message was asked for, but not what it should say.
+NO_MESSAGE = re.compile(r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:send|write|leave) (?:a |an? new |another )?(?:message|note) to "
+                        r"(?!.*\b(?:that|saying|say|about|ask|asking|telling)\b)(?P<to>[\w'-]+(?: [\w'-]+){0,2})\W*", re.I)
+
+# "What is Mira doing?" and "What did Mira say?", and nothing else.
+PLEASE = r"(?:(?:and|so|now|then|okay|ok|well|hey|please|(?:can you |could you )?tell me) )*"
+JUST_NOW = r"(?: right now| now| at the moment| currently| today| just now| lately| last)?"
+DOING = re.compile(rf"{PLEASE}(?:what(?:'s| is| are) (?P<doing>{WHO}) (?:doing|up to|working on|busy with)|how(?:'s| is| are) (?P<faring>{WHO}) (?:doing|getting on)){JUST_NOW}", re.I)
+SAID = re.compile(rf"{PLEASE}(?:what(?:'s| has| did) (?P<says>{WHO}) (?:just |last )?(?:say|said|write|written|report|reported)"
+                  rf"|what(?:'s| is| was) (?:the )?(?:latest|news|latest news|(?:latest|last) message) (?:from|by) (?P<by>{WHO})"
+                  rf"|what(?:'s| is| was) (?P<own>{WHO})'s (?:last|latest) message){JUST_NOW}", re.I)
+
+# Whoever these mean, the words don't name them.
+UNNAMED = re.compile(rf"(?:it|its|he|him|his|she|her|they|them|their|you|your|i|me|we|us|our|this|that|these|those|there|here|nobody|(?:{NOUNS})s|(?:every|any|some)(?:one|body|thing)?)\b.*"
+                     rf"|.*\b(?:one|ones|same|other|others|both|all|each|who|whoever|which|whichever|whose|working|called|named)\b.*|(?:{NOUNS}|user|first|second|third|last)", re.I)
+YES = re.compile(r"(?:(?:yes|yeah|yep|yup|sure|right|correct|exactly|okay|ok|please|do|that one|that's (?:right|it|the one)|i do|i did)[\s,.!]*)+", re.I)
+
+
+def in_line(words): return " ".join(re.findall(r"[\w#'-]+", words.replace("’", "'")))
+
+
+def given(found): return next(filter(None, found.groupdict().values()), "") if found else ""
+
+
+def is_message(words): return bool(MESSAGE.match(in_line(words)))
+
+
+def name_in(phrase, side):
+    """The name in "the shop builder agent"; None for "it", for "the one on Goblin", and for the agent of a project that Build doesn't list."""
+    phrase = re.sub(r"^(?:the|my|an?) ", "", phrase, flags=re.I)
+    if UNNAMED.fullmatch(phrase): return None
+    if own := side.project_agent(phrase, by_project=False): return own
+    if side.known(phrase, "project"): return phrase
+    if phrase.lower().startswith("agent ") or re.search(r"'s (?:project )?agent\b|\bproject agent\b", phrase, re.I): return None
+    if re.fullmatch(rf"(?:project )?(?:{NOUNS}) (?:on|in|at|from|for) .*", phrase, re.I): return None
+    return re.sub(r" agents?$", "", phrase, flags=re.I)
+
+
+def names_in(phrase, side):
+    """Everyone in "Mira and Shop builder"; nobody unless each of them is named."""
+    whole = phrase and name_in(phrase, side)
+    names = [name_in(one, side) for one in phrase.split(" and ")] if " and " in phrase else [whole]
+    return names if all(names) else []
+
+
+def named(words, side):
+    """Everyone a message is for that the user named."""
+    words = in_line(words)
+    first = MESSAGE.match(words) or NO_MESSAGE.fullmatch(words)
+    found = names_in(given(first), side)
+    for also in AND_TELL.finditer(words, first.end() if first else 0): found += names_in(given(also), side)
+    return found
+
+
+def first_named(words, side):
+    """Those that the first message in the words is for."""
+    return names_in(given(MESSAGE.match(in_line(words))), side)
+
+
+def form(names):
+    """What Dory has to write when the user has said who a message is for: everything but the message is given."""
+    lines = [f"send({json.dumps(name, ensure_ascii=False)}, ".replace("\\", "\\\\").replace('"', '\\"') for name in names]
+    return "root ::= " + ' "\\n" '.join(f'"{line}" text ")"' for line in lines) + '\ntext ::= "\\"" [^"\\\\\\n]+ "\\""'
+
+
+def asked_about(words, side):
+    """What `read` needs for a question about one thing that the user named; None for any other words."""
+    words = in_line(words)
+    for what, pattern in (("status", DOING), ("messages", SAID)):
+        phrase = given(pattern.fullmatch(words))
+        name = phrase and " and " not in phrase and not re.search(r"[#\d]", phrase) and name_in(phrase, side)
+        if name and not side.is_place(name, ["device", "environment"]): return {"name": name, "what": what}
+    return None
+
+
+def same(one, other, side):
+    """Are these two ways to call an agent? A place that only one of them has says nothing against it."""
+    ways = []
+    for name in (one, other):
+        name = side.project_agent(name, by_project=True) or name
+        parts = WITH_PLACE.fullmatch(name)
+        ways.append(letters(parts[1] if parts else name))
+    return ways[0] == ways[1]
+
+
+def right_name(name, words, side, sent):
+    """The name a message goes out under. `sent`: how many have gone out for the same words. None if the user named others, and this isn't one of them."""
+    meant = named(words, side)
+    if not meant: return name
+    if theirs := next((one for one in meant if same(one, name, side)), None):
+        device = side.split(theirs)[1]
+        return f"{name} on {device}" if device and not side.split(name)[1] else name
+    if sent < len(meant): return meant[sent]
+    return name if letters(name) in letters(words) and not side.known(name, "project") else None
+
+
+def says_project(name, words, side):
+    """Did the user call the agent by the project's name alone? "Tell Pear to go on" does, "Tell Pear builder to go on" doesn't."""
+    asked = asked_about(words, side)
+    return any(folded(one) == folded(name) for one in [*named(words, side), *([asked["name"]] if asked else [])])
+
+
+def offer(name, choices):
+    """The one that an unknown name was probably meant for. A project's agent isn't offered in place of another agent."""
+    alike = [choice for choice in choices if OF_A_PROJECT.match(name) or PROJECT_AGENT.fullmatch(folded(name)) or not OF_A_PROJECT.match(choice["name"])]
+    return closest(name, alike)
+
+
+def like(name, choices):
+    """Those of the near names from Build that are worth asking about."""
+    return [choice for choice in choices if likeness(name, choice["name"]) >= .25]
+
+
+def not_found(name, choices, what="an agent"):
+    """What is said when Build knows nothing by the name."""
+    return f"I can't find {what} called {name}. " + (f"Do you mean {in_speech(choices[0]['name'])}?" if len(choices) == 1 else "What is it called?")
+
+
+INSTEAD = re.compile(r"(?:(?:no|sorry|oh|i mean|i meant|i said|it's|it is|its name is|the name is|called)\b ?)+(?P<name>[\w#'-]+(?: [\w#'-]+){0,4})", re.I)
+NOT_A_NAME = re.compile(r"(?:never ?mind|forget|thanks|thank|don't|do|not|what|who|when|where|why|how|just|leave|stop|cancel|okay|fine|open|show|tell|ask|wait|yes)\b.*", re.I)
+
+
+def instead(words, side):
+    """The name in "No, Relay fixer", after one that Build doesn't know; None if the words may be about something else."""
+    found = "?" not in words and INSTEAD.fullmatch(in_line(words))
+    return name_in(found["name"], side) if found and not NOT_A_NAME.fullmatch(found["name"]) else None

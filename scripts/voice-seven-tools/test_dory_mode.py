@@ -7,6 +7,7 @@ import dory_words as D
 import hearing as H
 import line as L
 import voice as V
+import whom
 from dory_helpers import ASIDE, MAIN
 
 MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
@@ -37,7 +38,7 @@ class Helpers:
     """Dory answers with what the test has written down for the last thing it reads."""
 
     def __init__(self):
-        self.replies, self.read, self.asides, self.spoken, self.up = {}, [], [], [], True
+        self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
         self.lasts, self.thinks, self.aside_thinks = .1, .01, .01
 
     def listen(self, listener): self.listener = listener
@@ -50,6 +51,7 @@ class Helpers:
         return Sound(self.lasts)
 
     async def write(self, messages, place=MAIN, longest=300, **more):
+        if place == MAIN and longest > 1: self.forms.append(more.get("grammar"))
         if longest == 1: return
         last = messages[-1]["content"]
         if place == ASIDE:
@@ -187,7 +189,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_yes_to_a_question_is_an_answer(self):
         self.replies |= {"garden gnome": "Do you mean Garden Gate?", "Yes": "Fine."}
-        await self.ask("What is garden gnome doing?")
+        await self.ask("Look at garden gnome.")
         await self.ask("Yes.")
         self.assertEqual(self.helpers.spoken[-1], "Fine.")
 
@@ -281,7 +283,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.answers["recent_messages"] = {"messages": [{"text": "All tests pass."}]}
         await self.ask("Goblin.")
         self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "agent-1"}))
-        self.assertEqual((self.helpers.spoken[-1], len(self.helpers.read)), ("It said that all tests pass.", 2))
+        self.assertEqual((self.helpers.spoken[-1], len(self.helpers.read)), ("It said that all tests pass.", 1))
         self.assertIn('read("Project agent for Pear on Goblin", "messages")', self.remembered())
         self.assertNotIn("agent-1", self.remembered())
 
@@ -473,9 +475,9 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotRegex(self.last_read(), r"agent-1|\bID")
 
     async def test_the_user_is_never_asked_for_an_id(self):
-        self.replies |= {"Pear say": "I need the agent ID for that.", "Never ask": 'read("Pear", "messages")', "Result of read": "It said hello."}
+        self.replies |= {"Anything": "I need the agent ID for that.", "Never ask": 'read("Pear", "messages")', "Result of read": "It said hello."}
         self.answers["recent_messages"] = {"messages": [{"text": "Hello."}]}
-        await self.ask("What did Pear say?")
+        await self.ask("Anything new from Pear?")
         self.assertEqual((self.helpers.spoken, self.facts("corrected")), (["It said hello."], [{"why": "asked_for_id"}]))
 
     async def test_dory_does_not_give_up_before_it_has_looked(self):
@@ -745,7 +747,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_notes_are_not_a_reply(self):
         self.replies |= {"garden gnome": "Do you mean Garden Gate?", "Yes": "Fine."}
-        await self.ask("What is garden gnome doing?")
+        await self.ask("Look at garden gnome.")
         remembered = self.remembered()
         await self.mode.from_app(LOUD)
         await self.mode.from_app(MUTED)
@@ -809,6 +811,102 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotRegex(json.dumps(self.notes), "(?i)paper|tests")
 
 
+    # Whom the user named
+    SENT = {"status": "queued", "sent_to": {"agent": "Relay fixer", "device": "Workshop"}}
+    FIXER = {"id": "agent-8", "name": "Relay fixer", "project": "Pear", "device": "Workshop"}
+
+    def unknown(self, *names): return {"error": "no_exact_match", "hint": "No agent has that name.", "choices": [{"id": f"agent-{i}", "name": name} for i, name in enumerate(names)]}
+    def sent(self): return [(arguments["agent"], arguments["text"]) for name, arguments in self.called() if name == "send_instruction"]
+
+    async def test_dory_only_writes_the_message_when_the_user_says_who_it_is_for(self):
+        self.answers["send_instruction"] = self.SENT
+        self.replies["Tell"] = 'send("Relay fixer", "Go on.")'
+        await self.ask("Tell Relay fixer to go on.")
+        self.assertIn('send(\\"Relay fixer\\", ', self.helpers.forms[0])
+        self.assertEqual((self.sent(), self.helpers.spoken), ([("Relay fixer", "Go on.")], ["I've sent that to Relay fixer."]))
+        self.replies["Tell"] = "Who do you mean?"
+        await self.ask("Tell it to go on.")
+        self.assertIsNone(self.helpers.forms[1])
+
+    async def test_a_message_goes_to_the_agent_that_the_user_named(self):
+        self.answers["send_instruction"] = self.SENT
+        for wrong in ("Pear", "Project agent for Pear", "Quill"):
+            self.replies["Tell"] = f'send("{wrong}", "Go on.")'
+            await self.ask("Tell Relay fixer to go on once more.")
+            self.assertEqual(self.sent()[-1], ("Relay fixer", "Go on."), wrong)
+
+    async def test_a_message_never_goes_to_someone_else_after_an_unknown_name(self):
+        self.answers["send_instruction"] = self.unknown("Relay fixer", "Project agent for Pear")
+        self.replies |= {"Tell": 'send("Relay fixture", "Go on.")\nsend("Pear", "Go on.")', "Result of send": "I can't find Relay fixture."}
+        await self.ask("Tell Relay fixture to go on.")
+        self.assertEqual({to for to, _ in self.sent()}, {"Relay fixture"})
+
+    async def test_dory_does_not_hear_of_names_that_are_nothing_like_the_one_it_looked_up(self):
+        self.answers["status"] = self.unknown("Relay fixer", "Lost otters")
+        self.replies["Result of read"] = "I can't find it."
+        await self.ask("What is Lost otter doing?")
+        self.assertIn("Lost otters", str(self.helpers.read))
+        self.assertNotIn("Relay fixer", str(self.helpers.read))
+
+    async def test_an_unknown_name_is_asked_about_and_a_yes_sends_it(self):
+        self.answers["send_instruction"] = self.unknown("Relay fixer", "Project agent for Pear")
+        self.replies["Tell"] = 'send("Relay fixture", "Go on.")'
+        await self.ask("Tell Relay fixture to go on.")
+        self.assertEqual(self.helpers.spoken, ["I can't find an agent called Relay fixture. Do you mean Relay fixer?"])
+        self.answers["send_instruction"] = self.SENT
+        await self.ask("Yes, please.")
+        self.assertEqual((self.sent()[-1], self.helpers.spoken[-1]), (("agent-0", "Go on."), "I've sent that to Relay fixer."))
+        self.assertNotIn("agent-0", self.remembered())
+
+    async def test_another_name_after_an_unknown_one_gets_the_message(self):
+        self.answers["send_instruction"] = self.unknown()
+        self.replies["Tell"] = 'send("Raisin", "Go on.")'
+        await self.ask("Tell Raisin to go on.")
+        self.assertEqual(self.helpers.spoken, ["I can't find an agent called Raisin. What is it called?"])
+        self.answers["send_instruction"] = self.SENT
+        await self.ask("No, Relay fixer.")
+        self.assertEqual(self.sent()[-1], ("Relay fixer", "Go on."))
+
+    async def test_a_project_stands_for_its_agent_only_when_the_user_says_it(self):
+        self.answers["send_instruction"] = self.unknown()
+        self.replies |= {"Tell": 'send("Pear", "Go on.")', "Hurry": 'send("Plum", "Hurry.")', "Result of send": "I couldn't send that."}
+        await self.ask("Tell Pear to go on.")
+        self.assertEqual([to for to, _ in self.sent()], ["Pear", "Project agent for Pear"])
+        await self.ask("Hurry it up, send it a message.")
+        self.assertEqual([to for to, _ in self.sent()][2:], ["Plum"])
+
+    async def test_a_name_from_the_request_before_counts_for_what_to_say(self):
+        self.answers["send_instruction"] = self.SENT
+        self.replies |= {"Send a message": "What should it say?", "That the key": 'send("Pear", "The key changed.")'}
+        await self.ask("Send a message to Relay fixer.")
+        await self.ask("That the key changed.")
+        self.assertEqual(self.sent(), [("Relay fixer", "The key changed.")])
+
+    async def test_what_a_named_agent_does_or_says_is_looked_up_at_once(self):
+        self.answers |= {"status": {"rows": [AGENT], "total": 1}, "recent_messages": {"messages": [{"text": "Done."}]}}
+        self.replies["Result of read"] = "It's running the tests."
+        await self.ask("What is Paper mill doing?")
+        await self.ask("What's the latest from paper mill?")
+        self.assertEqual([name for name, _ in self.called()], ["status", "recent_messages"])
+        self.assertEqual(len(self.helpers.read), 2)
+
+    async def test_giving_up_or_offering_a_project_before_looking_is_not_said(self):
+        for early in ("I don't see a shop builder. Is it a project?", "Do you mean Pear?", "I need to know which project it is in. Which one?"):
+            self.replies |= {"Is Shop": early, "You gave up": 'search("agent", words="Shop builder")', "Result of search": "It is working."}
+            await self.ask("Is Shop builder still busy?")
+            self.assertEqual(self.helpers.spoken[-1], "It is working.")
+        self.assertEqual(self.helpers.spoken, ["It is working."] * 3)
+
+    async def test_asking_where_a_message_went_sends_nothing(self):
+        self.answers["send_instruction"] = self.SENT
+        self.replies["Tell"] = 'send("Relay fixer", "Go on.")'
+        for words, answer in (("On the Attic?", "No, it went to Relay fixer on Workshop."), ("On Workshop?", "Yes, it went to Relay fixer on Workshop.")):
+            await self.ask("Tell Relay fixer to go on, once more.")
+            before = len(self.sent())
+            await self.ask(words)
+            self.assertEqual((len(self.sent()), self.helpers.spoken[-1]), (before, answer))
+
+
 class Words(unittest.TestCase):
     def test_what_asks_for_a_change(self):
         for words in ("Tell Paper Mill to run the tests", "Send a message to Ann", "Read the last message and tell Ann to go on", "What did Ann say? Tell her to stop",
@@ -840,10 +938,10 @@ class Words(unittest.TestCase):
         for words in ("Tell Build's agent to run the tests.", "Please ask Mira if the tests pass.", "Can you let Mira know the key changed?", "Tell it to stop.",
                       "Okay, tell the agent for Pear that it can go on.", "Ask it what it's doing.", "Tell Build's agent on the Beast the tests are broken.",
                       "Let Build's agent on Goblin know that the key changed.", "Message Mira that lunch is ready.", "Tell Mira the tests broke."):
-            self.assertTrue(D.is_message(words), words)
+            self.assertTrue(whom.is_message(words), words)
         for words in ("Tell me what Mira said.", "Let me know when it's done.", "What did you tell Mira to do?", "Tell Mira.", "Tell Build's agent on the Beast.", "Tell the agent on the Beast.",
                       "Ask Mira.", "Did Mira ask for help?", "Can you tell if Mira is done?", "Let's look at Mira.", "Open the message to Mira.", "Can you tell us about Pear?"):
-            self.assertFalse(D.is_message(words), words)
+            self.assertFalse(whom.is_message(words), words)
 
     def test_what_claims_to_be_done(self):
         for sentence in ("I've sent it.", "I told Ann."): self.assertTrue(D.claims(sentence), sentence)

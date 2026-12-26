@@ -23,7 +23,7 @@ work as they do today.
   network, no home folder and nothing to write to.
 - `dory_mode.py`: the Dory mode. `dory_words.py` holds what Dory is told and what the mode knows about wording, `dory_calls.py` how
   Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py` decides when the
-  user is talking, `which.py` asks which of several things is meant, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of what was heard of a reply, `chime.py` makes the two notes for a mute that came too soon, and `line.py` is the bridge's side of the conversation.
+  user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of what was heard of a reply, `chime.py` makes the two notes for a mute that came too soon, and `line.py` is the bridge's side of the conversation.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox. `helpers.py` starts and watches the helpers.
 - `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
 

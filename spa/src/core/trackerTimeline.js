@@ -53,6 +53,7 @@ const commentRow = (entry, base) => ({
   body: String(entry.body || ""),
   ...askFields(entry),
   refs: entry.refs || [],
+  ...(Array.isArray(entry.readers) ? { readers: entry.readers } : {}),
   attachments: entry.attachments || [],
   ...(Array.isArray(entry.secrets) ? { secrets: entry.secrets } : {}),
   anchor: entry.anchor || null,

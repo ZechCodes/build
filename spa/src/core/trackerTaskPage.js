@@ -1,3 +1,4 @@
+import { mountReadReceipts } from "./taskReadReceipts.js";
 import { watchTaskOpeningPreview } from "./taskOpeningPreview.js";
 import { createTaskOpeningHistory, taskHistorySelection } from "./taskOpeningHistory.js";
 import { mountTaskSecretForm } from "./taskSecretForm.js";
@@ -81,6 +82,7 @@ import { notifyCommandFailure } from "./commandRefusal.js";
 import { createTaskHeader } from "./trackerTaskHeader.js";
 import { createTaskHeaderScroll } from "./taskHeaderScroll.js";
 import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
+import { commentReadSupport } from "./commentReadCache.js";
 import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { createTaskMetadataActions } from "./taskMetadataActions.js";
 import { createTaskLevelControl } from "./taskLevelControl.js";
@@ -201,6 +203,7 @@ export function mountTaskPage(host, options) {
   const timelineOpening = options.commentId || explicitReview ? null : createOpeningPosition(resumeTimelineReading, () => paint());
   const readingPolicy = followConversation({ scrollEnd: timelineOpening ? timelineEnd : undefined, endSlack: 1 });
   const olderReadingPolicy = followConversation({ olderItemsPrepended: true });
+  const stopReadReceipts = mountReadReceipts(host);
   const visit = createTaskTimelineVisit();
   const readViewport = createTaskViewportRead(host);
   let canKeepOpeningPosition = null;
@@ -960,6 +963,7 @@ export function mountTaskPage(host, options) {
   /** Detail writes are announcements, never payload delivery. Re-read the
    *  record they named and only then let it reach the renderer. */
   const taskWatcher = subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask(true));
+  const receiptsWatcher = subscribeCache(commentReadSupport(state.deviceId), () => void repaintTask(false));
   const editsWatcher = subscribeCache(taskMetadataEditsAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask(false));
   async function repaintTask(detailChanged) {
     const cached = await readTaskRecord(state.deviceId, state.projectId, state.taskId);
@@ -1709,6 +1713,7 @@ export function mountTaskPage(host, options) {
     dispose() {
       archiveView.dispose();
       state.disposed = true;
+      stopReadReceipts();
       taskSecrets.dispose();
       bodySecrets.dispose();
       secretComment.dispose();
@@ -1733,6 +1738,7 @@ export function mountTaskPage(host, options) {
       watcher.dispose();
       stopGreeting();
       taskWatcher();
+      receiptsWatcher();
       editsWatcher();
       columnsWatcher();
       contentHeaderWatcher();

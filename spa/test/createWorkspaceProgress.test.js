@@ -40,6 +40,19 @@ describe("workspace creation progress", () => {
     document.querySelector('[data-progress-action="discard"]').click(); await flush();
     expect(onDiscardProject).toHaveBeenCalledWith(expect.objectContaining({ operationId: "attempt-1", project }));
   });
+  it("shows the terminal error once even when the failed step reports it too", () => {
+    const row = failed();
+    const error = row.confirmation.error.message;
+    row.progress = [
+      { step: "project", state: "done", detail: "Project setup finished" },
+      { step: "workspace", state: "failed", detail: error },
+    ];
+    open(row);
+    expect(document.body.textContent.split(error)).toHaveLength(2);
+    expect(document.querySelector('[role="status"]').textContent).toContain(error);
+    expect(document.querySelector('[data-progress-step="workspace"]').dataset.state).toBe("failed");
+    expect(document.body.textContent).toContain("Project setup finished");
+  });
   it("passes the prior operation and landed project to workspace retry", async () => {
     const onRetryWorkspace = vi.fn(); open(failed(), { onRetryWorkspace });
     document.querySelector('[data-progress-action="retry"]').click(); await flush();

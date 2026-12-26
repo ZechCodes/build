@@ -3363,8 +3363,43 @@ its own FULL writer transaction before config persistence. A retirement failure
 leaves config, registration and grants intact; retry is safe. The joined store
 uses S2.1's schema 27 without a deletion-owned migration.
 S2.5 owns capability release and the SPA consumer.
-Task-deleting project requests require every workspace to be finished. With a
-task store configured, both project deletion modes write an internal per-project
+
+With `projects.deletePreview`, Project settings reads `project.delete_preview`
+from the device each time the user opens the dialog. The response names the
+workspaces, running agents and original or external paths to keep, and counts
+tasks and distinct conversations. Managed checkouts report changed and
+untracked files, commits reachable from HEAD but from no other local or
+remote-tracking branch, and open review claims. A failed check or a plain copy
+without a baseline is marked unchecked. A blocker withholds the confirmation.
+Archive remains available to preserve history.
+
+The user's single `project.delete` request includes `confirm:true`,
+`tasks:"delete"` and the returned `confirmation`. The bridge compares a fresh
+digest under the project removal claim before recording any deletion. The
+digest binds the exact plan and inventory, workspace manifests and Build locks,
+Git status, HEAD and index, live session and conversation identities, history
+and interrupted creation revisions. A change requires another preview and
+explicit confirmation. Each named Build lock may be removed only as part of
+this deletion. Independent Git locks, unverified ownership, active writers
+and pending review recovery still prevent admission. Source folders, external
+checkouts and sibling projects remain outside the cleanup plan.
+
+A live workspace creation holds a filesystem claim. The dialog checks again
+automatically while it runs. A stale provisioning label alone cannot hold the
+project indefinitely. After restart the workspace registry marks interrupted
+provisioning failed. Confirmed deletion can cancel an abandoned reservation
+when its effects are accounted for or its published workspace is independently
+covered by the plan. The writer checks the exact pending set and scoped history
+and settles cancellations atomically with the journal entry. Unverified private
+folders or unresolved Git effects require recovery before deletion.
+
+During deletion the same read reports the live phase, then the last recorded
+phase on interruption. Retry resumes the immutable plan. No agent permission
+changes. Without a preview confirmation task deletion still requires finished,
+unlocked workspaces. An older bridge gets a fresh `workspace.list` check in
+settings before the app offers deletion.
+
+With a task store configured, both project deletion modes write an internal per-project
 plan into the existing `mutation_commands` JSON storage before removing config
 or touching files. Plain legacy deletion also retains its file-only lifecycle
 with persisted config and no task store; `tasks:"delete"` requires the store.

@@ -477,6 +477,7 @@ their fixtures because `params.strict` refuses undeclared params
 | `projects.rename`, `environments.rename` | M3 (3.39.0) | `project.rename`, `environment.rename`, `environment.*_source`, `environment.set_isolation` |
 | `secrets.environmentScope` | Stage 2 | `GrantScope::Environment` on `secrets.*` |
 | `projects.deleteTasks`, `environments.delete` | S2.5 (3.41.0) | `project.delete {tasks}`, `environment.delete` |
+| `projects.deletePreview` | #697 (3.77.0) | `project.delete_preview`, optional `confirmation` on `project.delete` |
 
 SPA side: a persisted per-device support record `environment-support`
 written at greeting (pattern `spa/src/core/sourceEditSupport.js:15-34`, called
@@ -519,7 +520,7 @@ New family file `bridge/src/api/v1/environment.rs`, registered with
 | M3 | `project.rename` / `environment.rename` | `{…_id, name}` | row | display only; one bounded line; never a folder |
 | M3 | `environment.add_source` / `remove_source` / `update_source` / `sync_source` / `set_isolation` | as the `project.*` twins (`board.rs:206-240`) with `environment_id` | as today | forward-looking; shared-directory rules of 1.4 |
 | S2 | `environment.delete` | `{environment_id}` | `{}` | refused while any project belongs to it; revokes environment secrets |
-| S2 | `project.delete` | gains `tasks: "delete"` | | refused while a workspace is unfinished; a durable deletion record fences the project and captures owned cleanup before config removal, then removes history under its exact key (5B) |
+| S2 | `project.delete` | gains `tasks: "delete"` | | unfinished workspaces require the fresh confirmation below. A durable deletion record fences the project and captures owned cleanup before config removal, then removes history under its exact key (5B) |
 
 Changed:
 
@@ -1332,11 +1333,34 @@ a migrated device:
 | # | slice | acceptance | TDD tests |
 | --- | --- | --- | --- |
 | S2.1 | **Bridge: environment secrets** (`GrantScope::Environment`, planned schema 27 rebuild, membership revalidated per read incl. archived = not current, revoke on environment delete, name override, `secrets.*` scope, `secrets.changed` scope, `secrets.environmentScope`) | readable by agents of every project in the environment and none outside; project secret of the same name wins; a sibling never reads another project's secret; archived project's agents refused; deletion revokes | `environment_scoped_secret_readable_across_projects`; `project_secret_overrides_environment_name`; `sibling_project_cannot_read_project_scoped_secret` (one per mechanism: release, list, attach, audit); `archived_project_agent_not_current_for_secrets`; `environment_delete_revokes_environment_scope`; leak sweep row 14 rerun |
-| S2.2 | **Bridge: environment delete, project delete with tasks** (`environment.delete`, `project.delete {tasks}` accepted on archived projects too, parked-project unpark migration) | environment delete refused with "Delete its N projects first" while any project, archived or not, belongs to it; project delete refused while a workspace is unfinished, otherwise removes tasks, reviews and intents under its key only; journal-first, config-first deletion survives partial failure and restart using an immutable plan; pending deletions are fenced until completion or safe abandonment | `project_deletion_journal_failure_restart_and_retry`; `project_deletion_fences_rpc_mcp_and_registration_after_config_removal`; `project_deletion_history_and_phase_commit_atomically`; `project_deletion_retires_sessions_before_config_and_on_same_process_retry`; `project_deletion_history_checkpoint_rollback_preserves_real_review_pins`; `project_deletion_inventory_does_not_block_unrelated_requests`; `project_deletion_provisional_claim_survives_sibling_publication_after_abandonment`; `project_deletion_unavailable_pin_repository_retains_receipt_until_restart`; `project_delete_missing_source_completes_with_owed_pin_receipts`; `project_deletion_return_trip_drains_committed_pin_receipts`; `project_deletion_cleanup_allows_sibling_rename_and_workspace_delete`; `project_deletion_admission_is_sql_free_with_and_without_fences`; `project_deletion_return_trip_abandons_readded_registration`; `project_deletion_return_trip_abandons_changed_history_and_workspace`; `environment_delete_post_success_restart_retry_is_idempotent`; `environment_delete_refused_while_projects_exist` (incl. archived); `project_delete_removes_its_tasks_only`; `archived_project_accepts_delete` |
+| S2.2 | **Bridge: environment delete, project delete with tasks** (`environment.delete`, `project.delete {tasks}` accepted on archived projects too, parked-project unpark migration) | environment delete refused with "Delete its N projects first" while any project, archived or not, belongs to it; project deletion without a preview requires finished workspaces. Task, review and intent cleanup stays scoped to the project key; journal-first, config-first deletion survives partial failure and restart using an immutable plan; pending deletions are fenced until completion or safe abandonment | `project_deletion_journal_failure_restart_and_retry`; `project_deletion_fences_rpc_mcp_and_registration_after_config_removal`; `project_deletion_history_and_phase_commit_atomically`; `project_deletion_retires_sessions_before_config_and_on_same_process_retry`; `project_deletion_history_checkpoint_rollback_preserves_real_review_pins`; `project_deletion_inventory_does_not_block_unrelated_requests`; `project_deletion_provisional_claim_survives_sibling_publication_after_abandonment`; `project_deletion_unavailable_pin_repository_retains_receipt_until_restart`; `project_delete_missing_source_completes_with_owed_pin_receipts`; `project_deletion_return_trip_drains_committed_pin_receipts`; `project_deletion_cleanup_allows_sibling_rename_and_workspace_delete`; `project_deletion_admission_is_sql_free_with_and_without_fences`; `project_deletion_return_trip_abandons_readded_registration`; `project_deletion_return_trip_abandons_changed_history_and_workspace`; `environment_delete_post_success_restart_retry_is_idempotent`; `environment_delete_refused_while_projects_exist` (incl. archived); `project_delete_removes_its_tasks_only`; `archived_project_accepts_delete` |
 | S2.3 | **Bridge: MCP** (`add_environment_source`/`remove_environment_source`, `list_project_sources`, reworded `add_project_source`, templates) | project agent can add a folder to its environment and discover current source ids/scopes without a workspace or after a workspace cut; a Coding-surface agent has no such tool | `mcp_project_surface_lists_environment_source_tools`; `a_project_agent_discovers_current_sources_without_workspaces`; `a_project_agent_discovers_sources_added_after_a_workspace_was_cut`; `project_worker_environment_source_refusals_preserve_configuration`; template snapshot |
 | S2.4 | **SPA: secrets in environment settings + composer scope** (#1006 composer "This environment"; "overrides environment" chips) | settings: list/revoke/audit + Add via an active member project’s composer (one: direct; several: pick; none: unavailable); creation activates only on the user’s own send; old bridge hides the scope and settings section | `secretsWire.test.js`, `environmentSettingsSecrets.test.js` |
-| S2.5 | **SPA: environment delete and project delete in settings** | refusal reasons verbatim; confirm names task and workspace counts | `environmentsSettingsDom.test.js`, `projectSettings.test.js` |
+| S2.5 | **SPA: environment delete and project delete in settings** | preview losses, blockers and retained paths before confirmation. Show progress and retry from the journal | `environmentsSettingsDom.test.js`, `projectSettings.test.js` |
 | S2.6 | **SPA: identity badges** (tokens, `identityBadgeHtml`, replaces kind glyphs in place) | identical hue across tabs; siblings share hue, differ by glyph; contrast in both themes | `identityBadge.test.js`, theme token test |
+
+#### One confirmation for project deletion (#697)
+
+With `projects.deletePreview` the app reads `project.delete_preview {project_id}`
+on the device. Show named workspaces with changes, unique commits, open reviews,
+unchecked work or Build locks first. Name the agents that will stop, count tasks
+and conversations, list original folders and external checkouts that will stay,
+and offer Archive to keep history. The delete button lists every category of
+loss or warns about unchecked work.
+
+Send the returned `confirmation` with `confirm:true, tasks:"delete"`. A changed
+workspace, lock, file, Git state, agent, creation or history invalidates the
+confirmation before admission. Only this explicit deletion may remove the
+listed Build locks. Older apps keep the finished-workspace and lock checks.
+On older bridges, name unfinished workspaces before offering deletion.
+
+While a workspace is being created, disable deletion and refresh automatically.
+After interruption, a stale status alone does not prevent deletion. Count safe
+cancellations in the preview and settle them with journal admission. Active
+writers, unverified checkout ownership, independent Git locks and unresolved
+recovery still block. The same read reports progress and which phases remain
+after interruption. Retrying resumes the recorded plan below. Agent permissions
+and the scope of cleanup across projects sharing a folder stay unchanged.
 
 #### S2.2 approved recovery deviation (#1096)
 

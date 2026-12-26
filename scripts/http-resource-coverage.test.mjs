@@ -210,7 +210,8 @@ const metadataUses = {
     ["environments.rename",". has ( [\"environments.rename\"] ) , secrets",baseCapabilitiesFingerprint],
     ["secrets.environmentScope",". has ( [\"secrets.environmentScope\"] ) , deleteEnvironment",baseCapabilitiesFingerprint],
     ["environments.delete",". has ( [\"environments.delete\"] ) , deleteProject",baseCapabilitiesFingerprint],
-    ["projects.deleteTasks",". has ( [\"projects.deleteTasks\"] ) , }",baseCapabilitiesFingerprint],
+    ["projects.deleteTasks",". has ( [\"projects.deleteTasks\"] ) , deletePreview",baseCapabilitiesFingerprint],
+    ["projects.deletePreview",". has ( [\"projects.deletePreview\"] ) , }",baseCapabilitiesFingerprint],
     ["workspace.measure_sizes",". has ( [\"workspace.measure_sizes\"] ) , setLocked",baseCapabilitiesFingerprint],
     ["workspace.set_locked",". has ( [\"workspace.set_locked\"] ) } ,",baseCapabilitiesFingerprint],
     ["webhooks.v1",". has ( [\"webhooks.v1\"] ) && eventsOf",baseCapabilitiesFingerprint],
@@ -682,6 +683,8 @@ const sourceFingerprintParts = {
   "core/projectAgentSetting.js": ["d7a730e9", "89492a02", "6caa5c03", "de70ec63", "aa3d5947", "63ede5d1", "a7cf9938", "6d46faa8"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   "core/projectConsole.js": ["0fa4c64d", "37fc0269", "c7ad6375", "319a8233", "cd85e0f0", "7370e348", "880d723b", "8f2adcfa"],
+  // #697 reads project.delete_preview or the legacy workspace.list. The saved project.delete stays in settingsDeletion.
+  "core/projectDeletion.js": ["90479e83", "b4b14277", "92c088df", "0bab5f30", "e23ed0aa", "7c404c5d", "38ea0112", "2e85346b"],
   // #277: calls the reading function its view hands it; names no method.
   "core/projectDetails/keepFresh.js": ["ab4d2a37", "430879a4", "a940d8c3", "8205efc3", "fef75f14", "f4c5528c", "36f018e7", "5a2ca9b8"],
   // #277: every ask() names its method literally and passes it unchanged to one context.rpc. The support check before it sends nothing.
@@ -970,7 +973,7 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["53eabcb8", "3dedaa7b", "06de1430", "2e0e3849", "911d2ff6", "f99a93b6", "44660704", "6fe8b185"],
+  "sheets/projectSettings.js": ["e985ebdf", "e8b81801", "407d4eac", "4379b139", "94b8129e", "fdc0246e", "433f41b9", "eaa722e4"],
   // #1316 moves the existing project.add_source and settings.get calls into shared source controls.
   "sheets/projectSourceControls.js": ["4d2dbaa0", "111b980b", "ef78d764", "451dd802", "b21c5647", "a9402cc4", "1bcdbdcb", "8596177c"],
   "sheets/projectSources.js": ["0d1c599e", "bcc3aeb3", "aab5709c", "5392f7a5", "e3dbf3b9", "d0854abf", "605e190c", "7cbdedce"],
@@ -1016,9 +1019,6 @@ const sourceFingerprintParts = {
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
   "views/files.js": ["c9d4b253", "8df6b849", "a0904af2", "21d5db46", "35435664", "1955c7b0", "3524320b", "1cc5d647"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
-  // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
-  // #672: only where focus falls back to changed.
-  "views/projectLifecycle.js": ["0c55c201", "fbb2a325", "24f8d2f3", "82b0e502", "6c09c853", "d5cb0fe8", "cbbc93e8", "b7f443d1"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
   "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],
@@ -1061,7 +1061,7 @@ const sourceFingerprintParts = {
   "core/deviceMetricsRefresh.js": ["63d8b6c3", "827a4096", "30b77556", "7a0d4ef7", "7b4db094", "5e914a61", "dc4723c1", "e89dfba4"],
   // #1100 review: read the saved mode for confirmation; clear only the completed local attempt after cache publication.
   // #1100 gate follow-up: device caller preflight preserves away refusals on frozen params.
-  "core/settingsDeletion.js": ["fbeb1c59", "62e9281d", "38b24d73", "14b4040f", "ffb3d14c", "bf61ce72", "9c3ed0d1", "753f5ab7"],
+  "core/settingsDeletion.js": ["b9400e09", "f574325a", "1ffed6c6", "b9488f09", "dad4838c", "25f47364", "689fbe71", "c064c7f3"],
   // #179: literal bridge.rift_install_status, bridge.install_rift and settings.get only; the
   // install names the mounted device and the version and action its status answered.
   "core/riftInstall.js": ["54225c4c", "0c032b8b", "4c708f27", "1329ae5a", "a5a50501", "d27d4e80", "1b964678", "0e35cd30"],
@@ -1985,7 +1985,7 @@ test("staged environment edits have explicit resource routes", async () => {
 
 test("released settings deletion has explicit environment and project resources", async () => {
   const manifest = JSON.parse(await readFile(new URL("fixtures/api/http/resource-manifest.json", root), "utf8"));
-  for (const method of ["environment.delete", "project.delete"]) {
+  for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
   assert.equal(manifest.operations.length, 218);

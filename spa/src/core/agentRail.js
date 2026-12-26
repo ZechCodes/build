@@ -220,6 +220,7 @@ import { notifyCommandFailure } from "./commandRefusal.js";
 import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
 import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
+import { wireAnswerJumps } from "./alertReplies.js";
 import { STARTING_LEVEL } from "./attentionLevel.js";
 import { followDeviceLevels } from "./deviceLevels.js";
 import { levelBellHtml, mountLevelBell } from "./levelBell.js";
@@ -3260,6 +3261,8 @@ function mountRailOnContext(host, context, swap) {
     },
   });
 
+  const stopAnswerJumps = wireAnswerJumps(host, goToAlertMessage, "agent");
+
   /// Learn where the reader's messages above the window are, where the record
   /// does not say yet. The list lands in the record, which repaints the panel.
   const readOwedMarks = createUserMarksReader();
@@ -3589,7 +3592,7 @@ function mountRailOnContext(host, context, swap) {
       canDismissFailed: controller.canDismissFailed(),
       unreadFrom,
       speakers: { agent: { name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
-      place: conversationPlace(),
+      place: { ...conversationPlace(), agentId: selectedId, entityId: controller.identity.entityId },
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),
       agentLabels: conversationAgentLabels(),
@@ -5372,6 +5375,7 @@ function mountRailOnContext(host, context, swap) {
     unsubscribePending();
     unsubscribeFeed();
     stopFollowingAlerts();
+    stopAnswerJumps();
     stopFollowingLevels();
     unsubscribeReferenceIndex();
     stopFollowingDevices();

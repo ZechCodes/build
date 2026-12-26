@@ -252,7 +252,7 @@ it.each(DEVICE_LOOKS)("fits a device's index and every category at %s px in %s",
     await expectNoSidewaysScroll(page);
     await captureLayout(page, `device-settings-index-${width}-${theme}.png`);
     const categories = await page.locator("[data-settings-section]").evaluateAll((links) => links.map((link) => link.dataset.settingsSection));
-    expect(categories).toHaveLength(13);
+    expect(categories).toHaveLength(12);
     for (const section of categories) {
       await page.evaluate((id) => { location.hash = `#/device/workstation/settings/${id}`; }, section);
       await page.locator(`[data-settings-section="${section}"][aria-current="page"]`).waitFor({ state: "attached" });

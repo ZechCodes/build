@@ -19,6 +19,8 @@ pub(crate) struct TrackerTaskPublication {
 pub(crate) struct TrackerTaskObservation {
     pub task: Task,
     pub timeline: Vec<TimelineEntry>,
+    /// Only entries returned by the current write, read inside its transaction.
+    pub posted_comment_readers: super::CommentReaders,
     /// Open alerts the user holds that were raised on it.
     pub open_alerts: u64,
     pub ask_resolution: Option<String>,
@@ -198,6 +200,7 @@ impl ReadTransaction<'_> {
     ) -> Result<TrackerTaskObservation, StoreError> {
         Ok(TrackerTaskObservation {
             timeline: self.load_tracker_timeline(&task.id)?,
+            posted_comment_readers: Default::default(),
             open_alerts: self.users_alerts_on_task(&task.id)?,
             ask_resolution: self.task_ask_resolution(&task.id)?,
             review: self.load_review_summary(&task.id)?,

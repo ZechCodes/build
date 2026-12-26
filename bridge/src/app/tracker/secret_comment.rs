@@ -78,6 +78,9 @@ impl AppState {
         let observation = snapshot.tracker_task_observation(task)?;
         let task = self.observed_task_json(request.project_id(), &observation);
         let mut reply = json!({"task":task, "comment":comment});
+        if let Some(readers) = snapshot.comment_readers(&[id])?.get(id) {
+            reply["comment"]["readers"] = json!(readers);
+        }
         if comment.author.agent_id().is_some() {
             reply["already_notified"] = CommentAudience::repeated_reply();
         }
@@ -178,7 +181,10 @@ impl AppState {
             raises,
             ..saved.clone()
         };
-        let comment = json!(saved);
+        let mut comment = json!(saved);
+        if let Some(readers) = observation.current.posted_comment_readers.get(&saved.id) {
+            comment["readers"] = json!(readers);
+        }
         let (mut reply, audience) =
             self.finish_comment_write(project_id, write, observation, events);
         if let Some(audience) = audience {

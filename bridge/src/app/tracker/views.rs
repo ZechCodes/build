@@ -104,17 +104,27 @@ pub(in crate::app) fn task_with_timeline_json(
     task: &Task,
     timeline: &[TimelineEntry],
     alerts: &CarriedAlerts,
+    readers: &crate::store::CommentReaders,
     open_alerts: u64,
 ) -> Value {
     json!({
         "task": read_task_json(project_id, task, timeline, open_alerts),
-        "timeline": timeline_json(timeline, alerts),
+        "timeline": timeline_json(timeline, alerts, readers),
     })
 }
 
-/// A timeline as a client reads it: each comment with the alert it carries.
-pub(super) fn timeline_json(timeline: &[TimelineEntry], alerts: &CarriedAlerts) -> Value {
+/// Project side tables onto comments without rewriting their stored words.
+pub(super) fn timeline_json(
+    timeline: &[TimelineEntry],
+    alerts: &CarriedAlerts,
+    readers: &crate::store::CommentReaders,
+) -> Value {
     let mut entries = json!(timeline);
+    for entry in entries.as_array_mut().expect("timeline is an array") {
+        if let Some(agents) = entry["id"].as_str().and_then(|id| readers.get(id)) {
+            entry["readers"] = json!(agents);
+        }
+    }
     crate::app::alerts::attach_carried(&mut entries, alerts);
     entries
 }

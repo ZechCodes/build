@@ -10,6 +10,8 @@
 
 use super::{Store, StoreError};
 
+mod comment_readers;
+pub(crate) use comment_readers::CommentReaders;
 mod terminal_migration;
 use crate::store::ReadTransaction;
 use crate::tracker::{Actor, Assignee, Task, TaskComment, TaskEvent};
@@ -988,6 +990,7 @@ pub(super) fn append_activity_with_dependency_causes(
     events: &[TaskEvent],
     readiness_changed: bool,
 ) -> Result<(), StoreError> {
+    let mut audience = comment_readers::Audience::default();
     let mut stall_activity = super::task_stalls::TaskStallTouches::default();
     for comment in comments {
         let inserted = tx
@@ -999,6 +1002,7 @@ pub(super) fn append_activity_with_dependency_causes(
                 serde_json::to_string(comment).expect("a comment always serializes"),
             ])?;
         if inserted != 0 {
+            audience.capture(tx, comment)?;
             super::alerts::comment_inserted(tx, comment)?;
             if comment.opinion.is_some() {
                 super::waiting_on::note_review_change(tx, &comment.task_id, &comment.created_at)?;

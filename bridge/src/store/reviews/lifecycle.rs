@@ -223,8 +223,14 @@ impl Store {
             } else {
                 None
             };
-            let observation =
-                crate::store::ReadTransaction::new(tx).tracker_task_publication(task, &[])?;
+            let read = ReadTransaction::new(tx);
+            let mut observation = read.tracker_task_publication(task, &[])?;
+            let ids: Vec<_> = write
+                .comments
+                .iter()
+                .map(|comment| comment.id.as_str())
+                .collect();
+            observation.current.posted_comment_readers = read.comment_readers(&ids)?;
             Ok(((observation, additional), acceptance))
         })
     }

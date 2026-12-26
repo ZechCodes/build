@@ -54,22 +54,12 @@ fn independent_checkout_loses_stashes_including_older_entries() {
     let before = preview(&mut app, &id);
     for (i, contents) in ["first", "second"].iter().enumerate() {
         fs::write(path.join("README.md"), contents).unwrap();
-        // Distinct index trees prevent Git from reusing an index commit
-        // when both stashes land in the same second.
         git_in(&path, &["add", "README.md"]);
         git_in(&path, &["stash", "push", "-m", contents]);
         let snapshot = preview(&mut app, &id);
         assert_ne!(snapshot["confirmation"], before["confirmation"]);
-        assert_eq!(
-            snapshot["workspaces"][0]["includes_stashes"], true,
-            "{snapshot}"
-        );
-        // Each stash here has a working tree and an index commit.
-        assert_eq!(
-            snapshot["workspaces"][0]["unique_commits"],
-            2 * (i + 1),
-            "{snapshot}"
-        );
+        assert_eq!(snapshot["workspaces"][0]["stashes"], i + 1, "{snapshot}");
+        assert_eq!(snapshot["workspaces"][0]["unique_commits"], 0, "{snapshot}");
     }
 }
 

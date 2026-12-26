@@ -2308,10 +2308,13 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.73.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.74.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.74.0 adds `transcription.live_start`, `.live_append`, `.live_status` and
+  `.live_cancel` behind `transcription.live` (#689). All four are optional.
+  The opening lists 218 operations.
   3.73.0 adds `transcription.engine_status`, `.engine_install`,
   `.engine_cancel` and `.engine_remove` behind the `transcription.engine`
-  capability (#557), each an optional operation; the opening lists all 214.
+  capability (#557), each an optional operation. Its opening listed 214.
   3.72.0 adds `transcription.start`, `.status`, `.cancel`, `.settings` and
   `.configure` behind the `transcription` capability (#556), each an optional
   operation; its opening listed 210. See
@@ -6761,11 +6764,11 @@ To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
   a limit and on cancel. Its stderr is discarded, as it may hold a transcript.
 - **Built in** (`builtin/`) runs an engine Build downloads when asked (#557):
   sherpa-onnx with the Moonshine Base model, which understands English only. It
-  is a program of its own, started for each recording through `process.rs` at a
-  low priority and gone afterwards. It opens no port, and nothing of it is linked
+  runs as a separate low-priority program through `process.rs` for each batch
+  recording or live recognition pass and exits afterwards. It opens no port, and nothing of it is linked
   into the bridge.
 
-`audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
+For whole recordings, `audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
 header, up to an attachment's 5 MiB. The app makes it, so the bridge has no
 audio decoder.
 
@@ -6810,6 +6813,35 @@ That second try can lose a short first word, where the first would have lost all
 The other two transcribers get the recording untouched, as each engine has its
 own weak spots. A piece that holds speech but still gives no text, or that
 repeats itself, fails the whole recording.
+
+**Live dictation (#689).** Only the enabled built-in transcriber accepts
+`transcription.live_start`. All four calls in `api/v1/transcription_live.rs`
+require write scope, bypass the write journal and travel over the device's
+existing encrypted session. The returned random session ID belongs to that
+Opening. A different Opening cannot append, read or cancel it.
+
+`live_append` takes consecutive zero-based chunks of base64 little-endian
+16 kHz mono PCM16. The browser sends 250 ms at a time. Admission in
+`transcription/service/live/input.rs` limits each chunk to one second, the
+recording to 150 seconds, the rate to eight chunks per second with a burst
+of eight, the lead over real time to two seconds and the queue to eight.
+Only the last append (`finish`) may be empty. Each response carries the
+latest settled text, its end offset in samples and a replaceable preview. The worker coalesces audio
+received during recognition. It never waits for the engine under the app lock.
+
+`live/window.rs` previews the open phrase after 750 ms of new audio with
+speech. Half a second of quiet settles it, keeping half the pause on each
+side. At eight seconds without a pause, the cut falls in the quietest
+200 ms of the last two seconds. Each pass uses the same installed Moonshine,
+process group and private scratch folder rules as a whole recording.
+Settled text only grows. Combined text is limited to 64 KiB.
+
+`live_status` polls until `done` and consumes the terminal result. Polls
+are limited to 16 per second. The worker shares the two running slots with
+batch jobs and releases its slot before retaining the result for up to ten
+seconds. At most 32 live entries are held. `live_cancel`, closing the Opening,
+losing the service, a ten-second idle or decode timeout and a three-minute
+lifetime all drop in-flight recognition and end its process group.
 
 ### Conversation resets
 
@@ -10280,7 +10312,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
-| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js`; when and on which device in `chosenTranscription.js`, `transcriptionChoice.js` |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js`; live dictation in `composerDictation.js`, `dictationCapture.js`, `liveTranscription.js`; when and on which device in `chosenTranscription.js`, `transcriptionChoice.js` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
@@ -10851,8 +10883,8 @@ enables Send by itself.
 `voiceRecordings.js` keeps one per conversation or task, so a recording survives
 the view being rebuilt.
 Only `start()` asks for the microphone, and it is released when recording ends
-for any reason. `composerVoice.js` covers the message field, and the text draft
-under it stays. Discard stands at the left in every state and Stop at the right,
+for any reason. Except for live dictation, `composerVoice.js` covers the
+message field and preserves the draft underneath. Discard stands at the left in every state and Stop at the right,
 so a second tap on Stop cannot throw the recording away. What a recording is to the bridge is under Recordings in
 [Messages to agents](#messages-to-agents).
 
@@ -10883,7 +10915,7 @@ a `standalone` submission in `chatRepository.js`. That takes the files and the
 viewing context, and leaves the words and their secrets as the draft. Refused,
 it is kept as a failed message beside the draft, never put over it.
 
-Where recordings become text, Stop starts that instead. When they do and which
+For batch transcription, Stop starts the conversion to text. When they do and which
 device does it is one choice in App settings › Transcription for every chat and
 task, whichever device they are on (#673). `transcriptionChoice.js` keeps it per
 account in this browser, and `chosenTranscription.js` turns it into the calls of
@@ -10905,6 +10937,29 @@ recording nor have it made into text, and never while one is being transcribed
 or has failed; the composer stays open over both. It is also offered before the
 machine has listed its models, because a recording is then usable either way:
 once the list arrives it is sent as sound or turned into text.
+
+Live dictation keeps the typing layout on all four surfaces. It requires
+a recording known to become text, the chosen device's cached built-in
+settings and the complete live capability. Server, Command, older devices
+and recordings intended for sound keep the existing flow. On the microphone
+press `dictationCapture.js` resumes Web Audio during user activation, then
+uses the same microphone stream as MediaRecorder. A silent AudioWorklet
+in `voiceAgent/worklet.js` filters and resamples at the native input rate,
+and flushes the final short block on Stop. There is no second microphone.
+
+`liveTranscription.js` serializes calls and bounds the backlog to eight
+blocks. `recordingText.js` pins the device across live recognition, fallback
+and retry. If capture stalls, the connection drops or the session fails,
+the browser still holds the file and uses the whole-recording path on Stop.
+If the whole file produces different wording for a settled phrase, the
+browser keeps that phrase and retries only the audio after the last settled
+sample. If the device is still away the recording is kept for Retry.
+
+`composerDictation.js` draws the preview after the editable draft with a
+quieter dotted underline for tentative words. The waveform replaces the
+microphone and stops dictation on the next press. Editing affects the draft
+alone. After composition ends the final text is appended once to the latest
+draft, preserving the selection. Nothing is submitted automatically.
 
 The new task form (`taskComposer.js`) has nobody to listen, so it mounts
 `voiceMessage.js` without a `deliver`: there is a microphone only where

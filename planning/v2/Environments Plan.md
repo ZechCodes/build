@@ -1342,8 +1342,12 @@ a migrated device:
 #### One confirmation for project deletion (#697)
 
 With `projects.deletePreview` the app reads `project.delete_preview {project_id}`
-on the device. Show named workspaces with changes, unique commits, open reviews,
-unchecked work or Build locks first. Name the agents that will stop, count tasks
+on the device. Show named workspaces with changes, lost commits or stashes,
+open reviews, unchecked work or Build locks first. Keep surviving linked
+branches out of the loss total. For independent checkouts, check every local
+branch and HEAD against remote-tracking and retained source history. Count
+lost stashes separately. Warn once about ignored files without listing them.
+Name the agents that will stop, count tasks
 and conversations, list original folders and external checkouts that will stay,
 and offer Archive to keep history. The delete button lists every category of
 loss or warns about unchecked work.

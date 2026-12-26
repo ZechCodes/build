@@ -3368,16 +3368,27 @@ With `projects.deletePreview`, Project settings reads `project.delete_preview`
 from the device each time the user opens the dialog. The response names the
 workspaces, running agents and original or external paths to keep, and counts
 tasks and distinct conversations. Managed checkouts report changed and
-untracked files, commits reachable from HEAD but from no other local or
-remote-tracking branch, and open review claims. A failed check or a plain copy
-without a baseline is marked unchecked. A blocker withholds the confirmation.
-Archive remains available to preserve history.
+untracked files and open reviews. The dialog warns once when ignored files
+will also be removed, without enumerating them in the file count. A failed
+check or a plain copy without a baseline is marked unchecked. A blocker
+withholds the confirmation. Archive remains available to preserve history.
+
+Pruning a linked worktree leaves its branch and shared stashes in the source.
+The preview reports commits staying on the named branch separately. Only a
+detached HEAD can lose commits unreachable from the remaining refs. In a Rift
+checkout the private Git directory goes too. Count the union of commits
+reachable from its local branches and HEAD, excluding remote-tracking history
+and commits reachable in the source repository. A source branch may have
+advanced beyond the checkout's last fetch, so check the source graph directly.
+Count lost stash entries separately, including older entries. Commits only
+reachable through a stash contribute nothing to the commit count.
 
 The user's single `project.delete` request includes `confirm:true`,
 `tasks:"delete"` and the returned `confirmation`. The bridge compares a fresh
 digest under the project removal claim before recording any deletion. The
 digest binds the exact plan and inventory, workspace manifests and Build locks,
-Git status, HEAD and index, live session and conversation identities, history
+Git status, HEAD, index, private refs and stash history, live sessions,
+conversation identities, history
 and interrupted creation revisions. A change requires another preview and
 explicit confirmation. Each named Build lock may be removed only as part of
 this deletion. Independent Git locks, unverified ownership, active writers

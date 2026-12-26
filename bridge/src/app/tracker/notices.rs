@@ -59,6 +59,7 @@ pub(super) struct NoticeRecipient {
 pub(super) struct NoticeWords {
     line: String,
     recordings: Vec<MessageAttachment>,
+    quoted: Option<(String, String)>,
 }
 
 #[cfg(test)]
@@ -215,7 +216,16 @@ impl AppState {
                     Some(audience) => audience.said_after(line, &agent_id),
                     None => line,
                 };
-                let line = addressing.with_quote(&agent_id, line, quote.as_deref());
+                let quote = quote
+                    .as_deref()
+                    .filter(|_| addressing.includes_quote(&agent_id));
+                let quoted = quote.and_then(|_| {
+                    Some((
+                        replied.as_ref()?.id.clone(),
+                        comment?.reply_quote.as_ref()?.excerpt.clone(),
+                    ))
+                });
+                let line = Addressing::with_quote(line, quote);
                 let recordings = if addressing.is_for(&agent_id) {
                     comment_recordings(write)
                 } else {
@@ -228,7 +238,11 @@ impl AppState {
                         ToldAs::Tracker
                     },
                     agent_id,
-                    words: NoticeWords { line, recordings },
+                    words: NoticeWords {
+                        line,
+                        recordings,
+                        quoted,
+                    },
                 }
             })
             .collect();
@@ -368,12 +382,19 @@ impl AgentWrite<'_> {
         agent_id: &str,
         envelope: TaskEnvelope,
         notice: TaskNotice,
-        NoticeWords { line, recordings }: NoticeWords,
+        NoticeWords {
+            line,
+            recordings,
+            quoted,
+        }: NoticeWords,
     ) -> Result<(), String> {
         self.write_build_notice(entity_id, agent_id, ("task_notice", None), |thread, now| {
             #[cfg(test)]
             probe_tracker_notice_save(agent_id);
             thread.post_user_from_build(line, now);
+            if let Some((id, excerpt)) = quoted {
+                thread.quoted_comment(&envelope.task_id, &id, &excerpt);
+            }
             thread.wear_attachments(recordings);
             // Both: the envelope says WHICH task, the notice says what
             // happened to it, and one line that links the right thing needs
@@ -755,8 +776,12 @@ struct Addressing<'a> {
 }
 
 impl Addressing<'_> {
-    fn with_quote(&self, agent_id: &str, mut line: String, quote: Option<&str>) -> String {
-        if let Some(quote) = quote.filter(|_| self.addressee.is_none() || self.is_for(agent_id)) {
+    fn includes_quote(&self, agent_id: &str) -> bool {
+        self.addressee.is_none() || self.is_for(agent_id)
+    }
+
+    fn with_quote(mut line: String, quote: Option<&str>) -> String {
+        if let Some(quote) = quote {
             line.push_str("\n\n");
             line.push_str(quote);
         }

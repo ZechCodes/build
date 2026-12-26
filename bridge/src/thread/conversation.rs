@@ -854,6 +854,32 @@ impl Thread {
         }
         id
     }
+    /// Only the composer of a Build notice knows which source was quoted.
+    /// The worker verifies this exact passage against the stored comment.
+    pub(crate) fn quoted_comment(&mut self, task_id: &str, comment_id: &str, text: &str) {
+        let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
+            return;
+        };
+        if let Some(start) = message.body.find(text) {
+            message.comment_sources.push(super::CommentSource {
+                task_id: task_id.into(),
+                comment_id: comment_id.into(),
+                bytes: start..start + text.len(),
+            });
+        }
+    }
+
+    pub(crate) fn quoted_alert(&mut self, alert: &crate::alert::Alert) {
+        if let crate::alert::AlertSource::Task {
+            task_id,
+            comment_id: Some(id),
+            ..
+        } = &alert.source
+        {
+            self.quoted_comment(task_id, id, &alert.text);
+        }
+    }
+
     /// The message just posted delivers these queued alert notices.
     pub(crate) fn settle_alert_notices(&mut self, receipts: Vec<crate::alert::AlertNoticeReceipt>) {
         if let Some(ThreadItem::Message(message)) = self.items.last_mut() {
@@ -995,6 +1021,7 @@ impl Thread {
             selected_options: Vec::new(),
             alert: None,
             settles_alert_notices: Vec::new(),
+            comment_sources: Vec::new(),
             raises: None,
             new_post: None,
             wake: None,

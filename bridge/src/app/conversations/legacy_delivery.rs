@@ -139,6 +139,7 @@ impl AppState {
                     .transpose()?;
                 if let Some(committed) = &updated_sequence {
                     self.apply_committed_thread_items(committed);
+                    self.delivered_comments(owner_id, agent_id, committed);
                 }
                 self.edit_agent_conversation(owner_id, agent_id, |thread, _| {
                     thread.read_native_legacy_messages(sequence, sequence, &now);
@@ -289,6 +290,7 @@ impl AgentWrite<'_> {
                     return Ok(false);
                 };
                 self.apply_delivery_items(&committed);
+                self.delivered_comments(owner_id, agent_id, &committed);
                 if status == MessageDeliveryStatus::Submitted {
                     // The exact rows and the owner counter committed together.
                     // Submission needs no second save before calling the provider.

@@ -300,6 +300,7 @@ pub(crate) use crate::{encoding::b64encode, fs_scope::fenced_scope_path};
 use facts::FactsHandle;
 use watchers::WorktreeWatchers;
 
+mod comment_reads;
 mod conversations;
 mod qa;
 pub(crate) use conversations::mime_hint;
@@ -407,6 +408,7 @@ pub struct AppState {
     /// Durable plan/run records under the bridge state dir, if persistence is
     /// enabled.
     store: Option<Store>,
+    comment_reads: comment_reads::CommentReads,
     secret_service: Option<crate::secrets::SecretService>,
     secret_edit: Option<Arc<crate::secrets::EditAdmission>>,
     secret_management: crate::api::v1::secrets::ManagementRollout,
@@ -951,6 +953,7 @@ impl AppState {
             session_seen: HashMap::new(),
             user_session: Default::default(),
             store: None,
+            comment_reads: Default::default(),
             secret_service: None,
             secret_edit: None,
             secret_management: Default::default(),

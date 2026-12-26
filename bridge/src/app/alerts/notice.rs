@@ -178,6 +178,7 @@ struct Words<'a> {
 impl Words<'_> {
     fn post(&self, thread: &mut Thread, task: Option<&Task>, now: &str) {
         thread.post_user_from_build(self.body(), now);
+        thread.quoted_alert(self.alert);
         if let Some(task) = task {
             thread.wear_task(notice_envelope(task));
         }

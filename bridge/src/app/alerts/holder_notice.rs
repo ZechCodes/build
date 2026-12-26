@@ -93,6 +93,11 @@ impl Due for HolderNews {
         let kind = ("alert", Some(MessageKind::AlertsHeld));
         write.write_build_notice(entity, reader, kind, |thread, now| {
             thread.post_user_from_build(body, now);
+            if self.kind() == AlertNoticeKind::Handed {
+                for notice in &self.0 {
+                    thread.quoted_alert(&notice.alert);
+                }
+            }
             if let Some(task) = &task {
                 thread.wear_task(notice_envelope(task));
             }

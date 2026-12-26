@@ -863,8 +863,14 @@ fn the_result_lists_nobody_the_notice_could_not_reach() {
 
 fn read_by_agent(state: &AppState, comment: &str, agent: &str) -> bool {
     state.comment_reads.flush_for_test();
-    state.store.as_ref().unwrap().comment_readers(&[comment]).unwrap()[comment]
-        .iter().any(|reader| reader.agent_id == agent && reader.read_at.is_some())
+    state
+        .store
+        .as_ref()
+        .unwrap()
+        .comment_readers(&[comment])
+        .unwrap()[comment]
+        .iter()
+        .any(|reader| reader.agent_id == agent && reader.read_at.is_some())
 }
 
 #[test]
@@ -874,20 +880,90 @@ fn comment_reads_only_count_the_delivered_complete_quote() {
     let mut h = held(tmp.path());
     let first = user_comment(&mut h.state, &h.id, None);
     let reply = user_comment(&mut h.state, &h.id, Some(&first));
-    let long = h.state.handle(req("tasks.comment", json!({"task_id": h.id, "body":"Words ".repeat(60)})));
+    let long = h.state.handle(req(
+        "tasks.comment",
+        json!({"task_id": h.id, "body":"Words ".repeat(60)}),
+    ));
     let excerpted = long["result"]["comment"]["id"].as_str().unwrap();
     user_comment(&mut h.state, &h.id, Some(excerpted));
     let (owner, agent) = &h.holder;
-    let frozen = h.state.freeze_legacy_delivery(owner, agent).unwrap().unwrap();
-    h.state.record_legacy_delivery_status(owner, agent, &frozen, MessageDeliveryStatus::Submitted).unwrap();
+    let frozen = h
+        .state
+        .freeze_legacy_delivery(owner, agent)
+        .unwrap()
+        .unwrap();
+    h.state
+        .record_legacy_delivery_status(owner, agent, &frozen, MessageDeliveryStatus::Submitted)
+        .unwrap();
     assert!(!read_by_agent(&h.state, &first, agent));
-    h.state.record_legacy_delivery_status(owner, agent, &frozen, MessageDeliveryStatus::Sent).unwrap();
+    h.state
+        .record_legacy_delivery_status(owner, agent, &frozen, MessageDeliveryStatus::Sent)
+        .unwrap();
     assert!(read_by_agent(&h.state, &first, agent));
     assert!(!read_by_agent(&h.state, &reply, agent));
     assert!(!read_by_agent(&h.state, excerpted, agent));
     let (owner, agent) = &h.watcher;
-    let frozen = h.state.freeze_legacy_delivery(owner, agent).unwrap().unwrap();
-    let sequences = frozen.payload.messages.iter().map(|m|m.sequence.to_string()).collect::<Vec<_>>().join(",");
-    h.state.record_native_delivery_receipt(owner, agent, &format!("@legacy/{sequences}"), MessageDeliveryStatus::Seen).unwrap();
+    let frozen = h
+        .state
+        .freeze_legacy_delivery(owner, agent)
+        .unwrap()
+        .unwrap();
+    let sequences = frozen
+        .payload
+        .messages
+        .iter()
+        .map(|m| m.sequence.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    h.state
+        .record_native_delivery_receipt(
+            owner,
+            agent,
+            &format!("@legacy/{sequences}"),
+            MessageDeliveryStatus::Seen,
+        )
+        .unwrap();
     assert!(!read_by_agent(&h.state, &first, agent));
+}
+
+#[test]
+fn comment_reads_follow_sent_alert_text_only_for_the_complete_comment() {
+    use crate::thread::MessageDeliveryStatus;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = held(tmp.path());
+    set_level(&mut h.state, &h.id, "muted");
+    let post = |app: &mut AppState, body: &str| {
+        let result = super::tracker_placement::mcp(
+            app,
+            &h.watcher,
+            "comment_task",
+            json!({"task_id": h.id, "body": body, "alert": {"kind":"ask"}}),
+        )
+        .unwrap();
+        result["comment"]["id"].as_str().unwrap().to_owned()
+    };
+    let full = post(&mut h.state, "Which one?");
+    let cut = post(&mut h.state, "Which one?\nHere are the options.");
+    let state = h.state.shared();
+    AlertSender::new(&state).unwrap().step(&state);
+    let mut app = state.lock().unwrap();
+    let (owner, agent) = &h.coordinator;
+    assert!(!read_by_agent(&app, &full, agent));
+    let frozen = app.freeze_legacy_delivery(owner, agent).unwrap().unwrap();
+    let ids = frozen
+        .payload
+        .messages
+        .iter()
+        .map(|m| m.sequence.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    app.record_native_delivery_receipt(
+        owner,
+        agent,
+        &format!("@legacy/{ids}"),
+        MessageDeliveryStatus::Seen,
+    )
+    .unwrap();
+    assert!(read_by_agent(&app, &full, agent));
+    assert!(!read_by_agent(&app, &cut, agent));
 }

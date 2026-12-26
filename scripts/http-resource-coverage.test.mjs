@@ -22,6 +22,10 @@ const baseCapabilitiesFingerprint = ["18187eb6", "7eacaa43", "12f78c6e", "f08eb8
 // #410: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["fa446acc", "da71518e", "c7846c69", "c6d3a10a", "edc611fa", "3d836d5c", "60a2f623", "53cd6d01"].join("");
 const metadataUses = {
+  // #689: the feature capability beside the four actual RPC methods.
+  "core/transcriptionSettings.js": [
+    ["transcription.live","LIVE_TRANSCRIPTION = [ [\"transcription.live\"] , \"transcription.live_start\" ,","41a571bee1e5f1417ff2c963f8784b7076bf4831f171afbac844a26870427535"],
+  ],
   // #1888, #1890, #1893, #1941 and #1969: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
@@ -511,7 +515,8 @@ const sourceFingerprintParts = {
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   "core/bridgeApi/v1/index.js": ["eed6c059", "1c9a1f21", "3eae436c", "12271afa", "d4245de3", "9cb7aeed", "e0136379", "efba0478"],
-  "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
+  // #689: transcription is excluded from durable writes.
+  "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
   "core/bridgeUpdates.js": ["7ab4b32a", "b965bb61", "7ab35b90", "8c80845d", "6416862f", "75d5876a", "6706dcc5", "79c06beb"],
@@ -609,7 +614,8 @@ const sourceFingerprintParts = {
   // #462: thread.user_messages joins the paged thread reads.
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
-  "core/httpSession.js": ["f3b1076f", "281c4b6c", "63aff345", "eaec07c4", "8fc55487", "88326e19", "dea248e8", "68752b53"],
+  // #689: Earlier openings can omit the four live transcription methods.
+  "core/httpSession.js": ["5e0417fe", "46a2a267", "f2aa7ce1", "0eadc843", "a0918c26", "94dbde86", "8ecab9ca", "c0b46bd4"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -852,7 +858,10 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
-  "core/chosenTranscription.js": ["f6194f51", "2c0f90d4", "f3d1f9aa", "812fee57", "a2bed2b3", "75b6e1b4", "84357680", "108feae7"],
+  // #689: watches the chosen transcriber's settings and supplies its caller for live audio.
+  "core/chosenTranscription.js": ["9400a466", "ecee1acb", "b6b0308e", "d6060caa", "657f496a", "ebaff4a5", "83243c97", "f057e736"],
+  // #689: literal live_start, live_append, live_status and live_cancel, all on the initial caller.
+  "core/liveTranscription.js": ["be583bd0", "c77d34a1", "e28183f5", "2de01737", "e27b845e", "e40baec5", "0fb3e0fe", "c6bf4e27"],
   // #557: literal transcription.engine_status, install, cancel and remove for the mounted device.
   "core/transcriptionEngine.js": ["6722b86c", "9aae5702", "0eecc261", "8f1295f7", "904552e8", "ffd1e824", "6b6fa1e2", "4f44668d"],
   // #556: literal transcription.start, status and cancel on the caller it is given.
@@ -863,7 +872,8 @@ const sourceFingerprintParts = {
   "core/transcriptionPanel.js": ["b62b0a46", "8a6458d3", "d63cbfae", "f71a4816", "defbcbee", "bf73d230", "c6e6cec8", "f83299b5"],
   // #556: literal transcription.settings, and one device-bound caller.
   // #557: the watcher is shared; transcriptionEngine.js gives it its own literal read.
-  "core/transcriptionSettings.js": ["68396dcd", "72476181", "13eeb8e4", "de83dd8f", "21446418", "31a1d79b", "f1903c3a", "ea10c976"],
+  // #689: The cached capability check names all four live transcription methods.
+  "core/transcriptionSettings.js": ["4d9f118f", "eed3f733", "85585957", "1fff09a2", "f0b2adba", "b5fc44f1", "f256423c", "b77a4d76"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -1106,7 +1116,8 @@ const dynamicSites = {
   ],
   "core/bridgeApi/v1/writeMethods.js": [
     "producer \"changes.\"",
-    "producer \"rtc.\""
+    "producer \"rtc.\"",
+    "producer \"transcription.\""
   ],
   "core/bridgeUpdatePanel.js": [
     "callRpc ( method )"
@@ -1940,7 +1951,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /214 explicit resource routes; generated artifacts current/);
+  assert.match(output, /218 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1967,7 +1978,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 214);
+  assert.equal(manifest.operations.length, 218);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

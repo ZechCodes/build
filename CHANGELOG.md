@@ -6,6 +6,19 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+Wire 3.74.0.
+
+### Added
+
+- With Build’s built-in English transcriber, spoken words appear in the
+  composer as you talk. Press the waveform to stop, then edit or send the
+  draft. You can keep typing while you speak. If the connection drops, Build
+  keeps the recording in the browser and tries the whole recording on the
+  same device. Server, Command and older bridges still transcribe after
+  recording stops (#689).
+
 ## [0.2.17] - 2026-12-26
 
 Wire 3.73.0.

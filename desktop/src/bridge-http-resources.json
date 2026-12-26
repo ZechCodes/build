@@ -202,6 +202,10 @@
       "transcription_engine_install",
       "transcription_engine_remove",
       "transcription_engine_status",
+      "transcription_live_append",
+      "transcription_live_cancel",
+      "transcription_live_start",
+      "transcription_live_status",
       "transcription_settings",
       "transcription_start",
       "transcription_status",
@@ -3884,6 +3888,84 @@
         "source": "bridge/src/api/v1/transcription_engine.rs",
         "params": "NoParams",
         "result": "EngineStatus"
+      }
+    },
+    {
+      "method": "transcription.live_append",
+      "operationId": "transcription_live_append",
+      "verb": "POST",
+      "path": "/v1/live-transcriptions/{session_id}/chunks",
+      "pathParams": [
+        "session_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 65536,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_live.rs",
+        "params": "LiveAppend",
+        "result": "LiveWords"
+      }
+    },
+    {
+      "method": "transcription.live_cancel",
+      "operationId": "transcription_live_cancel",
+      "verb": "DELETE",
+      "path": "/v1/live-transcriptions/{session_id}",
+      "pathParams": [
+        "session_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_live.rs",
+        "params": "LiveSession",
+        "result": "TranscriptionCancelled"
+      }
+    },
+    {
+      "method": "transcription.live_start",
+      "operationId": "transcription_live_start",
+      "verb": "POST",
+      "path": "/v1/live-transcriptions",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_live.rs",
+        "params": "NoParams",
+        "result": "LiveStarted"
+      }
+    },
+    {
+      "method": "transcription.live_status",
+      "operationId": "transcription_live_status",
+      "verb": "POST",
+      "path": "/v1/live-transcriptions/{session_id}/results",
+      "pathParams": [
+        "session_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/transcription_live.rs",
+        "params": "LiveSession",
+        "result": "LiveWords"
       }
     },
     {

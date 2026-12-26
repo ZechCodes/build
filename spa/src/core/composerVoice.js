@@ -2,10 +2,11 @@
 // the message field's place, and the review of it before it is sent.
 //
 // The recorder (core/voiceRecorder.js) owns the microphone and the result, and
-// outlives this view. The message field is covered, never removed, so the text
-// draft is there again when the recording is sent or discarded.
+// outlives this view. Live dictation keeps the field open for typing. Other
+// recordings cover it until they are sent, discarded or turned into text.
 
 import { composerPartIds, readAsBase64 } from "./composer.js";
+import { showDictation } from "./composerDictation.js";
 import { ICON_PAUSE, ICON_PLAY, ICON_SQUARE, ICON_TRASH_2 } from "./icons.js";
 import { drawLevels, keepLevels, levelsOf, watchLevels } from "./voiceLevels.js";
 
@@ -130,6 +131,7 @@ export function mountComposerVoice(root, options) {
   const said = { ...SPOKEN, ready: readyWords };
   const phaseOf = (state) => (state.phase === "ready" && TEXT_PHASES[text.state().phase]) || state.phase;
   let leave = () => {};
+  let dictation = null;
   let uploaded = null;
   let levels = [];
   let pausePlayback = null;
@@ -207,10 +209,16 @@ export function mountComposerVoice(root, options) {
     if (hadFocus && !suspended()) input.focus({ preventScroll: true });
   };
 
+  function setMicTitle(title) {
+    if (mic.title === title) return;
+    mic.title = title;
+    mic.setAttribute("aria-label", title);
+  }
+
   const paintMic = ({ phase }) => {
+    if (dictation) return;
     const { enabled, reason, title: action = "Record a voice message" } = availability();
     const idle = phase === "idle";
-    const title = enabled ? action : reason;
     const available = enabled && offered();
     showMic(!suspended() && (!idle || available));
     // Not `disabled`: a recording that cannot be sent keeps the button, which
@@ -219,10 +227,7 @@ export function mountComposerVoice(root, options) {
     const off = String(!available || !idle || suspended());
     if (mic.getAttribute("aria-disabled") !== off) mic.setAttribute("aria-disabled", off);
     mic.classList.toggle(RECORDS, phase === "recording");
-    if (mic.title !== title) {
-      mic.title = title;
-      mic.setAttribute("aria-label", title);
-    }
+    setMicTitle(enabled ? action : reason);
   };
 
   /** The microphone hands its focus to the recording it started. */
@@ -235,10 +240,22 @@ export function mountComposerVoice(root, options) {
     else expansion.focus();
   };
 
+  const paintDictation = (phase) => {
+    if (text.state().live && (phase === "recording" || phase === "transcribing")) {
+      dictation ??= showDictation({ box, input, mic, spoken, expansion });
+      dictation.update(phase, text.state());
+      return true;
+    }
+    dictation?.dispose();
+    dictation = null;
+    return false;
+  };
+
   const paint = (state = recorder.state()) => {
     leave();
     leave = () => {};
     const phase = phaseOf(state);
+    if (paintDictation(phase)) return onChange();
     const html = PANELS[phase] || "";
     const hadFocus = holdsFocus(phase);
     panel.innerHTML = html;
@@ -262,6 +279,10 @@ export function mountComposerVoice(root, options) {
   };
 
   mic.addEventListener("click", () => {
+    if (dictation) {
+      if (recorder.state().phase === "recording") void recorder.stop();
+      return;
+    }
     if (mic.getAttribute("aria-disabled") === "true") {
       const { enabled, reason } = availability();
       if (!enabled) onError(reason);
@@ -278,7 +299,11 @@ export function mountComposerVoice(root, options) {
     if (target.closest("[data-voice=retry]")) retry();
     if (target.closest("[data-voice=sound]")) sound.use();
   });
-  const stops = [recorder.subscribe(paint), text.subscribe(() => { if (recorder.state().phase === "ready") paint(); })];
+  const stops = [recorder.subscribe(paint), text.subscribe(() => {
+    const state = recorder.state();
+    if (dictation && text.state().live) dictation.update(phaseOf(state), text.state());
+    else if (state.phase === "ready") paint();
+  })];
   paint();
 
   return {
@@ -289,6 +314,7 @@ export function mountComposerVoice(root, options) {
     /** The recipient changed: the recording stays, the microphone's own
      *  availability and a failed one's choices are asked again. */
     refresh() {
+      dictation?.refresh();
       paintMic(recorder.state());
       offerSound();
       const blocked = suspended();
@@ -312,6 +338,7 @@ export function mountComposerVoice(root, options) {
     },
     dispose() {
       for (const stop of stops) stop();
+      dictation?.dispose();
       leave();
       stopCapture();
     },

@@ -138,6 +138,35 @@
 .composer-voice .iconbtn svg { width:17px; height:17px; }
 .composer-voice .composer-voice-stop { color:var(--red); }
 .composer-voice .composer-voice-stop svg { fill:currentColor; }
+/* Live dictation shares the textarea's cell, type and wrapping. When editing
+   the native field draws the draft and caret. When following long speech
+   the preview scrolls its copy of the draft together with the new words. */
+.composer.is-dictating > textarea { height:100% !important; }
+.composer.is-dictating > textarea:not(:focus), .composer.is-dictating > textarea::placeholder { color:transparent; }
+.composer.is-dictating > textarea:focus + .dictation-preview > :first-child { visibility:hidden; }
+.dictation-preview {
+  grid-area:1 / 1 / 2 / -1; min-width:0; min-height:0; align-self:stretch; box-sizing:border-box;
+  white-space:pre-wrap; overflow-wrap:break-word; overflow:hidden; pointer-events:none; user-select:none;
+  font:14px/var(--composer-stacked-leading, 1.4) var(--sans); color:var(--ink);
+  padding:var(--composer-stacked-top) 10px 4px;
+}
+.task-compose-body.is-dictating { display:grid; grid-template-columns:minmax(0, 1fr); }
+.task-compose-body.is-dictating > textarea { grid-area:1 / 1; }
+.task-compose-body .dictation-preview { padding:13px 14px; border:1px solid transparent; max-height:320px; }
+.dictation-partial { color:var(--secondary); text-decoration:underline dotted; text-underline-offset:3px; }
+@media (max-width:720px) { .dictation-preview { font-size:16px; } }
+.composer.is-dictating .composer-mic[aria-disabled="true"] {
+  opacity:1; color:var(--accent); background:var(--accent-soft);
+}
+.composer.is-dictating .composer-voice-busy { border-color:color-mix(in srgb, currentColor 30%, transparent); border-top-color:currentColor; }
+.dictation-wave { display:flex; align-items:center; gap:2px; height:20px; }
+.dictation-wave i {
+  width:2px; height:7px; border-radius:2px; background:currentColor;
+  transform:scaleY(calc(.45 + .55 * var(--dictation-level, 0))); transition:transform var(--motion-fast) var(--motion-ease);
+}
+.dictation-wave i:nth-child(even) { height:14px; }
+.dictation-wave i:nth-child(3) { height:20px; }
+@media (prefers-reduced-motion:reduce) { .dictation-wave i { transform:none; transition:none; } }
 /* What ends the row without a button's own space around it. */
 .composer-voice > :is(.composer-voice-time, .composer-voice-words, .composer-voice-choices):last-child { margin-right:8px; }
 

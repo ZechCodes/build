@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.73.0");
+    expect(versions.current).toBe("3.74.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -558,11 +558,16 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(voiceNames.capabilities).toEqual(marks.capabilities);
     // 3.72.0 turns recordings into text on the device.
     const transcription = ["transcription", ...["cancel", "configure", "settings", "start", "status"].map((name) => `transcription.${name}`)];
-    expect(manifest.api_version).toBe("3.72.0");
-    expect(manifest.capabilities).toEqual([...voiceNames.capabilities, ...transcription].sort());
+    const jobs = readJson(`${apiDirectory}history/verbs-3.72.json`);
+    expect(jobs.api_version).toBe("3.72.0");
+    expect(jobs.capabilities).toEqual([...voiceNames.capabilities, ...transcription].sort());
     // 3.73.0 installs Build's own transcription engine.
     const engine = ["transcription.engine", ...["cancel", "install", "remove", "status"].map((name) => `transcription.engine_${name}`)];
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...engine].sort());
+    expect(manifest.api_version).toBe("3.73.0");
+    expect(manifest.capabilities).toEqual([...jobs.capabilities, ...engine].sort());
+    // 3.74.0 adds live dictation on the chosen device.
+    const live = ["transcription.live", "transcription.live_start", "transcription.live_append", "transcription.live_status", "transcription.live_cancel"];
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, ...live].sort());
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

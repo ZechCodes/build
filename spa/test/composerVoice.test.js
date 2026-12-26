@@ -104,6 +104,75 @@ describe("the composer's voice mode", () => {
     expect(part("voiceStatus").textContent).toBe("Recording");
   });
 
+  it("keeps live dictation in the typing field with one Stop and a quiet changing tail", () => {
+    part("mic").focus();
+    says({ phase: "none", live: true });
+    recorder.move({ phase: "recording", startedAt: 5_000, maxMs: 150_000 });
+    expect(part("voice").hidden).toBe(true);
+    expect(input().inert).toBe(false);
+    expect(document.activeElement).toBe(part("mic"));
+    expect(part("mic").getAttribute("aria-label")).toBe("Stop dictation");
+    expect(part("mic").getAttribute("aria-pressed")).toBe("true");
+    expect(part("mic").querySelector(".dictation-wave")).not.toBeNull();
+    input().focus();
+    input().setSelectionRange(2, 5, "backward");
+    const hear = (partial) => says({ phase: "none", live: true, settled: "First.", partial, level: .4 });
+    hear("Read");
+    const preview = root.querySelector(".dictation-preview");
+    expect(preview.textContent).toBe("a draft First. Read");
+    hear("<img> again");
+    expect(preview.querySelector("img")).toBeNull();
+    expect(preview.querySelector(".dictation-partial").textContent).toBe("<img> again");
+    expect(input().value).toBe("a draft");
+    expect([input().selectionStart, input().selectionEnd, input().selectionDirection]).toEqual([2, 5, "backward"]);
+    input().value = "edited ";
+    input().dispatchEvent(new Event("input"));
+    expect(preview.textContent).toBe("edited First. <img> again");
+    input().value = "recovered";
+    availability = OFF;
+    voice.refresh();
+    expect(preview.textContent).toBe("recovered First. <img> again");
+    part("mic").click();
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    says({ ...text.current, phase: "working" });
+    recorder.move(READY);
+    expect(voice.phase()).toBe("transcribing");
+    expect(part("voice").hidden).toBe(true);
+    expect(part("mic").getAttribute("aria-label")).toBe("Finishing dictation");
+    expect(part("mic").getAttribute("aria-disabled")).toBe("true");
+    expect(part("mic").querySelector(".composer-voice-busy")).not.toBeNull();
+    expect(document.activeElement).toBe(input());
+    says({ phase: "failed", message: "Device away" });
+    expect(root.querySelector(".dictation-preview")).toBeNull();
+    expect(part("voice").textContent).toContain("Device away");
+    expect(control("retry")).not.toBeNull();
+    expect(input().value).toBe("recovered");
+    recorder.move({});
+    expect(part("mic").hasAttribute("aria-pressed")).toBe(false);
+    expect(release).toHaveBeenCalled();
+  });
+
+  it("drops the preview and releases the expanded field with the composer", () => {
+    says({ phase: "none", live: true, partial: "Starting" });
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    expect(root.querySelector(".dictation-preview").textContent).toBe("a draft Starting");
+    voice.dispose();
+    expect(root.querySelector(".dictation-preview")).toBeNull();
+    expect(input().value).toBe("a draft");
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("announces a lost live connection without stopping the recording", () => {
+    says({ phase: "none", live: true });
+    recorder.move({ phase: "recording", startedAt: 5_000 });
+    says({ ...text.current, interrupted: true });
+    expect(part("voiceStatus").textContent).toMatch(/Still recording.*retry/);
+    expect(part("mic").getAttribute("aria-label")).toBe("Stop dictation");
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(input().inert).toBe(false);
+  });
+
   it("shows how long a limited recording can be", () => {
     recorder.move({ phase: "recording", startedAt: 5_000, maxMs: 150_000 });
     expect(part("voice").querySelector("[role=timer]").textContent).toBe("1:01 / 2:30");

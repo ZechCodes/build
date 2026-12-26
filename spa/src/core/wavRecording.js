@@ -47,12 +47,14 @@ export function wavBytes(samples, rate = WAV_RATE) {
 
 /** Decode a recording and answer it as a WAV blob. Decoding in a context of
  *  the wanted rate resamples to it. */
-export async function recordingAsWav(file, Context = globalThis.OfflineAudioContext) {
+export async function recordingAsWav(file, Context = globalThis.OfflineAudioContext, skipSamples = 0) {
   let decoded;
   try {
     decoded = await new Context(1, 1, WAV_RATE).decodeAudioData(await file.arrayBuffer());
   } catch {
     throw new Error(UNREADABLE);
   }
-  return new Blob([wavBytes(mixedToMono(decoded), decoded.sampleRate)], { type: "audio/wav" });
+  const samples = mixedToMono(decoded).subarray(skipSamples);
+  if (!samples.length && skipSamples) return null;
+  return new Blob([wavBytes(samples, decoded.sampleRate)], { type: "audio/wav" });
 }

@@ -17,6 +17,14 @@ export const transcriptionEngineAddress = (deviceId = "") => ({ deviceId, entity
 /** true or false as the machine last said, undefined when it never has. */
 export const servesTranscription = (deviceId) => deviceMethodSupport(deviceId, "transcription.start");
 
+// A missing operation makes the whole recording use the existing job path.
+const LIVE_TRANSCRIPTION = [
+  "transcription.live", "transcription.live_start", "transcription.live_append",
+  "transcription.live_status", "transcription.live_cancel",
+];
+export const servesLiveTranscription = (deviceId) =>
+  LIVE_TRANSCRIPTION.every((name) => deviceMethodSupport(deviceId, name) === true);
+
 export const TRANSCRIPTION_MODES = [
   { id: "off", label: "Off" },
   { id: "when_needed", label: "When the model can’t take audio" },

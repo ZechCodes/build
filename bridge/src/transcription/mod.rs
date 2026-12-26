@@ -25,6 +25,7 @@ pub use config::{
     SettingsStore, SettingsUpdate, SettingsView, TranscriberKind,
 };
 pub use error::{Exit, TranscribeError};
+pub(crate) use service::LiveWords;
 pub use service::{JobState, Request, TranscriptionService};
 
 use async_trait::async_trait;

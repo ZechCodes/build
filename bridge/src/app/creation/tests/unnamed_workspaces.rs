@@ -1,5 +1,4 @@
 use super::*;
-use std::path::PathBuf;
 
 fn admit_workspace(f: &Fixture, n: u128, name: Option<&str>) -> MutationRecord {
     let mut params = json!({"project_id":"proj-1","isolation":"worktree"});
@@ -131,7 +130,7 @@ fn older_and_adopted_workspace_records_are_already_named() {
         .is_none());
 }
 
-fn git_source_fixture() -> Fixture {
+pub(super) fn git_source_fixture() -> Fixture {
     let f = Fixture::new();
     {
         let app = f.state.lock().unwrap();
@@ -310,114 +309,4 @@ fn two_blank_workspace_creates_overlapping_on_one_source_both_succeed() {
     assert!(workspaces
         .iter()
         .all(|workspace| workspace.directories[0].branch.is_some()));
-}
-
-fn run_rift_creation(f: &Fixture, n: u128, method: &str, params: Value) -> MutationRecord {
-    let id = operation(n);
-    let record = admit(
-        &f.state,
-        method,
-        params,
-        WriteMetadata {
-            operation_id: id.clone(),
-            after: None,
-        },
-    )
-    .unwrap();
-    execute(&f.state, record).unwrap();
-    f.record(&id)
-}
-
-fn rift_workspace_dirs(f: &Fixture, project: &str, count: usize) -> Vec<PathBuf> {
-    let app = f.state.lock().unwrap();
-    let workspaces = app.workspaces.list(Some(project));
-    assert_eq!(workspaces.len(), count);
-    workspaces
-        .iter()
-        .flat_map(|workspace| &workspace.directories)
-        .map(|dir| {
-            assert_eq!(
-                dir.effective_isolation,
-                Some(crate::isolation::Isolation::Rift)
-            );
-            assert!(git2::Repository::open(&dir.path).is_ok(), "{dir:?}");
-            dir.path.clone()
-        })
-        .collect()
-}
-
-#[test]
-#[ignore = "requires BUILD_TEST_RIFT pointing at the pinned Rift binary and a reflink TMPDIR"]
-fn real_rift_shared_environment_survives_project_deletion() {
-    let executable = PathBuf::from(std::env::var_os("BUILD_TEST_RIFT").unwrap());
-    assert!(executable.is_absolute());
-    crate::isolation::executable::set_managed_rift(executable);
-    let mut f = git_source_fixture();
-    if let Some(path) = std::env::var_os("BUILD_TEST_RIFT_SAVE") {
-        f._root.disable_cleanup(true);
-        std::fs::write(path, f._root.path().as_os_str().as_encoded_bytes()).unwrap();
-    }
-    let first = run_rift_creation(
-        &f,
-        250,
-        "workspace.create",
-        json!({"project_id":"proj-1","name":"First workspace","isolation":"rift"}),
-    );
-    assert_eq!(first.state, "succeeded", "{first:?}");
-    let first_dirs = rift_workspace_dirs(&f, "proj-1", 1);
-    let source = f._root.path().join("home");
-    let marker = std::fs::read(source.join(".rift")).unwrap();
-    let extra = f._root.path().join("extra");
-    std::fs::create_dir(&extra).unwrap();
-    crate::git_fixture::git_in(&extra, &["init", "-b", "main"]);
-    crate::git_fixture::git_in(
-        &extra,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "initial",
-        ],
-    );
-    let second = run_rift_creation(
-        &f,
-        251,
-        "environment.create_project",
-        json!({
-            "environment_id":"env-1","name":"Sibling",
-            "added_sources":[{"path":extra}],
-            "workspace":{"name":"Second workspace","isolation":"rift"}
-        }),
-    );
-    assert_eq!(second.state, "succeeded", "{second:?}");
-    let second_project = second.execution["project_id"].as_str().unwrap();
-    let second_dirs = rift_workspace_dirs(&f, second_project, 1);
-    assert_eq!(second_dirs.len(), 2);
-    assert_eq!(rift_workspace_dirs(&f, "proj-1", 1), first_dirs);
-    assert_eq!(std::fs::read(source.join(".rift")).unwrap(), marker);
-
-    f.state
-        .lock()
-        .unwrap()
-        .dispatch(
-            "project.delete",
-            &json!({"project_id":"proj-1","confirm":true}),
-        )
-        .unwrap();
-    assert!(!first_dirs[0].exists());
-    assert_eq!(rift_workspace_dirs(&f, second_project, 1), second_dirs);
-
-    let next = run_rift_creation(
-        &f,
-        252,
-        "workspace.create",
-        json!({"project_id":second_project,"name":"After deletion","isolation":"rift"}),
-    );
-    assert_eq!(next.state, "succeeded", "{next:?}");
-    assert_eq!(rift_workspace_dirs(&f, second_project, 2).len(), 4);
-    assert_eq!(std::fs::read(source.join(".rift")).unwrap(), marker);
 }

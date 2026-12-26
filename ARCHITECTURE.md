@@ -2273,7 +2273,11 @@ delay. Wire positions count only the blocks sent; the bridge maps them back to
 the model's own positions when a reply is cut short. The model may send 128
 events/s on average, and eight seconds' worth at once after a stall. The browser
 can retain eleven 40 ms playback blocks (440 ms) to play a delayed delivery burst
-in order. Excess output is dropped and interruption clears pending playback. The rendered prefix
+in order. It starts to play once three blocks (120 ms) are waiting, and again once
+three are waiting after it ran dry, so blocks that arrive up to about 80 ms late are not
+heard as gaps. Nothing marks the end of a sound, so one with fewer blocks plays
+160 ms after its first block arrived. Nothing is reported as played while it
+waits. Excess output is dropped and interruption clears pending playback. The rendered prefix
 stops at the first gap. 1.5 seconds without fresh capture or one second without
 playback progress while audio is queued ends voice.
 

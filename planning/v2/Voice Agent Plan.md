@@ -360,9 +360,10 @@ Reset filter history on each gate change. A single serialized sender checks the 
 encoding and immediately before browser send. Keep final mic handoff in the renderer even for native IPC.
 A mute cannot retract packets already handed off. Cancel unsent native queues too.
 
-Play with a separate worklet and bounded ring, resampling to the actual output rate. Start around 40 ms,
-adapt within 20–80 ms during normal delivery and keep the 440 ms V1 cap for catch-up bursts.
-Underflow renders zeros and freezes the source cursor. Tag each
+Play with a separate worklet and bounded ring, resampling to the actual output rate. Start with
+120 ms (three blocks) waiting, or 160 ms after the first block of a shorter sound, and keep the 440 ms
+V1 cap for catch-up bursts. Underflow renders zeros, freezes the source cursor and fills the reserve
+again before playing on (#2021). Tag each
 render span with context frame interval, source interval, resampling phase, item and playback generation.
 A cut invalidates that generation, silences at the next quantum, clears queued frames and returns the
 last rendered boundary. Do not pre-schedule whole responses.

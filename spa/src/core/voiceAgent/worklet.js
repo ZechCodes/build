@@ -2,6 +2,12 @@ const PCM_RATE = 24_000;
 const BLOCK_SAMPLES = 960;
 const CAPTURE_BLOCKS = 3;
 const PLAYBACK_BLOCKS = 11;
+// Blocks come one per 40 ms, but not evenly. Playing starts, and starts again
+// after running dry, once this many are waiting.
+const RESERVE_BLOCKS = 3;
+// Nothing says that a sound is over, so one too short to fill the reserve
+// plays after this long.
+const RESERVE_WAIT_FRAMES = Math.round(0.16 * sampleRate);
 const CAPTURE_STALL_SECONDS = 1.5;
 // A microphone delivers sound a little late, so what arrives first after an
 // unmute can still be from the mute.
@@ -154,6 +160,8 @@ class VoicePlayback extends AudioWorkletProcessor {
   energy = 0;
   measuredFrames = 0;
   wasRendering = false;
+  filling = true;
+  waitedFrames = 0;
 
   constructor() {
     super();
@@ -179,6 +187,22 @@ class VoicePlayback extends AudioWorkletProcessor {
     this.phase = 0;
     this.resetMeter();
     this.wasRendering = false;
+    this.fillReserve();
+  }
+
+  fillReserve() {
+    this.filling = true;
+    this.waitedFrames = 0;
+  }
+
+  reserveReady(frames) {
+    if (!this.filling) return true;
+    if (this.queued.length < RESERVE_BLOCKS && this.waitedFrames < RESERVE_WAIT_FRAMES) {
+      if (this.queued.length) this.waitedFrames += frames;
+      return false;
+    }
+    this.filling = false;
+    return true;
   }
 
   resetMeter() {
@@ -234,7 +258,10 @@ class VoicePlayback extends AudioWorkletProcessor {
   process(_inputs, [[output]]) {
     if (this.ended) return false;
     let frame = 0;
-    while (this.queued.length && frame < output.length) frame = this.render(this.queued[0], output, frame);
+    if (this.reserveReady(output.length)) {
+      while (this.queued.length && frame < output.length) frame = this.render(this.queued[0], output, frame);
+      if (!this.queued.length) this.fillReserve();
+    }
     this.measuredFrames += frame;
     if (this.spans.some((span) => span.complete) || this.measuredFrames >= METER_INTERVAL) this.report();
     if (!frame && this.wasRendering) this.report();

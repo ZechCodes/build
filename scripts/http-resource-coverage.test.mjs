@@ -755,7 +755,8 @@ const sourceFingerprintParts = {
   "core/conversationHost.js": ["f8a53a11", "929edeec", "87def671", "b520f8d2", "69359c03", "428f6d68", "a6bb93f3", "de003f8a"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
-  "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
+  // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
+  "core/taskActionDispatch.js": ["78be13f3", "6d7cb561", "0c2fd44c", "9f780f96", "83e819e4", "046bfe2a", "efce378f", "a2201e8c"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.

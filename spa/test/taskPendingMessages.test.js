@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { sessionAnswering } from "./deviceSessionFixture.js";
 import { tileNames } from "./composerTiles.js";
 import { columns, comment as wireComment, task as wireTask } from "./trackerWireFixture.js";
 
@@ -22,13 +23,10 @@ vi.mock("../src/core/changeEvents.js", () => ({
   onBridgeGreeted: () => () => {},
   bridgeCapabilities: () => ({ changes: { subscriptions: true, kinds: ["tasks"] }, tasks: { attachments: true } }),
   watchChanges: () => ({ dispose() {} }),
+  disarmChangeEvents() {},
 }));
 const notifyError = vi.fn();
 vi.mock("../src/core/notify.js", () => ({ notifyError: (...args) => notifyError(...args) }));
-vi.mock("../src/core/deviceReconnect.js", () => ({
-  deviceSession: () => null,
-  deviceWatch: () => ({ away: () => false, reconnecting: () => false, moved: () => () => {} }),
-}));
 
 const feed = { workspaces: [], items: [] };
 const task = () => wireTask({ id: "task-1", project_id: "proj-1", number: 417, title: "Send at once", status: "in_progress",
@@ -144,6 +142,55 @@ beforeEach(async () => {
 afterEach(() => mounts.forEach((mount) => mount.dispose()));
 
 describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
+  it("keeps a send when the first session arrives during draft flush", async () => {
+    const devices = await import("../src/core/deviceContexts.js");
+    const context = devices.knownDeviceContext("dev-1");
+    const view = await open(name, { callRpc: context.rpc });
+    type(view, "Before adoption");
+    view.button().click();
+    view.submit();
+    expect(view.pending()).toEqual(["Before adoption"]);
+    // Same turn as Send. The outbox captured a sessionless device and has
+    // yet to finish its asynchronous draft write.
+    devices.adoptDeviceSession(sessionAnswering({ call }));
+    devices.adoptBridgeSelection(context, { version: "3.27.0" }, { capabilities: {} });
+    type(view, "Next draft");
+    await vi.waitFor(() => expect(listed("tasks.comment").map(([, params]) => params.body)).toEqual(["Before adoption"]));
+    await vi.waitFor(async () => expect((await savedDraft()).body).toBe("Next draft"));
+    expect(view.field().value).toBe("Next draft");
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it("returns an early reply if opening fails and never sends it on a later connection", async () => {
+    const devices = await import("../src/core/deviceContexts.js");
+    const context = devices.knownDeviceContext("dev-1");
+    const view = await open(name, { callRpc: context.rpc });
+    say(view, "Still mine");
+    await vi.waitFor(async () => expect((await savedDraft())?.body).toBe("Still mine"));
+    devices.announceDeviceTransport();
+    expect(view.pending()).toEqual(["Still mine"]);
+    devices.blockCurrentDevice("dev-1", "failed");
+    await vi.waitFor(() => expect(view.field().value).toBe("Still mine"));
+    expect(view.pending()).toEqual([]);
+    expect(notifyError).toHaveBeenCalledTimes(1);
+    devices.adoptDeviceSession(sessionAnswering({ call }));
+    say(view, "Sent explicitly");
+    await vi.waitFor(() => expect(listed("tasks.comment").map(([, params]) => params.body)).toEqual(["Sent explicitly"]));
+  });
+
+  it("does not transfer an early send to another pairing of the same device", async () => {
+    const devices = await import("../src/core/deviceContexts.js");
+    const context = devices.knownDeviceContext("dev-1");
+    const view = await open(name, { callRpc: context.rpc });
+    say(view, "Original pairing");
+    await vi.waitFor(async () => expect((await savedDraft())?.body).toBe("Original pairing"));
+    devices.retireDeviceContext("dev-1");
+    devices.adoptDeviceSession(sessionAnswering({ call }));
+    await vi.waitFor(() => expect(view.pending()).toEqual([]));
+    expect(listed("tasks.comment")).toEqual([]);
+    expect((await savedDraft()).body).toBe("Original pairing");
+  });
+
   it("is on screen, and out of the box, before anything is waited for", async () => {
     const view = await open(name);
     say(view, "Paint me now");

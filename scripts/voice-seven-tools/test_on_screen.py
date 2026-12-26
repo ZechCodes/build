@@ -35,6 +35,19 @@ class ScreenTest(unittest.TestCase):
                   "chat_panel": {"hidden": True}, "workspace_area": {"hidden": True}, "questions_on_screen": []}
         self.assertEqual(Screen(hidden).line(), "[On screen: the user has hidden what is open.]")
 
+    def test_the_list_of_chats_on_a_phone_covers_the_rest(self):
+        screen = Screen({**NEW, "in_front": "inbox", "questions_on_screen": [], "more_questions_on_screen": 0})
+        self.assertEqual(screen.line(), '[On screen: the list of chats; project "Pear" on Workshop.]')
+        self.assertEqual(screen.described(), "That's the list of chats.")
+        self.assertIsNone(screen.row("agent"))
+
+    def test_how_many_questions_wait_that_are_not_on_screen(self):
+        none = Screen({**NEW, "questions_on_screen": [], "more_questions_on_screen": 0, "requests_waiting_on_user": 2})
+        self.assertIn("No question is on screen, but 2 wait for the user elsewhere.]", none.line())
+        some = Screen({**NEW, "requests_waiting_on_user": 4})
+        self.assertIn("2 more questions are on screen. 1 more waits for the user elsewhere.]", some.line())
+        self.assertNotIn("elsewhere", Screen({**NEW, "requests_waiting_on_user": 3}).line())
+
     def test_the_project_agents_chat(self):
         shown = {**NEW, "chat_panel": {"shows": "project_thread", "id": "agent-9", "name": "Project agent", "project": "Pear"}, "agent": {"id": "agent-9", "name": "Project agent", "project": "Pear"}}
         self.assertIn('the chat with agent "Project agent" of Pear', Screen(shown).line())

@@ -86,8 +86,9 @@ class QuestionsTest(unittest.TestCase):
     def test_a_question_that_dory_was_given_in_part_is_cut(self):
         self.assertFalse(Question(RETRY).cut)
         self.assertTrue(Question({**RETRY, "request_cut": True}).cut)
-        self.assertTrue(Question({**RETRY, "request": "word " * 100}).cut)
-        self.assertTrue(Question({**RETRY, "options": ["word " * 30]}).cut)
+        for long in (Question({**RETRY, "request": "word " * 100}), Question({**RETRY, "options": ["word " * 30]})):
+            self.assertEqual((long.cut, long.may_be_answered("")), (False, False))
+            self.assertTrue(long.may_be_answered(long.aloud()))
 
     def test_what_was_read_in_full_is_not_forgotten(self):
         cut = {**MERGE, "request_cut": True, "request": "Should I"}

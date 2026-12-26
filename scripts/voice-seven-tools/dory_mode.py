@@ -809,7 +809,7 @@ class DoryMode(Pointing, Chosen):
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
         if "error" not in result: self.keep_choice(call)
-        self.questions.learn([result, *(result.get("rows") or [])])
+        self.questions.learn([result, *(result.get("rows") or []), *(result.get("requests") or [])])
         return in_words(result)
 
     @staticmethod

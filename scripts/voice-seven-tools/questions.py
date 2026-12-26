@@ -32,17 +32,19 @@ def telling(words): return {word for word in re.findall(r"[\w#]+", folded(words)
 
 
 class Question:
-    """One of them. `cut`: not all of it is known, so it can't be answered yet."""
+    """One of them. `cut`: not all of it is known, so it can't be answered yet. `long`: Dory is only given its beginning."""
     SHOWN = 400   # Characters of it that Dory is given, and of each option.
     OPTION = 80
 
     def __init__(self, row):
+        self.row = row
         self.id, self.text = row["id"], str(row.get("request", ""))
         by_task = row.get("number") and "about" not in row   # The older app gives a task's question the task's name.
         self.by = str(row.get("asked_by") or row.get("assignee" if by_task else "name") or SOMEONE)
         self.about = f"#{row['number']} {row.get('name', '')}" if by_task else str(row.get("about") or row.get("task") or "")
         self.options, self.choose = [str(option) for option in row.get("options") or []], row.get("choose", "one")
-        self.cut = bool(row.get("request_cut")) or len(self.text) > self.SHOWN or any(len(option) > self.OPTION for option in self.options)
+        self.cut = bool(row.get("request_cut"))
+        self.long = len(self.text) > self.SHOWN or any(len(option) > self.OPTION for option in self.options)
 
     @property
     def names(self):
@@ -59,6 +61,10 @@ class Question:
         number, topic = re.search(r"(?:#|\b(?:number|task) )(\d+)", folded(words)), TOPIC.search(folded(words))
         if topic and telling(topic[1]) and telling(topic[1]) <= telling(f"{self.text} {self.about}"): return True
         return any(len(name) > 3 and not name.startswith("#") and name in letters(words) for name in self.names) or bool(number) and f"#{number[1]}" in self.names
+
+    def may_be_answered(self, said):
+        """Is all of it known to Dory, or has it just been read out?"""
+        return not self.cut and (not self.long or self.was_read(said))
 
     def aloud(self):
         """As it is read out, with the options that it doesn't name itself."""
@@ -105,13 +111,17 @@ class Questions:
         """From what a tool found. What was read in full isn't replaced by a shortened one."""
         for row in rows:
             if not isinstance(row, dict) or not row.get("id") or not row.get("request"): continue
-            question, before = Question(row), self.known.get(row["id"])
+            before = self.known.get(row["id"])
+            question = Question({**{key: value for key, value in (before.row if before else {}).items() if key != "request_cut"}, **row})
             if not before or before.cut or not question.cut: self.known[question.id] = question
 
     def show(self, questions):
         """Those that are on screen now."""
         self.shown = [self.known[one.id] if one.id in self.known and one.cut and not self.known[one.id].cut else one for one in questions]
         self.known |= {one.id: one for one in self.shown}
+        return self.shown
+
+    def is_cut(self, question): return question.cut and (question.id not in self.known or self.known[question.id].cut)
 
     def called(self, name):
         """The one that Dory means; None if Build has to say which it is."""
@@ -130,5 +140,5 @@ class Questions:
 
     def may_be_meant(self, words, said):
         """The only one on screen, when "the first option" can be one of its options but they haven't heard it."""
-        likely = len(self.shown) == 1 and "?" not in said and AN_OPTION.search(folded(words)) and not self.shown[0].cut and self.shown[0].option(words)
+        likely = len(self.shown) == 1 and "?" not in said and AN_OPTION.search(folded(words)) and self.shown[0].may_be_answered(said) and self.shown[0].option(words)
         return self.shown[0] if likely else None

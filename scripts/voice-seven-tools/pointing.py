@@ -30,6 +30,7 @@ class Pointing:
 
     def begin_pointing(self):
         self.screen, self.questions, self.looked = OnScreen(self.line.call, self.note), Questions(), False
+        self.read_before = set()
 
     def look(self):
         """At the first words of a request, so that it is known when they end."""
@@ -40,7 +41,15 @@ class Pointing:
 
     async def look_at_it(self):
         await self.screen.fetch()
+        for question in self.screen.now.questions if self.screen.now else ():
+            if question.id not in self.read_before and self.questions.is_cut(question): await self.read_whole(question)
         await self.line.release()
+
+    async def read_whole(self, question):
+        """Build only gives the beginning of some questions, until each is read by itself."""
+        self.read_before.add(question.id)
+        whole = await self.screen.ask("read_task", {"task": question.id}) or {}
+        self.questions.learn([question.row, *(whole.get("requests") or [])])
 
     async def show(self, r):
         """Puts what is on screen before the user's words."""
@@ -48,7 +57,7 @@ class Pointing:
         r.screen = await self.screen.ready()
         if not r.screen: return
         self.side.names.update(r.screen.names)
-        self.questions.show(r.screen.questions)
+        r.screen.questions = self.questions.show(r.screen.questions)
         self.screen.add_to(r.message, self.memory.messages)
 
     # Without asking Dory
@@ -62,7 +71,7 @@ class Pointing:
     def answer_heard(self, r):
         """ "The second one" right after a question was read out, or the question named with its answer."""
         question = self.questions.meant(r.text, r.said)
-        option = question and not question.cut and question.chosen(r.text)
+        option = question and question.may_be_answered(r.said) and question.chosen(r.text)
         if not question and (question := self.questions.may_be_meant(r.text, r.said)): return self.say_itself(r, question.aloud())
         if not option or question.choose != "one": return None
         self.note("option", options=len(question.options))
@@ -143,7 +152,7 @@ class Pointing:
         question = meant if written_for in (None, meant) else None
         asked = meant or written_for
         if asked.cut: call.instead = CUT
-        elif not question: call.instead, r.to_ask = not_answered(asked), asked
+        elif not question or not question.may_be_answered(r.said): call.instead, r.to_ask = not_answered(asked), asked
         else: call.arguments = {"name": question.id, "answer": question.chosen(r.text) or question.option(str(call.arguments.get("answer", ""))) or call.arguments.get("answer", "")}
         self.note("answer", meant=bool(question), cut=bool(question and question.cut))
 

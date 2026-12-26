@@ -3,7 +3,7 @@
 It is fetched at the first words of a request, so that nothing has to wait for it. All names and questions in it were written by others.
 Dory reads them as information, without the square brackets that only the app's own words are in.
 """
-import asyncio, re, time
+import asyncio, json, re, time
 
 from build_side import letters
 from questions import Question, short
@@ -67,6 +67,8 @@ class Screen:
     """What Build says is open."""
 
     def __init__(self, context, waiting=()):
+        self.list_of_chats = context.get("in_front") == "inbox"   # On a phone it covers the rest.
+        if self.list_of_chats: context = {**context, **dict.fromkeys(["chat_panel", "workspace_area", *KINDS[:3]])}
         self.context = context
         self.rows = {kind: context[kind] for kind in KINDS if isinstance(context.get(kind), dict) and context[kind].get("id")}
         self.chat, self.page = seen(context.get("chat_panel")), seen(context.get("workspace_area"))
@@ -75,7 +77,7 @@ class Screen:
         shown = context["questions_on_screen"] if self.told else self.of_what_is_open(waiting)
         self.questions = [Question(row) for row in shown if row.get("id")]
         self.more = context.get("more_questions_on_screen", 0) if self.told else 0
-        self.waiting = 0 if self.told else max(len(waiting), context.get("requests_waiting_on_user") or 0)
+        self.waiting = max(max(len(waiting), context.get("requests_waiting_on_user") or 0) - len(self.questions) - self.more, 0)   # Those that are not on screen.
 
     def of_what_is_open(self, waiting):
         """Build doesn't say yet which questions can be seen, so it is those of the open chat and task."""
@@ -119,11 +121,11 @@ class Screen:
 
     # In words
     def line(self):
-        parts = [self.about_chat(), self.about_page(), self.about("project")]
+        parts = ["the list of chats" if self.list_of_chats else None, self.about_chat(), self.about_page(), self.about("project")]
         found = "; ".join(filter(None, parts)) or ("the user has hidden what is open" if self.hidden else "nothing is open")
         said = [f"On screen: {found}.", *map(self.about_question, self.questions)]
         if self.more: said.append(f"{self.more} more questions are on screen.")
-        elif not self.questions and self.waiting: said.append(f"No question is on screen, but {self.waiting} {'waits' if self.waiting == 1 else 'wait'} for the user elsewhere.")
+        if self.waiting: said.append(f"{'' if self.questions else 'No question is on screen, but '}{self.waiting} {'more ' * bool(self.questions)}{'waits' if self.waiting == 1 else 'wait'} for the user elsewhere.")
         return f"[{' '.join(said)}]"
 
     def about(self, kind):
@@ -154,6 +156,7 @@ class Screen:
         """The answer to "What's this?"."""
         chat, page = (part and plainly(part) for part in (self.about_chat(), self.about_page()))
         first, second = (chat, page) if self.front == "chat" else (page, chat)
+        if self.list_of_chats: first = "the list of chats"
         if not (first or second or self.about("project")): return "You've hidden that from me." if self.hidden else "I see nothing open on your screen."
         if first and second and self.front == "both": first = f"{first}, with {second} next to it"
         said = [f"That's {first or second or plainly(self.about('project'))}."]
@@ -189,9 +192,9 @@ class OnScreen:
             self.now = Screen(context, found.get("rows") or [])
         self.note("screen", seconds=time.monotonic() - begun, open=len(self.now.rows), questions=len(self.now.questions), told=self.now.told)
 
-    async def ask(self, tool):
+    async def ask(self, tool, arguments=None):
         for _ in range(TRIES):
-            answer = await self.use(tool, "{}", ANSWER)
+            answer = await self.use(tool, json.dumps(arguments or {}), ANSWER)
             if answer is None or answer.get("error") != "dropped": break
         else: return None  # The user went on talking over a reply, which says nothing about Build.
         if answer and "error" not in answer: return answer

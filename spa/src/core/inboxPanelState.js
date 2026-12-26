@@ -1,14 +1,16 @@
 // A tab keeps its own side panel. Only an actual change publishes a default
 // for the next window, so reloading a background tab cannot steal that place.
 import { App } from "../appState.js";
-import { openConversation, selectedConversationKey, selectedTask, subscribeConversation } from "./conversationHost.js";
+import {
+  openConversation, selectedConversationKey, selectedProjectsOrigin, selectedTask, subscribeConversation,
+} from "./conversationHost.js";
 import { deviceKey, routeProjectKey } from "./deviceKey.js";
 import { deviceFeedNow } from "./feedRows.js";
 import { chatRowKey, everyAgentRow, taskConversationKey, TASK_ROW } from "./inboxConversations.js";
 import { layoutState, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { initialUiState, uiAddress, updateUiState, writeTabUiState } from "./localUiState.js";
 import { hasChatPlace, takePushOpenMark } from "./router.js";
-import { chosenChat, releaseChat } from "./shell.js";
+import { chosenChat, openChatRoute, releaseChat } from "./shell.js";
 import { readTasksRecord } from "./trackerCache.js";
 
 const ADDRESS = uiAddress({ view: "inbox", kind: "layout", sub: "panel" });
@@ -21,22 +23,26 @@ function selection() {
   const chat = chosenChat();
   if (!chat?.agentId) return null;
   const { deviceId, projectId } = chat.route;
-  return { deviceId, projectId, agentId: chat.agentId };
+  return { deviceId, projectId, agentId: chat.agentId, preservePageRoute: chat.preservePageRoute };
 }
 
 function panelState() {
   const { face, open, effective } = layoutState();
-  return { face, visible: effective !== "workspace" || open, selection: selection() };
+  return { face, visible: effective !== "workspace" || open, selection: selection(), fromProjects: Boolean(selectedProjectsOrigin()) };
 }
 
-// Back keeps the chat mounted and can leave its agent in the URL. Only a
-// reload of that same place may restore the list over a named conversation.
-function explicitLink({ value, fromTab }) {
+// Back, a Projects row and an author link can all leave a different chat
+// in the URL. Compare the link with this tab's previous URL, independently
+// of the panel selection. Never copy a page URL into the browser default.
+function pageChat() {
   const route = App.route.route || App.route;
-  if (fromPush || route.newAgent || route.agentView) return true;
-  if (!hasChatPlace(route)) return false;
-  const saved = value?.selection;
-  return !fromTab || saved?.agentId !== route.agent || routeProjectKey(saved) !== routeProjectKey(route);
+  if (!hasChatPlace(route)) return null;
+  return JSON.stringify([routeProjectKey(route), route.workspaceId, route.agent, route.agentView, route.newAgent]);
+}
+
+function explicitLink({ value, fromTab }) {
+  const link = pageChat();
+  return fromPush || (link !== null && (!fromTab || value.link !== link));
 }
 
 async function cachedRow({ deviceId, projectId, agentId, taskId }) {
@@ -50,9 +56,18 @@ async function cachedRow({ deviceId, projectId, agentId, taskId }) {
   return { ...row, key: taskConversationKey(row) };
 }
 
+function restoreSelection(saved, row) {
+  if (!row) return releaseChat();
+  if (saved.fromProjects) {
+    const projectOrigin = { key: row.key, projectKey: row.projectKey };
+    return openConversation(row, { focus: false, projectOrigin });
+  }
+  if (saved.selection.preservePageRoute) return openChatRoute(row.route, { preservePageRoute: true });
+  if (row.key !== selectedConversationKey()) openConversation(row, { focus: false });
+}
+
 function restorePanel(saved, row) {
-  if (row && row.key !== selectedConversationKey()) openConversation(row, { focus: false });
-  if (!row) releaseChat();
+  restoreSelection(saved, row);
   const face = row && saved.face === "detail" ? "detail" : "list";
   revealFace(face, { still: true });
   if (!saved.visible) setPanelOpen(false);
@@ -66,7 +81,7 @@ function rememberPanel(epoch, publish) {
     const signature = JSON.stringify(next);
     if (signature === previous) return;
     previous = signature;
-    writeTabUiState(ADDRESS, next);
+    writeTabUiState(ADDRESS, { ...next, link: pageChat() });
     if (share) void updateUiState(ADDRESS, () => next, () => epoch === App.accountEpoch);
   };
   save(publish);

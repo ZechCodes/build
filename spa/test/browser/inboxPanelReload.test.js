@@ -23,20 +23,20 @@ async function seed(page, basePath) {
 }
 
 // Boot the real gate with only what the previous document left on disk.
-async function boot(page, basePath) {
+async function boot(page, basePath, { closed = false } = {}) {
   await page.route("**/api/devices", route => route.abort());
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, {
-    gate: "src/views/gate.js", app: "src/app.js", layout: "src/core/layoutController.js",
-    cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js", router: "src/core/router.js",
+    gate: "src/views/gate.js", app: "src/app.js", host: "src/core/conversationHost.js",
+    cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
   }, basePath);
-  return page.evaluate(async () => {
+  return page.evaluate(async closed => {
     const { app, gate } = window.__layoutModules;
     app.initRouter();
     const first = new Promise(resolve => {
       function frame() {
         const panel = document.querySelector("#side-panel");
-        if (!document.body.dataset.layout || !panel.checkVisibility({ visibilityProperty: true })) {
+        if (!document.body.dataset.layout || (!closed && !panel.checkVisibility({ visibilityProperty: true }))) {
           requestAnimationFrame(frame);
           return;
         }
@@ -47,7 +47,7 @@ async function boot(page, basePath) {
     });
     await gate.boot();
     return first;
-  });
+  }, closed);
 }
 
 async function reload(page, basePath) {
@@ -110,5 +110,45 @@ it("gives an explicit agent link precedence, remembers Back on that page, and ho
     expect((await reload(page, basePath)).slice(0, 2)).toEqual(["one", "list"]);
     await page.evaluate(hash => history.replaceState(null, "", hash), hash + "&from=push");
     expect(await reload(page, basePath)).toEqual(["one", "detail", "agent"]);
+  }, wide);
+}, 60_000);
+
+it("reopens an installed phone app on the chat and remembers closing its floating panel", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    await page.locator(agent).tap();
+    await message(page).waitFor();
+    const fresh = await page.context().newPage();
+    await fresh.goto(page.url());
+    expect(await boot(fresh, basePath)).toEqual(["workspace", "detail", "agent"]);
+    await message(fresh).waitFor();
+    await fresh.getByRole("button", { name: "Close chat" }).tap();
+    await fresh.reload();
+    await boot(fresh, basePath, { closed: true });
+    expect(await fresh.locator("#side-panel").getAttribute("inert")).not.toBeNull();
+    await fresh.locator("#inbox-open").tap();
+    await message(fresh).waitFor();
+    await back(fresh).tap();
+    expect((await reload(fresh, basePath)).slice(0, 2)).toEqual(["workspace", "list"]);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 60_000);
+
+it("keeps the discussion opened from Projects even if the page behind it names a different chat", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    const hash = `#/device/${WATCH_DEVICE}/project/${WATCH_PROJECT}?agent=watched-project-agent`;
+    await page.evaluate(hash => history.replaceState(null, "", hash), hash);
+    await reload(page, basePath);
+    await message(page).waitFor();
+    await page.evaluate(([deviceId, projectId, taskId]) => {
+      const projectKey = `${deviceId}/${projectId}`;
+      const key = `task:${JSON.stringify([projectKey, taskId])}`;
+      window.__layoutModules.host.openConversation({ key, deviceId, projectId, projectKey, taskId, kind: "task" },
+        { projectOrigin: { key, projectKey } });
+    }, [WATCH_DEVICE, WATCH_PROJECT, ASK_TASK]);
+    await discussion(page).waitFor();
+    expect(await reload(page, basePath)).toEqual(["one", "detail", "task"]);
+    await discussion(page).waitFor();
+    expect(new URL(page.url()).hash).toBe(hash);
   }, wide);
 }, 60_000);

@@ -6738,9 +6738,10 @@ reads. Each harness's exact bytes for each scenario are pinned in
 
 ### Transcription
 
-A machine can turn a recording into text for the message field (#556). Its owner
-chooses when (`off`, the default, `when_needed` for a model that cannot take
-audio, or `always`) and by what. The code is `bridge/src/transcription/`; the
+A machine can turn a recording into text for the message field (#556). It takes
+recordings only while its own switch is on: when (`off`, the default, `when_needed` for a model that cannot take
+audio, or `always`), and by what. Which machine the app asks is each browser's
+choice, `chosenTranscription.js` (#673). The code is `bridge/src/transcription/`; the
 wire is `bridge/src/api/v1/transcription.rs`, and `transcription_engine.rs`
 beside it for the engine below.
 
@@ -10279,7 +10280,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
-| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js` |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js`; when and on which device in `chosenTranscription.js`, `transcriptionChoice.js` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
@@ -10880,14 +10881,22 @@ a `standalone` submission in `chatRepository.js`. That takes the files and the
 viewing context, and leaves the words and their secrets as the draft. Refused,
 it is kept as a failed message beside the draft, never put over it.
 
-Where the recipient's machine turns recordings into text (its `transcription`
-settings, cached per device by `transcriptionSettings.js`), Stop starts that
-instead. `wavRecording.js` has the browser decode its own recording, WebM or
+Where recordings become text, Stop starts that instead. When they do and which
+device does it is one choice in App settings › Transcription for every chat and
+task, whichever device they are on (#673). `transcriptionChoice.js` keeps it per
+account in this browser, and `chosenTranscription.js` turns it into the calls of
+that one device. Until something is chosen, each chat goes by its own device's
+`transcription` settings, cached per device by `transcriptionSettings.js`. A
+chosen device that is away, too old, unpaired or not set up fails the recording
+and is named; no other device is ever asked. Choosing a device that is off turns
+it on there, which reaches browsers with nothing chosen, so the page says so
+first and holds the choice until it has. While the choice is still being
+read, nothing is decided and the recording waits. `wavRecording.js` has the browser decode its own recording, WebM or
 MP4, and write 16 kHz mono WAV. `transcriptionJob.js` runs the job on the
 machine. `recordingText.js` holds one recording's text per recorder, so leaving
 the view loses neither. `voiceMessage.js` then puts the text after the draft, as
 if typed, and gives the recording up. A failed one keeps the recording, with the
-reason, Retry and Discard. Such a recording stops itself at 2:30, which the
+reason, Retry and Discard, and Use the sound where the recipient can hear it. Such a recording stops itself at 2:30, which the
 timer shows. An older bridge has no `transcription` capability and changes
 nothing. The microphone is hidden only when the recipient can neither hear a
 recording nor have it made into text, and never while one is being transcribed
@@ -10896,15 +10905,21 @@ machine has listed its models, because a recording is then usable either way:
 once the list arrives it is sent as sound or turned into text.
 
 The new task form (`taskComposer.js`) has nobody to listen, so it mounts
-`voiceMessage.js` without a `deliver`: there is a microphone only where the
-machine the task is filed on turns recordings into text, and the text joins the
-description. The recording is never one of the task's files, and the task cannot
+`voiceMessage.js` without a `deliver`: there is a microphone only where
+recordings become text, and the text joins the description. The recording is never one of the task's files, and the task cannot
 be filed while one is under way, being transcribed or failed. Closing the form
 stops the microphone and keeps the recording in this page's memory, so its text
 joins the draft's description when the form is opened again. Cancel asks first, then throws
-both away. `transcriptionPanel.js` is the
-settings category, and `transcriptionEngine.js` its part for the built-in
-engine: what it costs, then downloading, cancelling and removing it. Its cached
+both away.
+
+`views/appSettings/transcription.js` is the settings category. Before it saves a
+device it makes sure that device takes recordings: a switch that is off is moved
+to `when_needed`, never `always`, because browsers with nothing chosen go by it,
+and one already on is left alone. If that fails the choice is not saved. The
+chosen device's own setup stands beneath, in `transcriptionPanel.js`, which
+never sends a mode. Old `#/device/<id>/settings/transcription` links and device
+settings search lead to this page. `transcriptionEngine.js` is its part for the
+built-in engine: what it costs, then downloading, cancelling and removing it. Its cached
 status is asked for again each second while an install runs.
 
 ### Copy buttons and code wrapping (#481)

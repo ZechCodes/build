@@ -1,5 +1,3 @@
-import { App } from "../../appState.js";
-import { authenticatedAccountId } from "../accountIdentity.js";
 import { uiAddress, updateUiState } from "../localUiState.js";
 import { readUiRecord, subscribeUiRecords } from "../localUiStore.js";
 import { isVoiceModelName } from "./descriptor.js";
@@ -13,13 +11,6 @@ const pendingListeners = new Set();
 
 export const voiceSettingsAddress = (accountId) =>
   uiAddress({ view: "account", entityId: accountId, kind: "voice-agent" });
-
-export function captureVoiceSettingsAccount() {
-  const id = authenticatedAccountId();
-  if (!id) return null;
-  const epoch = App.accountEpoch;
-  return { id, current: () => App.accountEpoch === epoch && authenticatedAccountId() === id };
-}
 
 function providerChoice(provider) {
   const { deviceId, model } = provider ?? {};

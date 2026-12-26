@@ -30,8 +30,9 @@ const APPLIES = {
   when_needed: (hears) => hears === false,
 };
 
-export const recordingBecomesText = (settings, hears) =>
-  settings?.ready === true && APPLIES[settings.mode]?.(hears) === true;
+export const modeApplies = (mode, hears) => APPLIES[mode]?.(hears) === true;
+
+export const recordingBecomesText = (settings, hears) => settings?.ready === true && modeApplies(settings.mode, hears);
 
 /** This machine's calls, on whichever connection it has when each is made. One
  *  the app holds no context for is refused, not given a context: an empty one

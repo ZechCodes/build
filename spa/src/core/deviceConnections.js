@@ -17,6 +17,9 @@ function activePath(context) {
   return customHttpSources.has(session.transportSource) ? "custom" : null;
 }
 
+/** Whether a device is reached over hosted HTTPS now, which Cloudflare can read. */
+export const isOnHostedHttps = (deviceId) => activePath(openedContext(deviceId)) === "tunnel";
+
 function idleLabel(device) {
   if (isPairingConnecting(device)) return "Connecting…";
   if (!settingsAvailable(device)) return "Offline";

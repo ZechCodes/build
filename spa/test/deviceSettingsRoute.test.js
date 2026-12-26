@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { appSettingsRoute } from "../src/core/appSettingsRoute.js";
 import {
   DEVICE_SETTINGS_CATEGORIES, deviceProjectSettingsRoute, deviceProjectsRoute, deviceSettingsCategory, deviceSettingsRoute,
   isDeviceSettingsIndex, openDeviceProject, sameDeviceProject, sameDeviceSettings,
@@ -26,6 +27,10 @@ describe("links to a device's settings", () => {
 
   it("opens the first category for one nobody offers", () => {
     expect(routeFromHash("#/device/d/settings/nope")).toEqual({ name: "device", id: "d", section: "general" });
+  });
+
+  it("sends an old Transcription link to App settings, which holds it now", () => {
+    expect(routeFromHash("#/device/d/settings/transcription")).toEqual(appSettingsRoute("transcription"));
   });
 
   it("knows one device's settings from another's", () => {
@@ -77,8 +82,14 @@ describe("searching a device's settings", () => {
     expect(names("zzz")).toEqual([]);
   });
 
+  it("says where Transcription went", () => {
+    for (const query of ["transcription", "whisper", "recordings"]) {
+      expect(searchDeviceSettings(query)).toMatchObject([{ trail: "App settings", place: "Transcription", route: appSettingsRoute("transcription") }]);
+    }
+  });
+
   it("covers every category, each setting in one of them only", () => {
-    const entries = deviceSettingsEntries();
+    const entries = deviceSettingsEntries().filter(({ place }) => !place);
     expect(new Set(entries.map(({ category }) => category))).toEqual(new Set(DEVICE_SETTINGS_CATEGORIES.keys()));
     expect(new Set(entries.map(({ name }) => name)).size).toBe(entries.length);
   });

@@ -842,16 +842,20 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
   "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
+  // #673: literal transcription.settings, and transcription.configure with a mode when the
+  // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
+  "core/chosenTranscription.js": ["f6194f51", "2c0f90d4", "f3d1f9aa", "812fee57", "a2bed2b3", "75b6e1b4", "84357680", "108feae7"],
   // #557: literal transcription.engine_status, install, cancel and remove for the mounted device.
-  "core/transcriptionEngine.js": ["3eb028e9", "6486ae5a", "2486d2bf", "c3b239e8", "df464b58", "77bbffc3", "299721c1", "80017192"],
+  "core/transcriptionEngine.js": ["6722b86c", "9aae5702", "0eecc261", "8f1295f7", "904552e8", "ffd1e824", "6b6fa1e2", "4f44668d"],
   // #556: literal transcription.start, status and cancel on the caller it is given.
   "core/transcriptionJob.js": ["72b43e1a", "9a7248d4", "7aabfe9a", "144ff87b", "71d16fc9", "680cf6f5", "9de93396", "168d071a"],
   // #556: literal transcription.configure for the mounted device; its Test goes through transcriptionJob.js.
   // #557: hands that caller to transcriptionEngine.js.
-  "core/transcriptionPanel.js": ["9a56029a", "7919129a", "2722fff3", "57996343", "14322dca", "d96464ef", "d9da1f0c", "085d83a7"],
+  // #673: sets up the device chosen in App settings and never sends its mode.
+  "core/transcriptionPanel.js": ["b62b0a46", "8a6458d3", "d63cbfae", "f71a4816", "defbcbee", "bf73d230", "c6e6cec8", "f83299b5"],
   // #556: literal transcription.settings, and one device-bound caller.
   // #557: the watcher is shared; transcriptionEngine.js gives it its own literal read.
-  "core/transcriptionSettings.js": ["f5fc097c", "8efd5960", "a513cd22", "2d8d6e34", "bd474592", "cc864453", "3063cef3", "6b5d3ef6"],
+  "core/transcriptionSettings.js": ["68396dcd", "72476181", "13eeb8e4", "de83dd8f", "21446418", "31a1d79b", "f1903c3a", "ea10c976"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.

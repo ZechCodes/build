@@ -5,6 +5,7 @@ export const APP_SETTINGS_CATEGORIES = new Map([
   ["notifications", "Notifications"],
   ["new-work", "New work"],
   ["voice-agent", "Voice agent"],
+  ["transcription", "Transcription"],
   ["devices", "Devices & keys"],
   ["environments", "Environments"],
   ["archive", "Archived work"],

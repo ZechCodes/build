@@ -18,6 +18,7 @@ from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts th
 from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
 from hearing import SECOND, Hearing
+from lag import Lag
 from line import Line
 from voice import Voice
 from which import about, called, in_speech, picked, question, undecided
@@ -73,7 +74,7 @@ class Request:
         self.answers = False         # The last thing said was a question.
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
-        self.unfinished = False      # Muted too soon to know that this was all, so nothing is sent or changed for it.
+        self.broken_off = None       # Why it isn't known whether this was all: one of D.BROKEN_OFF. Nothing is sent or changed for it.
         self.back = bool(W.TAKEN_BACK.search(raw))
         self.message, self.prefix, self.task, self.aside = None, "", None, None
         self.spoken_at = time.monotonic()
@@ -117,7 +118,8 @@ def in_words(result):
 class DoryMode:
     def __init__(self, to_app, _, note, helpers):
         self.note, self.helpers = note, helpers
-        self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers.hear)
+        self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers)
+        self.lag = Lag(helpers)
         self.voice = Voice(self.line, helpers.speak, note)
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
@@ -148,7 +150,7 @@ class DoryMode:
 
     async def close(self):
         self.helpers.leave()
-        self.note("listened", words=self.hearing.words)
+        self.note("listened", words=self.hearing.words, behind=round(self.lag.worst, 1), losses=self.lag.losses)
         tasks = list(self.tasks)
         for task in tasks: task.cancel()
         await asyncio.gather(*tasks, self.voice.close(), return_exceptions=True)
@@ -159,6 +161,7 @@ class DoryMode:
         if kind == "input_audio_buffer.append":
             said = self.hearing.text
             if self.hearing.on_sound(base64.b64decode(message["audio"])): self.muted(said)
+            if seconds := self.hearing.opened(): self.note("opened", seconds=round(seconds, 2))
         elif kind == "session.update": await self.set_up(message["session"])
         elif kind == "conversation.item.create": self.take_item(message["item"])
         elif kind == "response.create":
@@ -193,19 +196,37 @@ class DoryMode:
 
     def muted(self, said):
         """If the user may not have finished, everything since the last request is dropped, and nothing more is sent or changed for that one."""
-        r = self.current
-        self.note("muted", quiet=self.hearing.rest / SECOND, dropped=self.hearing.unfinished)
+        self.note("muted", quiet=self.hearing.rest / SECOND, dropped=self.hearing.unfinished, faded=self.hearing.faded, playing=self.voice.playing)
         if not self.hearing.unfinished: return
-        self.held, self.owned_up = "", False
-        if r: r.unfinished = True
-        if r and r.open:
-            self.stop_work()
-            self.forget(r)
-            self.prefix, self.current = r.prefix, None
-            self.own_up()
+        self.owned_up = self.hearing.lost = False
+        if self.break_off("unfinished"): self.own_up()
         else: self.dropped(said)
 
-    def on_words(self, words, ended): self.dropped(self.hearing.on_words(words, ended))
+    def break_off(self, why):
+        """More was said than is known. True when a request is dropped for it. One that was answered already is only kept from changing anything."""
+        self.held, r = "", self.current
+        if r: r.broken_off = why
+        if not (r and r.open): return False
+        self.stop_work()
+        self.forget(r)
+        self.prefix, self.current = r.prefix, None
+        return True
+
+    def on_words(self, words, ended):
+        dropped = self.hearing.on_words(words, ended)
+        if not self.hearing.lost: self.dropped(dropped)
+
+    def missed(self, seconds):
+        """Parakeet was too far behind, so what was said in the last seconds isn't heard, and what it belongs to is dropped."""
+        lost = self.hearing.missed(seconds)
+        self.note("fell_behind", seconds=round(seconds, 1), dropped=lost)
+        if lost: self.break_off("not_heard")
+
+    def say_missed(self):
+        """Once Parakeet hears again and the user has finished, they are asked for it again."""
+        if self.lag.lost_at or not self.hearing.finished() or self.voice.busy: return
+        self.hearing.lost = False
+        self.voice.say(D.MISSED)
 
     def dropped(self, words):
         """Words said right before a mute, some of which come only after it."""
@@ -239,12 +260,14 @@ class DoryMode:
 
     def is_echo(self, text):
         if self.voice.playing: return D.echoes(text, self.voice.said())
-        return len(D.folded(text)) > 2 and time.monotonic() - self.voice.ended_at < ECHO and D.echoes(text, self.voice.said(), ended=True)
+        return len(D.folded(text)) > 2 and time.monotonic() - self.hearing.late() - self.voice.ended_at < ECHO and D.echoes(text, self.voice.said(), ended=True)
 
     def ignore(self, why):
         self.note("not_taken", why=why, words=len(self.hearing.take().split()))
 
     def step(self):
+        if seconds := self.lag.lost(): self.missed(seconds)
+        if self.hearing.lost: self.say_missed()
         text, r = self.hearing.text, self.current
         self.tell_talking(text)
         if text and self.voice.playing and not (r and r.open and text == r.raw): return self.talked_over(text)
@@ -767,10 +790,10 @@ class DoryMode:
             r.changed.add((tool, text))
             return {"error": "already_done", "hint": "This was already done before, and the user didn't ask for it a second time. Tell them that it was."}
         if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
-        while not r.unfinished and not self.settled(r): await asyncio.sleep(TICK)
-        if r.unfinished:
-            self.note("not_changed", tool=tool, why="muted")
-            return {"error": "unfinished", "hint": D.UNFINISHED}
+        while not r.broken_off and not self.settled(r): await asyncio.sleep(TICK)
+        if r.broken_off:
+            self.note("not_changed", tool=tool, why=r.broken_off)
+            return {"error": r.broken_off, "hint": D.BROKEN_OFF[r.broken_off]}
         call.sent_at = time.monotonic()
         r.changed.add((tool, text))
         self.close_request(r)

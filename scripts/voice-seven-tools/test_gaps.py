@@ -38,4 +38,16 @@ class Late(unittest.TestCase):
         self.assertEqual(gaps.facts(), {"pieces": 1, "late": 0, "worst": 0, "by_speech": 0, "within": 0, "least": None})
 
 
+class Making(unittest.TestCase):
+    def needed(self, *times):
+        """For pieces of 80 ms that come at these times."""
+        making = G.Making()
+        for at in times: making.piece(PIECE, at)
+        return round(making.needed, 3)
+
+    def test_a_sentence_that_is_made_faster_than_it_is_heard_needs_nothing(self): self.assertEqual(self.needed(5, 5.05, 5.1, 5.15), 0)
+    def test_slow_all_the_way(self): self.assertEqual(self.needed(5, 5.1, 5.2, 5.3), .06)
+    def test_one_long_wait_after_a_fast_beginning(self): self.assertEqual(self.needed(5, 5.05, 5.1, 5.6, 5.65), .36)
+
+
 if __name__ == "__main__": unittest.main()

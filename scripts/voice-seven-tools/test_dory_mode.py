@@ -1,10 +1,12 @@
 """The Dory mode against stand-ins for the bridge, Parakeet, Dory and the speech model: `python -m unittest test_dory_mode`."""
 import asyncio, base64, json, time, unittest
+from unittest import mock
 
 import chime
 import dory_mode as M
 import dory_words as D
 import hearing as H
+import lag
 import line as L
 import voice as V
 import whom
@@ -25,6 +27,7 @@ AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Wo
 
 class Sound:
     """A sentence that lasts `seconds`."""
+    needed = 0
 
     def __init__(self, seconds): self.samples, self.left, self.stopped = 0, seconds, False
     def stop(self): self.stopped = True
@@ -37,12 +40,14 @@ class Sound:
 
 class Helpers:
     """Dory answers with what the test has written down for the last thing it reads."""
+    behind, heard, starts = 0, 100, 0
 
     def __init__(self):
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
         self.lasts, self.thinks, self.aside_thinks = .1, .01, .01
 
     def listen(self, listener): self.listener = listener
+    def start_again(self): self.behind, self.heard, self.starts = 0, 0, self.starts + 1
     def leave(self): self.listener = None
     def hear(self, sound): pass
     def alive(self): return self.up
@@ -736,6 +741,46 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         for _ in range(round(seconds / .04)): await self.mode.from_app(SOFT)
         await self.mode.from_app(MUTED)
 
+    async def test_a_request_that_parakeet_missed_some_of_is_dropped_and_asked_for_again(self):
+        self.message()
+        await self.hear("Tell Paper Mill to run", True)
+        await asyncio.sleep(.15)
+        self.helpers.behind = 5.5  # The user went on, but that isn't heard yet.
+        await asyncio.sleep(.05)
+        await self.hear("not the old ones", True)
+        await asyncio.sleep(.5)
+        self.assertEqual((self.helpers.starts, self.helpers.spoken), (1, []), "Parakeet hasn't caught up.")
+        self.helpers.heard = 100
+        await self.until(lambda: self.helpers.spoken)
+        await asyncio.sleep(.5)
+        self.assertEqual((self.changes(), self.helpers.spoken, len(self.helpers.read)), ([], [D.MISSED], 1))
+        self.assertEqual(self.facts("fell_behind"), [{"seconds": 5.5, "dropped": True}])
+        await self.hear("Tell Paper Mill to run the tests.", True)
+        await self.until(self.changes)
+
+    async def test_nothing_is_asked_for_again_when_nobody_spoke_while_parakeet_was_behind(self):
+        self.message()
+        self.mode.hearing.loud_at = time.monotonic() - 7
+        self.helpers.behind = 5.5
+        await asyncio.sleep(.05)
+        self.helpers.heard = 100
+        await self.ask("Tell Paper Mill to run the tests.")
+        self.assertEqual((self.changes(), self.facts("fell_behind")), (["send_instruction"], [{"seconds": 5.5, "dropped": False}]))
+
+    async def test_nothing_is_sent_while_words_may_still_come(self):
+        self.message()
+        await self.hear("Tell Paper Mill to run the tests")
+        self.helpers.behind = 3.0
+        await asyncio.sleep(.8)
+        self.assertEqual((self.changes(), self.helpers.read), ([], []))
+        self.helpers.behind = .2
+        await self.until(self.changes)
+
+    async def test_the_conversation_ends_when_parakeet_never_catches_up(self):
+        self.expect_end = True
+        self.helpers.behind = 5.5
+        with mock.patch.object(lag, "PATIENCE", .2), self.assertRaisesRegex(RuntimeError, "keep up"): await asyncio.wait_for(self.running, 2)
+
     async def test_what_was_said_right_before_muting_is_dropped(self):
         for gap in (0, .04, .16, .28):  # In a word, on a soft sound, and between two words.
             self.message()
@@ -805,7 +850,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.closes_after(.6)
         await self.until(lambda: self.count("answered"))
         await asyncio.sleep(1.0)
-        self.assertEqual((self.changes(), self.facts("not_changed")), ([], [{"tool": "send_instruction", "why": "muted"}]))
+        self.assertEqual((self.changes(), self.facts("not_changed")), ([], [{"tool": "send_instruction", "why": "unfinished"}]))
         self.assertEqual(self.chimes(), 0)
         self.assertEqual(self.helpers.spoken[-1], D.UNFINISHED)
 

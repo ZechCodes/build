@@ -16,6 +16,7 @@ def call(name, /, **arguments): return {"name": name, "arguments": arguments}
 
 class Ears:
     """Parakeet and Needle: says what the test tells it to."""
+    behind = 0
 
     def __init__(self): self.sound, self.chosen, self.held, self.nothing, self.asked, self.thinks = b"", {}, {}, set(), [], .01
     def listen(self, listener): self.listener = listener

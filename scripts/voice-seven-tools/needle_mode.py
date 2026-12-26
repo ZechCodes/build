@@ -17,6 +17,7 @@ import array, asyncio, base64, json, re, time
 from collections import deque
 
 import helpers, needle_words as W
+from lag import BEHIND, TOO_FAR
 from build_side import UNSURE, Side, closest, folded, places
 
 LOUD = .01          # Sound above this is taken as somebody talking.
@@ -274,6 +275,7 @@ class NeedleMode:
                 if self.request: self.miss(self.request.text)
                 self.drop_request()
                 self.deaf_until = time.monotonic() + 1
+        if self.helpers.behind > BEHIND: raise RuntimeError(TOO_FAR)
         self.helpers.hear(sound)
 
     def miss(self, text):

@@ -1,7 +1,11 @@
 """Sound without gaps: whole blocks for the bridge, and a count of what came too late."""
 import time
+from collections import deque
 
-from line import BLOCK, PIECE
+from line import BLOCK, PIECE, RATE
+
+LONGEST = 1.5   # Seconds of sound that a sentence waits for at most before it begins.
+MARGIN = .08
 
 
 async def whole(pieces):
@@ -14,6 +18,41 @@ async def whole(pieces):
             yield rest[:some]
             rest = rest[some:]
     if rest: yield rest.ljust(size, b"\0")
+
+
+class Making:
+    """How much of a sentence should have been made before it began, for it to play without a gap."""
+
+    def __init__(self): self.began, self.made, self.needed = None, 0.0, 0.0
+
+    def piece(self, samples, now):
+        if self.began is None: self.began = now
+        self.needed = max(self.needed, now - self.began - self.made)
+        self.made += samples / RATE
+
+
+class Reserve:
+    """When the speech model was too slow for one of the last sentences, the next ones wait until enough of them is made. A pause between
+    sentences sounds better than one within a word. The first slow sentence of a busy time still has its gaps."""
+
+    def __init__(self): self.lately = deque(maxlen=4)
+
+    def enough(self):
+        needed = max((sound.needed for sound in self.lately), default=0)
+        return min(LONGEST, needed + MARGIN) if needed else 0
+
+    async def filled(self, sound, left):
+        """The pieces of `sound`. `left()`: seconds that are still to be heard of what was said before."""
+        enough, held, made = self.enough(), [], 0.0
+        self.lately.append(sound)
+        async for piece in sound:
+            held.append(piece)
+            made += len(piece) / 2 / RATE
+            if made + left() < enough: continue
+            enough = 0
+            for one in held: yield one
+            held = []
+        for one in held: yield one
 
 
 class Gaps:

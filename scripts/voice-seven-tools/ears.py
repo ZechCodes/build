@@ -2,19 +2,21 @@
 
 Reads 16-bit sound at 24,000 samples a second from standard input, each piece after its length in four bytes. Writes a line of JSON
 whenever something changed: the words since the last end mark, whether an end mark came, and up to which moment of the sound it has
-listened. `n` counts the conversations: a length of 0 begins a new one. Nothing is kept: sound and words are dropped once they are used.
+listened, which it also says every so often without words. `n` counts the conversations: a length of 0 begins a new one, and what
+is left of the one before is dropped. Nothing is kept: sound and words are dropped once they are used.
 """
-import json, logging, os, struct, sys, time, warnings
+import functools, json, logging, os, queue, struct, sys, threading, time, warnings
 
 RATE_IN, RATE = 24_000, 16_000
 STILL = .003       # Quieter than this is taken as silence.
 REST = 3.0         # After this much silence there is nothing left to hear, so it stops working until there is sound again...
 BEFORE = .5        # ...and then starts with the last half second.
+TELL = .2          # It says how far it is at least this often.
 
 
 def load(path):
     import torch
-    torch.set_num_threads(8)
+    torch.set_num_threads(4)
     from nemo.utils import logging as nl
     nl.setLevel(logging.ERROR)
     import nemo.collections.asr as A
@@ -86,45 +88,80 @@ class Ears:
             yield words, ended
 
 
+class Listening:
+    """One conversation's sound on its way through the model. `say` writes a line."""
+
+    def __init__(self, ears, say):
+        self.ears, self.say = ears, say
+        self.taken, self.told, self.still, self.resting = 0, 0, REST, True  # Samples, samples, seconds.
+        self.last, self.recent, self.shrink = "", [], None
+
+    def take(self, x):
+        import numpy as np
+        self.taken += len(x)
+        self.still = 0 if np.sqrt((x ** 2).mean()) > STILL else self.still + len(x) / RATE_IN
+        if self.resting: x = self.wake(x)
+        if x is not None: self.hear(x)
+        if self.taken - self.told >= TELL * RATE_IN: self.tell()
+
+    def tell(self, **words):
+        self.told = self.taken
+        self.say(until=self.taken, **words)
+
+    def wake(self, x):
+        """All that is to be heard once there is sound again; None until then."""
+        import numpy as np, soxr
+        self.recent.append(x)
+        while sum(map(len, self.recent[1:])) > BEFORE * RATE_IN: self.recent.pop(0)
+        if self.still: return None
+        x, self.recent, self.resting = np.concatenate(self.recent), [], False
+        self.shrink = soxr.ResampleStream(RATE_IN, RATE, 1, dtype="float32", quality="HQ")
+        self.ears.start(0)
+        return x
+
+    def hear(self, x):
+        begun = time.monotonic()
+        for words, ended in self.ears.hear(self.shrink.resample_chunk(x)):
+            if words != self.last or ended: self.tell(words=words, end=ended, took=round(time.monotonic() - begun, 3))
+            self.last = "" if ended else words
+        if self.still >= REST:
+            if self.last: self.tell(words=self.last, end=True)
+            self.resting, self.last = True, ""
+
+
+class Sounds:
+    """Reads ahead, so that a new conversation begins at once, however much of the last one is still waiting."""
+
+    def __init__(self, file):
+        self.file, self.n, self.waiting = file, 0, queue.SimpleQueue()
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        while len(head := self.file.read(4)) == 4:
+            size, = struct.unpack("<I", head)
+            self.n += not size
+            self.waiting.put((self.n, self.file.read(size)))
+        self.waiting.put(None)
+
+    def __iter__(self):
+        """The number of the conversation and a piece of its sound, which is empty when it begins."""
+        while piece := self.waiting.get():
+            if piece[0] == self.n: yield piece
+
+
 def main():
     out = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     warnings.simplefilter("ignore")
-    import numpy as np, soxr
+    import numpy as np
     ears = Ears(load(sys.argv[1] + "/ears.nemo"))
     for _ in ears.hear(np.zeros(3 * RATE, "float32")): pass  # The first steps are slow.
-    ears.start(0)
     say = lambda **m: out.write(json.dumps(m) + "\n")
     say(ready=True)
-    read = sys.stdin.buffer
-    n, taken, still, resting = 0, 0, REST, True
-    last, recent, shrink = "", [], None
-    while True:
-        head = read.read(4)
-        if len(head) < 4: return
-        size, = struct.unpack("<I", head)
-        if size == 0:  # A new conversation.
-            n, taken, still, resting, last, recent = n + 1, 0, REST, True, "", []
-            continue
-        x = np.frombuffer(read.read(size), "<i2").astype("float32") / 32768
-        taken += len(x)
-        still = 0 if np.sqrt((x ** 2).mean()) > STILL else still + len(x) / RATE_IN
-        if resting:
-            recent.append(x)
-            while sum(map(len, recent[1:])) > BEFORE * RATE_IN: recent.pop(0)
-            if still:
-                continue
-            x, resting = np.concatenate(recent), False
-            recent = []
-            shrink = soxr.ResampleStream(RATE_IN, RATE, 1, dtype="float32", quality="HQ")
-            ears.start(0)
-        begun = time.monotonic()
-        for words, ended in ears.hear(shrink.resample_chunk(x)):
-            if words != last or ended: say(n=n, words=words, end=ended, until=taken, took=round(time.monotonic() - begun, 3))
-            last = "" if ended else words
-        if still >= REST:
-            if last: say(n=n, words=last, end=True, until=taken, took=0)
-            resting, last, recent = True, "", []
+    listening = None
+    for n, sound in Sounds(sys.stdin.buffer):
+        if sound: listening.take(np.frombuffer(sound, "<i2").astype("float32") / 32768)
+        else: listening = Listening(ears, functools.partial(say, n=n))
 
 
 if __name__ == "__main__": main()

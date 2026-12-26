@@ -1,6 +1,8 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
 import array, time
 
+from lag import USUAL
+
 LOUD = .01          # Sound above this is taken as somebody talking.
 STILL = .3          # It has been quiet this long, because Parakeet's words come a little after the sound...
 STILL_WORDS = 1.4   # ...or without new words this long, where it is never quiet.
@@ -15,13 +17,16 @@ DEAF = 1.0          # Words that come this long after muting were said before it
 
 
 class Hearing:
-    def __init__(self, hear):
-        self.hear = hear
+    def __init__(self, ears):
+        self.ears = ears
         self.said, self.partial, self.ended = [], "", False   # Since the last request was taken.
         self.heard, self.spent = "", 0                        # Parakeet's words since its last end mark, and how many of them are taken.
         self.silent, self.deaf_until = MUTED, 0.0
+        self.faded = 0            # Samples of exact silence with which the last sound ended. A mute cuts it off between two blocks, so this is 0. A phone's filter doesn't.
+        self.closed_at = self.was_closed = None
         self.rest = 0             # Bytes of quiet that the open microphone has given since the last sound.
         self.unfinished = False   # Muted before it was quiet for long enough to know that the user had finished. What was being said isn't used.
+        self.lost = False         # Parakeet missed some of what the user may be saying, so none of it is used.
         self.loud_at = self.words_at = 0.0
         self.bytes = self.words = 0
 
@@ -38,23 +43,31 @@ class Hearing:
         if any(sound):
             samples = array.array("h", sound)[::4]
             self.rest += len(sound) + (self.silent if self.silent < MUTED else 0)
-            self.silent = 0
+            self.silent, self.faded = 0, (len(sound) - len(sound.rstrip(b"\0"))) // 2
+            if self.closed_at: self.was_closed, self.closed_at = time.monotonic() - self.closed_at, None
             if (sum(x * x for x in samples) / len(samples)) ** .5 / 32768 > LOUD:
                 self.loud_at, self.rest, self.unfinished = time.monotonic(), 0, False
         elif self.silent < MUTED:
             self.silent += len(sound)
             closed = self.silent >= MUTED
             self.unfinished = closed and self.rest < QUIET * SECOND
+            if closed: self.closed_at = time.monotonic() - MUTED / SECOND
             if self.unfinished:
                 self.take()
                 self.deaf_until = time.monotonic() + DEAF
-        self.hear(sound)
+        self.ears.hear(sound)
         return closed
 
+    def opened(self):
+        """How long the microphone gave exact silence, once, when it gives sound again."""
+        seconds, self.was_closed = self.was_closed, None
+        return seconds
+
     def on_words(self, words, ended):
-        """The words since Parakeet's last end mark, each time they change. Returns those that aren't used because they were said before a mute."""
+        """The words since Parakeet's last end mark, each time they change. Returns those that aren't used because they were said before a mute, or around what Parakeet missed."""
         now, self.heard, dropped = time.monotonic(), words, ""
-        if self.unfinished or now < self.deaf_until: dropped, self.spent = " ".join(words.split()[self.spent:]), len(words.split())
+        if self.lost: self.words_at = now
+        if self.lost or self.unfinished or now - self.late() < self.deaf_until: dropped, self.spent = " ".join(words.split()[self.spent:]), len(words.split())
         fresh = " ".join(words.split()[self.spent:])
         if fresh and fresh != self.partial: self.words_at, self.ended = now, False
         self.partial = fresh
@@ -72,10 +85,19 @@ class Hearing:
         self.spent = len(self.heard.split())
         return text
 
-    # Timing
-    def quiet(self): return time.monotonic() - self.loud_at
+    def missed(self, seconds):
+        """Parakeet begins again after the last seconds of sound. True when the user may have said something in them."""
+        self.partial, self.heard, self.spent = "", "", 0
+        if self.quiet() > seconds + 1: return False
+        self.lost, self.said, self.ended, self.words_at = True, [], False, time.monotonic()
+        return True
 
-    def no_words(self): return time.monotonic() - self.words_at
+    # Timing. Where Parakeet is late, its words are still to come, so it has not been quiet for as long as it seems.
+    def late(self): return max(0, self.ears.behind - USUAL)
+
+    def quiet(self): return time.monotonic() - self.loud_at - self.late()
+
+    def no_words(self): return time.monotonic() - self.words_at - self.late()
 
     def still(self): return self.quiet() >= STILL or self.no_words() >= STILL_WORDS
 

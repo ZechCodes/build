@@ -1,10 +1,11 @@
 """Parakeet, Dory and the speech model, each in its own sandbox."""
-import asyncio, json, os, shutil, struct, tempfile
+import asyncio, json, os, shutil, struct, tempfile, time
 from pathlib import Path
 
 import aiohttp
 
 import helpers
+from gaps import Making
 
 SETTINGS = ("--ctx-size", "16384", "--parallel", "2", "--kv-unified", "--reasoning", "off", "--checkpoint-min-step", "0",
             "--cache-type-k", "f16", "--cache-type-v", "f16", "--override-kv", "dory2.num_loops=int:2,dory2.recurrent_kv_cache_mode=str:last_loop")
@@ -15,10 +16,14 @@ class Sound:
     """One sentence as it is made: pieces of 16-bit sound."""
 
     def __init__(self, stop):
-        self.stop, self.pieces, self.samples = stop, asyncio.Queue(), 0
+        self.stop, self.pieces, self.samples, self.making = stop, asyncio.Queue(), 0, Making()
+
+    @property
+    def needed(self): return self.making.needed
 
     def add(self, piece):
         self.samples += len(piece) // 2
+        self.making.piece(len(piece) // 2, time.monotonic())
         self.pieces.put_nowait(piece)
 
     async def __aiter__(self):

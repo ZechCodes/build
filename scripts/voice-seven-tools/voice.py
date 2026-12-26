@@ -2,7 +2,7 @@
 import asyncio, time
 
 from chime import Chime
-from gaps import Gaps, waits, whole
+from gaps import Gaps, Reserve, waits, whole
 from line import BLOCK, RATE
 
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
@@ -29,6 +29,7 @@ class Voice:
     def __init__(self, line, speak, note=lambda event, **facts: None):
         self.line, self.speak, self.note = line, speak, note
         self.gaps = Gaps()     # In this turn's sound.
+        self.reserve = Reserve()
         self.waiting, self.now, self.lately = [], None, []   # `lately`: what this turn has said, newest last.
         self.news, self.ended_at = asyncio.Event(), 0.0
         self.chiming = False   # What is playing is only a chime, which isn't speech: it has no echo, can't be interrupted and isn't remembered.
@@ -74,7 +75,7 @@ class Voice:
 
     async def play(self, saying):
         if saying.gate and not self.line.turn: await saying.gate()
-        async for piece, waited in waits(whole(saying.sound)):
+        async for piece, waited in waits(whole(self.reserve.filled(saying.sound, self.line.left) if saying.text else saying.sound)):
             if saying.text and not self.line.turn: await self.line.play(bytes(LEAD * BLOCK * 2))
             self.chiming = not saying.text and (self.chiming or not self.line.turn)
             begins = saying.text and saying not in self.lately

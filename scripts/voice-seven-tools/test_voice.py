@@ -1,0 +1,73 @@
+import asyncio, unittest
+from unittest import mock
+
+import voice as V
+from gaps import Reserve
+from line import BLOCK, RATE
+
+
+class Made:
+    """A sentence's sound that comes in pieces of a block, and what it would have needed."""
+
+    def __init__(self, blocks, needed=0, every=0.0): self.blocks, self.needed, self.every, self.samples = blocks, needed, every, 0
+
+    async def __aiter__(self):
+        for _ in range(self.blocks):
+            await asyncio.sleep(self.every)
+            self.samples += BLOCK
+            yield b"\1\0" * BLOCK
+
+
+class Held(unittest.IsolatedAsyncioTestCase):
+    async def came(self, reserve, sound, left=0.0):
+        """How many blocks were made by the time each was passed on."""
+        return [sound.samples // BLOCK async for _ in reserve.filled(sound, lambda: left)]
+
+    async def test_nothing_is_held_while_the_speech_model_keeps_up(self):
+        reserve = Reserve()
+        for _ in range(3): self.assertEqual(await self.came(reserve, Made(4)), [1, 2, 3, 4])
+
+    async def test_after_a_sentence_with_gaps_the_next_ones_begin_with_more_in_hand(self):
+        reserve = Reserve()
+        await self.came(reserve, Made(4, needed=.2))
+        self.assertEqual(await self.came(reserve, Made(9)), [7] * 7 + [8, 9])
+
+    async def test_what_is_still_playing_counts(self):
+        reserve = Reserve()
+        await self.came(reserve, Made(4, needed=.2))
+        self.assertEqual(await self.came(reserve, Made(5), left=.2), [2, 2, 3, 4, 5])
+
+    async def test_a_short_sentence_is_passed_on_whole(self):
+        reserve = Reserve()
+        await self.came(reserve, Made(4, needed=.2))
+        self.assertEqual(await self.came(reserve, Made(3)), [3, 3, 3])
+
+    async def test_no_more_than_the_longest_reserve_is_waited_for(self):
+        reserve = Reserve()
+        await self.came(reserve, Made(4, needed=30))
+        self.assertEqual((await self.came(reserve, Made(100)))[0], round(1.5 * RATE / BLOCK + .49))
+
+    async def test_it_is_forgotten_once_the_speech_model_keeps_up_again(self):
+        reserve = Reserve()
+        await self.came(reserve, Made(4, needed=.2))
+        for _ in range(4): await self.came(reserve, Made(4))
+        self.assertEqual(await self.came(reserve, Made(3)), [1, 2, 3])
+
+
+class Spoken(unittest.IsolatedAsyncioTestCase):
+    async def test_a_sentence_after_a_slow_one_plays_without_a_gap(self):
+        """The model makes sound at two thirds of the pace at which it is heard."""
+        class Line:
+            turn, until = None, 0.0
+            async def play(self, sound): self.turn = mock.Mock(samples=0)
+            def left(self): return 0.0
+        first, second = Made(2, needed=.3), Made(12, every=.002)
+        voice = V.Voice(Line(), {"one": first, "two": second}.__getitem__)
+        began = asyncio.get_running_loop().create_future()
+        voice.say("one")
+        voice.say("two", first=lambda at: began.set_result(second.samples // BLOCK))
+        self.assertGreaterEqual(await asyncio.wait_for(began, 1), 7)
+        await voice.close()
+
+
+if __name__ == "__main__": unittest.main()

@@ -4,7 +4,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MODELS = Path(os.environ.get("VOICE_MODELS") or Path.home() / ".local/share/build-voice-seven-tools")
-BEHIND = 240_000  # Bytes of sound (5 s) that Parakeet may be behind.
+RATE = 24_000
 
 
 class Helpers:
@@ -16,6 +16,7 @@ class Helpers:
     def __init__(self, note):
         self.note, self.programs, self.reading = note, [], []
         self.conversation, self.listener = 0, None
+        self.sent = self.heard = 0  # Samples of this conversation: given to Parakeet, and listened to by it.
 
     async def start(self):
         if not all((MODELS / part).exists() for part in self.NEEDS): raise LookupError(self.MISSING)
@@ -42,9 +43,18 @@ class Helpers:
             async for line in self.ears.stdout:
                 m = json.loads(line)
                 if m.get("ready"): ready.set_result(None)
-                elif m["n"] == self.conversation and self.listener: self.listener(m["words"], m["end"])
+                elif m["n"] == self.conversation: self.on_line(**m)
         finally:
             if not ready.done(): ready.set_exception(RuntimeError("Parakeet ended"))
+
+    def on_line(self, n, until, words=None, end=False, took=0):
+        self.heard = until
+        if words is not None and self.listener: self.listener(words, end)
+
+    @property
+    def behind(self):
+        """Seconds of sound that Parakeet hasn't listened to yet."""
+        return (self.sent - self.heard) / RATE
 
     def alive(self):
         """A program that runs while nobody reads what it says is as good as gone."""
@@ -52,12 +62,17 @@ class Helpers:
 
     def listen(self, listener):
         """Begins a conversation: `listener(words, ended)` hears the words since the last end mark."""
-        self.conversation += 1
         self.listener = listener
+        self.start_again()
+
+    def start_again(self):
+        """Parakeet drops the sound that it hasn't listened to."""
+        self.conversation += 1
+        self.sent = self.heard = 0
         self.ears.stdin.write(struct.pack("<I", 0))
 
     def hear(self, sound):
-        if self.ears.stdin.transport.get_write_buffer_size() > BEHIND: raise RuntimeError("Parakeet can't keep up")
+        self.sent += len(sound) // 2
         self.ears.stdin.write(struct.pack("<I", len(sound)) + sound)
 
     def leave(self):

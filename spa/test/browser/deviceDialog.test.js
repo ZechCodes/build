@@ -38,7 +38,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-async function openApp(page, basePath, { hash = "#/inbox", theme = "light", historyRead = true } = {}) {
+async function openApp(page, basePath, { hash = "#/inbox", theme = "light" } = {}) {
   page.setDefaultTimeout(15_000);
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [DEVICE] } }));
   await mountLayout(page, body, { basePath });
@@ -46,19 +46,18 @@ async function openApp(page, basePath, { hash = "#/inbox", theme = "light", hist
     app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js", rail: "src/core/inboxShell.js",
     toolbar: "src/core/toolbar.js", contexts: "src/core/deviceContexts.js", metrics: "src/core/deviceMetrics.js",
     history: "src/core/deviceMetricHistory.js", support: "src/core/deviceMethodSupport.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js",
-    changes: "src/core/projectChangesSupport.js", sheets: "src/core/sheetDismiss.js",
+    changes: "src/core/projectChangesSupport.js", sheets: "src/core/sheetDismiss.js", newRepo: "src/sheets/newRepo.js",
     directory: "src/core/directoryScope.js", merge: "src/core/feedMerge.js",
     adapter: "src/core/bridgeApi/v1/index.js", events: "src/core/changeEvents.js",
   }, basePath);
-  await page.evaluate(async ({ device, projects, status, diff, hello, reading, past, historyRead, hash, theme }) => {
+  await page.evaluate(async ({ device, projects, status, diff, hello, reading, past, hash, theme }) => {
     const { app, cache, ring, rail, toolbar, contexts, metrics, history: metricHistory, support, records, feed, changes, sheets, directory, merge, adapter, events } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
     history.replaceState(null, "", hash);
     await cache.writeCached(cache.DEVICES_ADDRESS, [device]);
     app.App.devices = [device];
     await support.rememberDeviceMethodSupport(device.id, ["device.metrics", "device.metrics_history"]);
-    window.__landHistory = () => cache.writeCached(metricHistory.metricHistoryAddress(device.id, "24h"), { reply: past, problem: "" });
-    if (historyRead) await window.__landHistory();
+    await cache.writeCached(metricHistory.metricHistoryAddress(device.id, "24h"), { reply: past, problem: "" });
     await metrics.writeDeviceMetrics(device.id, reading, Date.now() - 4000);
     await cache.writeCached(records.deviceProjectsAddress(device.id), projects);
     await cache.writeCached({ deviceId: device.id, entityId: "", kind: "projects" },
@@ -69,12 +68,10 @@ async function openApp(page, basePath, { hash = "#/inbox", theme = "light", hist
     await cache.writeCached({ deviceId: device.id, entityId, kind: "status" }, status);
     await cache.writeCached({ deviceId: device.id, entityId, kind: "log" }, { commits: [] });
     const replies = {
-      "device.metrics": reading, "project.list": { projects }, "git.status": status, "git.log": { commits: [] },
+      "device.metrics": reading, "device.metrics_history": past, "project.list": { projects }, "git.status": status, "git.log": { commits: [] },
       "git.diff": diff, "session.hello": hello, "git.refs": { current: { name: "feature", kind: "branch" }, refs: [] },
     };
-    // An unread history stays unread until the test lands it.
-    const call = async (method) => method === "device.metrics_history"
-      ? (historyRead ? past : new Promise(() => {})) : replies[method] || {};
+    const call = async (method) => replies[method] || {};
     const context = contexts.adoptDeviceSession({
       deviceId: device.id, call, close() {}, peer() {}, onCarrier() {}, onPush() {},
     });
@@ -90,7 +87,7 @@ async function openApp(page, basePath, { hash = "#/inbox", theme = "light", hist
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { device: DEVICE, projects: PROJECTS, status: STATUS, diff: DIFF, hello: HELLO, reading: partial, past: HISTORY, historyRead, hash, theme });
+  }, { device: DEVICE, projects: PROJECTS, status: STATUS, diff: DIFF, hello: HELLO, reading: partial, past: HISTORY, hash, theme });
 }
 
 /** The project page with its diffs landed, so nothing in it is still growing on
@@ -114,7 +111,7 @@ const hashIs = (page, hash) => page.waitForFunction((wanted) => location.hash ==
 const dialogOf = (page) => page.getByRole("dialog", { name: "Workstation" });
 const opened = async (page) => {
   await dialogOf(page).waitFor();
-  await page.locator('.device-dialog [data-dashboard-project="p23"]').waitFor({ state: "attached" });
+  await page.locator('.device-dialog [data-reading="cpu"]').waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector("#device-dialog-scrim").getAnimations({ subtree: true })
     .every((animation) => animation.playState === "finished"));
 };
@@ -147,7 +144,6 @@ const focusInView = (page) => page.evaluate(async () => {
   };
 });
 const IN_VIEW = { scrolls: true, above: 0, below: 0, onTop: true, around: [0, 0, 0] };
-const LAST_SETTINGS = '.device-dialog a.projsettings[href*="/p23/"]';
 
 const LOOKS = [
   { name: "desktop", ...DESKTOP }, { name: "wide", width: 1920, height: 1080 }, { name: "short", width: 1280, height: 420 },
@@ -172,12 +168,14 @@ it.each(LOOKS)("fits a $name screen in $theme and scrolls within itself", async 
       const scroller = document.querySelector("[data-dashboard-body]");
       const overflowing = scroller.scrollHeight > scroller.clientHeight;
       scroller.scrollTop = scroller.scrollHeight;
-      const last = scroller.querySelector("#newrepo").getBoundingClientRect();
+      const last = scroller.lastElementChild.getBoundingClientRect();
       const wide = [...document.querySelectorAll(".device-dialog, .device-dialog *")]
         .filter((element) => element.clientWidth && element.scrollWidth > element.clientWidth + 1).map((element) => element.className || element.tagName);
       return { overflowing, last: last.bottom, page: document.scrollingElement.scrollTop, wide };
     });
-    expect(reach).toMatchObject({ overflowing: true, page: 0, wide: [] });
+    // Metrics alone can fit a tall desktop; a short or narrow screen scrolls them.
+    expect(reach).toMatchObject({ page: 0, wide: [] });
+    if (phone || viewport.height < 500) expect(reach.overflowing).toBe(true);
     expect(reach.last).toBeLessThanOrEqual(dialog.bottom);
     // Scrolled to its end, the way out and the way to settings are still there.
     for (const selector of ["[data-device-dialog-close]", "#device-dashboard-settings"]) {
@@ -234,7 +232,7 @@ it.each([["phone", PHONE], ["desktop", DESKTOP]])("leaves a project's draft, scr
   }, viewport);
 }, 60_000);
 
-it("keeps Tab inside, both ways, and lets a sheet opened from it close alone", async () => {
+it("keeps Tab inside, both ways, and lets a sheet opened over it close alone", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath);
     await openFromMenu(page);
@@ -246,14 +244,14 @@ it("keeps Tab inside, both ways, and lets a sheet opened from it close alone", a
     await page.keyboard.press("Tab");
     expect(await page.evaluate(() => document.activeElement.matches("[data-device-dialog-close]"))).toBe(true);
 
-    await page.locator("#newrepo").click();
+    await page.evaluate(() => window.__layoutModules.newRepo.openNewRepo(() => {}, { callRpc: async () => ({}), deviceName: "Workstation" }));
     await page.waitForFunction(() => document.activeElement !== document.body && !document.activeElement.closest(".device-dialog"));
     // On top, not only open: what is at its middle is the sheet itself.
     expect(await page.locator("#sheet").evaluate((sheet) => {
       const { left, top, width, height } = sheet.getBoundingClientRect();
       return sheet.contains(document.elementFromPoint(left + width / 2, top + height / 2));
     })).toBe(true);
-    await captureLayout(page, "device-dialog-add-project.png");
+    await captureLayout(page, "device-dialog-under-sheet.png");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.querySelector("#scrim").classList.contains("show"));
     await page.waitForTimeout(500); // longer than the dialog takes to close, were it closing
@@ -265,20 +263,17 @@ it("keeps Tab inside, both ways, and lets a sheet opened from it close alone", a
   }, DESKTOP);
 }, 45_000);
 
-it.each([["phone", PHONE], ["desktop", DESKTOP]])("goes on to device and project settings, and Back restores it on the link used, on a %s", async (name, viewport) => {
+it.each([["phone", PHONE], ["desktop", DESKTOP]])("goes on to device settings, and Back restores it on the link used, on a %s", async (name, viewport) => {
   await session.withPage(async ({ page, basePath }) => {
     await openProject(page, basePath, `settings-${name}`);
     await openFromMenu(page);
-    for (const settings of ["#device-dashboard-settings", '.device-dialog a.projsettings[href*="/p3/"]']) {
-      const id = await page.locator(settings).getAttribute("id");
-      await page.locator(settings).click();
-      await dialogOf(page).waitFor({ state: "detached" });
-      expect(await page.evaluate(() => location.hash)).toContain("settings");
-      await page.goBack();
-      await hashIs(page, OVERVIEW);
-      await opened(page);
-      await page.waitForFunction((wanted) => document.activeElement?.id === wanted && document.activeElement.closest(".device-dialog"), id);
-    }
+    await page.locator("#device-dashboard-settings").click();
+    await dialogOf(page).waitFor({ state: "detached" });
+    await hashIs(page, "#/device/workstation/settings");
+    await page.goBack();
+    await hashIs(page, OVERVIEW);
+    await opened(page);
+    await page.waitForFunction(() => document.activeElement?.id === "device-dashboard-settings" && document.activeElement.closest(".device-dialog"));
     await page.keyboard.press("Escape");
     await dialogOf(page).waitFor({ state: "detached" });
     await hashIs(page, PROJECT);
@@ -297,59 +292,13 @@ it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last control when S
     await chartsDrawn(page);
     await page.locator("[data-device-dialog-close]").focus();
     await page.keyboard.press("Shift+Tab");
-    expect(await page.evaluate(() => document.activeElement.textContent)).toBe("All environments");
+    expect(await page.evaluate(() => {
+      const controls = [...document.querySelectorAll(".device-dialog :is(a[href], button, summary, [tabindex='0'])")];
+      return document.activeElement === controls.filter((control) => control.checkVisibility()).at(-1);
+    })).toBe(true);
     expect(await focusInView(page)).toMatchObject(IN_VIEW);
     expect(await page.evaluate(() => window.__scroller.scrollTop)).toBe(160);
     await captureLayout(page, `device-dialog-reverse-tab-${name}.png`);
-  }, viewport);
-}, 60_000);
-
-it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last project's settings link again after Back, on a %s", async (name, viewport) => {
-  await session.withPage(async ({ page, basePath }) => {
-    await openProject(page, basePath, `last-settings-${name}`);
-    const pageScroll = () => page.evaluate(() => document.querySelector("#root .cdetail-host").scrollTop);
-    await openFromMenu(page);
-    await chartsDrawn(page);
-    const id = await page.locator(LAST_SETTINGS).getAttribute("id");
-    await page.locator(LAST_SETTINGS).click();
-    await dialogOf(page).waitFor({ state: "detached" });
-    await page.goBack();
-    await opened(page);
-    await chartsDrawn(page);
-    await projectDrawn(page); // Back draws the page under the dialog too, in its own time
-    await page.waitForFunction((wanted) => document.activeElement?.id === wanted, id);
-    expect(await focusInView(page)).toMatchObject({ ...IN_VIEW, id });
-    await page.locator("#root .cdetail-host").waitFor({ state: "attached" }); // the page behind can land after the dialog
-    expect(await pageScroll()).toBe(0); // drawn again at its start, and left there
-    await captureLayout(page, `device-dialog-last-settings-${name}.png`);
-  }, viewport);
-}, 60_000);
-
-it.each([["phone", PHONE], ["desktop", DESKTOP]])("keeps that link in view while the history above it lands, until the reader scrolls, on a %s", async (name, viewport) => {
-  await session.withPage(async ({ page, basePath }) => {
-    await openProject(page, basePath, `late-history-${name}`, { historyRead: false });
-    // Safari doesn't hold a scroller's place when what is above it grows.
-    await page.addStyleTag({ content: "[data-dashboard-body] { overflow-anchor: none; }" });
-    await openFromMenu(page);
-    const id = await page.locator(LAST_SETTINGS).getAttribute("id");
-    await page.locator(LAST_SETTINGS).click();
-    await dialogOf(page).waitFor({ state: "detached" });
-    await page.goBack();
-    await opened(page);
-    await page.waitForFunction((wanted) => document.activeElement?.id === wanted, id);
-    await page.evaluate(() => window.__landHistory());
-    await chartsDrawn(page);
-    expect(await focusInView(page)).toMatchObject({ ...IN_VIEW, id });
-
-    await page.locator("[data-dashboard-body]").dispatchEvent("wheel");
-    const scrolledTo = await page.evaluate(async () => {
-      const scroller = document.querySelector("[data-dashboard-body]");
-      scroller.scrollTop = 0;
-      document.querySelector(".metric-history").style.minHeight = "2000px";
-      for (let frame = 0; frame < 4; frame += 1) await new Promise(requestAnimationFrame);
-      return scroller.scrollTop;
-    });
-    expect(scrolledTo).toBe(0);
   }, viewport);
 }, 60_000);
 

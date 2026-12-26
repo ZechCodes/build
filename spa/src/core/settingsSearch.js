@@ -12,7 +12,7 @@ const named = (entry, terms) => terms.every((term) => startsOne(words(entry.name
 /** A search over `settings`: every one whose words start with every word asked
  *  for, with those that match by their own name first. */
 export function settingsSearch(categories, settings) {
-  const searchable = ({ category, name, synonyms }) => words(`${name} ${categories.get(category)} ${synonyms}`);
+  const searchable = ({ category, name, synonyms }) => words(`${name} ${categories.get(category) ?? ""} ${synonyms}`);
   return (query) => {
     const terms = words(query);
     if (!terms.length) return [];

@@ -444,7 +444,8 @@ const sourceFingerprintParts = {
   // #324: the Device dialog overlays the page and guarded Voice navigation still checks authority.
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
-  "app.js": ["c83ce04c", "1d3f5076", "2d78812d", "01359692", "4b9c158f", "9ffaff49", "a88d7be2", "7279b750"],
+  // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
+  "app.js": ["90ae6440", "5d6946d2", "56466df8", "fb6ca117", "158867e4", "412c72f5", "b7b96aa5", "d9551687"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -955,18 +956,24 @@ const sourceFingerprintParts = {
   "views/deviceDashboard/activityCalendar.js": ["de414d16", "e7ba9074", "be2167bc", "d5c0c56b", "d3e2c43c", "504ebb89", "01a09024", "64d2bee7"],
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
   // #324: drawn in the dialog's own host; no RPC edge changed.
-  "views/deviceDashboard/page.js": ["e7a0c547", "19e7a0e5", "669a3f7f", "251baf3c", "08d4892d", "d8c7edd4", "7dc8531f", "807635e4"],
+  // #672: the project list, and its forwarding, moved to views/deviceSettings/projects.js.
+  "views/deviceDashboard/page.js": ["bd76055a", "10342276", "59b624a5", "18b8d058", "3276f0dc", "b56ee5ac", "9dd77724", "fa633ce5"],
   // #277: names project.measure_disk only to look up support; the walk starts from the reader's press, through core/projectDetails/records.js.
   "views/deviceDashboard/projectDisk.js": ["877119aa", "b69bef74", "2d7d5ea7", "5873c1d6", "1fa3c439", "b8f3df49", "1aa922ca", "892885b8"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   // #275: Rows may carry cached work, and a failed read is asked again once the device is back; methods are unchanged.
-  "views/deviceProjects.js": ["94e7edff", "2121b615", "67039d2a", "588cc9f3", "c3dfb683", "7b88a836", "dd94744a", "daac6139"],
+  // #672: rows are links and an unread list says so; project.list and the create paths are unchanged.
+  "views/deviceProjects.js": ["2538c7d3", "12f43867", "b7f85295", "4b9bb038", "4e7ccb2d", "cf6d85ba", "7a7f5ef0", "3baccf65"],
   // #179: passes the device's name for the install confirmation; calls are unchanged.
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
   // #1960: Says it is connecting while the page waits for its machine; methods are unchanged.
-  "views/deviceSettings.js": ["1dbaf97e", "f4c41d06", "2789bc29", "30897aec", "6c10ba7d", "78a73cad", "be21e63e", "789fd7e6"],
+  // #672: stands the Projects category; its own calls are unchanged.
+  "views/deviceSettings.js": ["558fdef0", "95771f0a", "2358496f", "1aac5b71", "ccc22655", "dc8f0832", "758c60ac", "6441681b"],
+  // #672: forwards the shared project list's existing project.list and project.create to the device's own context, as the overview did.
+  "views/deviceSettings/projects.js": ["41847da0", "a7b521bb", "0ae5caa3", "4f8e18d5", "52384030", "d0e3fe49", "04ef5a49", "131d1a15"],
   // #275: The existing settings.set projects_dir write, moved from views/deviceSettings.js.
-  "views/deviceSettings/projectsFolder.js": ["d122c316", "abe5b36c", "93c60350", "12cdbdd0", "b48749a6", "05b08c62", "79933f31", "4d4ea18d"],
+  // #672: the overview link is gone; settings.set is unchanged.
+  "views/deviceSettings/projectsFolder.js": ["00d621bf", "9ff94981", "9f0b49b0", "4fc24926", "3e078518", "5b552aee", "bc94ceba", "12d565ed"],
   // #275: Forwards the page's existing calls to its own opening, moved from views/deviceSettings.js.
   // #1960: The opening waits for a machine that cannot answer yet; what is forwarded is unchanged.
   "views/deviceSettings/settingsConnection.js": ["5400b24e", "bad63a36", "4115748a", "64461276", "046e716f", "18f3e2ee", "1aa0f07c", "9fef064f"],
@@ -976,7 +983,8 @@ const sourceFingerprintParts = {
   "views/files.js": ["c9d4b253", "8df6b849", "a0904af2", "21d5db46", "35435664", "1955c7b0", "3524320b", "1cc5d647"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
-  "views/projectLifecycle.js": ["891f0f27", "a4ebe206", "85c43716", "c22b1f0e", "95afb3ff", "7e5f7e78", "d6f0bd62", "edd78745"],
+  // #672: only where focus falls back to changed.
+  "views/projectLifecycle.js": ["0c55c201", "fbb2a325", "24f8d2f3", "82b0e502", "6c09c853", "d5cb0fe8", "cbbc93e8", "b7f443d1"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
   "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],
@@ -989,7 +997,8 @@ const sourceFingerprintParts = {
   // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   // #425: rows show alert bubbles from the cache; no RPC edge changed.
-  "views/projectWorkspaces.js": ["87444f5d", "a3b8da80", "dadc529e", "1ff2ef9c", "8f543d11", "aec7152d", "7d87445c", "21ee16e2"],
+  // #672: only the empty text changed.
+  "views/projectWorkspaces.js": ["2ae564a9", "fb8b9a67", "fd836959", "7cd7eff3", "6b6a4531", "97644984", "ede249f7", "9143b4a3"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   "views/taskView.js": ["31c12780", "bacf4a02", "8adcfc78", "d95007fb", "b48ebede", "f1aa2e86", "746456f5", "7396a06d"],
@@ -1432,15 +1441,15 @@ const dynamicSites = {
     "this . _userTerminalRpc ( deviceId )",
     "this . _userTerminalRpc ( entry . deviceId )"
   ],
-  // #275: the overview's projects panel asks project.list and project.create here.
-  "views/deviceDashboard/page.js": [
-    ") . rpc ( ... asked )"
-  ],
   "views/deviceProjects.js": [
     "creationCall ( chosenId )"
   ],
   "views/deviceSettings.js": [
     // The webhook panel forwards through knownDeviceContext(deviceId).
+    ") . rpc ( ... asked )"
+  ],
+  // #672: the project list in a device's settings asks project.list and project.create here.
+  "views/deviceSettings/projects.js": [
     ") . rpc ( ... asked )"
   ],
   // #275: the settings page's own session; its callers name mapped settings methods.

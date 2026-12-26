@@ -7,7 +7,7 @@
 // `deviceId`/`projectId` of a work route: it is a page about the machine, so
 // neither the rail nor the terminals follow it.
 
-import { deviceSettingsRoute, deviceSettingsSection } from "./deviceSettingsRoute.js";
+import { deviceProjectsRoute, deviceSettingsPlace, deviceSettingsRoute } from "./deviceSettingsRoute.js";
 
 export const DASHBOARD_RANGES = Object.freeze(["1h", "24h", "7d", "30d"]);
 
@@ -26,13 +26,17 @@ function isDay(text) {
   return Boolean(at) && !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text);
 }
 
-/** The page `#/device/<id>/<page>/<part>` names, the part being a project or a
- *  settings category. Anything that is not the dashboard is settings. */
-export function devicePage(id, page, part) {
-  if (page === "projects" && part) return deviceProjectRoute(id, part);
-  if (page === "overview" || page === "projects") return deviceOverviewRoute(id);
-  return deviceSettingsRoute(id, page === "settings" && part ? deviceSettingsSection(part) : undefined);
-}
+const DEVICE_PAGES = {
+  overview: (id) => deviceOverviewRoute(id),
+  // The overview listed the projects until they moved into settings.
+  projects: (id, project) => (project ? deviceProjectRoute(id, project) : deviceProjectsRoute(id)),
+  settings: deviceSettingsPlace,
+};
+
+/** The page `#/device/<id>/<page>/…` names, the rest being that page's own.
+ *  Anything that is not the dashboard is settings. */
+export const devicePage = (id, page, ...place) =>
+  (Object.hasOwn(DEVICE_PAGES, page) ? DEVICE_PAGES[page](id, ...place) : deviceSettingsRoute(id));
 
 /** Where in a dashboard page the query stands, or null. */
 export function dashboardPlace(route, query) {

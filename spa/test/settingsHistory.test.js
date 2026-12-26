@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  isSettingsEntry, keptSettingsState, leaveAppSettings, leaveDeviceSettings, restoreSettingsTrigger, returnToCategoryIndex, writeSettingsHistory,
+  isSettingsEntry, keptSettingsState, leaveAppSettings, leaveDeviceSettings, restoreSettingsTrigger, returnToCategoryIndex,
+  returnToFirstPage, returnToProjectList, writeSettingsHistory,
 } from "../src/core/settingsHistory.js";
 import { hashFromRoute } from "../src/core/router.js";
 import { appSettingsRoute } from "../src/core/appSettingsRoute.js";
-import { deviceSettingsRoute } from "../src/core/deviceSettingsRoute.js";
+import { deviceProjectSettingsRoute, deviceProjectsRoute, deviceSettingsRoute } from "../src/core/deviceSettingsRoute.js";
 
 const INBOX = { name: "inbox" };
 const DEVICE = { name: "device", id: "d1" };
@@ -38,11 +39,10 @@ describe("the history a settings visit writes", () => {
     move(appSettingsRoute("devices"), appSettingsRoute("archive"));
     expect(history.length).toBe(entries + 1);
     const go = vi.spyOn(history, "go").mockReturnValue();
-    const back = vi.spyOn(history, "back").mockReturnValue();
     leaveAppSettings();
-    expect(go).toHaveBeenCalledWith(-2);
+    expect(go).toHaveBeenLastCalledWith(-2);
     expect(returnToCategoryIndex()).toBe(true);
-    expect(back).toHaveBeenCalledOnce();
+    expect(go).toHaveBeenLastCalledWith(-1);
   });
 
   it("closes a device back onto the App settings category under it", () => {
@@ -63,7 +63,7 @@ describe("the history a settings visit writes", () => {
     move(DEVICE, deviceSettingsRoute("d1", "agents"));
     move(deviceSettingsRoute("d1", "agents"), deviceSettingsRoute("d1", "updates"));
     expect(history.length).toBe(entries + 1);
-    expect(visitOpening()).toMatchObject({ steps: 4, over: 2, fromIndex: true });
+    expect(visitOpening()).toMatchObject({ steps: 4, over: 2, fromIndex: 1 });
     const go = vi.spyOn(history, "go").mockReturnValue();
     expect(leaveDeviceSettings()).toBe(true);
     expect(go).toHaveBeenCalledWith(-2);
@@ -153,6 +153,57 @@ describe("the history a settings visit writes", () => {
     expect(keptSettingsState(DEVICE)).toMatchObject({ settings: { steps: 1 } });
     expect(keptSettingsState(INBOX)).toBeNull();
     expect([DEVICE, index, INBOX].map(isSettingsEntry)).toEqual([true, true, false]);
+  });
+});
+
+describe("the history a project inside a device's settings writes", () => {
+  const list = deviceProjectsRoute("d1");
+  const project = deviceProjectSettingsRoute("d1", "p1");
+  const page = (name, id = "p1") => deviceProjectSettingsRoute("d1", id, name);
+  const walk = (...routes) => routes.reduce((from, to) => (move(from, to), to));
+  const backSteps = (leave) => {
+    const go = vi.spyOn(history, "go").mockReturnValue();
+    const left = leave();
+    const [steps] = go.mock.lastCall || [];
+    go.mockRestore();
+    return left ? steps : null;
+  };
+
+  it("steps back from a page to its project, then to the list, then to the index", () => {
+    const entries = history.length;
+    walk(INBOX, DEVICE, list, project, page("sources"), page("webhooks"));
+    expect(history.length).toBe(entries + 4);
+    expect(backSteps(returnToFirstPage)).toBe(-1);
+    expect(backSteps(returnToProjectList)).toBe(-2);
+    expect(backSteps(returnToCategoryIndex)).toBe(-3);
+    expect(backSteps(leaveDeviceSettings)).toBe(-4);
+  });
+
+  it("names the entries only as they were opened", () => {
+    walk(INBOX, DEVICE, page("sources"));
+    expect(backSteps(returnToFirstPage)).toBeNull();
+    expect(backSteps(returnToProjectList)).toBeNull();
+    expect(backSteps(returnToCategoryIndex)).toBe(-1);
+  });
+
+  it("takes over the entry for the list when no list is behind it", () => {
+    walk(INBOX, DEVICE, project);
+    const entries = history.length;
+    move(project, list);
+    expect(history.length).toBe(entries);
+    move(list, project);
+    expect(backSteps(returnToProjectList)).toBe(-1);
+  });
+
+  it("forgets the first page of the project before this one", () => {
+    walk(INBOX, list, project, page("sources"), page("sources", "p2"));
+    expect(backSteps(returnToFirstPage)).toBeNull();
+    expect(backSteps(returnToProjectList)).toBe(-2);
+  });
+
+  it("does not take another category for the list", () => {
+    walk(INBOX, deviceSettingsRoute("d1", "agents"), project);
+    expect(backSteps(returnToProjectList)).toBeNull();
   });
 });
 

@@ -4190,7 +4190,8 @@ painting its cached, dated measurement until a new one replaces it. Build
 output outside the workspaces is not attributed to any project.
 
 In the app, `views/deviceDashboard/projectActivity.js` is the project page at
-`#/device/<id>/projects/<project>`, with an open day in `?day=`. It holds the
+`#/device/<id>/projects/<project>`, with an open day in `?day=`; Activity in the
+project's settings, inside its device's, leads to it. It holds the
 work now (`projectWork.js`), the calendar (`activityCalendar.js` and
 `activityDay.js`) and disk usage (`projectDisk.js`). `core/projectDetails/`
 asks the bridge and writes every answer to the cache; the page paints only
@@ -10285,13 +10286,13 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
 | Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents go through `pickAgent` in `agentPick.js`, which keeps a page the agent goes with, and otherwise, like the + links, through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the header navigation (Changes, Files, Tasks, Settings and the list column's toggle) in `spa/src/core/workspaceRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the header navigation (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
-| Project settings and workspace management | `spa/src/views/projectSettingsPage.js`, one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
+| Project settings and workspace management | `spa/src/views/projectSettingsPage.js` around the pages in `projectSettingsBody.js`, which a device's settings show too; one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
-| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `settingsScopeMenu.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
-| Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
+| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `settingsScopeMenu.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js`, `deviceSettingsSearch.js` and `projectSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/`; the device's projects in `spa/src/views/deviceProjects.js` and, open in place, `deviceSettings/openProject.js` |
+| Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/` |
 | Project activity and disk usage | `projectActivity.js`, `projectWork.js`, `activityCalendar.js`, `activityDay.js`, `activityMarkup.js`, `projectDisk.js` and `diskMarkup.js` in `spa/src/views/deviceDashboard/`; `spa/src/core/projectDetails/`; `bridge/src/project_details/` |
 
 Ordinary task pages center their content in one column, capped at about
@@ -10323,6 +10324,17 @@ the index. All categories are mounted once and moving between them only shows
 another, so the page's connection and anything typed stay. An offline device
 shows its last saved settings with the controls that need it disabled.
 
+Its Projects category lists the device's projects, and a row opens that
+project's settings in place: `#/device/<id>/settings/projects/<project>` is its
+General page and `/<page>` after it is any other. The pages are the ones the
+project's own settings show; `projectSettingsBody.js` draws a page for either
+frame, and a new page goes there once. A dropdown moves between them. Going
+deeper adds a history entry and moving between pages takes over the one it is
+on, so Back goes page, project, list. Visited pages stay mounted, with what was
+typed, until another project is opened. When the open project leaves the
+device's list, the page goes back to the list and says so. The old list link,
+`#/device/<id>/projects`, opens the category.
+
 The device menu and a device's overview, `#/device/<id>/overview`, paint the
 last `device.metrics` reading from the cache. While either is open and the page
 is visible, `deviceMetricsRefresh.js` asks each connected device again every five
@@ -10332,8 +10344,8 @@ is never shown as zero. One line gives the age of the newest reading, and a
 number says its own age only when it is over a minute older than that. Whether
 a bridge serves a method comes from the methods its last greeting named, kept
 per device by `deviceMethodSupport.js`.
-The overview adds every drive, the agents and workspaces counted off the cached
-feed (`deviceWork.js`), and the device's projects. `sections.js` registers what
+The overview adds every drive, and the agents and workspaces counted off the cached
+feed (`deviceWork.js`). `sections.js` registers what
 else stands on it: a feature gets a host and `{ deviceId, …, onRangeChange }` or
 `onDayChange`, and answers `{ dispose() }`. An unregistered feature has no link
 and no route of its own.

@@ -2,6 +2,7 @@ import { confirmAction } from "../core/confirm.js";
 import { onNavigationCommitted } from "../core/navigationLifetime.js";
 import { projectDangerHtml, projectDeleteConfirmation } from "../core/projectDeletionPresentation.js";
 import { deleteFromSettings, settingsDeleteParams } from "../core/settingsDeletion.js";
+import { focusSettingsHeading } from "../core/projectSettingsHistory.js";
 import { projectHideHtml } from "../core/projectHidePresentation.js";
 import { projectArchiveHtml, writeProjectArchive } from "../sheets/projectGeneral.js";
 import { mountProjectTaskStallSettings } from "./projectTaskStallSettings.js";
@@ -80,6 +81,6 @@ export function mountProjectLifecycle(host, overlay, { context, project, support
 function restoreActionFocus(host, control) {
   const { activeElement, body } = host.ownerDocument;
   if (activeElement !== body) return;
-  const target = control.isConnected ? control : host.ownerDocument.querySelector("#project-settings-heading");
-  target?.focus({ preventScroll: true });
+  if (control.isConnected) control.focus({ preventScroll: true });
+  else focusSettingsHeading();
 }

@@ -4,6 +4,7 @@
 import { App, go, returnAfterProjectDeletion } from "../app.js";
 import { $ } from "../dom.js";
 import { esc } from "../core/text.js";
+import { isPlainClick } from "../core/plainClick.js";
 import { placeOfTab } from "../core/projectPages/route.js";
 import { mountProjectRail } from "../core/projectRail.js";
 import { projectWithDeviceHtml } from "../core/deviceChip.js";
@@ -43,8 +44,6 @@ function frameHtml(route, selected, { projectName, deviceName, returnHash, conte
       </section>
     </div>`;
 }
-
-const isPlainClick = event => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
 function followSettingsLink(event, route) {
   const control = event.target.closest("a");

@@ -5,7 +5,7 @@ import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { openProjectDashboard, TODAY } from "./projectActivitySeed.mjs";
 
 const session = await useLayoutSession();
-const OVERVIEW = "#/device/device/overview";
+const SETTINGS = "#/device/device/settings/projects/project";
 const PROJECT = "#/device/device/projects/project";
 const YESTERDAY = "2026-10-13";
 const LAST_WINTER = "2026-01-05"; // on another page of a phone's calendar
@@ -19,8 +19,8 @@ const shows = (page, day) => page.waitForFunction(({ hash, day }) => {
 
 it.each([390, 1280])("keeps the open day in the address through Back, Forward and a pasted link at %s px", (width) => session.withPage(async ({ page, basePath }) => {
   const press = (day) => page.locator(`.pa-cell button[data-day="${day}"]`).click();
-  await openProjectDashboard(page, basePath, { hash: OVERVIEW });
-  await page.locator('[data-dashboard-project="project"]').click();
+  await openProjectDashboard(page, basePath, { hash: SETTINGS });
+  await page.locator("#device-project-activity").click();
   await shows(page, null);
   expect(await page.locator("[data-dashboard-title]").textContent()).toBe("Bookshop");
 
@@ -47,16 +47,16 @@ it.each([390, 1280])("keeps the open day in the address through Back, Forward an
   await page.goBack();
   await shows(page, null);
   await page.goBack();
-  await page.waitForFunction((hash) => location.hash === hash, OVERVIEW);
-  await page.locator('[data-dashboard-project="project"]').waitFor();
+  await page.waitForFunction((hash) => location.hash === hash, SETTINGS);
+  await page.locator("#device-project-activity").waitFor();
 
-  await page.locator('[data-dashboard-project="project"]').click();
+  await page.locator("#device-project-activity").click();
   await shows(page, null);
   await press(TODAY);
   await shows(page, TODAY);
   await page.locator("[data-device-dialog-close]").click();
   await page.locator(".device-dialog").waitFor({ state: "detached" });
-  expect(await page.evaluate(() => location.hash)).not.toContain("#/device/");
+  expect(await page.evaluate(() => location.hash)).toBe(SETTINGS);
 }, { width, height: 900, hasTouch: width === 390 }), 45_000);
 
 const LOOKS = [320, 390, 760, 1280].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));

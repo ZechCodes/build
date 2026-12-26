@@ -111,13 +111,13 @@ it.each(LOOKS)("shows the last readings in the menu and all of them on the overv
 
     await page.locator('[data-device-overview="workstation"]').click();
     await hashIs(page, OVERVIEW);
-    await page.locator('[data-dashboard-project="docs"]').waitFor();
+    await page.locator(".device-dashboard").getByText("1 agent running · 1 workspace").waitFor();
     const text = await page.locator(".device-dashboard").innerText();
     for (const drive of DRIVES) expect(text).toContain(drive.label);
     expect(text).toContain("1.9 TB used, 100 GB free");
     expect(text).toContain("Drive is responding slowly");
     expect(text).toContain("1 agent running · 1 workspace");
-    expect(text).not.toMatch(/undefined|NaN|\b0%/);
+    expect(text).not.toMatch(/Docs|Engine|undefined|NaN|\b0%/);
     await expectFits(page, "#view, .device-dashboard, .device-dashboard *");
     await captureLayout(page, `device-overview-${width}-${theme}.png`);
   }, { width, height: 900, hasTouch: width <= 760 });
@@ -148,16 +148,13 @@ it.each([390, 1280])("opens the overview and its settings by keyboard, and Back 
   }, { width, height: 900, hasTouch: width <= 760 });
 }, 30_000);
 
-it("stands from the cache after a cold load with the device away, and links on from its settings", async () => {
+it("stands from the cache after a cold load with the device away, and links on to its settings", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath, { hash: OVERVIEW });
     await page.locator('[data-reading="cpu"]').waitFor();
-    await page.locator('[data-dashboard-project="engine"]').waitFor();
     expect(await page.locator("[data-device-connection]").textContent()).toBe("Offline");
     await page.locator("#device-dashboard-settings").click();
-    await page.evaluate(() => { location.hash = "#/device/workstation/settings/general"; });
-    await page.locator("#device-projects-overview").click();
-    await hashIs(page, OVERVIEW);
+    await hashIs(page, "#/device/workstation/settings");
   }, { width: 390, height: 900, hasTouch: true });
 }, 30_000);
 
@@ -199,7 +196,7 @@ it("measures again only while the menu or the overview is open, keeping focus", 
 it("stays usable at 200% zoom, with 44px targets on a phone", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath, { hash: OVERVIEW });
-    await page.locator('[data-dashboard-project="docs"]').waitFor();
+    await page.locator('[data-reading="cpu"]').waitFor();
     await expectFits(page, "#view, .device-dashboard, .device-dashboard *");
     const small = await page.locator(".device-dashboard :is(a, button):visible").evaluateAll((controls) => controls
       .filter((control) => control.getBoundingClientRect().height < 43.5)

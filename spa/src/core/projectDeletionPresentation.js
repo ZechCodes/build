@@ -1,14 +1,27 @@
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { esc } from "./text.js";
+import { workspaceDisplayName } from "./workspaceModel.js";
 
-export function projectDangerHtml(support, { pending = false, message = "", routed = false } = {}) {
+export function legacyWarning(workspaces, projectId) {
+  const unfinished = workspaces.filter(row => (!projectId || row.project_id === projectId) && (row.status !== "finished" || row.locked));
+  if (!unfinished.length) return "";
+  const names = unfinished.map(row => workspaceDisplayName(row) || row.id).join(", ");
+  return `To delete this project, finish ${names} or update Build on this device. Unlock any locked workspaces first.`;
+}
+
+export function projectDangerHtml(support, options = {}) {
   if (!support.deleteProject && !support.archive) return "";
-  const heading = routed ? "h2" : "h4";
+  const heading = options.routed ? "h2" : "h4";
   const content = support.deleteProject
-    ? `<p class="sub">Delete this project, its tasks and all of its workspaces from Build. Files and unsaved changes in Build-managed workspaces will be permanently removed. Original project folders and external checkouts are kept.</p>
-      <button class="btn danger" id="psdelete"${pending ? ' aria-disabled="true"' : ""}>Delete project…</button><div class="adderr" id="pserr" role="alert">${esc(message)}</div>`
+    ? deletionControl(options)
     : '<p class="sub">Archive keeps this project’s history. Permanent deletion is unavailable on this device.</p>';
   return `<section class="ps-section ps-danger" data-patch-key="danger" aria-labelledby="ps-danger-h"><${heading} id="ps-danger-h">Danger zone</${heading}>${content}</section>`;
+}
+
+function deletionControl({ warning = "", pending, message }) {
+  const prompt = warning ? `<p class="sub">${esc(warning)}</p>` : "";
+  return `<p class="sub">Delete this project, its tasks and all of its workspaces from Build. Files and unsaved changes in Build-managed workspaces will be permanently removed. Original project folders and external checkouts are kept.</p>
+      ${prompt}<button class="btn${warning ? "" : " danger"}" id="psdelete"${pending ? ' aria-disabled="true"' : ""}>${warning ? "Check workspaces…" : "Delete project…"}</button><div class="adderr" id="pserr" role="alert">${esc(message)}</div>`;
 }
 
 export function projectDeleteConfirmation(project, params, archiveAvailable) {
@@ -36,3 +49,88 @@ function projectDeleteIntro(project, archiveAvailable) {
 const deleteCount = (count, noun) => Number.isSafeInteger(count) && count >= 0
   ? `Delete ${count} ${count === 1 ? noun.slice(0, -1) : noun} belonging to this project.`
   : `Delete all ${noun} belonging to this project (count unavailable).`;
+
+// Keep a warning even when the device could only count part of a workspace.
+const count = (number, noun) => `${number} ${noun}${number === 1 ? "" : "s"}`;
+const validCount = value => Number.isSafeInteger(value) && value >= 0;
+const unchecked = row => row.unchecked !== false || ![row.unsaved_files, row.unique_commits, row.open_reviews].every(validCount);
+
+function workspaceLoss(row) {
+  const details = [];
+  if (row.unsaved_files) details.push(count(row.unsaved_files, "unsaved file"));
+  if (row.unique_commits) details.push(`${count(row.unique_commits, "commit")} on no other branch or remote`);
+  if (row.open_reviews) details.push(count(row.open_reviews, "open review"));
+  if (unchecked(row)) details.push("Build couldn’t check all files and commits. Work may be lost.");
+  return details;
+}
+
+function lossButton(workspaces) {
+  if (workspaces.some(unchecked)) return "Delete project and lose work";
+  for (const [key, label] of [["unsaved_files", "unsaved file"], ["unique_commits", "commit"], ["open_reviews", "open review"]]) {
+    const amount = workspaces.reduce((sum, row) => sum + row[key], 0);
+    if (amount) return `Delete project and lose ${count(amount, label)}`;
+  }
+  return "Delete project";
+}
+
+function workspaceSummary(workspaces) {
+  const warnings = [], clean = [];
+  for (const row of workspaces) {
+    const details = workspaceLoss(row);
+    const name = esc(row.name || row.id);
+    const lock = row.locked ? ' <span class="deletion-lock">Locked</span><div>Build will unlock this workspace to delete it.</div>' : "";
+    if (!details.length && !lock) clean.push(name);
+    else warnings.push(`<li><strong>${name}</strong>${lock}<div>${esc(details.join(" · "))}</div></li>`);
+  }
+  const losses = warnings.length ? `<section class="deletion-risk"><h4>Workspaces to review</h4><ul>${warnings.join("")}</ul></section>` : "";
+  const summary = clean.length ? `<p>${count(clean.length, "workspace")} with no work to lose · ${clean.join(", ")}</p>` : "";
+  return losses + summary;
+}
+
+function retainedHistory(project, archive) {
+  if (projectIsArchived(project)) return "Leave this project archived to keep its history.";
+  if (archive) return "To keep the history, cancel and choose Archive project.";
+  return "Keep this project to retain its history.";
+}
+
+export function projectDeletionDetails(project, archive, snapshot) {
+  const { workspaces, agents, tasks, conversations, kept_paths: paths, blockers, confirmation } = snapshot;
+  if (![tasks, conversations].every(validCount)) throw new Error("Couldn’t check tasks and conversations. Try again.");
+  const blocked = blockers.map(reason => `<p>${esc(reason)}</p>`).join("");
+  const stops = agents.length
+    ? `<section><h4>Build will stop ${count(agents.length, "running agent")}</h4><p>${agents.map(row => esc(row.name || row.id)).join(", ")}</p></section>`
+    : "";
+  const kept = paths.length
+    ? `<section><h4>Folders and checkouts you’ll keep</h4>${paths.map(path => `<code>${esc(path)}</code>`).join("")}</section>`
+    : "";
+  const summary = `<p>Build will permanently delete ${count(tasks, "task")}, ${count(conversations, "conversation")} and ${count(workspaces.length, "workspace")}, including all files in Build-managed workspaces.</p>`;
+  const details = `${blocked ? `<section class="deletion-blocked" role="alert"><h4>Deletion blocked</h4>${blocked}</section>` : ""}
+    ${workspaceSummary(workspaces)}
+    ${stops}
+    ${summary}
+    ${kept}
+    <p class="deletion-note"><strong>This can’t be undone.</strong> ${retainedHistory(project, archive)}</p>`;
+  return { details, label: typeof confirmation === "string" && confirmation && !blocked ? lossButton(workspaces) : null };
+}
+
+const progress = {
+  checking: "Checking for changes…",
+  stopping: "Stopping agents and closing terminals…",
+  removing_files: "Removing workspace files…",
+  removing_history: "Deleting tasks and conversations…",
+  finalizing: "Finishing project deletion…",
+  complete: "Project deleted.",
+};
+const removed = {
+  checking: "Nothing has been deleted.",
+  stopping: "Workspace files and history are still on the device.",
+  removing_files: "The project was removed from Build. Some workspace files may already be gone.",
+  removing_history: "The project and workspace files were removed. History cleanup is incomplete.",
+  finalizing: "The project, workspace files and task history were removed. Cleanup is incomplete.",
+  complete: "The project was deleted. Retry to finish updating Build.",
+};
+
+export function deletionProgress(phase, active) {
+  const copy = active ? progress[phase] : removed[phase];
+  return `<p role="status">${esc(copy || "Checking the deletion status…")}</p>`;
+}

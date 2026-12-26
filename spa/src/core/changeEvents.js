@@ -820,7 +820,8 @@ function withDefaults(registration, defaults) {
  * about; leaving it out makes the surface one that spans every device.
  *
  * `kinds` names what the surface reads — any of `state`, `thread`, `git`,
- * `files`, `terminals` — and is what the bridge subscribes it to; a surface
+ * `files`, `terminals`, `tasks` — as an array or a getter when the list
+ * depends on the current session's advertised capabilities. A surface
  * that names none asks for no subscription and hears whatever arrives. `mode`
  * is `"realtime"` for a mounted surface or `{ batch_ms: N }` for a background
  * tier, `priority` orders the flush and the pulls it causes, and `scope: "all"`
@@ -854,6 +855,7 @@ export function watchChanges(registration) {
   const watcher = {
     id: `sub-${++watcherSeq}`,
     ...spec,
+    get kinds() { return typeof spec.kinds === "function" ? spec.kinds() : spec.kinds; },
     // Whose events this surface is about, decided once, here: a surface that
     // named a device hears that device, and one that named none spans them all.
     hears: hearsFor(spec.deviceId),

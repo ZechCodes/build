@@ -1698,7 +1698,7 @@ export function mountTaskPage(host, options) {
   // Named only where the bridge carries them (core/trackerPush.js): every
   // kind in one subscribe shares that call's fate, and a refused one takes
   // this device's other subscriptions with it.
-    kinds: tasksPushKinds(state.deviceId, { comments: true }),
+    kinds: () => tasksPushKinds(state.deviceId, { comments: true }),
     mode: "realtime",
     onChanges: (items) => {
       void referenceLookups.refresh();

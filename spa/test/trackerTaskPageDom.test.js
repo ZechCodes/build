@@ -44,6 +44,7 @@ vi.mock("../src/core/changeEvents.js", () => ({
     const named = RETIRED.filter((option) => option in registration);
     if (named.length) throw new TypeError(`watchChanges does not poll: remove ${named.join(", ")}`);
     const watcher = { ...registration, disposed: false };
+    if (typeof watcher.kinds === "function") watcher.kinds = watcher.kinds();
     watchers.push(watcher);
     return { dispose: () => { watcher.disposed = true; } };
   },

@@ -42,16 +42,50 @@ impl BuildRegistries {
     /// Read-only check used before publishing a new project.
     pub(in crate::isolation) fn preflight(root: &Path, source: &Path) -> Result<(), WorktreeError> {
         let registries = Self(root.to_owned());
-        registries.check_source(source)
+        registries.check_source(source, None)
     }
 
-    pub(super) fn check_source(&self, source: &Path) -> Result<(), WorktreeError> {
+    pub(super) fn check_source(
+        &self,
+        source: &Path,
+        database: Option<&Path>,
+    ) -> Result<(), WorktreeError> {
         let source = crate::worktree::canonical_planned_path(source);
         let _lock = self.existing_lock(&source)?;
-        match SourceMarker::read(&source)? {
-            Some(marker) => self.prove(&marker).map(|_| ()),
-            None => Ok(()),
+        self.source_to_share(&source, database).map(|_| ())
+    }
+
+    /// Return a proven root to copy only when the receiving registry needs it.
+    /// Rift handles an unmarked source, its own entries and its private formats.
+    pub(super) fn source_to_share(
+        &self,
+        source: &Path,
+        database: Option<&Path>,
+    ) -> Result<Option<(SourceMarker, i64)>, WorktreeError> {
+        if fs::symlink_metadata(source.join(".rift"))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(None);
         }
+        let local = database.and_then(|path| known_checkpointed_registry(path).ok());
+        if database.is_some() && local.is_none() {
+            return Ok(None);
+        }
+        let Some(marker) = read_marker_for_sharing(source, local.as_ref())? else {
+            return Ok(None);
+        };
+        if local.as_ref().is_some_and(|db| {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM rift WHERE id = ?1 AND path = ?2)",
+                marker.params(),
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(true)
+        }) {
+            return Ok(None);
+        }
+        self.prove(&marker)
+            .map(|created_at| Some((marker, created_at)))
     }
 
     fn existing_lock(&self, subject: &Path) -> Result<Option<File>, WorktreeError> {
@@ -141,8 +175,12 @@ impl BuildRegistries {
     }
 
     pub(super) fn prove(&self, marker: &SourceMarker) -> Result<i64, WorktreeError> {
-        if let Some(created_at) = self.recorded_source(marker)? {
-            return Ok(created_at);
+        match self.recorded_source(marker) {
+            Ok(Some(created_at)) => return Ok(created_at),
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "Reading the Rift source catalogue failed. Checking project registries: {error}"
+            ),
         }
         let entries = match fs::read_dir(&self.0) {
             Ok(entries) => entries,
@@ -359,10 +397,7 @@ fn validate_schema(db: &Connection) -> Result<(), WorktreeError> {
 // connection can create WAL and shared-memory files, changing another
 // project's deletion inventory. Inspect the checkpoint without creating
 // sidecars. A subsequent source-lock holder can retry if it was mid-write.
-fn read_checkpointed_source(
-    path: &Path,
-    marker: &SourceMarker,
-) -> Result<Option<i64>, WorktreeError> {
+fn known_checkpointed_registry(path: &Path) -> Result<Connection, WorktreeError> {
     let path = fs::canonicalize(path)?;
     let mut uri = reqwest::Url::from_file_path(path).map_err(|_| {
         WorktreeError::Refused("Build could not open its Rift registry path.".into())
@@ -372,15 +407,47 @@ fn read_checkpointed_source(
         Path::new(uri.as_str()),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
-    read_source(&db, marker)
+    validate_schema(&db)?;
+    Ok(db)
 }
 
-pub(super) fn check_schema(path: &Path) -> Result<(), WorktreeError> {
-    validate_schema(&connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?)
+fn read_checkpointed_source(
+    path: &Path,
+    marker: &SourceMarker,
+) -> Result<Option<i64>, WorktreeError> {
+    let db = known_checkpointed_registry(path)?;
+    find_root_source(&db, marker)
+}
+
+fn read_marker_for_sharing(
+    source: &Path,
+    local: Option<&Connection>,
+) -> Result<Option<SourceMarker>, WorktreeError> {
+    match SourceMarker::read(source) {
+        // A provider may use its own marker encoding even when it shares
+        // Rift's table layout. Let it validate a source already on file here.
+        Err(_)
+            if local.is_some_and(|db| {
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM rift WHERE path = ?1)",
+                    [source.to_str()],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap_or(true)
+            }) =>
+        {
+            Ok(None)
+        }
+        result => result,
+    }
 }
 
 fn read_source(db: &Connection, marker: &SourceMarker) -> Result<Option<i64>, WorktreeError> {
     validate_schema(db)?;
+    find_root_source(db, marker)
+}
+
+fn find_root_source(db: &Connection, marker: &SourceMarker) -> Result<Option<i64>, WorktreeError> {
     db.query_row(SELECT_SOURCE, marker.params(), |row| row.get(0))
         .optional()
         .map_err(database_error)
@@ -478,6 +545,80 @@ mod tests {
             accept_source(&path, &marker, 2),
             Err(WorktreeError::RiftSourceConflict(message)) if message.contains("format")
         ));
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn an_unreadable_catalog_falls_back_to_the_legacy_registry() {
+        let (_dir, marker, path, registries) = fixture();
+        drop(make_schema(&path));
+        accept_source(&path, &marker, 2).unwrap();
+        let _lock = registries.lock(Path::new(&marker.path)).unwrap();
+        let invalid = b"interrupted catalogue";
+        fs::write(registries.catalog_database(), invalid).unwrap();
+        assert_eq!(registries.prove(&marker).unwrap(), 2);
+        assert_eq!(fs::read(registries.catalog_database()).unwrap(), invalid);
+    }
+
+    #[test]
+    fn unfamiliar_registry_can_initialize_a_new_source() {
+        materialize_with_an_unfamiliar_registry(false);
+    }
+
+    #[test]
+    fn unfamiliar_registry_can_use_its_own_marked_source() {
+        materialize_with_an_unfamiliar_registry(true);
+    }
+
+    fn materialize_with_an_unfamiliar_registry(marked: bool) {
+        use crate::isolation::RiftBackend;
+        let (dir, marker, path, _) = fixture();
+        let source = Path::new(&marker.path);
+        if marked {
+            fs::write(source.join(".rift"), b"rift-next marker").unwrap();
+        } else {
+            fs::remove_file(source.join(".rift")).unwrap();
+        }
+        fs::write(source.join("contents"), b"preserved").unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE workspace_vnext (source TEXT PRIMARY KEY)")
+            .unwrap();
+        if marked {
+            db.execute("INSERT INTO workspace_vnext VALUES (?1)", [&marker.path])
+                .unwrap();
+        }
+        drop(db);
+        let before = fs::read(&path).unwrap();
+
+        let executable = dir.path().join("rift-next");
+        crate::isolation::test_fixture::write_executable(
+            &executable,
+            r#"#!/bin/sh
+set -eu
+[ "$1" = --database ]
+[ -f "$2" ]
+case "$3" in
+    init) printf '%s' 'rift-next marker' > "$4/.rift" ;;
+    create)
+        destination="$6/$8"
+        cp -a -- "$4" "$destination"
+        printf '%s\n' "$destination" ;;
+    *) exit 1 ;;
+esac
+"#,
+        );
+        let outputs = dir.path().join("outputs");
+        fs::create_dir(&outputs).unwrap();
+        let backend = RiftBackend::with_project_registry_root(
+            &outputs,
+            path.parent().unwrap().parent().unwrap(),
+        )
+        .running(executable.as_os_str());
+        // This is also checked before Build uses Rift to cut a Git branch.
+        drop(backend.lock_git_checkout(source).unwrap());
+        let checkout = outputs.join("checkout");
+        backend.materialize_directory(source, &checkout).unwrap();
+        assert_eq!(fs::read(checkout.join("contents")).unwrap(), b"preserved");
         assert_eq!(fs::read(&path).unwrap(), before);
     }
 

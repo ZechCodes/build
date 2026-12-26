@@ -30,6 +30,14 @@ fn inspect(state: &AppMutex, record: &MutationRecord, evidence: &Value) -> Resul
     let requested = |value: &Value| value.as_str().and_then(Isolation::from_wire);
     let (worktrees_root, inherited) = {
         let app = state.lock().unwrap();
+        if evidence["project_key"]
+            .as_str()
+            .is_some_and(|key| app.project_by_key(key).is_some())
+        {
+            // A resumed creation already has a project. Its workspace can
+            // use that project's own Rift registry, including private formats.
+            return Ok(());
+        }
         let environment = evidence["environment_id"]
             .as_str()
             .and_then(|id| app.projects.environment(id));

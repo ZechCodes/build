@@ -4651,9 +4651,12 @@ older bridges can open workspaces created after this change. Each project's
 Rift list, removal and garbage collection use its private registry. Project
 deletion and its journal continue to use the recorded project registry.
 
-A record of verified source registrations beside the project checkouts
-survives deletion. The creation wizard checks inherited and added sources
-before publishing the new project. A marker with no matching Build record
+A cache of verified source registrations beside the project checkouts
+survives deletion. Build can look for proof in the private registries when
+it cannot read this cache. Ordinary initialization continues through the
+installed Rift even if its registry format differs from the pinned schema.
+The creation wizard checks inherited and added sources before publishing
+the new project. A marker with no matching Build record
 refuses Rift without changing the source or its registry.
 
 Sources with no git repository bypass the manager. The workspace code in

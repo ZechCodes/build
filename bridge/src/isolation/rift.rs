@@ -208,7 +208,10 @@ impl RiftBackend {
         let Some(registries) = &self.build_registries else {
             return Ok(None);
         };
-        registries.check_source(source)?;
+        let database = self
+            .database_exists()?
+            .then_some(self.database_path.as_path());
+        registries.check_source(source, database)?;
         // On btrfs init may replace the source with a subvolume, including
         // .git. Serialize branch creation through checkout materialization
         // so the first conversion cannot leave another new branch behind.
@@ -252,46 +255,42 @@ impl RiftBackend {
         validate: impl Fn() -> Result<(), String>,
     ) -> Result<(), WorktreeError> {
         let canonical = crate::worktree::canonical_planned_path(source);
-        let _lock = registries.lock(&canonical)?;
+        let _source = registries.lock(&canonical)?;
         let source = std::fs::canonicalize(source)?;
-        let registered = SourceMarker::read(&source)?
-            .map(|marker| {
-                registries
-                    .prove(&marker)
-                    .map(|created_at| (marker, created_at))
-            })
-            .transpose()?;
-        self.database_exists()?;
+        let database = crate::worktree::canonical_planned_path(&self.database_path);
+        let _database = registries.lock(&database)?;
+        let database_exists = self.database_exists()?;
+        let shared =
+            registries.source_to_share(&source, database_exists.then_some(database.as_path()))?;
         self.ensure_database_parent()?;
         validate().map_err(WorktreeError::Refused)?;
         super::probe::validate_database_path(&source, &self.database_path)
             .map_err(WorktreeError::Refused)?;
-        self.bootstrap_registry(&source, registries)?;
-        if let Some((marker, created_at)) = registered {
+        self.database_exists()?;
+        if let Some((marker, created_at)) = shared {
+            if !database_exists {
+                // Let Rift make its schema in the empty registry before Build
+                // checks its format and inserts the one proven source row.
+                self.run(&source, &[OsStr::new("gc")])?;
+            }
             registry::accept_source(&self.database_path, &marker, created_at)?;
-        } else {
-            registry::check_schema(&self.database_path)?;
         }
         self.run_init(&source)?;
-        let marker = SourceMarker::read(&source)?.ok_or_else(|| {
-            WorktreeError::Refused(format!("Rift did not register {}.", source.display()))
-        })?;
-        registries.remember(&self.database_path, &marker)
+        self.remember_source(&source, registries);
+        Ok(())
     }
 
-    fn bootstrap_registry(
-        &self,
-        source: &Path,
-        registries: &BuildRegistries,
-    ) -> Result<(), WorktreeError> {
-        let database = crate::worktree::canonical_planned_path(&self.database_path);
-        let _bootstrap = registries.lock(&database)?;
-        if !self.database_exists()? {
-            // Let the executable create its schema in a fresh project
-            // registry. Building another source can race this first open.
-            self.run(source, &[OsStr::new("gc")])?;
+    fn remember_source(&self, source: &Path, registries: &BuildRegistries) {
+        let recorded = SourceMarker::read(source).and_then(|marker| match marker {
+            Some(marker) => registries.remember(&self.database_path, &marker),
+            None => Ok(()),
+        });
+        if let Err(error) = recorded {
+            eprintln!(
+                "Could not record the Rift source {}: {error}",
+                source.display()
+            );
         }
-        Ok(())
     }
 
     /// Check whether this configured Rift executable can copy an ordinary

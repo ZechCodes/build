@@ -118,3 +118,30 @@ fn linked_checkout_digest_observes_detached_head_without_writing_the_index() {
     assert_eq!(read(&workspace).0.unique_commits, 1);
     assert_ne!(checkout_digest(path).unwrap(), first);
 }
+
+#[test]
+fn partial_cleanup_changes_preview_but_preserves_checkout_identity_for_retry() {
+    let (_temp, workspace) = fixture();
+    let path = &workspace.directories[0].path;
+    let (before, evidence) = read(&workspace);
+    fs::remove_file(path.join("README.md")).unwrap();
+    let (after, refreshed) = read(&workspace);
+    assert_eq!(after.unsaved_files, 1);
+    assert_ne!(before.status_evidence, after.status_evidence);
+    assert_eq!(evidence, refreshed);
+    assert_eq!(checkout_digest(path).as_ref(), evidence.get(path));
+    git_in(path, &["add", "-u"]);
+    assert_ne!(checkout_digest(path).as_ref(), evidence.get(path));
+}
+
+#[test]
+fn same_count_at_different_paths_changes_status_evidence() {
+    let (_temp, workspace) = fixture();
+    let path = &workspace.directories[0].path;
+    fs::write(path.join("a"), "draft").unwrap();
+    let (before, _) = read(&workspace);
+    fs::rename(path.join("a"), path.join("b")).unwrap();
+    let (after, _) = read(&workspace);
+    assert_eq!(before.unsaved_files, after.unsaved_files);
+    assert_ne!(before.status_evidence, after.status_evidence);
+}

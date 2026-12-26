@@ -11,6 +11,9 @@ pub(super) struct Loss {
     pub(super) unsaved_files: usize,
     pub(super) unique_commits: usize,
     pub(super) unchecked: bool,
+    /// Bound to the confirmation only. A retry can legitimately see deleted
+    /// files after an interrupted cleanup.
+    pub(super) status_evidence: String,
 }
 
 pub(super) fn inspect(
@@ -21,6 +24,7 @@ pub(super) fn inspect(
     for workspace in workspaces {
         let mut loss = Loss::default();
         if workspace.managed {
+            let mut status = Sha256::new();
             match loose_files(workspace) {
                 Ok(count) => loss.unsaved_files = count,
                 Err(_) => loss.unchecked = true,
@@ -29,7 +33,7 @@ pub(super) fn inspect(
                 // A plain copy has no published baseline, just as for Done.
                 let reading = directory
                     .is_git
-                    .then(|| checkout(&directory.path))
+                    .then(|| checkout(&directory.path, Some(&mut status)))
                     .flatten();
                 if let Some((counts, digest)) = reading {
                     loss.unsaved_files += counts.unsaved_files;
@@ -40,6 +44,7 @@ pub(super) fn inspect(
                     loss.unchecked = true;
                 }
             }
+            loss.status_evidence = format!("{:x}", status.finalize());
         }
         losses.insert(workspace.id.clone(), loss);
     }
@@ -77,10 +82,10 @@ fn generated(root: &Path, path: &Path) -> bool {
 }
 
 pub(super) fn checkout_digest(path: &Path) -> Option<String> {
-    checkout(path).map(|(_, digest)| digest)
+    checkout(path, None).map(|(_, digest)| digest)
 }
 
-fn checkout(path: &Path) -> Option<(Loss, String)> {
+fn checkout(path: &Path, status: Option<&mut Sha256>) -> Option<(Loss, String)> {
     let repo = Repository::open(path).ok()?;
     if repo.workdir()?.canonicalize().ok()? != path.canonicalize().ok()? {
         return None;
@@ -96,10 +101,17 @@ fn checkout(path: &Path) -> Option<(Loss, String)> {
         Ok(count) => loss.unique_commits = count,
         Err(_) => loss.unchecked = true,
     }
-    if changes(&repo, &mut hash, &mut loss).is_err() {
+    if staged(&repo, &mut hash).is_err() {
         loss.unchecked = true;
     }
     hash.update([loss.unchecked as u8]);
+    if let Some(status) = status {
+        status.update(path.as_os_str().as_encoded_bytes());
+        status.update([0]);
+        if changes(&repo, status, &mut loss).is_err() {
+            loss.unchecked = true;
+        }
+    }
     Some((loss, format!("{:x}", hash.finalize())))
 }
 
@@ -128,7 +140,7 @@ fn unique_commits(repo: &Repository, hash: &mut Sha256) -> Result<usize, git2::E
     Ok(commits.len())
 }
 
-fn changes(repo: &Repository, hash: &mut Sha256, loss: &mut Loss) -> Result<(), git2::Error> {
+fn staged(repo: &Repository, hash: &mut Sha256) -> Result<(), git2::Error> {
     // The status can stay "modified" with identical files and a different
     // staged version. Hash logical entries, excluding incidental stat refreshes.
     let index = repo.index()?;
@@ -140,6 +152,10 @@ fn changes(repo: &Repository, hash: &mut Sha256, loss: &mut Loss) -> Result<(), 
         hash.update(entry.flags.to_be_bytes());
         hash.update(entry.id.as_bytes());
     }
+    Ok(())
+}
+
+fn changes(repo: &Repository, hash: &mut Sha256, loss: &mut Loss) -> Result<(), git2::Error> {
     let mut options = git2::StatusOptions::new();
     options
         .include_untracked(true)

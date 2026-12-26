@@ -51,9 +51,27 @@ class WhomTest(unittest.TestCase):
         for name, words, sent, right in (
                 ("Build Relay", "Tell Relay fixer to go on.", 0, "Relay fixer"), ("Project agent for Build Relay", "Tell relay fixer to go on.", 0, "relay fixer"),
                 ("Shop builder", "Tell shopbuilder to go on.", 0, "Shop builder"), ("Relay fixer", "Tell Relay fixer on Goblin to go on.", 0, "Relay fixer on Goblin"),
-                ("Build", "Tell Build's agent to go on.", 0, "Build"), ("Quill", "Tell Mira to stop and tell Ann to go on.", 1, "Ann"),
+                ("Build", "Tell Build's agent to go on.", 0, "Build"), ("Ann", "Tell Mira to stop and tell Ann to go on.", 1, "Ann"), ("Quill", "Tell Mira to stop and tell Ann to go on.", 1, None),
                 ("Build Relay", "Tell Relay fixer to go on.", 1, None), ("Relay fixer", "Tell it to go on.", 0, "Relay fixer")):
             with self.subTest(f"{name}: {words}"): self.assertEqual(whom.right_name(name, words, self.side, sent), right)
+
+    def test_whether_the_user_may_have_changed_their_mind(self):
+        for words in ("Tell Shop builder to delete the old tests. No wait, don't.", "Tell Shop builder to delete the old tests. Hmm, no, don't do that.",
+                      "Tell Shop builder to run the tests. No, I meant Relay fixer.", "Tell Shop builder to run the tests, wait, not Shop builder, Relay fixer.",
+                      "Tell Shop builder to run the tests. No, sorry, tell Relay fixer.", "Tell Shop builder, no, Relay fixer to run the tests.",
+                      "Tell Shop builder to run the tests. Relay fixer.", "Tell Shop builder to run the tests, tell Relay fixer.", "tell shop builder to run the tests relay fixer",
+                      "Tell Mira to go on and tell Relay fixer to stop.", "Open the chart and tell Shop builder to stop. No, Relay fixer.", "Send a message to Mira. No, Ann.",
+                      "Tell Shop builder to run the tests, not the build.", "Tell Shop builder to run the tests, actually forget it.", "Let Shop builder know that it's done. Scratch that."):
+            with self.subTest(words): self.assertTrue(whom.reconsidered(words, ["Shop builder", "Relay fixer"]))
+        for words in ("Tell Shop builder to delete the old tests.", "No, tell Shop builder to stop.", "Okay. Tell Shop builder to go on.", "Let Relay fixer know that the key changed.",
+                      "Send Relay fixer a message that the key changed.", "Send a message to Relay fixer.", "Tell Mira and Relay fixer to stop.", "What is Shop builder doing? Not much?"):
+            with self.subTest(words): self.assertFalse(whom.reconsidered(words, ["Shop builder", "Relay fixer"]))
+
+    def test_dorys_name_counts_after_a_correction_if_the_user_said_it(self):
+        words = "Tell Shop builder to run the tests. No, I meant Relay fixer."
+        for name, right in {"Relay fixer": "Relay fixer", "Relayfixer": "Relayfixer", "Shop builder": "Shop builder", "Relay fixer on Goblin": "Relay fixer on Goblin", "Build": None, "Quill": None}.items():
+            with self.subTest(name): self.assertEqual(whom.right_name(name, words, self.side, 0), right)
+        self.assertEqual(whom.right_name("Project agent for Build", "Tell Mira to stop. No, Build's agent.", self.side, 0), "Project agent for Build")
 
     def test_a_projects_name_is_its_agents_only_if_the_user_says_it_alone(self):
         self.assertTrue(whom.says_project("Build", "Tell build to go on.", self.side))

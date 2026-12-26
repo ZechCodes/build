@@ -29,6 +29,8 @@ SAID = re.compile(rf"{PLEASE}(?:what(?:'s| has| did) (?P<says>{WHO}) (?:just |la
 # Whoever these mean, the words don't name them.
 UNNAMED = re.compile(rf"(?:it|its|he|him|his|she|her|they|them|their|you|your|i|me|we|us|our|this|that|these|those|there|here|nobody|(?:{NOUNS})s|(?:every|any|some)(?:one|body|thing)?)\b.*"
                      rf"|.*\b(?:one|ones|same|other|others|both|all|each|who|whoever|which|whichever|whose|working|called|named)\b.*|(?:{NOUNS}|user|first|second|third|last)", re.I)
+# After the name of the one a message is for, any of these may take back or change what was asked. Dory sorts that out better than a rule.
+DOUBT = re.compile(r"\b(?:no|nope|nah|not|never|don't|do not|\w+n't|wait|hang on|hold on|actually|sorry|oops|mean|meant|mind|forget|cancel|scratch|instead|rather|tell|ask)\b", re.I)
 YES = re.compile(r"(?:(?:yes|yeah|yep|yup|sure|right|correct|exactly|okay|ok|please|do|that one|that's (?:right|it|the one)|i do|i did)[\s,.!]*)+", re.I)
 
 
@@ -73,6 +75,23 @@ def first_named(words, side):
     return names_in(given(MESSAGE.match(in_line(words))), side)
 
 
+def reconsidered(words, agents=()):
+    """May the user have changed their mind after they began to say who a message is for? `agents`: names of those that Build has listed."""
+    line, last = in_line(words), in_line(re.split(r"(?<=[.?!])\s+", words.strip())[-1])
+    first = MESSAGE.match(line)
+    said = first or AND_TELL.search(line) or NO_MESSAGE.fullmatch(line)
+    if not said: return False
+    more = line[said.start(said.lastgroup):]
+    others = {letters(name) for name in agents} - {letters(name) for name in given(said).split(" and ")}
+    return bool(DOUBT.search(more)) or any(says(name, more) for name in others) or bool(first) and not MESSAGE.match(last)
+
+
+def says(name, words):
+    """Is the name among the words, however it is written?"""
+    name, words = letters(name), [letters(word) for word in words.split()]
+    return any("".join(words[at:end]) in (name, f"{name}s") for at in range(len(words)) for end in range(at + 1, len(words) + 1))
+
+
 def form(names):
     """What Dory has to write when the user has said who a message is for: everything but the message is given."""
     lines = [f"send({json.dumps(name, ensure_ascii=False)}, ".replace("\\", "\\\\").replace('"', '\\"') for name in names]
@@ -108,10 +127,17 @@ def same(one, other, side):
     return ways[0] == ways[1]
 
 
+def bare_name(name, side):
+    """Without its device, and only the project if it is a project's agent."""
+    name = side.split(side.project_agent(name, by_project=True) or name)[0]
+    return name.removeprefix("Project agent for ")
+
+
 def right_name(name, words, side, sent):
     """The name a message goes out under. `sent`: how many have gone out for the same words. None if the user named others, and this isn't one of them."""
     meant = named(words, side)
     if not meant: return name
+    if reconsidered(words): return name if says(bare_name(name, side), in_line(words)) else None
     if theirs := next((one for one in meant if same(one, name, side)), None):
         device = side.split(theirs)[1]
         return f"{name} on {device}" if device and not side.split(name)[1] else name

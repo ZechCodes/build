@@ -242,6 +242,12 @@ def to_open(words):
     return {"name": named["name"], **({"kind": kind} if kind else {})}
 
 
+def also_to_open(words):
+    """The same for the end of "Tell Mira to stop and open the chart"."""
+    found = re.search(r"\band (?:then )?((?:open|go to|bring up|pull up) .*)", words, re.I)
+    return found and to_open(found[1])
+
+
 def by_place(words, rows):
     """Which row of the last list "Open the second one" asks for."""
     asked = OPEN_PLACE.fullmatch(words)

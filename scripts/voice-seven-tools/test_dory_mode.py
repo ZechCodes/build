@@ -583,7 +583,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_announcement_is_dropped_when_the_answer_is_first(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
-        self.takes, self.helpers.aside_thinks = .5, .3
+        self.takes, self.helpers.aside_thinks = .5, .5
         await self.ask("Who is working?")
         self.assertEqual(self.helpers.spoken, ["Paper Mill is."])
         self.assertTrue(self.helpers.asides)
@@ -834,6 +834,40 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.replies["Tell"] = "Who do you mean?"
         await self.ask("Tell it to go on.")
         self.assertIsNone(self.helpers.forms[1])
+
+    async def test_dory_is_free_when_the_user_may_have_changed_their_mind(self):
+        self.answers["send_instruction"] = self.SENT
+        self.replies |= {"Tell": "Okay, I won't.", "Result of send": "Done."}
+        for words in ("Tell Shop builder to delete the old tests. No wait, don't.", "Tell Shop builder to delete the old tests. Hmm, no, don't do that."):
+            await self.ask(words)
+            self.assertEqual((self.sent(), self.helpers.forms[-1], self.helpers.spoken[-1]), ([], None, "Okay, I won't."), words)
+        self.assertNotIn("corrected", [event for event, _ in self.notes])
+
+    async def test_the_other_name_counts_after_a_correction(self):
+        self.answers["send_instruction"] = self.SENT
+        self.replies["Tell"] = 'send("Relay fixer", "Run the tests.")'
+        for number, words in enumerate(("Tell Shop builder to run the tests. No, I meant Relay fixer.", "Tell Shop builder to run the tests, wait, not Shop builder, Relay fixer.",
+                                        "Tell Shop builder to run the tests. No, sorry, tell Relay fixer again."), 1):
+            await self.ask(words)
+            self.assertEqual(self.sent(), [("Relay fixer", "Run the tests.")] * number, words)
+
+    async def test_a_device_after_a_correction_is_the_one_that_counts(self):
+        self.answers["send_instruction"] = self.SENT
+        self.replies["Tell"] = 'send("Project agent for Quince on Workshop", "Go on.")'
+        await self.ask("Tell Quince's agent on Attic to go on. No, on Workshop.")
+        self.assertEqual(len(self.sent()), 1)
+        self.assertIn("Workshop", self.sent()[0][0])
+
+    async def test_what_the_user_asked_for_besides_a_message_is_done_too(self):
+        self.answers |= {"send_instruction": self.SENT, "navigate": {"status": "ok"}}
+        self.replies |= {"Tell": 'send("Relay fixer", "Stop.")', "Result of open": "Done."}
+        changes = lambda: [name for name, _ in self.called() if name != "status"]
+        await self.ask("Tell Relay fixer to stop and open Pear.")
+        self.assertEqual(changes(), ["send_instruction", "navigate"])
+        self.assertEqual(self.helpers.spoken[0], "I've sent that to Relay fixer.")
+        self.replies |= {"Tell": 'send("Relay fixer", "Stop and open Pear.")', "Result of send": "I've sent that."}  # Then the agent is to open it.
+        await self.ask("Tell Relay fixer to stop and open Pear.")
+        self.assertEqual(changes(), ["send_instruction", "navigate", "send_instruction"])
 
     async def test_a_message_goes_to_the_agent_that_the_user_named(self):
         self.answers["send_instruction"] = self.SENT

@@ -349,10 +349,10 @@ class Side:
         """Is it the one device that the words name?"""
         return [place["name"] for place in self.places if place["kind"] == "device" and self.gives(place["name"], words)] == [device]
 
-    def as_named(self, name, words, named):
-        """The agent that a message is for, as the user's words name it, and a device in `name` that they don't give. `named`: they say who it is for."""
+    def as_named(self, name, words, named, sure=True):
+        """The agent that a message is for, as the user's words name it, and a device in `name` that they don't give. `named`: they say who it is for. `sure`: and say it only once."""
         agent, device = self.split(self.project_agent(name, by_project=True) or name)
-        meant, where = self.split(self.project_agent_in(words) or "")
+        meant, where = self.split(sure and self.project_agent_in(words) or "")
         if meant == agent and where: return f"{agent} on {where}", ""
         return (name, "") if not device or self.gives(device, words) or not named and meant != agent and folded(agent) not in folded(words) else (agent, device)
 

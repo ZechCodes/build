@@ -143,6 +143,14 @@ impl AppState {
     /// project's stable key. Either way the owner answers with exactly
     /// one pinned coordinator ([`AppState::ensure_project_pin`]).
     pub(crate) fn project_ensure_conversation(&mut self, params: &Value) -> Result<Value, String> {
+        self.ensure_project_conversation(params, None)
+    }
+
+    pub(in crate::app) fn ensure_project_conversation(
+        &mut self,
+        params: &Value,
+        creation_id: Option<&str>,
+    ) -> Result<Value, String> {
         let project_id = require_str(params, "project_id")?;
         if self.projects.get(&project_id).is_none() {
             self.revive_parked_projects();
@@ -169,7 +177,12 @@ impl AppState {
 
         let model_choice = self.asked_project_agent_choice(params)?;
         recut_project_scratch(&scratch)?;
-        let active = new_project_conversation(project_name, scratch, model_choice);
+        let mut active = new_project_conversation(project_name, scratch, model_choice);
+        if let Some(id) = creation_id {
+            let pin = active.agents.primary_mut().expect("new project has a pin");
+            pin.creation_id = Some(id.to_owned());
+            pin.creation_choice = Some(pin.choice.clone());
+        }
         let run_id = active.run.id.0.clone();
         self.projects
             .bind_entity(run_id.clone(), project_id.clone());
@@ -215,6 +228,13 @@ impl AppState {
             return model_choice_from(params, self.project_agent_harness());
         }
         Ok(self.project_agent_choice())
+    }
+
+    pub(in crate::app) fn validate_creation_project_agent(
+        &self,
+        params: &Value,
+    ) -> Result<(), String> {
+        model_choice_from(params, self.project_agent_harness()).map(|_| ())
     }
 
     /// The choice a NEW agent on `entity_id` is minted on.

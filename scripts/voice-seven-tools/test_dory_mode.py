@@ -531,6 +531,23 @@ class DoryModeTest(Conversation):
         await self.ask("On the beast.")
         self.assertEqual((self.helpers.spoken[-1], self.facts("not_taken")), ("The beast it is.", []))
 
+    async def test_an_answer_that_repeats_the_end_of_the_question_is_heard(self):
+        self.replies |= {"Look": "Do you mean the beast or the one on Goblin?", "The one on": "Goblin it is."}
+        await self.ask("Look at Pear.")
+        await asyncio.sleep(.8)
+        await self.ask("The one on Goblin.")
+        self.assertEqual((self.helpers.spoken[-1], self.facts("not_taken")), ("Goblin it is.", []))
+
+    async def test_an_answer_while_the_question_still_plays_is_heard(self):
+        self.helpers.lasts = 2.0
+        self.replies |= {"Look": "Green or black?", "Green": "Green it is."}
+        await self.hear("Look at the shelf.", True)
+        await self.until(self.playing)
+        await asyncio.sleep(1.2)
+        await self.hear("Green.", True)
+        await self.until(lambda: self.helpers.spoken[-1] == "Green it is.")
+        self.assertEqual(self.facts("not_taken"), [])
+
     async def test_an_answer_before_its_word_is_played_is_no_echo(self):
         self.helpers.lasts = 2.0
         self.replies |= {"Look": "Do you mean the one that is on the beast or on Goblin?", "Goblin": "Goblin it is."}

@@ -36,7 +36,7 @@ RUNS = 8            # How often Dory may go on in one request.
 LOOKUP = 15.0       # Longest wait for a lookup.
 CHANGE = 300.0      # The user may have to approve on screen first.
 TRIES = 3           # How often a lookup is tried when the user talks over it.
-ECHO = 1.5          # Our own voice can still come in this long after it has ended.
+ECHO = .6           # Our own voice can still come in this long after it has ended.
 LATELY = 30.0       # How long an agent that was spoken of is still the one that is meant.
 QUESTION = 20.0     # How long a short answer still belongs to a question.
 WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
@@ -284,12 +284,14 @@ class DoryMode(Pointing, Chosen):
     # Listening
     def asked(self):
         """Was the last thing said a question, just now?"""
-        lately = self.voice.lately
-        return bool(lately) and lately[-1].text.endswith("?") and time.monotonic() - self.voice.ended_at < QUESTION
+        return self.asking() and time.monotonic() - self.voice.ended_at < QUESTION
+
+    def asking(self): return bool(self.voice.lately) and self.voice.lately[-1].text.endswith("?")
 
     def is_echo(self, text):
+        """Is it our own voice? A user who says the same words, as in an answer to a question, is still talking when an echo has long ended."""
         if self.voice.playing: return D.echoes(text, self.voice.said())
-        return len(D.folded(text)) > 2 and time.monotonic() - self.hearing.late() - self.voice.ended_at < ECHO and D.echoes(text, self.voice.said(), ended=True)
+        return len(D.folded(text)) > 2 and self.hearing.last_sound() - self.voice.ended_at < ECHO and D.echoes(text, self.voice.said(), ended=True)
 
     def ignore(self, why):
         self.note("not_taken", why=why, words=len(self.hearing.take().split()))
@@ -320,7 +322,7 @@ class DoryMode(Pointing, Chosen):
 
     def talked_over(self, text):
         paused = self.hearing.paused()
-        if self.is_echo(text): return self.ignore("echo") if paused else None
+        if self.is_echo(text): return self.ignore("echo") if paused and not (self.asking() and len(D.folded(text)) < 3) else None  # "Green" may be the answer.
         if D.ASIDE.fullmatch(text):
             if paused: self.held = self.hearing.take()
             return
@@ -486,8 +488,10 @@ class DoryMode(Pointing, Chosen):
 
     def send_there(self, r):
         """ "No, on Goblin" right after something was sent to The Beast: the same message is for the agent on Goblin."""
-        last, device = self.last_change(r), self.side.known(D.elsewhere(r.text), "device")
+        last, named = self.last_change(r), D.elsewhere(r.text)
         sent = last and last.name == "send_message" and self.just_before(last) and last.outcome.get("sent_to")
+        if sent and self.is_the_one(named, sent): return self.say_itself(r, f"Yes, it went to {in_speech(sent['agent'])}" + (f" on {sent['device']}." if sent.get("device") else "."))
+        device = self.side.known(named, "device")
         if not device or not sent: return None
         if D.ASKS.search(r.text):
             return self.say_itself(r, f"{'Yes' if device == sent.get('device') else 'No'}, it went to {in_speech(sent['agent'])} on {sent['device']}.") if sent.get("device") else None

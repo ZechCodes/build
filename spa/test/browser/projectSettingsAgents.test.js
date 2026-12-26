@@ -360,7 +360,7 @@ const large = {
 };
 const examples = {
   clean: { workspaces: [clean, { ...clean, id: "site", name: "Website" }] },
-  changes: { workspaces: [clean, work] },
+  changes: { workspaces: [{ ...clean, kept_commits: [{ branch: "build/work", count: 2 }] }, { ...work, ignored_files: true }] },
   running: { workspaces: [clean], agents: [{ id: "a", name: "Documentation editor" }] },
   provisioning: { workspaces: [{ ...clean, unchecked: true, provisioning: true }],
     blockers: ["Docs is still being created. You can delete the project when it’s ready."], retryable: true, confirmation: null },
@@ -389,6 +389,8 @@ for (const width of [320, 1280]) for (const theme of ["light", "dark"]) {
         if (example === "running") expect(await dialog.getByText(/Documentation editor/).isVisible()).toBe(true);
         if (example === "changes") {
           expect(await confirm.textContent()).toBe("Delete project and lose 3 files, 2 commits, 1 open review");
+          expect(await dialog.textContent()).toContain("2 commits stay on branch build/work in the original repository.");
+          expect(await dialog.textContent()).toContain("Ignored files, such as .env and build output, will also be deleted.");
           expect(await dialog.textContent()).toMatch(/Locked[\s\S]*unlock/i);
           expect(await dialog.textContent()).toMatch(/Navigation[\s\S]*2 commits[\s\S]*1 open review[\s\S]*Docs/);
         }
@@ -410,6 +412,19 @@ for (const width of [320, 1280]) for (const theme of ["light", "dark"]) {
 async function checkScrolling(dialog) {
   const content = dialog.locator(".deletion-body");
   const buttons = dialog.locator(".deletion-actions");
+  // The reveal can start after the page's first animation snapshot. Wait
+  // through the last movement before checking whether scrolling moves the bar.
+  await buttons.evaluate(async node => {
+    await document.fonts.ready;
+    let previous, stable = 0;
+    while (stable < 3) {
+      await new Promise(requestAnimationFrame);
+      const rect = node.getBoundingClientRect();
+      const position = [rect.x, rect.y, rect.width, rect.height].join(",");
+      stable = position === previous ? stable + 1 : 0;
+      previous = position;
+    }
+  });
   const before = await buttons.boundingBox();
   expect(await content.evaluate(node => {
     node.scrollTop = node.scrollHeight;

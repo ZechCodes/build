@@ -58,7 +58,7 @@ const unchecked = row => row.unchecked !== false || ![row.unsaved_files, row.uni
 function workspaceLoss(row) {
   const details = [];
   if (row.unsaved_files) details.push(count(row.unsaved_files, "unsaved file"));
-  if (row.unique_commits) details.push(`${count(row.unique_commits, "commit")} on no other branch or remote`);
+  if (row.unique_commits) details.push(`${count(row.unique_commits, "commit")} only in this workspace`);
   if (row.open_reviews) details.push(count(row.open_reviews, "open review"));
   if (unchecked(row)) details.push("Build couldn’t check all files and commits. Work may be lost.");
   return details;
@@ -75,18 +75,27 @@ function lossButton(workspaces) {
   return losses.length ? `Delete project and lose ${losses.join(", ")}` : "Delete project";
 }
 
-function workspaceSummary(workspaces) {
-  const warnings = [], clean = [];
+function keptCommits(row) {
+  return (row.kept_commits || []).map(({ branch, count: amount }) =>
+    `<p class="deletion-note">${esc(count(amount, "commit"))} ${amount === 1 ? "stays" : "stay"} on branch ${esc(branch)} in the original repository.</p>`
+  ).join("");
+}
+
+function workspaceSummary(workspaces, hasIgnored) {
+  const warnings = [], saved = [], clean = [];
   for (const row of workspaces) {
     const details = workspaceLoss(row);
     const name = esc(row.name || row.id);
     const lock = row.locked ? ' <span class="deletion-lock">Locked</span><div>Build will unlock this workspace to delete it.</div>' : "";
-    if (!details.length && !lock) clean.push(name);
-    else warnings.push(`<li><strong>${name}</strong>${lock}<div>${esc(details.join(" · "))}</div></li>`);
+    const kept = keptCommits(row);
+    if (details.length || lock) warnings.push(`<li><strong>${name}</strong>${lock}<div>${esc(details.join(" · "))}</div>${kept}</li>`);
+    else if (kept) saved.push(`<section><strong>${name}</strong>${kept}</section>`);
+    else clean.push(name);
   }
   const losses = warnings.length ? `<section class="deletion-risk"><h4>Workspaces to review</h4><ul>${warnings.join("")}</ul></section>` : "";
-  const summary = clean.length ? `<p>${count(clean.length, "workspace")} with no work to lose · ${clean.join(", ")}</p>` : "";
-  return losses + summary;
+  const cleanLabel = hasIgnored ? "" : " with no work to lose";
+  const summary = clean.length ? `<p>${count(clean.length, "workspace")}${cleanLabel} · ${clean.join(", ")}</p>` : "";
+  return losses + saved.join("") + summary;
 }
 
 function retainedHistory(project, archive) {
@@ -111,6 +120,7 @@ export function projectDeletionDetails(project, archive, snapshot) {
   if (![tasks, conversations].every(validCount)) throw new Error("Couldn’t check tasks and conversations. Try again.");
   const checked = workspaces.filter(row => !row.provisioning);
   const provisioning = checked.length < workspaces.length;
+  const hasIgnored = checked.some(row => row.ignored_files);
   const stops = agents.length
     ? `<section><h4>Build will stop ${count(agents.length, "running agent")}</h4><p>${agents.map(row => esc(row.name || row.id)).join(", ")}</p></section>`
     : "";
@@ -119,10 +129,11 @@ export function projectDeletionDetails(project, archive, snapshot) {
     : "";
   const summary = `<p>Build will permanently delete ${count(tasks, "task")}, ${count(conversations, "conversation")} and ${count(workspaces.length, "workspace")}, including all files in Build-managed workspaces.</p>`;
   const details = `${blockersHtml(blockers, provisioning)}
-    ${workspaceSummary(checked)}
+    ${workspaceSummary(checked, hasIgnored)}
     ${stops}
     ${interruptedCreations(snapshot.cancelled_creations)}
     ${summary}
+    ${hasIgnored ? "<p>Ignored files, such as .env and build output, will also be deleted.</p>" : ""}
     ${kept}
     <p class="deletion-note"><strong>This can’t be undone.</strong> ${retainedHistory(project, archive)}</p>`;
   const confirmed = typeof confirmation === "string" && confirmation && !blockers.length;

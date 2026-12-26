@@ -184,7 +184,7 @@ fn remove_files(
     plan: &ProjectDeletionPlan,
 ) -> Result<(), String> {
     for checkout in &plan.checkouts {
-        crate::isolation::location_lock::verify_removable(
+        crate::isolation::location_lock::verify_project_checkout(
             storage_roots,
             &checkout.source,
             &checkout.path,

@@ -13642,7 +13642,8 @@
                             "unique_commits": 1,
                             "open_reviews": 1,
                             "unchecked": false,
-                            "locked": false
+                            "locked": false,
+                            "provisioning": false
                           }
                         ],
                         "agents": [
@@ -13653,6 +13654,7 @@
                         ],
                         "tasks": 5,
                         "conversations": 3,
+                        "cancelled_creations": 0,
                         "kept_paths": [
                           "/projects/example"
                         ],

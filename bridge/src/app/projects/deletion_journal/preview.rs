@@ -5,6 +5,7 @@ use super::*;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::reclaim::containment::WorkspaceBoundary;
 use crate::store::mutations::project_deletion::HistoryPreview;
+use crate::store::MutationRecord;
 use crate::workspace::WorkspaceStatus;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,10 +18,12 @@ struct Preview {
 pub(super) struct Inputs {
     pub(super) confirmation: Option<String>,
     pub(super) blockers: Vec<String>,
+    files_busy: bool,
     project_name: String,
     kept: BTreeSet<PathBuf>,
     agents: Vec<Value>,
     conversations: BTreeSet<String>,
+    runs: BTreeMap<String, PathBuf>,
 }
 
 impl AppState {
@@ -88,21 +91,30 @@ impl Inputs {
                 .map(|w| w.root.clone()),
         );
         let mut blockers = Vec::new();
-        for w in &captured.workspaces {
-            if w.status == WorkspaceStatus::Provisioning {
-                blockers.push(format!(
-                    "Wait for {} to finish being created so Build can check its files.",
-                    w.name
-                ));
-            }
-        }
-        if shell_pending || filesystem_busy(app, captured) {
+        let files_busy = shell_pending || filesystem_busy(app, captured);
+        if files_busy {
             blockers
                 .push("Wait for the current file operation to finish, then check again.".into());
         }
+        let runs = plan
+            .run_ids
+            .iter()
+            .filter_map(|id| {
+                let path = &app.runs[id].worktree.path;
+                (plan.roots.contains(path)
+                    && !app.is_project_conversation_owner(id)
+                    && !captured
+                        .workspaces
+                        .iter()
+                        .any(|w| path.starts_with(&w.root)))
+                .then(|| (id.clone(), path.clone()))
+            })
+            .collect();
         blockers.extend(agents::blocker(app, plan));
         Self {
             project_name: project.name.clone(),
+            runs,
+            files_busy,
             confirmation: None,
             conversations: agents::roster(app, plan)
                 .map(|a| a.conversation_id().to_owned())
@@ -118,11 +130,12 @@ impl Inputs {
         store: &Store,
         captured: &CapturedDeletion,
         plan: &mut ProjectDeletionPlan,
-    ) -> Result<String, String> {
+    ) -> Result<(String, Vec<MutationRecord>), String> {
         let history = store
             .project_history_preview(&plan.project_key)
             .map_err(|e| e.to_string())?;
-        let current = self.describe(captured, Some(plan), &history, vec![], false)?;
+        creations::inspect(&history.creations, captured)?;
+        let current = self.describe(captured, Some(plan), &history, vec![])?;
         if self.confirmation.is_none()
             || current["confirmation"].as_str() != self.confirmation.as_deref()
         {
@@ -130,7 +143,7 @@ impl Inputs {
                 "Project changed since preview. Review the updated details before deleting.".into(),
             );
         }
-        Ok(history.fingerprint)
+        Ok((history.fingerprint, history.creations))
     }
 
     fn describe(
@@ -139,7 +152,6 @@ impl Inputs {
         plan: Option<&mut ProjectDeletionPlan>,
         history: &HistoryPreview,
         mut blockers: Vec<String>,
-        retryable: bool,
     ) -> Result<Value, String> {
         if history.recovery_pending {
             blockers.push(
@@ -147,21 +159,35 @@ impl Inputs {
                     .into(),
             );
         }
-        let (losses, evidence) = if plan.is_some() {
+        let (mut losses, mut evidence) = if plan.is_some() {
             loss::inspect(&captured.workspaces)
         } else {
             Default::default()
         };
+        if plan.is_some() {
+            for (id, path) in &self.runs {
+                let (risk, digest) = loss::run_checkout(path);
+                losses.insert(id.clone(), risk);
+                if let Some(digest) = digest {
+                    evidence.insert(path.clone(), digest);
+                }
+            }
+        }
+        let mut rows = workspace_rows(captured, &self.runs, &losses, history, self.files_busy);
+        if self.files_busy {
+            show_creation_wait(&mut rows, &mut blockers, history);
+        }
         let mut result = json!({
             "project_id": captured.plan.project_id,
             "project_name": self.project_name,
-            "workspaces": workspace_rows(captured, &losses, history),
+            "workspaces": rows,
             "agents": self.agents,
             "conversations": self.conversations.len(),
             "tasks": history.tasks,
+            "cancelled_creations": if plan.is_some() { history.creations.len() } else { 0 },
             "kept_paths": self.kept,
             "blockers": blockers,
-            "retryable": retryable,
+            "retryable": !self.blockers.is_empty(),
             "confirmation": null,
         });
         if let Some(plan) = plan.filter(|_| blockers.is_empty()) {
@@ -178,6 +204,15 @@ impl Inputs {
                     &captured.workspaces,
                     &self.conversations,
                     evidence,
+                    losses
+                        .values()
+                        .map(|loss| &loss.status_evidence)
+                        .collect::<Vec<_>>(),
+                    history
+                        .creations
+                        .iter()
+                        .map(|r| (r.command_id, r.revision))
+                        .collect::<Vec<_>>(),
                     &history.fingerprint,
                     &result,
                 ),
@@ -205,28 +240,88 @@ fn filesystem_busy(app: &AppState, captured: &CapturedDeletion) -> bool {
             .any(|(source, _, _)| app.git_registration_filesystem_busy(source))
 }
 
+/// Journaled workspaces can still be private while a writer is creating
+/// them. Their names belong in the wait message only, never in deletion authority.
+fn show_creation_wait(rows: &mut Vec<Value>, blockers: &mut Vec<String>, history: &HistoryPreview) {
+    for record in &history.creations {
+        let reserved = &record.execution["workspace"];
+        let (Some(id), Some(name)) = (reserved["id"].as_str(), reserved["name"].as_str()) else {
+            continue;
+        };
+        if rows.iter().any(|row| row["id"] == id) {
+            continue;
+        }
+        let mut row = loss_row(id, name, None, history, true);
+        row["provisioning"] = json!(true);
+        rows.push(row);
+    }
+    let mut messages = rows
+        .iter()
+        .filter(|row| row["provisioning"] == true)
+        .filter_map(|row| row["name"].as_str())
+        .map(|name| {
+            format!("{name} is still being created. You can delete the project when it’s ready.")
+        })
+        .peekable();
+    if messages.peek().is_some() {
+        // Replace the generic file wait. Keep independent blockers.
+        blockers.splice(..1, messages);
+    }
+}
+
 fn workspace_rows(
     captured: &CapturedDeletion,
+    runs: &BTreeMap<String, PathBuf>,
     losses: &BTreeMap<String, loss::Loss>,
     history: &HistoryPreview,
+    waiting: bool,
 ) -> Vec<Value> {
     let mut rows = Vec::new();
     for w in &captured.workspaces {
-        let unknown = loss::Loss {
-            unchecked: w.managed,
-            ..Default::default()
-        };
-        let risk = losses.get(&w.id).unwrap_or(&unknown);
-        let reviews = usize::from(history.reviews.contains(&w.id));
-        let attention =
-            risk.unchecked || w.locked || risk.unsaved_files + risk.unique_commits + reviews > 0;
-        rows.push((!attention, json!({
-            "id": w.id, "name": w.name, "locked": w.locked, "unchecked": risk.unchecked,
-            "unsaved_files": risk.unsaved_files, "unique_commits": risk.unique_commits, "open_reviews": reviews,
-        })));
+        let creating = w.status == WorkspaceStatus::Provisioning;
+        let mut row = loss_row(
+            &w.id,
+            &w.name,
+            losses.get(&w.id),
+            history,
+            w.managed && creating,
+        );
+        row["locked"] = json!(w.locked);
+        row["provisioning"] = json!(waiting && creating);
+        rows.push(row);
     }
-    rows.sort_by_key(|(clean, _)| *clean);
-    rows.into_iter().map(|(_, row)| row).collect()
+    for (id, path) in runs {
+        let name = format!("Checkout {}", path.display());
+        rows.push(loss_row(id, &name, losses.get(id), history, false));
+    }
+    rows.sort_by_key(|row| {
+        row["unchecked"] == false
+            && row["locked"] == false
+            && row["unsaved_files"] == 0
+            && row["unique_commits"] == 0
+            && row["open_reviews"] == 0
+    });
+    rows
+}
+
+fn loss_row(
+    id: &str,
+    name: &str,
+    risk: Option<&loss::Loss>,
+    history: &HistoryPreview,
+    interrupted: bool,
+) -> Value {
+    let unknown = loss::Loss {
+        unchecked: true,
+        ..Default::default()
+    };
+    let risk = risk.unwrap_or(&unknown);
+    json!({
+        "id":id, "name":name, "locked":false, "provisioning":false,
+        "unchecked": risk.unchecked || interrupted,
+        "unsaved_files":risk.unsaved_files, "unique_commits":risk.unique_commits,
+        "open_reviews":usize::from(history.reviews.contains(id)),
+    })
 }
 
 impl DeferredGitWork for Preview {
@@ -240,22 +335,19 @@ impl DeferredGitWork for Preview {
         let inputs = captured.preview.as_ref().expect("preview inputs");
         let key = &captured.plan.project_key;
         let mut blockers = inputs.blockers.clone();
-        if preparation::pending_creation(&self.store, key)? && blockers.is_empty() {
-            blockers.push("Wait for workspace creation to finish, then check again.".into());
-        }
-        let retryable = !blockers.is_empty();
-        let mut plan = if retryable {
-            None
-        } else {
-            preparation::complete_capture(captured)
-                .map_err(|reason| blockers.push(reason))
-                .ok()
-        };
         let history = self
             .store
             .project_history_preview(key)
             .map_err(|e| e.to_string())?;
-        inputs.describe(captured, plan.as_mut(), &history, blockers, retryable)
+        let mut plan = if blockers.is_empty() {
+            creations::inspect(&history.creations, captured)
+                .and_then(|()| preparation::complete_capture(captured))
+                .map_err(|reason| blockers.push(reason))
+                .ok()
+        } else {
+            None
+        };
+        inputs.describe(captured, plan.as_mut(), &history, blockers)
     }
 }
 
@@ -265,6 +357,20 @@ pub(super) fn verify_storage(captured: &CapturedDeletion) -> Result<(), String> 
     captured
         .storage_roots
         .verify_project(&captured.plan.project_id)?;
+    for root in &captured.plan.roots {
+        match std::fs::symlink_metadata(root) {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(format!(
+                    "Remove the link at {} and check again.",
+                    root.display()
+                ))
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.to_string())
+            }
+            _ => {}
+        }
+    }
     for w in captured.workspaces.iter().filter(|w| w.managed) {
         let boundary = WorkspaceBoundary::new(
             captured.storage_roots.anchor_for(&w.root),

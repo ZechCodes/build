@@ -2,19 +2,14 @@
 //! lease from before claim through settlement. Confirmation rechecks these
 //! records behind the project's exclusive removal claim and deletion fence.
 use super::admission::CapturedDeletion;
-use crate::store::{MutationRecord, Store};
+use crate::store::MutationRecord;
 use crate::workspace::Workspace;
 
 pub(super) fn inspect(
-    store: &Store,
+    records: &[MutationRecord],
     captured: &CapturedDeletion,
-) -> Result<Vec<MutationRecord>, String> {
-    let mut records = store
-        .writer()
-        .pending_creations()
-        .map_err(|e| e.to_string())?;
-    records.retain(|record| record.execution["project_key"] == captured.plan.project_key);
-    for record in &records {
+) -> Result<(), String> {
+    for record in records {
         let evidence = &record.execution;
         if evidence["project_id"] != captured.plan.project_id
             || record.state == "committed"
@@ -64,5 +59,5 @@ pub(super) fn inspect(
             return Err(format!("Wait for workspace creation to recover. Build couldn’t verify ownership or cleanup at {}. Check the folder and retry.", reserved.root.display()));
         }
     }
-    Ok(records)
+    Ok(())
 }

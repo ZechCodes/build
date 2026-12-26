@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod admission;
 mod agents;
+mod creations;
 mod execution;
 mod fence;
 mod inventory;
@@ -203,7 +204,9 @@ impl AppState {
         self.projects
             .iter()
             .flat_map(|p| {
-                std::iter::once(p.repo_path.clone()).chain(p.sources.iter().map(|s| s.path.clone()))
+                [p.home_path.clone(), p.repo_path.clone()]
+                    .into_iter()
+                    .chain(p.sources.iter().map(|s| s.path.clone()))
             })
             .chain(
                 self.workspaces
@@ -281,6 +284,12 @@ fn validate_plan(
     for checkout in &deletion.plan.checkouts {
         if checkout.git_evidence.is_some()
             && checkout.path.exists()
+            && (deletion.phase != "config_removed"
+                || checkout
+                    .path
+                    .join(".git")
+                    .try_exists()
+                    .map_err(|e| e.to_string())?)
             && loss::checkout_digest(&checkout.path) != checkout.git_evidence
         {
             return Err("Project deletion-pending checkout changed; restart to preserve it and review again".into());

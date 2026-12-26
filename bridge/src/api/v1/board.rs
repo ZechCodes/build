@@ -214,6 +214,7 @@ pub enum ProjectDeletePreview {
         agents: Vec<serde_json::Value>,
         tasks: usize,
         conversations: usize,
+        cancelled_creations: usize,
         kept_paths: Vec<String>,
         blockers: Vec<String>,
         retryable: bool,

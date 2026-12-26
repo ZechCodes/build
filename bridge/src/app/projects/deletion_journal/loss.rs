@@ -85,6 +85,21 @@ pub(super) fn checkout_digest(path: &Path) -> Option<String> {
     checkout(path, None).map(|(_, digest)| digest)
 }
 
+pub(super) fn run_checkout(path: &Path) -> (Loss, Option<String>) {
+    let mut status = Sha256::new();
+    if let Some((mut risk, evidence)) = checkout(path, Some(&mut status)) {
+        risk.status_evidence = format!("{:x}", status.finalize());
+        return (risk, Some(evidence));
+    }
+    (
+        Loss {
+            unchecked: true,
+            ..Loss::default()
+        },
+        None,
+    )
+}
+
 fn checkout(path: &Path, status: Option<&mut Sha256>) -> Option<(Loss, String)> {
     let repo = Repository::open(path).ok()?;
     if repo.workdir()?.canonicalize().ok()? != path.canonicalize().ok()? {

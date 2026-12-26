@@ -178,7 +178,9 @@ impl StoreWriter {
     }
 }
 
-fn pending_creations(connection: &Connection) -> Result<Vec<MutationRecord>, StoreError> {
+pub(super) fn pending_creations(
+    connection: &Connection,
+) -> Result<Vec<MutationRecord>, StoreError> {
     let mut statement = connection.prepare("SELECT record FROM mutation_commands WHERE state IN ('accepted','executing','unknown','reconciling','committed') AND json_extract(record,'$.method') IN ('environment.create','environment.create_project','workspace.create') ORDER BY command_id")?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
     rows.map(|row| decode(row?)).collect()

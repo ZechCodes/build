@@ -230,12 +230,16 @@ fn deletion_preview_keeps_external_checkouts_and_their_changes() {
     adopted.root = external.clone();
     adopted.managed = false;
     adopted.directories[0].path = external.clone();
-    app.workspaces.install_shared_workspace(std::sync::Arc::new(adopted));
+    app.workspaces
+        .install_shared_workspace(std::sync::Arc::new(adopted));
     let snap = preview(&mut app, &id);
-    assert!(snap["kept_paths"].as_array().unwrap().contains(&json!(external)));
+    assert!(snap["kept_paths"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(external)));
     let rows = snap["workspaces"].as_array().unwrap();
-    let row = rows.iter().find(|r|r["id"] == "outside").unwrap();
-    assert_eq!(row["unsaved_files"],0);
+    let row = rows.iter().find(|r| r["id"] == "outside").unwrap();
+    assert_eq!(row["unsaved_files"], 0);
     call(&mut app, "project.delete", confirm(&snap));
-    assert_eq!(std::fs::read_to_string(file).unwrap(),"keep");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "keep");
 }

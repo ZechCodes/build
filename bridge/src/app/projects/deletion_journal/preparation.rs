@@ -14,6 +14,7 @@ pub(super) struct PrepareDeletion {
     operation: DeletionOperation,
     sources: Vec<PathBuf>,
     records: Mutex<Option<Vec<ProjectDeletion>>>,
+    cancelled: Mutex<Vec<crate::store::MutationRecord>>,
     prior: Vec<ProjectDeletion>,
     failure: DeletionFailure,
     handed_on: HandedOn,
@@ -53,6 +54,7 @@ impl PrepareDeletion {
             operation,
             sources,
             records: Mutex::new(None),
+            cancelled: Mutex::default(),
             prior: app.project_deletion_cache.clone(),
             failure: DeletionFailure::capture(app),
             handed_on: HandedOn::default(),
@@ -67,18 +69,22 @@ impl PrepareDeletion {
                 if let Some(gate) = &self.gate {
                     gate.arrive();
                 }
-                if pending_creation(&self.store, &captured.plan.project_key)? {
+                if captured.preview.is_none()
+                    && pending_creation(&self.store, &captured.plan.project_key)?
+                {
                     return Err(crate::reclaim::BUSY.into());
                 }
                 self.failure.check("record")?;
                 let mut plan = complete_capture(captured)?;
                 if let Some(inputs) = &captured.preview {
-                    let history = inputs.verify(&self.store, captured, &mut plan)?;
-                    return self
+                    let (history, records) = inputs.verify(&self.store, captured, &mut plan)?;
+                    let deletion = self
                         .store
                         .writer()
-                        .begin_checked_project_deletion(plan, Some(&history))
-                        .map_err(|e| e.to_string());
+                        .begin_checked_project_deletion(plan, Some(&history), &records)
+                        .map_err(|e| e.to_string())?;
+                    *self.cancelled.lock().unwrap() = records;
+                    return Ok(deletion);
                 }
                 self.store
                     .writer()
@@ -115,6 +121,7 @@ impl DeferredGitWork for PrepareDeletion {
         let deletion: ProjectDeletion = serde_json::from_value(value).map_err(|e| e.to_string())?;
         // Only this checked owner's successful journal admission hands off
         // provisional authority. Publishing any other record cannot do so.
+        app.release_deleted_creations(&self.cancelled.lock().unwrap());
         app.project_deletion_provisional.remove(&self.operation.id);
         app.refresh_deletion_fences();
         app.publish_read_metadata();
@@ -170,12 +177,30 @@ pub(super) fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDel
         let Some(isolation) = crate::isolation::Isolation::of(path) else {
             continue;
         };
+        let registered_name =
+            crate::isolation::checkout_name(path).ok_or("checkout has no registration name")?;
+        if captured.preview.is_some() {
+            crate::isolation::WorktreeBackend::default()
+                .verify_recorded(source, path, &registered_name)
+                .map_err(|error| {
+                    format!(
+                        "Restore the repository at {} and check again. {error}",
+                        source.display()
+                    )
+                })?;
+            crate::isolation::location_lock::verify_project_checkout(
+                &captured.storage_roots,
+                source,
+                path,
+                &registered_name,
+            )
+            .map_err(|e| e.to_string())?;
+        }
         plan.checkouts.push(crate::store::ProjectDeletionCheckout {
             source: source.clone(),
             path: path.clone(),
             registry_root: registry_root.clone(),
-            registered_name: crate::isolation::checkout_name(path)
-                .ok_or("checkout has no registration name")?,
+            registered_name,
             isolation,
             git_evidence: None,
         });

@@ -16,7 +16,7 @@ def used_by(file):
     for node in ast.walk(ast.parse((HERE / file).read_text())):
         if isinstance(node, ast.Import): names |= {f"{name.name}.py" for name in node.names}
         elif isinstance(node, ast.ImportFrom): names.add(f"{node.module}.py")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str): names.add(node.value)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str): names |= {node.value.split("/")[-1], f"{node.value.split('/')[-1]}.py"}
     return {name for name in names if re.fullmatch(r"[\w.-]+", name) and (HERE / name).is_file()}
 
 

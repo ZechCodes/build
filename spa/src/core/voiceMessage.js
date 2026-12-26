@@ -64,6 +64,7 @@ export function mountVoiceMessage(root, {
   let canSend = true;
   let sending = false;
   let left = false;
+  let composing = false;
   const dictates = { enabled: true, reason: "", title: words.dictate };
   /** Whether the recipient takes recordings, or null while that waits for the
    *  machine to list its models. */
@@ -88,8 +89,9 @@ export function mountVoiceMessage(root, {
     /** Kept as sound, until its recipient turns out to take text alone. */
     sound: () => { if (hears() === false && becomesText()) text.reset(); },
     done() {
-      if (field.readOnly || field.disabled) return; // asked again when the composer repaints
-      addToDraft(field, text.take());
+      if (composing || field.readOnly || field.disabled) return;
+      const { live } = text.state();
+      addToDraft(field, text.take(), live);
       recorder.discard();
       voice.say(words.added);
     },
@@ -98,6 +100,10 @@ export function mountVoiceMessage(root, {
    *  known what is wanted. */
   const advance = () => { if (!left && transcription.decided()) TEXT_STEPS[text.state().phase]?.(); };
   const advanceSoon = () => queueMicrotask(advance);
+  const composingNow = () => { composing = true; };
+  const composed = () => { composing = false; advanceSoon(); };
+  field.addEventListener("compositionstart", composingNow);
+  field.addEventListener("compositionend", composed);
   const changed = () => {
     onChange();
     advanceSoon();
@@ -114,7 +120,11 @@ export function mountVoiceMessage(root, {
   const voice = mountComposerVoice(root, {
     ids: { input: inputId }, recorder, availability, offered: () => canSend, readyWords: words.ready, onChange: changed, text, retry: () => void transcribe(),
     sound: { offered: () => Boolean(deliver) && hears() === true, use: text.keep },
-    startOptions: () => (becomesText() || eitherWay() ? { maxMs: TRANSCRIBED_MAX_MS } : undefined),
+    startOptions() {
+      const dictate = becomesText();
+      if (dictate) text.listen(transcription);
+      return dictate || eitherWay() ? { maxMs: TRANSCRIBED_MAX_MS } : undefined;
+    },
     expansion: composerExpansionOf(field) || standing(field),
     upload: async (file, base64) => {
       const descriptor = await upload(file, base64);
@@ -210,6 +220,8 @@ export function mountVoiceMessage(root, {
     },
     dispose() {
       left = true;
+      field.removeEventListener("compositionstart", composingNow);
+      field.removeEventListener("compositionend", composed);
       leaveText();
       transcription.dispose();
       models.dispose();

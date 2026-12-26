@@ -32,11 +32,12 @@ export const MACHINE_MODULES = {
 
 /** One machine that serves transcription. `window.__machine` is its script:
  *  `job` answers `transcription.status`, and `calls` is what it was asked. */
-export function standUp(page, settings) {
-  return page.evaluate(async ({ deviceId, settings, engine }) => {
+export function standUp(page, settings, { live = false } = {}) {
+  return page.evaluate(async ({ deviceId, settings, engine, live }) => {
     const { cache, contexts, events, support } = window.__layoutModules;
     const serves = ["cancel", "configure", "engine_cancel", "engine_install", "engine_remove", "engine_status", "settings", "start", "status"].map((name) => `transcription.${name}`);
-    const greeting = { api_version: "3.73.0", capabilities: ["transcription", "transcription.engine", ...serves], bridge_epoch: "fixture" };
+    if (live) serves.push("transcription.live", "transcription.live_start", "transcription.live_append", "transcription.live_status", "transcription.live_cancel");
+    const greeting = { api_version: live ? "3.74.0" : "3.73.0", capabilities: ["transcription", "transcription.engine", ...serves], bridge_epoch: "fixture" };
     const machine = window.__machine = { settings, engine, job: { state: "running" }, calls: [] };
     const answers = {
       "session.hello": () => greeting,
@@ -63,6 +64,13 @@ export function standUp(page, settings) {
       "transcription.start": () => ({ job_id: "job-1", state: "running" }),
       "transcription.status": () => ({ job_id: "job-1", ...machine.job }),
       "transcription.cancel": () => ({}),
+      "transcription.live_start": () => ({ session_id: "live-1" }),
+      "transcription.live_append": () => {
+        if (machine.interrupted) throw new Error("Disconnected");
+        return machine.words;
+      },
+      "transcription.live_status": () => machine.words,
+      "transcription.live_cancel": () => ({}),
     };
     contexts.adoptDeviceSession({
       deviceId, close() {}, peer() {}, onCarrier() {}, onPush() {},
@@ -76,7 +84,7 @@ export function standUp(page, settings) {
     // What its models take, as the app's own model picker keeps it.
     await cache.writeCached({ deviceId, entityId: "", kind: "models" }, answers["models.list"]());
     window.__greet = () => events.greetBridge(async () => greeting, { deviceId });
-  }, { deviceId: DEVICE, settings, engine: ENGINE });
+  }, { deviceId: DEVICE, settings, engine: ENGINE, live });
 }
 
 export const asked = (page, method) => page.evaluate((name) => window.__machine.calls

@@ -134,3 +134,43 @@ fn deletion_never_adopts_foreign_creation_residue() {
     assert_eq!(f.record(&id), parked);
     assert_eq!(std::fs::read(foreign).unwrap(), b"kept");
 }
+
+#[test]
+fn deletion_after_restart_covers_published_workspace_before_terminal_checkpoint() {
+    let f = Fixture::new();
+    let id = operation(1106);
+    let record = workspace_attempt(&f, &id, "proj-1");
+    let root = std::path::Path::new(record.execution["workspace"]["root"].as_str().unwrap());
+    {
+        let _observer = observe_boundary(|boundary| {
+            if boundary == Boundary::WorkspaceProvisioned {
+                std::panic::panic_any(SimulatedCrash);
+            }
+        });
+        let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.run(&id)));
+        assert!(crash.unwrap_err().is::<SimulatedCrash>());
+    }
+    let f = f.reopen();
+    f.store.writer().recover_mutations().unwrap();
+    let pending = f.record(&id);
+    assert_eq!(pending.state, "unknown");
+    f.state
+        .lock()
+        .unwrap()
+        .track_creation_workspace(&pending.execution);
+    assert!(root.exists());
+    let snapshot = preview(&f, "proj-1");
+    assert_eq!(
+        snapshot["workspaces"][0]["id"],
+        record.execution["workspace"]["id"]
+    );
+    assert_eq!(snapshot["cancelled_creations"], 1);
+    f.state
+        .lock()
+        .unwrap()
+        .dispatch("project.delete", &confirmed(&snapshot))
+        .unwrap();
+    assert_eq!(f.record(&id).outcome.unwrap()["effect"], "partial");
+    assert!(!root.exists());
+    assert!(f._root.path().join("home/source").is_file());
+}

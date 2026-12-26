@@ -27,7 +27,7 @@ struct Batch {
 
 enum Evidence {
     Complete(Vec<String>),
-    Excerpt { comment: String, text: String },
+    Excerpts(Vec<(String, String)>),
     Verdict { comment: String, operation: String },
 }
 
@@ -68,26 +68,16 @@ impl CommentReads {
         }
     }
 
-    pub(super) fn record_text(
+    pub(super) fn record_excerpts(
         &self,
         project: &str,
         task: &str,
         agent: &str,
         name: &str,
-        comment: &str,
-        text: &str,
+        rows: Vec<(String, String)>,
     ) {
-        if !text.is_empty() {
-            self.enqueue(
-                project,
-                task,
-                agent,
-                name,
-                Evidence::Excerpt {
-                    comment: comment.to_owned(),
-                    text: text.to_owned(),
-                },
-            );
+        if !rows.is_empty() {
+            self.enqueue(project, task, agent, name, Evidence::Excerpts(rows));
         }
     }
 
@@ -119,15 +109,7 @@ impl Batch {
     fn save(mut self, store: &Store, changes: &ChangeBus) -> Result<(), StoreError> {
         let ids = match self.evidence {
             Evidence::Complete(ids) => ids,
-            Evidence::Excerpt { comment, text } => {
-                let Some(source) = store.load_tracker_comment(&comment)? else {
-                    return Ok(());
-                };
-                if source.body != text {
-                    return Ok(());
-                }
-                vec![comment]
-            }
+            Evidence::Excerpts(rows) => store.complete_comment_excerpts(&self.task, &rows)?,
             Evidence::Verdict { comment, operation } => {
                 let Some(delivery) = store.load_review_verdict_delivery(&comment)? else {
                     return Ok(());
@@ -164,6 +146,7 @@ impl AppState {
         committed: &crate::store::CommittedThreadItems,
     ) {
         use crate::thread::{MessageDeliveryStatus, ThreadItem};
+        let mut tasks = std::collections::BTreeMap::<&str, Vec<_>>::new();
         for item in &committed.items {
             let ThreadItem::Message(message) = item else {
                 continue;
@@ -175,26 +158,25 @@ impl AppState {
                 continue;
             }
             for source in &message.comment_sources {
-                let Some(text) = message.body.get(source.bytes.clone()) else {
-                    continue;
-                };
-                let Some(project) = self.projects.project_id_of(owner) else {
-                    continue;
-                };
-                let name = self
-                    .actor_words(&Actor::Agent {
-                        agent_id: agent.to_owned(),
-                    })
-                    .to_agent;
-                self.comment_reads.record_text(
-                    project,
-                    &source.task_id,
-                    agent,
-                    &name,
-                    &source.comment_id,
-                    text,
-                );
+                if let Some(text) = message.body.get(source.bytes.clone()) {
+                    tasks
+                        .entry(&source.task_id)
+                        .or_default()
+                        .push((source.comment_id.clone(), text.to_owned()));
+                }
             }
+        }
+        for (task, rows) in tasks {
+            let Some(project) = self.projects.project_id_of(owner) else {
+                continue;
+            };
+            let name = self
+                .actor_words(&Actor::Agent {
+                    agent_id: agent.to_owned(),
+                })
+                .to_agent;
+            self.comment_reads
+                .record_excerpts(project, task, agent, &name, rows);
         }
     }
 

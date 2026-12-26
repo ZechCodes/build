@@ -138,6 +138,23 @@ it("takes no room while voice is off, and as little as it needs while stopped", 
   });
 }, 40_000);
 
+const headerBoxes = (page) => page.evaluate(() => [...document.querySelectorAll("#view-head, #view-head *")].map((part) => {
+  const { x, y, width, height } = part.getBoundingClientRect();
+  return [part.tagName, x, y, width, height];
+}));
+
+it.each([521, 760, 901, 1280, 1440])("leaves the page header as it is without voice at %i px", (width) => onBar(at(width), async (page) => {
+  await update(page, { enabled: false });
+  await page.locator("#voice-desktop").waitFor({ state: "hidden" });
+  const without = await headerBoxes(page);
+  expect(without.length).toBeGreaterThan(10);
+  for (const state of [{ enabled: true }, LIVE]) {
+    await update(page, state);
+    await action(page.locator("#voice-desktop"), state === LIVE ? "stop" : "start").waitFor();
+    expect(await headerBoxes(page)).toEqual(without);
+  }
+}));
+
 it.each(["collapsed", "half", "full"])("opens its menus inside the window from a %s console, upwards wherever there is room", async (size) => {
   await onBar(at(1280), async (page) => {
     await setConsole(page, size);

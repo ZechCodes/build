@@ -416,29 +416,42 @@ async function settledRow(page, width) {
   return last;
 }
 
-async function openWithVoice(page, basePath, stage) {
+async function openWithAssets(page, basePath, stage) {
   await openProject(page, basePath, stage);
   await page.locator('#dir-rail [data-tab="page:assets"]').waitFor({ state: "attached" });
+}
+
+async function startLiveVoice(page) {
   await showLiveVoice(page);
   await page.locator('#voice-desktop [data-voice-action="stop"]').waitFor();
 }
 
-it.each([2, 12])("keeps the header row whole with %i page tabs while voice runs", (count) => session.withPage(async ({ page, basePath }) => {
+async function rowsAtEveryWidth(page, name) {
+  const rows = {};
+  for (const width of [560, 640, 759, 760, 850, 999, 1000, 1200, 1400]) {
+    rows[width] = await settledRow(page, width);
+    await captureLayout(page, `project-pages-${name}-${width}.png`);
+  }
+  return rows;
+}
+
+it.each([2, 12])("gives voice none of the header row beside %i page tabs", (count) => session.withPage(async ({ page, basePath }) => {
   const stage = structuredClone(library.after);
   const [assets] = stage.library.pages;
   stage.library.pages = [...stage.library.pages, ...Array.from({ length: count }, (_, index) => ({ ...assets, id: `page-${index}`, title: `A page with quite a long name ${index}` }))].slice(0, count);
-  await openWithVoice(page, basePath, stage);
-  for (const width of [560, 640, 759, 760, 850, 999, 1000, 1200, 1400]) {
-    const row = await settledRow(page, width);
-    await captureLayout(page, `project-pages-voice-${count}-${width}.png`);
+  await openWithAssets(page, basePath, stage);
+  const without = await rowsAtEveryWidth(page, `quiet-${count}`);
+  await startLiveVoice(page);
+  const live = await rowsAtEveryWidth(page, `voice-${count}`);
+  expect(live).toEqual(without);
+  for (const [width, row] of Object.entries(live)) {
     expect.soft(row, `${width}px`).toMatchObject({ covered: [], spill: 0, labels: width >= 760 });
-    expect.soft(row.project, `${width}px`).toBeGreaterThanOrEqual(40);
-    if (count === 2) expect.soft(row.hiddenTabs, `${width}px`).toBe(0);
   }
 }, at(1280)), 90_000);
 
 it("keeps the page menu whole in a narrow head while voice runs", () => session.withPage(async ({ page, basePath }) => {
-  await openWithVoice(page, basePath, library.after);
+  await openWithAssets(page, basePath, library.after);
+  await startLiveVoice(page);
   await settledRow(page, 540);
   await page.locator(".dirtrigger").click();
   await page.locator(".dirmenu .dirtab").last().waitFor();

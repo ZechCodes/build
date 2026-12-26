@@ -260,6 +260,8 @@ it.each(PAGE_SIZES)("keeps a recording its chosen device cannot take, and offers
     for (const name of ["discard", "sound", "retry"]) expect(await page.locator(`[data-voice=${name}]`).isVisible()).toBe(true);
     expect(await overflow(page, ".composer")).toBeLessThanOrEqual(0);
     expect(await overflow(page, ".composer-voice-choices")).toBeLessThanOrEqual(0);
+    // Room to read the reason, with no word broken across lines.
+    expect((await page.locator(".composer-voice-words").boundingBox()).width).toBeGreaterThanOrEqual(140);
     await captureSettled(page, `transcription-chosen-away-${label}.png`);
 
     await page.locator("[data-voice=sound]").click();

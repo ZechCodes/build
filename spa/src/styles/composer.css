@@ -117,7 +117,7 @@
    Stands in the field's own cell. The field stays mounted under it, holding
    the text draft. */
 .composer-voice {
-  grid-area:1 / 1 / 2 / -1; display:flex; align-items:center; gap:8px; min-width:0; min-height:52px; padding:4px 4px 0;
+  grid-area:1 / 1 / 2 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0; min-height:52px; padding:4px 4px 0;
   animation:composer-voice-in var(--motion-panel) var(--motion-ease);
 }
 .composer-voice[hidden] { display:none; }
@@ -127,9 +127,10 @@
 .composer-voice-time { flex:none; min-width:4ch; font-size:13px; font-variant-numeric:tabular-nums; color:var(--text, var(--ink)); }
 .composer-voice-wave { flex:1 1 0; min-width:0; width:0; height:32px; color:var(--accent); }
 .composer-voice-words { flex:1 1 0; min-width:0; font-size:13px; line-height:1.35; overflow-wrap:anywhere; color:var(--secondary, var(--ink2)); }
-.composer-voice-words.is-error { color:var(--red); }
+/* What can be done moves to a line of its own before the reason is squeezed. */
+.composer-voice-words.is-error { flex-basis:140px; color:var(--red); }
 .composer-voice .btn { flex:none; }
-.composer-voice-choices { flex:none; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.composer-voice-choices { flex:none; display:flex; flex-wrap:wrap; margin-left:auto; justify-content:flex-end; gap:6px; }
 .composer-voice-choices .btn[hidden] { display:none; }
 .composer-voice-busy { flex:none; width:14px; height:14px; border:2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color:var(--accent); border-radius:50%; animation:composer-voice-turn .9s linear infinite; }
 @keyframes composer-voice-turn { to { transform:rotate(360deg); } }

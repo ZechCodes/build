@@ -5,7 +5,7 @@
 // Entries are measured after a paint or a change of size. A scroll only
 // compares the places already measured with where the list now stands.
 
-import { ICON_ARROW_DOWN, ICON_ARROW_UP } from "./inboxIcons.js";
+import { ICON_ARROW_DOWN, ICON_ARROW_UP } from "./icons.js";
 import { closestOutOfView, landingTop } from "./inboxJumpTarget.js";
 import { motionMs } from "./motionTokens.js";
 

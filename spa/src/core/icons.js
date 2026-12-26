@@ -85,8 +85,10 @@ export { default as ICON_CHECK } from "lucide-static/icons/check.svg?raw";
 // From a narrowed view out to the project's whole one (#117): the
 // workspace Tasks tab wears it.
 export { default as ICON_SCOPE_OUT } from "lucide-static/icons/arrow-up-right.svg?raw";
-// To where something was said, in the conversation on screen (#538).
-export { default as ICON_LOCATE } from "lucide-static/icons/locate.svg?raw";
+// To something further up or down the list on screen: the Inbox's jump (#541),
+// and from an alert to the message it stands below (#538).
+export { default as ICON_ARROW_UP } from "lucide-static/icons/arrow-up.svg?raw";
+export { default as ICON_ARROW_DOWN } from "lucide-static/icons/arrow-down.svg?raw";
 export { default as ICON_REFRESH } from "lucide-static/icons/refresh-cw.svg?raw";
 export { default as ICON_HISTORY } from "lucide-static/icons/history.svg?raw";
 export { default as ICON_GIT_MERGE } from "lucide-static/icons/git-merge.svg?raw";

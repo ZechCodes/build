@@ -35,7 +35,9 @@
 }
 .alert-panel-fold:hover, .alert-panel-source:hover { background:var(--row-hover); }
 .alert-panel-steps { flex:none; display:flex; align-items:center; gap:2px; margin-inline-start:auto; }
-.alert-panel-head .btn { flex:none; display:grid; place-items:center; width:30px; height:30px; padding:0; }
+/* .mini: a release links styles.css after this sheet, and its .btn.mini padding
+   would push the icon off centre (#654). */
+.alert-panel-head .btn.mini { flex:none; display:grid; place-items:center; width:30px; height:30px; padding:0; }
 .alert-panel-head .btn svg { width:16px; height:16px; }
 /* On its way to a message that is still loading: the app's small spinner. */
 .alert-panel-go[aria-busy="true"] { cursor:progress; }
@@ -101,7 +103,7 @@
 
 @media (any-pointer: coarse) {
   .alert-panel-fold, .alert-panel-head .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:40px; }
-  .alert-panel-head .btn { width:40px; }
+  .alert-panel-head .btn.mini { width:40px; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }
 }

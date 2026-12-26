@@ -1,19 +1,13 @@
-import { build } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { mountStatusDotInbox } from "./inboxStatusDotSeed.mjs";
+import { buildProductionCss, wearProductionCss } from "./productionCss.mjs";
 
 let session;
 let productionCss;
 
 beforeAll(async () => {
-  // Build the real entry: source fixtures inject shell.css again after the
-  // base styles, hiding padding regressions caused by production chunk order.
-  const bundle = await build({ logLevel: "silent", build: { write: false } });
-  const assets = new Map(bundle.output.filter((asset) => asset.type === "asset")
-    .map((asset) => [asset.fileName, asset.source]));
-  productionCss = [...String(assets.get("index.html")).matchAll(/<link[^>]+href="\/app\/static\/([^\"]+\.css)"/g)]
-    .map(([, name]) => assets.get(name)).join("\n");
+  productionCss = await buildProductionCss();
   expect(productionCss).toContain(".inbox-entry");
   session = await openLayoutSession();
 });
@@ -28,13 +22,10 @@ for (const { label, width, floating } of [
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountStatusDotInbox(page, basePath, { grouped, floating });
-      await page.evaluate(({ css }) => {
-        document.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => node.remove());
-        const sheet = document.createElement("style");
-        sheet.textContent = css;
-        document.head.appendChild(sheet);
+      await wearProductionCss(page, productionCss);
+      await page.evaluate(() => {
         document.querySelector('[data-key="workspace:layout-device/attention"]').classList.add("active");
-      }, { css: productionCss });
+      });
       const measurements = await page.locator(".inbox-entry").evaluateAll((rows) => rows.map((row) => {
         const rail = document.querySelector("#inbox-rail");
         const panel = rail.getBoundingClientRect();

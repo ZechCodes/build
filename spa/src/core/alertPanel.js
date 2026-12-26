@@ -25,7 +25,7 @@ import { alertTarget, isInPlace } from "./alertTarget.js";
 import { waitingText } from "./alertUnsent.js";
 import { landingDone, onAlertWanted, takeWantedAlert, wantedLanding } from "./alertWanted.js";
 import { setAttribute, setProps } from "./domPatch.js";
-import { ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_LOCATE } from "./icons.js";
+import { ICON_ARROW_UP, ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT } from "./icons.js";
 
 /** How long after landing a panel may still be replaced by the one it was for. */
 const REPLACED_WITHIN_MS = 1500;
@@ -42,7 +42,7 @@ const frameHtml = (cardId) => `<div class="alert-panel-head">
       <span class="alert-panel-chevron" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
     </button>
     <a class="alert-panel-source" data-alert-source hidden></a>
-    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_LOCATE}</button>
+    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
     <div class="alert-panel-steps" data-alert-steps>
       <button type="button" class="btn mini ghost" data-alert-step="-1" aria-label="Previous alert" title="Previous alert">${ICON_CHEVRON_LEFT}</button>
       <span class="alert-panel-position" data-alert-position aria-live="polite"></span>

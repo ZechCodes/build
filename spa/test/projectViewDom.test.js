@@ -234,8 +234,6 @@ describe("the project surface", () => {
     expect(rows()).toHaveLength(1);
   });
 
-  // A project with nothing in it is the ordinary first state of a project, and
-  // the page says what to do about it rather than looking broken.
   it("says there are no workspaces yet and points at the Workspaces picker, not a toolbar +", async () => {
     snapshot = { ...snapshot, workspaces: [] };
     await openWorkspaces();
@@ -351,6 +349,27 @@ describe("the project's two tabs", () => {
     await flush();
     expect(mountTasksPane).toHaveBeenCalled();
     expect(document.querySelector(".project-rows")).toBeNull();
+    expect(document.querySelector(".project-workspace-empty").hidden).toBe(true);
+  });
+
+  it("offers creation on the Tasks page until its first workspace appears in the feed", async () => {
+    snapshot = { ...snapshot, workspaces: [] };
+    await openProject();
+    await flush();
+    const empty = document.querySelector(".project-workspace-empty");
+    expect(empty?.hidden).toBe(false);
+    expect(empty.querySelector("h2").textContent).toBe("No workspaces yet");
+    const action = empty.querySelector("button");
+    expect(action.textContent).toBe("New workspace");
+    action.click();
+    expect(openCreateWorkspaceWizard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      deviceId: "dev-1", projectId: "proj-1", projectName: "Build", fixedProject: true, opener: action,
+    }));
+
+    snapshot = { ...snapshot, workspaces: [workspace("ws-new")] };
+    deliver();
+    expect(empty.hidden).toBe(true);
+    expect(mountTasksPane).toHaveBeenCalledTimes(1);
   });
 
   it("holds the workspaces in Project settings, under that section's heading", async () => {

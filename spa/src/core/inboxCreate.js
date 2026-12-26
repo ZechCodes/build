@@ -288,8 +288,8 @@ export function openInboxCreate(kind, options = {}) {
     choose(choice.key);
   }
 
-  /** The wizard made a workspace too. The feed lists it later, so it is
-   *  offered from here until then, and an agent draft stands in it. */
+  /** Older bridges create a workspace with the project. Offer it here while
+   *  the feed catches up, and keep the agent draft's established placement. */
   function adoptMadeWorkspace(projectKey, workspaceId) {
     state.madeWorkspaces.push({ id: workspaceId, projectKey, label: "The new workspace" });
     if (kind !== "agent") return;

@@ -14,6 +14,7 @@ import { App, go, markRoute } from "../app.js";
 import { collapseChatOverPage, shellSelection } from "../core/shell.js";
 import { surfaceContext } from "../core/surfaceContext.js";
 import { mountDeviceNotice, mountDeviceStrip } from "../core/deviceNotice.js";
+import { openCreateWorkspaceWizard } from "../core/createWorkspaceWizard.js";
 import { mountProjectChanges } from "./projectChanges.js";
 import { renderProjectSettings } from "./projectSettingsPage.js";
 import { isProjectSettings } from "../core/projectSettingsRoute.js";
@@ -50,6 +51,7 @@ function paint(state) {
   if (!pane) return;
   if (state.tab === TASKS_TAB) {
     state.tasks?.feedMoved();
+    paintWorkspacePrompt(state, pane);
     return;
   }
   if (state.tab === CHANGES_TAB) {
@@ -272,6 +274,23 @@ function mountTasks(state, pane) {
       writeTabHash(state);
     },
   });
+  pane.insertAdjacentHTML("afterbegin", `<section class="project-workspace-empty" aria-labelledby="project-workspace-empty-title" hidden>
+    <div>
+      <h2 id="project-workspace-empty-title">No workspaces yet</h2>
+      <p>A workspace gives you and your agents a separate checkout of this project’s sources.</p>
+    </div>
+    <button class="btn" type="button" data-project-create>New workspace</button>
+  </section>`);
+  pane.querySelector("[data-project-create]").onclick = ({ currentTarget: opener }) => openCreateWorkspaceWizard({
+    projectId: state.route.projectId, deviceId: state.context.deviceId, projectName: state.page.name,
+    fixedProject: true, opener,
+  });
+  paintWorkspacePrompt(state, pane);
+}
+
+function paintWorkspacePrompt(state, pane) {
+  const prompt = pane.querySelector(".project-workspace-empty");
+  if (prompt) prompt.hidden = !(state.page.empty && projectRecord(state));
 }
 
 export async function renderProject({ isCurrent } = {}) {

@@ -1,17 +1,22 @@
 .project-agent-picker {
   position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   margin-block: 6px 2px;
 }
 
 .project-agent-picker-label {
-  flex: none;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
+  display: block;
+  margin-bottom: 4px;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+@media (max-height: 650px) {
+  .project-agent-picker-label {
+    line-height: 1.25;
+  }
 }
 
 .project-agent-picker button {
@@ -42,7 +47,6 @@
 
 .project-agent-picker .project-agent-picker-trigger {
   display: flex;
-  flex: 1;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -106,6 +110,9 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.project-agent-picker-models {
   max-height: min(38dvh, 246px);
   overflow-y: auto;
   overscroll-behavior: contain;

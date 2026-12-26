@@ -30,7 +30,8 @@ it("starts on the device's project agent and offers only the cached startable ha
   const defaultChoice = { provider: "codex", model: "sol", effort: "low" };
   const onChange = vi.fn();
   mountProjectAgentPicker(host, { catalog, defaultChoice, onChange });
-  expect(trigger().textContent).toContain("Sol");
+  expect(trigger().textContent).toContain("Sol · low");
+  expect(trigger().previousElementSibling.classList.contains("create-label")).toBe(true);
   expect(trigger().querySelector('[data-harness-icon="codex"]')).not.toBeNull();
   trigger().click();
   expect(harnesses().map(button => button.getAttribute("aria-label"))).toEqual(["Default", "Claude Code", "Codex"]);
@@ -42,6 +43,8 @@ it("starts on the device's project agent and offers only the cached startable ha
   effort.value = "high";
   effort.dispatchEvent(new Event("change", { bubbles: true }));
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex", model: "sol", effort: "high" });
+  expect(trigger().textContent).toContain("Sol · high");
+  expect(trigger().getAttribute("aria-expanded")).toBe("true");
 });
 
 it("moves within and between columns and commits a model with Enter", () => {
@@ -62,8 +65,40 @@ it("moves within and between columns and commits a model with Enter", () => {
   expect(document.activeElement.getAttribute("aria-label")).toBe("Codex");
   key("ArrowRight"); key("ArrowDown"); key("Enter");
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex", model: "sol", effort: "" });
-  expect(document.activeElement).toBe(trigger());
+  expect(trigger().getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement.textContent.trim()).toBe("Sol");
+  expect(host.querySelector("select").value).toBe("");
+  key("Escape");
   expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger());
+  expect(trigger().textContent).toContain("Sol");
+});
+
+it("closes immediately when the selected model has no effort levels", () => {
+  const onChange = vi.fn();
+  mountProjectAgentPicker(host, { catalog, defaultChoice: { provider: "claude_adk" }, onChange });
+  trigger().click();
+  models()[1].click();
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "claude_adk", model: "sonnet", effort: "" });
+});
+
+it("keeps a selected model when a touch outside or a second trigger press closes the picker", () => {
+  const onChange = vi.fn();
+  mountProjectAgentPicker(host, { catalog, defaultChoice: { provider: "codex" }, onChange });
+  trigger().click();
+  models()[1].click();
+  const touch = new Event("pointerdown", { bubbles: true });
+  Object.defineProperty(touch, "pointerType", { value: "touch" });
+  document.body.dispatchEvent(touch);
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(trigger().textContent).toContain("Sol");
+  trigger().click();
+  expect(models()[1].getAttribute("aria-pressed")).toBe("true");
+  trigger().click();
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex", model: "sol", effort: "" });
 });
 
 it("handles Escape locally and preserves an open picker through a harmless rewire", () => {

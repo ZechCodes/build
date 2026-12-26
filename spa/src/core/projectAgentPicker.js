@@ -3,6 +3,7 @@ import { harnessIconHtml } from "./harnessIcon.js";
 import { ICON_CHEVRON_DOWN } from "./icons.js";
 import { effortLevels, effortOptionsHtml, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
 import { catalogForProvider, creatableCatalog, providerInSameFamily, providerLabel } from "./providerCatalog.js";
+import { scrollWithin } from "./scrollWithin.js";
 import { esc } from "./text.js";
 import "../styles/projectAgentPicker.css";
 
@@ -50,7 +51,7 @@ export function projectAgentParams(catalog, choice, defaultChoice) {
 
 function pickerHtml(id) {
   return `<div class="project-agent-picker">
-    <span id="${id}-label" class="project-agent-picker-label">Project agent</span>
+    <span id="${id}-label" class="create-label project-agent-picker-label">Project agent</span>
     <button type="button" class="project-agent-picker-trigger" aria-expanded="false" aria-controls="${id}-popup" aria-labelledby="${id}-label ${id}-value">
       <span id="${id}-value" class="project-agent-picker-value"></span>
       <span class="project-agent-picker-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
@@ -127,6 +128,8 @@ export function mountProjectAgentPicker(host, options = {}) {
   const trigger = host.querySelector("button");
   const value = host.querySelector(".project-agent-picker-value");
   const popup = host.querySelector(".project-agent-picker-popup");
+  const document = host.ownerDocument;
+  const removal = new MutationObserver(() => { if (!host.isConnected) hide(false); });
   let inputs = {}, catalog, choice, browsing, defaultChoice;
   mountedPickers.set(host, update);
   update(options);
@@ -171,7 +174,8 @@ export function mountProjectAgentPicker(host, options = {}) {
     const selected = choice.provider || choice.model || choice.effort ? choice : fallback;
     const provider = providerFor(catalog, selected.provider, defaultChoice);
     const providerId = provider.id || selected.provider;
-    const label = activeModelLabel(catalog, providerId, selected.model) || "Default";
+    const model = activeModelLabel(catalog, providerId, selected.model) || "Default";
+    const label = selected.effort ? `${model} · ${selected.effort}` : model;
     const harness = providerId ? providerLabel(providerId) : "Default harness";
     value.innerHTML = `${harnessIconHtml(providerId)}<span class="sr-only">${esc(harness)} </span><span title="${esc(label)}">${esc(label)}</span>`;
     trigger.title = `${harness} · ${label}`;
@@ -183,17 +187,27 @@ export function mountProjectAgentPicker(host, options = {}) {
     browsing = choice;
     paintPopup();
     focusButton(popup, PROVIDER_BUTTON);
+    document.addEventListener("pointerdown", closeOutside, true);
+    removal.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function closeOutside(event) {
+    if (!host.contains(event.target)) hide(false);
   }
 
   function hide(restoreFocus) {
     if (popup.hidden) return;
     popup.hidden = true;
+    document.removeEventListener("pointerdown", closeOutside, true);
+    removal.disconnect();
     trigger.setAttribute("aria-expanded", "false");
     if (restoreFocus) trigger.focus({ preventScroll: true });
   }
 
   function paintPopup() {
     popup.innerHTML = popupHtml(catalog, browsing, defaultChoice);
+    const selected = popup.querySelector(`${MODEL_BUTTON}[aria-pressed="true"]`);
+    if (selected) scrollWithin(selected.parentElement, selected, { block: "nearest", behavior: "auto" });
   }
 
   function selectOption(event) {
@@ -207,14 +221,23 @@ export function mountProjectAgentPicker(host, options = {}) {
     }
     const modelChoice = event.target.closest(MODEL_BUTTON);
     if (!modelChoice) return;
-    const model = modelChoice.dataset.agentPickerModel;
+    selectModel(modelChoice.dataset.agentPickerModel);
+  }
+
+  function selectModel(model) {
     commit(reconcileAgentChoice({ ...browsing, model }, { modelChanged: model !== browsing.model }));
+    const provider = providerFor(catalog, choice.provider, defaultChoice);
+    if (!supportedEfforts(provider, matchCatalogModel(provider.models, choice.model)).length) return hide(true);
+    if (popup.hidden) return;
+    paintPopup();
+    focusButton(popup, MODEL_BUTTON);
   }
 
   function commit(next) {
     choice = clampChoice(catalog, next, defaultChoice);
+    browsing = choice;
+    inputs = { ...inputs, choice };
     paintValue();
-    hide(true);
     inputs.onChange?.(choice);
   }
 }

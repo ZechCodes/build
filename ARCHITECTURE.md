@@ -2231,9 +2231,11 @@ page, in the desktop app and in the bridge, and the lease is ten seconds instead
 of six. That is much longer than a stall that voice should survive, because a
 connection tries again less and less often: after 3 s without a network, sound
 stayed away for 6 s from real Chromium over WebRTC and for 5.2 s over TCP, and
-the bridge's own SCTP can wait for 7 s. Without the clock, the bridge allows 12
-arriving blocks at once, forwards three, takes no gap in `start` and ends voice
-after a write has been blocked for one second.
+the bridge's own SCTP can wait for 7 s. A known limit: over WebRTC with a slow
+upload (2 Mbit/s), a 1 s cut usually loses about 1.5 s of speech, and sometimes
+about 5 s. Without the clock, the bridge allows 12 arriving blocks at once,
+forwards three, takes no gap in `start` and ends voice after a write has been
+blocked for one second.
 
 **Half-heard requests (#2002).** With "don't" lost, "don't send that" becomes an
 instruction. So a request that misses sound may look things up but changes

@@ -361,7 +361,11 @@ struct Conversation {
 }
 
 async fn next_audio(provider: &mut Provider) -> Value {
-    let message = timeout(Duration::from_secs(5), provider.next())
+    next_audio_within(Duration::from_secs(5), provider).await
+}
+
+async fn next_audio_within(patience: Duration, provider: &mut Provider) -> Value {
+    let message = timeout(patience, provider.next())
         .await
         .unwrap()
         .unwrap()
@@ -842,7 +846,9 @@ async fn is_heard_through(stall: Duration, mut line: Line) {
 async fn hears_promptly(mut provider: Provider, began: Instant, last: u8) -> u8 {
     let mut heard = 0;
     loop {
-        let audio = next_audio(&mut provider).await;
+        // 8 s is how long voice itself waits. After 1 s without a network, a slow
+        // upload can stay quiet for just over 5 s.
+        let audio = next_audio_within(crate::voice::LONGEST_STALL, &mut provider).await;
         heard += 1;
         let block = STANDARD.decode(audio.as_str().unwrap()).unwrap()[0];
         let late = began.elapsed().saturating_sub(BLOCK * u32::from(block));

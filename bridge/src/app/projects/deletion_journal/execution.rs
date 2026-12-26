@@ -29,9 +29,9 @@ impl DeleteRecordedProject {
     ) -> Result<Self, String> {
         Ok(Self {
             store: app.store.clone().ok_or("missing deletion store")?,
+            sources: app.deletion_sources(&deletion.plan),
             deletion,
             operation,
-            sources: app.deletion_sources(),
             storage_roots: app.workspaces.storage_roots(),
             failure: DeletionFailure::capture(app),
             completed: Mutex::new(CompletedDeletion::default()),

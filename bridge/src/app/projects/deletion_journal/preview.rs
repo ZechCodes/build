@@ -21,6 +21,7 @@ pub(super) struct Inputs {
     files_busy: bool,
     project_name: String,
     kept: BTreeSet<PathBuf>,
+    original_checkouts: BTreeSet<String>,
     agents: Vec<Value>,
     conversations: BTreeSet<String>,
     runs: BTreeMap<String, PathBuf>,
@@ -87,7 +88,7 @@ impl Inputs {
             captured
                 .workspaces
                 .iter()
-                .filter(|w| !w.managed)
+                .filter(|w| !w.managed && !owned_run_alias(plan, w))
                 .map(|w| w.root.clone()),
         );
         let mut blockers = Vec::new();
@@ -106,13 +107,19 @@ impl Inputs {
                     && !captured
                         .workspaces
                         .iter()
-                        .any(|w| path.starts_with(&w.root)))
+                        .any(|w| w.managed && path.starts_with(&w.root)))
                 .then(|| (id.clone(), path.clone()))
             })
             .collect();
         blockers.extend(agents::blocker(app, plan));
         Self {
             project_name: project.name.clone(),
+            original_checkouts: captured
+                .workspaces
+                .iter()
+                .filter(|w| app.is_projects_own_checkout(w) && !w.locked)
+                .map(|w| w.id.clone())
+                .collect(),
             runs,
             files_busy,
             confirmation: None,
@@ -173,7 +180,7 @@ impl Inputs {
                 }
             }
         }
-        let mut rows = workspace_rows(captured, &self.runs, &losses, history, self.files_busy);
+        let mut rows = workspace_rows(captured, self, &losses, history);
         if self.files_busy {
             show_creation_wait(&mut rows, &mut blockers, history);
         }
@@ -271,13 +278,15 @@ fn show_creation_wait(rows: &mut Vec<Value>, blockers: &mut Vec<String>, history
 
 fn workspace_rows(
     captured: &CapturedDeletion,
-    runs: &BTreeMap<String, PathBuf>,
+    inputs: &Inputs,
     losses: &BTreeMap<String, loss::Loss>,
     history: &HistoryPreview,
-    waiting: bool,
 ) -> Vec<Value> {
     let mut rows = Vec::new();
     for w in &captured.workspaces {
+        if inputs.original_checkouts.contains(&w.id) && !history.reviews.contains(&w.id) {
+            continue;
+        }
         let creating = w.status == WorkspaceStatus::Provisioning;
         let mut row = loss_row(
             &w.id,
@@ -287,10 +296,13 @@ fn workspace_rows(
             w.managed && creating,
         );
         row["locked"] = json!(w.locked);
-        row["provisioning"] = json!(waiting && creating);
+        row["provisioning"] = json!(inputs.files_busy && creating);
         rows.push(row);
     }
-    for (id, path) in runs {
+    for (id, path) in &inputs.runs {
+        if captured.plan.workspace_ids.contains(id) {
+            continue;
+        }
         let name = format!("Checkout {}", path.display());
         rows.push(loss_row(id, &name, losses.get(id), history, false));
     }

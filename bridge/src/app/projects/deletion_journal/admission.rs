@@ -128,11 +128,19 @@ impl AppState {
         let candidates = self.checkout_candidates(&plan, &workspaces);
         plan.plan_ids.sort();
         plan.capture_ids.sort();
+        // Legacy requests first record their claim to fence late recovery.
+        // Every path is checked again before cleanup. The preview needs that
+        // full check up front, before issuing a confirmation.
+        let sources = if with_preview {
+            self.deletion_sources(&plan)
+        } else {
+            self.project_source_paths()
+        };
         let mut captured = CapturedDeletion {
             preview: None,
             plan,
             workspaces,
-            sources: self.deletion_sources(),
+            sources,
             candidates,
             library: self.project_library.project_home(id),
             storage_roots: self.workspaces.storage_roots(),

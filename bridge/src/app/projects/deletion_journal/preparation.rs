@@ -35,12 +35,8 @@ impl PrepareDeletion {
         deletion: ProjectDeletion,
         operation: DeletionOperation,
     ) -> Result<Self, String> {
-        Self::capture(
-            app,
-            Preparation::Resume(deletion),
-            operation,
-            app.deletion_sources(),
-        )
+        let sources = app.deletion_sources(&deletion.plan);
+        Self::capture(app, Preparation::Resume(deletion), operation, sources)
     }
     fn capture(
         app: &AppState,

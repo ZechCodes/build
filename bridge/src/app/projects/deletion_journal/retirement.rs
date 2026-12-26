@@ -45,11 +45,11 @@ impl AppState {
         retirements.extend(stopping);
         Ok(Self::project_deletion_work(RetireDeletionSessions {
             operation,
+            sources: self.deletion_sources(&deletion.plan),
             deletion,
             retirements,
             deliveries,
             store: self.store.clone().ok_or("missing deletion store")?,
-            sources: self.deletion_sources(),
             handed_on: HandedOn::default(),
         }))
     }

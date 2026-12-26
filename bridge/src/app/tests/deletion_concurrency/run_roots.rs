@@ -211,8 +211,16 @@ async fn deletion_preview_after_discovery_counts_the_owned_run_once_and_keeps_or
     let source = app.projects.get(&id).unwrap().repo_path.clone();
     let state = app.shared();
     let mut app = state.lock().unwrap();
-    let preview = call(&mut app, "project.delete_preview", json!({"project_id": id}));
-    assert_eq!(preview["workspaces"].as_array().unwrap().len(), 1, "{preview}");
+    let preview = call(
+        &mut app,
+        "project.delete_preview",
+        json!({"project_id": id}),
+    );
+    assert_eq!(
+        preview["workspaces"].as_array().unwrap().len(),
+        1,
+        "{preview}"
+    );
     assert_eq!(preview["workspaces"][0]["id"], "run-only-checkout");
     assert_eq!(preview["workspaces"][0]["unchecked"], true);
     assert!(preview["confirmation"].is_string(), "{preview}");
@@ -238,7 +246,11 @@ async fn deletion_preview_protects_a_sibling_using_the_same_legacy_root() {
     app.finish_run_mutation(other.into(), alias).unwrap();
     let state = app.shared();
     let mut app = state.lock().unwrap();
-    let preview = call(&mut app, "project.delete_preview", json!({"project_id": id}));
+    let preview = call(
+        &mut app,
+        "project.delete_preview",
+        json!({"project_id": id}),
+    );
     assert!(preview["confirmation"].is_null(), "{preview}");
     assert!(checkout.is_dir());
 }

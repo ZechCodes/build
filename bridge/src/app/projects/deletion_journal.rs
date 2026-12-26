@@ -200,7 +200,7 @@ impl AppState {
         let work = preparation::PrepareDeletion::resume(self, deletion, operation)?;
         Ok(Some(VerbReply::deferred(Self::project_deletion_work(work))))
     }
-    fn deletion_sources(&self) -> Vec<PathBuf> {
+    fn project_source_paths(&self) -> Vec<PathBuf> {
         self.projects
             .iter()
             .flat_map(|p| {
@@ -208,13 +208,22 @@ impl AppState {
                     .into_iter()
                     .chain(p.sources.iter().map(|s| s.path.clone()))
             })
-            .chain(
-                self.workspaces
-                    .iter()
-                    .filter(|w| !w.managed)
-                    .map(|w| w.root.clone()),
-            )
             .collect()
+    }
+    /// Startup also exposes Build-cut legacy runs as unmanaged workspaces.
+    /// Only the matching run ID and its recorded private root confer ownership.
+    /// A sibling alias for that path must still prevent removal.
+    fn deletion_sources(&self, plan: &ProjectDeletionPlan) -> Vec<PathBuf> {
+        let mut paths = self.project_source_paths();
+        paths.extend(
+            self.workspaces
+                .iter()
+                .filter(|w| {
+                    !plan.workspace_ids.contains(&w.id) || (!w.managed && !owned_run_alias(plan, w))
+                })
+                .map(|w| w.root.clone()),
+        );
+        paths
     }
     fn publish_deletion_records(&mut self, id: &str, records: Vec<ProjectDeletion>) {
         // Concurrent projects settle independently. An older off-lock snapshot
@@ -272,6 +281,10 @@ impl AppState {
         }
         self.project_deletion_retirements.remove(&plan.project_id);
     }
+}
+
+fn owned_run_alias(plan: &ProjectDeletionPlan, w: &crate::workspace::Workspace) -> bool {
+    !w.managed && plan.run_ids.contains(&w.id) && plan.roots.contains(&w.root)
 }
 
 /// Evidence uses captured addresses, never app callbacks. Startup calls this

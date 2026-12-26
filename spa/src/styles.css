@@ -2718,11 +2718,16 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   width:28px; height:28px; border:0; border-radius:7px; background:none; color:var(--ink2);
   cursor:pointer; font:22px/1 var(--sans); }
 .thread-lightbox-close:hover { background:var(--panel2); }
-/* The corner across from Close: where in the list this is, then Download for
-   a posted file or Remove for one still in its draft. */
-.thread-lightbox-toolbar { position:absolute; top:3px; left:7px; display:flex; align-items:center; gap:4px; }
+/* The toolbar ends before Close or, when the arrows share its row, before Previous. */
+.thread-lightbox-toolbar { position:absolute; top:3px; left:7px; right:43px; display:flex;
+  align-items:center; min-height:28px; gap:4px; }
+.thread-lightbox-filename { display:flex; min-width:0; margin-left:5px; overflow:hidden;
+  color:var(--ink); font:500 13px/1.4 var(--sans); }
+.thread-lightbox-filename[hidden] { display:none; }
+.thread-lightbox-filename > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
+.thread-lightbox-filename > span + span { flex:none; max-width:max(5ch, 65%); }
 .thread-lightbox-action { display:flex; align-items:center; gap:6px;
-  height:28px; padding:0 9px; border:0; border-radius:7px; background:none; color:var(--ink2);
+  flex:none; height:28px; padding:0 9px; border:0; border-radius:7px; background:none; color:var(--ink2);
   cursor:pointer; font:500 13px/1 var(--sans); }
 .thread-lightbox-action svg { width:16px; height:16px; }
 .thread-lightbox-action:hover { background:var(--panel2); }
@@ -2746,7 +2751,7 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 @media (pointer:coarse) {
   .thread-lightbox { padding-top:40px; }
   .thread-lightbox-image, .thread-lightbox-video { max-height:calc(92vh - 52px); }
-  .thread-lightbox-toolbar { top:2px; }
+  .thread-lightbox-toolbar { top:2px; min-height:36px; }
   .thread-lightbox-action { height:36px; }
 }
 @media (max-width: 720px) {
@@ -2759,6 +2764,10 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   /* That row holds the count, an action, the steps and Close, so a small
      picture keeps the dialog wide enough for all of them. */
   .thread-lightbox-stage { min-width:min(318px, calc(100vw - 2px)); }
+  .thread-lightbox-toolbar { gap:3px; }
+  .thread-lightbox-toolbar:has(~ .thread-lightbox-prev) { right:117px; }
+  .thread-lightbox-action { padding-inline:5px; }
+  .thread-lightbox-filename { margin-left:0; }
   .thread-lightbox-prev { left:auto; right:80px; }
   .thread-lightbox-next { right:44px; }
 }

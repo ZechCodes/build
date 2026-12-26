@@ -40,19 +40,23 @@ for (const width of [320, 390, 1440]) {
 
         const dialog = page.getByRole("dialog", { name: `Image preview: ${longName}` });
         expect(await dialog.isVisible()).toBe(true);
-        const title = dialog.locator(".thread-lightbox-filename");
+        const title = page.locator(".thread-lightbox-filename");
         expect(await title.getAttribute("title", { timeout: 1000 })).toBe(longName);
         expect(await title.textContent()).toBe(longName);
         const { box, extension, clipped } = await title.evaluate((node) => {
           const [stem, suffix] = node.children;
           return {
             box: node.getBoundingClientRect().toJSON(),
-            extension: { text: suffix.textContent, ...suffix.getBoundingClientRect().toJSON() },
+            extension: {
+              text: suffix.textContent, fits: suffix.scrollWidth <= suffix.clientWidth,
+              ...suffix.getBoundingClientRect().toJSON(),
+            },
             clipped: stem.scrollWidth > stem.clientWidth && getComputedStyle(stem).textOverflow === "ellipsis",
           };
         });
         expect(clipped).toBe(true);
         expect(extension.text).toBe(".png");
+        expect(extension.fits).toBe(true);
         expect(extension.left).toBeGreaterThan(box.left);
         expect(extension.right).toBeLessThanOrEqual(box.right);
         const dialogBox = await dialog.boundingBox();
@@ -67,6 +71,11 @@ for (const width of [320, 390, 1440]) {
           expect(control.right <= box.left || control.left >= box.right ||
             control.bottom <= box.top || control.top >= box.bottom).toBe(true);
         }
+        await dialog.getByRole("button", { name: "Next attachment" }).click();
+        await page.getByRole("dialog", { name: "Image preview: after.png" }).waitFor();
+        await title.filter({ hasText: "after.png" }).waitFor();
+        await page.getByRole("button", { name: "Previous attachment" }).click();
+        await title.filter({ hasText: longName }).waitFor();
       }, { width, height: width < 720 ? 844 : 900, hasTouch: width < 720 });
     });
   }

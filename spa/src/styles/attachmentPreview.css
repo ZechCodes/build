@@ -6,6 +6,7 @@
 .thread-lightbox-reading .thread-lightbox-stage { flex:1; min-width:0; min-height:0; border-top:1px solid var(--line);
   touch-action:auto; }
 /* The steps would lie on the words, so they stand in Close's row. */
+.thread-lightbox-reading .thread-lightbox-toolbar:has(~ .thread-lightbox-prev) { right:117px; }
 .thread-lightbox-reading .thread-lightbox-step { top:4px; width:32px; height:32px; margin-top:0; background:none; color:var(--ink2); }
 .thread-lightbox-reading .thread-lightbox-step:hover { background:var(--panel2); }
 .thread-lightbox-reading .thread-lightbox-prev { left:auto; right:80px; }

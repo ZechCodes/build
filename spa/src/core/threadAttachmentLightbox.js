@@ -60,6 +60,7 @@ const lightboxHtml = (count, { downloadable, removable }) => modalDialogHtml(`
     ${count > 1 ? COUNT_HTML : ""}
     ${downloadable ? DOWNLOAD_HTML : ""}
     ${removable ? REMOVE_HTML : ""}
+    <span class="thread-lightbox-filename" hidden><span dir="auto"></span><span></span></span>
   </div>
   <div class="thread-lightbox-stage"></div>
   ${stepsHtml(count)}
@@ -77,6 +78,16 @@ function stageCard(doc, item, state, onRetry) {
 }
 
 const dialogLabel = (item) => `${attachmentView(item.kind).label}: ${item.name || "attachment"}`;
+
+/** Leave the extension visible when the stem runs out of room. */
+function setFilename(filename, name) {
+  const dot = name.lastIndexOf(".");
+  const split = dot > 0 ? dot : name.length;
+  const [stem, extension] = filename.children;
+  stem.textContent = name.slice(0, split);
+  extension.textContent = name.slice(split);
+  filename.title = name;
+}
 
 /** The thumbnail to hand focus back to: the one pressed if it is still on the
  *  page, and otherwise the tile a repaint drew for the same path. */
@@ -137,6 +148,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   };
   conversationLightboxes.set(modal, { scope: ownership, retire });
   const count = dialog.querySelector(".thread-lightbox-count");
+  const filename = dialog.querySelector(".thread-lightbox-filename");
   const remove = dialog.querySelector(".thread-lightbox-remove");
 
   const download = wirePreviewDownload(dialog.querySelector(".thread-lightbox-download"), () => show(current));
@@ -167,9 +179,12 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     clearStage();
     onStage = view;
     stage.replaceChildren(view.element);
+    // Reading views already include the filename in their document header.
+    filename.hidden = Boolean(wanted.reading);
   };
   const put = (item, state) => {
     clearStage();
+    filename.hidden = true; // The placeholder card carries its own name.
     stage.replaceChildren(stageCard(doc, item, state, () => {
       show(current, { fresh: true });
       // The pressed button went with its card.
@@ -194,6 +209,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     const { reading, limit, largest, tooLarge } = attachmentView(item.kind);
     dialog.classList.toggle("thread-lightbox-reading", Boolean(reading));
     dialog.setAttribute("aria-label", dialogLabel(item));
+    setFilename(filename, item.name || "attachment");
     download.showing(item);
     remove?.setAttribute("aria-label", `Remove ${item.name || "attachment"}`);
     if (count) count.textContent = `${current + 1} of ${items.length}`;

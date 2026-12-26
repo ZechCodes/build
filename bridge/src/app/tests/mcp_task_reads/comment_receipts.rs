@@ -229,3 +229,45 @@ async fn comment_receipts_follow_the_stdio_flush_not_the_daemon_write() {
         assert_eq!(receipts(&f).contains(&id), delivered);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_from_search_only_include_complete_tagged_passages_in_returned_hits() {
+    let f = Fixture::new();
+    let hidden = history_reviews::comment(&f);
+    let visible = history_reviews::comment(&f);
+    let cut = history_reviews::comment(&f);
+    {
+        let mut app = f.state.lock().unwrap();
+        app.edit_agent_conversation(&f.owner, &f.agent, |thread, _| {
+            let quote = "history reader comment body";
+            for (id, prefix) in [
+                (&hidden, String::new()),
+                (&visible, "π\n\t  ".repeat(70)),
+                (&cut, "x".repeat(176)),
+            ] {
+                thread
+                    .post_user_from_build(format!("find {prefix}{quote}"), "2026-12-26T12:00:00Z");
+                thread.quoted_comment(&f.task, id, quote);
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    let action = BridgeAction::SearchConversation {
+        query: crate::thread::ConversationQuery {
+            text: Some("find".to_owned()),
+            limit: 2,
+            ..Default::default()
+        },
+    };
+    let answer = f.reply(f.frame(action)).await;
+    let hits = answer["result"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 2);
+    assert!(hits[0]["excerpt"].as_str().unwrap().ends_with('…'));
+    assert!(hits[1]["excerpt"]
+        .as_str()
+        .unwrap()
+        .ends_with("history reader comment body"));
+    assert!(!answer.to_string().contains(&visible));
+    assert_eq!(receipts(&f), [visible]);
+}

@@ -558,3 +558,21 @@ it("resizes the card and the space it takes together and reverses mid-fold", asy
     expect(await fold.evaluate((b) => b === document.activeElement)).toBe(true);
   }, narrow);
 }, 60_000);
+
+it.each([["mouse", { width: 1100, height: 800 }], ["touch", narrow]])("keeps a composer draft focused through both %s presses", async (pointer, size) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath);
+    const reply = page.locator("[data-task-composer] textarea");
+    const fold = page.locator("[data-alert-fold]");
+    const draft = "Before the next release";
+    await reply.fill(draft);
+    for (const expanded of ["false", "true"]) {
+      if (pointer === "touch") await fold.tap();
+      else await fold.click();
+      await page.waitForFunction(() => !document.querySelector(".alert-panel").getAnimations().length);
+      expect(await fold.getAttribute("aria-expanded")).toBe(expanded);
+      expect(await reply.evaluate((field) => document.activeElement === field)).toBe(true);
+      expect(await reply.inputValue()).toBe(draft);
+    }
+  }, size);
+}, 60_000);

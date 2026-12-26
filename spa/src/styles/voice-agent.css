@@ -1,39 +1,28 @@
-/* The toolbar owns its usual titlebar geometry. The session group is a
-   trailing sibling of both the workspace actions and page verb. */
-[data-voice-toolbar] { flex:0 0 169px; display:flex; justify-content:flex-end; margin-inline-start:auto; }
-.tb-right:has(> .tb-verb:not(:empty)) + [data-voice-toolbar] { margin-inline-start:0; }
-[data-voice-toolbar][hidden], #voice-mobile[hidden],
+/* On desktop the controls stand in the bottom bar, left of the connection
+   indicator. `--voice-room` (layout.css) is the width they take of the bar,
+   which is measured here because the bar shares it with the console's tabs. */
+#voice-desktop { container:voice-bar / inline-size; flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; }
+:is(#voice-desktop, #voice-mobile)[hidden],
 .voice-active[hidden], .voice-tray[hidden], .voice-ignored[hidden], :is(.voice-iconbtn, .voice-talk)[hidden] { display:none; }
-:is([data-voice-toolbar], #voice-mobile)[inert] { visibility:hidden; }
-/* Beside the header navigation's icons the voice controls leave the breadcrumbs
-   little, so the row takes the shapes it has on a phone: the project's icon and
-   narrow buttons. The machine stays in the project link's name and title. */
-@container view-head (max-width:759.98px) {
-  .toolbar:has(> [data-voice-toolbar]:not([hidden])) {
-    gap:1px;
-    & .chat-head-device, & .tb-project-item:has(+ .tb-workspace-item) .tb-name { display:none; }
-    & .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
-    & .tb-project-item:has(+ .tb-workspace-item) { flex:none; min-width:32px; }
-    & .tb-project-item:has(+ .tb-workspace-item) .tb-project { min-width:32px; justify-content:center; }
-    & > .tb-sel { gap:1px; padding-inline:4px; }
-    & > .workspace-lock-toggle, & .tb-workspace-actions { width:36px; min-width:36px; padding:0; }
+:is(#voice-desktop, #voice-mobile)[inert] { visibility:hidden; }
+#voice-desktop :is(.voice-controls, .voice-active, .voice-ignored) { min-width:0; }
+#voice-desktop .voice-iconbtn { height:var(--console-bar); }
+#voice-desktop .voice-answer { min-height:var(--console-bar); padding:0; }
+#voice-desktop .voice-answer > span { padding-block:2px; }
+/* The question goes left of the controls, which keep their place. Where the bar
+   has no room for its words, it stands over the controls instead, or under them
+   when the console fills the view. */
+@container voice-bar (max-width:330px) {
+  .voice-ignored {
+    position:absolute; right:0; bottom:calc(100% + 6px); padding-inline:10px 4px;
+    white-space:nowrap; background:var(--panel2); border:1px solid var(--line); border-radius:8px; box-shadow:0 4px 16px var(--shadow-soft);
   }
+  #view:has(#console-region[data-size="full"]) .voice-ignored { top:calc(100% + 6px); bottom:auto; }
 }
-@container view-head (max-width:639.98px) {
-  [data-voice-toolbar] { flex-basis:134px; }
-  [data-voice-toolbar] .voice-wave { display:none; }
-}
-/* The controls keep their place, so the question takes the breadcrumbs' room for
-   the few seconds it shows, and what still doesn't fit is cut from its words. */
-[data-voice-toolbar]:has(.voice-ignored:not([hidden])) { flex:0 1 auto; min-width:0; }
-@container view-head (max-width:759.98px) {
-  [data-voice-toolbar] .voice-ignored:not([hidden]) + .voice-wave { display:none; }
-}
-@container view-head (max-width:639.98px) {
-  .toolbar:has(> [data-voice-toolbar] .voice-ignored:not([hidden])) > .tb-breadcrumbs { display:none; }
-}
-[data-voice-toolbar] :is(.voice-controls, .voice-active, .voice-ignored) { min-width:0; }
-[data-voice-toolbar] .voice-answer { padding:0; }
+/* Notices rise clear of the bar the controls stand in, and of the question. */
+body:has(#voice-desktop:not([hidden])) #notices { --voice-question:0px; bottom:calc(var(--console-bar) + var(--voice-question) + 8px); }
+body:has(#voice-desktop:not([hidden])):has(#console-region[data-size="half"]) #notices { bottom:calc(var(--console-half) + var(--voice-question) + 8px); }
+body:has(#voice-desktop:not([hidden]) .voice-ignored:not([hidden])) #notices { --voice-question:44px; }
 
 .voice-controls, .voice-active, .voice-input-control { display:flex; align-items:center; }
 .voice-active { gap:2px; }

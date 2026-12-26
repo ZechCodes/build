@@ -1,4 +1,3 @@
-import { watchToolbarVoiceHost } from "../toolbarVoiceHost.js";
 import { PHONE_UP_TO } from "../layoutModel.js";
 import { createVoiceMenu } from "./controlMenu.js";
 import { voiceErrorMessage } from "./status.js";
@@ -36,6 +35,7 @@ function watchModalAvailability(update) {
 function mountViews(controller) {
   const phone = window.matchMedia(`(max-width: ${PHONE_UP_TO}px)`);
   const phoneHost = document.querySelector("#voice-mobile");
+  const desktopHost = document.querySelector("#voice-desktop");
   const shown = () => !document.body.classList.contains("gated");
   const allowed = () => shown() && !documentHasModal();
   const menu = createVoiceMenu(controller, allowed);
@@ -44,7 +44,6 @@ function mountViews(controller) {
   live.setAttribute("role", "status");
   document.body.append(live);
   let announced = "";
-  let slot;
   let desktop;
   let tray;
   let hasModal = documentHasModal();
@@ -54,15 +53,15 @@ function mountViews(controller) {
     menu.close();
     desktop.dispose();
     desktop = null;
-    slot.hidden = true;
-    slot.inert = false;
+    desktopHost.hidden = true;
+    desktopHost.inert = false;
   }
 
   function paintDesktop(state, shown, blocked) {
-    if (!shown || !slot) { removeDesktop(); return; }
-    desktop ||= mountControlView(slot, controller, { openMenu: menu.open });
-    if (slot.hidden) slot.hidden = false;
-    if (slot.inert !== blocked) slot.inert = blocked;
+    if (!shown || !desktopHost) { removeDesktop(); return; }
+    desktop ||= mountControlView(desktopHost, controller, { openMenu: menu.open });
+    if (desktopHost.hidden) desktopHost.hidden = false;
+    if (desktopHost.inert !== blocked) desktopHost.inert = blocked;
     desktop.paint(state);
   }
 
@@ -76,13 +75,6 @@ function mountViews(controller) {
     if (phoneHost.hidden) phoneHost.hidden = false;
     tray.paint(state, blocked);
   }
-
-  const unwatchToolbar = watchToolbarVoiceHost((next) => {
-    if (next === slot) return;
-    removeDesktop();
-    slot = next;
-    if (slot) paint();
-  });
 
   function announce(state) {
     const status = state.error ? voiceErrorMessage(state.error)
@@ -110,7 +102,6 @@ function mountViews(controller) {
   return {
     paint,
     dispose() {
-      unwatchToolbar();
       unwatchModal();
       phone.removeEventListener("change", paint);
       menu.close();
@@ -121,7 +112,7 @@ function mountViews(controller) {
   };
 }
 
-/** One presentation binding. Replaced toolbar hosts and the kept phone tray
+/** One presentation binding. The bottom bar's controls and the phone's tray
  * always use the caller's one controller. */
 export function mountVoiceControls(controller) {
   let views;

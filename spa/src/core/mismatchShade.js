@@ -18,7 +18,7 @@ import {
 } from "./conversationHost.js";
 import { createAnchoredMenu } from "./anchoredMenu.js";
 import { patchInnerHtml } from "./domPatch.js";
-import { CHAT_SIDE, NAV, PAGE_SIDE, focusedSide, setFocusedSide, subscribeFocusedSide, watchFocusedSide } from "./focusedSide.js";
+import { CHAT_SIDE, NAV, PAGE_SIDE, SPARED, focusedSide, setFocusedSide, subscribeFocusedSide, watchFocusedSide } from "./focusedSide.js";
 import { everyAgentRow } from "./inboxConversations.js";
 import { layoutFloats, layoutState, paneShown, subscribeLayout } from "./layoutController.js";
 import { pageBesidePanel, paneVisibility } from "./layoutModel.js";
@@ -81,7 +81,7 @@ function createShade(side, { onPress, onKey, onRedraw }) {
   let covering = false;
 
   const focusOther = () => FOCUS_SIDE[otherSide(side)]();
-  const under = createShadeCover(host, element, { nav: NAV[side], onLostFocus: focusOther });
+  const under = createShadeCover(host, element, { nav: NAV[side], spared: SPARED[side], onLostFocus: focusOther });
 
   function paint(model) {
     const next = shadeHtml(model);

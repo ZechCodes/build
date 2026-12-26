@@ -90,7 +90,7 @@ export function toolbarHtml(shown) {
   const agents = shown.kind ? agentsControlHtml(shown.project) : "";
   const actions = route.name === "workspace" ? workspaceActionsHtml()
     : '<div class="tb-right"><span class="tb-verb" id="tb-verb"></span></div>';
-  return `<div class="toolbar">${identity}${agents}${workspaceLockHtml(shown.workspaceLock)}${actions}<div data-voice-toolbar hidden></div></div>`;
+  return `<div class="toolbar">${identity}${agents}${workspaceLockHtml(shown.workspaceLock)}${actions}</div>`;
 }
 
 /** Shared badge vocabulary, quiet when there is nothing unread or open.

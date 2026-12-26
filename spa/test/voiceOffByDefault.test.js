@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", WebSocketFake);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
-  document.body.innerHTML = `<div id="toolbar"><div class="toolbar"><div data-voice-toolbar hidden></div></div></div>
+  document.body.innerHTML = `<div id="status-tools"><div id="voice-desktop" hidden></div></div>
     <div id="voice-mobile" hidden></div>`;
   App.devices = [{ id: "studio", name: "Studio" }];
   account = signIn();

@@ -1,8 +1,8 @@
 // What a shade covers (core/mismatchShade.js): all of its side but the nav,
-// which stays sharp and usable above it (#532).
+// which stays sharp and usable above it (#532), and the page's voice controls.
 //
-// `inert` cannot be undone on a child. So a part of the side that holds the nav
-// is not made inert itself, only what stands beside the nav in it. The nav's
+// `inert` cannot be undone on a child. So a part of the side that holds either
+// is not made inert itself, only what stands beside it there. The nav's
 // height changes with the layout and what it says, so it is measured, and
 // styles/mismatchShade.css starts the shade there.
 
@@ -10,17 +10,18 @@ import { GREYED } from "./focusedSide.js";
 
 const SHADE_TOP = "--shade-top";
 
-function sort(node, nav, inert) {
-  if (node.matches(nav)) return;
-  if (!node.querySelector(nav)) inert.add(node);
-  else for (const child of node.children) sort(child, nav, inert);
+function sort(node, spared, inert) {
+  if (node.matches(spared)) return;
+  if (!node.querySelector(spared)) inert.add(node);
+  else for (const child of node.children) sort(child, spared, inert);
 }
 
 const isShown = (node) => node.checkVisibility?.({ visibilityProperty: true }) !== false;
 
-/** `nav` selects the host's navs, of which one shows at a time. `onLostFocus()`
+/** `nav` selects the host's navs, of which one shows at a time, and `spared`
+ *  everything that stays usable, the navs among it. `onLostFocus()`
  *  when something drawn under a standing shade is covered with focus on it. */
-export function createShadeCover(host, shade, { nav, onLostFocus }) {
+export function createShadeCover(host, shade, { nav, spared, onLostFocus }) {
   let standing = new Set();
   let navs = [];
 
@@ -33,7 +34,7 @@ export function createShadeCover(host, shade, { nav, onLostFocus }) {
   /** Cover the side as it is now. Says whether that took focus from it. */
   function apply() {
     const next = new Set();
-    for (const part of host.children) if (part !== shade) sort(part, nav, next);
+    for (const part of host.children) if (part !== shade) sort(part, spared, next);
     // What was already inert is someone else's to give back.
     for (const node of next) if (node.hasAttribute("inert") && !standing.has(node)) next.delete(node);
     const held = [...next].some((node) => node.contains(document.activeElement));

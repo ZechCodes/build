@@ -19,11 +19,13 @@ export const CHAT_SIDE = "chat";
 export const OVER_SHADE = "[data-over-shade]";
 /** The shade over a side (core/mismatchShade.js) acts for itself. */
 const NOT_A_SIDE = `[data-mismatch-shade], ${OVER_SHADE}`;
-/** What stays clear of each side's shade, whichever conversation is open. */
+/** What stands above each side's shade, whichever conversation is open. */
 export const NAV = { [PAGE_SIDE]: "#view-head", [CHAT_SIDE]: ".rail-head, .task-chat-header" };
+/** What stays usable while its side is greyed: the nav, and voice in the page's bottom bar. */
+export const SPARED = { ...NAV, [PAGE_SIDE]: `${NAV[PAGE_SIDE]}, #voice-desktop` };
 /** On a side's host while it is greyed. */
 export const GREYED = "data-greyed";
-export const GREYED_NAV = Object.values(NAV).map((nav) => `[${GREYED}] :is(${nav})`).join(", ");
+export const GREYED_NAV = Object.values(SPARED).map((spared) => `[${GREYED}] :is(${spared})`).join(", ");
 const SIDES = [["#view", PAGE_SIDE], ["#conversation-host", CHAT_SIDE]];
 const TOUCHES = ["click", "focusin", "keydown", "input"];
 const PASSING = ["focusin", "keydown"];

@@ -398,8 +398,8 @@ async function renameStandingWorkspace(name) {
 const VOICE_FORMS = [
   { form: "phone-320", width: 320, height: 640, host: "#voice-mobile", control: ".voice-strip" },
   { form: "phone-390", ...PHONE, host: "#voice-mobile", control: ".voice-strip" },
-  { form: "desktop-901", width: 901, height: 760, host: "[data-voice-toolbar]", control: '[data-voice-action="stop"]' },
-  { form: "desktop", ...DESKTOP, host: "[data-voice-toolbar]", control: '[data-voice-action="stop"]' },
+  { form: "desktop-901", width: 901, height: 760, host: "#voice-desktop", control: '[data-voice-action="stop"]' },
+  { form: "desktop", ...DESKTOP, host: "#voice-desktop", control: '[data-voice-action="stop"]' },
 ];
 
 async function onVoicePage({ width, height, host, control }, check) {
@@ -457,8 +457,8 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     await page.keyboard.type("check");
     await agentRow(page, "Checker").waitFor();
     await page.evaluate(() => {
-      window.__drawn = document.querySelector("#toolbar .toolbar > :not([data-voice-toolbar])");
-      window.__slot = document.querySelector("#toolbar [data-voice-toolbar]");
+      window.__drawn = document.querySelector("#toolbar .toolbar > *");
+      window.__slot = document.querySelector("#voice-desktop");
     });
     await page.evaluate(renameStandingWorkspace, "Billing work");
     await page.waitForFunction(() => !window.__drawn.isConnected);
@@ -468,7 +468,7 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     expect(await filter.evaluate((node) => node === document.activeElement)).toBe(true);
     expect(await agentRow(page, "Checker").isVisible()).toBe(true);
     expect(await agentsButton(page).getAttribute("aria-expanded")).toBe("true");
-    // The bar redraws around its voice slot, which still waits for the menu.
+    // The voice controls stand outside the bar, and still wait for the menu.
     expect(await page.evaluate(() => window.__slot.isConnected)).toBe(true);
     expect(await isInert(voice)).toBe(true);
     await control.waitFor({ state: "hidden" });

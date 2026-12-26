@@ -392,6 +392,66 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("not known whether the message was sent", self.told()[1])
         self.assertEqual([name for name, _ in self.called()], ["send_instruction", "find_tasks"])
 
+    async def lose_the_question(self, then, taken=True, cut=0, own="Let me check."):
+        """The question on screen goes away, and what EdgeIn says about it is cut short by `then`."""
+        self.told_to_mira()
+        self.ears.chosen["What tasks are in review?"] = [call("search", kind="task", status="in review")]
+        self.ears.nothing |= {"Tell me a joke.", "Take your time."}
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "title": "Fix the gate"}], "total": 1}
+        create = self.reply
+        async def reply(words, last=.05):
+            self.reply = create
+            await create(words, cut=cut)
+            await self.mode.from_app(SOUND)
+            self.ears.listener(then, True)
+            if taken:
+                await self.decide("answer")
+                await create(own)
+        await self.say("tell mira to stop")
+        await asyncio.sleep(.8)
+        await self.reply("I'm fine, thank you.", cut=.1)
+        self.reply = reply
+        await asyncio.sleep(4)
+
+    def unsure(self): return ["not known whether the message was sent" in t for t in self.told()]
+
+    async def test_that_it_may_not_have_been_sent_is_kept_until_it_is_said(self):
+        await self.lose_the_question("what tasks are in review")
+        self.assertEqual(self.unsure(), [True, False, True])  # After the answer to what they asked last.
+        self.assertEqual([name for name, _ in self.called()], ["send_instruction", "find_tasks"])
+
+    async def test_that_it_may_not_have_been_sent_is_kept_through_small_talk(self):
+        await self.lose_the_question("tell me a joke", own="Here is one.")
+        self.assertEqual(self.unsure(), [True, True])
+
+    async def test_that_it_may_not_have_been_sent_is_said_after_never_mind_too(self):
+        await self.lose_the_question("never mind", own="No problem.")
+        self.assertEqual(self.unsure(), [True, True])
+        self.assertEqual(len(self.called()), 1)
+
+    async def test_that_it_may_not_have_been_sent_is_not_said_twice(self):
+        await self.lose_the_question("tell me a joke", own="I'm not sure your message was sent. Mira's chat will show it.")
+        self.assertEqual(self.unsure(), [True])
+
+    async def test_that_it_may_not_have_been_sent_is_not_repeated_once_it_was_heard(self):
+        heard, M.HEARD = M.HEARD, .1
+        try: await self.lose_the_question("tell me a joke", cut=.3, own="Here is one.")
+        finally: M.HEARD = heard
+        self.assertEqual(self.unsure(), [True])
+
+    async def test_nothing_is_said_while_the_user_who_cut_edgein_short_talks_on(self):
+        M.PAUSE = .6
+        self.told_to_mira()
+        await self.say("tell mira to stop")
+        await asyncio.sleep(1.2)
+        await self.reply("Take all the time you need.", cut=.1)
+        for _ in range(8):  # Parakeet's words are late.
+            await self.mode.from_app(SOUND)
+            await asyncio.sleep(.05)
+        self.assertEqual(self.told(), [])
+        await asyncio.sleep(1)
+        self.assertEqual(self.unsure(), [True])
+
     async def test_that_it_may_not_have_been_sent_is_told_once_more_if_edgein_says_something_else(self):
         self.told_to_mira()
         self.answering = ["There is one task in review: Fix the gate.", "And that is all."]  # It can be one result behind.
@@ -658,6 +718,10 @@ class WordsTest(unittest.TestCase):
     def test_what_only_acknowledges(self):
         for said in ("Sure.", "Okay.", "Let me check. One moment.", "Sure, one moment.", "Sure, let me check that for you."): self.assertTrue(M.W.ACKNOWLEDGES.match(said), said)
         for said in ("", "Sure. Two tasks are in review.", "Okay, it's sent.", "Let me know which one you mean.", "Done.", "Yes."): self.assertFalse(M.W.ACKNOWLEDGES.match(said), said)
+
+    def test_what_says_that_it_is_not_sure(self):
+        for said in ("I'm not sure your message was sent.", "I am not certain whether the task was filed.", "Two are in review. I don't know if your message went out."): self.assertRegex(said, W.SAYS_UNSURE)
+        for said in ("I'm not sure which message was sent.", "The message was sent.", "I'm not sure what you mean."): self.assertNotRegex(said, W.SAYS_UNSURE)
 
     def test_figures_and_names(self):
         self.assertEqual(W.tidy("open task two hundred and twelve"), "Open task 212.")

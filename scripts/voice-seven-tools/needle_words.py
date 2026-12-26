@@ -104,6 +104,8 @@ DONE = {"queued": "The message was sent.", "delivered": "The message was sent.",
 ACKNOWLEDGES = re.compile(r"((sure( thing)?|okay|ok|all right|alright|of course|got it|certainly|absolutely|will do|on it|just|(one|a) (moment|second|sec)|hang on|hold on|please|(let me|i'll|i will) (check|look|see|do)( (that|it|this|on that|into that|that up|it up))?|for you|now)\W*)+$", re.I)
 # EdgeIn said that it isn't sure something was done.
 NOT_SURE = re.compile(r"\b(sure|certain|know|known|whether|may|might)\b", re.I)
+# The same, without having been told just now: it can say it along with something else.
+SAYS_UNSURE = re.compile(r"\b(not (\w+ )?(sure|certain)|unsure|uncertain|don't know|do not know|not known)\b(?! (which|what|who|how|where|when))[^.?!]*\b(sent|went|filed|given)\b", re.I)
 # EdgeIn said that it can't.
 DENIED = re.compile(r"\b(can't|cannot|can not|unable|not able|don't have|do not have|no access)\b", re.I)
 # What was just talked about, or is on screen.

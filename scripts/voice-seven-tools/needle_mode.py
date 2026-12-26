@@ -9,7 +9,8 @@ lookup not worth saying any more. A change that Build has made is always said.
 
 When a reply of EdgeIn is cut short, the bridge drops the calls made up to then, and only tells the page. So what changes something waits
 until EdgeIn has finished talking. If it is dropped even so, the page may just have sent it: EdgeIn then says that it isn't sure, and
-nothing is ever sent again without being asked for. A lookup that was dropped is made again, and a result that was cut short is given
+nothing is ever sent again without being asked for. That is kept until EdgeIn has said it, whatever the user asks in the meantime, and
+comes after the answer to what they asked last. A lookup that was dropped is made again, and a result that was cut short is given
 once more, unless the user has moved on.
 """
 import array, asyncio, base64, json, os, re, struct, time
@@ -35,6 +36,7 @@ MUTED = 19_200      # Bytes of exact silence (.4 s) that mean muted. A microphon
 LOOKUP = 15.0       # Longest wait for a lookup.
 CHANGE = 300.0      # The user may have to approve on screen first.
 HEARD = 1.5         # A result cut short after this much of it has been heard.
+TELLS = 2           # How often EdgeIn is told that it isn't known whether a change was made, apart from when the user talks over it.
 LOOKUPS = 3         # How often a lookup is tried when the user talks over it.
 QUESTION = 40.0     # How long a short answer still belongs to EdgeIn's question.
 BEHIND = 240_000    # Bytes of sound (5 s) that Parakeet may be behind.
@@ -42,6 +44,7 @@ CHANGES = {"send_message", "create_task", "give_answer", "submit_verdict"}
 # What nobody knows once a change has been dropped, and where the user can see it.
 UNSURE = {"send_instruction": ("the message was sent", "the agent's chat"), "create_task": ("the task was filed", "the task list"),
           "answer_request": ("the answer was given", "the question's page"), "submit_verdict": ("the verdict was given", "the task's page")}
+UNHEARD = "The helper has finished, but the user hasn't heard this yet. Don't say that you will check. Tell them now: "
 NAME = {"search": "place", "read": "name", "open": "name", "send_message": "agent", "create_task": "project", "give_answer": "name", "submit_verdict": "task"}
 
 VOICE = """You are the voice of Build, an app where the user runs coding agents on their own computers. Your reply is read aloud. Reply in the language the user speaks, and never translate unless they ask. Use one to three short sentences. No lists, headings, markdown, emoji or code.
@@ -216,6 +219,7 @@ class NeedleMode:
         self.last_asked = None
         self.item_sent = self.again = False
         self.telling, self.unsaid = "", ""  # What EdgeIn was last given to say, and what it didn't say.
+        self.unsure, self.on_unsure, self.tells = deque(), False, 0  # Changes nobody knows the end of, until EdgeIn has said so.
         self.doings = []
         # What the user said
         self.request, self.taken_at, self.passed_over = None, -99.0, ""
@@ -365,6 +369,7 @@ class NeedleMode:
         # The bridge ends the conversation over a turn that isn't its latest. EdgeIn stops by itself.
         if message["turn"] != self.last_turn: return False
         if self.reply: self.reply.open = False
+        if message.get("reason") in ("yield", "speech_before_playback"): self.words_at = time.monotonic()  # The user talks. Parakeet's words come later.
         self.dropped_through(message["turn"])
 
     def dropped_through(self, turn):
@@ -380,14 +385,24 @@ class NeedleMode:
         completed, only_heard = message["response"]["status"] == "completed", bool(W.ACKNOWLEDGES.match(reply.said))
         if not completed: self.dropped_through(reply.turn)
         elif reply.calls: self.waits = reply
+        cut_short = not completed and (not reply.heard_at or time.monotonic() - reply.heard_at < HEARD)
+        self.after_unsure(reply, cut_short)
         if reply.why is None:
             self.promised = only_heard or bool(W.PROMISED.search(reply.said))
             if completed and W.names_in(self.unsaid, reply.said): self.unsaid = ""  # It knew the result, and has said it by itself.
         elif reply.why == "mine":
-            cut_short = not completed and (not reply.heard_at or time.monotonic() - reply.heard_at < HEARD)
-            beside = "not known whether" in self.telling and not W.NOT_SURE.search(reply.said)  # It can be one result behind.
-            if cut_short or completed and (only_heard or beside): self.unsaid = self.telling
+            if cut_short or completed and only_heard: self.unsaid = self.telling
             self.telling = ""
+
+    def after_unsure(self, reply, cut_short):
+        """Has the user heard that it isn't known whether a change was made? EdgeIn may also say so by itself, or talk about something else."""
+        told = self.on_unsure and reply.why == "mine"
+        if told: self.on_unsure = False
+        if not self.unsure: return
+        if cut_short: self.tells -= told
+        elif (W.NOT_SURE if told else W.SAYS_UNSURE).search(reply.said):
+            self.unsure.popleft()
+            self.tells = 0
 
     def on_edgeinstant_decision(self, message):
         action = message.get("action")
@@ -710,7 +725,7 @@ class NeedleMode:
             unsaid, self.unsaid = self.unsaid, ""
             self.promised = self.nothing = False
             self.note("result_not_said")
-            return await self.tell_model(f"The helper has finished, but the user hasn't heard this yet. Don't say that you will check. Tell them now: {unsaid}", again=True)
+            return await self.tell_model(UNHEARD + unsaid, again=True)
         r = self.request
         if r and (r.actions is None or r.text != r.looked_at): return  # What they are saying may be about something else.
         # One at a time, or EdgeIn says only the last. What they asked about comes before how a change went.
@@ -719,8 +734,12 @@ class NeedleMode:
             if self.request and self.request.doing is doing: self.close_request()
             results = doing.result if isinstance(doing.result, list) else [doing.result]
             if doing.opens and not self.denied and all("error" not in r for r in results): continue  # An opened page speaks for itself.
+            text = " ".join(map(self.in_words, results))
+            if doing.change and "not known whether" in text:
+                self.unsure.append(text)
+                continue
             self.promised = self.nothing = False
-            return await self.tell_model(" ".join(map(self.in_words, results)))
+            return await self.tell_model(text)
         if self.promised and self.missed and self.silent < MUTED and not self.doings:
             self.promised = self.missed = False
             self.note("not_caught")
@@ -729,7 +748,19 @@ class NeedleMode:
             self.promised = self.nothing = False
             self.note("nothing_found_to_do")
             return await self.tell_model("Nothing was looked up or done, because the request wasn't understood. Ask the user to say it in other words.")
+        if self.unsure and not self.request and all(d.change for d in self.doings): return await self.tell_unsure()
         if not self.doings: await self.stop_waiting()
+
+    async def tell_unsure(self):
+        if self.tells >= TELLS:  # EdgeIn doesn't say it.
+            self.unsure.popleft()
+            self.tells = 0
+            return self.note("unsure_not_said")
+        self.tells += 1
+        self.on_unsure, self.promised, self.nothing = True, False, False
+        text = self.unsure[0]
+        if not text.startswith(UNHEARD): self.unsure[0] = UNHEARD + text
+        await self.tell_model(text, again=True)
 
     @staticmethod
     def in_words(result):

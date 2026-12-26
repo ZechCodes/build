@@ -7,7 +7,7 @@ import {
 import { deviceKey, routeProjectKey } from "./deviceKey.js";
 import { deviceFeedNow } from "./feedRows.js";
 import { chatRowKey, everyAgentRow, taskConversationKey, TASK_ROW } from "./inboxConversations.js";
-import { layoutState, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
+import { layoutState, resetPanelLayout, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { initialUiState, uiAddress, updateUiState, writeTabUiState } from "./localUiState.js";
 import { hasChatPlace, takePushOpenMark } from "./router.js";
 import { chosenChat, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
@@ -63,11 +63,11 @@ function restoreSelection(saved, row) {
     return openConversation(row, { focus: false, projectOrigin });
   }
   if (saved.selection.preservePageRoute) return openChatRoute(row.route, { preservePageRoute: true });
-  if (row.key !== selectedConversationKey()) openConversation(row, { focus: false });
+  if (row.key !== selectedConversationKey()) return openConversation(row, { focus: false });
 }
 
-function restorePanel(saved, row) {
-  restoreSelection(saved, row);
+async function restorePanel(saved, row) {
+  if (await restoreSelection(saved, row) === false) throw new Error("Cannot open saved conversation");
   const face = row && saved.face === "detail" ? "detail" : "list";
   revealFace(face, { still: true });
   if (!saved.visible) setPanelOpen(false);
@@ -84,7 +84,6 @@ function rememberPanel(epoch, publish) {
     writeTabUiState(ADDRESS, { ...next, link: pageChat() });
     if (share) void updateUiState(ADDRESS, () => next, () => epoch === App.accountEpoch);
   };
-  save(publish);
   // A switch within the same rail announces its route just before changing
   // its selection. Read both together, once the whole switch has settled.
   let queued = false;
@@ -96,14 +95,27 @@ function rememberPanel(epoch, publish) {
   subscribeChat(changed);
   subscribeConversation(changed);
   subscribeLayout(changed);
+  save(publish);
 }
 
 export async function restoreInboxPanel() {
   const epoch = App.accountEpoch;
-  const saved = await initialUiState(ADDRESS);
-  const linked = explicitLink(saved);
-  const row = !linked && saved.value?.selection ? await cachedRow(saved.value.selection) : null;
-  if (epoch !== App.accountEpoch) return;
-  if (!linked && saved.value) restorePanel(saved.value, row);
-  rememberPanel(epoch, linked);
+  let linked;
+  try {
+    const saved = await initialUiState(ADDRESS);
+    linked = explicitLink(saved);
+    if (linked || !saved.value) return;
+    const row = saved.value.selection ? await cachedRow(saved.value.selection) : null;
+    if (epoch === App.accountEpoch) await restorePanel(saved.value, row);
+  } catch {
+    // A bad record or a failed open must leave a way to choose another chat.
+    // If even the read failed, leave an incoming link alone.
+    linked ??= fromPush || pageChat() !== null;
+    if (epoch === App.accountEpoch && !linked) {
+      resetPanelLayout();
+      releaseChat();
+    }
+  } finally {
+    if (epoch === App.accountEpoch) rememberPanel(epoch, linked);
+  }
 }

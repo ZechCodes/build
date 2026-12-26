@@ -132,10 +132,17 @@ function persist(mode) {
 // Another tab's preference seeds a new window only. Neither another write
 // nor a late first read can move an already chosen layout.
 async function restore(owner) {
-  const { value } = await initialUiState(LAYOUT_ADDRESS);
+  const { value } = await initialUiState(LAYOUT_ADDRESS).catch(() => ({}));
   if (owner !== mount || owner.changed) return;
   if (isLayout(value?.mode)) applyPreference(value.mode, { still: true });
   writeTabUiState(LAYOUT_ADDRESS, { mode: state.preferred });
+}
+
+/** Discard a broken restore in this tab without changing other tabs' defaults. */
+export function resetPanelLayout() {
+  const next = fresh();
+  commit(withOpen(next, next.effective === "workspace"), { still: true });
+  writeTabUiState(LAYOUT_ADDRESS, { mode: next.preferred });
 }
 
 function applyPreference(mode, options) {

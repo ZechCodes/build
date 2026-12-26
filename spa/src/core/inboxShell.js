@@ -125,8 +125,10 @@ export function initInboxRail() {
   keepLayoutSlotsFilled();
   wireInboxClose();
   mountPushPrompt($("#push-prompt"));
-  railReady = Promise.all([layoutReady, viewRecord.ready, prepareStatusGroups()]).then(async () => {
-    await restoreInboxPanel();
+  // Saved choices are optional. Wait for each before painting, even when
+  // another read fails, and always mount the list for the next choice.
+  railReady = Promise.allSettled([layoutReady, viewRecord.ready, prepareStatusGroups()]).then(async () => {
+    await restoreInboxPanel().catch(() => {}); // Even recovery can fail if the chat host throws.
     mountInboxList({ onGrouping: chooseView });
     inboxRouteChanged();
   }).finally(() => {

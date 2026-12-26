@@ -12,7 +12,7 @@ let statusGroups;
  * the headings under this reader's pointer. */
 export async function prepareStatusGroups() {
   const epoch = App.accountEpoch;
-  const saved = (await readUiRecord(STATUS))?.value;
+  const saved = (await readUiRecord(STATUS).catch(() => undefined))?.value;
   if (epoch === App.accountEpoch) statusGroups = createStatusGroups(saved);
 }
 

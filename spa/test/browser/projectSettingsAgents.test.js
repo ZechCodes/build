@@ -349,7 +349,7 @@ it("returns a deletion to Account Environments and leaves it for Inbox when its 
 }, 30_000);
 
 const clean = { id: "docs", name: "Docs", unsaved_files: 0, unique_commits: 0, open_reviews: 0, unchecked: false };
-const work = { ...clean, id: "nav", name: "Navigation", locked: true, unsaved_files: 3, unique_commits: 2, open_reviews: 1 };
+const work = { ...clean, id: "nav", name: "Navigation", locked: true, unsaved_files: 3, unique_commits: 2, stashes: 1, open_reviews: 1 };
 const projects = ["Billing", "Checkout", "Docs", "Accounts", "Activity", "Mobile", "Web", "Profile", "Dashboard", "Email"];
 const large = {
   workspaces: projects.flatMap((name, index) => [
@@ -388,11 +388,11 @@ for (const width of [320, 1280]) for (const theme of ["light", "dark"]) {
         }
         if (example === "running") expect(await dialog.getByText(/Documentation editor/).isVisible()).toBe(true);
         if (example === "changes") {
-          expect(await confirm.textContent()).toBe("Delete project and lose 3 files, 2 commits, 1 open review");
+          expect(await confirm.textContent()).toBe("Delete project and lose 3 files, 2 commits, 1 stash, 1 open review");
           expect(await dialog.textContent()).toContain("2 commits stay on branch build/work in the original repository.");
           expect(await dialog.textContent()).toContain("Ignored files, such as .env and build output, will also be deleted.");
           expect(await dialog.textContent()).toMatch(/Locked[\s\S]*unlock/i);
-          expect(await dialog.textContent()).toMatch(/Navigation[\s\S]*2 commits[\s\S]*1 open review[\s\S]*Docs/);
+          expect(await dialog.textContent()).toMatch(/Navigation[\s\S]*2 commits[\s\S]*1 stash[\s\S]*1 open review[\s\S]*Docs/);
         }
         await page.evaluate(() => Promise.all(document.getAnimations()
           .filter(animation => animation.effect.getTiming().iterations !== Infinity)

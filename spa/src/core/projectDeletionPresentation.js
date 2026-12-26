@@ -51,14 +51,15 @@ const deleteCount = (count, noun) => Number.isSafeInteger(count) && count >= 0
   : `Delete all ${noun} belonging to this project (count unavailable).`;
 
 // Keep a warning even when the device could only count part of a workspace.
-const count = (number, noun) => `${number} ${noun}${number === 1 ? "" : "s"}`;
+const count = (number, noun, plural = noun + "s") => `${number} ${number === 1 ? noun : plural}`;
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
-const unchecked = row => row.unchecked !== false || ![row.unsaved_files, row.unique_commits, row.open_reviews].every(validCount);
+const unchecked = row => row.unchecked !== false || ![row.unsaved_files, row.unique_commits, row.stashes ?? 0, row.open_reviews].every(validCount);
 
 function workspaceLoss(row) {
   const details = [];
   if (row.unsaved_files) details.push(count(row.unsaved_files, "unsaved file"));
   if (row.unique_commits) details.push(`${count(row.unique_commits, "commit")} only in this workspace`);
+  if (row.stashes) details.push(count(row.stashes, "stash", "stashes"));
   if (row.open_reviews) details.push(count(row.open_reviews, "open review"));
   if (unchecked(row)) details.push("Build couldn’t check all files and commits. Work may be lost.");
   return details;
@@ -66,11 +67,12 @@ function workspaceLoss(row) {
 
 function lossButton(workspaces) {
   if (workspaces.some(unchecked)) return "Delete project and lose unchecked work";
-  const total = key => workspaces.reduce((sum, row) => sum + row[key], 0);
-  const files = total("unsaved_files"), commits = total("unique_commits"), reviews = total("open_reviews");
+  const total = key => workspaces.reduce((sum, row) => sum + (row[key] ?? 0), 0);
+  const files = total("unsaved_files"), commits = total("unique_commits"), stashes = total("stashes"), reviews = total("open_reviews");
   const losses = [];
-  if (files) losses.push(count(files, commits || reviews ? "file" : "unsaved file"));
+  if (files) losses.push(count(files, commits || stashes || reviews ? "file" : "unsaved file"));
   if (commits) losses.push(count(commits, "commit"));
+  if (stashes) losses.push(count(stashes, "stash", "stashes"));
   if (reviews) losses.push(count(reviews, "open review"));
   return losses.length ? `Delete project and lose ${losses.join(", ")}` : "Delete project";
 }

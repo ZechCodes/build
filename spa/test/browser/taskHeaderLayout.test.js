@@ -480,8 +480,10 @@ it.each([[390, "closed"], [1280, "done"]])("keeps the draft and reachable status
     await dialog.getByRole("button", { name: "Close Task info", exact: true }).click();
     await expect.poll(() => page.getByRole("button", { name: "Comment", exact: true }).isEnabled()).toBe(true);
     expect(await field.inputValue()).toBe(draft);
-    const writes = await page.evaluate(() => window.__taskHeader.writes);
-    expect(writes).toEqual([{ method: "tasks.update", params: expect.objectContaining({ status: "in_progress" }) }]);
+    // The optimistic paint can unlock the composer before the queued write starts.
+    await expect.poll(() => page.evaluate(() => window.__taskHeader.writes), { timeout: 5000 }).toEqual([
+      { method: "tasks.update", params: expect.objectContaining({ status: "in_progress" }) },
+    ]);
     await page.mouse.move(160, 430);
     await page.mouse.wheel(0, -900);
     await page.getByRole("button", { name: statusName }).waitFor();

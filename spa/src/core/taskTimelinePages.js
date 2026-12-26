@@ -1,4 +1,5 @@
 // Negotiated task reads and atomic, page-owned additions to cached history.
+import { preserveCommentReads } from "./commentReadCache.js";
 import { App } from "../appState.js";
 import { authenticatedAccountId } from "./accountIdentity.js";
 import { taskSecretsAvailable } from "./taskSecretSupport.js";
@@ -110,10 +111,15 @@ const sameGeneration = (held, answer) => (!held?.timeline_incarnation || held.ti
 const validPage = (address, answer) => answer?.task?.id === address.sub && Array.isArray(answer.timeline)
   && (!answer.task.project_id || answer.task.project_id === address.entityId);
 
+function pageComments(held, answer) {
+  const cached = cachedTaskComments(held);
+  return preserveCommentReads(copyCommentSecrets(answer.timeline, cached), cached);
+}
+
 export function prependTaskTimeline(address, before, answer, accept = () => true) {
   return mergeCachedAtomically(address, (held) => {
     if (!accept() || !held?.task || held.next_cursor !== before || !validPage(address, answer) || !sameGeneration(held, answer)) return null;
-    const older = copyCommentSecrets(answer.timeline, cachedTaskComments(held));
+    const older = pageComments(held, answer);
     const rows = new Map(older.map((row) => [`${row.type}:${row.id}`, row]));
     for (const row of copyCommentSecrets(held.timeline, answer.timeline)) rows.set(`${row.type}:${row.id}`, row);
     const next = { ...held, timeline: [...rows.values()], has_more: answer.has_more === true, next_cursor: answer.next_cursor || null };
@@ -124,7 +130,7 @@ export function prependTaskTimeline(address, before, answer, accept = () => true
 
 function anchorPage(held, anchor, answer) {
   return { ...taskTimelineFields(answer), anchor,
-    timeline: copyCommentSecrets(answer.timeline, cachedTaskComments(held)),
+    timeline: pageComments(held, answer),
     timeline_identities: { ...answer.task.identities, ...held.timeline_identities, ...held.task.identities } };
 }
 

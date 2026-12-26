@@ -61,6 +61,7 @@
 // speaks to installs nothing and arms nothing: that machine answers nothing,
 // and nothing below is asked to guess at a shape.
 
+import { applyCommentReads, rememberCommentReadSupport } from "./commentReadCache.js";
 import { pageVisible } from "./visibility.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { greetingVersion, PRE_ALPHA_API_VERSION, selectAdapter, SPA_API_RANGE } from "./bridgeApi/index.js";
@@ -116,7 +117,7 @@ const NO_CAPABILITIES = Object.freeze({
   bodies: Object.freeze({ pages: false, mediaRawPages: false }),
   reviews: NO_REVIEW_SUPPORT,
   tasks: Object.freeze({
-    timelinePaged: false,
+    timelinePaged: false, commentReads: false,
     attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, asks: false,
     listPaged: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, assignProjectAgent: false,
   }),
@@ -1046,6 +1047,11 @@ function dispatchItems(payload, deviceId) {
   const list = (Array.isArray(payload.items) ? payload.items.filter(Boolean) : [])
     .filter((item) => !item.project_source || bridgeCapabilities(deviceId).changes.projectSources);
   if (!list.length) return false;
+  if (bridgeCapabilities(deviceId).tasks.commentReads) {
+    for (const item of list) {
+      if (Array.isArray(item.comment_reads)) void applyCommentReads(deviceId, item.entity_id, item.comment_reads);
+    }
+  }
   invalidateReverseTaskPages(list, deviceId);
   const boardIsNews = boardItemIsNews(list, bridgeFor(deviceId));
   for (const watcher of audienceFor(payload.subscription_id, deviceId)) {
@@ -1254,6 +1260,7 @@ function rememberGreetingEvidence(deviceId, greeting, adapter, isCurrent, isHist
   const current = () => isCurrent() && bridgeFor(deviceId)?.adapter === adapter;
   void rememberEnvironmentSupport(deviceId, adapter.capabilities, current, greeting.bridge_epoch ?? null);
   void rememberCompactionSupport(deviceId, adapter.capabilities, current);
+  void rememberCommentReadSupport(deviceId, adapter.capabilities, current);
   void rememberSubtaskSupport(deviceId, adapter.capabilities, current);
   void rememberWebhookSupport(deviceId, adapter.capabilities, current);
   void rememberAlertSupport(deviceId, adapter.capabilities, current);

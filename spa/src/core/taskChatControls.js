@@ -96,6 +96,8 @@ export function createTaskChatControls(host, state, { reads, body, readOnly, cat
   }
 
   return {
+    openStatus: header.openStatus,
+    reviewSupport: () => review.known.reviewSupport,
     paint(task, drawn) {
       if (!task) return;
       const context = contextFor(task, drawn);

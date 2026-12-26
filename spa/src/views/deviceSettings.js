@@ -20,20 +20,22 @@ import { mountHttpTransportControls } from "../core/httpTransportControls.js";
 import { settingsConnection } from "./deviceSettings/settingsConnection.js";
 import { deactivateDeviceHtml, mountDeactivateDevice } from "./deviceSettings/deactivate.js";
 import { deviceLabelHtml, mountDeviceLabel } from "./deviceSettings/labelForm.js";
-import { mountProjectsFolder, projectsFolderHtml } from "./deviceSettings/projectsFolder.js";
+import { mountProjectList, projectsHtml } from "./deviceSettings/projects.js";
+import { mountProjectsFolder } from "./deviceSettings/projectsFolder.js";
 
 const categoryHtml = (id, html) => `<div data-settings-category="${id}">${html}</div>`;
 
 const titleHtml = (name) => `<a class="btn mini" href="#/account/settings">Local settings</a>
     <div class="board-head"><div><h1 id="device-settings-title">${esc(name)} settings</h1><p>How agents run on this machine.</p></div></div>`;
 
-const pageHtml = ({ id, name }, embedded) => `
+const pageHtml = ({ name }, embedded) => `
     ${embedded ? "" : titleHtml(name)}
     <div class="device-settings-notice">
       <p id="device-settings-status" role="status" aria-live="polite"></p>
       <button class="btn mini" id="device-settings-retry" hidden>Retry</button>
     </div>
-    ${categoryHtml("general", deviceLabelHtml(name) + projectsFolderHtml(name, id))}
+    ${categoryHtml("general", deviceLabelHtml(name))}
+    ${categoryHtml("projects", projectsHtml(name))}
     ${categoryHtml("connection", '<div class="panel" id="device-http-transport"></div>')}
     <div id="device-bridge-panels">${devicePanelHostsHtml()}</div>
     ${categoryHtml("compaction", scopedCompactionEditorHtml({ scope: "device", prefix: "device-compaction" }))}
@@ -104,6 +106,7 @@ function mountDevice(root, device, { onDeviceDeactivated, registerDispose = (dis
   const panels = bridgePanels(root, { device, deviceName, callRpc });
   const webhooks = mountDeviceWebhooks(root.querySelector("#device-webhooks-panel"), id);
   stops.push(
+    mountProjectList(root, id),
     mountHttpTransportControls(root.querySelector("#device-http-transport"), id),
     () => webhooks.dispose(),
     () => compaction.dispose(),

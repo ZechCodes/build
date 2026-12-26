@@ -98,6 +98,7 @@ async function openReview(row, args, lifetime, commit) {
 function navigationPlan(row, args, directory, lifetime) {
   return {
     title: args.kind === "review" ? "Open saved review" : "Open Build page",
+    confirmLabel: args.kind === "review" ? "Open review" : row.kind === "agent" ? "Open chat" : `Open ${row.kind}`,
     target: row.qualified,
     revalidate: () => directory.currentRow(row),
     detail: args.kind === "review" ? [args.revision && `Revision ${args.revision}`, args.directory, args.range, args.path].filter(Boolean).join("\n") : "",

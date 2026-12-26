@@ -1454,6 +1454,8 @@ pub struct TaskCommentView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_quote: Option<Box<crate::tracker::TaskReplyQuote>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opinion: Option<crate::tracker::ReviewOpinion>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub mentions_user: bool,

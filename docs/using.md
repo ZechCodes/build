@@ -181,6 +181,7 @@ picker and Environments settings, with **Resume…** to continue later.
 
 Closing progress leaves the attempt running; reopening the wizard can recover
 its saved progress, including after a page reload. Done offers **Open workspace**.
+Closing Done finishes with that creation, and the wizard next opens empty.
 
 Devices without environments support use the legacy workspace form. Devices
 without new-environment creation use **Add project…** on the device’s overview;
@@ -447,8 +448,12 @@ must be outside the source. Filesystem support and
 initialization errors are reported by Rift when creating the checkout.
 
 Build keeps a private Rift registry under each project's checkouts folder at
-`.rift/registry.sqlite`, so its garbage collection does not touch workspaces
-registered by other Rift users. A project already registered in a different
-Rift registry cannot be initialized in Build's registry; Build leaves its
-marker untouched and reports the conflict. Keep the Rift CLI installed while
-Build has Rift checkouts to manage.
+`.rift/registry.sqlite`. Projects that share a source reuse its registration
+once Build can verify the source's marker against a Build-owned registry.
+Each project's registry holds its own workspaces, so deleting one project
+leaves the other project's workspaces and the shared source usable.
+
+If Build can't verify a source's marker, Rift creation stops and leaves the
+source alone. You can restore the registry that originally registered the
+folder or select **Git worktree** for that project. Keep the Rift CLI installed
+while Build has Rift checkouts to manage.

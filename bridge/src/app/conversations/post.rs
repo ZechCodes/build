@@ -22,6 +22,8 @@ use crate::plan::{PlanEvent, PlanState};
 use crate::run::{RunEvent, RunState};
 use serde_json::Value;
 
+mod reply;
+
 pub(in crate::app) fn post_operation_value(receipt: &OperationReceipt) -> Value {
     let mut value = receipt.wire_value();
     let object = value
@@ -301,6 +303,7 @@ impl AppState {
                 from_agent: None,
                 from_task: None,
                 from_webhook: None,
+                reply_to: None,
             }],
             None => parse_thread_post_messages(
                 params,
@@ -503,7 +506,7 @@ impl AgentWrite<'_> {
         }
         let attachments =
             self.parse_message_attachments(&entity_id, params, origin.attachment_author())?;
-        let messages = match &choice {
+        let mut messages = match &choice {
             Some(choice) => vec![ReviewerMessage {
                 body: self.conversation_at(&address)?.option_reply_text(choice)?,
                 anchor: None,
@@ -511,6 +514,7 @@ impl AgentWrite<'_> {
                 from_agent: None,
                 from_task: None,
                 from_webhook: None,
+                reply_to: None,
             }],
             None => parse_thread_post_messages(
                 params,
@@ -519,6 +523,7 @@ impl AgentWrite<'_> {
             )?,
         };
         let agent_choice = active.agents.turn_choice(&address.agent_id)?;
+        self.quote_chat_reply(params, &address, agent_choice.provider, &mut messages)?;
         let refused = refused_command(&agent_choice, &origin, choice.as_ref(), &messages)
             .or_else(|| self.refused_recording(&agent_choice, &origin, &attachments));
         if let Some(error) = refused {
@@ -530,6 +535,7 @@ impl AgentWrite<'_> {
         let resumes_startup =
             is_the_user && origin.from_task.is_none() && origin.requested_by.is_none();
         let messages = origin.dress(messages);
+        let active = self.runs.get(&entity_id).ok_or("unknown run_id")?;
         let resume = origin.answers_a_parked_run()
             && matches!(
                 active.run.state,
@@ -540,12 +546,11 @@ impl AgentWrite<'_> {
             .resolve(Some(&address.agent_id))?
             .choice_revision;
         let raw = active.worktree.path.clone();
-        let model_choice = active.agents.turn_choice(&address.agent_id)?;
         let delivery = DeliveryIntent {
             root: self.delivery_root(&raw),
             owner_id: entity_id.clone(),
             agent_id: address.agent_id.clone(),
-            model_choice,
+            model_choice: agent_choice,
             choice_revision,
             interrupt,
             payload: None,

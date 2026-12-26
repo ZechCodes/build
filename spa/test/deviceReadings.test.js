@@ -50,6 +50,32 @@ describe("a machine reading in words", () => {
     expect(said(partial, 3 * 3_600_000)).toMatchObject({ updated: "Last reading 3h ago", stale: true });
   });
 
+  it("leaves the age of readings taken together to the one line for all of them", () => {
+    const { cpu, memory, disk, drives, updated } = said(partial, 12 * 60_000);
+    expect([cpu.note, memory.note, ...drives.map(({ note }) => note)]).toEqual(["", "", ""]);
+    expect(disk.note).toBe("Some storage couldn’t be matched to a drive");
+    expect(updated).toBe("Last reading 12 min ago");
+  });
+
+  it.each([["", 60_000], ["Last measured 13 min ago", 61_000]])("notes %j on a reading taken %i ms before the newest", (note, before) => {
+    const sampled_at = new Date(Date.parse(partial.cpu.sampled_at) - before).toISOString();
+    const [drive] = partial.disks.drives;
+    const older = {
+      cpu: { cpu: { ...partial.cpu, sampled_at } },
+      memory: { memory: { ...partial.memory, sampled_at } },
+      disk: { disks: { ...partial.disks, partial: false, drives: [{ ...drive, sampled_at }] } },
+    };
+    for (const [name, part] of Object.entries(older)) {
+      const reading = said({ ...partial, ...part }, 12 * 60_000);
+      expect(reading[name].note).toBe(note);
+      expect(reading.updated).toBe("Last reading 12 min ago");
+    }
+  });
+
+  it("keeps why a number could not be read again beside how old it is", () => {
+    expect(said(stale).cpu.note).toBe("Couldn’t be read · Last measured 2 min ago");
+  });
+
   it("does not trust either clock against the other", () => {
     const skewed = { ...partial, now: "2031-01-01T00:00:05Z", cpu: { ...partial.cpu, sampled_at: "2031-01-01T00:00:01Z" } };
     expect(said(skewed).cpu.age).toBe(4000);

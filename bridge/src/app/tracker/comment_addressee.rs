@@ -17,7 +17,6 @@
 
 use super::TaskWrite;
 use crate::app::AppState;
-use crate::thread::TaskNotice;
 use crate::tracker::Actor;
 
 /// The one agent a user comment is for, and how the others are told its name.
@@ -28,12 +27,12 @@ pub(in crate::app) struct CommentAddressee {
 
 impl AppState {
     /// The agent this write's user comment is for, when one is.
-    pub(in crate::app) fn comment_addressee(
+    pub(super) fn comment_addressee(
         &self,
         write: &TaskWrite,
-        notice: &TaskNotice,
+        replied_author: Option<&Actor>,
     ) -> Option<CommentAddressee> {
-        if write.actor != Actor::User || notice.action != "commented" {
+        if write.actor != Actor::User {
             return None;
         }
         let holder = write
@@ -42,15 +41,11 @@ impl AppState {
             .as_ref()?
             .agent_id()
             .filter(|holder| write.task.trackers.iter().any(|tracker| tracker == holder))?;
-        let comment = write
-            .comments
-            .iter()
-            .find(|comment| Some(comment.id.as_str()) == notice.comment_id.as_deref())?;
-        let agent_id = comment
-            .reply_to
-            .as_deref()
-            .and_then(|replied| self.tracker_replied_to(write, replied))
-            .unwrap_or_else(|| holder.to_string());
+        let agent_id = replied_author
+            .and_then(Actor::agent_id)
+            .filter(|author| write.task.trackers.iter().any(|tracker| tracker == author))
+            .unwrap_or(holder)
+            .to_string();
         let said_as = self.actor_words(&Actor::Agent {
             agent_id: agent_id.clone(),
         });
@@ -58,27 +53,5 @@ impl AppState {
             agent_id,
             said_as: said_as.to_agent,
         })
-    }
-
-    /// The tracker that wrote the comment a reply names. The user's own
-    /// comment, or one by an agent not tracking the task, names nobody.
-    fn tracker_replied_to(&self, write: &TaskWrite, replied: &str) -> Option<String> {
-        let comment = match self.tracker_store().ok()?.load_tracker_comment(replied) {
-            Ok(comment) => comment?,
-            Err(error) => {
-                eprintln!("read replied-to comment {replied}: {error}");
-                return None;
-            }
-        };
-        if comment.task_id != write.task.id {
-            return None;
-        }
-        let author = comment.author.agent_id()?;
-        write
-            .task
-            .trackers
-            .iter()
-            .any(|tracker| tracker == author)
-            .then(|| author.to_string())
     }
 }

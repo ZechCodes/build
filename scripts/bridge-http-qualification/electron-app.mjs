@@ -117,7 +117,7 @@ export function evaluate(code) {
 const bodyIncludes = (text) => evaluate(`document.body.textContent.includes(${JSON.stringify(text)})`);
 const pageState = () => evaluate(`JSON.stringify({ url: location.href, sheet: document.querySelector("#sheet")?.innerText,
   enabled: document.querySelector("#voice-agent-enabled")?.checked,
-  voice: document.querySelector("[data-voice-toolbar]")?.outerHTML.replace(/<svg.*?<\\/svg>/gsu, ""),
+  voice: document.querySelector("#voice-desktop")?.outerHTML.replace(/<svg.*?<\\/svg>/gsu, ""),
   text: document.body.innerText.slice(0, 1500) })`);
 
 export async function click(selector) {

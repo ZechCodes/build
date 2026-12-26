@@ -58,7 +58,7 @@ pub fn copy_directory_with_rift_root(
             destination.display()
         ))
     })?;
-    let backend = RiftBackend::with_registry_root(destination_root, rift_root);
+    let backend = RiftBackend::with_project_registry_root(destination_root, rift_root);
     copy_directory_with_backend(source, destination, requested, &backend)
 }
 
@@ -100,6 +100,7 @@ fn copy_directory_with_backend(
         Isolation::Rift => match rift.directory_availability(source) {
             Ok(()) => match rift.materialize_directory(source, destination) {
                 Ok(()) => Ok(ResolvedIsolation::honoured(Isolation::Rift)),
+                Err(error @ WorktreeError::RiftSourceConflict(_)) => Err(error),
                 Err(error) if !destination.exists() => {
                     copy_tree(source, destination)?;
                     Ok(ResolvedIsolation::downgraded(&error.to_string()))

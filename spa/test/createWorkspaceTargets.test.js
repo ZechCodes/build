@@ -50,7 +50,7 @@ it('recovers active creation attempts from the durable cache for a fresh wizard'
  expect((await readCreateWorkspaceTargets()).attempts).toEqual([pending,{...pending,operationId:'old',state:'succeeded'}]);
 });
 
-it.each(['succeeded','failed'])('retains unconsumed terminal %s attempts until explicit dismissal',async state=>{
+it.each(['succeeded','failed'])('reports kept terminal %s attempts until they are dismissed',async state=>{
  const attempt={operationId:'finished',state,effect:'partial',request:{method:'environment.create_project'},draft:{target:{id:'e',kind:'environment',deviceId:'d1'},name:'Work'}};
  mocked.service.list.mockResolvedValue([attempt,{...attempt,operationId:'consumed',dismissed:true}]);
  expect((await readCreateWorkspaceTargets()).attempts).toEqual([attempt]);

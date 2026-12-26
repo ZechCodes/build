@@ -1,9 +1,7 @@
 // The dashboard's own facts, as markup: the machine's connection, its
 // readings, its drives and the work on it. Everything here is said from cached records.
 
-import { deviceProjectRoute } from "../../core/deviceDashboardRoute.js";
-import { projectRoute } from "../../core/projectModel.js";
-import { hashFromRoute } from "../../core/router.js";
+import { workText } from "../../core/deviceWork.js";
 import { esc } from "../../core/text.js";
 
 const noteHtml = (note) => (note ? `<span class="device-reading-note">${esc(note)}</span>` : "");
@@ -38,21 +36,6 @@ export function readingsHtml(readings) {
     <p class="device-reading-units">${esc(UNITS)}</p>`;
 }
 
-const counted = (count, one, many) => `${count} ${count === 1 ? one : many}`;
-const agentsText = (count) => `${counted(count, "agent", "agents")} running`;
-const workspacesText = (count) => counted(count, "workspace", "workspaces");
-
-/** What a project's row says beside its own facts. `ownPage` says a project has
- *  a page on the dashboard; without one the row goes to the project itself. */
-export function projectWork(work, deviceId, projectId, { ownPage }) {
-  const route = ownPage ? deviceProjectRoute(deviceId, projectId) : projectRoute({ id: projectId, deviceId });
-  const known = work.projects.find((project) => project.id === projectId);
-  return {
-    href: hashFromRoute(route),
-    text: known ? `${agentsText(known.runningAgents)} · ${workspacesText(known.workspaces)}` : "",
-  };
-}
-
 export const workHtml = (work) => `<h2>Work</h2>${work.known
-  ? `<p data-device-work>${esc(agentsText(work.runningAgents))} · ${esc(workspacesText(work.workspaces))}</p>`
+  ? `<p data-device-work>${esc(workText(work))}</p>`
   : "<p>This device’s work hasn’t been read in this browser yet.</p>"}`;

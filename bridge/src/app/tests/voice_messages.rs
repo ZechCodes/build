@@ -339,6 +339,29 @@ async fn a_new_message_with_a_file_hands_over_only_the_recording_as_sound() {
 }
 
 #[tokio::test]
+async fn thread_reply_with_a_recording_delivers_the_quote_and_audio() {
+    let chat = Conversation::listening(AgentStatus::Waiting);
+    let target = chat
+        .state
+        .lock()
+        .unwrap()
+        .edit_agent_conversation(&chat.owner, &chat.agent, |thread, _| {
+            Ok(thread.post_agent("Which file?", None, "2026-12-22T09:59:00Z"))
+        })
+        .unwrap();
+    let mut params = chat.post_params("", &[picture(), (VOICE, recording("voice reply"))]);
+    params["operation_id"] = json!("voice-reply");
+    params["reply_to"] = json!(target);
+    chat.ask("thread.post", params);
+    chat.hears_exactly(recording("voice reply")).await;
+
+    let turns = chat.log.turns().concat();
+    assert!(turns.contains("Which file?"), "{turns}");
+    assert!(turns.contains("quoted history"), "{turns}");
+    assert!(turns.contains("shot.png"), "{turns}");
+}
+
+#[tokio::test]
 async fn a_voice_message_steers_a_working_agent_as_sound() {
     let chat = Conversation::listening(AgentStatus::Working);
     chat.post("", &[(VOICE, recording("steer"))]);
@@ -364,6 +387,38 @@ async fn a_task_comment_with_a_file_hands_over_only_the_recording_as_sound() {
     let chat = Conversation::listening(AgentStatus::Waiting);
     chat.comment("", &[picture(), (VOICE, recording("comment mixed"))]);
     chat.hears_exactly(recording("comment mixed")).await;
+}
+
+#[tokio::test]
+async fn a_task_reply_with_a_recording_and_file_carries_the_quoted_comment() {
+    let chat = Conversation::listening(AgentStatus::Waiting);
+    let task = chat.held_task();
+    let first = chat.ask(
+        "tasks.comment",
+        chat.comment_params(&task, "", &[picture()]),
+    );
+    let first = &first["comment"]["id"];
+    let mut params = chat.comment_params(&task, "", &[picture(), (VOICE, recording("reply"))]);
+    params["reply_to"] = first.clone();
+
+    let reply = chat.ask("tasks.comment", params);
+
+    assert_eq!(reply["comment"]["reply_to"], *first);
+    assert_eq!(reply["comment"]["attachments"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        reply["comment"]["reply_quote"],
+        json!({"author": "You", "excerpt": "Attachment"})
+    );
+    chat.hears_exactly(recording("reply")).await;
+    let notice = chat.message_with_a_recording();
+    let body = notice["body"].as_str().unwrap();
+    assert!(
+        body.contains(&format!(
+            "\n\nQuoted task comment {} from the user\n> Attachment",
+            first.as_str().unwrap(),
+        )),
+        "{body}"
+    );
 }
 
 /// A model Codex does not list with audio input, and a connection Build

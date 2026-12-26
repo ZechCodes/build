@@ -210,6 +210,28 @@ fn legacy_complete_rpc_refuses_pr_mode_without_changing_it() {
     assert_eq!(current["review"]["version"], opened["review"]["version"]);
 }
 
+fn assert_reply_round_trip(state: &mut AppState, task_id: &str, parent_id: &Value) {
+    let second = review_call(
+        state,
+        "tasks.comment",
+        json!({
+            "task_id": task_id, "body": "Agreed", "reply_to": parent_id,
+        }),
+    );
+    assert_eq!(&second["comment"]["reply_to"], parent_id);
+    let quote = json!({"author": "You", "excerpt": "Check this line"});
+    assert_eq!(second["comment"]["reply_quote"], quote);
+    let read = review_call(state, "tasks.get", json!({"task_id": task_id}));
+    let saved_reply = read["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == second["comment"]["id"])
+        .unwrap();
+    assert_eq!(&saved_reply["reply_to"], parent_id);
+    assert_eq!(saved_reply["reply_quote"], quote);
+}
+
 #[test]
 fn review_comment_metadata_round_trips_and_rejects_foreign_context() {
     let tmp = tempfile::tempdir().unwrap();
@@ -267,14 +289,7 @@ fn review_comment_metadata_round_trips_and_rejects_foreign_context() {
         .unwrap()
         .unwrap();
     assert_eq!(persisted.anchor.unwrap().path, "README.md");
-    let second = review_call(
-        &mut state,
-        "tasks.comment",
-        json!({
-            "task_id": task_id, "body": "Agreed", "reply_to": first["comment"]["id"],
-        }),
-    );
-    assert_eq!(second["comment"]["reply_to"], first["comment"]["id"]);
+    assert_reply_round_trip(&mut state, task_id, &first["comment"]["id"]);
     let invalid = state.handle(req(
         "tasks.comment",
         json!({

@@ -30,6 +30,6 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
         "{omitted:?}"
     );
     assert_eq!(omitted, Vec::<String>::new());
-    assert_eq!(operation_ids.as_array().unwrap().len(), 214);
-    assert_eq!(manifest.operations.len(), 214);
+    assert_eq!(operation_ids.as_array().unwrap().len(), 218);
+    assert_eq!(manifest.operations.len(), 218);
 }

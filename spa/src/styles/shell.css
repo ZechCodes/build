@@ -548,10 +548,6 @@
    it. A long page name is cut short. */
 .dirtabs { max-width:max(50cqw, 100cqw - 370px); overflow-x:auto; scrollbar-width:none; }
 .dirtab-label { max-width:18ch; overflow:hidden; text-overflow:ellipsis; }
-/* The voice controls take their share of the row as well. */
-@container view-head (min-width:560px) {
-  #toolbar:has([data-voice-toolbar]:not([hidden])) + #dir-rail .dirtabs { max-width:max(34cqw, 100cqw - 560px); }
-}
 .dirtab { position:relative; display:flex; flex:none; align-items:center; justify-content:center; gap:6px;
   min-width:36px; height:32px; padding:0 9px;
   border:0; border-radius:6px; background:none; color:var(--ink2); cursor:pointer;
@@ -578,15 +574,6 @@
   /* Held by its right edge: a longer count grows over its own glyph, never
      toward the next one. */
   .dirtab-count { position:absolute; top:-7px; right:-10px; min-width:14px; padding:0 3px; text-align:center; }
-}
-/* The desktop voice controls keep 169px of the row, so the words give way sooner. */
-@container view-head (760px <= width < 1000px) {
-  #toolbar:has([data-voice-toolbar]:not([hidden])) + #dir-rail {
-    & .dirtab { padding:0; }
-    & .dirtab-label { display:none; }
-    & .dirtab-icon { position:relative; display:flex; flex:none; }
-    & .dirtab-count { position:absolute; top:-7px; right:-10px; min-width:14px; padding:0 3px; text-align:center; }
-  }
 }
 @container view-head (max-width:559.98px) {
   #dir-rail { padding-right:2px; }

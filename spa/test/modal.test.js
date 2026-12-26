@@ -269,3 +269,35 @@ describe("the modal's motion", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a dialog that keeps Tab inside", () => {
+  const tab = (shiftKey) => {
+    const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+    document.activeElement.dispatchEvent(event);
+    return event;
+  };
+  const folded = '<button id="first">Close</button><details><summary tabindex="0">Show</summary><a href="#in" id="folded">In</a></details>';
+
+  it("goes round to the control that opens a folded part, not to one inside it", () => {
+    const { body } = openModal({ dialogHtml: modalDialogHtml(folded), trap: true });
+    body.querySelector("#first").focus();
+    tab(true);
+    expect(document.activeElement).toBe(body.querySelector("summary"));
+    tab(false);
+    expect(document.activeElement).toBe(body.querySelector("#first"));
+  });
+
+  it("leaves Tab to the browser on a control that opens a part, with more after it", () => {
+    const { body } = openModal({ dialogHtml: modalDialogHtml(`${folded}<button>Last</button>`), trap: true });
+    body.querySelector("summary").focus();
+    expect(tab(false).defaultPrevented).toBe(false);
+  });
+
+  it("takes in what an open part holds", () => {
+    const { body } = openModal({ dialogHtml: modalDialogHtml(folded), trap: true });
+    body.querySelector("details").open = true;
+    body.querySelector("#first").focus();
+    tab(true);
+    expect(document.activeElement).toBe(body.querySelector("#folded"));
+  });
+});

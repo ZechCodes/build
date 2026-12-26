@@ -144,10 +144,12 @@ expands in place, with the full message, options, custom answer and Clear.
 | Its own withdrawal | Nothing |
 
 **Finished tasks.** Done and Closed refuse comments, so an answer on a task is
-never a comment. It lives in `resolution`, is shown under the comment that asked,
-and appears in `get_task`. Answering works the same on an active and a finished
-task. The task keeps its status, and the notice says the task is finished and that
-the answer does not reopen it. The agent decides whether to reopen it or file
+never a comment. It lives in `resolution` and appears in `get_task`. The app draws
+an answer row at the time it was given, with a quote linking to the question.
+A summary under the original comment links back to the answer.
+Answering works the same on an active and a finished task. The task keeps its
+status, and the notice says the task is finished and that the answer does not
+reopen it. The agent decides whether to reopen it or file
 follow-up work.
 
 **The reason on `clear_alert`** is stored in `resolution.text`, with the same 4,000-byte

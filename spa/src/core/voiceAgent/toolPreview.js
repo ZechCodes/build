@@ -1,16 +1,45 @@
+import { agentIconHtml } from "../harnessIcon.js";
 import { modalDialogHtml, openModal } from "../modal.js";
 import { notifyError, notifyUpdate } from "../notify.js";
 import { esc } from "../text.js";
 import { readVoiceSettings, watchVoiceSettings } from "./settings.js";
 
-function actionMarkup({ title, target, detail, warning, choices }) {
-  const buttons = choices
-    ? choices.map((row, index) => `<button class="btn" data-voice-choice="${index}">${esc(row.qualified)}</button>`).join("")
-    : '<button class="btn primary" data-voice-choice="0">Continue</button>';
-  return `<h2 id="voice-action-title">${esc(title)}</h2>
-    <p>${esc(target)}</p>${detail ? `<pre class="voice-action-text" tabindex="0">${esc(detail)}</pre>` : ""}
-    ${warning ? `<p>${esc(warning)}</p>` : ""}
-    <div class="voice-action-buttons">${buttons}<button class="btn" data-voice-cancel>Cancel</button></div>`;
+// Keep the full qualifier, including any extra location or activity used to
+// distinguish namesakes. The name can itself contain the separator.
+function agentMarkup({ name, qualified, target }) {
+  const prefix = name + " · ";
+  const place = qualified.startsWith(prefix) ? qualified.slice(prefix.length) : qualified;
+  return `<span class="voice-agent-identity">${agentIconHtml(target)}
+    <span><span class="voice-agent-name">${esc(name)}</span><span class="sub">${esc(place)}</span></span></span>`;
+}
+
+function choiceMarkup(row, index) {
+  const label = row.kind === "agent" ? agentMarkup(row) : esc(row.qualified);
+  return `<button class="btn" data-voice-choice="${index}">${label}</button>`;
+}
+
+function headingMarkup({ title, target, recipient, choices }) {
+  if (recipient) return `<h3 id="voice-action-title"><span class="sr-only">Send message to </span>${agentMarkup(recipient)}</h3>`;
+  const subtitle = choices ? "" : `<div class="sub">${esc(target)}</div>`;
+  return `<h3 id="voice-action-title">${esc(title)}</h3>${subtitle}`;
+}
+
+function contentMarkup({ choices, question, message, answerLabel, taskTitle, detail }) {
+  if (choices) return `<div class="voice-destinations">${choices.map(choiceMarkup).join("")}</div>`;
+  const request = question ? `<div class="voice-question">${esc(question)}</div>` : "";
+  const label = answerLabel ? `<div class="sub voice-answer-label">${esc(answerLabel)}</div>` : "";
+  const heading = taskTitle ? `<strong>${esc(taskTitle)}</strong>` : "";
+  const text = message ? `<div class="voice-action-text">${esc(message)}</div>` : "";
+  const details = detail ? `<div class="voice-action-detail">${esc(detail)}</div>` : "";
+  const outgoing = heading || text ? `<div class="thread-body voice-outgoing">${heading}${text}</div>` : "";
+  return request + label + outgoing + details;
+}
+
+function actionMarkup(plan) {
+  const warning = plan.warning ? `<div class="sub voice-action-note">${esc(plan.warning)}</div>` : "";
+  const action = plan.choices ? "" : `<button class="btn primary" data-voice-choice="0">${esc(plan.confirmLabel ?? plan.title)}</button>`;
+  return `<div class="confirm-preview-body" tabindex="0">${headingMarkup(plan)}${contentMarkup(plan)}${warning}</div>
+    <div class="row"><button class="btn" data-voice-cancel>Cancel</button>${action}</div>`;
 }
 
 const samePolicy = (settings, revision) => settings?.enabled && !settings.policyPending && settings.revision === revision;
@@ -80,7 +109,7 @@ function showVoicePreview(plan, signal) {
   const origin = document.activeElement;
   let chosen = false;
   const { body, close, setVisible } = openModal({
-    dialogHtml: modalDialogHtml(actionMarkup(plan), { className: "voice-action-preview", labelledBy: "voice-action-title" }),
+    dialogHtml: modalDialogHtml(actionMarkup(plan), { className: "confirm-preview voice-action-preview", labelledBy: "voice-action-title" }),
     scrimId: "voice-action-scrim", trap: true, initialFocus: "[data-voice-cancel]",
     restoreFocus: () => origin,
     onClose: () => {

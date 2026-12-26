@@ -296,6 +296,7 @@ it("queues a reply while the machine is away and sends it on the next greeting",
   open();
   await stage();
   runtime.opening = null;
+  Object.assign(runtime.context, { offline: true, session: null });
   find(SEND).click();
   await shownElement(PENDING);
   expect(writes("tasks.comment")).toHaveLength(0);

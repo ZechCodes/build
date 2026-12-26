@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertOf } from "../alertsFixture.js";
-import { comment, task as wireTask } from "../trackerWireFixture.js";
+import { comment, event, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const modules = {
@@ -45,7 +45,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules)] }); }, 60_000);
 afterAll(() => session?.close());
 
-async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "dark" } = {}) {
+async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "dark", rows = timeline } = {}) {
   await mountLayout(page, '<div id="task-chat"></div>', { basePath, styles: STYLES });
   await loadBrowserModules(page, modules, basePath);
   await page.evaluate(async ({ DEVICE, PROJECT, TASK, alerts, record, theme }) => {
@@ -60,7 +60,7 @@ async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "da
       callRpc: (method) => (method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({})),
       feed: () => ({ projects: [], workspaces: [], items: [] }), header: "single", backLabel: "Inbox",
     });
-  }, { DEVICE, PROJECT, TASK, alerts, record: { task: task(taskFields), timeline }, theme });
+  }, { DEVICE, PROJECT, TASK, alerts, record: { task: task(taskFields), timeline: rows }, theme });
   await page.locator(".alert-panel:not([hidden])").waitFor();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
@@ -349,7 +349,7 @@ const look = (page) => page.evaluate(() => {
   return {
     panel: { left, right, top }, dress: { backgroundColor, borderTopColor, boxShadow },
     mark: edges("[data-alert-mark]"), title: textEdges("[data-alert-title]"), chevron: edges(".alert-panel-chevron"),
-    source: textEdges("[data-alert-source]"), next: edges('[data-alert-step="1"]'),
+    source: textEdges("[data-alert-source]"), next: edges('[data-alert-step="1"]'), go: edges("[data-alert-go]"),
     text: edges("[data-alert-text]"), field: edges("[data-alert-words]"), send: edges("[data-alert-send]"), clear: edges("[data-alert-clear]"),
   };
 });
@@ -424,7 +424,7 @@ it("looks the same on a desktop", async () => {
     await open(page, basePath, { alerts: [words, update] });
     await captureLayout(page, "alert-look-markdown-desktop-dark.png");
     const seen = await look(page);
-    expect(seen.next.right).toBeCloseTo(seen.text.right, 0);
+    expect(seen.go.right).toBeCloseTo(seen.text.right, 0);
     expect(seen.send.right).toBeCloseTo(seen.text.right, 0);
   }, { width: 1100, height: 800 });
 }, 60_000);
@@ -469,7 +469,7 @@ describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
   it("keeps the header on one line beside the title and the steps", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await open(page, basePath, { alerts: [behind("tc-003"), update] });
-      const parts = await page.evaluate(() => [".alert-panel-fold", "[data-alert-go]", "[data-alert-steps]"].map((selector) => {
+      const parts = await page.evaluate(() => [".alert-panel-fold", "[data-alert-steps]", "[data-alert-go]"].map((selector) => {
         const { left, right, top, bottom } = document.querySelector(`.alert-panel ${selector}`).getBoundingClientRect();
         return { left, right, middle: (top + bottom) / 2 };
       }));
@@ -478,7 +478,164 @@ describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
         if (index) expect(part.left).toBeGreaterThanOrEqual(parts[index - 1].right - 1);
       }
       expect((await seen(page)).sideways).toBe(false);
+      expect(parts.at(-1).right).toBeCloseTo((await look(page)).text.right, 0);
       await captureLayout(page, `alert-go-header-${name}.png`);
     }, size);
   }, 60_000);
 });
+
+const narrow = { width: 320, height: 700, hasTouch: true };
+
+it("folds straight to a one-line pill with reduced motion, and only updates its count on arrival", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open(page, basePath, { alerts: [update] });
+    const fold = page.locator("[data-alert-fold]");
+    await fold.focus();
+    await page.keyboard.press("Enter");
+    const pill = await fold.boundingBox();
+    expect(pill.height).toBe(20);
+    expect(pill.width).toBeLessThan(50);
+    expect((await seen(page)).panel.width).toBeCloseTo(pill.width + 2, 0);
+    expect(await page.locator(".alert-panel").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+    expect(await fold.innerText()).toMatch(/^!\s*1$/);
+    expect(await fold.evaluate((b) => b === document.activeElement)).toBe(true);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate((next) => window.__writeAlerts(next), [choice, several]);
+    await page.getByRole("button", { name: /2 questions, 1 update/ }).waitFor();
+    expect(await fold.innerText()).toMatch(/^\?\s*2$/);
+    expect(await page.locator(".alert-panel").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  }, narrow);
+}, 60_000);
+
+it.each([["desktop", { width: 1100, height: 800 }], ["phone", narrow]])("lands on the exact folded and expanded sizes on %s", async (_, size) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath, { alerts: MANY.slice(0, 12) });
+    const start = await seen(page);
+    for (const folding of [true, false]) {
+      const lastFrame = await page.locator("[data-alert-fold]").evaluate((button) => {
+        button.click();
+        const panel = button.closest(".alert-panel");
+        for (const animation of panel.getAnimations({ subtree: true })) animation.finish();
+        return panel.getBoundingClientRect().toJSON();
+      });
+      await page.waitForFunction(() => !document.querySelector(".alert-panel").getAnimations().length);
+      const { panel, composer } = await seen(page);
+      expect(lastFrame).toMatchObject(panel);
+      if (folding) {
+        expect(panel.height).toBe(22);
+        expect(composer.top - panel.bottom).toBeLessThanOrEqual(4);
+        expect(await page.locator(".alert-panel-count").innerText()).toBe("12");
+      } else expect(panel).toEqual(start.panel);
+    }
+  }, size);
+}, 60_000);
+
+it("only extends the touch target through free space below the last action", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const actions = [24, 25].map((i) => event({
+      id: `te-${i}`, task_id: TASK, at: at(i), actor: { kind: "agent", agent_id: "agent-2" },
+      kind: "labelled", payload: { added: [`label-${i}`] },
+    }));
+    await open(page, basePath, { rows: [...timeline, ...actions] });
+    const fold = page.locator("[data-alert-fold]");
+    await fold.tap();
+    const run = page.locator("[data-task-chat-run]");
+    const box = await run.boundingBox();
+    const { panel } = await seen(page);
+    const x = panel.left + 10;
+    await page.touchscreen.tap(x, box.y + box.height - 1);
+    expect(await run.getAttribute("aria-expanded")).toBe("true");
+    await page.touchscreen.tap(x, panel.top - 12);
+    expect(await fold.getAttribute("aria-expanded")).toBe("true");
+  }, narrow);
+}, 60_000);
+
+it("keeps Show in reach beside the folded pill on a narrow phone", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath);
+    await holdAnswers(page);
+    await answerFirst(page);
+    await page.locator("[data-alert-words]").fill("A draft");
+    await fail(page, choice.id);
+    await notice(page).waitFor();
+    await page.locator("[data-alert-fold]").click();
+    await page.waitForFunction(() => document.querySelector(".alert-panel").classList.contains("is-folded"));
+    await fitsWith(page, page.locator(".alert-panel-notice-go"));
+    const { panel, composer } = await seen(page);
+    expect(panel.height).toBe(22);
+    const fold = await page.locator("[data-alert-fold]").boundingBox();
+    const back = await notice(page).boundingBox();
+    expect(back.height).toBe(fold.height);
+    // Probe both sides of the seam over the full touch height, including the
+    // empty space above the pill. Neither target may run into the composer.
+    const hits = await page.evaluate(({ fold, back, composer }) => {
+      const at = (x, y) => document.elementFromPoint(x, y)?.closest("button");
+      const owns = (selector, x) => {
+        const button = document.querySelector(selector);
+        return Array.from({ length: 44 }, (_, i) => at(x, composer.top - 1 - i)).every((hit) => hit === button)
+          && at(x, composer.top + 1) !== button;
+      };
+      return [owns("[data-alert-fold]", fold.x - 3), owns("[data-alert-fold]", back.x - 1),
+        owns("[data-alert-back]", back.x + 1), owns("[data-alert-back]", back.x + back.width + 3)];
+    }, { fold, back, composer });
+    expect(hits).toEqual([true, true, true, true]);
+    await page.touchscreen.tap(back.x + 10, composer.top - 40);
+    await showing(page, choice);
+    expect(await unsent(page).isVisible()).toBe(true);
+  }, narrow);
+}, 60_000);
+
+it("resizes the card and the space it takes together and reverses mid-fold", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath);
+    const start = await seen(page);
+    const fold = page.locator("[data-alert-fold]");
+    await fold.focus();
+    const midway = await fold.evaluate((button) => {
+      button.click();
+      const panel = button.closest(".alert-panel");
+      for (const animation of panel.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = animation.effect.getTiming().duration * 0.4;
+      }
+      return panel.getBoundingClientRect().toJSON();
+    });
+    expect(midway.width).toBeLessThan(start.panel.width);
+    expect(midway.width).toBeGreaterThan(100);
+    expect(midway.height).toBeGreaterThan(22);
+    expect(midway.height).toBeLessThan(start.panel.height);
+    const during = await seen(page);
+    expect(during.scroll.bottom).toBeCloseTo(midway.top, 0);
+    expect(during.composer.top).toBe(start.composer.top);
+    expect(during.panel.bottom).toBeGreaterThanOrEqual(start.panel.bottom);
+    const reversed = await fold.evaluate((button) => {
+      button.click();
+      return button.closest(".alert-panel").getBoundingClientRect().toJSON();
+    });
+    expect(reversed.width).toBeCloseTo(midway.width, 0);
+    expect(reversed.height).toBeCloseTo(midway.height, 0);
+    await page.waitForFunction(() => !document.querySelector(".alert-panel").getAnimations({ subtree: true }).length);
+    expect((await seen(page)).panel).toEqual(start.panel);
+    expect(await fold.evaluate((b) => b === document.activeElement)).toBe(true);
+  }, narrow);
+}, 60_000);
+
+it.each([["mouse", { width: 1100, height: 800 }], ["touch", narrow]])("keeps a composer draft focused through both %s presses", async (pointer, size) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath);
+    const reply = page.locator("[data-task-composer] textarea");
+    const fold = page.locator("[data-alert-fold]");
+    const draft = "Before the next release";
+    await reply.fill(draft);
+    for (const expanded of ["false", "true"]) {
+      if (pointer === "touch") await fold.tap();
+      else await fold.click();
+      await page.waitForFunction(() => !document.querySelector(".alert-panel").getAnimations().length);
+      expect(await fold.getAttribute("aria-expanded")).toBe(expanded);
+      expect(await reply.evaluate((field) => document.activeElement === field)).toBe(true);
+      expect(await reply.inputValue()).toBe(draft);
+    }
+  }, size);
+}, 60_000);

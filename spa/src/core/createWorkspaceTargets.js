@@ -29,8 +29,9 @@ async function readDeviceTargets(device) {
     environments:environments.map(row=>({...row,id:row.environment_id || row.id,deviceId:device.id})),
     workspaces:workspaces.map(row=>stampWorkspace(row,device.id)), environmentsSupported:creationSupportForMethod(support,"environment.create_project"),features:support,attempts:attempts.filter(recoverableCreation) };
 }
-// A result is still recoverable until the user explicitly consumes it. Closing
-// the screen is not consumption: the operation may have finished off-screen.
+// Every kept attempt that has not been cleared. The next creation form to open
+// clears succeeded ones (createWorkspaceSettlement.js); the rest stay
+// recoverable until the user acts on them, because closing their screen does not.
 function recoverableCreation(row) {
   return isCreationWrite(row.request?.method) && !row.dismissed && Boolean(row.draft?.target);
 }

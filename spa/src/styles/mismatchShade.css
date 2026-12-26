@@ -13,6 +13,11 @@
 /* From the foot of the nav (core/shadeCover.js measures it), over the console,
    under the floating panel and every menu. */
 #view > .mismatch-shade { position:absolute; inset:var(--shade-top, 0px) 0 0; z-index:40; }
+/* Voice runs over the whole window, so its controls stand above the shade. The
+   connection indicator beside them stays under it. */
+#view[data-greyed] > #status-tools { z-index:auto; }
+#view[data-greyed] #connection-status { z-index:38; }
+#view[data-greyed] #voice-desktop { z-index:41; }
 /* Beside a floating panel, the buttons stand in the strip the panel leaves. */
 body[data-layout="workspace"] #view > .mismatch-shade { padding:12px 12px 12px calc(var(--float-space) + 12px); }
 /* The conversation's parts share one cell of the host's grid. */

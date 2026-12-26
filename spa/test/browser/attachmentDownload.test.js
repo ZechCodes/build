@@ -113,7 +113,8 @@ async function expectClearToolbar(page, { width, hasTouch }) {
   });
   expect(button.x).toBeGreaterThanOrEqual(0);
   expect(button.x + button.width).toBeLessThanOrEqual(width);
-  expect((await download.innerText()).trim()).toBe("Download");
+  expect(await download.getAttribute("aria-label")).toMatch(/^Download /);
+  expect(await download.locator("span").isVisible()).toBe(width > 720);
   if (hasTouch) expect(button.height).toBeGreaterThanOrEqual(36);
   expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), "nothing runs off the side").toBe(true);
 }

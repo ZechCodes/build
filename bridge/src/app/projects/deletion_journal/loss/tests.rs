@@ -63,6 +63,22 @@ fn linked_branch_reports_retained_commits_separately() {
 }
 
 #[test]
+fn dangling_remote_head_is_harmless_but_a_missing_git_object_is_not() {
+    let (_temp, workspace) = fixture();
+    let source = &workspace.directories[0].source_path;
+    let remote = "refs/remotes/origin/HEAD";
+    let target = "refs/remotes/origin/old-default";
+    git_in(source, &["symbolic-ref", remote, target]);
+    let (clean, _) = read(&workspace);
+    assert!(!clean.unchecked);
+    assert_eq!(clean.unique_commits, 0);
+
+    // The name now resolves, but its history cannot be verified.
+    fs::write(source.join(".git").join(target), "1".repeat(40) + "\n").unwrap();
+    assert!(read(&workspace).0.unchecked);
+}
+
+#[test]
 fn detects_staged_content_even_when_status_and_worktree_are_unchanged() {
     let (_temp, workspace) = fixture();
     let path = &workspace.directories[0].path;

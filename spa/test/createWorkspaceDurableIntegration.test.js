@@ -140,9 +140,9 @@ it('retains bounded admission source details in the rejected promise, durable ca
  expect(query('[data-create-advanced]')?.open).toBe(true);expect(query('#create-work-input').value).toBe('Ship');expect(query('[data-folder-value]').value).toContain('extra.git');
 });
 
-async function failedCreation(flags, landed, initialMethod='environment.create') {
- await bind({create:true,createProject:true});
- const options=initialMethod==='environment.create' ? {deviceId:'d1',newEnvironment:true}
+async function failedCreation(flags, landed, initialMethod='environment.create', projectOnly=false) {
+ await bind({create:true,createProject:true,projectOnly});
+ const options=initialMethod==='environment.create' ? {deviceId:'d1',newEnvironment:true,projectOnly}
   : initialMethod==='workspace.create' ? {deviceId:'d1',projectId:'p1',fixedProject:true}
   : {deviceId:'d1',environmentId:'e1',fixedProject:false};
  await open(options);
@@ -389,4 +389,23 @@ it.each([true, false])('repairs a missing agent on the saved project after reloa
   ['agent.list',{entity_id:'owner', include_project_workers:true}],
  ]);
  expect(raw.mock.calls.some(([method]) => method.startsWith('environment.'))).toBe(false);
+});
+
+it.each([true,false])('resumes only the missing project after an environment landed (capability=%s)',async supported=>{
+ const flags={create:true,createProject:true,projectOnly:supported};
+ const original=await failedCreation(flags,'environment','environment.create',true);
+ const prior=(await cache.get(original)).request.params.project;
+ expect(prior).toEqual({name:'Ship',project_agent:{}});
+ expect(document.body.textContent).not.toMatch(/workspace/i);
+ const resume=query('[data-progress-action="resume"]');
+ if(!supported) {
+  expect(resume).toBeNull();
+  expect(document.body.textContent).toContain('Update Build');
+  return;
+ }
+ resume.click();
+ await vi.waitFor(()=>expect(raw.mock.calls.some(([method])=>method==='environment.create_project')).toBe(true));
+ const requests=raw.mock.calls.filter(([method])=>!method.startsWith('writes.'));
+ expect(requests).toHaveLength(1);
+ expect(requests[0][1]).toEqual({...prior,environment_id:'landed-env',continues:original});
 });

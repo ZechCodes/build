@@ -19,7 +19,7 @@ from dory_memory import Call, Memory, plain
 from hearing import SECOND, Hearing
 from line import Line
 from voice import Voice
-from which import called, picked, question
+from which import about, called, picked, question, undecided
 
 TICK = .04
 NUDGE = 1.3         # Seconds of silence after the end of a request before Dory is asked to say something, which is heard at about two...
@@ -67,6 +67,7 @@ class Request:
         self.heard_at, self.nudges = None, 0
         self.answering = False       # Dory is writing a sentence that will be said.
         self.changed, self.corrected = set(), False
+        self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.tried = False           # Dory has called something other than `say`, readable or not.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.replies, self.took, self.doing = [], {"dory": 0.0, "tool": 0.0}, None
@@ -106,9 +107,10 @@ class DoryMode:
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
+        self.owned_up = False   # The chime has said that what was said before this mute was dropped.
         self.update, self.updates, self.spare = "", [], {}
         self.tasks, self.failed = set(), None
-        helpers.listen(self.hearing.on_words)
+        helpers.listen(self.on_words)
 
     async def run(self):
         """Lasts as long as the conversation. Raises when something it can't do without has ended."""
@@ -179,16 +181,25 @@ class DoryMode:
         r = self.current
         self.note("muted", quiet=self.hearing.rest / SECOND, dropped=self.hearing.unfinished)
         if not self.hearing.unfinished: return
-        self.held = ""
+        self.held, self.owned_up = "", False
         if r: r.unfinished = True
         if r and r.open:
             self.stop_work()
             self.forget(r)
             self.prefix, self.current = r.prefix, None
-        elif not said or D.ASIDE.fullmatch(said): return
-        reply = Reply(self.memory.add("assistant", ""))
-        reply.sayings.append(self.voice.say(D.MUTED, reply))
-        reply.put()
+            self.own_up()
+        else: self.dropped(said)
+
+    def on_words(self, words, ended): self.dropped(self.hearing.on_words(words, ended))
+
+    def dropped(self, words):
+        """Words said right before a mute, some of which come only after it."""
+        if words and not self.owned_up and not D.ASIDE.fullmatch(words) and not self.is_echo(words): self.own_up()
+
+    def own_up(self):
+        self.owned_up = True
+        self.note("chimed")
+        self.voice.chime()
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on."""
@@ -323,7 +334,7 @@ class DoryMode:
         if reply:
             reply.lines = []
             if not reply.put(): self.memory.remove(reply.message)
-        if self.voice.busy and not self.voice.playing: self.cutting = self.start(self.keep_heard(self.voice.interrupt()))
+        if self.voice.to_say and not self.voice.playing: self.cutting = self.start(self.keep_heard(self.voice.interrupt()))
 
     def close_request(self, r):
         """Something has been heard or sent, so the next words are a new request."""
@@ -369,10 +380,13 @@ class DoryMode:
         return self.call_for(r, written("open", {"name": row["name"]}), {"name": row["id"]}) if row else None
 
     def finish_with(self, r):
-        """ "On Goblin" says which of several things the last call was for. It is made again for that one."""
-        last = r.answers and self.memory.calls and self.memory.calls[-1]
+        """ "On Goblin" says which of several things the last call was for. It is made again for that one, but "not Goblin" never picks what is changed."""
+        last = self.memory.calls and self.memory.calls[-1]
         if not last or not last.outcome or last.outcome.get("error") != "ambiguous": return None
         choices, wanted = last.outcome.get("choices") or [], NAMED[last.name]
+        r.unsettled = last if last.change and undecided(r.text) else None
+        if r.unsettled and question(choices) and about(choices, r.text): return self.say_itself(r, question(choices))
+        if not r.answers: return None
         left = picked(choices, r.text)
         if len(left) == 1:
             line = written(last.name, {**last.arguments, wanted: called(left[0], choices)})
@@ -538,6 +552,7 @@ class DoryMode:
         else:
             r.calls += 1
             self.by_number(r, call)
+            self.by_project(r, call)
             spare = self.spare.pop(call.key, None)
             call.task = self.start(self.perform_with(call, spare) if spare else self.perform(call))
         return call
@@ -554,9 +569,23 @@ class DoryMode:
         number = D.number_in(r.text)
         if number and call.name == "search": call.name, call.arguments = "read", {"name": f"#{number}", "what": "details"}
 
+    @staticmethod
+    def still_ambiguous(call):
+        """The user has only ruled out or asked about some of those that a change may be for, so Dory mustn't pick one."""
+        before = call.request.unsettled
+        same = before and call.name == before.name and about(before.outcome["choices"], str((call.arguments or {}).get(NAMED[call.name], "")))
+        return before.outcome if same else None
+
+    def by_project(self, r, call):
+        """The project whose agent the user named, when Dory writes "Project agent" without one, or with one that isn't theirs."""
+        key = NAMED.get(call.name)
+        name = str((call.arguments or {}).get(key, ""))
+        if call.name not in ("read", "send_message") or not D.PROJECT_AGENT.match(name) or self.side.project_agent(name, by_project=False): return
+        if meant := self.side.project_agent_in(r.text): call.arguments = {**call.arguments, key: meant}
+
     async def perform(self, call):
         begun = time.monotonic()
-        result = await self.side.with_use(functools.partial(self.use, call)).do(call.name, call.arguments)
+        result = self.still_ambiguous(call) or await self.side.with_use(functools.partial(self.use, call)).do(call.name, call.arguments)
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
         return in_words(result)

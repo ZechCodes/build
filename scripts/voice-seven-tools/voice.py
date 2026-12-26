@@ -1,6 +1,7 @@
 """Says one sentence after another, and knows how much of each was heard."""
 import asyncio, time
 
+from chime import Chime
 from line import RATE
 
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
@@ -26,13 +27,17 @@ class Voice:
         self.line, self.speak = line, speak
         self.waiting, self.now, self.lately = [], None, []   # `lately`: what this turn has said, newest last.
         self.news, self.ended_at = asyncio.Event(), 0.0
+        self.chiming = False   # What is playing is only a chime, which isn't speech: it has no echo, can't be interrupted and isn't remembered.
         self.talking = asyncio.create_task(self.talk())
 
     @property
-    def playing(self): return self.line.turn is not None
+    def playing(self): return self.line.turn is not None and not self.chiming
 
     @property
-    def busy(self): return bool(self.playing or self.waiting or self.now)
+    def busy(self): return bool(self.line.turn or self.waiting or self.now)
+
+    @property
+    def to_say(self): return any(saying.text for saying in (self.now, *self.waiting) if saying)
 
     def say(self, text, message=None, gate=None, first=None):
         """`gate()` is waited for before the sentence begins; `first()` is called when its first sound goes out."""
@@ -41,11 +46,16 @@ class Voice:
         self.news.set()
         return saying
 
+    def chime(self):
+        """Before anything that is still to be said."""
+        self.waiting.insert(0, Saying("", Chime()))
+        self.news.set()
+
     async def talk(self):
         while True:
             while not self.waiting:
                 self.news.clear()
-                try: await asyncio.wait_for(self.news.wait(), max(.01, self.line.left()) if self.playing else None)
+                try: await asyncio.wait_for(self.news.wait(), max(.01, self.line.left()) if self.line.turn else None)
                 except asyncio.TimeoutError:
                     if not self.line.left(): await self.end_turn()
             self.now = self.waiting.pop(0)
@@ -53,9 +63,10 @@ class Voice:
             self.now = None
 
     async def play(self, saying):
-        if saying.gate and not self.playing: await saying.gate()
+        if saying.gate and not self.line.turn: await saying.gate()
         async for piece in saying.sound:
-            begins = saying not in self.lately
+            self.chiming = not saying.text and (self.chiming or not self.line.turn)
+            begins = saying.text and saying not in self.lately
             if begins: self.lately = [*self.lately[-8:], saying]
             await self.line.play(piece)
             if begins:
@@ -64,7 +75,8 @@ class Voice:
         saying.whole = True
 
     async def end_turn(self):
-        self.ended_at = time.monotonic()
+        if not self.chiming: self.ended_at = time.monotonic()
+        self.chiming = False
         await self.line.finish()
 
     def interrupt(self, by_app=False):
@@ -73,7 +85,7 @@ class Voice:
         cut = [s for s in self.lately if s.turn is turn and turn and s not in cut] + cut
         self.talking.cancel()
         for saying in cut: saying.sound.stop()
-        self.waiting, self.now, self.ended_at = [], None, time.monotonic()
+        self.waiting, self.now, self.ended_at, self.chiming = [], None, time.monotonic(), False
         stopped = self.line.stop(by_app)
         self.talking = asyncio.create_task(self.talk())
         async def told():

@@ -256,6 +256,13 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
                 await self.check("send_message", {"agent": name, "message": "Go"}, ("send_instruction", {"agent": name, "text": "Go"}),
                                  ("send_instruction", {"agent": meant, "text": "Go"}))
 
+    async def test_the_project_whose_agent_a_sentence_is_about(self):
+        self.side.places += [{"kind": "project", "name": name} for name in ("Pear", "Pear Tree")]
+        for words, meant in (("What did Pear's agent say?", "Pear"), ("What did the project agent for Pear say?", "Pear"), ("Tell the Pear agent to go on.", "Pear"),
+                             ("Tell the agent on Pear Tree to go on.", "Pear Tree"), ("Ask Pear's agent on the Beast if it is done.", "Pear on Beast"),
+                             ("What is Pear about?", None), ("Tell Pear's agent and Orchard's agent to stop.", None), ("What did the agent say?", None)):
+            with self.subTest(words): self.assertEqual(self.side.project_agent_in(words), meant and f"Project agent for {meant}")
+
     async def test_a_projects_name_stands_for_its_agent_only_where_an_agent_is_wanted(self):
         self.answers = {"status": [no_match()]}
         await self.check("read", {"name": "Orchard", "what": "status"}, ("status", {"name": "Orchard"}))

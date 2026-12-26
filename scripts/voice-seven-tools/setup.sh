@@ -61,7 +61,7 @@ echo "239f2e5d2b7b58c82a6b2a6b2d226847db05b526394b5abe2fa732f798f7f1c9  $into/en
 
 # The live voice runs from this copy, so changing the branch doesn't change it.
 for file in front.py page.html build_side.py seven_tools.py helpers.py ears.py needle_mode.py needle_words.py needle.py \
-    dory_mode.py dory_words.py dory_calls.py dory_memory.py dory_helpers.py which.py hearing.py voice.py line.py speech.py sandbox.sh serve-model.sh; do
+    dory_mode.py dory_words.py dory_calls.py dory_memory.py dory_helpers.py which.py hearing.py voice.py line.py chime.py speech.py sandbox.sh serve-model.sh; do
   install -m "$([[ $file == *.sh ]] && echo 755 || echo 644)" "$here/$file" "$into/program/$file"
 done
 

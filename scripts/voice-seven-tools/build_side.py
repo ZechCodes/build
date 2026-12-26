@@ -300,6 +300,22 @@ class Side:
         project = project or self.known(where, "project", near)
         return f"Project agent for {project}{device and f' on {device}'}" if project and device is not None else None
 
+    def project_agent_in(self, words):
+        """The project's agent that a sentence is about, such as "What did Pear's agent say?"; None if it is about none or several."""
+        words, found = folded(words), set()
+        projects = (re.sub("^the ", "", folded(place["name"])) for place in self.places if place["kind"] == "project")
+        for project in sorted(projects, key=len, reverse=True):
+            name = rf"(?:the )?{re.escape(project)}"
+            phrase = re.compile(rf"\bagent (?:for|on|in|of|at|from) {name}\b|\b{name}(?:'s)? (?:project )?agent\b")
+            found |= {self.project_agent(said[0] + self.device_after(words[said.end():]), by_project=False) for said in phrase.finditer(words)}
+            words = phrase.sub(" ", words)  # "The agent for Pear Tree" isn't about Pear.
+        return found.pop() if len(found) == 1 else None
+
+    def device_after(self, words):
+        """ " on goblin", if that is what comes next."""
+        devices = (folded(place["name"]) for place in self.places if place["kind"] == "device")
+        return next((f" on {device}" for device in devices if re.match(rf" (?:on|in|at) (?:the )?{re.escape(re.sub('^the ', '', device))}\b", words)), "")
+
     def known(self, name, kind, near=False):
         """The name that Build has for a place."""
         known = [place for place in self.places if place["kind"] == kind]

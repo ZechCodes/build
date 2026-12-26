@@ -7,7 +7,10 @@ MOST = 4          # More than this are not read out.
 JOINS = {"device": "on", "project": "in", "environment": "in"}
 OF_A_PROJECT = re.compile(r"project agent\b", re.I)
 # In an answer these say nothing about which one is meant: the first never, the others only if they could mean any of the choices.
-SMALL = set("the a one that on in at from for of with no not yes yeah oh um uh i i'm mean meant it it's its please is my number to".split())
+SMALL = set("the a one that on in at from for of with no yes yeah oh um uh i i'm mean meant it it's its please is my number to".split())
+# With one of these, or as a question, an answer that names a choice doesn't choose it.
+RULES_OUT = re.compile(r"\b(?:not|dont|isnt|cannot|\w+n't|except|but|nor|neither|none|never|without|(?:other|rather) than|instead of|anything)\b")
+ASKS = re.compile(r"\?\W*$|^\W*(?:is|are|was|were|isn't|aren't)\b", re.I)
 KINDS = set("device computer environment project workspace agent task request review chat".split())
 
 
@@ -35,16 +38,38 @@ def question(choices):
     return f"Do you mean {in_speech(names.pop()) + ' ' if len(names) == 1 else ''}{one_of(ways)}?"
 
 
+def plain_words(text): return re.sub(r"#|'s\b", "", folded(text)).split()
+
+
 def words_of(choice):
     """Every word that a choice can be told by."""
     places = " ".join(str(choice[key]) for key in ("name", "number", *JOINS) if key in choice)
-    return {*folded(places).replace("#", "").split(), identity(choice.get("id"))}
+    return {*plain_words(places), identity(choice.get("id"))}
+
+
+def undecided(answer):
+    """It rules something out or asks something, so it doesn't say which one is meant."""
+    return bool(RULES_OUT.search(folded(answer)) or ASKS.search(answer))
+
+
+def told_by(answer, theirs):
+    """The words of an answer that may say which one is meant."""
+    said = set(plain_words(RULES_OUT.sub(" ", folded(answer)))) - SMALL - {"is", "are"}
+    return said - {word for word in said & KINDS if not any(word in words for words in theirs)}
+
+
+def about(choices, words):
+    """Do they name one or more of the choices, and nothing else?"""
+    theirs = [words_of(choice) for choice in choices]
+    said = told_by(words, theirs)
+    return bool(said) and said <= set().union(*theirs)
 
 
 def picked(choices, answer):
     """The choices that an answer such as "the one on Goblin" leaves; none if it is about anything else, or fits them all."""
-    said, theirs = set(folded(answer).replace("#", "").split()) - SMALL, [words_of(choice) for choice in choices]
-    said -= {word for word in said & KINDS if not any(word in words for words in theirs)}
+    if undecided(answer): return []
+    theirs = [words_of(choice) for choice in choices]
+    said = told_by(answer, theirs)
     left = [choice for choice, words in zip(choices, theirs, strict=True) if said <= words]
     return left if said and len(left) < len(choices) else []
 

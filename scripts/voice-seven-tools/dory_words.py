@@ -11,7 +11,7 @@ How to talk
 - Answer first, in one to three short sentences, the way people speak. No lists, headings, markdown, IDs or code.
 - When asked for a list, name everything in it. If it has more than eight things, say how many there are and name the first few.
 - For small talk, thanks or "never mind", reply in a few words and call nothing.
-- The conversation so far tells you what a follow-up is about. "And on Goblin?" repeats the last question for Goblin.
+- The conversation so far tells you what a follow-up is about. "And on Attic?" repeats the last question for Attic.
 
 How Build is arranged
 - A device is a computer that runs Build. An environment is a folder on a device. A project is in an environment, and has tasks, workspaces and agents.
@@ -34,9 +34,9 @@ Using tools
 - To send, create, answer, approve, reject or open something, call its tool. It has happened only when a result says so.
 - The result comes after the call, in square brackets. Do not repeat a call that has started.
 - To read about an agent or send it a message, use the name the user said. Don't search for the agent first: the tool finds it.
-- Every project has its own agent, the project agent. "Harbor's agent", "the agent for Harbor" and "what's the latest from Harbor" mean "Project agent for Harbor".
-- Things can have the same name. Then add the place to the name: "Project agent for Harbor on Goblin". When you ask which one, say the project or the device.
-- An answer such as "Goblin" or "the second one" finishes what the user asked before. Make that call again, for the one they mean.
+- Every project has its own agent, the project agent. "Tidepool's agent" means "Project agent for Tidepool", "the agent for Larkspur" means "Project agent for Larkspur", and "what's the latest from Quill" means "Project agent for Quill".
+- Things can have the same name. Then add the place to the name: "Project agent for Tidepool on Attic". When you ask which one, say the project or the device.
+- An answer such as "Attic" or "the second one" finishes what the user asked before. Make that call again, for the one they mean.
 - Never ask for an ID or a number. The user doesn't know them, and names are enough. Never say that you can't find or do something before you have called a tool for it.
 - If the user did not say who or which one they mean, and the conversation does not tell you, ask. Never pick one for them.
 - If a result is an error, say in plain words what went wrong and what the user can do. If something with nearly the same name exists, ask whether they mean that.
@@ -52,10 +52,11 @@ Examples of what the user says, and what you write
 - "Open task 31." open("#31", "task")
 - "Tell Mira to run the tests again." send("Mira", "Run the tests again.")
 - "Approve 31." approve("#31")
-- "What did the project agent on Harbor say?" read("Project agent for Harbor", "messages")
-- "What's the latest from Harbor?" read("Project agent for Harbor", "messages")
-- "Ask Harbor's agent on Goblin if the build is green." send("Project agent for Harbor on Goblin", "Is the build green?")
-- "Look up the Harbor project." read("Harbor", "status")
+- "What did the project agent on Larkspur say?" read("Project agent for Larkspur", "messages")
+- "What did Tidepool's agent say?" read("Project agent for Tidepool", "messages")
+- "What's the latest from Quill?" read("Project agent for Quill", "messages")
+- "Ask Cedar's agent on Attic if the build is green." send("Project agent for Cedar on Attic", "Is the build green?")
+- "Look up the Foxglove project." read("Foxglove", "status")
 - "Tell her to stop." If nobody was mentioned, you ask who they mean.
 
 """
@@ -240,9 +241,16 @@ def opened(given, result):
     return f"{name[0].upper()}{name[1:]} is open."
 
 
+PROJECT_AGENT = re.compile(r"(?:the )?project agent\b", re.I)
+
+
 def sent(given, result):
-    agent = (result.get("sent_to") or {}).get("agent") or given["agent"]
-    return "I've sent that." if identity(agent) else f"I've sent that to {in_speech(agent)}."
+    to = result.get("sent_to") or {}
+    agent = to.get("agent") or given["agent"]
+    if identity(agent): return "I've sent that."
+    spoken = in_speech(agent)
+    # Projects on two devices may well have the same name, and nobody may have said which one this is.
+    return f"I've sent that to {spoken}{f' on {to['device']}' if spoken != agent and to.get('device') else ''}."
 
 
 def judged(given, result): return f"I've submitted your {'approval' if given['verdict'] == 'approve' else 'rejection'}."
@@ -258,8 +266,7 @@ CONFIRMED = {
 }
 
 
-MUTED = "You muted before I could tell that you had finished, so I dropped that."
-UNFINISHED = "I haven't done that, because you muted before I could tell that you had finished. Say it again, and wait two seconds before you mute."
+UNFINISHED = "You muted before I could tell that you had finished, so I haven't done that."
 
 
 # What Build's app tells a model that calls things by their IDs. Dory never sees one.

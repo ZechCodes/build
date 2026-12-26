@@ -52,9 +52,9 @@ class Hearing:
         return closed
 
     def on_words(self, words, ended):
-        """The words since Parakeet's last end mark, each time they change."""
-        now, self.heard = time.monotonic(), words
-        if self.unfinished or now < self.deaf_until: self.spent = len(words.split())
+        """The words since Parakeet's last end mark, each time they change. Returns those that aren't used because they were said before a mute."""
+        now, self.heard, dropped = time.monotonic(), words, ""
+        if self.unfinished or now < self.deaf_until: dropped, self.spent = " ".join(words.split()[self.spent:]), len(words.split())
         fresh = " ".join(words.split()[self.spent:])
         if fresh and fresh != self.partial: self.words_at, self.ended = now, False
         self.partial = fresh
@@ -63,6 +63,7 @@ class Hearing:
             if fresh: self.said.append(fresh)
             self.partial, self.ended = "", bool(self.text)
             self.heard, self.spent = "", 0
+        return dropped
 
     def take(self):
         """What was said is dealt with. Parakeet says the words since its last end mark again together with the next ones."""

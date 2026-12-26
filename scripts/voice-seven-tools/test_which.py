@@ -1,7 +1,7 @@
 """Asking which of several things is meant, and understanding the answer: `python -m unittest test_which`."""
 import unittest
 
-from which import called, picked, question
+from which import about, called, picked, question, undecided
 
 
 def one(name, project="Pear", device="Goblin", kind="agent", **more): return {"id": f"{kind}-{name}{project}{device}".lower(), "name": name, "project": project, "device": device, **more}
@@ -30,6 +30,28 @@ class WhichTest(unittest.TestCase):
                             "The Goblin device": [goblin, plum], "No, the Plum project.": [plum], "Both.": [], "Never mind.": [], "Goblin, and tell it to stop.": [], "Yes.": [],
                             "The first one.": [], "Finder.": []}.items():
             with self.subTest(words): self.assertEqual(picked([beast, goblin, plum], words), left)
+
+    RULED_OUT = ("No, not Goblin.", "Not the one on Goblin", "I'm not on Goblin", "It isn't Goblin.", "It isn’t on Goblin", "Don't use Goblin", "Except Goblin", "Anything but Goblin.", "Never Goblin",
+                 "The one that's not on Goblin")
+    ASKED = ("Is it on Goblin?", "Goblin?", "Is it on Goblin", "Isn't it on Goblin?")
+
+    def test_a_choice_that_is_ruled_out_or_asked_about_is_not_picked(self):
+        choices = [one("Finder", device="The Beast"), one("Finder")]
+        for words in self.RULED_OUT + self.ASKED:
+            with self.subTest(words): self.assertEqual((picked(choices, words), undecided(words)), ([], True))
+        for words in ("No, on Goblin", "No, Goblin.", "Yes, the one on Goblin", "It's on Goblin."):
+            with self.subTest(words): self.assertEqual((picked(choices, words), undecided(words)), (choices[1:], False))
+
+    def test_a_name_is_about_the_choices_if_it_says_nothing_else(self):
+        choices = [one("Project agent for Pear", device="The Beast"), one("Project agent for Pear")]
+        for name in ("Pear", "Pear's agent on The Beast", "Project agent for Pear on Goblin", "the agent on Goblin"):
+            with self.subTest(name): self.assertTrue(about(choices, name))
+        for name in ("Ann", "Ann on Goblin", "Plum's agent"):
+            with self.subTest(name): self.assertFalse(about(choices, name))
+
+    def test_a_name_may_have_an_owner_in_it(self):
+        choices = [one("Ann's finder"), one("Bob's finder")]
+        for words in ("Ann's.", "Ann's finder", "Ann"): self.assertEqual(picked(choices, words), choices[:1], words)
 
     def test_a_kind_may_be_the_answer(self):
         agent, task = one("Finder"), one("Finder", kind="task", number=31)

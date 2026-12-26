@@ -1,6 +1,7 @@
 """The Dory mode against stand-ins for the bridge, Parakeet, Dory and the speech model: `python -m unittest test_dory_mode`."""
 import asyncio, base64, json, time, unittest
 
+import chime
 import dory_mode as M
 import dory_words as D
 import hearing as H
@@ -144,6 +145,14 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
 
     def playing(self): return self.open_turn is not None and self.mode.line.turn is not None
     def count(self, event): return sum(name == event for name, _ in self.notes)
+    def chimes(self):
+        """How often the two notes were heard, whole and in a turn of their own."""
+        heard = {}
+        for m in self.app:
+            if m["type"] == "response.output_audio.delta": heard[m["turn"]] = heard.get(m["turn"], b"") + base64.b64decode(m["delta"])
+        self.assertEqual(sum(sound == chime.SOUND for sound in heard.values()), self.count("chimed"))
+        return self.count("chimed")
+
     def facts(self, event): return [facts for name, facts in self.notes if name == event]
     def called(self): return [(m["name"], json.loads(m["arguments"])) for m in self.app if m["type"] == "response.function_call_arguments.done"]
     def changes(self): return [name for name, _ in self.called() if name in ("send_instruction", "create_task", "answer_request", "submit_verdict")]
@@ -229,6 +238,8 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
     async def test_what_was_opened_is_never_called_by_its_id(self):
         self.assertEqual(D.confirmation("open", {"name": "task-9"}, {"status": "opened"}), "It's open.")
         self.assertEqual(D.confirmation("open", {"name": "project agent for Pear"}, {"status": "opened"}), "The project agent for Pear is open.")
+        sent = {"status": "queued", "sent_to": {"agent": "Project agent for Pear", "device": "Attic"}}
+        self.assertEqual(D.confirmation("send_message", {"agent": "agent-9"}, sent), "I've sent that to the project agent for Pear on Attic.")
         self.assertEqual(D.confirmation("send_message", {"agent": "agent-9"}, {"status": "queued"}), "I've sent that.")
 
     async def test_one_of_a_list_is_opened_by_where_it_stands(self):
@@ -256,6 +267,14 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('read("Project agent for Pear on Goblin", "messages")', self.remembered())
         self.assertNotIn("agent-1", self.remembered())
 
+    async def test_the_project_that_the_user_named_counts(self):
+        self.answers["recent_messages"] = {"messages": [{"text": "All tests pass."}]}
+        self.replies |= {"Pear's agent": 'read("Project agent", "messages")', "agent for Plum": 'read("Project agent for Harbor", "messages")',
+                         "agent for Quince": 'read("Project agent for Plum", "messages")', "All tests pass": "All tests pass."}
+        for words, name in (("What did Pear's agent say?", "Pear"), ("What did the agent for Plum say?", "Plum"), ("And the agent for Quince?", "Plum")):
+            await self.ask(words)
+            self.assertEqual(self.called()[-1], ("recent_messages", {"agent": f"Project agent for {name}"}), words)
+
     async def test_a_lookup_that_goes_on_after_more_words_still_asks(self):
         self.answers["recent_messages"], self.takes = self.BUILDS, .15
         self.replies["Pear's agent"] = 'read("Pear", "messages")'
@@ -274,6 +293,36 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.ask("The one on the beast.")
         self.assertEqual(self.called()[-1], ("send_instruction", {"agent": "agent-0", "text": "Run the tests."}))
         self.assertIn("sent", self.helpers.spoken[-1])
+
+    async def ask_which_to_tell(self):
+        self.answers["send_instruction"] = self.BUILDS
+        self.replies["Tell Pear"] = 'send("Pear", "Run the tests.")'
+        await self.ask("Tell Pear's agent to run the tests.")
+        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Project agent for Pear"}}
+
+    async def test_nothing_is_sent_to_one_that_was_ruled_out_or_asked_about(self):
+        await self.ask_which_to_tell()
+        for words in ("No, not Goblin.", "Not the one on Goblin.", "I'm not on Goblin.", "It isn't Goblin.", "Is it on Goblin?", "Goblin?"):
+            await self.ask(words)
+            self.assertEqual((len(self.changes()), self.helpers.spoken[-1]), (1, "Do you mean the project agent for Pear on The Beast or on Goblin?"), words)
+        await self.ask("No, on the beast.")
+        self.assertEqual(self.called()[-1], ("send_instruction", {"agent": "agent-0", "text": "Run the tests."}))
+
+    async def test_dory_cannot_send_it_either_while_that_is_open(self):
+        await self.ask_which_to_tell()
+        self.replies |= {"rather not": 'send("Pear\'s agent on The Beast", "Run the tests.")', "not tell Pear": 'send("Paper Mill", "Run the tests.")', "Result of send": "Sent."}
+        await self.ask("I would rather not bother the busy one.")
+        self.assertEqual((len(self.changes()), self.helpers.spoken[-1]), (1, "Do you mean the project agent for Pear on The Beast or on Goblin?"))
+        await self.ask("Do not tell Pear, tell Paper Mill to run the tests.")
+        self.assertEqual(self.called()[-1], ("send_instruction", {"agent": "Paper Mill", "text": "Run the tests."}))
+
+    async def test_a_lookup_is_left_to_dory_when_one_is_ruled_out(self):
+        self.answers["recent_messages"] = self.BUILDS
+        self.replies |= {"Pear's agent": 'read("Pear", "messages")', "Not Goblin": 'read("Project agent for Pear on The Beast", "messages")', "All tests pass": "It said that all tests pass."}
+        await self.ask("What did Pear's agent say?")
+        self.answers["recent_messages"] = {"messages": [{"text": "All tests pass."}]}
+        await self.ask("Not Goblin.")
+        self.assertEqual((self.called()[-1][1], self.helpers.spoken[-1]), ({"agent": "Project agent for Pear on The Beast"}, "It said that all tests pass."))
 
     async def test_any_other_answer_is_for_dory(self):
         self.answers["send_instruction"] = self.BUILDS
@@ -520,8 +569,9 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
             await self.closes_after(gap)
             self.helpers.listener("Tell Paper Mill to run", True)
             await asyncio.sleep(.8)
-            self.assertEqual((self.changes(), self.helpers.spoken.pop(), self.helpers.spoken), ([], D.MUTED, []), gap)
+            self.assertEqual((self.changes(), self.helpers.spoken), ([], []), gap)
             self.assertNotIn("Paper Mill", self.remembered())
+        self.assertEqual(self.chimes(), 4)
 
     async def test_words_that_parakeet_hears_only_after_the_mute_are_dropped(self):
         self.message()
@@ -530,7 +580,31 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         for words in ("Tell Paper Mill", "Tell Paper Mill to run"):  # The second time later than is usual.
             self.helpers.listener(words, words.endswith("run"))
             await asyncio.sleep(.8)
-        self.assertEqual((self.changes(), self.helpers.spoken, self.helpers.read), ([], [], []))
+        self.assertEqual((self.changes(), self.helpers.spoken, self.helpers.read, self.chimes()), ([], [], [], 1))
+
+    async def test_a_mute_when_nothing_was_said_makes_no_sound(self):
+        await self.begin_reply()
+        for words in ("", "mm-hm", " ".join(self.helpers.spoken).split(".")[0]):  # A noise, a hum, and Dory's own voice.
+            await self.mode.from_app(LOUD)
+            await self.mode.from_app(MUTED)
+            if words: self.helpers.listener(words, True)
+            await asyncio.sleep(.05)
+        self.assertEqual((self.count("chimed"), self.count("interrupted"), self.playing()), (0, 0, True))
+
+    async def test_the_notes_are_not_a_reply(self):
+        self.replies |= {"garden gnome": "Do you mean Garden Gate?", "Yes": "Fine."}
+        await self.ask("What is garden gnome doing?")
+        remembered = self.remembered()
+        await self.mode.from_app(LOUD)
+        await self.mode.from_app(MUTED)
+        self.helpers.listener("The other", True)
+        await self.until(lambda: self.open_turn)
+        await asyncio.sleep(H.DEAF)
+        await self.hear("Yes.", True)  # Said over the notes, and still an answer to the question before them.
+        await self.until(lambda: self.count("answered") == 2)
+        self.assertEqual((self.helpers.spoken[-1], self.stops, self.count("interrupted")), ("Fine.", 0, 0))
+        self.assertTrue(self.remembered().startswith(remembered))
+        self.assertEqual(self.mode.voice.lately[-1].text, "Fine.")
 
     async def test_silence_after_muting_is_not_the_quiet_that_a_change_waits_for(self):
         self.message()
@@ -539,7 +613,8 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.helpers.read)
         await self.closes_after(.6)
         await asyncio.sleep(1.2)
-        self.assertEqual((self.changes(), self.helpers.spoken), ([], [D.MUTED]))
+        self.assertEqual((self.changes(), self.helpers.spoken), ([], []))
+        self.assertEqual(self.chimes(), 1)
         await self.mode.from_app(LOUD)
         await asyncio.sleep(1.2)
         self.assertEqual(self.changes(), [])
@@ -555,6 +630,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.count("answered"))
         await asyncio.sleep(1.0)
         self.assertEqual((self.changes(), self.facts("not_changed")), ([], [{"tool": "send_instruction", "why": "muted"}]))
+        self.assertEqual(self.chimes(), 0)
         self.assertEqual(self.helpers.spoken[-1], D.UNFINISHED)
 
     async def test_an_answer_that_has_begun_goes_on_after_muting(self):
@@ -562,7 +638,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.closes_after(0)
         await self.until(lambda: self.count("answered"))
         self.assertIn("ten", self.remembered())
-        self.assertNotIn(D.MUTED, self.helpers.spoken)
+        self.assertEqual(self.chimes(), 0)
 
     async def test_a_message_is_sent_when_the_microphone_closes_after_enough_quiet(self):
         self.message()

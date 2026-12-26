@@ -9,7 +9,7 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const { bridgeCapabilities, greetBridge, resetChangeEvents } = await import("../src/core/changeEvents.js");
 const { environmentSupportAddress, readEnvironmentSupport, rememberEnvironmentSupport, predatesEnvironments } = await import("../src/core/environmentSupport.js");
 const { readCached } = await import("../src/core/localCache.js");
-const unsupported = { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false };
+const unsupported = { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false };
 const m1 = { ...unsupported, list: true, createProject: true };
 const greet = (capabilities, deviceId = "dev-1") => greetBridge(async (method) =>
   method === "session.hello" ? { ...greetingFixture.result, capabilities } : {}, { deviceId, strict: true });

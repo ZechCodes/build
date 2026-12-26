@@ -3,7 +3,7 @@ export { environmentWizardSupported } from "./writeOperationProgress.js";
 import { mergeCachedAtomically, readCached } from "./localCache.js";
 
 const FLAGS = ["list", "createProject", "create", "addedSources", "archive", "projectRename", "environmentRename", "secrets"];
-const ADDITIVE_FLAGS = ["deleteEnvironment", "deleteProject", "projectOnly"];
+const ADDITIVE_FLAGS = ["deleteEnvironment", "deleteProject", "projectOnly", "deletePreview"];
 const supportOf = (capabilities) => Object.fromEntries([...FLAGS, ...ADDITIVE_FLAGS].map((flag) => [flag, capabilities?.[flag] === true]));
 
 export const environmentSupportAddress = (deviceId) => ({ deviceId, entityId: "", kind: "environment-support" });

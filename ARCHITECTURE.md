@@ -2309,7 +2309,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.76.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.77.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.77.0 adds the optional `project.delete_preview` read and a `confirmation`
+  on `project.delete` behind `projects.deletePreview` (#697). The opening lists 219 operations.
   3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`
   and requesting a silent coordinator with `project_agent` on both durable
   environment creation methods. The operation list is unchanged.
@@ -2321,7 +2323,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   object as quoted history and the body as the reviewer's new words.
   3.74.0 adds `transcription.live_start`, `.live_append`, `.live_status` and
   `.live_cancel` behind `transcription.live` (#689). All four are optional.
-  The opening lists 218 operations.
+  That opening listed 218 operations.
   3.73.0 adds `transcription.engine_status`, `.engine_install`,
   `.engine_cancel` and `.engine_remove` behind the `transcription.engine`
   capability (#557), each an optional operation. Its opening listed 214.

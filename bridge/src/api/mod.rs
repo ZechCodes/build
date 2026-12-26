@@ -116,7 +116,8 @@ use std::collections::BTreeSet;
 /// 3.74.0 adds live transcription on the chosen device (#689).
 /// 3.75.0 adds replies to chat messages and quoted task comments (#693).
 /// 3.76.0 lets durable environment creation complete with a project only (#695).
-pub const API_VERSION: &str = "3.76.0";
+/// 3.77.0 adds fresh confirmation for project deletion (#697).
+pub const API_VERSION: &str = "3.77.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

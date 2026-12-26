@@ -7,6 +7,7 @@ import { visibleProjectRows } from "./archivedProjectModel.js";
 import { alertsAt, alertsAtPlaces, alertsOnDevices } from "./attentionBubble.js";
 import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
+import { inboxStatusGroups } from "./inboxFolds.js";
 import { accepts, activeFilterCount, deviceChoices, keptFilters, noFilters, onlyChosen, sameFilters, withFilter } from "./inboxFilters.js";
 import { countsAsUnread, createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
 import { closeInboxRowActions, engagedInboxRow, renderInboxGroups } from "./inboxGroupView.js";
@@ -70,7 +71,7 @@ function nextChange(result, notice) {
 export function createConversationInbox({ redraw, open, create, renderTask, mountSearch = null, onDeviceFilter = null,
   refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, openProject, rowActions = null }) {
   const grouping = createInboxGroups();
-  const expanded = new Set(["unread"]);
+  const { expanded, toggle } = inboxStatusGroups();
   const bulk = readPass || createInboxMarkAllRead({ io: cachedReadSources({ refreshTask: refreshTaskDetail }) });
   let filters = noFilters();
   let notice = null;
@@ -105,15 +106,13 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     create: (choice, anchor) => create(choice, onlyChosen(filters.projectKeys), anchor) });
 
   function onClear() {
-    expanded.add("unread");
     onReset();
     header.focusFilter();
   }
 
   function onToggle(group) {
     if (face === "projects") return onProjectToggle(group.slice("project:".length));
-    if (expanded.has(group)) expanded.delete(group);
-    else expanded.add(group);
+    toggle(group);
     redraw();
   }
 
@@ -169,7 +168,6 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
       ? projectProjection(status, feed.projects, projects, shell, options)
       : { result: status, options, headingAlerts: foldedAlerts(status.groups, expanded) };
     const { result, metadata, headingAlerts } = projection;
-    if (result.revealUnread) expanded.add("unread");
     const deviceIds = devices.map((device) => device.id);
     const everyAlert = alertsOnDevices(deviceIds);
     paintAppIcon(appIconCount({ rows, deviceIds, totalUnread: result.totalUnread }));

@@ -7,6 +7,7 @@
 import { $ } from "../dom.js";
 import { go } from "../app.js";
 import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from "./inboxView.js";
+import { prepareStatusGroups } from "./inboxFolds.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { bubbleOf, hasAlerts } from "./attentionBubble.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
@@ -119,12 +120,13 @@ export function initInboxRail() {
   mountMismatchShade();
   wireOpener();
   watchGrouping();
-  mountInboxList({ onGrouping: chooseView });
   keepLayoutSlotsFilled();
   wireInboxClose();
   mountPushPrompt($("#push-prompt"));
-  inboxRouteChanged();
-  railReady = Promise.all([layoutReady, viewRecord.ready]);
+  railReady = Promise.all([layoutReady, viewRecord.ready, prepareStatusGroups()]).then(() => {
+    mountInboxList({ onGrouping: chooseView });
+    inboxRouteChanged();
+  });
   return railReady;
 }
 

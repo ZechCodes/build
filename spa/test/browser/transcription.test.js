@@ -11,9 +11,46 @@ import {
 
 const browser = await useLayoutSession();
 const MODULES = {
-  ...MACHINE_MODULES, app: "src/app.js", page: "src/views/deviceSettingsPage.js",
+  ...MACHINE_MODULES, app: "src/app.js", page: "src/views/appSettingsPage.js", ui: "src/core/localUiStore.js", choice: "src/core/transcriptionChoice.js",
   composer: "src/core/composer.js", thread: "src/core/thread.js", voice: "src/core/voiceAvailability.js",
 };
+
+const PAGE_SIZES = [
+  { label: "320", width: 320, height: 640 }, { label: "390", width: 390, height: 760 }, { label: "1440", width: 1440, height: 900 },
+];
+const ACCOUNT = "11111111-1111-4111-8111-111111111111";
+const signIn = (page) => page.evaluate((id) => document.head.insertAdjacentHTML("beforeend", `<meta name="build-account-id" content="${id}">`), ACCOUNT);
+
+/** The choice this browser holds, and one it held before the page opened. */
+const savedChoice = (page) => page.evaluate((id) => window.__layoutModules.choice.readTranscriptionChoice({ id, current: () => true }), ACCOUNT);
+const holdChoice = (page, choice) => page.evaluate(([id, held]) =>
+  window.__layoutModules.choice.saveTranscriptionChoice({ id, current: () => true }, held), [ACCOUNT, choice]);
+
+const shell = '<div id="shell"><div id="view"><div id="view-body"><main id="root"></main></div></div></div><div id="scrim"></div>';
+const LAPTOP = { id: DEVICE, name: "Laptop", status: "online", fingerprint: "fixture-key" };
+const DESKTOP = { id: "desktop", name: "Desktop in the back room", status: "offline", fingerprint: "other-key" };
+
+async function openSettings(page, basePath, { settings = OFF, devices = [LAPTOP], choice } = {}) {
+  await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
+  await mountLayout(page, shell, { basePath });
+  await loadBrowserModules(page, MODULES, basePath);
+  await signIn(page);
+  await page.evaluate(async (paired) => {
+    const { app, cache } = window.__layoutModules;
+    app.App.devices = paired;
+    app.App.gated = false;
+    history.replaceState(null, "", "#/account/settings/transcription");
+    app.initRouter();
+    await cache.writeCached(cache.DEVICES_ADDRESS, paired);
+  }, devices);
+  if (choice) await holdChoice(page, choice);
+  await standUp(page, settings);
+  await page.evaluate(async () => {
+    void window.__layoutModules.page.renderAppSettings();
+    await window.__greet();
+  });
+  await page.locator("#transcription-mode:enabled").waitFor();
+}
 
 async function mountChat(page, basePath) {
   await mountLayout(page, '<div id="tabbody"><main id="composer-host"></main></div>', {
@@ -125,35 +162,30 @@ for (const { label, ...size } of SIZES) {
       expect(await page.evaluate(() => window.__sent)).toEqual([]);
     }, size);
   }, 60_000);
+}
 
-  it(`sets up and tests a server on ${label}`, async () => {
+const status = (page, words) => page.locator("[data-choice=status]", { hasText: words }).waitFor();
+
+for (const { label, ...size } of PAGE_SIZES) {
+  it(`chooses and sets up a transcriber for this browser at ${label} px`, async () => {
     await browser.withPage(async ({ page, basePath }) => {
-      await mountLayout(page, '<div id="shell"><div id="view"><div id="view-body"><main id="root"></main></div></div></div><div id="scrim"></div>', { basePath });
-      await loadBrowserModules(page, MODULES, basePath);
-      await page.evaluate(async (id) => {
-        const { app, cache } = window.__layoutModules;
-        const devices = [{ id, name: "Laptop", status: "online", fingerprint: "fixture-key" }];
-        app.App.devices = devices;
-        app.App.gated = false;
-        history.replaceState(null, "", `#/device/${id}/settings/transcription`);
-        app.initRouter();
-        await cache.writeCached(cache.DEVICES_ADDRESS, devices);
-      }, DEVICE);
-      await standUp(page, OFF);
-      await page.evaluate(async () => {
-        void window.__layoutModules.page.renderDeviceSettingsPage();
-        await window.__greet();
-      });
+      await openSettings(page, basePath);
       const panel = "[data-transcription=panel]";
-      const shot = async (name) => {
-        await page.locator(panel).scrollIntoViewIfNeeded();
+      const shot = async (name, part = panel) => {
+        await page.locator(part).scrollIntoViewIfNeeded();
+        expect(await overflow(page, part)).toBeLessThanOrEqual(0);
         await captureLayout(page, `transcription-settings-${name}-${label}.png`);
       };
-      await page.locator("#transcription-mode").waitFor();
-      expect(await page.locator("#transcription-mode").inputValue()).toBe("off");
-      await shot("off");
+      // The only device there is is already picked, and nothing is chosen yet.
+      expect(await page.locator("#transcription-mode").inputValue()).toBe("");
+      expect(await page.locator("#transcription-device").inputValue()).toBe(DEVICE);
+      await shot("unset", ".voice-settings-provider");
 
       await page.locator("#transcription-mode").selectOption("always");
+      await status(page, "Not saved. Set up a transcriber on Laptop first.");
+      expect((await savedChoice(page)).mode).toBe("");
+      await shot("not-saved", ".transcription-choice-status");
+
       await page.locator("#transcription-url").fill("https://speech.example.com");
       await page.locator("#transcription-model").fill("whisper-1");
       await page.locator("#transcription-key").fill("fixture-key");
@@ -161,6 +193,11 @@ for (const { label, ...size } of SIZES) {
       await answer(page, { state: "failed", code: "server_refused_key", message: "The transcription server refused the key." });
       await page.locator("[data-transcription=test]").click();
       await page.locator("[data-transcription=error]", { hasText: "refused the key" }).waitFor();
+      // With a transcriber set up, the choice that waited for it is saved, and
+      // the device's own switch goes no further than it has to.
+      await page.waitForFunction(() => document.querySelector("[data-choice=status]").textContent === "");
+      expect(await savedChoice(page)).toEqual({ mode: "always", deviceId: DEVICE });
+      expect((await asked(page, "transcription.configure")).flatMap(({ mode }) => mode ?? [])).toEqual(["when_needed"]);
       expect(await page.locator("#transcription-key").inputValue()).toBe("");
       await shot("refused");
 
@@ -195,3 +232,15 @@ for (const { label, ...size } of SIZES) {
     }, size);
   }, 60_000);
 }
+
+it.each(PAGE_SIZES)("names a chosen device that cannot be asked at $label px", async ({ label, ...size }) => {
+  await browser.withPage(async ({ page, basePath }) => {
+    await openSettings(page, basePath, { settings: SETTINGS, devices: [LAPTOP, DESKTOP], choice: { mode: "always", deviceId: DESKTOP.id } });
+    await status(page, "Desktop in the back room isn’t connected. Recordings are kept until it answers.");
+    expect(await page.locator("#transcription-device").inputValue()).toBe(DESKTOP.id);
+    for (const part of [".voice-settings-provider", ".transcription-choice-status", "[data-choice=setup]"]) {
+      expect(await overflow(page, part)).toBeLessThanOrEqual(0);
+    }
+    await captureLayout(page, `transcription-settings-away-${label}.png`);
+  }, size);
+}, 60_000);

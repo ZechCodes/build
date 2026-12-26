@@ -86,7 +86,7 @@ def opening(text, words=14):
 
 
 # The user takes it back.
-TAKEN_BACK = re.compile(r"(\bnever ?mind|\bforget (it|that|about (it|that))|\bscratch that|\bcancel (it|that)|\b(don't|do not) (send|do|file|open|create) (it|that)|\bno wait|\bactually no|\bhold on|^(okay |ok |please )?stop( it| that)?)( please| thanks| thank you)?\W*$", re.I)
+TAKEN_BACK = re.compile(r"(\bnever ?mind|\bforget (it|that|about (it|that))|\bscratch that|\bcancel (it|that)|\b(don't|do not) (send|do|file|open|create) (it|that)|\b(no|wait|actually)\W+(don't|do not)|\bno wait|\bactually no|\bhold on|^(okay |ok |please )?stop( it| that)?)( please| thanks| thank you)?\W*$", re.I)
 # Said in passing; there is nothing to do.
 IN_PASSING = re.compile(r"^((oh|ah|okay|ok|yes|yeah|yep|no|nope|sure|right|great|good|nice|cool|perfect|awesome|thanks?|thank you|so much|very much|a lot|that's|it's|is|all|fine|good (morning|evening|afternoon|night)|hi|hey|hello|there|bye|goodbye|please|got it|how are you( doing)?( today)?|by the way|take your time|no (rush|hurry)|you|mm+|hm+|uh huh|alright)\W*)+$", re.I)
 # Needle sees an action in nearly everything. What it was unsure of is only followed when the words are about Build at all.

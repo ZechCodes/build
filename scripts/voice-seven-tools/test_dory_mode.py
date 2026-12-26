@@ -417,7 +417,7 @@ class DoryModeTest(Conversation):
         await asyncio.sleep(.15)
         await self.hear("never mind", True)
         await asyncio.sleep(.8)
-        self.assertEqual((self.changes(), [s.text for s in self.mode.voice.lately]), ([], ["Okay."]))
+        self.assertEqual((self.changes(), [s.text for s in self.mode.voice.lately]), ([], ["Okay, I won't."]))
 
     async def test_a_message_without_words_is_asked_about(self):
         self.replies |= {"Send a message": 'send("Paper Mill", "What\'s up?")', "not said what": "What should I tell it?"}
@@ -845,12 +845,12 @@ class DoryModeTest(Conversation):
         await self.ask("Tell it to go on.")
         self.assertIsNone(self.helpers.forms[1])
 
-    async def test_dory_is_free_when_the_user_may_have_changed_their_mind(self):
+    async def test_what_the_user_takes_back_is_not_done_and_dory_is_not_asked(self):
         self.answers["send_instruction"] = self.SENT
-        self.replies |= {"Tell": "Okay, I won't.", "Result of send": "Done."}
+        self.replies |= {"Tell": "I can't find an agent named Shop builder.", "Result of send": "Done."}
         for words in ("Tell Shop builder to delete the old tests. No wait, don't.", "Tell Shop builder to delete the old tests. Hmm, no, don't do that."):
             await self.ask(words)
-            self.assertEqual((self.sent(), self.helpers.forms[-1], self.helpers.spoken[-1]), ([], None, "Okay, I won't."), words)
+            self.assertEqual((self.sent(), self.helpers.spoken[-1]), ([], "Okay, I won't."), words)
         self.assertNotIn("corrected", [event for event, _ in self.notes])
 
     async def test_the_other_name_counts_after_a_correction(self):

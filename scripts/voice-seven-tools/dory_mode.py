@@ -445,12 +445,18 @@ class DoryMode(Pointing):
         """The user only asked for silence, to open one thing by its name, or said which one they mean, so Dory needn't be asked."""
         if D.only_stop(r.text): return self.go_quiet(r)
         if r.runs > 1: return self.open_as_well(r)
-        if r.back and (last := self.last_change(r)) and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
+        if r.back: return self.take_back(r)
         if shown := self.about_screen(r): return shown
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
         if task := whom.asked_about_a_task(r.text): return self.call_for(r, written("search", {"kind": "task", "words": task}))
         return self.open_by_place(r) or self.send_there(r) or self.finish_with(r) or self.find_again(r) or self.same_agent(r)
+
+    def take_back(self, r):
+        """What they asked for isn't done. What was done just before can't be undone."""
+        last = self.last_change(r)
+        if last and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
+        return self.say_itself(r, "Okay, I won't." if D.wants_change(r.text) else "Okay.")
 
     def open_as_well(self, r):
         """ "Tell Mira to stop and open the chart": Dory sends the first half and forgets the other. If it sent both, Mira is to open it."""

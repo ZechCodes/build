@@ -730,8 +730,8 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(W.tidy("the one in review"), "The one in review.")
 
     def test_taking_back(self):
-        for t in ("never mind", "tell mira to stop no wait", "forget it", "don't send it"): self.assertRegex(t, W.TAKEN_BACK)
-        for t in ("tell mira to stop", "tell mira to cancel that build", "stop the agent"): self.assertNotRegex(t, W.TAKEN_BACK)
+        for t in ("never mind", "tell mira to stop no wait", "forget it", "don't send it", "tell mira to stop. no, wait, don't."): self.assertRegex(t, W.TAKEN_BACK)
+        for t in ("tell mira to stop", "tell mira to cancel that build", "stop the agent", "tell mira no, don't delete it yet"): self.assertNotRegex(t, W.TAKEN_BACK)
 
 
 if __name__ == "__main__": unittest.main()

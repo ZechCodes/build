@@ -6,6 +6,27 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [0.2.17] - 2026-12-26
+
+Wire 3.73.0.
+
+### Before you update
+
+- **From 0.2.15 or earlier, back up first:** `build-bridge backup <new file>`.
+  As with 0.2.16, the update changes the bridge's data and earlier versions
+  can't use it afterwards. Going back means restoring the backup as well as the
+  old version. From 0.2.16 the data doesn't change.
+
+### Fixed
+
+- A computer paired with an older version but with no settings file
+  (`~/.build/config.json`) can now upgrade. The file is only written once
+  something is saved, so a bridge that was paired but never given a project had
+  none, and 0.2.16 would not start on it. The bridge still refuses to start,
+  and leaves its data unchanged, when the settings file is there but can't be
+  read, or when it is missing and the older data holds secrets that depend on it
+  (#653).
+
 ## [0.2.16] - 2026-12-26
 
 Wire 3.73.0.

@@ -22,6 +22,10 @@ const baseCapabilitiesFingerprint = ["18187eb6", "7eacaa43", "12f78c6e", "f08eb8
 // #410: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["fa446acc", "da71518e", "c7846c69", "c6d3a10a", "edc611fa", "3d836d5c", "60a2f623", "53cd6d01"].join("");
 const metadataUses = {
+  // #689: the feature capability beside the four actual RPC methods.
+  "core/transcriptionSettings.js": [
+    ["transcription.live","LIVE_TRANSCRIPTION = [ [\"transcription.live\"] , \"transcription.live_start\" ,","41a571bee1e5f1417ff2c963f8784b7076bf4831f171afbac844a26870427535"],
+  ],
   // #1888, #1890, #1893, #1941 and #1969: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
@@ -608,7 +612,8 @@ const sourceFingerprintParts = {
   // #462: thread.user_messages joins the paged thread reads.
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
-  "core/httpSession.js": ["f3b1076f", "281c4b6c", "63aff345", "eaec07c4", "8fc55487", "88326e19", "dea248e8", "68752b53"],
+  // #689: Earlier openings can omit the four live transcription methods.
+  "core/httpSession.js": ["5e0417fe", "46a2a267", "f2aa7ce1", "0eadc843", "a0918c26", "94dbde86", "8ecab9ca", "c0b46bd4"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -855,7 +860,8 @@ const sourceFingerprintParts = {
   "core/transcriptionPanel.js": ["b62b0a46", "8a6458d3", "d63cbfae", "f71a4816", "defbcbee", "bf73d230", "c6e6cec8", "f83299b5"],
   // #556: literal transcription.settings, and one device-bound caller.
   // #557: the watcher is shared; transcriptionEngine.js gives it its own literal read.
-  "core/transcriptionSettings.js": ["68396dcd", "72476181", "13eeb8e4", "de83dd8f", "21446418", "31a1d79b", "f1903c3a", "ea10c976"],
+  // #689: The cached capability check names all four live transcription methods.
+  "core/transcriptionSettings.js": ["4d9f118f", "eed3f733", "85585957", "1fff09a2", "f0b2adba", "b5fc44f1", "f256423c", "b77a4d76"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -1930,7 +1936,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /214 explicit resource routes; generated artifacts current/);
+  assert.match(output, /218 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1957,7 +1963,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 214);
+  assert.equal(manifest.operations.length, 218);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

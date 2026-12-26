@@ -1,0 +1,20 @@
+{
+  "method": "transcription.live_append",
+  "since": "3.74.0",
+  "params": {
+    "session_id": "live-1",
+    "sequence": 0,
+    "audio_b64": "AAA=",
+    "finish": false
+  },
+  "result": {
+    "settled": "The first part.",
+    "partial": "The next",
+    "done": false
+  },
+  "errors": [
+    "invalid_params",
+    "not_found",
+    "unavailable"
+  ]
+}

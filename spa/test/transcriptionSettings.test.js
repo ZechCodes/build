@@ -7,7 +7,7 @@ globalThis.IDBKeyRange = IDBKeyRange;
 
 const { contextFor } = await import("../src/core/deviceContexts.js");
 const { rememberDeviceMethodSupport } = await import("../src/core/deviceMethodSupport.js");
-const { machineCall, servesTranscription, watchTranscription } = await import("../src/core/transcriptionSettings.js");
+const { machineCall, servesLiveTranscription, servesTranscription, watchTranscription } = await import("../src/core/transcriptionSettings.js");
 
 let watched;
 afterEach(() => watched?.dispose());
@@ -29,4 +29,18 @@ describe("a machine this app holds no connection to", () => {
     await expect(machineCall("dev-1")("transcription.start", {})).rejects.toThrow("Device offline");
     expect(contextFor("dev-1")).toBeNull();
   });
+});
+
+it("uses live transcription only when the chosen device advertises the whole capability", async () => {
+  const methods = [
+    "transcription.live", "transcription.live_start", "transcription.live_append",
+    "transcription.live_status", "transcription.live_cancel",
+  ];
+  expect(servesLiveTranscription("unknown")).toBe(false);
+  await rememberDeviceMethodSupport("live", methods);
+  await vi.waitFor(() => expect(servesLiveTranscription("live")).toBe(true));
+  for (const missing of methods) {
+    await rememberDeviceMethodSupport("older", methods.filter((name) => name !== missing));
+    expect(servesLiveTranscription("older")).toBe(false);
+  }
 });

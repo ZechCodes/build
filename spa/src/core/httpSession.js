@@ -20,6 +20,7 @@ const legacyOptionalOperations = [
   "project_asset_read", "project_library", "project_page", "thread_user_messages",
   "transcription_cancel", "transcription_configure", "transcription_settings", "transcription_start", "transcription_status",
   "transcription_engine_cancel", "transcription_engine_install", "transcription_engine_remove", "transcription_engine_status",
+  "transcription_live_append", "transcription_live_cancel", "transcription_live_start", "transcription_live_status",
 ];
 // A 3.54.0 bridge withholds the webhook operations; a 3.69.0 one withholds the
 // alert and level operations until it keeps alerts.

@@ -32,7 +32,7 @@ const read = (page, reader, ...indices) => page.evaluate(batch =>
 });
 
 const positions = page => page.evaluate(() => window.__pending.rows().flatMap(row =>
-  [...row.querySelectorAll(".task-entry-head, .task-comment-author, .task-when, .chat-time, .message-copy, .message-reply, .task-comment-body")]
+  [...row.querySelectorAll(".task-entry-head, .task-receipt-slot, .task-comment-author, .task-when, .chat-time, .message-copy, .message-reply, .task-comment-body")]
     .map(node => node.getBoundingClientRect().toJSON())));
 
 // Shrink this same header from a tablet to a narrow inset comment. The
@@ -131,5 +131,21 @@ it('keeps "just now" together when the timestamp has no removable suffix', async
     const when = page.locator(".task-comment-stamp .task-when");
     expect(await when.textContent()).toBe("just now");
     expect(await when.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+  }, { width: 320, height: 780, hasTouch: true });
+}, 30_000);
+
+it("keeps the row still when the read count gains a digit", async () => {
+  const readers = Array.from({ length: 10 }, (_, i) => ({
+    agent_id: `agent-reader-${i}`, name: `Reader ${i}`, read_at: i === 9 ? null : at(15),
+  }));
+  const timeline = [{ ...initial.timeline[2], readers }];
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountPendingTask(page, basePath, "page", { initial: { ...initial, timeline } });
+    const label = page.locator(".task-read-receipt");
+    expect(await label.textContent()).toBe("Read 9/10");
+    const before = await positions(page);
+    await read(page, { ...readers[9], read_at: at(18) }, 2);
+    await expect.poll(() => label.textContent()).toBe("Read 10/10");
+    expect(await positions(page)).toEqual(before);
   }, { width: 320, height: 780, hasTouch: true });
 }, 30_000);

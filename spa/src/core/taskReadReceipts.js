@@ -27,7 +27,8 @@ function receiptHtml(readers, id) {
 // even before there is a label so the time and actions never move.
 export function commentStampHtml({ readers, key }, time, surface = "task") {
   if (!readers) return time;
-  return `<div class="task-comment-stamp">${time}<div class="task-receipt-slot">${receiptHtml(readers, `${surface}-readers-${key}`)}</div></div>`;
+  const receipt = receiptHtml(readers, `${surface}-readers-${key}`);
+  return `<div class="task-comment-stamp">${time}<div class="task-receipt-slot" data-capacity="${readers.length}">${receipt}</div></div>`;
 }
 
 // Delegated so keyed row updates keep the trigger and open tooltip together.

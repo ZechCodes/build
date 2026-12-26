@@ -9,9 +9,15 @@
 .task-entry-head .task-comment-stamp > .task-when[data-ago] {
   flex:1 1 min-content; white-space:normal; max-height:1lh; overflow:hidden;
 }
-.task-receipt-slot { flex:none; width:4.25em; min-width:max-content; height:1lh; }
+/* Size to the widest possible count with tabular digits, including 9/10
+   becoming 10/10. The invisible measurement is never a reader label. */
+.task-receipt-slot { display:grid; flex:none; }
+.task-receipt-slot::before {
+  content:"Read " attr(data-capacity) "/" attr(data-capacity);
+  grid-area:1 / 1; visibility:hidden; white-space:nowrap;
+}
 .task-read-receipt {
-  position:relative; display:block; color:inherit; background:none; border-radius:3px;
+  position:relative; grid-area:1 / 1; justify-self:start; color:inherit; background:none; border-radius:3px;
   border:0; padding:0; text-align:start; font:inherit; cursor:pointer; white-space:nowrap;
 }
 .task-read-receipt:is(:hover, :focus-visible) { color:var(--text); text-decoration:underline; }

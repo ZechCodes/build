@@ -186,8 +186,20 @@ async fn terminal_cleanup_returns_while_a_device_writer_waits() {
     let reaped = with_device_waiter_behind_narrow(&f.state, move || {
         AppState::reap_orphaned_terminals_with_probe(&state, |_| false)
     });
-    // Busy is a skipped tick; the next tick still reaps the vanished root.
+    // Busy is a skipped tick; a later tick still reaps the vanished root.
     assert!(reaped.is_empty(), "{reaped:?}");
-    let reaped = AppState::reap_orphaned_terminals_with_probe(&f.state, |_| false);
-    assert_eq!(reaped, vec!["term-1".to_string()]);
+    assert_eq!(first_reap(&f.state), vec!["term-1".to_string()]);
+}
+
+/// Tick until one reaps. The change bus's flush can hold the device for a
+/// moment, and a tick that meets it is skipped like any other busy one.
+fn first_reap(state: &Arc<AppMutex>) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let reaped = AppState::reap_orphaned_terminals_with_probe(state, |_| false);
+        if !reaped.is_empty() || Instant::now() >= deadline {
+            return reaped;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }

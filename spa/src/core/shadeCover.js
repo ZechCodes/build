@@ -1,5 +1,5 @@
 // What a shade covers (core/mismatchShade.js): all of its side but the nav,
-// which stays sharp and usable above it (#532), and the page's voice controls.
+// which stays sharp and usable above it (#532), and the voice and connection controls.
 //
 // `inert` cannot be undone on a child. So a part of the side that holds either
 // is not made inert itself, only what stands beside it there. The nav's

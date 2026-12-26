@@ -197,3 +197,8 @@ button.alert-outcome:hover { color:var(--ink); text-decoration:underline; }
 .alert-answer-option > span { color:var(--ink2); }
 .alert-answer-text { white-space:pre-wrap; }
 .alert-answer-target { border-radius:8px; outline:2px solid var(--ask); outline-offset:3px; }
+@media (any-pointer: coarse) {
+  /* The answer header is static. Let the quote reach over its sticky
+     task header too, without changing the order of regular reply buttons. */
+  .alert-answer button.reply-quote::after { z-index:4; }
+}

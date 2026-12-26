@@ -19,6 +19,7 @@ import { mountAlertCard } from "./alertCard.js";
 import { alertDraft, alertDrafts, loadAlertDrafts, onAlertDraftsChanged } from "./alertDrafts.js";
 import { isAsk } from "./alertModel.js";
 import { hasSomethingToSay, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
+import { animateFold } from "./alertPanelMotion.js";
 import { heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn } from "./alertStore.js";
 import { alertLandsOn, alertSourceHref } from "./alertSource.js";
 import { alertTarget, isInPlace } from "./alertTarget.js";
@@ -35,24 +36,29 @@ const remembered = new Map(); // place → { id, index, folded, asked, noticed, 
 
 const placeKey = (deviceId, place) => JSON.stringify([deviceId, place.kind, place.agentId || place.taskId]);
 
-const frameHtml = (cardId) => `<div class="alert-panel-head">
+const frameHtml = (cardId) => `<div class="alert-panel-content" data-alert-content>
+  <div class="alert-panel-head">
     <button type="button" class="alert-panel-fold" data-alert-fold aria-controls="${cardId}">
+      <span class="alert-panel-pill" data-alert-pill aria-hidden="true">
+        <span data-alert-symbol></span><span class="alert-panel-count" data-alert-count></span>
+      </span>
       <span class="alert-mark" data-alert-mark aria-hidden="true"></span>
       <span class="alert-panel-title" data-alert-title></span>
       <span class="alert-panel-chevron" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
     </button>
     <a class="alert-panel-source" data-alert-source hidden></a>
-    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
     <div class="alert-panel-steps" data-alert-steps>
       <button type="button" class="btn mini ghost" data-alert-step="-1" aria-label="Previous alert" title="Previous alert">${ICON_CHEVRON_LEFT}</button>
       <span class="alert-panel-position" data-alert-position aria-live="polite"></span>
       <button type="button" class="btn mini ghost" data-alert-step="1" aria-label="Next alert" title="Next alert">${ICON_CHEVRON_RIGHT}</button>
     </div>
+    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
   </div>
   <button type="button" class="alert-panel-notice" data-alert-back hidden>
     <span data-alert-notice></span><span class="alert-panel-notice-go">Show</span>
   </button>
-  <div id="${cardId}" data-alert-card></div>`;
+  <div id="${cardId}" data-alert-card></div>
+</div>`;
 
 const GO_NAMES = { agent: "Go to message", task: "Go to comment" };
 
@@ -72,17 +78,21 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   host.setAttribute("role", "region");
   host.setAttribute("aria-label", "Alerts");
   host.hidden = true;
+  let motion = null;
   let frame = null; // { parts, card }, only while there is an alert to show
 
   function standFrame() {
     host.innerHTML = frameHtml(cardId);
     const part = (name) => host.querySelector(`[data-alert-${name}]`);
-    const parts = Object.fromEntries(["fold", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"].map((name) => [name, part(name)]));
+    const names = ["content", "fold", "pill", "symbol", "count", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"];
+    const parts = Object.fromEntries(names.map((name) => [name, part(name)]));
     return { parts, card: mountAlertCard(parts.card, { deviceId, nameOf }) };
   }
 
   /** With nothing to show, no field of the panel's is left beside the composer's. */
   function clearFrame() {
+    motion?.cancel();
+    motion = null;
     if (frame) host.replaceChildren();
     frame = null;
   }
@@ -92,12 +102,27 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     remembered.set(key, state);
   };
 
+  function paintFold(parts, alert) {
+    const { ask, count, label } = panelSummary(alerts);
+    setProps(parts.symbol, { textContent: ask ? "?" : "!" });
+    setProps(parts.count, { textContent: String(count) });
+    parts.count.classList.toggle("alert-ask", ask);
+    parts.count.classList.toggle("alert-update", !ask);
+    setAttribute(parts.fold, "aria-expanded", String(!state.folded));
+    setAttribute(parts.fold, "aria-label", state.folded ? `Show alerts: ${label}` : `Collapse ${kindLabel(alert).toLowerCase()}`);
+
+    const question = state.folded ? ask : isAsk(alert);
+    host.classList.toggle("is-ask", question);
+    host.classList.toggle("is-update", !question);
+  }
+
   function paintHead(parts, alert) {
+    host.classList.toggle("is-folded", state.folded);
+    paintFold(parts, alert);
     setProps(parts.mark, { textContent: isAsk(alert) ? "?" : "!" });
     parts.mark.classList.toggle("alert-ask", isAsk(alert));
     parts.mark.classList.toggle("alert-update", !isAsk(alert));
-    setProps(parts.title, { textContent: state.folded ? panelSummary(alerts) : kindLabel(alert) });
-    setAttribute(parts.fold, "aria-expanded", String(!state.folded));
+    setProps(parts.title, { textContent: kindLabel(alert) });
     const elsewhere = !state.folded && !raisedHere(alert, place);
     setProps(parts.source, { hidden: !elsewhere });
     if (elsewhere) {
@@ -108,8 +133,6 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     paintGo(parts.go, alert);
     setProps(parts.steps, { hidden: state.folded || alerts.length < 2 });
     setProps(parts.position, { textContent: `${state.index + 1} of ${alerts.length}` });
-    host.classList.toggle("is-ask", isAsk(alert));
-    host.classList.toggle("is-update", !isAsk(alert));
   }
 
   const targetHere = (alert) => {
@@ -173,12 +196,30 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     if (document.activeElement === frame.parts.back) frame.parts.fold.focus();
   }
 
+  // Only an explicit press animates. Cache writes and restored panels paint in place.
+  function toggleFold() {
+    keep({ folded: !state.folded });
+    const { parts } = frame;
+    if (motion) {
+      paintFold(parts, alerts[state.index]);
+      motion.reverse();
+      return;
+    }
+    const show = () => state.folded ? paintFold(parts, alerts[state.index]) : paint();
+    motion = animateFold(host, parts, state.folded, show, () => {
+      motion = null;
+      paint();
+    });
+    if (!motion) paint();
+  }
+
   function paint() {
     if (disposed) return;
     alerts = keepsAlerts(deviceId) ? panelAlerts({
       open: openAlertsOn(deviceId), drafts: alertDrafts(deviceId), place,
       held: (id) => heldAlert(deviceId, id), resolving: (id) => isResolving(deviceId, id),
     }) : [];
+    const folded = state.folded;
     takeWanted();
     void takeLanding();
     if (alerts.length) keep(standOnUnsent(alerts, state, { drafts: alertDrafts(deviceId), busy: isBusy() }));
@@ -186,25 +227,33 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     const alert = alerts[state.index];
     if (!alert) return clearFrame();
     frame ??= standFrame();
+    if (motion) {
+      if (state.folded !== folded) motion.reverse();
+      paintFold(frame.parts, alert);
+      return;
+    }
     paintHead(frame.parts, alert);
     paintNotice(frame.parts);
     setProps(frame.parts.card, { hidden: state.folded });
     if (!state.folded) frame.card.show(alert);
   }
 
-  host.addEventListener("click", (event) => {
+  function onClick(event) {
     if (event.target.closest("[data-alert-go]")) return void goToSource(alerts[state.index]);
     const step = event.target.closest("[data-alert-step]");
     if (step) keep({ ...stepFrom(alerts, state, Number(step.dataset.alertStep)), asked: null });
     else if (event.target.closest("[data-alert-back]")) showWaiting();
-    else if (event.target.closest("[data-alert-fold]")) keep({ folded: !state.folded });
+    else if (event.target.closest("[data-alert-fold]")) return toggleFold();
     else return;
     paint();
-  });
-  host.addEventListener("mousedown", (event) => {
-    if (event.target.closest(".alert-panel-head button, .alert-panel-notice")) event.preventDefault();
-  });
+  }
 
+  function onMouseDown(event) {
+    if (event.target.closest(".alert-panel-head .btn, .alert-panel-notice")) event.preventDefault();
+  }
+
+  host.addEventListener("click", onClick);
+  host.addEventListener("mousedown", onMouseDown);
   const mine = (changed) => { if (changed === deviceId) paint(); };
   const stops = [onAlertsChanged(mine), onAlertDraftsChanged(mine), onAlertWanted(mine)];
   paint();
@@ -215,6 +264,8 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     refresh: paint,
     dispose() {
       disposed = true;
+      host.removeEventListener("click", onClick);
+      host.removeEventListener("mousedown", onMouseDown);
       clearTimeout(landedTimer);
       stops.forEach((stop) => stop());
       clearFrame();

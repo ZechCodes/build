@@ -10710,8 +10710,10 @@ greeting, trying a failed read again with the next read of the alerts.
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
   pages, finished tasks included. It shows one alert at a time with its place in
-  the list, folds to one line and scrolls inside a height limit, so many or long
-  alerts leave the conversation in view. A chat message with an alert shows no
+  the list and scrolls inside a height limit. The same button folds it to a
+  pill counting open questions, or updates when there are no questions. Its
+  accessible name includes both counts when both are present. Only a press
+  animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and green
   for an update.
 - **To its message.** The card has a button to the message or comment the alert

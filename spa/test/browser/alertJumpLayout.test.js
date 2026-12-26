@@ -43,6 +43,8 @@ const topOf = (page, sequence) => page.locator(`#rail-body .thread-message[data-
 
 it.each(LAYOUTS)("goes to a loaded message on $layout and leaves the card and the draft alone", async (at) => {
   await inChat(at, { alerts: [ask(388), raisedAt(40, { kind: "update", created_at: "2026-12-23T11:00:00Z" })] }, async (page) => {
+    const [jump, text] = await Promise.all([go(page).boundingBox(), page.locator("[data-alert-text]").boundingBox()]);
+    expect(jump.x + jump.width).toBeCloseTo(text.x + text.width, 0);
     await captureLayout(page, `alert-jump-card-${at.layout}.png`);
     const reply = page.locator("#agent-rail textarea").last();
     await page.getByRole("radio", { name: "Not yet" }).click();

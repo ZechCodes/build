@@ -2711,7 +2711,8 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .thread-message-resolution { padding-bottom:5px; font-size:11px; }
 .thread-message.from-agent .thread-message-resolution { padding:7px 12px 0; }
 .thread-lightbox { position:relative; display:flex; align-items:center; justify-content:center;
-  width:auto; max-width:min(94vw, 1200px); max-height:92vh; padding:34px 12px 12px; background:var(--bg); }
+  width:auto; min-width:min(420px, 94vw); max-width:min(94vw, 1200px);
+  max-height:92vh; padding:34px 12px 12px; background:var(--bg); }
 .thread-lightbox-image { display:block; max-width:min(calc(94vw - 24px), 1174px);
   max-height:calc(92vh - 46px); object-fit:contain; }
 .thread-lightbox-close { position:absolute; top:5px; right:7px; display:grid; place-items:center;
@@ -2721,11 +2722,8 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 /* The toolbar ends before Close or, when the arrows share its row, before Previous. */
 .thread-lightbox-toolbar { position:absolute; top:3px; left:7px; right:43px; display:flex;
   align-items:center; min-height:28px; gap:4px; }
-.thread-lightbox-filename { display:flex; min-width:0; margin-left:5px; overflow:hidden;
-  color:var(--ink); font:500 13px/1.4 var(--sans); }
-.thread-lightbox-filename[hidden] { display:none; }
-.thread-lightbox-filename > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
-.thread-lightbox-filename > span + span { flex:none; max-width:max(5ch, 65%); }
+.thread-lightbox-filename { flex:1; min-width:0; margin-left:5px; overflow:hidden; text-overflow:ellipsis;
+  white-space:pre; color:var(--ink); font:500 13px/1.4 var(--sans); }
 .thread-lightbox-action { display:flex; align-items:center; gap:6px;
   flex:none; height:28px; padding:0 9px; border:0; border-radius:7px; background:none; color:var(--ink2);
   cursor:pointer; font:500 13px/1 var(--sans); }
@@ -2755,18 +2753,17 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   .thread-lightbox-action { height:36px; }
 }
 @media (max-width: 720px) {
-  .thread-lightbox { max-width:100vw; max-height:100dvh; padding:40px 0 0; border-radius:0; }
+  .modal-scrim:has(> .thread-lightbox) { padding:0; }
+  .thread-lightbox { width:100vw; min-width:0; max-width:100vw; max-height:100dvh; padding:40px 0 0; border-radius:0; }
   /* The dialog fills the width, less its own two borders. */
   .thread-lightbox-image, .thread-lightbox-video { max-width:calc(100vw - 2px); max-height:calc(100dvh - 40px); }
   /* At phone width the steps move up into the close button's row, off the
      picture and clear of a video's own controls along its bottom edge. */
   .thread-lightbox-step { top:4px; width:32px; height:32px; margin-top:0; background:none; color:var(--ink2); }
-  /* That row holds the count, an action, the steps and Close, so a small
-     picture keeps the dialog wide enough for all of them. */
-  .thread-lightbox-stage { min-width:min(318px, calc(100vw - 2px)); }
   .thread-lightbox-toolbar { gap:3px; }
   .thread-lightbox-toolbar:has(~ .thread-lightbox-prev) { right:117px; }
-  .thread-lightbox-action { padding-inline:5px; }
+  .thread-lightbox-action { justify-content:center; width:36px; height:36px; padding:0; }
+  .thread-lightbox-action span { display:none; }
   .thread-lightbox-filename { margin-left:0; }
   .thread-lightbox-prev { left:auto; right:80px; }
   .thread-lightbox-next { right:44px; }

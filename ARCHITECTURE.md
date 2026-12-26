@@ -8635,6 +8635,7 @@ the current entry's address, the entry is then kept, not gone back past. What a 
 looks like in it is a view in `attachmentViews.js`, which `open`s a body and
 answers an element and how to dispose of it. Pictures and videos show their
 filename in the toolbar, with room reserved for the controls and extension.
+On phones the dialog fills the width and the actions use labeled icons.
 Reading views and placeholder cards carry the name on the stage.
 `attachmentPreviewKinds.js` chooses
 the kind. The bridge sends HTML and anything it cannot vouch for as

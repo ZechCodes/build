@@ -181,6 +181,7 @@ picker and Environments settings, with **Resume…** to continue later.
 
 Closing progress leaves the attempt running; reopening the wizard can recover
 its saved progress, including after a page reload. Done offers **Open workspace**.
+Closing Done finishes with that creation, and the wizard next opens empty.
 
 Devices without environments support use the legacy workspace form. Devices
 without new-environment creation use **Add project…** on the device’s overview;

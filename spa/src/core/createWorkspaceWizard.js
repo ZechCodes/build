@@ -8,7 +8,7 @@ import { openModal } from './modal.js';
 import { patchCreateWorkspaceForm } from './createWorkspaceFormPatch.js';
 import { branchNamePreview } from './toolbarModel.js';
 import { uiAddress, watchUiState, updateUiState } from './localUiState.js';
-import { readUiRecord, deleteUiDraftsIfUnwritten } from './localUiStore.js';
+import { readCreationOpening, finishCreation, deleteCreationDraft as deleteDraft } from './createWorkspaceSettlement.js';
 import { createWorkspaceWizardBodyHtml, createWorkspaceWizardHtml, wireWizardAdvanced, workspaceSourcesHtml, targetText, wizardTargets } from './createWorkspaceWizardRender.js';
 export { createWorkspaceWizardBodyHtml, createWorkspaceWizardHtml, createWorkspaceTargetSummaryHtml, wireWizardAdvanced } from './createWorkspaceWizardRender.js';
 import { optionalProjectName, createWorkspaceWizardModel } from './createWorkspaceWizardModel.js';
@@ -22,10 +22,6 @@ const draftOf = state => ({
   continues:state.continues,landed:state.landed,environmentDraft:state.environmentDraft,addedSources:state.addedSources,
   advancedExpanded:state.advancedExpanded,...(state.projectOnly ? {projectOnly:true}:{}),
 });
-async function deleteDraft(address) {
-  const record=await readUiRecord(address);
-  if(record) await deleteUiDraftsIfUnwritten([{address,record}],()=>true);
-}
 function trapTab(event,body) {
   const controls=[...body.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary')].filter(el=>!el.closest('[hidden]') && (!el.closest('details:not([open])') || el.tagName==='SUMMARY')).sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING ? -1:1);
   const edge=event.shiftKey ? controls[0]:controls.at(-1);
@@ -83,9 +79,9 @@ function openCreationSurface(options,snapshot,savedDraft) {
 }
 export function openCreateWorkspaceWizard(options = {}) {
   let screen=null,closed=false;
-  const ready=Promise.all([readCreateWorkspaceTargets(),readUiRecord(wizardDraftAddress(options))]).then(async([snapshot,record])=>{
+  const ready=readCreationOpening(wizardDraftAddress(options)).then(async({snapshot,savedDraft})=>{
     if(closed)return;
-    screen=openCreationSurface(options,snapshot,record?.value);
+    screen=openCreationSurface(options,snapshot,savedDraft);
     await screen?.ready;
   });
   return {ready,
@@ -138,7 +134,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(!attempt)return;
     Object.assign(state,attempt.draft,{operationId:attempt.operationId,page:1});updateModel();paint();
     await draft.write(draftOf(state));
-    if(['succeeded','failed','result_expired'].includes(attempt.state))await showProgress(attempt.operationId);
+    if(['failed','result_expired'].includes(attempt.state))await showProgress(attempt.operationId);
   }
   function restoreDraft(value) {
     if(!value || detached) return;
@@ -362,7 +358,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   }
   function openProgress(operationId) {
     return openCreateWorkspaceProgress({operationId,deviceId:state.target.deviceId,target:state.target,targetSummary:targetText(state.target),
-      onKeepProject:async()=>{await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},onClose:()=>{if(!document.activeElement?.closest('[role="dialog"]'))opener?.focus();},
+      onKeepProject:async()=>{await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},onClose:({done}={})=>{if(done)void finishCreation(address,state.target.deviceId,operationId);if(!document.activeElement?.closest('[role="dialog"]'))opener?.focus();},
       onBack:payload=>returnToWizard(payload?.record?.confirmation?.error || payload?.record?.error || ''),onRetryWorkspace:retryWorkspace,
       onResumeEnvironment:resumeEnvironment,
       onKeepEnvironment:async()=>{await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},

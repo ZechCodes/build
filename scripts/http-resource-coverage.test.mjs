@@ -1003,12 +1003,12 @@ const sourceFingerprintParts = {
   "core/taskTimelinePages.js": ["c150fecd", "4e29697a", "50598925", "dddc95ba", "1b47860c", "d37d1f4e", "0d0c5b8e", "e257814a"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
-  "core/createWorkspaceProgress.js": ["1e403db8", "ef151f7d", "ab2b1c6a", "47be6c18", "b8634ce2", "8e735b98", "a326613a", "b980828e"],
+  "core/createWorkspaceProgress.js": ["1ec61f87", "63a4d275", "fc371363", "93b0c6bf", "c5a02aa4", "e394f003", "c3af3e17", "a295b596"],
   // #1087: project and environment discards keep their existing methods/selectors,
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.
   // #1088: project/workspace names are separate and blank workspace names are omitted; RPC methods and target dispatch edges remain unchanged.
-  "core/createWorkspaceTargets.js": ["519afb0f", "2c42c52e", "8b77f907", "4ef16939", "8979a53f", "b0660acc", "1795947f", "c9e09e7a"],
+  "core/createWorkspaceTargets.js": ["d2a9337d", "18e4ac1b", "28643499", "665b6ad9", "11d0861d", "e083c463", "6bf71e13", "d7680a34"],
   "core/writeOperationProgress.js": ["612c1fc7", "78d4b658", "fb001a3b", "01eb5aba", "a6a82b1a", "0389924d", "06c8355f", "bdae5355"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   "core/createWorkspaceWizardModel.js": ["93ddbfa5", "73d6a302", "2563b38e", "c2e75c18", "b26bd4f6", "b4aad15c", "4dae54d6", "49bf8994"],

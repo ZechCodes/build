@@ -68,6 +68,11 @@ describe("workspace creation progress", () => {
     expect(held.writeOperations.listenerCount()).toBe(0); expect(onClose).toHaveBeenCalledTimes(1);
     held.writeOperations.update(completed()); expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
+  it.each([["Done", completed(), true], ["running", operation(), false], ["failed", failed(), false]])("tells its opener whether the %s sheet it closed had finished", async (_name, row, done) => {
+    const onClose = vi.fn(); open(row, { onClose, onOpenWorkspace: vi.fn() });
+    document.querySelector('[data-progress-action="close"]').click(); await flush();
+    expect(onClose).toHaveBeenCalledExactlyOnceWith({ done });
+  });
   it("failure before any step landed restores the wizard draft", async () => {
     const onBack = vi.fn(); open(operation({ state: "failed", confirmation: { error: "permission refused", effect: "unapplied" } }), { onBack });
     expect(document.body.textContent).toContain("Nothing was created: permission refused"); document.querySelector('[data-progress-action="back"]').click(); await flush();

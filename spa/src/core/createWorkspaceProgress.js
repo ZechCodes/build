@@ -172,7 +172,9 @@ function watchProgressInteraction(onInteraction) {
 }
 
 /** Closing only detaches this view. The durable service continues reconciling
- * the retained operation, and opening the same ID recovers its cached state. */
+ * the retained operation, and opening the same ID recovers its cached state.
+ * `onClose` says whether the creation was done, when there is nothing left to
+ * recover. */
 export function openCreateWorkspaceProgress(options) {
   const { operationId, deviceId, targetSummary = "", autoOpenDelay = 900 } = options;
   const service = options.writeOperations || deviceWriteOperations(deviceId);
@@ -207,7 +209,7 @@ export function openCreateWorkspaceProgress(options) {
     clearTimeout(timer);
     unsubscribe();stopSupport();stopInteraction();
     if (!document.activeElement?.closest('[role="dialog"]') || modal.body.contains(document.activeElement)) opener?.focus();
-    options.onClose?.();
+    options.onClose?.({ done: model.phase === "done" });
   }
   function close() {
     detachedView();

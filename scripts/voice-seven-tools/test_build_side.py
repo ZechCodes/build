@@ -149,6 +149,15 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         await self.check("open", {"name": "Fix the gate", "kind": "review"}, ("status", {"name": "Fix the gate"}),
                          ("read_review", {"task": "task-1111"}), ("navigate", {"name": "task-1111", "kind": "review", "revision": 3}))
 
+    async def test_the_answer_names_what_was_opened_by_its_id(self):
+        self.answers = {"navigate": [{"status": "opened"}], "list_projects": [found(row("project-1111", "Relay"), row("project-2222", "App"))]}
+        self.assertNotIn("name", await self.side.do("open", {"name": "project-1111"}))
+        await self.side.do("search", {"kind": "project"})
+        for side in (self.side, self.side.with_use(self.use)):
+            self.assertEqual(await side.do("open", {"name": "project-1111"}), {"status": "opened", "name": "Relay"})
+        self.answers["navigate"] = [{"error": "navigation_cancelled"}]
+        self.assertEqual(await self.side.do("open", {"name": "project-1111"}), {"error": "navigation_cancelled"})
+
     # Sending and changing
     async def test_the_users_own_words_are_sent_when_they_are_known(self):
         await self.check("send_message", {"agent": "Mira", "message": "short"}, ("send_instruction", {"agent": "Mira", "text": "All of it"}), said="All of it")
@@ -163,6 +172,11 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         title = self.calls[-1][1]["title"]
         self.assertLessEqual(len(title.encode()), 192)
         self.assertEqual(self.calls[-1][1]["body"], long)
+
+    async def test_a_description_that_cannot_be_given_is_not_asked_for(self):
+        for note, told in (("Filed with a title only. It has no description.", {}), ("Something else.", {"note": "Something else."})):
+            self.answers = {"create_task": [{"status": "filed", "number": 2, "note": note}]}
+            self.assertEqual(await self.side.do("create_task", {"task": "Paint the gate"}), {"status": "filed", "number": 2, **told})
 
     async def test_what_is_missing_is_asked_for_and_nothing_is_sent(self):
         for tool, arguments, missing in (("send_message", {"message": "Go"}, "agent"), ("send_message", {"agent": "Mira", "message": " "}, "message"),

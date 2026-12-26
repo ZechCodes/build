@@ -75,6 +75,8 @@ POINTING = re.compile(r"(?:this|the current|the open) (device|environment|projec
 NUMBERED = re.compile(r"#(\d+)[ :.,-]+(.+)")
 IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request)-[a-z0-9]+")
 
+NO_DESCRIPTION = "Filed with a title only. It has no description."
+
 MOST_ROWS = 8
 MOST_TEXTS = 3
 TITLE_BYTES = 192
@@ -202,7 +204,8 @@ def brief(answer, offset=0):
 
 class Side:
     def __init__(self, use):
-        self.use = use
+        self.names = {}  # What each ID that Build has listed in this conversation is the name of.
+        self.use = self.remembering(use)
         self.places = []
         self.revisions = {}  # The revision of each review as last read in this conversation, by task.
 
@@ -212,8 +215,16 @@ class Side:
     def with_use(self, use):
         """The same side, with what it remembers, for a call that reaches Build in its own way."""
         side = copy.copy(self)
-        side.use = use
+        side.use = self.remembering(use)
         return side
+
+    def remembering(self, use):
+        async def remembered(called, arguments):
+            answer = await use(called, arguments)
+            listed = [*(answer.get("rows") or []), *(answer.get("choices") or [])]
+            self.names.update({row["id"]: row["name"] for row in listed if isinstance(row, dict) and "id" in row and "name" in row})
+            return answer
+        return remembered
 
     async def do(self, name, arguments, said=None):
         """What one of the seven tools finds or does, as a short answer for the model."""
@@ -326,7 +337,12 @@ class Side:
 
     # Opening
     async def open(self, given, _=None):
-        name, kind = given["name"], given.get("kind")
+        """Says the name of what was opened by its ID, because the model may have picked another's."""
+        answer = await self.opened(given["name"], given.get("kind"))
+        name = self.names.get(given["name"])
+        return {**answer, "name": name} if name and "error" not in answer else answer
+
+    async def opened(self, name, kind):
         if kind == "request" or identity(name) == "request":
             return await self.looked_up("open_request", "request", name)
         if kind == "review":
@@ -343,7 +359,8 @@ class Side:
     async def create_task(self, given, said):
         title, body = title_of(given["task"]), said or given["task"]
         wanted = {"title": title, "body": body} if body != title else {"title": title}
-        return await self.use("create_task", {**wanted, **({"project": given["project"]} if "project" in given else {})})
+        answer = await self.use("create_task", {**wanted, **({"project": given["project"]} if "project" in given else {})})
+        return {key: value for key, value in answer.items() if value != NO_DESCRIPTION}
 
     async def answer_request(self, given, _):
         return await self.use("answer_request", {"request": given["name"], "text": given["answer"]})

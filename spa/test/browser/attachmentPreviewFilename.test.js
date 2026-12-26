@@ -5,11 +5,16 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 const MODULES = { lightbox: "src/core/threadAttachmentLightbox.js" };
 const { withPage } = await useLayoutSession([], [Object.values(MODULES)]);
 const icon = await readFile(new URL("../../public/icon-192.png", import.meta.url), "base64");
+const inter = await readFile(new URL("../../node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2", import.meta.url), "base64");
 const longName = "Screenshot 2026-12-26 at 11.58.42 AM — attachment preview for the Saturday release.png";
 const controls = ".thread-lightbox-count, .thread-lightbox-action, .thread-lightbox-step, .thread-lightbox-close";
 
 async function openImage(page, basePath, theme, action, image = icon) {
-  await mountLayout(page, '<main><button type="button">Open image attachment</button></main>', { basePath });
+  await mountLayout(page, '<main><button type="button">Open image attachment</button></main>', {
+    basePath,
+    styles: `@font-face { font-family:Inter; font-weight:500; src:url(data:font/woff2;base64,${inter}) format("woff2"); }`,
+  });
+  await page.evaluate(() => document.fonts.load("500 13px Inter"));
   await loadBrowserModules(page, MODULES, basePath);
   await page.evaluate(({ theme, image, longName, action }) => {
     document.documentElement.dataset.theme = theme;

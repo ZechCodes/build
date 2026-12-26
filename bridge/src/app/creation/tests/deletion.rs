@@ -32,7 +32,12 @@ fn deletion_cancels_stuck_creation_only_on_fresh_confirmation() {
         .unwrap();
     let stale = confirmed(&preview(&f, "proj-1"));
     let lease = f.state.lock().unwrap().claim_project_filesystem("proj-1");
-    assert!(preview(&f, "proj-1")["confirmation"].is_null());
+    let busy = preview(&f, "proj-1");
+    assert!(busy["confirmation"].is_null());
+    assert_eq!(busy["workspaces"][0]["provisioning"], true);
+    assert_eq!(busy["workspaces"][0]["id"], workspace);
+    assert!(busy["blockers"][0].as_str().unwrap().contains("settlement"));
+    assert_eq!(busy["cancelled_creations"], 0);
     assert!(f
         .state
         .lock()

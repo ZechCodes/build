@@ -146,7 +146,6 @@ fn deletion_preview_waits_for_provisioning_and_filesystem_claims() {
     let busy = preview(&mut app, &id);
     assert_eq!(busy["retryable"], true);
     assert!(busy["confirmation"].is_null());
-    drop(lease);
     let mut record = app.workspaces.get(&ws).unwrap().clone();
     record.status = crate::workspace::WorkspaceStatus::Provisioning;
     crate::workspace::persist_review_workspace(&record).unwrap();
@@ -159,4 +158,84 @@ fn deletion_preview_waits_for_provisioning_and_filesystem_claims() {
     assert!(blocked["confirmation"].is_null());
     assert_eq!(app.handle(req("project.delete", params))["ok"], false);
     assert!(record.root.exists());
+    drop(lease);
+    // A stale provisioning label, with no live writer or pending journal.
+    let stalled = preview(&mut app, &id);
+    assert_eq!(stalled["workspaces"][0]["unchecked"], true);
+    call(&mut app, "project.delete", confirm(&stalled));
+    assert!(!record.root.exists());
+}
+
+#[test]
+fn deletion_preview_after_interrupted_provisioning_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, mut app, id) = tracked(root.path());
+    let ws = workspace(&mut app, &id, "Interrupted");
+    let mut record = app.workspaces.get(&ws).unwrap().clone();
+    record.status = crate::workspace::WorkspaceStatus::Provisioning;
+    crate::workspace::persist_review_workspace(&record).unwrap();
+    let config = root.path().join("config.json");
+    app.config_path = Some(config.clone());
+    app.persist();
+    drop(app);
+    let mut app = rooted(root.path())
+        .with_config(config)
+        .unwrap()
+        .with_task_store(root.path().join("store"))
+        .unwrap();
+    let fresh = preview(&mut app, &id);
+    assert_eq!(fresh["workspaces"][0]["id"], ws);
+    call(&mut app, "project.delete", confirm(&fresh));
+    assert!(!record.root.exists());
+}
+
+#[test]
+fn deletion_preview_rechecks_commits_and_respects_independent_git_locks() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, mut app, id) = tracked(root.path());
+    let ws = workspace(&mut app, &id, "Linked");
+    let path = app.workspaces.get(&ws).unwrap().directories[0].path.clone();
+    let before = confirm(&preview(&mut app, &id));
+    git_in(&path, &["commit", "--allow-empty", "-m", "Only here"]);
+    let refused = app.handle(req("project.delete", before));
+    assert_eq!(refused["ok"], false, "{refused}");
+    let after = preview(&mut app, &id);
+    assert_eq!(after["workspaces"][0]["unique_commits"], 1, "{after}");
+    let source = app.projects.get(&id).unwrap().repo_path.clone();
+    git_in(&source, &["worktree", "lock", path.to_str().unwrap()]);
+    let blocked = preview(&mut app, &id);
+    assert!(
+        blocked["blockers"].to_string().contains("Git lock"),
+        "{blocked}"
+    );
+    assert!(blocked["confirmation"].is_null());
+    assert_eq!(
+        app.handle(req("project.delete", confirm(&after)))["ok"],
+        false
+    );
+    assert!(path.is_dir());
+}
+
+#[test]
+fn deletion_preview_keeps_external_checkouts_and_their_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, mut app, id) = tracked(root.path());
+    let managed = workspace(&mut app, &id, "Managed");
+    let mut adopted = app.workspaces.get(&managed).unwrap().clone();
+    let external = crate::git_fixture::init_repo_named(root.path(), "external");
+    let file = external.join("uncommitted");
+    std::fs::write(&file, "keep").unwrap();
+    adopted.id = "outside".into();
+    adopted.name = "External".into();
+    adopted.root = external.clone();
+    adopted.managed = false;
+    adopted.directories[0].path = external.clone();
+    app.workspaces.install_shared_workspace(std::sync::Arc::new(adopted));
+    let snap = preview(&mut app, &id);
+    assert!(snap["kept_paths"].as_array().unwrap().contains(&json!(external)));
+    let rows = snap["workspaces"].as_array().unwrap();
+    let row = rows.iter().find(|r|r["id"] == "outside").unwrap();
+    assert_eq!(row["unsaved_files"],0);
+    call(&mut app, "project.delete", confirm(&snap));
+    assert_eq!(std::fs::read_to_string(file).unwrap(),"keep");
 }

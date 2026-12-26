@@ -186,3 +186,19 @@ fn project_deletion_run_roots_on_retry_come_from_the_recorded_plan() {
     call(&mut app, "project.delete", params);
     assert!(!checkout.exists());
 }
+
+#[test]
+fn deletion_preview_includes_legacy_checkout_and_refuses_a_linked_root() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, id) = tracked(root.path());
+    let checkout = run_only_checkout(&mut app, &id);
+    let params = json!({"project_id":id});
+    let first = call(&mut app, "project.delete_preview", params.clone());
+    assert_eq!(first["workspaces"][0]["unchecked"], true, "{first}");
+    let outside = root.path().join("outside");
+    std::fs::rename(&checkout, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &checkout).unwrap();
+    let later = call(&mut app, "project.delete_preview", params);
+    assert!(later["confirmation"].is_null(), "{later}");
+    assert!(outside.exists());
+}

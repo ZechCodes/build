@@ -1,0 +1,146 @@
+use super::*;
+
+fn receipts(f: &Fixture) -> Vec<String> {
+    let mut app = f.state.lock().unwrap();
+    app.comment_reads.flush_for_test();
+    let page = app.handle(req("tasks.get", json!({"task_id":f.task})));
+    page["result"]["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            entry["readers"].as_array().is_some_and(|readers| {
+                readers
+                    .iter()
+                    .any(|reader| reader["agent_id"] == f.agent && reader["read_at"].is_string())
+            })
+        })
+        .map(|entry| entry["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_only_for_successful_full_mcp_answers() {
+    let f = Fixture::new();
+    let first = history_reviews::comment(&f);
+    let second = history_reviews::comment(&f);
+    let turns = f.held_turns().await;
+    let mut invalid = f.frame(f.get());
+    invalid["session_token"] = json!("invalid");
+    assert_eq!(f.reply(invalid).await["ok"], false);
+    let list = BridgeAction::TrackerListTasks {
+        state: None,
+        status: None,
+        label: None,
+        limit: Some(1),
+        cursor: None,
+    };
+    assert_eq!(f.reply(f.frame(list)).await["ok"], true);
+    assert!(
+        receipts(&f).is_empty(),
+        "task rows and app reads carry no agent receipt"
+    );
+    let single = BridgeAction::TrackerReadComment {
+        comment_id: second.clone(),
+    };
+    assert_eq!(f.reply(f.frame(single)).await["ok"], true);
+    assert_eq!(receipts(&f), [second.clone()]);
+    assert_eq!(f.reply(f.frame(f.get())).await["ok"], true);
+    let read = receipts(&f);
+    assert_eq!(read.len(), 2);
+    assert!(read.contains(&first) && read.contains(&second));
+    drop(turns);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_skip_a_socket_closed_before_the_response() {
+    let f = Fixture::new();
+    history_reviews::comment(&f);
+    let (mut client, daemon) = tokio::net::UnixStream::pair().unwrap();
+    client
+        .write_all(format!("{}\n", f.frame(f.get())).as_bytes())
+        .await
+        .unwrap();
+    drop(client);
+    handle_done_stream(f.state.clone(), daemon, f.plane.clone()).await;
+    assert!(receipts(&f).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_for_the_assigners_returned_timeline() {
+    let f = Fixture::new();
+    let id = history_reviews::comment(&f);
+    {
+        // A waiting assignment still returns a timeline but starts no agent.
+        let mut app = f.state.lock().unwrap();
+        let blocker = super::super::tracker::filed(&mut app, &f.project, "prerequisite");
+        let answer = app.handle(req(
+            "tasks.waiting_on.add",
+            json!({"task_id":f.task,"waiting_on":[blocker["id"]]}),
+        ));
+        assert_eq!(answer["ok"], true, "{answer}");
+        app.delivery_queue.clear_queued();
+    }
+    let action = BridgeAction::TrackerAssignTask {
+        task_id: f.task.clone(),
+        assignee: json!({"kind":"new_project_agent","agent_name":"Waiting worker"}),
+        note: None,
+        track: None,
+    };
+    let answer = f.reply(f.frame(action)).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["result"]["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == id));
+    assert_eq!(receipts(&f), [id]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_from_alerts_require_the_whole_body() {
+    let f = Fixture::new();
+    let full_id = {
+        let mut app = f.state.lock().unwrap();
+        let who = super::super::tracker_tools::coding_agent(&mut app, &f.project, "Writer");
+        let changed = app.handle(req(
+            "tasks.set_level",
+            json!({"task_id":f.task, "level":"muted"}),
+        ));
+        assert_eq!(changed["ok"], true, "{changed}");
+        let mut post = |body: &str| {
+            super::super::tracker_tools::call(
+                &mut app,
+                &who,
+                BridgeAction::TrackerCommentTask {
+                    task_id: f.task.clone(),
+                    body: body.into(),
+                    refs: vec![],
+                    attachments: vec![],
+                    track: None,
+                    alert: Some(crate::alert::AlertDraft::ask()),
+                },
+            )
+            .unwrap()
+        };
+        post("First line\nOther words hidden from the alert.");
+        let full = post("Whole comment");
+        app.delivery_queue.clear_queued();
+        full["comment"]["id"].as_str().unwrap().to_owned()
+    };
+    let action = BridgeAction::ListAlerts {
+        held: true,
+        agent_id: None,
+        task_id: Some(f.task.clone()),
+        all: false,
+        cursor: None,
+    };
+    let answer = f.reply(f.frame(action)).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(
+        answer["result"]["alerts"].as_array().unwrap().len(),
+        2,
+        "{answer}"
+    );
+    assert_eq!(receipts(&f), [full_id]);
+}

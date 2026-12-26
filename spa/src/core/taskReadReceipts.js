@@ -34,7 +34,7 @@ export function commentStampHtml({ readers, key }, time, surface = "task") {
 // A native popover floats above the sticky header and handles Escape and taps
 // outside the list. Touch pointerover precedes a tap and isn't a hover.
 export function mountReadReceipts(host) {
-  const controller = new AbortController();
+  const controller = new host.ownerDocument.defaultView.AbortController();
   const options = { signal: controller.signal };
   const open = event => {
     const button = event.target.closest(".task-read-receipt");

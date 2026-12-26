@@ -65,12 +65,14 @@ function workspaceLoss(row) {
 }
 
 function lossButton(workspaces) {
-  if (workspaces.some(unchecked)) return "Delete project and lose work";
-  for (const [key, label] of [["unsaved_files", "unsaved file"], ["unique_commits", "commit"], ["open_reviews", "open review"]]) {
-    const amount = workspaces.reduce((sum, row) => sum + row[key], 0);
-    if (amount) return `Delete project and lose ${count(amount, label)}`;
-  }
-  return "Delete project";
+  if (workspaces.some(unchecked)) return "Delete project and lose unchecked work";
+  const total = key => workspaces.reduce((sum, row) => sum + row[key], 0);
+  const files = total("unsaved_files"), commits = total("unique_commits"), reviews = total("open_reviews");
+  const losses = [];
+  if (files) losses.push(count(files, commits || reviews ? "file" : "unsaved file"));
+  if (commits) losses.push(count(commits, "commit"));
+  if (reviews) losses.push(count(reviews, "open review"));
+  return losses.length ? `Delete project and lose ${losses.join(", ")}` : "Delete project";
 }
 
 function workspaceSummary(workspaces) {
@@ -93,10 +95,22 @@ function retainedHistory(project, archive) {
   return "Keep this project to retain its history.";
 }
 
+function blockersHtml(blockers, provisioning) {
+  if (!blockers.length) return "";
+  const reasons = blockers.map(reason => `<p>${esc(reason)}</p>`).join("");
+  if (provisioning) return `<section class="deletion-wait" role="status">${reasons}</section>`;
+  return `<section class="deletion-blocked" role="alert"><h4>Deletion blocked</h4>${reasons}</section>`;
+}
+
+function interruptedCreations(amount) {
+  return validCount(amount) && amount > 0 ? `<p>Build will cancel ${count(amount, "interrupted creation")}.</p>` : "";
+}
+
 export function projectDeletionDetails(project, archive, snapshot) {
   const { workspaces, agents, tasks, conversations, kept_paths: paths, blockers, confirmation } = snapshot;
   if (![tasks, conversations].every(validCount)) throw new Error("Couldn’t check tasks and conversations. Try again.");
-  const blocked = blockers.map(reason => `<p>${esc(reason)}</p>`).join("");
+  const checked = workspaces.filter(row => !row.provisioning);
+  const provisioning = checked.length < workspaces.length;
   const stops = agents.length
     ? `<section><h4>Build will stop ${count(agents.length, "running agent")}</h4><p>${agents.map(row => esc(row.name || row.id)).join(", ")}</p></section>`
     : "";
@@ -104,13 +118,15 @@ export function projectDeletionDetails(project, archive, snapshot) {
     ? `<section><h4>Folders and checkouts you’ll keep</h4>${paths.map(path => `<code>${esc(path)}</code>`).join("")}</section>`
     : "";
   const summary = `<p>Build will permanently delete ${count(tasks, "task")}, ${count(conversations, "conversation")} and ${count(workspaces.length, "workspace")}, including all files in Build-managed workspaces.</p>`;
-  const details = `${blocked ? `<section class="deletion-blocked" role="alert"><h4>Deletion blocked</h4>${blocked}</section>` : ""}
-    ${workspaceSummary(workspaces)}
+  const details = `${blockersHtml(blockers, provisioning)}
+    ${workspaceSummary(checked)}
     ${stops}
+    ${interruptedCreations(snapshot.cancelled_creations)}
     ${summary}
     ${kept}
     <p class="deletion-note"><strong>This can’t be undone.</strong> ${retainedHistory(project, archive)}</p>`;
-  return { details, label: typeof confirmation === "string" && confirmation && !blocked ? lossButton(workspaces) : null };
+  const confirmed = typeof confirmation === "string" && confirmation && !blockers.length;
+  return { details, provisioning, label: confirmed || provisioning ? lossButton(checked) : null };
 }
 
 const progress = {

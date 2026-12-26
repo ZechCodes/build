@@ -30,6 +30,7 @@ async function mountSettings(page, basePath, hash, { archived = false, legacy = 
     window.__settingsTarget = target;
     window.__settingsWrites = [];
     window.__deletionPreview = preview;
+    if (!preview) await cache.writeCached({ ...address, entityId: "", kind: "workspaces" }, []);
     for (const kind of projects) await cache.writeCached({ ...address, entityId: "", kind }, [target, sibling]);
     await cache.writeCached(address, target);
     await cache.writeCached({ ...address, entityId: "sibling" }, sibling);
@@ -348,12 +349,22 @@ it("returns a deletion to Account Environments and leaves it for Inbox when its 
 }, 30_000);
 
 const clean = { id: "docs", name: "Docs", unsaved_files: 0, unique_commits: 0, open_reviews: 0, unchecked: false };
-const work = { ...clean, id: "nav", name: "Navigation", unsaved_files: 3, unique_commits: 2, open_reviews: 1 };
+const work = { ...clean, id: "nav", name: "Navigation", locked: true, unsaved_files: 3, unique_commits: 2, open_reviews: 1 };
+const projects = ["Billing", "Checkout", "Docs", "Accounts", "Activity", "Mobile", "Web", "Profile", "Dashboard", "Email"];
+const large = {
+  workspaces: projects.flatMap((name, index) => [
+    { ...clean, id: name, name: name + " redesign", unsaved_files: index % 3 + 1, unique_commits: 1 },
+    { ...clean, id: name + "-icons", name: name + " icons" },
+  ]),
+  kept_paths: projects.map(name => "/home/ava/projects/atlas/" + name.toLowerCase()),
+};
 const examples = {
   clean: { workspaces: [clean, { ...clean, id: "site", name: "Website" }] },
   changes: { workspaces: [clean, work] },
   running: { workspaces: [clean], agents: [{ id: "a", name: "Documentation editor" }] },
-  locked: { workspaces: [clean], blockers: ["Unlock Docs in Workspace settings before deleting this project."], confirmation: null },
+  provisioning: { workspaces: [{ ...clean, unchecked: true, provisioning: true }],
+    blockers: ["Docs is still being created. You can delete the project when it’s ready."], retryable: true, confirmation: null },
+  large,
 };
 
 for (const width of [320, 1280]) for (const theme of ["light", "dark"]) {
@@ -368,15 +379,17 @@ for (const width of [320, 1280]) for (const theme of ["light", "dark"]) {
         const dialog = page.getByRole("dialog", { name: "Delete Atlas?" });
         await dialog.getByText(/12 tasks/).waitFor();
         const confirm = dialog.locator("[data-confirm-ok]");
-        if (example === "locked") {
-          expect(await confirm.count()).toBe(0);
-          expect(await dialog.getByText(/Unlock Docs/).isVisible()).toBe(true);
+        if (example === "provisioning") {
+          expect(await confirm.isDisabled()).toBe(true);
+          expect(await dialog.getByText(/Docs is still being created/).isVisible()).toBe(true);
+          expect(await dialog.locator(".deletion-risk, [data-recheck]").count()).toBe(0);
         } else {
           expect(await confirm.isEnabled()).toBe(true);
         }
         if (example === "running") expect(await dialog.getByText(/Documentation editor/).isVisible()).toBe(true);
         if (example === "changes") {
-          expect(await confirm.textContent()).toContain("lose 3 unsaved files");
+          expect(await confirm.textContent()).toBe("Delete project and lose 3 files, 2 commits, 1 open review");
+          expect(await dialog.textContent()).toMatch(/Locked[\s\S]*unlock/i);
           expect(await dialog.textContent()).toMatch(/Navigation[\s\S]*2 commits[\s\S]*1 open review[\s\S]*Docs/);
         }
         await page.evaluate(() => Promise.all(document.getAnimations()
@@ -384,10 +397,53 @@ for (const width of [320, 1280]) for (const theme of ["light", "dark"]) {
           .map(animation => animation.finished.catch(() => {}))));
         expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
         await captureLayout(page, `delete-${example}-${width}-${theme}.png`);
+        if (example === "large") await checkScrolling(dialog);
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "detached" });
       }
       expect(await page.evaluate(() => window.__settingsWrites.length)).toBe(0);
+      await exerciseDeletion(page, { ...preview, ...examples.changes }, width, theme);
     }, { width, height: width === 320 ? 720 : 900, hasTouch: width === 320 });
-  }, 40_000);
+  }, 60_000);
+}
+
+async function checkScrolling(dialog) {
+  const content = dialog.locator(".deletion-body");
+  const buttons = dialog.locator(".deletion-actions");
+  const before = await buttons.boundingBox();
+  expect(await content.evaluate(node => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop > 0 && node.clientWidth >= node.scrollWidth;
+  })).toBe(true);
+  expect(await content.getByText(/\/email$/).evaluate(node =>
+    node.getBoundingClientRect().bottom <= node.closest(".project-deletion").querySelector(".deletion-actions").getBoundingClientRect().top)).toBe(true);
+  expect(await buttons.boundingBox()).toEqual(before);
+  expect(await buttons.evaluate(node => node.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+}
+
+async function exerciseDeletion(page, preview, width, theme) {
+  await page.evaluate(snapshot => { window.__deletionPreview = snapshot; }, preview);
+  await page.getByRole("button", { name: "Delete project…" }).click();
+  const dialog = page.locator(".project-deletion");
+  await dialog.locator("[data-confirm-ok]").click();
+  await writeCount(page, 1);
+  await page.evaluate(() => { window.__deletionPreview = { project_id: "p", phase: "removing_files", active: true }; });
+  await dialog.getByText(/Removing workspace files/).waitFor();
+  await captureLayout(page, `delete-progress-${width}-${theme}.png`);
+  await page.evaluate(() => { window.__deletionPreview = { project_id: "p", phase: "removing_history", active: false }; });
+  await settleWrite(page, {}, "The device ran out of disk space.");
+  const retry = dialog.getByRole("button", { name: /Retry deletion/ });
+  await retry.waitFor();
+  expect(await dialog.textContent()).toMatch(/workspace files were removed/);
+  await captureLayout(page, `delete-partial-${width}-${theme}.png`);
+  await retry.click();
+  await writeCount(page, 2);
+  const writes = await page.evaluate(() => window.__settingsWrites);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[0].params.confirmation).toBe("checked");
+  await page.evaluate(() => {
+    window.__deletedProject = true;
+    window.__finishSettingsWrite.resolve({ project_id: "p", deleted: true });
+  });
+  await dialog.waitFor({ state: "detached" });
 }

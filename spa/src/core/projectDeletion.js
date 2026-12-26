@@ -60,7 +60,7 @@ function previewDialog(project, saved, options) {
   const { host, signal, deviceId, callRpc, support, onSubmit, current } = options;
   return new Promise(resolve => {
     let submitted = false, deleted = false, timer, generation = 0;
-    let attempt = saved, retries = 0;
+    let attempt = saved, retries = 0, waitingDetails;
     const record = previewRecord(deviceId, callRpc, project.project_id);
     const modal = openModal({
       host, scrimId: "confirm-scrim", trap: true,
@@ -78,22 +78,33 @@ function previewDialog(project, saved, options) {
     signal?.addEventListener("abort", abort, { once: true });
     const visible = () => current() && !modal.isClosing();
     const title = modal.body.querySelector("h3");
-    title.textContent = `Delete ${project.name || "project"}?`;
+    let name = project.name || "project";
+    title.textContent = `Delete ${name}?`;
     const render = view => paint(modal.body, { ...view, close: modal.close, submitted });
 
+    function showPhase(snapshot, error) {
+      title.textContent = snapshot.active ? `Deleting ${name}…` : `Finish deleting ${name}`;
+      const details = deletionProgress(snapshot.phase, snapshot.active);
+      if (snapshot.active) {
+        render({ details, started: true });
+        timer = setTimeout(() => refresh(error), 1000);
+      } else {
+        render({ details, error, started: true, label: "Retry deletion", action: () => submit(attempt) });
+      }
+    }
+
     function show(snapshot, error) {
-      if (snapshot.project_name) title.textContent = `Delete ${snapshot.project_name}?`;
-      if (snapshot.phase) {
-        const details = deletionProgress(snapshot.phase, snapshot.active);
-        if (snapshot.active) {
-          render({ details, started: true });
-          timer = setTimeout(() => refresh(error), 1000);
-        } else {
-          render({ details, error, started: true, label: "Retry deletion", action: () => submit(attempt) });
-        }
+      if (snapshot.project_name) name = snapshot.project_name;
+      if (snapshot.phase) return showPhase(snapshot, error);
+      title.textContent = `Delete ${name}?`;
+      const { details, label, provisioning } = projectDeletionDetails(project, support.archive, snapshot);
+      if (provisioning) {
+        if (waitingDetails !== details) render({ details, label });
+        waitingDetails = details;
+        timer = setTimeout(() => refresh(), 1000);
         return;
       }
-      const { details, label } = projectDeletionDetails(project, support.archive, snapshot);
+      waitingDetails = undefined;
       const params = { ...saved, confirmation: snapshot.confirmation };
       const recheck = !label && snapshot.retryable && retries++ < 3;
       if (recheck) timer = setTimeout(() => refresh(error), 1000);
@@ -110,6 +121,7 @@ function previewDialog(project, saved, options) {
         const snapshot = await record.read();
         if (visible() && generation === ticket) show(snapshot, error);
       } catch (failure) {
+        waitingDetails = undefined;
         const message = [...new Set([error, failure.message].filter(Boolean))].join(" ");
         if (visible() && generation === ticket) render({ error: message, action: () => refresh() });
       }
@@ -128,6 +140,7 @@ function previewDialog(project, saved, options) {
       submitted = true;
       attempt = params;
       onSubmit?.();
+      title.textContent = `Deleting ${name}…`;
       render({ details: deletionProgress("checking", true) });
       const ticket = ++generation;
       timer = setTimeout(() => poll(ticket), 750);
@@ -150,25 +163,31 @@ function previewDialog(project, saved, options) {
 function paint(body, { details = "", error, action, label, close, submitted, recheck, started }) {
   const content = body.querySelector(".deletion-body");
   const actions = body.querySelector(".deletion-actions");
+  const offset = content.querySelector(".deletion-wait") ? content.scrollTop : 0;
   content.innerHTML = (error ? `<p class="deletion-blocked" role="alert">${esc(error)}</p>` : "") + details;
   if (recheck) content.insertAdjacentHTML("beforeend", '<p role="status" class="deletion-note">Checking again automatically…</p>');
-  content.scrollTop = 0;
+  content.scrollTop = content.querySelector(".deletion-wait") ? offset : 0;
   if (submitted) {
     actions.hidden = true;
     actions.replaceChildren();
     body.focus();
     return;
   }
+  paintActions(actions, { action, label, close, started });
+}
+
+function paintActions(actions, { action, label, close, started }) {
   actions.hidden = false;
   actions.innerHTML = '<button class="btn" data-confirm-cancel>Cancel</button>';
   const cancel = actions.firstElementChild;
   if (started) cancel.textContent = "Close";
   cancel.onclick = close;
-  if (action) {
+  if (action || label) {
     actions.insertAdjacentHTML("beforeend", label
       ? `<button class="btn primary danger" data-confirm-ok>${esc(label)}</button>`
       : '<button class="btn" data-recheck>Check again</button>');
-    actions.lastElementChild.onclick = action;
+    actions.lastElementChild.disabled = !action;
+    actions.lastElementChild.onclick = action || null;
   }
   cancel.focus({ preventScroll: true });
 }

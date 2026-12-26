@@ -9,7 +9,7 @@ import { modalDialogHtml, openModal } from "./modal.js";
 const CONFIRM_SCRIM_ID = "confirm-scrim";
 let closeAnchoredConfirm = null;
 
-function renderConfirmContent({ title, intro, warnings, actions, confirmLabel, cancelLabel, danger }) {
+function renderConfirmContent({ title, intro, warnings, actions, confirmLabel, cancelLabel, danger, scrollable }) {
   const introHtml = intro ? `<div class="sub">${esc(intro)}</div>` : "";
   const warningsHtml = warnings.length
     ? `<ul class="confirm-warnings">${warnings.map((warning) => `<li>${esc(warning)}</li>`).join("")}</ul>`
@@ -18,7 +18,8 @@ function renderConfirmContent({ title, intro, warnings, actions, confirmLabel, c
     ? `<ol class="confirm-steps">${actions.map((action) => `<li>${esc(action)}</li>`).join("")}</ol>`
     : "";
   const okClass = danger ? "btn primary danger" : "btn primary";
-  return `<h3>${esc(title)}</h3>` + introHtml + warningsHtml + stepsHtml +
+  const content = `<h3>${esc(title)}</h3>` + introHtml + warningsHtml + stepsHtml;
+  return (scrollable ? `<div class="confirm-preview-body" tabindex="0">${content}</div>` : content) +
     `<div class="row"><button class="btn" data-confirm-cancel>${esc(cancelLabel)}</button>` +
     `<button class="${okClass}" data-confirm-ok>${esc(confirmLabel)}</button></div>`;
 }
@@ -31,8 +32,9 @@ function confirmContentHtml({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   danger = false,
+  scrollable = false,
 } = {}) {
-  return renderConfirmContent({ title, intro, warnings, actions, confirmLabel, cancelLabel, danger });
+  return renderConfirmContent({ title, intro, warnings, actions, confirmLabel, cancelLabel, danger, scrollable });
 }
 
 /** Pure markup for the confirmation dialog. `actions` are the concrete steps
@@ -41,7 +43,7 @@ function confirmContentHtml({
  *  first, because they are the part that changes the answer. All strings
  *  escaped. */
 export function confirmModalHtml(opts) {
-  return modalDialogHtml(confirmContentHtml(opts));
+  return modalDialogHtml(confirmContentHtml(opts), { className: opts?.scrollable ? "confirm-preview" : "" });
 }
 
 /** Whether a confirm modal is currently on screen (sheet dismiss handlers
@@ -60,6 +62,7 @@ export function confirmAction(opts, { host, signal } = {}) {
     const { body, close, setVisible } = openModal({
       dialogHtml: confirmModalHtml(opts),
       scrimId: CONFIRM_SCRIM_ID,
+      trap: opts?.scrollable,
       host,
       onClose: () => {
         signal?.removeEventListener("abort", abort);

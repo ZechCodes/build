@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { createTaskReviewBatch, readTaskReviewDraft, submitVoiceReviewBatch } from "../src/core/taskReviewBatch.js";
+import { createTaskReviewBatch, readTaskReviewDraft, submitVoiceReviewBatch, voiceReviewPreview } from "../src/core/taskReviewBatch.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import { readUiRecord, writeUiRecord } from "../src/core/localUiStore.js";
 import { reviewBridge } from "./taskReviewBridgeFixture.js";
@@ -315,10 +315,13 @@ it("queues a voice review once and preserves edits made before acknowledgment", 
   const id = await normal.add({ body: "Check the first line", anchor });
   const held = await readTaskReviewDraft(scope);
   const choice = { summary: "Looks good", verdict: "approve", writeOperations };
+  const preview = voiceReviewPreview(scope, held, choice);
+  expect(preview.summary).toContain("[[#970:r2:all:dir:one:src/a.js#L3]]");
   const offers = await Promise.all([submitVoiceReviewBatch(scope, held, choice), submitVoiceReviewBatch(scope, held, choice)]);
   expect(offers).toContainEqual({ status: "verdict_queued", revision: 2 });
   expect(offers).toContainEqual({ error: "review_submission_pending" });
   expect(writeOperations.enqueueBatch).toHaveBeenCalledTimes(1);
+  expect(rows.map(({ params }) => params.body)).toEqual([...preview.pending, preview.summary]);
   await normal.edit(id, { body: "An edit made while the voice review was sending" });
   expect(rows.map(({ params }) => params.body)).toEqual([
     "Check the first line",

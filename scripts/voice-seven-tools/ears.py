@@ -12,6 +12,12 @@ STILL = .003       # Quieter than this is taken as silence.
 REST = 3.0         # After this much silence there is nothing left to hear, so it stops working until there is sound again...
 BEFORE = .5        # ...and then starts with the last half second.
 TELL = .2          # It says how far it is at least this often.
+READY = 1.5        # How much more readily it hears a word than it was trained to. At 0 it misses one in seven lone words such as "yeah".
+
+
+def hear_more(joint_net):
+    """Lowers the score of "no word", the last one of the last layer. With the scores being logarithms, 1 makes it e times less likely."""
+    joint_net[-1].bias.data[-1] -= READY
 
 
 def load(path):
@@ -27,6 +33,7 @@ def load(path):
         d.preserve_alignments = d.compute_timestamps = d.greedy.preserve_alignments = d.greedy.preserve_frame_confidence = False
         d.confidence_cfg = dict(preserve_frame_confidence=False)
     m.change_decoding_strategy(d)
+    hear_more(m.joint.joint_net)
     return m
 
 

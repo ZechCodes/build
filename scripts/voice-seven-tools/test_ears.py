@@ -39,6 +39,15 @@ class ListeningTest(unittest.TestCase):
         self.assertEqual(self.model.starts, 2)
 
 
+class ReadinessTest(unittest.TestCase):
+    def test_only_the_score_of_no_word_is_lowered(self):
+        import torch
+        layer = torch.nn.Linear(2, 3)
+        before = layer.bias.detach().clone()
+        ears.hear_more(torch.nn.Sequential(torch.nn.ReLU(), layer))
+        self.assertEqual([round(x, 4) for x in (layer.bias - before).tolist()], [0, 0, -ears.READY])
+
+
 class SoundsTest(unittest.TestCase):
     def pieces(self, *sounds): return b"".join(struct.pack("<I", len(sound)) + sound for sound in sounds)
 

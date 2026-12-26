@@ -1,0 +1,204 @@
+"""The seven tools against made-up answers of Build's app: `python -m unittest test_build_side`."""
+import unittest
+
+from build_side import NEEDS, SEVEN, Side
+
+MAP = ('The names, as JSON.\n{"devices":[{"name":"Goblin","environments":[{"name":"Garden","projects":["Garden","Tundra Backup"]}]},'
+       '{"name":"Beast","environments":[{"name":"Work","projects":["Orchard"]}]}]}')
+
+
+def row(ident, name, **more):
+    return {"id": ident, "name": name, "project": "Garden", "environment": "Garden", "device": "Goblin", **more}
+
+
+def found(*rows, **more):
+    return {"status": "looked_up", "total": len(rows), "rows": list(rows), **more}
+
+
+def no_match(*choices):
+    return {"error": "no_exact_match", "hint": "No task has that name.", "choices": list(choices)}
+
+
+class SideTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.calls, self.answers = [], {}
+        self.side = Side(self.use)
+        self.side.learn(MAP)
+
+    async def use(self, tool, arguments):
+        self.calls.append((tool, arguments))
+        answers = self.answers.get(tool, [{"status": "looked_up", "total": 0, "rows": []}])
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    async def check(self, tool, arguments, *calls, said=None):
+        """The Build calls that one call becomes, and its result."""
+        self.calls.clear()
+        result = await self.side.do(tool, arguments, said=said)
+        self.assertEqual(self.calls, list(calls))
+        return result
+
+    # Looking up
+    async def test_a_place_goes_where_build_takes_it(self):
+        for kind, place, call in (
+                ("agent", "Orchard", ("list_agents", {"project": "Orchard"})),
+                ("agent", "the Goblin device", ("list_agents", {"device": "Goblin"})),
+                ("task", "Garden", ("find_tasks", {"project": "Garden"})),
+                ("project", "Garden", ("list_projects", {"environment": "Garden"})),
+                ("task", "project-ab12", ("find_tasks", {"project": "project-ab12"})),
+                ("task", "this project", ("find_tasks", {"project": "this project"})),
+                ("workspace", "all projects", ("list_workspaces", {})),
+                ("task", "Orchid", ("find_tasks", {"project": "Orchard"})),
+                ("task", "Nowhere", ("find_tasks", {"project": "Nowhere"})),
+                ("project", "Orchard", ("list_projects", {"query": "Orchard"})),
+                ("device", None, ("list_devices", {}))):
+            with self.subTest(kind=kind, place=place):
+                await self.check("search", {"kind": kind, "place": place}, call)
+
+    async def test_a_status_is_put_in_the_words_of_its_kind(self):
+        await self.check("search", {"kind": "task", "status": "working"}, ("find_tasks", {"status": "in progress"}))
+        await self.check("search", {"kind": "agent", "status": "in progress"}, ("list_agents", {"status": "working"}))
+        await self.check("search", {"kind": "agent", "status": "idle", "offset": 8}, ("list_agents", {"status": "idle", "offset": 8}))
+        await self.check("search", {"kind": "project", "status": "done"}, ("list_projects", {}))
+
+    async def test_words_that_find_nothing_may_be_a_place(self):
+        await self.check("search", {"kind": "task", "words": "Orchard"},
+                         ("find_tasks", {"query": "Orchard"}), ("find_tasks", {"project": "Orchard"}))
+
+    async def test_a_search_needs_a_kind(self):
+        self.assertIn("kind", (await self.check("search", {}))["hint"])
+        self.assertIn("kind", (await self.check("search", {"kind": "banana"}))["hint"])
+
+    async def test_a_task_is_read_whole_and_anything_else_by_its_status(self):
+        self.answers = {"status": [found(row("task-1111", "Fix the gate", number=12))], "read_task": [{"status": "looked_up", "body": "It squeaks."}]}
+        result = await self.check("read", {"name": "#12"}, ("status", {"name": "#12"}), ("read_task", {"task": "task-1111"}))
+        self.assertEqual((result["id"], result["body"], result["project"]), ("task-1111", "It squeaks.", "Garden"))
+        await self.check("read", {"name": "#12", "what": "status"}, ("status", {"name": "#12"}))
+        await self.check("read", {"name": "request-1111"}, ("read_task", {"task": "request-1111"}))
+        self.answers = {"status": [found(row("agent-2222", "Mira"))]}
+        await self.check("read", {}, ("status", {}))
+        await self.check("read", {"name": "Mira", "what": "messages"}, ("recent_messages", {"agent": "Mira"}))
+        await self.check("read", {"name": "Goblin"}, ("list_environments", {"device": "Goblin"}))
+
+    async def test_a_task_that_cannot_be_read_still_has_its_status(self):
+        self.answers = {"status": [found(row("task-1111", "Fix the gate"))], "read_task": [{"error": "task_not_read", "hint": "Later."}]}
+        result = await self.side.do("read", {"name": "Fix the gate"})
+        self.assertEqual(result["rows"][0]["id"], "task-1111")
+
+    # Names that are nearly right
+    async def test_a_near_name_counts_for_looking_up_and_opening_only(self):
+        near = no_match({"id": "task-1111", "name": "Fix the garden gate"}, {"id": "task-2222", "name": "Order seeds"})
+        self.answers = {tool: [near, {"status": "looked_up"}] for tool in ("status", "read_review", "navigate")}
+        await self.check("read", {"name": "Fix the garden gait"}, ("status", {"name": "Fix the garden gait"}), ("status", {"name": "task-1111"}))
+        result = await self.check("open", {"name": "Fix the garden gait"},
+                                  ("navigate", {"name": "Fix the garden gait"}), ("navigate", {"name": "task-1111"}))
+        self.assertEqual(result["name"], "Fix the garden gate")
+        for tool, arguments, call in (
+                ("send_message", {"agent": "Fix the garden gait", "message": "Go"}, ("send_instruction", {"agent": "Fix the garden gait", "text": "Go"})),
+                ("answer_request", {"name": "Fix the garden gait", "answer": "Yes"}, ("answer_request", {"request": "Fix the garden gait", "text": "Yes"})),
+                ("create_task", {"project": "Orchid", "task": "Prune"}, ("create_task", {"title": "Prune", "project": "Orchid"}))):
+            with self.subTest(tool=tool):
+                self.answers = {call[0]: [near]}
+                result = await self.check(tool, arguments, call)
+                self.assertEqual((result["error"], result["choices"]), ("no_exact_match", near["choices"]))
+
+    async def test_two_names_as_near_as_each_other_are_left_to_the_user(self):
+        near = no_match({"id": "task-1111", "name": "Paint gate one"}, {"id": "task-2222", "name": "Paint gate two"})
+        self.answers = {"navigate": [near]}
+        self.assertEqual((await self.check("open", {"name": "Paint gate"}, ("navigate", {"name": "Paint gate"})))["choices"], near["choices"])
+
+    # Opening
+    async def test_open(self):
+        self.answers = {"navigate": [{"status": "opened"}], "open_request": [{"status": "opened"}], "status": [found(row("task-1111", "Fix the gate"))],
+                        "read_review": [{"status": "looked_up", "revision": 3}]}
+        await self.check("open", {"name": "Mira", "kind": "chat"}, ("navigate", {"name": "Mira", "kind": "agent"}))
+        await self.check("open", {"name": "Fix the gate", "kind": "request"}, ("open_request", {"request": "Fix the gate"}))
+        await self.check("open", {"name": "request-1111"}, ("open_request", {"request": "request-1111"}))
+        await self.check("open", {"name": "Fix the gate", "kind": "review"}, ("status", {"name": "Fix the gate"}),
+                         ("read_review", {"task": "task-1111"}), ("navigate", {"name": "task-1111", "kind": "review", "revision": 3}))
+
+    # Sending and changing
+    async def test_the_users_own_words_are_sent_when_they_are_known(self):
+        await self.check("send_message", {"agent": "Mira", "message": "short"}, ("send_instruction", {"agent": "Mira", "text": "All of it"}), said="All of it")
+        await self.check("create_task", {"task": "Paint the gate"},
+                         ("create_task", {"title": "Paint the gate", "body": "Um, paint the gate"}), said="Um, paint the gate")
+
+    async def test_a_long_task_gets_a_short_title(self):
+        text = "Paint the gate green. Then oil it."
+        await self.check("create_task", {"task": text}, ("create_task", {"title": "Paint the gate green", "body": text}))
+        long = "é" * 300
+        await self.side.do("create_task", {"task": long})
+        title = self.calls[-1][1]["title"]
+        self.assertLessEqual(len(title.encode()), 192)
+        self.assertEqual(self.calls[-1][1]["body"], long)
+
+    async def test_what_is_missing_is_asked_for_and_nothing_is_sent(self):
+        for tool, arguments, missing in (("send_message", {"message": "Go"}, "agent"), ("send_message", {"agent": "Mira", "message": " "}, "message"),
+                                         ("answer_request", {"answer": "Yes"}, "name"), ("submit_verdict", {"verdict": "approve"}, "task"),
+                                         ("create_task", {}, "task"), ("open", {}, "name")):
+            with self.subTest(tool=tool):
+                result = await self.check(tool, arguments)
+                self.assertEqual(result["error"], "incomplete")
+                self.assertIn(missing, result["hint"])
+
+    # Reviews
+    async def test_a_verdict_is_for_the_revision_that_was_read(self):
+        self.answers = {"status": [found(row("task-1111", "Fix the gate"))], "read_review": [{"status": "looked_up", "revision": 3}, {"status": "looked_up", "revision": 4}],
+                        "submit_verdict": [{"status": "verdict_sent"}]}
+        await self.check("read", {"name": "#12", "what": "review"}, ("status", {"name": "#12"}), ("read_review", {"task": "task-1111"}))
+        await self.check("submit_verdict", {"task": "Fix the gate", "verdict": "approve"}, ("status", {"name": "Fix the gate"}),
+                         ("submit_verdict", {"task": "task-1111", "revision": 3, "verdict": "approve"}))
+
+    async def test_a_verdict_on_an_unread_review_reads_it_first(self):
+        self.answers = {"read_review": [{"status": "looked_up", "revision": 4}], "submit_verdict": [{"status": "verdict_sent"}]}
+        await self.check("submit_verdict", {"task": "task-1111", "verdict": "reject"}, ("read_review", {"task": "task-1111"}),
+                         ("submit_verdict", {"task": "task-1111", "revision": 4, "verdict": "reject"}))
+
+    async def test_no_review_means_no_verdict(self):
+        self.answers = {"read_review": [{"error": "no_review", "hint": "No review."}]}
+        self.assertEqual((await self.check("submit_verdict", {"task": "task-1111", "verdict": "approve"}, ("read_review", {"task": "task-1111"})))["error"], "no_review")
+
+    async def test_a_verdict_never_goes_to_a_near_name(self):
+        near = no_match({"id": "task-1111", "name": "Fix the garden gate"})
+        self.answers = {"status": [near], "read_review": [near]}
+        result = await self.check("submit_verdict", {"task": "Fix the garden gait", "verdict": "approve"},
+                                  ("status", {"name": "Fix the garden gait"}), ("read_review", {"task": "Fix the garden gait"}))
+        self.assertEqual(result["error"], "no_exact_match")
+
+    async def test_a_task_and_its_workspace_may_share_a_name(self):
+        self.answers = {"status": [{"error": "ambiguous", "hint": "Which?", "choices": [row("workspace-1111", "Gate"), row("task-1111", "Gate")]}],
+                        "read_review": [{"status": "looked_up", "revision": 2}]}
+        await self.check("read", {"name": "Gate", "what": "review"}, ("status", {"name": "Gate"}), ("read_review", {"task": "task-1111"}))
+
+    # What the model is told
+    async def test_a_long_list_is_cut_and_says_so(self):
+        self.answers = {"list_agents": [found(*(row(f"agent-{n:04}", f"Agent {n}", device="Goblin") for n in range(20)), note="4 finished ones are left out.")]}
+        result = await self.side.do("search", {"kind": "agent", "offset": 10})
+        self.assertEqual((len(result["rows"]), result["next_offset"]), (8, 18))
+        self.assertEqual(result["note"], "2 more not shown. Ask again with offset 18. 4 finished ones are left out.")
+        self.assertEqual((result["project"], result["device"]), ("Garden", "Goblin"))
+        self.assertEqual(result["rows"][0], {"id": "agent-0000", "name": "Agent 0"})
+
+    async def test_a_note_about_the_rest_is_replaced(self):
+        self.answers = {"list_agents": [{**found(*(row(f"agent-{n:04}", "A") for n in range(12))), "total": 30, "next_offset": 12, "note": "18 more not shown. Ask again with offset 12."}]}
+        result = await self.side.do("search", {"kind": "agent"})
+        self.assertEqual((result["note"], result["next_offset"]), ("22 more not shown. Ask again with offset 8.", 8))
+
+    async def test_requests_are_never_cut(self):
+        self.answers = {"list_requests": [found(*(row(f"request-{n:04}", "A", request="May I?") for n in range(12)))]}
+        self.assertEqual(len((await self.side.do("search", {"kind": "request"}))["rows"]), 12)
+
+    async def test_hints_name_the_seven_tools(self):
+        self.answers = {"answer_request": [{"error": "request_ended", "hint": "Use list_requests, then use read_task with its ID."}]}
+        result = await self.side.do("answer_request", {"name": "Gate", "answer": "Yes"})
+        self.assertEqual(result["hint"], "Use search, then use read with its ID.")
+
+    async def test_every_tool_is_done_and_every_need_is_a_tool_of_build(self):
+        self.assertEqual({t["name"] for t in SEVEN}, set(NEEDS))
+        for tool in SEVEN:
+            self.assertTrue(callable(getattr(self.side, tool["name"])))
+        self.assertEqual((await self.side.do("banana", {}))["error"], "invalid_arguments")
+        self.assertEqual((await self.side.do("search", ["no"]))["error"], "incomplete")
+
+
+if __name__ == "__main__":
+    unittest.main()

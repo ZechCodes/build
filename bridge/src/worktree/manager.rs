@@ -46,8 +46,18 @@ impl WorktreeManager {
     }
 
     pub(crate) fn with_rift_registry_root(mut self, registry_root: impl Into<PathBuf>) -> Self {
-        self.rift = RiftBackend::with_registry_root(&self.worktrees_root, registry_root);
+        self.rift = RiftBackend::with_project_registry_root(&self.worktrees_root, registry_root);
         self
+    }
+
+    pub(super) fn lock_rift_checkout(
+        &self,
+        isolation: Isolation,
+    ) -> Result<Option<std::fs::File>, WorktreeError> {
+        if isolation == Isolation::Rift {
+            return self.rift.lock_git_checkout(&self.repo_path);
+        }
+        Ok(None)
     }
 
     /// Every removal of a workspace's checkout passes the roots the bridge

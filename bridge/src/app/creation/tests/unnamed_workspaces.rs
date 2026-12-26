@@ -130,7 +130,7 @@ fn older_and_adopted_workspace_records_are_already_named() {
         .is_none());
 }
 
-fn git_source_fixture() -> Fixture {
+pub(super) fn git_source_fixture() -> Fixture {
     let f = Fixture::new();
     {
         let app = f.state.lock().unwrap();

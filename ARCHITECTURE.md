@@ -4641,6 +4641,25 @@ destination, and no MCP tool reaches it.
   event: `spa/src/core/riftInstall.js` polls while an attempt runs, then pulls
   `settings.get` into the cache. The isolation preference is never written.
 
+**Shared Rift sources.** Rift 0.0.13 writes the registry row ID in the
+source's `.rift` marker. Build still uses a separate `.rift/registry.sqlite`
+under each project's checkouts. On first use of a marked source in another
+project, Build matches the ID and canonical path to a root row in a Build
+registry and inserts just that root row into the receiving registry. The
+write checks the pinned schema and runs under a source lock in a SQLite
+transaction. Existing checkouts and markers keep their original format, so
+older bridges can open workspaces created after this change. Each project's
+Rift list, removal and garbage collection use its private registry. Project
+deletion and its journal continue to use the recorded project registry.
+
+A cache of verified source registrations beside the project checkouts
+survives deletion. Build can look for proof in the private registries when
+it cannot read this cache. Ordinary initialization continues through the
+installed Rift even if its registry format differs from the pinned schema.
+The creation wizard checks inherited and added sources before publishing
+the new project. A marker with no matching Build record
+refuses Rift without changing the source or its registry.
+
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in
 `bridge/src/isolation/directory.rs` directly. That function makes a plain copy

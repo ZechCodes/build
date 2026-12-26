@@ -1016,7 +1016,7 @@ const sourceFingerprintParts = {
   "core/taskTimelinePages.js": ["c150fecd", "4e29697a", "50598925", "dddc95ba", "1b47860c", "d37d1f4e", "0d0c5b8e", "e257814a"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
-  "core/createWorkspaceProgress.js": ["1ec61f87", "63a4d275", "fc371363", "93b0c6bf", "c5a02aa4", "e394f003", "c3af3e17", "a295b596"],
+  "core/createWorkspaceProgress.js": ["2576a6a6", "d55df676", "36776362", "276027ef", "a20b9e80", "23bd414f", "f03bbcd4", "90600f99"],
   // #1087: project and environment discards keep their existing methods/selectors,
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.

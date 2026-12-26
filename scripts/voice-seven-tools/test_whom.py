@@ -24,7 +24,7 @@ class WhomTest(unittest.TestCase):
             "Open the chart and tell Mira to stop.": ["Mira"], "Send a message to Shop builder.": ["Shop builder"],
             "Tell Build's agent to go on.": [agent + "Build"], "Tell the agent for Build Relay to go on.": [agent + "Build Relay"],
             "Tell Build to go on.": ["Build"], "Tell Build's agent on the Beast to go on.": [agent + "Build on The Beast"],
-            "Tell it to go on.": [], "Tell the other one to go on.": [], "Tell the agent working on the shop to stop.": [], "Tell the project agent to stop.": [],
+            "Tell it to go on.": [], "Tell the other one to go on.": [], "Tell the agent working on the shop to stop.": [], "Tell the project agent to stop.": ["the project agent"],
             "Tell Bill's agent to go on.": [], "Tell whoever draws the map to hurry.": [], "Tell the agent on Goblin to stop.": [], "What is Mira doing?": [],
             "Tell me what Mira said.": [], "Tell everyone to stop.": [],
         }.items():

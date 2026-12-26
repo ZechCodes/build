@@ -200,7 +200,7 @@ DENIES = re.compile(r"\b(not|never|nothing|no|unable|if|whether|before|once|when
 
 
 # There may be more to do than one call.
-AND_MORE = re.compile(r"\b(and|then|also|both|after that|as well)\b", re.I)
+AND_MORE = re.compile(r"\w\W+(and|then|also|both|after that|as well)\b", re.I)  # Not where it begins, as in "And let Mira know".
 # A task by its number, and nothing else to find it by.
 NUMBER = re.compile(r"(?:\b(?:task|number|review)\s+|#)(\d+)\b", re.I)
 OPEN_NUMBER = re.compile(r"(?:(?:please|can you|could you|now|okay|ok|and) )*(?:open|show me|go to|bring up|pull up)(?: up)? (?:the )?(?:(task|review)(?: for| of)?(?: task)?(?: number)?|number) #?(\d+)(?: please)?\W*", re.I)

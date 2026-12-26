@@ -909,10 +909,10 @@ class DoryModeTest(Conversation):
         await self.ask("What did Relay fixer say?")
         await self.ask("What did the agent say last?")
         self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Relay fixer"}))
-        self.replies |= {"Thanks": "You're welcome.", "What did": 'read("Project agent for Plum", "messages")'}
+        self.replies["Thanks"] = "You're welcome."
         await self.ask("Thanks.")
         await self.ask("What did the project agent say?")
-        self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Project agent for Plum"}))
+        self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Project agent for Pear on Workshop"}))
 
     async def test_the_project_agent_is_that_of_the_open_project_when_none_was_talked_about(self):
         self.answers |= {"recent_messages": {"error": "no_exact_match"}, "status": {"rows": [{"id": "project-1", "name": "Pear", "device": "Attic"}]}}

@@ -9,6 +9,8 @@ WHAT = (r"(?:to|that|if|whether|about|what|when|why|how|where|who|which|we|i|i'm
         r" [\w#]")
 WHO = r"(?!(?:me|us|for|about|if|whether|what|how)\b)(?:(?:the|my|an?) )?[\w#'-]+(?: [\w#'-]+)*?"
 LEAD = r"(?:(?:and|so|now|then|okay|ok|well|yes|no|please|just|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and) )*"
+# "Let Mira know that lunch is ready", as far as the message itself.
+PASSED_ON = re.compile(rf"\W*{LEAD.replace(' )*', r'[, ]+)*')}(?:let (?P<let>{WHO}) know(?: that)?|tell (?P<told>{WHO}) (?:that|to)),? (?P<rest>\S.*)", re.I | re.S)
 A_NOTE = r"(?:a |an? new |another )?(?:message|note)"
 SAYING = r"(?:that|saying|to say|asking|telling (?:it|him|her|them)) [\w#]"
 MESSAGE = re.compile(rf"{LEAD}(?:(?:tell|ask|message) (?P<told>{WHO}) {WHAT}|let (?P<let>{WHO}) know [\w#]"
@@ -53,6 +55,7 @@ def name_in(phrase, side):
     phrase = re.sub(r"^(?:the|my|an?) ", "", phrase, flags=re.I)
     if UNNAMED.fullmatch(phrase): return None
     if own := side.project_agent(phrase, by_project=False): return own
+    if phrase.lower() == "project agent": return "the project agent"
     if side.known(phrase, "project"): return phrase
     if phrase.lower().startswith("agent ") or re.search(r"'s (?:project )?agent\b|\bproject agent\b", phrase, re.I): return None
     if re.fullmatch(rf"(?:project )?(?:{NOUNS}) (?:on|in|at|from|for) .*", phrase, re.I): return None
@@ -159,6 +162,13 @@ def right_name(name, words, side, sent):
         return f"{name} on {device}" if device and not side.split(name)[1] else name
     if sent < len(meant): return meant[sent]
     return name if letters(name) in letters(words) and not side.known(name, "project") else None
+
+
+def repeated(text, words):
+    """The message itself, when the text of one begins with the request to pass it on; None if it doesn't."""
+    found, asked = PASSED_ON.fullmatch(text), MESSAGE.match(in_line(words))
+    if not found or not asked or letters(found["let"] or found["told"]) != letters(given(asked)): return None
+    return found["rest"][0].upper() + found["rest"][1:]
 
 
 def says_project(name, words, side):

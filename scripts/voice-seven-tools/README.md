@@ -25,7 +25,7 @@ work as they do today.
   Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py` decides when the
   user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off, `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py` is the bridge's side of the conversation.
 - `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question that
-  is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for.
+  is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for, and `chosen.py` remembers which of several agents with the same name the user meant.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox. `helpers.py` starts and watches the helpers.
 - `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
 

@@ -16,6 +16,7 @@ import hearing as H
 import needle_words as W
 import whom
 from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
+from chosen import Chosen
 from cut_off import cut_off
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from dory_calls import Pieces, names_given, parse, refusal, written
@@ -124,13 +125,14 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing):
+class DoryMode(Pointing, Chosen):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.helpers = note, helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers)
         self.lag = Lag(helpers)
         self.voice = Voice(self.line, helpers.speak, note)
         self.begin_pointing()
+        self.begin_choosing()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
@@ -504,7 +506,9 @@ class DoryMode(Pointing):
         left = picked(choices, r.text)
         if len(left) == 1:
             line = written(last.name, {**last.arguments, wanted: called(left[0], choices)})
-            return self.call_for(r, line, {**last.arguments, wanted: left[0]["id"]})
+            reply, calls = self.call_for(r, line, {**last.arguments, wanted: left[0]["id"]})
+            self.keep_choice(calls[0], asked=True)
+            return reply, calls
         last.outcome = {**last.outcome, "choices": left or choices}
         return self.say_itself(r, question(left)) if question(left) else None
 
@@ -520,7 +524,7 @@ class DoryMode(Pointing):
     def same_agent(self, r):
         """ "What did the project agent say?" is about the one just read about or sent to."""
         what, last = whom.asked_about_the_agent(r.text), self.memory.calls and self.memory.calls[-1]
-        if what and "project agent" in r.text.lower() and not any(map(about_an_agent, self.memory.calls)):
+        if what and "project agent" in r.text.lower() and not (last and about_an_agent(last) and self.is_of_a_project(self.name_in(last))):
             return self.call_for(r, written("read", {"name": "the project agent", "what": what}))
         if not what or not last or not self.just_before(last) or not about_an_agent(last): return None
         name, spoken = (self.side.agent_called_for(arguments[NAMED[last.name]]) for arguments in (last.arguments, parse(last.line)[2]))
@@ -711,7 +715,7 @@ class DoryMode(Pointing):
         first = not r.tried
         r.tried, r.sends = r.tried or tool != "say", r.sends or tool == "send_message"
         if arguments and not exactly:
-            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_place): put_right(r, call)
+            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.only_the_message): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
             for put_right in (self.by_screen, self.by_question): put_right(r, call)   # The IDs aren't for Dory.
@@ -800,6 +804,7 @@ class DoryMode(Pointing):
         if unknown(result): result = {**result, "choices": self.near(call, name, result.get("choices") or [])}
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
+        if "error" not in result: self.keep_choice(call)
         self.questions.learn([result, *(result.get("rows") or [])])
         return in_words(result)
 

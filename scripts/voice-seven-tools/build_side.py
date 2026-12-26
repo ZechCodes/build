@@ -355,7 +355,9 @@ class Side:
 
     def only_gives(self, device, words):
         """Is it the one device that the words name?"""
-        return [place["name"] for place in self.places if place["kind"] == "device" and self.gives(place["name"], words)] == [device]
+        return self.devices_in(words) == [device]
+
+    def devices_in(self, words): return [place["name"] for place in self.places if place["kind"] == "device" and self.gives(place["name"], words)]
 
     def as_named(self, name, words, named, sure=True):
         """The agent that a message is for, as the user's words name it, and a device in `name` that they don't give. `named`: they say who it is for. `sure`: and say it only once."""

@@ -6,9 +6,12 @@ from whom import A_NOTE, LEAD, WHO, in_line
 
 HESITATION = re.compile(r"(?: (?:um+|uh+|er+|erm))+$")
 # Something always follows these. "Plan A" is a name.
-OPEN_ENDED = re.compile(r"(?:.* )?(?:the|an|my|our|your|every|and|or|but|because|i'm|i'll|we're|we'll|(?<!plan )(?<!option )(?<!version )(?<!phase )(?<!part )(?<!team )(?<!group )a)")
+OPEN_ENDED = re.compile(r"(?:.* )?(?:the|an|my|our|your|every|and|or|but|because|i'm|(?:i'm|we're) going to|i'll|we're|we'll|(?<!plan )(?<!option )(?<!version )(?<!phase )(?<!part )(?<!team )(?<!group )a)")
 # A message or a name was still to come.
-NO_MESSAGE_YET = re.compile(rf"(?:.* )?(?:(?:tell|ask|message) {WHO} (?:to|that|if|whether)|let {WHO} know"
+# Whom a message is for, without any of the message itself.
+NOT_A_NAME = r"(?:that|is|was|are|were|it|it's|they|them|he|him|she|her|i|you|we|me|us|what|how|why|when|where|by|about|so|thanks|thank|sorry)"
+NAMED = rf"(?:(?:it|them|him|her)|(?!{NOT_A_NAME}\b)[\w#'-]+(?: (?!{NOT_A_NAME}\b)[\w#'-]+)*)"
+NO_MESSAGE_YET = re.compile(rf"(?:.* )?(?:(?:tell|ask|message) {NAMED} (?:to|that|if|whether)|let {WHO} know"
                             rf"|(?:{A_NOTE} to {WHO}|(?:send|write|leave) {WHO} {A_NOTE}) (?:that|saying|asking|to say)|(?:task|issue|bug|project) (?:called|named|titled))")
 TELL = re.compile(rf"{LEAD}(?:tell|ask) (?P<told>{WHO})")
 THEM = {"it", "him", "her", "them"}

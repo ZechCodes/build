@@ -87,9 +87,9 @@ it("does not treat the old shared rename flag as complete legacy ownership evide
 });
 
 it("releases independently named delete capabilities and persists them for settings", async () => {
-  await greet(["environments.delete", "projects.deleteTasks"]);
-  await vi.waitFor(async () => expect(await readEnvironmentSupport("dev-1")).toMatchObject({ deleteEnvironment: true, deleteProject: true }));
-  expect(capabilitiesOf({ api_version: "3.41.0", capabilities: ["project.delete", "environment.delete"] }).environments).toMatchObject({ deleteEnvironment: false, deleteProject: false });
+  await greet(["environments.delete", "projects.deleteTasks", "projects.deletePreview"]);
+  await vi.waitFor(async () => expect(await readEnvironmentSupport("dev-1")).toMatchObject({ deleteEnvironment: true, deleteProject: true, deletePreview: true }));
+  expect(capabilitiesOf({ api_version: "3.41.0", capabilities: ["project.delete", "environment.delete"] }).environments).toMatchObject({ deleteEnvironment: false, deleteProject: false, deletePreview: false });
 });
 
 it("keeps older complete legacy records usable, but a positive delete capability is environment evidence", () => {

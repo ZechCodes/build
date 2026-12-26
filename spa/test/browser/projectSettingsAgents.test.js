@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { useLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
@@ -11,9 +11,9 @@ const projectTask = "#/device/flow-device/project/p/tasks/task-7";
 const address = { deviceId: "flow-device", entityId: "p", kind: "project-settings" };
 const providers = ["claude", "claude_adk", "codex", "codex_app_server", "pi"];
 
-async function mountSettings(page, basePath, hash, { archived = false, legacy = false } = {}) {
-  await mountProjectFlow(page, basePath);
-  await page.evaluate(async ({ address, hash, providers, archived, legacy }) => {
+async function mountSettings(page, basePath, hash, { archived = false, legacy = false, preview = null, theme = "dark" } = {}) {
+  await mountProjectFlow(page, basePath, { theme });
+  await page.evaluate(async ({ address, hash, providers, archived, legacy, preview }) => {
     const { app, cache, contexts } = window.__layoutModules;
     const { record } = window.__flowDevices[address.deviceId];
     const sibling = { ...record, id: "sibling", project_id: "sibling", name: "Sibling", environment_id: "env" };
@@ -21,7 +21,7 @@ async function mountSettings(page, basePath, hash, { archived = false, legacy = 
     const thresholds = Object.fromEntries(providers.map((provider, index) => [provider, 150000 + index * 1000]));
     const inherited = Object.fromEntries(providers.map(provider => [provider, { tokens: 200000, source: { kind: "device" } }]));
     const effective = Object.fromEntries(providers.map(provider => [provider, { tokens: thresholds[provider], source: { kind: "project", id: "p" } }]));
-    const target = { ...record, name: "Cached Build", environment_id: "env", isolation: null,
+    const target = { ...record, name: preview ? "Atlas" : "Cached Build", environment_id: "env", isolation: null,
       archived_at: archived ? 123 : null, total_tasks: 8,
       isolation_default: "worktree", isolation_effective: "worktree",
       isolation_available: { rift: false, reason: "Rift CLI is missing" },
@@ -29,6 +29,7 @@ async function mountSettings(page, basePath, hash, { archived = false, legacy = 
     };
     window.__settingsTarget = target;
     window.__settingsWrites = [];
+    window.__deletionPreview = preview;
     for (const kind of projects) await cache.writeCached({ ...address, entityId: "", kind }, [target, sibling]);
     await cache.writeCached(address, target);
     await cache.writeCached({ ...address, entityId: "sibling" }, sibling);
@@ -39,7 +40,7 @@ async function mountSettings(page, basePath, hash, { archived = false, legacy = 
     window.__flowCall = async (deviceId, method, params) => {
       if (method === "session.hello" && !legacy) {
         const greeting = await call(deviceId, method, params);
-        return { ...greeting, capabilities: [...greeting.capabilities, "projects.archive", "projects.deleteTasks", "compaction.harnessThresholds"] };
+        return { ...greeting, capabilities: [...greeting.capabilities, "projects.archive", "projects.deleteTasks", "compaction.harnessThresholds", ...(preview ? ["projects.deletePreview"] : [])] };
       }
       if (method === "project.list" && deviceId === address.deviceId) {
         window.__heldProjectRefresh = true;
@@ -52,6 +53,8 @@ async function mountSettings(page, basePath, hash, { archived = false, legacy = 
     const context = contexts.contextFor(address.deviceId);
     const rpc = context.rpc;
     context.rpc = (method, params, options) => {
+      if (method === "workspace.list" && params?.project_id === "p") return Promise.resolve({ workspaces: [] });
+      if (method === "project.delete_preview") return Promise.resolve(window.__deletionPreview);
       if (!["project.archive", "project.restore", "project.set_compaction", "project.set_isolation", "project.delete"].includes(method)) {
         return rpc(method, params, options);
       }
@@ -62,7 +65,7 @@ async function mountSettings(page, basePath, hash, { archived = false, legacy = 
     app.App.gated = false;
     app.initRouter();
     app.render();
-  }, { address, hash, providers, archived, legacy });
+  }, { address, hash, providers, archived, legacy, preview });
 }
 
 const writeCount = (page, count) => page.waitForFunction(count => window.__settingsWrites.length === count, count);
@@ -343,3 +346,48 @@ it("returns a deletion to Account Environments and leaves it for Inbox when its 
     await page.waitForFunction(() => location.hash === "#/inbox" && window.__layoutModules.app.App.route.name === "inbox");
   }, { width: 1280, height: 800 });
 }, 30_000);
+
+const clean = { id: "docs", name: "Docs", unsaved_files: 0, unique_commits: 0, open_reviews: 0, unchecked: false };
+const work = { ...clean, id: "nav", name: "Navigation", unsaved_files: 3, unique_commits: 2, open_reviews: 1 };
+const examples = {
+  clean: { workspaces: [clean, { ...clean, id: "site", name: "Website" }] },
+  changes: { workspaces: [clean, work] },
+  running: { workspaces: [clean], agents: [{ id: "a", name: "Documentation editor" }] },
+  locked: { workspaces: [clean], blockers: ["Unlock Docs in Workspace settings before deleting this project."], confirmation: null },
+};
+
+for (const width of [320, 1280]) for (const theme of ["light", "dark"]) {
+  it(`reviews project deletion at ${width} px in ${theme}`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      const preview = { project_id: "p", agents: [], tasks: 12, conversations: 4, blockers: [],
+        kept_paths: ["/home/ava/projects/atlas", "/home/ava/checkouts/atlas-docs"], confirmation: "checked" };
+      await mountSettings(page, basePath, `${settings}/lifecycle`, { theme, preview });
+      for (const [example, values] of Object.entries(examples)) {
+        await page.evaluate(snapshot => { window.__deletionPreview = snapshot; }, { ...preview, ...values });
+        await page.getByRole("button", { name: "Delete project…" }).click();
+        const dialog = page.getByRole("dialog", { name: "Delete Atlas?" });
+        await dialog.getByText(/12 tasks/).waitFor();
+        const confirm = dialog.locator("[data-confirm-ok]");
+        if (example === "locked") {
+          expect(await confirm.count()).toBe(0);
+          expect(await dialog.getByText(/Unlock Docs/).isVisible()).toBe(true);
+        } else {
+          expect(await confirm.isEnabled()).toBe(true);
+        }
+        if (example === "running") expect(await dialog.getByText(/Documentation editor/).isVisible()).toBe(true);
+        if (example === "changes") {
+          expect(await confirm.textContent()).toContain("lose 3 unsaved files");
+          expect(await dialog.textContent()).toMatch(/Navigation[\s\S]*2 commits[\s\S]*1 open review[\s\S]*Docs/);
+        }
+        await page.evaluate(() => Promise.all(document.getAnimations()
+          .filter(animation => animation.effect.getTiming().iterations !== Infinity)
+          .map(animation => animation.finished.catch(() => {}))));
+        expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+        await captureLayout(page, `delete-${example}-${width}-${theme}.png`);
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "detached" });
+      }
+      expect(await page.evaluate(() => window.__settingsWrites.length)).toBe(0);
+    }, { width, height: width === 320 ? 720 : 900, hasTouch: width === 320 });
+  }, 40_000);
+}

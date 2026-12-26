@@ -243,3 +243,5 @@ fn deletion_preview_keeps_external_checkouts_and_their_changes() {
     call(&mut app, "project.delete", confirm(&snap));
     assert_eq!(std::fs::read_to_string(file).unwrap(), "keep");
 }
+
+mod git_loss;

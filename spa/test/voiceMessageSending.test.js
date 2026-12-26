@@ -10,7 +10,8 @@ import { setContextOffline } from "../src/core/deviceContexts.js";
 import { ACTION_TOOL_PLANS } from "../src/core/voiceAgent/actionTools.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
+import { slowly, timedTools } from "./voiceTimedTools.js";
 
 const bridge = useVoiceBridge();
 const TRANSPORTS = ["https", "webrtc"];
@@ -55,14 +56,16 @@ async function voiceOn(transport, { post, lookup, permission = "ask", preview = 
   const { agent: name, ...where } = place;
   const directory = { addressee: () => ({ row }), currentRow: async () => row, describe: () => ({ name, ...where }) };
   const report = vi.fn();
+  const takenBack = vi.fn();
+  const reportLate = Object.assign(vi.fn(() => takenBack), { takenBack });
   const run = createBuildVoiceDispatch({
     policy: (isCurrent) => createVoicePolicy({ isCurrent, read: () => settings }),
     prepare: (name, args, _, lifetime) => ACTION_TOOL_PLANS[name](args, directory, lifetime, {}),
-    preview, report, revision: () => 1,
+    preview, report, reportLate, revision: () => 1,
   });
-  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() };
+  const life = steadyCall();
   const send = () => ownRequests(run)({ name: "send_instruction", arguments: { agent: "Relay fixer", text } }, life);
-  return { context, posts, preview, report, send };
+  return { context, posts, preview, report, reportLate, run, send };
 }
 
 /** A confirmation that stays open until the test answers it. */
@@ -125,6 +128,80 @@ it.each([
   await expect(send()).resolves.toEqual(sent("unknown"));
   expect(posts).toHaveLength(1);
   expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }), sent("unknown"));
+});
+
+const mayHaveGone = { status: "unknown", hint: expect.stringMatching(/may have.*check/isu) };
+const ofTheChat = expect.objectContaining({ target: row.qualified });
+const instruction = ["send_instruction", { agent: "Relay fixer", text }];
+
+it.each(TRANSPORTS.flatMap((transport) => ["timeUp", "replaced"].map((cutShort) => [transport, cutShort])))(
+  "says a message sent over %s may have gone when its reply comes after %s", async (transport, cutShort) => {
+    const log = threadLog();
+    const slow = slowly(log.accept);
+    const { posts, report, reportLate, run } = await voiceOn(transport, { post: slow.answer, permission: "always" });
+    const tools = timedTools(run);
+    const answer = tools.call(...instruction);
+    await slow.asked;
+    expect(reportLate).not.toHaveBeenCalled();
+    tools[cutShort]();
+
+    await expect(answer).resolves.toEqual(mayHaveGone);
+    expect(reportLate).toHaveBeenCalledExactlyOnceWith(ofTheChat);
+    expect(report).not.toHaveBeenCalled();
+
+    slow.release();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(ofTheChat, sent("queued")));
+    expect(reportLate.takenBack).toHaveBeenCalledOnce();
+    expect(posts).toHaveLength(1);
+  });
+
+it.each(["timeUp", "hold"])("says on the page that a message was refused, when the bridge says so after %s", async (cutShort) => {
+  const slow = slowly(async () => ({}));
+  const { report, reportLate, run } = await voiceOn("https", { post: slow.answer, permission: "always" });
+  const tools = timedTools(run);
+  const answer = tools.call(...instruction);
+  await slow.asked;
+  tools[cutShort]();
+  await expect(answer).resolves.toEqual(mayHaveGone);
+  slow.release({ lost: refusal("conflict") });
+  await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(ofTheChat, { error: "message_not_sent" }));
+  expect(reportLate.takenBack).toHaveBeenCalledTimes(cutShort === "timeUp" ? 1 : 0);
+});
+
+it("leaves up what it said of a late message when nobody can tell whether it went", async () => {
+  const log = threadLog();
+  const slow = slowly(log.accept);
+  const { report, reportLate, run } = await voiceOn("https", { post: slow.answer, permission: "always", lookup: (params) => log.status(params, "uncertain") });
+  const tools = timedTools(run);
+  const answer = tools.call(...instruction);
+  await slow.asked;
+  tools.timeUp();
+  await expect(answer).resolves.toEqual(mayHaveGone);
+  slow.release({ lost: lostReply() });
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  expect(report).not.toHaveBeenCalled();
+  expect(reportLate).toHaveBeenCalledOnce();
+  expect(reportLate.takenBack).not.toHaveBeenCalled();
+});
+
+it.each(TRANSPORTS)("says a message waiting its turn over %s ran out of time, and never sends it", async (transport) => {
+  const log = threadLog();
+  const slow = slowly(log.accept);
+  const { context, posts, reportLate, run, send } = await voiceOn(transport, { post: slow.answer, permission: "always" });
+  const chat = context.chatRepository.controller({ ...row.target, threadGenerationRevision: 1 });
+  const queued = vi.spyOn(chat, "sendInOrder");
+  const first = send();
+  await slow.asked;
+  const tools = timedTools(run);
+  const answer = tools.call(...instruction);
+  await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(2));
+  tools.timeUp();
+  await expect(answer).resolves.toEqual({ error: "expired" });
+  slow.release();
+  await expect(first).resolves.toEqual(sent("queued"));
+  await Promise.allSettled(queued.mock.results.map(({ value }) => value));
+  expect(posts).toHaveLength(1);
+  expect(reportLate).not.toHaveBeenCalled();
 });
 
 it.each(TRANSPORTS.flatMap((transport) => ["conflict", "invalid_params", "unavailable", "not_found"].map((code) => [code, transport])))(

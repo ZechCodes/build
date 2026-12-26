@@ -16,7 +16,7 @@ vi.mock("../src/core/voiceAgent/dataReads.js", () => ({
 const target = { deviceId: "fixture-device", projectId: "fixture-project" };
 const row = { target, qualified: "Fixture project · Fixture machine" };
 const directory = { currentRow: async () => row, describe: () => ({ id: "project-1", name: "Fixture project", device: "Fixture machine" }) };
-const lifetime = { current: () => true };
+const lifetime = { current: () => true, sent: () => {} };
 const commit = async (effect) => effect();
 const receipt = { receipt_incarnation: "original-store", task: null };
 const filed = { ...receipt, task: { id: "created", number: 24 } };

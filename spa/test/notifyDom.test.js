@@ -3,7 +3,7 @@
 // expand to the full text; successes auto-dismiss; repeats dedupe with a count.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { notifyError, notifySuccess, dismissAllNotices } from "../src/core/notify.js";
+import { notifyError, notifySuccess, notifyUnsettled, dismissAllNotices } from "../src/core/notify.js";
 
 describe("notify DOM layer", () => {
   beforeEach(() => {
@@ -42,6 +42,18 @@ describe("notify DOM layer", () => {
     const notices = document.querySelectorAll("#notices .notice.error");
     expect(notices).toHaveLength(1);
     expect(notices[0].querySelector(".notice-summary").textContent).toContain("×3");
+  });
+
+  it("an unsettled error is a notice of its own, for the user or its owner to dismiss", () => {
+    const settle = notifyUnsettled("Outcome unknown", "Relay fixer");
+    notifyUnsettled("Outcome unknown", "Relay fixer");
+    notifyError("Outcome unknown", "Relay fixer");
+    expect(document.querySelectorAll("#notices .notice.error")).toHaveLength(3);
+    settle();
+    expect(document.querySelectorAll("#notices .notice.error")).toHaveLength(2);
+    document.querySelector("#notices .notice-x").click();
+    document.querySelector("#notices .notice-x").click();
+    expect(document.querySelector("#notices .notice")).toBeNull();
   });
 
   it("a success notice auto-dismisses after a few seconds", () => {

@@ -33,13 +33,13 @@ function createRequest() {
   const asked = new Set();
   const outcomes = [];
 
-  function start(key, run) {
+  function start(key, run, call) {
     const attempt = run().then((value) => {
       if (value.error) changes.delete(key);
       else outcomes.push(value.status);
       return value;
     }, (error) => { changes.delete(key); throw error; }).finally(() => changing.delete(attempt));
-    changes.set(key, attempt);
+    changes.set(key, { attempt, call });
     changing.add(attempt);
     return attempt;
   }
@@ -53,16 +53,19 @@ function createRequest() {
   const request = {
     calls: 0, running: new Set(), stopped: null,
     /** Make a change unless this request already made it. `parts` are the tool,
-     * what it acts on and its content. A try that failed can be made again. */
-    async change(parts, run) {
+     * what it acts on and its content. A try that failed can be made again. While
+     * `call` waits for the first try, it stands or falls with that one. */
+    async change(parts, run, call) {
       const key = JSON.stringify(parts.map(folded));
       for (;;) {
         const first = changes.get(key);
         if (first) {
-          const value = await first.catch(() => ({ error: "failed" }));
+          call.repeats(first.call);
+          const value = await first.attempt.catch(() => ({ error: "failed" }));
           if (!value.error) return repeated(value);
+          call.repeats(null);
         } else if (changes.size < REQUEST_LIMITS.changes) {
-          return start(key, run);
+          return start(key, run, call);
         } else if (changing.size) {
           await Promise.race([...changing].map((attempt) => attempt.catch(() => {})));
         } else {

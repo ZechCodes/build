@@ -11,7 +11,7 @@ let nextNoticeId = 1;
  *  kind+summary+detail notice already exists, with that notice's count
  *  incremented (dedupe for repeating failures like a polling RPC). */
 export function addNotice(list, { kind, summary, detail = "" }) {
-  const existing = list.find((n) => !n.actions && n.kind === kind && n.summary === summary && n.detail === detail);
+  const existing = list.find((n) => !n.owned && n.kind === kind && n.summary === summary && n.detail === detail);
   if (existing) return list.map((n) => (n === existing ? { ...n, count: n.count + 1 } : n));
   return [...list, { id: nextNoticeId++, kind, summary, detail, count: 1 }];
 }
@@ -164,10 +164,14 @@ export function notifyError(summary, detail = "") {
 /** Show recovery actions on a persistent notice until its owner resolves it. */
 export function notifyRecovery(summary, detail, actions) {
   const id = nextNoticeId++;
-  notices = [...notices, { id, kind: "error", summary, detail, actions, count: 1 }];
+  notices = [...notices, { id, kind: "error", summary, detail, actions, owned: true, count: 1 }];
   repaintNotices();
   return () => dismissById(id);
 }
+
+/** Show an error that may yet turn out otherwise. It stays until dismissed, by
+ *  the user or by the returned function. */
+export const notifyUnsettled = (summary, detail) => notifyRecovery(summary, detail);
 
 /** Show news that is neither a failure nor a result of what the user just did.
  *  It stays until dismissed; the returned function dismisses it. */

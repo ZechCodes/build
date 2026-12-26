@@ -30,9 +30,8 @@ class Ears:
 
 class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.before = {k: getattr(M, k) for k in ("PAUSE", "QUIET", "QUIET_WORDS", "PASSED_OVER", "CUT", "LOOKUP")}
-        M.CUT = .01
-        M.PAUSE, M.QUIET, M.QUIET_WORDS, M.PASSED_OVER, M.LOOKUP = .15, .5, .7, 1.2, 1.5
+        self.before = {k: getattr(M, k) for k in ("PAUSE", "QUIET", "QUIET_WORDS", "PASSED_OVER", "LOOKUP", "STILL", "STILL_WORDS", "APART")}
+        M.PAUSE, M.QUIET, M.QUIET_WORDS, M.PASSED_OVER, M.LOOKUP, M.STILL, M.STILL_WORDS = .15, .5, .7, 1.2, 1.5, .1, .35
         self.app, self.model, self.notes, self.answers = [], [], [], {}
         self.up, self.item, self.open_turn, self.last = 0, False, None, 0
         self.ears = Ears()
@@ -148,12 +147,35 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_muting_in_the_middle_of_a_word_drops_what_was_said(self):
         self.ears.chosen["Tell mira to stop."] = [call("send_message", agent="Mira", message="to stop")]
-        M.CUT = .5
         await self.say("tell mira to stop")
-        await self.mode.from_app(SILENCE)
+        for _ in range(10): await self.mode.from_app(SILENCE)
         self.ears.listener("tell mira to stop now", False)
         await asyncio.sleep(1)
         self.assertEqual(self.called(), [])
+
+    async def test_a_short_silence_between_words_is_not_muting(self):
+        self.ears.chosen["Tell mira to stop."] = [call("send_message", agent="Mira", message="to stop")]
+        self.answers["send_instruction"] = {"status": "queued"}
+        for _ in range(5): await self.mode.from_app(SOUND)
+        for _ in range(8): await self.mode.from_app(SILENCE)
+        await self.say("tell mira to stop")
+        await asyncio.sleep(1)
+        self.assertEqual([name for name, _ in self.called()], ["send_instruction"])
+
+    async def test_a_question_never_opens_a_page(self):
+        self.ears.chosen["What is mira doing?"] = [call("open", name="mira")]
+        await self.say("what is mira doing")
+        await asyncio.sleep(.6)
+        self.assertEqual([name for name, _ in self.called()], ["status"])
+
+    async def test_a_list_needle_is_unsure_of_is_looked_up_and_can_be_asked_for_elsewhere(self):
+        self.ears.held["Which tasks are in review?"] = [call("read", name="this project")]
+        await self.say("which tests are in review")
+        await asyncio.sleep(1)
+        await self.say("and on workshop")
+        await asyncio.sleep(1)
+        self.assertEqual([name for name, _ in self.called()], ["find_tasks"] * 2)
+        self.assertEqual([a.get("device") for _, a in self.called()], [None, "Workshop"])
 
     async def test_what_edgein_did_not_take_does_nothing_until_the_user_asks_for_an_answer(self):
         self.ears.chosen["Open task 7."] = [call("open", name="7")]
@@ -178,12 +200,67 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(stopped), 0 if self.mode.waits is None and not stopped else 1)
         self.assertIsNone(self.mode.waits)
 
+    async def test_an_opened_page_is_mentioned_after_edgein_said_it_cant(self):
+        self.ears.chosen["Open task 7."] = [call("open", name="7")]
+        self.answers["navigate"] = {"status": "opened"}
+        await self.say("open task seven", answer="I cannot open that directly.")
+        await asyncio.sleep(1)
+        self.assertEqual(self.told(), ['[Build] {"status":"opened"}'])
+
+    async def test_edgein_is_stopped_when_it_says_it_cant_and_it_is_done(self):
+        self.ears.chosen["Who is working?"] = [call("search", kind="agent", status="working")]
+        async def say(answer):
+            await self.mode.from_app(SOUND)
+            self.ears.listener("who is working", True)
+            await self.decide("answer")
+            await self.reply(answer, last=.6)
+        await say("Let me check.")
+        self.assertEqual([m for m in self.model if m["type"] == "response.cancel"], [])
+        await asyncio.sleep(.8)
+        await say("I cannot see who is working.")
+        self.assertEqual(len([m for m in self.model if m["type"] == "response.cancel"]), 1)
+
+    async def test_who_is_working_is_about_agents(self):
+        self.ears.chosen["Who is working on Workshop?"] = [call("search", kind="project", place="Workshop")]
+        await self.say("who is working on workshop")
+        await asyncio.sleep(1)
+        self.assertEqual(self.called(), [("list_agents", {"status": "working", "device": "Workshop"})])
+
+    async def test_asking_an_agent_is_a_message(self):
+        self.ears.held["Ask mira to stop."] = [call("give_answer", name="mira", answer="stop")]
+        self.answers["send_instruction"] = {"status": "sent"}
+        await self.say("ask mira to stop")
+        await asyncio.sleep(1)
+        self.assertEqual(self.called(), [("send_instruction", {"agent": "mira", "text": "Ask mira to stop."})])
+
+    async def test_a_message_asked_for_is_sent_and_another_question_is_not(self):
+        self.ears.held["Send a message to mira."] = [call("send_message", agent="mira", message="")]
+        self.ears.nothing = {"What is new?"}
+        self.answers["send_instruction"] = {"status": "sent"}
+        for then, sent in (("what is new", 0), ("do not merge anything until friday unless otto says", 1)):
+            await self.say("send a message to mira", answer="One moment.")
+            await asyncio.sleep(1)
+            self.assertIn("message was left out", self.told()[-1])
+            await self.say(then, answer="All right.")
+            await asyncio.sleep(1)
+            if not sent: self.assertEqual(self.called(), [])
+        self.assertEqual(self.called(), [("send_instruction", {"agent": "mira", "text": "Do not merge anything until friday unless otto says."})])
+
+    async def test_a_message_for_someone_unclear_is_asked_about(self):
+        self.ears.held["Tell the shop one use the test cards."] = [call("send_message", agent="the shop", message="use the test cards")]
+        self.answers["send_instruction"] = {"error": "no_exact_match", "choices": [{"id": "agent-1", "name": "Shop builder"}, {"id": "agent-2", "name": "Otto"}]}
+        await self.say("tell the shop one use the test cards", answer="I am telling them.")
+        await asyncio.sleep(1)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("Shop builder", self.told()[0])
+
     async def test_a_short_answer_completes_the_question(self):
         self.ears.chosen["Tell the fixer to stop."] = [call("send_message", agent="the fixer", message="to stop")]
         self.answers["send_instruction"] = lambda g: {"status": "sent"} if g["agent"] == "agent-2" else {"error": "no_exact_match", "choices": [{"id": "agent-1", "name": "Mira"}, {"id": "agent-2", "name": "Otto"}]}
         await self.say("tell the fixer to stop")
         await asyncio.sleep(1)
-        self.assertIn("no_exact_match", self.told()[0])
+        self.assertIn("Not done.", self.told()[0])
+        self.assertIn("Otto", self.told()[0])
         await self.say("otto")
         await asyncio.sleep(1)
         self.assertEqual(self.called()[-1], ("send_instruction", {"agent": "agent-2", "text": "Tell the fixer to stop."}))
@@ -202,6 +279,18 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.told()), 1)
         self.assertIn("Nothing was looked up", self.told()[0])
 
+    async def test_a_promise_made_after_nothing_was_found_is_put_right_too(self):
+        self.ears.nothing = {"Frobnicate the whole thing."}
+        await self.mode.from_app(SOUND)
+        self.ears.listener("frobnicate the whole thing", True)
+        await self.decide("answer")
+        await self.reply("Let me check.", last=1)
+        await asyncio.sleep(.5)
+        self.assertEqual(len(self.told()), 1)
+        await self.say("thanks that's great", answer="One moment.")
+        await asyncio.sleep(1)
+        self.assertEqual(len(self.told()), 1)
+
     async def test_an_interruption_ends_the_wait_for_a_lookup(self):
         self.ears.chosen["Who is working?"] = [call("search", kind="agent", status="working")]
         self.answers["list_agents"] = None
@@ -211,6 +300,67 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.8)
         self.assertEqual(self.told(), [])
         self.assertEqual((self.mode.results, self.mode.doings), ({}, []))
+
+    async def test_half_a_sentence_is_not_looked_up_while_the_user_talks_on(self):
+        self.ears.chosen["Open task 212."] = [call("open", name="212")]
+        self.answers["navigate"] = {"status": "opened"}
+        await self.decide("answer")
+        self.ears.listener("open task two hundred", True)
+        for _ in range(6):
+            await self.mode.from_app(SOUND)
+            await asyncio.sleep(.05)
+        self.ears.listener("and twelve", True)
+        await asyncio.sleep(1)
+        self.assertEqual(self.ears.asked, ["Open task 212."])
+        self.assertEqual(self.called(), [("navigate", {"name": "212"})])
+
+    async def test_what_was_passed_over_does_not_join_the_next_request(self):
+        M.PASSED_OVER, M.APART = 9, .5
+        self.ears.chosen.update({"Open task 7.": [call("open", name="7")], "Who is working?": [call("search", kind="agent", status="working")]})
+        await self.say("open task seven", taken=False)
+        await asyncio.sleep(.7)
+        await self.say("who is working")
+        await asyncio.sleep(.6)
+        self.assertEqual([name for name, _ in self.called()], ["list_agents"])
+
+    async def test_words_that_parakeet_repeats_are_used_once(self):
+        self.ears.chosen.update({"Tell mira to stop.": [call("send_message", agent="Mira", message="to stop")], "Open task 7.": [call("open", name="7")]})
+        self.answers.update(send_instruction={"status": "sent"}, navigate={"status": "opened"})
+        await self.decide("answer")
+        self.ears.listener("tell mira to stop", False)
+        await asyncio.sleep(1)
+        self.ears.listener("tell mira to stop", True)  # The end mark comes long after the words.
+        await self.decide("answer")
+        await asyncio.sleep(1)
+        self.assertEqual([name for name, _ in self.called()], ["send_instruction"])
+        self.ears.listener("open task", False)
+        self.ears.listener("open task seven", True)
+        await self.decide("answer")
+        await asyncio.sleep(1)
+        self.assertEqual([name for name, _ in self.called()], ["send_instruction", "navigate"])
+
+    async def test_new_words_without_an_end_mark_are_a_new_request(self):
+        M.APART, M.PASSED_OVER = .5, 9
+        self.ears.chosen.update({"Open task 7.": [call("open", name="7")], "Who is working?": [call("search", kind="agent", status="working")]})
+        self.ears.listener("open task seven", False)
+        await asyncio.sleep(.7)
+        self.ears.listener("open task seven who is", False)
+        self.ears.listener("open task seven who is working", True)
+        await self.decide("answer")
+        await asyncio.sleep(.6)
+        self.assertEqual([name for name, _ in self.called()], ["list_agents"])
+
+    async def test_words_cut_by_muting_are_not_used_when_they_come_again(self):
+        self.ears.chosen["Tell mira to stop now."] = [call("send_message", agent="Mira", message="to stop now")]
+        await self.mode.from_app(SOUND)
+        self.ears.listener("tell mira to stop", False)
+        for _ in range(10): await self.mode.from_app(SILENCE)
+        self.ears.listener("tell mira to stop now", False)
+        await asyncio.sleep(1.2)
+        self.ears.listener("tell mira to stop now", True)
+        await self.decide("answer")
+        await asyncio.sleep(1)
+        self.assertEqual(self.called(), [])
 
     async def test_it_means_what_was_just_found(self):
         self.ears.chosen.update({"What tasks are in review?": [call("search", kind="task", status="in review")], "Open it.": [call("open", name="it")]})

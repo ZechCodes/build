@@ -56,7 +56,7 @@ def figures(text):
     return " ".join(out)
 
 
-ASKS = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|do|did|has|have|can|any)\b", re.I)
+ASKS = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|do(?! not)|did|has|have|can|any)\b", re.I)
 
 
 def tidy(text, names=()):
@@ -73,9 +73,13 @@ def tidy(text, names=()):
 FILLER = re.compile(r"\b(um|uh|er|erm)\b,?\s*", re.I)
 
 
+# Parakeet often hears "test 212" and "which tests are in review".
+MISHEARD = re.compile(r"\btest(?:()(?= \d)|(s)(?= (?:are |is )?(?:in (?:review|progress|the backlog)|waiting|done)\b))", re.I)
+
+
 def opening(text, words=14):
     """The first sentence without filler words. Build still passes on everything that was said."""
-    t = re.sub(r",\s*,", ",", FILLER.sub("", text)).strip()
+    t = MISHEARD.sub(lambda m: f"{m[0][0]}ask{m[2] or ''}", re.sub(r",\s*,", ",", FILLER.sub("", text)).strip())
     first = re.split(r"(?<=[.?!])\s+", t)[0]
     w = first.split()
     return first if len(w) <= words else " ".join(w[:words]).rstrip(",;:") + "."
@@ -87,7 +91,37 @@ TAKEN_BACK = re.compile(r"(\bnever ?mind|\bforget (it|that|about (it|that))|\bsc
 IN_PASSING = re.compile(r"^((oh|ah|okay|ok|yes|yeah|yep|no|nope|sure|right|great|good|nice|cool|perfect|awesome|thanks?|thank you|so much|very much|a lot|that's|it's|is|all|fine|good (morning|evening|afternoon|night)|hi|hey|hello|there|bye|goodbye|please|got it|how are you( doing)?( today)?|you|mm+|hm+|uh huh|alright)\W*)+$", re.I)
 # Needle sees an action in nearly everything. What it was unsure of is only followed when the words are about Build at all.
 ABOUT_BUILD = re.compile(r"\b(devices?|computers?|environments?|projects?|workspaces?|agents?|tasks?|requests?|reviews?|questions?|chats?|messages?|files?|working|idle|waiting|status|open|show|go to|find|doing|going on|happening|running|#?\d+)\b", re.I)
+TELLS = re.compile(r"(please |can you |could you )*(tell|ask|send|message|let) ", re.I)
+TELLS_THEM = re.compile(r"(please )?(tell|ask) (him|her|them|it)\b", re.I)
+OPENS = re.compile(r"(please |can you |could you )*(open|show me|go to|take me) ", re.I)
 # EdgeIn said it would look something up.
-PROMISED = re.compile(r"\b(let me|i'll|i will|i'm going to|checking|looking|one (moment|second|sec)|just a|hang on|hold on|on it)\b", re.I)
+PROMISED = re.compile(r"\b(let me|i'll|i will|i'm going to|checking|looking|one (moment|second|sec)|just a|hang on|hold on|on it|i('m| am) (opening|sending|telling|asking|creating|filing|adding|getting|finding|searching|approving|rejecting|answering))\b", re.I)
+# EdgeIn said that it can't.
+DENIED = re.compile(r"\b(can't|cannot|can not|unable|not able|don't have|do not have|no access)\b", re.I)
 # What was just talked about, or is on screen.
 POINTING = re.compile(r"(it|its|this|that|these|those|them|they|he|she|this one|that one|(this|that|the current|the open) (task|agent|project|review|request|chat|workspace|page))")
+
+
+QUESTION = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|did|has|have)\b", re.I)
+LISTS = re.compile(r"^(which|what|how many|list|any|are there any|do i have any)\b.*?\b(device|environment|project|workspace|agent|task|review|request|question)s\b", re.I)
+WAITS = re.compile(r"^(what|who|which|is|does)\b.*\b(waiting (on|for) me|needs? me|need my)\b", re.I)
+
+
+def place_in(text, names): return next((n for n in sorted(names, key=len, reverse=True) if re.search(rf"\b(on|in|for) {re.escape(n)}\b", text, re.I)), None)
+
+
+def working(text, names=()):
+    """ "Who is working on Goblin?" is about agents; Needle takes it to be about projects."""
+    if not re.match(r"^(who('s| is| are)|is any(one|body)) working\b", text, re.I): return []
+    place = place_in(text, names)
+    return [{"name": "search", "arguments": {"kind": "agent", "status": "working", **({"place": place} if place else {})}}]
+
+
+def listing(text, names=()):
+    """A plain question for a list, which Needle is often unsure of."""
+    m, waits = LISTS.match(text), WAITS.match(text)
+    if not (m or waits): return []
+    kind = "request" if waits else {"review": "task", "question": "request"}.get(m[2].lower(), m[2].lower())
+    status = "in review" if m and m[2].lower() == "review" else next((s for s in STATUSES if re.search(rf"\b{s}\b", text, re.I)), None)
+    place = place_in(text, names)
+    return [{"name": "search", "arguments": {k: v for k, v in dict(kind=kind, status=status, place=place).items() if v}}]

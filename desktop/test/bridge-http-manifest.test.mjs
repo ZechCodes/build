@@ -278,6 +278,7 @@ test("live transcription takes audio in a request body and stays optional", () =
   assert.equal(route.maxBody, 65536);
   assert.deepEqual(JSON.parse(networkOptions(route).body), { sequence: 0, audio_b64: "AAA=", finish: false });
   const operation_ids = current.transport.operation_ids.filter((id) => !id.startsWith("transcription_live_"));
-  assert.equal(operation_ids.length, 214);
+  assert.equal(operation_ids.length, current.transport.operation_ids.length - liveOperations.length);
+  assert.ok(operation_ids.includes("project_delete_preview"));
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });

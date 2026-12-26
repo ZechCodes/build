@@ -99,9 +99,9 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         near = no_match({"id": "task-1111", "name": "Fix the garden gate"}, {"id": "task-2222", "name": "Order seeds"})
         self.answers = {tool: [near, {"status": "looked_up"}] for tool in ("status", "read_review", "navigate")}
         await self.check("read", {"name": "Fix the garden gait"}, ("status", {"name": "Fix the garden gait"}), ("status", {"name": "task-1111"}))
-        result = await self.check("open", {"name": "Fix the garden gait"},
-                                  ("navigate", {"name": "Fix the garden gait"}), ("navigate", {"name": "task-1111"}))
-        self.assertEqual(result["name"], "Fix the garden gate")
+        self.answers.update(status=[near], navigate=[{"status": "opened"}])
+        result = await self.check("open", {"name": "Fix the garden gait"}, ("status", {"name": "Fix the garden gait"}), ("navigate", {"name": "task-1111"}))
+        self.assertEqual(result, {"status": "opened", "name": "Fix the garden gate"})
         for tool, arguments, call in (
                 ("send_message", {"agent": "Fix the garden gait", "message": "Go"}, ("send_instruction", {"agent": "Fix the garden gait", "text": "Go"})),
                 ("answer_request", {"name": "Fix the garden gait", "answer": "Yes"}, ("answer_request", {"request": "Fix the garden gait", "text": "Yes"})),
@@ -113,8 +113,17 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_two_names_as_near_as_each_other_are_left_to_the_user(self):
         near = no_match({"id": "task-1111", "name": "Paint gate one"}, {"id": "task-2222", "name": "Paint gate two"})
-        self.answers = {"navigate": [near]}
-        self.assertEqual((await self.check("open", {"name": "Paint gate"}, ("navigate", {"name": "Paint gate"})))["choices"], near["choices"])
+        self.answers = {"status": [near], "navigate": [near]}
+        result = await self.check("open", {"name": "Paint gate"}, ("status", {"name": "Paint gate"}), ("navigate", {"name": "Paint gate"}))
+        self.assertEqual(result["choices"], near["choices"])
+
+    async def test_only_a_near_name_of_the_right_kind_is_opened(self):
+        near = no_match({"id": "agent-1111", "name": "Garden gate"}, {"id": "task-2222", "name": "Oil the garden gate"})
+        self.answers = {"status": [near], "navigate": [{"status": "opened"}]}
+        for kind, wanted, opened in (("task", "task", "task-2222"), ("chat", "agent", "agent-1111"), ("workspace", "workspace", "The garden gates")):
+            with self.subTest(kind=kind):
+                await self.check("open", {"name": "The garden gates", "kind": kind}, ("status", {"name": "The garden gates"}),
+                                 ("navigate", {"name": opened, "kind": wanted}))
 
     async def test_a_number_and_title_said_as_one_is_found_by_both(self):
         """Build lists an agent's task as "#3 Fix the gate", which is no name that it looks up."""
@@ -137,14 +146,15 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
                        {"error": "ambiguous", "choices": [row("task-1111", "Fix the gate", number=1), row("task-2222", "Fix the gate", number=2)]}):
             with self.subTest(answer=answer):
                 self.answers["status"] = [answer]
-                await self.check("open", {"name": name}, asked, ("navigate", {"name": name}))
+                await self.check("open", {"name": name}, asked, ("status", {"name": name}), ("navigate", {"name": name}))
 
     # Opening
     async def test_open(self):
         self.answers = {"navigate": [{"status": "opened"}], "open_request": [{"status": "opened"}], "status": [found(row("task-1111", "Fix the gate"))],
                         "read_review": [{"status": "looked_up", "revision": 3}]}
-        await self.check("open", {"name": "Mira", "kind": "chat"}, ("navigate", {"name": "Mira", "kind": "agent"}))
+        await self.check("open", {"name": "Mira", "kind": "chat"}, ("status", {"name": "Mira"}), ("navigate", {"name": "Mira", "kind": "agent"}))
         await self.check("open", {"name": "Fix the gate", "kind": "request"}, ("open_request", {"request": "Fix the gate"}))
+        await self.check("open", {"name": "#212", "kind": "task"}, ("navigate", {"name": "#212", "kind": "task"}))
         await self.check("open", {"name": "request-1111"}, ("open_request", {"request": "request-1111"}))
         await self.check("open", {"name": "Fix the gate", "kind": "review"}, ("status", {"name": "Fix the gate"}),
                          ("read_review", {"task": "task-1111"}), ("navigate", {"name": "task-1111", "kind": "review", "revision": 3}))

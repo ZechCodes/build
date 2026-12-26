@@ -338,9 +338,20 @@ class Side:
     # Opening
     async def open(self, given, _=None):
         """Says the name of what was opened by its ID, because the model may have picked another's."""
-        answer = await self.opened(given["name"], given.get("kind"))
-        name = self.names.get(given["name"])
+        kind = {"chat": "agent"}.get(given.get("kind"), given.get("kind"))
+        wanted = given["name"]
+        if kind not in ("request", "review") and not identity(wanted) and not wanted.lstrip("#").isdecimal():
+            wanted = await self.nearest(wanted, kind)
+        answer = await self.opened(wanted, kind)
+        name = self.names.get(wanted)
         return {**answer, "name": name} if name and "error" not in answer else answer
+
+    async def nearest(self, name, kind):
+        """The ID of what is clearly meant by a name that is only nearly right. Build's app would make the user pick it from a list."""
+        answer = await self.use("status", {"name": name})
+        near = [choice for choice in answer.get("choices") or [] if kind in (None, identity(choice.get("id")))]
+        pick = answer.get("error") == "no_exact_match" and closest(name, near)
+        return pick["id"] if pick else name
 
     async def opened(self, name, kind):
         if kind == "request" or identity(name) == "request":
@@ -350,7 +361,7 @@ class Side:
             if answer.get("revision") is None:
                 return answer
             return await self.use("navigate", {"name": task, "kind": kind, "revision": answer["revision"]})
-        return await self.looked_up("navigate", "name", name, **({"kind": {"chat": "agent"}.get(kind, kind)} if kind else {}))
+        return await self.use("navigate", {"name": name, **({"kind": kind} if kind else {})})
 
     # Sending and changing
     async def send_message(self, given, said):

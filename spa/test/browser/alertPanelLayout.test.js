@@ -496,7 +496,8 @@ it("folds straight to a touch-sized pill with reduced motion, and only updates i
     const pill = await fold.boundingBox();
     expect(pill.height).toBeGreaterThanOrEqual(44);
     expect(pill.width).toBeLessThan(100);
-    expect((await seen(page)).panel.width).toBeLessThan(100);
+    expect((await seen(page)).panel.width).toBeCloseTo(pill.width + 2, 0);
+    expect(await page.locator(".alert-panel").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
     expect(await fold.innerText()).toMatch(/^!\s*1$/);
     expect(await fold.evaluate((b) => b === document.activeElement)).toBe(true);
     await page.emulateMedia({ reducedMotion: "no-preference" });

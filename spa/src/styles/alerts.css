@@ -84,9 +84,8 @@
 .alert-panel.is-changing { position:relative; }
 .is-changing .alert-panel-content { flex:none; }
 .is-changing .alert-panel-pill { display:flex; position:absolute; inset:0; height:auto; justify-content:space-between; }
-.is-changing .alert-panel-pill > :first-child { height:44px; }
 .is-changing .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-pill {
-  right:auto; bottom:auto; border-radius:22px; overflow:hidden;
+  right:auto; bottom:auto; height:44px; border-radius:22px; overflow:hidden;
 }
 .is-changing .alert-panel-fold { background:none; }
 .is-changing .alert-panel-fold:focus-visible { outline:none; }
@@ -139,6 +138,11 @@
   .alert-panel-head .btn.mini { width:44px; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }
+}
+/* The global .01ms reduced-motion rule otherwise starts a transition on
+   every property, including the old heading padding, for one frame. */
+@media (prefers-reduced-motion: reduce) {
+  .alert-panel, .alert-panel * { transition-property:none; }
 }
 /* Leave the whole question label on the narrowest touch screens. */
 @media (max-width:360px) and (any-pointer: coarse) {

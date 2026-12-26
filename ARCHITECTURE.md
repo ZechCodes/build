@@ -4733,6 +4733,11 @@ migrate to page 1 on restore. For environment targets the SPA supplies a blank
 name from the target name with the lowest free cached sibling suffix; the
 bridge still requires a nonblank project name. Creation requests, immediate
 local draft writes and durable progress keep the existing boundaries.
+`createWorkspaceSettlement.js` decides what the wizard opens from. Before a form
+mounts it clears every kept creation that succeeded, and a draft whose operation
+succeeded or was already cleared, so the form is empty. Closing a Done sheet
+clears both too. Attempts still running, being checked, failed or expired are
+offered again. A draft whose operation is not in the local cache is kept.
 
 
 Each source (`ProjectSource`, `bridge/src/app/projects/mod.rs`) is a folder with a
@@ -10144,7 +10149,7 @@ decides what is routine, and it logs out every held token in all other cases.
   greeting. Without the capability the SPA omits environment pulls and target
   rows, uses the legacy workspace form for existing-project targets, and keeps
   the legacy Add project sheet for fresh setup. Read-only environment settings
-  explain that the device needs an update. A retained creation attempt can
+  explain that the device needs an update. An unfinished or failed creation attempt can
   still reopen its progress screen after a downgrade; a queued creation known
   never to have been sent fails as unapplied if the greeting lacks support.
 - Conversation requests preserve their captured generation and exact agent,

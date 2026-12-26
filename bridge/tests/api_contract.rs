@@ -2684,7 +2684,12 @@ fn creation_attempt_contracts_are_additive_and_strict() {
 
 #[test]
 fn project_only_creation_omits_workspace_in_the_request_and_result() {
-    assert!(capabilities(false).contains(&"project_only_creation"));
+    let previous = string_set(&previous_release_manifest(), "capabilities");
+    let added: BTreeSet<_> = capabilities(false)
+        .into_iter()
+        .filter(|name| !previous.contains(*name))
+        .collect();
+    assert_eq!(added, BTreeSet::from(["project_only_creation"]));
     for method in ["environment.create", "environment.create_project"] {
         let (_, handler) = v1::methods()
             .iter()

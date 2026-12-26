@@ -58,6 +58,9 @@ NEEDS = {"search": {"list_agents"}, "read": {"status"}, "open": {"navigate"}, "s
 # Build's tools that do something. Nothing more is asked of Build after one of these has worked.
 CHANGES = {"send_instruction", "create_task", "answer_request", "submit_verdict"}
 
+# Where the thing that a tool is for may be called by a task's number and title at once, and whether the title alone will do.
+CALLED = {"read": ("name", True), "open": ("name", True), "answer_request": ("name", False), "submit_verdict": ("task", False)}
+
 # How each kind is listed: Build's tool, the places it can be in from narrow to wide, and what else narrows it.
 WIDE = ("project", "environment", "device")
 LISTS = {"device": ("list_devices", (), ()), "environment": ("list_environments", ("device",), ()),
@@ -69,6 +72,7 @@ INSIDE = {"device": "environment", "environment": "project"}
 NOUNS = "device|computer|environment|project|workspace|agent|task|request|review|chat"
 EVERYWHERE = re.compile(rf"(all|any|every|everywhere|anywhere)( (of )?(my |the )?({NOUNS})s?)?")
 POINTING = re.compile(r"(?:this|the current|the open) (device|environment|project)")
+NUMBERED = re.compile(r"#(\d+)[ :.,-]+(.+)")
 IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request)-[a-z0-9]+")
 
 MOST_ROWS = 8
@@ -219,7 +223,21 @@ class Side:
         lacking = missing(name, given)
         if lacking:
             return {"error": "incomplete", "hint": f"Nothing was done, because {' and '.join(lacking)} was left out. If the user did not say it, ask."}
+        key, near = CALLED.get(name, (None, False))
+        if key in given:
+            given[key] = await self.numbered(given[key], near)
         return brief(await getattr(self, name)(given, said), given.get("offset", 0))
+
+    async def numbered(self, name, near):
+        """The ID of a task called "#3 Fix the gate", as Build lists it. Any other name stays as it is, for Build to look up or refuse."""
+        parts = NUMBERED.fullmatch(name)
+        if not parts:
+            return name
+        answer = await self.use("status", {"name": parts[2]})
+        tasks = [row for row in answer.get("rows") or answer.get("choices") or []
+                 if str(row.get("id", "")).startswith("task-") and folded(row["name"]) == folded(parts[2])]
+        right = [task for task in tasks if task.get("number") == int(parts[1])] or (tasks if near else [])
+        return right[0]["id"] if len(right) == 1 else name
 
     # Looking up
     async def looked_up(self, called, key, name, **more):

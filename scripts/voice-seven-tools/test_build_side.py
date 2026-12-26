@@ -106,6 +106,29 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         self.answers = {"navigate": [near]}
         self.assertEqual((await self.check("open", {"name": "Paint gate"}, ("navigate", {"name": "Paint gate"})))["choices"], near["choices"])
 
+    async def test_a_number_and_title_said_as_one_is_found_by_both(self):
+        """Build lists an agent's task as "#3 Fix the gate", which is no name that it looks up."""
+        third, other = row("task-3333", "Fix the gate", number=3), row("task-1111", "Fix the gate", number=1)
+        asked, name = ("status", {"name": "Fix the gate"}), "#3 Fix the gate"
+        for tool, arguments, called, sent in (
+                ("open", {"name": name}, "navigate", {"name": "task-3333"}),
+                ("answer_request", {"name": name, "answer": "Yes"}, "answer_request", {"request": "task-3333", "text": "Yes"})):
+            for answer in (found(third), {"error": "ambiguous", "choices": [other, third]}):
+                with self.subTest(tool=tool, answer=answer):
+                    self.answers = {"status": [answer], called: [{"status": "done"}]}
+                    await self.check(tool, arguments, asked, (called, sent))
+
+    async def test_a_wrong_number_with_the_right_title_counts_for_looking_up_and_opening_only(self):
+        self.answers = {"status": [found(row("task-1111", "Fix the gate", number=1))], "navigate": [{"status": "opened"}]}
+        asked, name = ("status", {"name": "Fix the gate"}), "#3 Fix the gate"
+        await self.check("open", {"name": name}, asked, ("navigate", {"name": "task-1111"}))
+        await self.check("answer_request", {"name": name, "answer": "Yes"}, asked, ("answer_request", {"request": name, "text": "Yes"}))
+        for answer in (found(row("task-1111", "Fix the gate post", number=3)), found(row("agent-1111", "Fix the gate")),
+                       {"error": "ambiguous", "choices": [row("task-1111", "Fix the gate", number=1), row("task-2222", "Fix the gate", number=2)]}):
+            with self.subTest(answer=answer):
+                self.answers["status"] = [answer]
+                await self.check("open", {"name": name}, asked, ("navigate", {"name": name}))
+
     # Opening
     async def test_open(self):
         self.answers = {"navigate": [{"status": "opened"}], "open_request": [{"status": "opened"}], "status": [found(row("task-1111", "Fix the gate"))],

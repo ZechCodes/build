@@ -1,0 +1,14 @@
+.reply-quote {
+  display:flex; align-items:center; gap:5px; min-width:0; max-width:100%;
+  box-sizing:border-box; padding:4px 8px; margin:0 0 4px;
+  border:0; border-inline-start:2px solid var(--accent); border-radius:0 5px 5px 0;
+  background:color-mix(in srgb, var(--accent) 6%, transparent); color:var(--secondary);
+  font:inherit; font-size:12px; line-height:18px; text-align:start; white-space:nowrap;
+}
+.reply-quote > :first-child { color:var(--accent); }
+.reply-quote > strong { flex:none; max-width:40%; color:var(--text); overflow:hidden; text-overflow:ellipsis; }
+.reply-excerpt { overflow:hidden; text-overflow:ellipsis; }
+button.reply-quote { cursor:pointer; width:100%; }
+button.reply-quote:hover { background:var(--hover); color:var(--text); }
+button.reply-quote:focus-visible { outline:2px solid var(--accent); }
+@media (any-pointer:coarse) { button.reply-quote { min-height:44px; } }

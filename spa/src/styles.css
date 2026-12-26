@@ -9,6 +9,7 @@
 @import "./styles/markdownTasks.css";
 @import "./styles/markdown.css";
 @import "./styles/copyButtons.css";
+@import "./styles/replyQuote.css";
 @import "./styles/interactions.css";
 @import "./styles/composer.css";
 @import "./styles/window-controls.css";

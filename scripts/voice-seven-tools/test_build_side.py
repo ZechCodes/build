@@ -74,6 +74,16 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         await self.check("search", {"kind": "task", "words": "Orchard"},
                          ("find_tasks", {"query": "Orchard"}), ("find_tasks", {"project": "Orchard"}))
 
+    async def test_words_that_no_task_has_may_be_the_name_of_an_agent(self):
+        fixer = {"id": "agent-8", "name": "Relay fixer", "status": "working"}
+        self.answers["status"] = [found(fixer)]
+        looked_for = ("find_tasks", {"query": "relay fixer", "status": "done"}), ("status", {"name": "relay fixer"})
+        result = await self.check("search", {"kind": "task", "words": "relay fixer", "status": "done"}, *looked_for)
+        self.assertEqual((result["rows"], result["total"]), ([fixer], 1))
+        for other in ({"id": "agent-9", "name": "Relay fixer two"}, {"id": "workspace-1", "name": "Relay fixer"}):
+            self.answers["status"] = [found(other)]
+            self.assertEqual((await self.check("search", {"kind": "task", "words": "relay fixer", "status": "done"}, *looked_for))["rows"], [])
+
     async def test_a_search_needs_a_kind(self):
         self.assertIn("kind", (await self.check("search", {}))["hint"])
         self.assertIn("kind", (await self.check("search", {"kind": "banana"}))["hint"])

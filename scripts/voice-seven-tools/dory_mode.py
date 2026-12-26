@@ -13,7 +13,7 @@ import asyncio, base64, functools, json, time
 import dory_words as D
 import needle_words as W
 import whom
-from build_side import CHANGES, UNSURE, Side, letters, places, unknown
+from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from dory_calls import UNREADABLE, Pieces, parse, written
 from dory_memory import Call, Memory, plain
@@ -55,6 +55,12 @@ WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, beca
 
 # The argument of each tool that says which thing it is for.
 NAMED = {"search": "place", "read": "name", "open": "name", "send_message": "agent", "create_task": "project", "answer_request": "name", "submit_verdict": "task"}
+
+
+def about_an_agent(call):
+    """Did it read about one agent, or send it something?"""
+    found = call.outcome or {}
+    return call.name == "send_message" and "error" not in found and call.done or call.name == "read" and bool("messages" in found or only_row(found, "agent-"))
 
 
 class Request:
@@ -371,7 +377,7 @@ class DoryMode:
         if r.back and (last := self.last_change(r)) and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
-        return self.open_by_place(r) or self.send_there(r) or self.finish_with(r) or self.find_again(r)
+        return self.open_by_place(r) or self.send_there(r) or self.finish_with(r) or self.find_again(r) or self.same_agent(r)
 
     def call_for(self, r, line, exactly=None):
         """A call that Dory need not write."""
@@ -420,6 +426,13 @@ class DoryMode:
         meant = next((row for row in offered if whom.YES.fullmatch(r.text) or letters(row["name"]) == letters(r.text)), None) if len(offered) == 1 else None
         name = meant["name"] if meant else whom.instead(r.text, self.side)
         return self.call_for(r, written(last.name, {**last.arguments, wanted: name}), {**last.arguments, wanted: meant["id"] if meant else name}) if name else None
+
+    def same_agent(self, r):
+        """ "What did the project agent say?" is about the one just read about or sent to."""
+        what, last = whom.asked_about_the_agent(r.text), self.memory.calls and self.memory.calls[-1]
+        if not what or not last or not self.just_before(last) or not about_an_agent(last): return None
+        name, spoken = (self.side.agent_called_for(arguments[NAMED[last.name]]) for arguments in (last.arguments, parse(last.line)[2]))
+        return self.call_for(r, written("read", {"name": spoken, "what": what}), {"name": name, "what": what})
 
     def say_itself(self, r, sentence):
         """A reply that Dory need not write."""
@@ -473,7 +486,7 @@ class DoryMode:
         async for kind, what in self.helpers.write([*self.memory.to_send_before(self.writing and self.writing.message), waiting], ASIDE, 30, grammar=ONE_SENTENCE):
             if self.voice.busy: break
             if kind == "text": text += what
-        used = text.endswith(".") and not self.voice.busy
+        used = text.endswith(".") and not self.voice.busy and self.voice.ended_at < begun  # A short answer may be over by now.
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         if not used: return
         self.memory.aside = text

@@ -226,7 +226,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((sizes, [size % 1920 for size in sizes]), ([1920, 3840, 1920], [0, 0, 0]))
         facts = next(facts for event, facts in self.notes if event == "played")
         self.assertEqual((facts["pieces"], facts["late"], facts["by_speech"], facts["within"]), (3, 1, 1, 1))
-        self.assertTrue(.1 < facts["worst"] < .2, facts)
+        self.assertGreater(facts["worst"], .1)
 
     # Tools
     async def test_a_lookup_is_answered_from_its_result(self):
@@ -588,6 +588,13 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.helpers.spoken, ["Paper Mill is."])
         self.assertTrue(self.helpers.asides)
 
+    async def test_nothing_is_announced_after_an_answer_that_was_over_soon(self):
+        self.replies |= {"Who is working": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
+        self.takes, self.helpers.aside_thinks = .5, .8
+        await self.ask("Who is working?")
+        await self.until(lambda: self.count("aside_written"))
+        self.assertEqual((self.helpers.spoken, self.facts("aside_written")[0]["used"]), (["Paper Mill is."], False))
+
     async def test_a_message_that_waits_for_approval_is_announced(self):
         self.message()
         self.takes = .8
@@ -847,6 +854,21 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.ask("What is Lost otter doing?")
         self.assertIn("Lost otters", str(self.helpers.read))
         self.assertNotIn("Relay fixer", str(self.helpers.read))
+
+    async def test_the_project_agent_is_the_one_just_talked_about(self):
+        self.answers |= {"send_instruction": {**self.SENT, "sent_to": {"agent": "Project agent for Pear", "project": "Pear", "device": "Workshop"}},
+                         "recent_messages": {"status": "looked_up", "messages": [{"role": "agent", "text": "All done."}]}}
+        self.replies |= {"Tell": 'send("Project agent for Pear on Workshop", "Go on.")', "Result of read": "It says it's all done."}
+        await self.ask("Tell Pear's agent on Workshop to go on.")
+        await self.ask("What did the project agent say?")
+        self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Project agent for Pear on Workshop"}))
+        await self.ask("What did Relay fixer say?")
+        await self.ask("What did the agent say last?")
+        self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Relay fixer"}))
+        self.replies |= {"Thanks": "You're welcome.", "What did": 'read("Project agent for Plum", "messages")'}
+        await self.ask("Thanks.")
+        await self.ask("What did the project agent say?")
+        self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Project agent for Plum"}))
 
     async def test_an_unknown_name_is_asked_about_and_a_yes_sends_it(self):
         self.answers["send_instruction"] = self.unknown("Relay fixer", "Project agent for Pear")

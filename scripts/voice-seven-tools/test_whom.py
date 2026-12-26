@@ -5,7 +5,7 @@ import whom
 from build_side import Side
 
 MAP = ('{"devices":[{"name":"Goblin","environments":[{"name":"Work","projects":["Build","Build Relay","Orchard Shop"]}]},'
-       '{"name":"The Beast","environments":[{"name":"Home","projects":["Notes"]}]}]}')
+       '{"name":"The Beast","environments":[{"name":"Home","projects":["Notes"]},{"name":"Build","projects":["Build App"]}]}]}')
 
 
 class WhomTest(unittest.TestCase):
@@ -38,9 +38,14 @@ class WhomTest(unittest.TestCase):
             "What's the latest from Build?": ("Build", "messages"), "What is Mira working on right now?": ("Mira", "status"),
             "What is it doing?": None, "What are you doing?": None, "What did they say?": None, "What is everyone working on?": None, "What did task 12 say?": None,
             "What did I say?": None, "What is Goblin doing?": None, "What are Mira and Ann doing?": None, "What did Mira say about the tests?": None, "How are you doing?": None,
-            "What are the agents doing?": None, "What's the latest?": None, "What is the agent on Goblin doing?": None,
+            "What is Home doing?": None, "What are the agents doing?": None, "What's the latest?": None, "What is the agent on Goblin doing?": None,
         }.items():
             with self.subTest(words): self.assertEqual(whom.asked_about(words, self.side), asked and dict(zip(("name", "what"), asked, strict=True)))
+
+    def test_a_question_about_the_agent_just_talked_about(self):
+        for words, what in {"What did the project agent say last?": "messages", "And what is that agent doing?": "status", "What's the latest from the agent?": "messages",
+                            "What did the other agent say?": None, "What did the agent on Goblin say?": None, "What did it say?": None, "Tell the agent to go on.": None}.items():
+            with self.subTest(words): self.assertEqual(whom.asked_about_the_agent(words), what)
 
     def test_the_users_name_wins(self):
         for name, words, sent, right in (

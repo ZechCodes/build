@@ -79,14 +79,23 @@ def form(names):
     return "root ::= " + ' "\\n" '.join(f'"{line}" text ")"' for line in lines) + '\ntext ::= "\\"" [^"\\\\\\n]+ "\\""'
 
 
+def question_about(words):
+    """What a question about one thing wants to know, and the words that say which thing."""
+    found = ((what, given(pattern.fullmatch(in_line(words)))) for what, pattern in (("status", DOING), ("messages", SAID)))
+    return next((one for one in found if one[1]), (None, ""))
+
+
 def asked_about(words, side):
     """What `read` needs for a question about one thing that the user named; None for any other words."""
-    words = in_line(words)
-    for what, pattern in (("status", DOING), ("messages", SAID)):
-        phrase = given(pattern.fullmatch(words))
-        name = phrase and " and " not in phrase and not re.search(r"[#\d]", phrase) and name_in(phrase, side)
-        if name and not side.is_place(name, ["device", "environment"]): return {"name": name, "what": what}
-    return None
+    what, phrase = question_about(words)
+    name = phrase and " and " not in phrase and not re.search(r"[#\d]", phrase) and name_in(phrase, side)
+    return {"name": name, "what": what} if name and (side.known(name, "project") or not side.is_place(name, ["device", "environment"])) else None
+
+
+def asked_about_the_agent(words):
+    """What `read` needs to tell for a question about "the project agent", which is the one just talked about; None for any other words."""
+    what, phrase = question_about(words)
+    return what if re.fullmatch(r"(?:the|that) (?:project )?agent", phrase, re.I) else None
 
 
 def same(one, other, side):

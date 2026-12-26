@@ -308,6 +308,10 @@ class Side:
         project = project or self.known(where, "project", near)
         return f"Project agent for {project}{device and f' on {device}'}" if project and device is not None else None
 
+    def agent_called_for(self, name):
+        """The name or ID of an agent, also when it went by the name of its project."""
+        return name if identity(name) else self.project_agent(name, by_project=True) or name
+
     def owner(self, name):
         """The project in "orchards agent", which is how a listener writes "Orchard's agent"."""
         return name if self.known(name, "project") else name.removesuffix("s")
@@ -393,8 +397,14 @@ class Side:
             answer = await self.use("list_requests", where)
         if words and not where and not answer.get("rows") and self.is_place(words, within):
             wanted.pop("query", None)
-            answer = await self.use(called, {**wanted, **self.place(words, within)})
-        return answer
+            return await self.use(called, {**wanted, **self.place(words, within)})
+        return kind == "task" and words and not answer.get("rows") and await self.agent_called(words) or answer
+
+    async def agent_called(self, name):
+        """What an agent with this name is doing, if there is one: "Has Relay fixer finished?" sounds like a question about a task."""
+        answer = await self.looked_up("status", "name", name)
+        agent = only_row(answer, "agent-")
+        return answer if agent and letters(agent["name"]) == letters(name) else None
 
     async def read(self, given, _=None):
         name, what = given.get("name"), given.get("what", "details")

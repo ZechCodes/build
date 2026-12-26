@@ -429,6 +429,18 @@ impl AppState {
                 .track_creation(id, std::path::Path::new(root));
         }
     }
+    pub(in crate::app) fn release_deleted_creations(&mut self, records: &[MutationRecord]) {
+        let state = self.self_handle.as_ref().and_then(std::sync::Weak::upgrade);
+        for record in records {
+            if let Some(state) = &state {
+                state.creation_dispatches.settle(&record.operation_id);
+            }
+            if let Some(service) = &self.mutation_service {
+                service.clear_progress(&record.operation_id);
+            }
+            self.release_creation_workspace(&record.execution);
+        }
+    }
     pub(in crate::app) fn release_creation_workspace(&mut self, evidence: &Value) {
         if let Some(owner) = evidence["source_owner"].as_str() {
             self.creation_source_claims.remove(owner);

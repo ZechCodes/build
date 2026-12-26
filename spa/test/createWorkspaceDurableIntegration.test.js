@@ -346,7 +346,7 @@ it('a reopened failure can retry and still names what landed',async()=>{
  expect(row.draft.landed).toMatchObject({environment:{environment_id:'landed-env',name:'API'},project:{project_id:'landed-project',name:'Ship'},creationOperationId:resumed,environmentCreationOperationId:original});
 });
 
-it.each([true, false])('repairs a missing agent on the saved project after reload (projectOnly=%s)', async projectOnly => {
+async function openAgentRepair(projectOnly) {
  const flags = {create:true, createProject:true, projectOnly:true};
  const options = {deviceId:'d1', environmentId:'e1', projectOnly};
  await bind(flags);
@@ -375,6 +375,11 @@ it.each([true, false])('repairs a missing agent on the saved project after reloa
  await progressScreens.at(-1).ready;
  mocks.legacy.mockResolvedValueOnce({project_id:'landed', entity_id:'owner'})
   .mockResolvedValueOnce({entity_id:'owner', pinned_agent_id:'pin', agents:[{id:'pin', conversation_id:'thread', project_role:'coordinator'}]});
+ return operationId;
+}
+
+it.each([true, false])('repairs a missing agent on the saved project after reload (projectOnly=%s)', async projectOnly => {
+ const operationId = await openAgentRepair(projectOnly);
  click('[data-progress-action="retryAgent"]');
  if(projectOnly) {
   await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
@@ -408,4 +413,18 @@ it.each([true,false])('resumes only the missing project after an environment lan
  const requests=raw.mock.calls.filter(([method])=>!method.startsWith('writes.'));
  expect(requests).toHaveLength(1);
  expect(requests[0][1]).toEqual({...prior,environment_id:'landed-env',continues:original});
+});
+
+it('omits discard when a separately repaired agent survives a failed workspace and reload', async () => {
+ const original = await openAgentRepair(false);
+ expect(recoveryActionLabels()).toContain('Discard this project');
+ const id = await failContinuation('retryAgent','checkout refused',{workspace:null},'unapplied');
+ expect((await cache.get(id)).request).toMatchObject({method:'workspace.create',params:{project_id:'landed',continues:original}});
+ expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['project.ensure_conversation','agent.list']);
+ const safeActions = ['Try the workspace again','Keep it'];
+ expect(recoveryActionLabels()).toEqual(safeActions);
+ await reloadFailure();
+ expect(recoveryActionLabels()).toEqual(safeActions);
+ await failWorkspaceRetry('second checkout refused');
+ expect(recoveryActionLabels()).toEqual(safeActions);
 });

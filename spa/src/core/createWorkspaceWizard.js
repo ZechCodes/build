@@ -379,9 +379,11 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const projects=[...(snapshot.projects || []).filter(row=>row.deviceId !== deviceId || row.id !== id),{...project,id,deviceId}];
     return createWorkspaceWizardModel({...snapshot,projects,projectId:id,deviceId,fixedProject:true}).target;
   }
-  async function retryWorkspace({project,environment,operationId,record}) {
+  async function retryWorkspace({project,environment,operationId,record,agentRepaired}) {
     // Retain the original landing in the next operation, including its discard authority.
     state.landed={...record?.draft?.landed,project,environment,creationOperationId:record?.draft?.landed?.creationOperationId || operationId};
+    // A separate ensure call creates an owner outside the original attempt's discard authority.
+    if(agentRepaired)state.landed.agentRepaired=true;
     state.target=landedProjectTarget(project);
     state.createProjectAgent=false;
     await submitContinuation(operationId);
@@ -422,7 +424,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const result={project,environment,conversation};
     if(state.withoutWorkspace)return openProject(operationId,result);
     await cacheCreatedResources(state.target.deviceId,result);
-    await retryWorkspace(payload);
+    await retryWorkspace({...payload,agentRepaired:true});
   }
   function openProgress(operationId) {
     return openCreateWorkspaceProgress({operationId,deviceId:state.target.deviceId,target:state.target,targetSummary:targetText(state.target),

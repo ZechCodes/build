@@ -110,7 +110,7 @@ export function createWorkspaceProgressModel(record, support = {}) {
   const status = { done: "Done", failed: "Failed", checking: "Checking…", creating: "Creating…" }[phase];
   const error = phase === "failed" ? failureText(record, resources.workspace, withoutWorkspace, agentFailed) : "";
   const steps = progressSteps(record, phase, resources, error, withoutWorkspace, failedStep);
-  const actions = outcomeActions(phase, resources, withoutWorkspace, agentFailed);
+  const actions = outcomeActions(phase, resources, withoutWorkspace, agentFailed, record);
   return { record, phase, status, steps, ...resources, withoutWorkspace,
     message: outcomeMessage(phase, resources, error, withoutWorkspace, agentFailed),
     ...recoveryActions(record, actions, support, requiresProjectChoice) };
@@ -151,13 +151,19 @@ function completedActions({ project, workspace }, withoutWorkspace) {
   return workspace ? [["open", "Open workspace"]] : [];
 }
 
-function outcomeActions(phase, resources, withoutWorkspace, agentFailed) {
+function savedProjectActions(record) {
+  const actions = [["keep", "Keep it"]];
+  if (!record.draft?.landed?.agentRepaired) actions.push(["discard", "Discard this project"]);
+  return actions;
+}
+
+function outcomeActions(phase, resources, withoutWorkspace, agentFailed, record) {
   if (phase === "done") return completedActions(resources, withoutWorkspace);
   if (phase !== "failed") return [];
   const { environment, project } = resources;
   if (!project && environment) return [["resume", "Resume"], ["keepEnvironment", "Keep the environment"], ["discardEnvironment", "Discard the environment"]];
   if (!project) return [["back", "Back to the wizard"]];
-  const projectActions = [["keep", "Keep it"], ["discard", "Discard this project"]];
+  const projectActions = savedProjectActions(record);
   if (agentFailed) return [["retryAgent", "Try project agent again"], ...projectActions];
   return withoutWorkspace ? projectActions : [["retry", "Try the workspace again"], ...projectActions];
 }

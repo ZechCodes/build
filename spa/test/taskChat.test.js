@@ -614,14 +614,20 @@ describe("questions", () => {
     const { writeAlerts } = await import("../src/core/alertCache.js");
     await cacheAlertSupport("dev-1");
     try {
-      const alert = alertOf({ id: "al-chat", source: { kind: "task", task_id: "task-1" }, options: [{ id: "one", label: "Ship" }] });
-      await writeRecord({}, [...TIMELINE, comment(6, { author: AGENT, body: "Ship today?", ask_pending: true, mentions_user: true, alert })]);
+      const alert = alertOf({ id: "al-chat", source: { kind: "task", task_id: "task-1", comment_id: id("tc", 6) }, options: [{ id: "one", label: "Ship" }] });
+      await writeRecord({}, [...TIMELINE, comment(6, { author: AGENT, body: "Ship today?", ask_pending: true, mentions_user: true, alert }), comment(8)]);
       await mounted();
       await vi.waitFor(() => expect(host.textContent).toContain("Ship today?"));
       expect(host.querySelector(".task-chat-question, .alert-outcome")).toBeNull();
       await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
-        resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
-      await vi.waitFor(() => expect(host.querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Ship"));
+        resolution: { by: { kind: "user" }, at: comment(7).created_at, option_ids: ["one"] } }]);
+      await vi.waitFor(() => expect(host.querySelector(".alert-outcome")?.textContent).toBe("Answered · Ship"));
+      const answer = host.querySelector('[data-alert-answer="al-chat"]');
+      expect(answer.textContent).toContain("Ship");
+      expect(answer.previousElementSibling.id).toContain(comment(6).id);
+      expect(answer.nextElementSibling.id).toContain(comment(8).id);
+      expect(answer.hasAttribute("data-task-chat-rows")).toBe(false);
+      expect(listed("tasks.comment")).toHaveLength(0);
     } finally {
       await cacheAlertSupport("dev-1", false);
     }
@@ -1215,21 +1221,39 @@ describe("going to the comment behind an alert (#538)", () => {
   beforeEach(() => { HTMLElement.prototype.scrollTo = vi.fn(); });
   afterEach(() => { delete HTMLElement.prototype.scrollTo; });
 
-  async function openWith(number, earlier) {
+  async function openWith(number, earlier, answered = false) {
     carriesTimelinePaging = true;
     const { writeCached } = await import("../src/core/localCache.js");
     await writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), page(5, "before-5"));
     const { rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
     await rememberAlertSupport("dev-1", { alerts: { v1: true } });
-    await writeAlerts("dev-1", [alertOf({ source: { kind: "task", task_id: "task-1", number: 1639, comment_id: id("tc", number) },
-      place: { project_id: "proj-1", task_ids: ["task-1"] } })]);
+    const alert = alertOf({ source: { kind: "task", task_id: "task-1", number: 1639, comment_id: id("tc", number) },
+      place: { project_id: "proj-1", task_ids: ["task-1"] } });
+    if (answered) {
+      alert.state = "answered";
+      alert.resolution = { by: { kind: "user" }, text: "Today", at: comment(6).created_at };
+    }
+    await writeAlerts("dev-1", [alert]);
     call = vi.fn((method, params) => {
       if (method !== "tasks.get") return Promise.resolve({});
       return params.before ? earlier(params.before) : new Promise(() => {});
     });
     await mounted();
-    await vi.waitFor(() => expect(go()?.hidden).toBe(false));
+    if (answered) await vi.waitFor(() => expect(host.querySelector("[data-alert-answer]")).not.toBeNull());
+    else await vi.waitFor(() => expect(go()?.hidden).toBe(false));
   }
+
+  it("quotes a cached answer before its question loads and pages back on demand", async () => {
+    const earlier = vi.fn(async () => page(1, null));
+    await openWith(1, earlier, true);
+    const quote = host.querySelector("[data-alert-answer] [data-quote-jump]");
+    expect(quote.textContent).toContain("Which one?");
+    expect(earlier).not.toHaveBeenCalled();
+    quote.click();
+    await vi.waitFor(() => expect(target(1)).toBe(true));
+    expect(earlier).toHaveBeenCalledExactlyOnceWith("before-5");
+    expect(host.querySelectorAll("[data-alert-answer]")).toHaveLength(1);
+  });
 
   it("reads earlier pages until it is there", async () => {
     const earlier = vi.fn(async (before) => (before === "before-5" ? page(3, "before-3") : page(1, null)));

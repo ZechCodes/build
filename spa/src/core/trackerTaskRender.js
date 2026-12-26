@@ -3,6 +3,7 @@
 import { commentCopyButtonHtml } from "./copyButton.js";
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
+import { taskAnswerHtml, withTaskAnswers } from "./taskAnswerRows.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
@@ -239,6 +240,7 @@ const timelineRowPart = (row, context) => ({
 });
 
 const timelineEntryParts = (row, context) => {
+  if (row.type === "answer") return [{ name: row.key, html: taskAnswerHtml(row, context) }];
   const entry = timelineRowPart(row, context);
   if (context.unreadFrom == null || context.unreadFrom !== taskUnreadKey(row.key)) return [entry];
   return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>New</span></li>' }, entry];
@@ -281,14 +283,17 @@ function revisionTimelineParts(rows, context) {
 /** Rows retain their nodes while metadata, reference labels and ages change;
  *  the mounted page patches these entries with the shared keyed list painter. */
 export function timelineParts(rows, context) {
-  if (!rows.length) return { frame: `<p class="empty task-empty">Nothing has happened on this task yet.</p>`, rows: [] };
   const anchor = context.anchorRows || [];
-  const index = commentReplyIndex([...anchor, ...rows]);
+  const history = [...anchor, ...rows];
+  const drawn = withTaskAnswers(history, context, rows[0]);
+  if (!drawn.length) return { frame: `<p class="empty task-empty">Nothing has happened on this task yet.</p>`, rows: [] };
+  const index = commentReplyIndex(history);
+  const split = anchor.length && rows.length ? drawn.indexOf(rows[0]) : 0;
   const parts = (items) => context.reviewSupport?.reject ? revisionTimelineParts(items, { ...context, replyIndex: index })
     : groupSubtaskAdditions(items, { boundary: context.unreadFrom }).flatMap((row) => timelineEntryParts(row, { ...context, replyIndex: index }));
   return {
     frame: '<ul class="task-timeline"></ul>',
-    rows: [...parts(anchor), ...timelineGapParts(context, anchor.length > 0), ...parts(rows)],
+    rows: [...parts(drawn.slice(0, split)), ...timelineGapParts(context, split > 0), ...parts(drawn.slice(split))],
   };
 }
 
@@ -390,7 +395,7 @@ const bodyRegion = (review, parts = []) => ({
 
 function reviewPageParts(task, context) {
   const readOnlyReview = Boolean(task.legacy_review || (context.review && context.review.mode !== "pull_request"));
-  const timeline = timelineParts(context.rows, { ...context, readOnlyReview, taskFinished: isFinished(task) });
+  const timeline = timelineParts(context.rows, { ...context, taskId: task.id, readOnlyReview, taskFinished: isFinished(task) });
   return {
     main: [
       headPart(task, context),
@@ -413,7 +418,7 @@ const subtaskParts = (context) => (hasSubtasks(context) ? [{ name: "subtasks", h
 
 export function taskPageParts(task, context) {
   if (isReviewTask(task, context)) return reviewPageParts(task, context);
-  const timeline = timelineParts(context.rows, { ...context, parent: task.parent, taskFinished: isFinished(task) });
+  const timeline = timelineParts(context.rows, { ...context, taskId: task.id, parent: task.parent, taskFinished: isFinished(task) });
   return {
     main: [
       headPart(task, context),
@@ -448,7 +453,7 @@ export function taskPageHtml(task, context) {
       ${taskAttachmentsHtml(task.attachments, context)}
       ${subtaskParts(context).map((part) => part.html).join("")}
       <section data-task-review hidden></section>
-      ${timelineHtml(context.rows, { ...context, parent: task.parent, taskFinished: isFinished(task) })}
+      ${timelineHtml(context.rows, { ...context, taskId: task.id, parent: task.parent, taskFinished: isFinished(task) })}
     </div>
   </div>${bar}`;
 }

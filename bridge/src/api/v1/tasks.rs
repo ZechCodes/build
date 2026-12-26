@@ -1873,7 +1873,7 @@ fn scoped_waiting_blockers(
 }
 
 fn waiting_task_read(app: &AppState, id: &str) -> Option<TaskView> {
-    let read = app.tasks_get(&serde_json::json!({"task_id":id})).ok()?;
+    let read = app.task_write_detail(id).ok()?;
     serde_json::from_value::<TaskDetail>(read)
         .ok()
         .map(|detail| detail.task)

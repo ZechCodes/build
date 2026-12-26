@@ -2014,6 +2014,12 @@ fn comment_readers_survive_untracking_on_whole_and_paged_task_reads() {
         set_task_tracking(&mut state, &id, &watcher, false)["ok"],
         true
     );
+    let internal = state.task_write_detail(&id).unwrap();
+    assert!(internal["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| entry.get("readers").is_none()));
     let paged = json!({"task_id":id,"timeline_paged":true});
     let with_secrets: crate::api::v1::tasks::TaskSecretDetail =
         serde_json::from_value(state.tasks_secret_detail(&paged).unwrap()).unwrap();

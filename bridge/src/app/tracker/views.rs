@@ -120,12 +120,15 @@ pub(super) fn timeline_json(
     readers: &crate::store::CommentReaders,
 ) -> Value {
     let mut entries = json!(timeline);
+    crate::app::alerts::attach_carried(&mut entries, alerts);
+    if readers.is_empty() {
+        return entries;
+    }
     for entry in entries.as_array_mut().expect("timeline is an array") {
         if let Some(agents) = entry["id"].as_str().and_then(|id| readers.get(id)) {
             entry["readers"] = json!(agents);
         }
     }
-    crate::app::alerts::attach_carried(&mut entries, alerts);
     entries
 }
 

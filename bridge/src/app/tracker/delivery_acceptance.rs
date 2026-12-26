@@ -304,7 +304,7 @@ impl AppState {
         intent: &DeliveryIntent,
     ) -> Result<Value, String> {
         let (_, task) = self.tracker_task(&intent.task_id)?;
-        let mut answer = self.tasks_get(&json!({"task_id":task.id}))?;
+        let mut answer = self.task_write_detail(&task.id)?;
         let dispatch = if intent.state == "delivered" {
             let receipt = self
                 .operation_receipt(&intent.operation_id)?

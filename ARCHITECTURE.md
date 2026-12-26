@@ -8154,7 +8154,8 @@ row with a split button hides the chip the same way. The desktop voice controls
 are not in this row. They stand in `#status-tools`, in `#voice-desktop` left of
 the connection indicator (#674). `layout.css` shortens the console's head by
 `--status-room`, which holds their width while they show, so the terminal tabs
-scroll beside them.
+scroll beside them. On a short bar the source picker narrows first, and the "Was
+that for voice?" question stands over the controls instead of beside them.
 `directoryRailMenu.js` owns the menu:
 opening, closing on a choice, Escape, an outside press or a wider head, and
 where focus goes. The list column's toggle stands at the navigation's end and

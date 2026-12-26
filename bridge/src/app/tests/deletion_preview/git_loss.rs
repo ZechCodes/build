@@ -129,3 +129,42 @@ fn ignored_files_are_flagged_without_counting_build_outputs() {
         "{snapshot}"
     );
 }
+
+#[test]
+fn independent_checkout_counts_detached_work_and_excludes_remote_history() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, mut app, id) = tracked(root.path());
+    let (path, _) = checkout(&mut app, &id, true);
+    git_in(&path, &["checkout", "--detach"]);
+    git_in(&path, &["commit", "--allow-empty", "-m", "Unpublished"]);
+    let local = preview(&mut app, &id);
+    assert_eq!(local["workspaces"][0]["unique_commits"], 1, "{local}");
+    git_in(&path, &["update-ref", "refs/remotes/backup/topic", "HEAD"]);
+    let published = preview(&mut app, &id);
+    assert_eq!(
+        published["workspaces"][0]["unique_commits"], 0,
+        "{published}"
+    );
+    assert_ne!(local["confirmation"], published["confirmation"]);
+}
+
+#[test]
+fn independent_checkout_uses_source_reachability_even_when_source_has_advanced() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, mut app, id) = tracked(root.path());
+    let (path, source) = checkout(&mut app, &id, true);
+    git_in(&path, &["commit", "--allow-empty", "-m", "Shared"]);
+    git_in(&source, &["fetch", path.to_str().unwrap(), "main"]);
+    git_in(&source, &["merge", "--ff-only", "FETCH_HEAD"]);
+    git_in(
+        &source,
+        &["commit", "--allow-empty", "-m", "Only in source"],
+    );
+    let saved = preview(&mut app, &id);
+    assert_eq!(saved["workspaces"][0]["unique_commits"], 0, "{saved}");
+    // The commit object remains in the source but no surviving ref reaches it.
+    git_in(&source, &["reset", "--hard", "HEAD~2"]);
+    let local = preview(&mut app, &id);
+    assert_eq!(local["workspaces"][0]["unique_commits"], 1, "{local}");
+    assert_ne!(saved["confirmation"], local["confirmation"]);
+}

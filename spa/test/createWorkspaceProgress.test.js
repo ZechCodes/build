@@ -40,6 +40,19 @@ describe("workspace creation progress", () => {
     document.querySelector('[data-progress-action="discard"]').click(); await flush();
     expect(onDiscardProject).toHaveBeenCalledWith(expect.objectContaining({ operationId: "attempt-1", project }));
   });
+  it("shows the terminal error once even when the failed step reports it too", () => {
+    const row = failed();
+    const error = row.confirmation.error.message;
+    row.progress = [
+      { step: "project", state: "done", detail: "Project setup finished" },
+      { step: "workspace", state: "failed", detail: error },
+    ];
+    open(row);
+    expect(document.body.textContent.split(error)).toHaveLength(2);
+    expect(document.querySelector('[role="status"]').textContent).toContain(error);
+    expect(document.querySelector('[data-progress-step="workspace"]').dataset.state).toBe("failed");
+    expect(document.body.textContent).toContain("Project setup finished");
+  });
   it("passes the prior operation and landed project to workspace retry", async () => {
     const onRetryWorkspace = vi.fn(); open(failed(), { onRetryWorkspace });
     document.querySelector('[data-progress-action="retry"]').click(); await flush();
@@ -67,6 +80,11 @@ describe("workspace creation progress", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await flush();
     expect(held.writeOperations.listenerCount()).toBe(0); expect(onClose).toHaveBeenCalledTimes(1);
     held.writeOperations.update(completed()); expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+  it.each([["Done", completed(), true], ["running", operation(), false], ["failed", failed(), false]])("tells its opener whether the %s sheet it closed had finished", async (_name, row, done) => {
+    const onClose = vi.fn(); open(row, { onClose, onOpenWorkspace: vi.fn() });
+    document.querySelector('[data-progress-action="close"]').click(); await flush();
+    expect(onClose).toHaveBeenCalledExactlyOnceWith({ done });
   });
   it("failure before any step landed restores the wizard draft", async () => {
     const onBack = vi.fn(); open(operation({ state: "failed", confirmation: { error: "permission refused", effect: "unapplied" } }), { onBack });

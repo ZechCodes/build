@@ -13,7 +13,7 @@ import { DEVICES_ADDRESS, writeCached } from "../src/core/localCache.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { readCachedDevices } from "../src/devices.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const PROJECTS = ["Harbor Site", "Lantern Notes", "Relay Tools"];
 const TRANSPORTS = ["https", "webrtc"];
@@ -71,7 +71,7 @@ async function voiceOn(transport) {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.options.tools({ signal: new AbortController().signal });
   const call = (name, args) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now() },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
+    steadyCall());
   return { call, posts };
 }
 
@@ -105,7 +105,11 @@ it("names the agent, project and device on the card for a name said with its pla
   const { call, posts } = await voiceOn("https");
   const sent = call("send_instruction", { agent: "the project agent in Relay Tools on Studio", text });
   const card = await vi.waitFor(() => document.querySelector("#voice-action-scrim") ?? Promise.reject(new Error("nothing is asked")));
-  expect(card.textContent).toContain("Project agent · Relay Tools · Studio");
+  expect(card.querySelector("h3").textContent).toContain("Project agent");
+  expect(card.querySelector(".sub").textContent).toBe("Relay Tools · Studio");
+  expect(card.querySelector("[data-harness-icon=project]")).not.toBeNull();
+  expect(card.querySelector(".voice-action-text").textContent).toBe(text);
+  expect(card.querySelector("[data-voice-choice]").textContent).toBe("Send message");
   expect(posts).toEqual([]);
   card.querySelector("[data-voice-choice]").click();
   await expect(sent).resolves.toEqual(sentTo("Relay Tools"));

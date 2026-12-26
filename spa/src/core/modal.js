@@ -8,7 +8,8 @@ export function modalDialogHtml(innerHtml, { className = "", labelledBy = "" } =
 }
 
 const openScrims = new Set();
-const focusables = 'a[href], button, input, select, textarea, [tabindex]';
+const focusables = 'a[href], button, input, select, textarea, summary, [tabindex]';
+const isFoldedAway = (node) => Boolean(node.closest("details:not([open])")) && !node.matches("summary");
 
 function newScrim(host, id, dialogHtml) {
   const scrim = document.createElement("div");
@@ -20,7 +21,7 @@ function newScrim(host, id, dialogHtml) {
 
 function wrapTab(dialog, event) {
   const stops = [...dialog.querySelectorAll(focusables)].filter((node) =>
-    node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[hidden]"));
+    node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[hidden]") && !isFoldedAway(node));
   const index = stops.indexOf(document.activeElement);
   const edge = event.shiftKey ? 0 : stops.length - 1;
   if (index >= 0 && index !== edge) return;

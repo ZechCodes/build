@@ -6,7 +6,9 @@
 // a new day is ruled off; and the line above what the reader has not read says
 // "Unread". These are the rows that say all of that.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
+import { writeAlerts } from "../src/core/alertCache.js";
 import { chatDayKey } from "../src/core/chatPresentation.js";
 import { refreshThreadTimes, threadHtml, timelineEntries } from "../src/core/thread.js";
 
@@ -95,6 +97,30 @@ describe("a message's head", () => {
     expect(time.textContent).toBe("23m");
     expect(time.firstChild).toBe(text);
   });
+});
+
+it("draws an answer between messages without creating a new message, user tick or unread boundary", () => {
+  const alert = alertOf({ id: "blue", created_at: at(0), state: "answered",
+    resolution: { by: { kind: "user" }, at: at(2), text: "Blue" } });
+  const items = [said(1, "agent", 0, { alert }), said(2, "user", 1), said(3, "user", 2, { answers_options_of: "message-1" }),
+    said(4, "user", 3), said(5, "agent", 4)];
+  const options = { place: { deviceId: "answers", agentId: "agent-1", entityId: "run-1" }, unreadFrom: 5 };
+  const built = timelineEntries(items, "Claude", "thread-1", [], options);
+  expect(built.entries.map(entry => entry.key)).toEqual([`date:${DAY}`, "1", "2", "answer-blue", "4", "unread", "5"]);
+  expect(built.itemCount).toBe(4);
+  expect(built.userTicks.map(tick => tick.key)).toEqual(["2", "4"]);
+  expect(paint(items, options)[2].classList.contains("thread-continues")).toBe(false);
+  expect(keysOf(items, { ...options, slice: { size: 2 } })).not.toContain("answer-blue");
+});
+
+it("leaves earlier answers behind when an agent starts a fresh conversation with reused message numbers", async () => {
+  const place = { deviceId: "reset", agentId: "agent-1", entityId: "run-1" };
+  const alert = alertOf({ id: "earlier", created_at: at(0), state: "answered",
+    resolution: { by: { kind: "user" }, at: at(2), text: "Blue" } });
+  await cacheAlertSupport(place.deviceId);
+  await writeAlerts(place.deviceId, [alert]);
+  await vi.waitFor(() => expect(keysOf([said(1, "agent", 0)], { place })).toContain("answer-earlier"));
+  expect(keysOf([said(1, "agent", 10)], { place })).not.toContain("answer-earlier");
 });
 
 describe("a speaker going on", () => {
@@ -251,5 +277,32 @@ describe("the unread line", () => {
     const rows = paint([said(1, "agent", 0), tool(2, 1), said(3, "agent", 2)], { unreadFrom: 2 });
 
     expect(rows.map((row) => row.classList.contains("thread-continues"))).toEqual([false, false]);
+  });
+});
+
+describe("replies in a conversation", () => {
+  const original = said(1, "agent", 0, { id: "message-1", body: "How about **Friday**?" });
+  const reply_to = { message_id: "message-1", sequence: 1, author: "Ada", excerpt: "How about **Friday**?" };
+  const answer = said(2, "user", 2, { id: "message-2", body: "Yes", reply_to });
+
+  it("offers Reply beside Copy and on my own messages only with bridge support", () => {
+    paint([original, answer]);
+    expect(document.querySelector(".message-reply")).toBeNull();
+    const [first, last] = paint([original, answer], { canReply: true });
+    expect(first.querySelector(".message-copy + .message-reply")?.dataset.replyTo).toBe("message-1");
+    expect(last.querySelector(".message-reply")?.dataset.replyTo).toBe("message-2");
+    expect(last.querySelector(".reply-quote").textContent).toBe("↩ Ada: How about Friday?");
+    expect(last.querySelector(".reply-quote").dataset.quoteJump).toBe("1");
+  });
+
+  it("keeps the excerpt but drops the jump when the original is gone", () => {
+    const [row] = paint([answer]);
+    expect(row.querySelector(".reply-quote").textContent).toContain("How about Friday?");
+    expect(row.querySelector("[data-quote-jump]")).toBeNull();
+    const dismissed = { ...original, data: { ...original.data, delivery_status: "dismissed" } };
+    const [hidden] = paint([dismissed, answer]);
+    expect(hidden.querySelector("[data-quote-jump]")).toBeNull();
+    const [paged] = paint([answer], { olderOnBridge: true });
+    expect(paged.querySelector("[data-quote-jump]").dataset.quoteJump).toBe("1");
   });
 });

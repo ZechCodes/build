@@ -198,7 +198,7 @@ export function buildRoute(manifest, operationId, params) {
 }
 
 // Pinned with the SPA's copy by fixtures/api/http/optional-operations.json:
-// older bridges predate the first thirty-three; a 3.54.0 bridge withholds the four
+// older bridges predate the first thirty-seven; a 3.54.0 bridge withholds the four
 // webhook operations from its opening, which 3.55.0 lists; 3.69.0 withholds the
 // five alert and level operations.
 const optionalOperations = new Set([
@@ -209,6 +209,7 @@ const optionalOperations = new Set([
   "project_asset_read", "project_library", "project_page", "thread_user_messages",
   "transcription_cancel", "transcription_configure", "transcription_settings", "transcription_start", "transcription_status",
   "transcription_engine_cancel", "transcription_engine_install", "transcription_engine_remove", "transcription_engine_status",
+  "transcription_live_append", "transcription_live_cancel", "transcription_live_start", "transcription_live_status",
   "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate",
   "alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level",
 ]);

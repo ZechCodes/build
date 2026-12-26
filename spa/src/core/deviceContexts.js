@@ -13,6 +13,7 @@ import { App } from "../appState.js";
 import { releaseScope, scopeFor } from "./cacheScope.js";
 import { creationDeviceId, homeDeviceId } from "./devicePolicy.js";
 import { createChatRepository } from "./chatRepository.js";
+import { CHAT_REPLY_UPDATE_REQUIRED } from "./chatReply.js";
 import { deviceView, feedHoldsDevice } from "./feedMerge.js";
 import { createModelCatalog } from "./modelCatalog.js";
 import { disarmChangeEvents, watchSecretInventory } from "./changeEvents.js";
@@ -688,10 +689,14 @@ function bindRepository(context, call) {
 }
 
 async function dispatchChatPost(context, post) {
-  if (!post.hasSecrets) return post.send();
+  if (!post.hasSecrets && !post.hasReply) return post.send();
   const request = await whenGreeted(context, () => {
-    if (!secretFeaturesAvailable(context.adapter?.capabilities?.secrets)) {
+    const capabilities = context.adapter?.capabilities;
+    if (post.hasSecrets && !secretFeaturesAvailable(capabilities?.secrets)) {
       throw new ApiError("unknown_method", "This bridge cannot attach staged secrets");
+    }
+    if (post.hasReply && !capabilities?.threads?.replies) {
+      throw new ApiError("unsupported_feature", CHAT_REPLY_UPDATE_REQUIRED);
     }
     // thread.post deduplicates by operation_id, so this held post may safely follow a newer greeted session.
     return post.send(context.rpc);

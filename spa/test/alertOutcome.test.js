@@ -29,10 +29,10 @@ describe("the line", () => {
     expect(words(alertOf())).toBe("");
   });
 
-  it("says who answered, with the chosen labels and the words", () => {
+  it("shows the answer summary or the reason the ask ended", () => {
     const ask = alertOf({ options, selection: "multi" });
     expect(words(ended(ask, "answered", { by: { kind: "user" }, option_ids: ["one", "two"], text: "Both" })))
-      .toBe("Answered by you: Blue, Green & <gold>. Both");
+      .toBe("Answered · Blue, Green & <gold>. Both");
     expect(words(ended(ask, "cleared", { by: { kind: "agent", agent_id: "agent-2" }, text: "Found it" }))).toBe("Dismissed by Atlas: Found it");
     expect(words(ended(ask, "withdrawn", { by: { kind: "build" }, reason: "condition_ended" }))).toBe("No longer needed");
   });
@@ -41,7 +41,7 @@ describe("the line", () => {
     const ask = alertOf({ id: "own", options });
     await writeAlerts(DEVICE, [ask]);
     await startResolving(DEVICE, "own", { verb: "answer", answer: { option_ids: ["one"] }, operationId: "op-1" });
-    await vi.waitFor(() => expect(words(ask)).toBe("Answered by you: Blue"));
+    await vi.waitFor(() => expect(words(ask)).toBe("Sending… · Blue"));
     await stopResolving(DEVICE, "own", "op-1");
     await vi.waitFor(() => expect(words(ask)).toBe(""));
   });
@@ -52,7 +52,7 @@ describe("the line", () => {
     await writeAlerts(DEVICE, [answered]);
     await writeOpenAlerts(DEVICE, { alerts: [], revision: answered.revision + 10 });
     await vi.waitFor(() => expect(heldAlert(DEVICE, "own")).toBeNull());
-    expect(words(ask)).toBe("Answered by you: Blue");
+    expect(words(ask)).toBe("Answered · Blue");
   });
 
   it("keeps only the newest that ended", () => {
@@ -79,7 +79,7 @@ describe("where it shows", () => {
   it("takes the place of a message's own choices, which the panel now offers", () => {
     expect(thread(null).querySelectorAll(".thread-option")).toHaveLength(2);
     expect(thread(ask).querySelector(".thread-option, .alert-outcome")).toBeNull();
-    expect(thread(answered).querySelector(".alert-outcome").textContent).toBe("Answered by you: Blue");
+    expect(thread(answered).querySelector(".alert-outcome").textContent).toBe("Answered · Blue");
   });
 
   const chat = (deviceId, fields) => {
@@ -105,7 +105,7 @@ describe("where it shows", () => {
   it("stands under a task comment, without the older question and Dismiss", () => {
     const asked = { mentions_user: true, ask_pending: true };
     const held = chat(DEVICE, { ...asked, alert: answered });
-    expect(held.querySelector(".alert-outcome").textContent).toBe("Answered by you: Blue");
+    expect(held.querySelector(".alert-outcome").textContent).toBe("Answered · Blue");
     expect(held.querySelector(".is-question, [data-task-chat-dismiss]")).toBeNull();
     expect(chat("older-bridge", asked).querySelector(".is-question [data-task-chat-dismiss]")).not.toBeNull();
   });

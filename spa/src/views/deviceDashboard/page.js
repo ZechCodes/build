@@ -9,7 +9,6 @@
 // standing. Back, Forward and a pasted link mount it again at the place named.
 
 import { connectionLabelOf, onConnectionsChanged } from "../../core/deviceConnections.js";
-import { knownDeviceContext } from "../../core/deviceContexts.js";
 import { deviceOverviewRoute, deviceProjectRoute } from "../../core/deviceDashboardRoute.js";
 import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupport } from "../../core/deviceMethodSupport.js";
 import { deviceMetricsOf, onDeviceMetricsChanged, readDeviceMetrics } from "../../core/deviceMetrics.js";
@@ -18,11 +17,10 @@ import { deviceReadings } from "../../core/deviceReadings.js";
 import { deviceWork } from "../../core/deviceWork.js";
 import { retainMarkup } from "../../core/retainedMarkup.js";
 import { hashFromRoute } from "../../core/router.js";
-import { refreshFeed, subscribeFeed } from "../../core/taskFeed.js";
+import { subscribeFeed } from "../../core/taskFeed.js";
 import { esc } from "../../core/text.js";
 import { deviceFor, onDevicesChanged, readCachedDevices } from "../../devices.js";
-import { deviceProjectsPanelHtml, mountDeviceProjects } from "../deviceProjects.js";
-import { connectionHtml, projectWork, readingsHtml, workHtml } from "./overview.js";
+import { connectionHtml, readingsHtml, workHtml } from "./overview.js";
 import { DASHBOARD_FEATURES } from "./sections.js";
 
 /** The age beside a reading moves even when no new reading arrives. */
@@ -95,32 +93,11 @@ function mountReadings(page, deviceId) {
   void readDeviceMethodSupport(deviceId);
 }
 
-/** The projects paint from their own record, and each row's work from the feed. */
-function mountWork(page, deviceId, options) {
+function mountWork(page, deviceId) {
   const paint = retainMarkup(page.body.appendChild(document.createElement("section")));
-  const projects = page.body.appendChild(document.createElement("section"));
-  projects.innerHTML = deviceProjectsPanelHtml();
-  let work = deviceWork(null, deviceId);
-  let repaintProjects = () => {};
-  const repaint = (feed) => {
-    work = deviceWork(feed, deviceId);
-    paint(workHtml(work));
-    repaintProjects();
-  };
+  const repaint = (feed) => paint(workHtml(deviceWork(feed, deviceId)));
   repaint(null);
   page.until(subscribeFeed(repaint));
-  void mountDeviceProjects(projects, {
-    deviceId,
-    callRpc: (...asked) => knownDeviceContext(deviceId).rpc(...asked),
-    // The rail is where a new project is looked for next.
-    onProjectCreated: (_project, target) => refreshFeed(target.id),
-    onReachable: (retry) => page.until(onConnectionsChanged(retry)),
-    work: {
-      projects: () => work.projects.map(({ id, name }) => ({ project_id: id, name })),
-      of: (projectId) => projectWork(work, deviceId, projectId, options),
-      watch: (repaintRows) => { repaintProjects = repaintRows; },
-    },
-  });
 }
 
 function mountOverview(root, { id, range }, { move, features }) {
@@ -134,7 +111,7 @@ function mountOverview(root, { id, range }, { move, features }) {
     range,
     onRangeChange: (next) => move(deviceOverviewRoute(id, next)),
   });
-  mountWork(page, id, { ownPage: Boolean(features.projectActivity) });
+  mountWork(page, id);
   return page;
 }
 

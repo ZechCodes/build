@@ -14,6 +14,7 @@ mod project_identity;
 mod recorded_admission;
 mod retry_backoff;
 mod review_followup;
+mod rift_sharing;
 mod settlement;
 mod stale_replay;
 mod unlanded_identity;

@@ -13,7 +13,7 @@ import { dismissAllNotices } from "../src/core/notify.js";
 import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
 
@@ -192,9 +192,11 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
   const call = (name, args = {}) => ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show(), ...(room && { fit: async (packed) => packed(room) }) });
+    steadyCall(room && { fit: async (packed) => packed(room) }));
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };
+  call.heard = () => ({ heardAt });
+  call.handler = world.handler;
   /** Voice looks something up for the user, who then speaks. */
   call.thenUserSpeaks = async (name, args) => {
     const answer = await call(name, args);

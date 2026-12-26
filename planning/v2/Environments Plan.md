@@ -643,7 +643,8 @@ same command so `writes.status` for the one id reports where it stands:
 any wizard page before Create discards drafts and nothing exists; *Close* on
 the progress screen detaches (the attempt continues; the inbox shows the
 provisioning row; reopening the wizard shows "Still creating ‹name›…" with a
-link); there is **no provisioning cancellation** in the MVP (a provisioning
+link), or, once it says Done, finishes with that creation so the wizard next
+opens empty; there is **no provisioning cancellation** in the MVP (a provisioning
 workspace is handled by the existing failure/reclaim paths; a cancel verb is
 5C.20).
 

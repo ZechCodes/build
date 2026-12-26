@@ -14,6 +14,7 @@ pub(in crate::app) const PRINCIPAL: &str = "device_user";
 mod claims;
 mod environment;
 mod execution;
+mod rift_preflight;
 mod service;
 mod sources;
 pub(in crate::app) use execution::execute;

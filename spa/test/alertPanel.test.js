@@ -70,7 +70,47 @@ describe("which alert the panel stands on", () => {
   it("puts questions before updates and says how many of each", () => {
     const shown = panelAlerts({ open: [update(), free(), single()], drafts: {}, held: () => null, place: AGENT });
     expect(shown.map(({ id }) => id)).toEqual(["al-single", "al-free", "al-update"]);
-    expect(panelSummary(shown)).toBe("2 questions, 1 update");
+    expect(panelSummary(shown)).toEqual({ ask: true, count: 2, label: "2 questions, 1 update" });
+  });
+});
+
+describe("the folded alert panel", () => {
+  function expectPill(mark, count, summary) {
+    const fold = part("fold");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(fold.getAttribute("aria-label")).toContain(summary);
+    expect(part("symbol").textContent).toBe(mark);
+    expect(fold.querySelector(".alert-panel-count").textContent).toBe(String(count));
+  }
+
+  it("keeps focus on the same button and preserves a half-written answer", async () => {
+    await open([multi()]);
+    option("Production").click();
+    write("After the backup");
+    const fold = part("fold");
+    fold.focus();
+    fold.click();
+    expectPill("?", 1, "1 question");
+    expect(document.activeElement).toBe(fold);
+    fold.click();
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(fold);
+    expect(option("Production").checked).toBe(true);
+    expect(part("words").value).toBe("After the backup");
+  });
+
+  it("counts only open questions ahead of updates without changing the selected alert", async () => {
+    await open([update(), update({ id: "al-older", created_at: minute(5), text: "Deploying." })]);
+    part("fold").click();
+    expectPill("!", 2, "2 updates");
+    const question = single();
+    await writeAlerts(deviceId, [question, free()]);
+    await vi.waitFor(() => expectPill("?", 2, "2 questions, 2 updates"));
+    await writeAlerts(deviceId, [answered(question).alert]);
+    await vi.waitFor(() => expectPill("?", 1, "1 question, 2 updates"));
+    part("fold").click();
+    expect(part("title").textContent).toBe("Update");
+    expect(text()).toBe("It is live.");
   });
 });
 

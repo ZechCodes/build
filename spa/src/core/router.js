@@ -16,7 +16,8 @@
 //   #/capture/<captureId>                       — what to do with a capture
 //   #/account/settings[/<category>]            — App settings (core/appSettingsRoute.js)
 //   #/account/<page>                            — its older links: devices | archive | environments
-//   #/device/<id>/settings                      — one device's settings
+//   #/device/<id>/settings[/<category>]         — one device's settings
+//   #/device/<id>/settings/projects/<projectId>[/<section>] — a project's settings inside them
 //   #/device/<id>/overview                      — its dashboard (core/deviceDashboardRoute.js)
 //
 // Every URL the pre-redesign client could mint still opens the nearest of
@@ -36,6 +37,7 @@
 
 import { appSettingsRoute, appSettingsSection } from "./appSettingsRoute.js";
 import { dashboardHash, dashboardPlace, devicePage } from "./deviceDashboardRoute.js";
+import { deviceSettingsHash } from "./deviceSettingsRoute.js";
 import { PAGE_TAB } from "./projectPages/route.js";
 import { PROJECT_SETTINGS, isProjectSettings, projectSettingsSection } from "./projectSettingsRoute.js";
 import { currentId } from "./renamedIds.js";
@@ -444,13 +446,13 @@ const accountPath = ({ page, section }) => {
   return section ? `settings/${encode(section)}` : "settings";
 };
 
-const deviceSurface = (id, page, part) => (id ? devicePage(id, page, part) : inbox());
+const deviceSurface = (id, ...place) => (id ? devicePage(id, ...place) : inbox());
 
 // eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 18, cap 10 — reduce it, then drop this line
 function surfaceFromSegments(parts) {
   switch (parts[0]) {
     case "device":
-      return deviceSurface(parts[1], parts[2], parts[3]);
+      return deviceSurface(...parts.slice(1));
     case "inbox":
       return inbox();
     case "account":
@@ -634,7 +636,7 @@ const HASH_WRITERS = Object.freeze({
     const base = `${projectPrefix(route)}/plan/${encode(route.id)}`;
     return route.stage ? `${base}/stage/${encode(route.stage)}` : base;
   },
-  device: ({ id, section }) => (id ? `#/device/${encode(id)}/settings${section ? `/${encode(section)}` : ""}` : null),
+  device: deviceSettingsHash,
   deviceDashboard: (route) => dashboardHash(route, hashQuery),
   capture: (route) => (route.id ? `#/capture/${encode(route.id)}` : null),
   account: (route) => `#/account/${accountPath(route)}`,

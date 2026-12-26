@@ -30,8 +30,8 @@ const SURFACES = {
 };
 
 /** Runs in the page. */
-async function stand({ record, name, host, row }) {
-  const { chat, taskPage, tracker } = window.__layoutModules;
+async function stand({ record, name, host, row, cold }) {
+  const { chat, taskPage, tracker, devices, drafts, store } = window.__layoutModules;
   const [deviceId, projectId, taskId] = ["pending-device", "pending-project", record.task.id];
   if (name === "chat") Object.assign(document.body.dataset, { layout: "workspace", panelFace: "detail" });
   const publish = () => tracker.writeTaskRecord(deviceId, projectId, taskId, structuredClone(record));
@@ -47,12 +47,19 @@ async function stand({ record, name, host, row }) {
   await tracker.writeTasksRecord(deviceId, projectId, { tasks: [record.task], columns: [] });
   await publish();
   const mount = name === "chat" ? chat.mountTaskChat : taskPage.mountTaskPage;
-  mount(document.querySelector(host), { deviceId, projectId, taskId, projectKey: `${deviceId}|${projectId}`, callRpc, header: "single",
+  const context = cold && devices.knownDeviceContext(deviceId);
+  mount(document.querySelector(host), { deviceId, projectId, taskId, projectKey: `${deviceId}|${projectId}`,
+    callRpc: cold ? context.rpc : callRpc, header: "single",
     feed: () => ({ projects: [], workspaces: [], items: [] }), catalog: () => ({ providers: [] }),
     refreshCatalog: async () => ({ providers: [] }), navigate() {} });
   const rows = () => [...document.querySelectorAll(row)];
   window.__pending = {
     sent, rows,
+    saved: async () => (await store.readUiRecord(drafts.taskCommentDraftAddress({ deviceId, projectId, taskId })))?.value.body,
+    connect() {
+      devices.adoptDeviceSession({ deviceId, call: callRpc });
+      devices.adoptBridgeSelection(context, { version: "3.27.0" }, { capabilities: {} });
+    },
     accept: () => waiting.shift().resolve(),
     refuse: () => waiting.shift().reject(new Error("The device did not answer.")),
     land: () => { record.timeline.push(unlanded.shift()); return publish(); },
@@ -83,13 +90,15 @@ export const settled = (page) => page.evaluate(() => Promise.all(document.getAni
 
 /** The task `name` ("chat" or "page") on `page`, its messages painted and the
  *  reader at the last one. */
-export async function mountPendingTask(page, basePath, name) {
+export async function mountPendingTask(page, basePath, name, { cold = false } = {}) {
   const { html, host, row, styles } = SURFACES[name];
   page.setDefaultTimeout(5000);
   await mountLayout(page, html, { basePath, styles: styles(basePath) });
-  await loadBrowserModules(page, { chat: "src/core/taskChat.js", taskPage: "src/core/trackerTaskPage.js", tracker: "src/core/trackerCache.js" }, basePath);
-  await page.evaluate(stand, { record, name, host, row });
+  await loadBrowserModules(page, { chat: "src/core/taskChat.js", taskPage: "src/core/trackerTaskPage.js", tracker: "src/core/trackerCache.js",
+    devices: "src/core/deviceContexts.js", drafts: "src/core/taskCommentDraft.js", store: "src/core/localUiStore.js" }, basePath);
+  await page.evaluate(stand, { record, name, host, row, cold });
   await page.locator(row).nth(13).waitFor();
+  if (cold) return;
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(readToEnd);
   await page.waitForTimeout(100);

@@ -140,7 +140,7 @@ describe("adapter selection", () => {
       github: { repos: false },
       inbox: { messageFacts: false },
       messages: { context: false },
-      threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false },
+      threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },
       branches: { finishDelete: false },
       push: { registerKey: false, revokeKey: false },
       agents: { createdBy: false, projectWorkers: false },

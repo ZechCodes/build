@@ -6,6 +6,40 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+Wire 3.74.0.
+
+### Added
+
+- With Build’s built-in English transcriber, spoken words appear in the
+  composer as you talk. Press the waveform to stop, then edit or send the
+  draft. You can keep typing while you speak. If the connection drops, Build
+  keeps the recording in the browser and tries the whole recording on the
+  same device. Server, Command and older bridges still transcribe after
+  recording stops (#689).
+
+## [0.2.17] - 2026-12-26
+
+Wire 3.73.0.
+
+### Before you update
+
+- **From 0.2.15 or earlier, back up first:** `build-bridge backup <new file>`.
+  As with 0.2.16, the update changes the bridge's data and earlier versions
+  can't use it afterwards. Going back means restoring the backup as well as the
+  old version. From 0.2.16 the data doesn't change.
+
+### Fixed
+
+- A computer paired with an older version but with no settings file
+  (`~/.build/config.json`) can now upgrade. The file is only written once
+  something is saved, so a bridge that was paired but never given a project had
+  none, and 0.2.16 would not start on it. The bridge still refuses to start,
+  and leaves its data unchanged, when the settings file is there but can't be
+  read, or when it is missing and the older data holds secrets that depend on it
+  (#653).
+
 ## [0.2.16] - 2026-12-26
 
 Wire 3.73.0.
@@ -37,13 +71,15 @@ Wire 3.73.0.
 - Work assigned to you is followed, so its messages reach you. After the update
   this includes unfinished tasks you already had. Tasks you stopped watching stay
   muted (#533, #559).
-- Recordings can become text. In a device's settings, Transcription picks when
-  (off, when the model can't take audio, or always) and what does it: a server
+- Recordings can become text. App settings › Transcription picks when (off, when
+  the model can't take audio, or always) and which of your devices does it, for
+  every chat and task in this browser. If that device can't be reached, the
+  recording is kept and no other device is used (#673). The device can use a server
   with OpenAI's `/v1/audio/transcriptions`, or a program on the machine. After
   Stop the text joins the draft to edit and send (#556, wire 3.72.0).
 - Build can download its own transcription engine, so recordings become text on
   your machine with no server or program to set up. Install, cancel or remove it
-  in the device's Transcription settings. It understands English only, and the
+  in App settings › Transcription. It understands English only, and the
   download is over 140 MB (#557, wire 3.73.0).
 - Attachments open in a preview: PDFs, text, code, Markdown and HTML. A text file
   over 1 MiB shows only its first part, and Download still gives the whole file

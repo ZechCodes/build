@@ -1913,8 +1913,8 @@ no voice and logs nothing. The file names either a loopback
 it and its folder belong to the bridge's account and are closed to all others.
 Programs under the same account can still open it. Voice is off for every
 account until its user turns it on and selects an inference device and model in
-App settings → Voice agent. Chromium then has voice controls at the desktop
-header and in the phone tray. Start uses the
+App settings → Voice agent. Chromium then has voice controls in the desktop's
+bottom bar and in the phone tray. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
 its [WebRTC peer](#voice-over-webrtc-1909). The cache can offer Start before the
 device has answered. Pressing it then says so (`voice_unanswered`); only a
@@ -2308,10 +2308,19 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.73.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.75.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.75.0 adds `thread.replies` (#693). A `thread.post` can name the original
+  message ID in `reply_to`. The bridge resolves it within the conversation's
+  retained history. The stored message, conversation pages and agent delivery
+  carry `reply_to` with `message_id`, `sequence`, `author` and a one-line
+  `excerpt` of up to 160 characters. The delivery template identifies the
+  object as quoted history and the body as the reviewer's new words.
+  3.74.0 adds `transcription.live_start`, `.live_append`, `.live_status` and
+  `.live_cancel` behind `transcription.live` (#689). All four are optional.
+  The opening lists 218 operations.
   3.73.0 adds `transcription.engine_status`, `.engine_install`,
   `.engine_cancel` and `.engine_remove` behind the `transcription.engine`
-  capability (#557), each an optional operation; the opening lists all 214.
+  capability (#557), each an optional operation. Its opening listed 214.
   3.72.0 adds `transcription.start`, `.status`, `.cancel`, `.settings` and
   `.configure` behind the `transcription` capability (#556), each an optional
   operation; its opening listed 210. See
@@ -4190,7 +4199,8 @@ painting its cached, dated measurement until a new one replaces it. Build
 output outside the workspaces is not attributed to any project.
 
 In the app, `views/deviceDashboard/projectActivity.js` is the project page at
-`#/device/<id>/projects/<project>`, with an open day in `?day=`. It holds the
+`#/device/<id>/projects/<project>`, with an open day in `?day=`; Activity in the
+project's settings, inside its device's, leads to it. It holds the
 work now (`projectWork.js`), the calendar (`activityCalendar.js` and
 `activityDay.js`) and disk usage (`projectDisk.js`). `core/projectDetails/`
 asks the bridge and writes every answer to the cache; the page paints only
@@ -4640,6 +4650,25 @@ destination, and no MCP tool reaches it.
   event: `spa/src/core/riftInstall.js` polls while an attempt runs, then pulls
   `settings.get` into the cache. The isolation preference is never written.
 
+**Shared Rift sources.** Rift 0.0.13 writes the registry row ID in the
+source's `.rift` marker. Build still uses a separate `.rift/registry.sqlite`
+under each project's checkouts. On first use of a marked source in another
+project, Build matches the ID and canonical path to a root row in a Build
+registry and inserts just that root row into the receiving registry. The
+write checks the pinned schema and runs under a source lock in a SQLite
+transaction. Existing checkouts and markers keep their original format, so
+older bridges can open workspaces created after this change. Each project's
+Rift list, removal and garbage collection use its private registry. Project
+deletion and its journal continue to use the recorded project registry.
+
+A cache of verified source registrations beside the project checkouts
+survives deletion. Build can look for proof in the private registries when
+it cannot read this cache. Ordinary initialization continues through the
+installed Rift even if its registry format differs from the pinned schema.
+The creation wizard checks inherited and added sources before publishing
+the new project. A marker with no matching Build record
+refuses Rift without changing the source or its registry.
+
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in
 `bridge/src/isolation/directory.rs` directly. That function makes a plain copy
@@ -4733,6 +4762,11 @@ migrate to page 1 on restore. For environment targets the SPA supplies a blank
 name from the target name with the lowest free cached sibling suffix; the
 bridge still requires a nonblank project name. Creation requests, immediate
 local draft writes and durable progress keep the existing boundaries.
+`createWorkspaceSettlement.js` decides what the wizard opens from. Before a form
+mounts it clears every kept creation that succeeded, and a draft whose operation
+succeeded or was already cleared, so the form is empty. Closing a Done sheet
+clears both too. Attempts still running, being checked, failed or expired are
+offered again. A draft whose operation is not in the local cache is kept.
 
 
 Each source (`ProjectSource`, `bridge/src/app/projects/mod.rs`) is a folder with a
@@ -6732,9 +6766,10 @@ reads. Each harness's exact bytes for each scenario are pinned in
 
 ### Transcription
 
-A machine can turn a recording into text for the message field (#556). Its owner
-chooses when (`off`, the default, `when_needed` for a model that cannot take
-audio, or `always`) and by what. The code is `bridge/src/transcription/`; the
+A machine can turn a recording into text for the message field (#556). It takes
+recordings only while its own switch is on: when (`off`, the default, `when_needed` for a model that cannot take
+audio, or `always`), and by what. Which machine the app asks is each browser's
+choice, `chosenTranscription.js` (#673). The code is `bridge/src/transcription/`; the
 wire is `bridge/src/api/v1/transcription.rs`, and `transcription_engine.rs`
 beside it for the engine below.
 
@@ -6754,11 +6789,11 @@ To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
   a limit and on cancel. Its stderr is discarded, as it may hold a transcript.
 - **Built in** (`builtin/`) runs an engine Build downloads when asked (#557):
   sherpa-onnx with the Moonshine Base model, which understands English only. It
-  is a program of its own, started for each recording through `process.rs` at a
-  low priority and gone afterwards. It opens no port, and nothing of it is linked
+  runs as a separate low-priority program through `process.rs` for each batch
+  recording or live recognition pass and exits afterwards. It opens no port, and nothing of it is linked
   into the bridge.
 
-`audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
+For whole recordings, `audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
 header, up to an attachment's 5 MiB. The app makes it, so the bridge has no
 audio decoder.
 
@@ -6803,6 +6838,35 @@ That second try can lose a short first word, where the first would have lost all
 The other two transcribers get the recording untouched, as each engine has its
 own weak spots. A piece that holds speech but still gives no text, or that
 repeats itself, fails the whole recording.
+
+**Live dictation (#689).** Only the enabled built-in transcriber accepts
+`transcription.live_start`. All four calls in `api/v1/transcription_live.rs`
+require write scope, bypass the write journal and travel over the device's
+existing encrypted session. The returned random session ID belongs to that
+Opening. A different Opening cannot append, read or cancel it.
+
+`live_append` takes consecutive zero-based chunks of base64 little-endian
+16 kHz mono PCM16. The browser sends 250 ms at a time. Admission in
+`transcription/service/live/input.rs` limits each chunk to one second, the
+recording to 150 seconds, the rate to eight chunks per second with a burst
+of eight, the lead over real time to two seconds and the queue to eight.
+Only the last append (`finish`) may be empty. Each response carries the
+latest settled text, its end offset in samples and a replaceable preview. The worker coalesces audio
+received during recognition. It never waits for the engine under the app lock.
+
+`live/window.rs` previews the open phrase after 750 ms of new audio with
+speech. Half a second of quiet settles it, keeping half the pause on each
+side. At eight seconds without a pause, the cut falls in the quietest
+200 ms of the last two seconds. Each pass uses the same installed Moonshine,
+process group and private scratch folder rules as a whole recording.
+Settled text only grows. Combined text is limited to 64 KiB.
+
+`live_status` polls until `done` and consumes the terminal result. Polls
+are limited to 16 per second. The worker shares the two running slots with
+batch jobs and releases its slot before retaining the result for up to ten
+seconds. At most 32 live entries are held. `live_cancel`, closing the Opening,
+losing the service, a ten-second idle or decode timeout and a three-minute
+lifetime all drop in-flight recognition and end its process group.
 
 ### Conversation resets
 
@@ -7414,7 +7478,10 @@ A user comment on a task an agent holds is that agent's to answer: the holder
 gets the full notice and every other tracker gets the not-for-you words
 naming the holder (`comment_addressee`, `recipient_line`). A `reply_to` naming
 a current tracker's comment makes it that tracker's instead; a reply to the
-user's own comment stays the holder's. With the task user-held or unassigned,
+user's own comment stays the holder's. The task keeps the comment ID in
+`reply_to` and a snapshot of the author and excerpt in `reply_quote` (#693).
+The full notice labels the quoted comment and keeps it separate from the
+new words. With the task user-held or unassigned,
 every tracker gets the full notice. An agent's comment also says who else was
 told of it (`app/tracker/comment_audience.rs`): "user notified" when the task's
 level lets it through (any comment at `messages`, one with an alert at
@@ -8146,8 +8213,11 @@ The Agents button is an icon and caret at every width, named "Agents in
 {name} · {machine}"; under 560px an open workspace hides the machine's chip with
 the project's name, and that name and the tooltip still say it. A phone's branch
 row with a split button hides the chip the same way. The desktop voice controls
-(`voice-agent.css`) share the row too: beside them the navigation is icons up to
-1000px, and under 760px the project is its icon and the chip hides.
+are not in this row. They stand in `#status-tools`, in `#voice-desktop` left of
+the connection indicator (#674). `layout.css` shortens the console's head by
+`--status-room`, which holds their width while they show, so the terminal tabs
+scroll beside them. On a short bar the source picker narrows first, and the "Was
+that for voice?" question stands over the controls instead of beside them.
 `directoryRailMenu.js` owns the menu:
 opening, closing on a choice, Escape, an outside press or a wider head, and
 where focus goes. The list column's toggle stands at the navigation's end and
@@ -8633,7 +8703,11 @@ file: the steps, Download, focus, the placeholder card and Back, which closes it
 another chat closes it too (`conversationHost.js`), and since a chat writes over
 the current entry's address, the entry is then kept, not gone back past. What a kind
 looks like in it is a view in `attachmentViews.js`, which `open`s a body and
-answers an element and how to dispose of it. `attachmentPreviewKinds.js` chooses
+answers an element and how to dispose of it. Pictures and videos show their
+filename in the toolbar, with room reserved for the controls and extension.
+On phones the dialog fills the width and the actions use labeled icons.
+Reading views and placeholder cards carry the name on the stage.
+`attachmentPreviewKinds.js` chooses
 the kind. The bridge sends HTML and anything it cannot vouch for as
 `application/octet-stream`, so the name decides where the type says nothing, and
 null means the chip downloads. That covers `.env` files, an SVG not typed as a
@@ -9558,10 +9632,14 @@ Words written beside a staged secret are never sent without it.
   in-memory entry per operation, shared by the task page and the task chat, and
   both draw it as a pending row and empty their reply boxes in the same turn as
   Send. The saved draft keeps the words until the write queue has admitted the
-  operation, and sends leave in the order they were made. Rows are matched to
-  comments by the comment ID the operation reserved. A push that arrives before
-  the answer is matched to a comment that was not there at Send with the same
-  words and number of files. The row keeps its element when the comment lands.
+  operation, and sends leave in the order they were made. When a cached task
+  opens before its device has a session, the outbox holds ordinary replies
+  until the same device adopts its first session. That session handles the
+  greeting. A failed opening returns the draft, and a replacement session
+  never replays the send. Rows are matched to comments by the comment ID the
+  operation reserved. A push that arrives before the answer is matched to a
+  comment that was not there at Send with the same words and number of files.
+  The row keeps its element when the comment lands.
   The task chat keeps a reader who is at its end there while the reply box or a
   phone keyboard takes height from it (`keepEndInView.js`), so their send shows.
   After a reload the write queue's journal restores the entries. A send that
@@ -10087,6 +10165,11 @@ decides what is routine, and it logs out every held token in all other cases.
 
 ### Capability gating
 
+- The chat repository remembers `thread.replies` in the device's
+  `thread-reply-support` cache entry. Only a device with that capability
+  offers Reply in agent chat. Dispatch checks support again, including
+  queued sends, so a downgrade cannot drop the reply silently.
+
 - `hello()` in `spa/src/core/changeEvents.js` sends `session.hello` with the
   client's `api_range` over the authenticated bridge connection.
   `greetBridge()` then selects an adapter and arms the change subscriptions.
@@ -10140,7 +10223,7 @@ decides what is routine, and it logs out every held token in all other cases.
   greeting. Without the capability the SPA omits environment pulls and target
   rows, uses the legacy workspace form for existing-project targets, and keeps
   the legacy Add project sheet for fresh setup. Read-only environment settings
-  explain that the device needs an update. A retained creation attempt can
+  explain that the device needs an update. An unfinished or failed creation attempt can
   still reopen its progress screen after a downgrade; a queued creation known
   never to have been sent fails as unapplied if the greeting lacks support.
 - Conversation requests preserve their captured generation and exact agent,
@@ -10269,20 +10352,20 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
-| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js` |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js`; live dictation in `composerDictation.js`, `dictationCapture.js`, `liveTranscription.js`; when and on which device in `chosenTranscription.js`, `transcriptionChoice.js` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
 | Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents go through `pickAgent` in `agentPick.js`, which keeps a page the agent goes with, and otherwise, like the + links, through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the header navigation (Changes, Files, Tasks, Settings and the list column's toggle) in `spa/src/core/workspaceRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the header navigation (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
-| Project settings and workspace management | `spa/src/views/projectSettingsPage.js`, one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
+| Project settings and workspace management | `spa/src/views/projectSettingsPage.js` around the pages in `projectSettingsBody.js`, which a device's settings show too; one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
-| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `settingsScopeMenu.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
-| Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
+| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `settingsScopeMenu.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js`, `deviceSettingsSearch.js` and `projectSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/`; the device's projects in `spa/src/views/deviceProjects.js` and, open in place, `deviceSettings/openProject.js` |
+| Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/` |
 | Project activity and disk usage | `projectActivity.js`, `projectWork.js`, `activityCalendar.js`, `activityDay.js`, `activityMarkup.js`, `projectDisk.js` and `diskMarkup.js` in `spa/src/views/deviceDashboard/`; `spa/src/core/projectDetails/`; `bridge/src/project_details/` |
 
 Ordinary task pages center their content in one column, capped at about
@@ -10314,16 +10397,28 @@ the index. All categories are mounted once and moving between them only shows
 another, so the page's connection and anything typed stay. An offline device
 shows its last saved settings with the controls that need it disabled.
 
+Its Projects category lists the device's projects, and a row opens that
+project's settings in place: `#/device/<id>/settings/projects/<project>` is its
+General page and `/<page>` after it is any other. The pages are the ones the
+project's own settings show; `projectSettingsBody.js` draws a page for either
+frame, and a new page goes there once. A dropdown moves between them. Going
+deeper adds a history entry and moving between pages takes over the one it is
+on, so Back goes page, project, list. Visited pages stay mounted, with what was
+typed, until another project is opened. When the open project leaves the
+device's list, the page goes back to the list and says so. The old list link,
+`#/device/<id>/projects`, opens the category.
+
 The device menu and a device's overview, `#/device/<id>/overview`, paint the
 last `device.metrics` reading from the cache. While either is open and the page
 is visible, `deviceMetricsRefresh.js` asks each connected device again every five
 seconds and writes the answer to the cache; nothing is asked when both are shut.
 `deviceReadings.js` turns a reading into words. A number that was not measured
-is never shown as zero, and one older than a minute says how old it is. Whether
+is never shown as zero. One line gives the age of the newest reading, and a
+number says its own age only when it is over a minute older than that. Whether
 a bridge serves a method comes from the methods its last greeting named, kept
 per device by `deviceMethodSupport.js`.
-The overview adds every drive, the agents and workspaces counted off the cached
-feed (`deviceWork.js`), and the device's projects. `sections.js` registers what
+The overview adds every drive, and the agents and workspaces counted off the cached
+feed (`deviceWork.js`). `sections.js` registers what
 else stands on it: a feature gets a host and `{ deviceId, …, onRangeChange }` or
 `onDayChange`, and answers `{ dispose() }`. An unregistered feature has no link
 and no route of its own.
@@ -10474,9 +10569,10 @@ after the turn that made it. A phone, and a floating panel under 740 px, show
 one side at a time and are never greyed.
 
 Using a control marked `data-over-shade` is not turning to its side
-(`focusedSide.js`). The toolbar's voice controls carry the mark from when voice
+(`focusedSide.js`). The desktop voice controls carry the mark from when voice
 starts until it is off, so Mute and Stop take the first press and leave the
-reader where they are (#1967).
+reader where they are (#1967). They stand above the page's shade in the bottom
+bar, spared with the nav (`SPARED`); the connection indicator beside them does not.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
@@ -10687,8 +10783,10 @@ greeting, trying a failed read again with the next read of the alerts.
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
   pages, finished tasks included. It shows one alert at a time with its place in
-  the list, folds to one line and scrolls inside a height limit, so many or long
-  alerts leave the conversation in view. A chat message with an alert shows no
+  the list and scrolls inside a height limit. The same button folds it to a
+  pill counting open questions, or updates when there are no questions. Its
+  accessible name includes both counts when both are present. Only a press
+  animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and green
   for an update.
 - **To its message.** The card has a button to the message or comment the alert
@@ -10715,6 +10813,14 @@ greeting, trying a failed read again with the next read of the alerts.
   panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
   same operation id again after the next greeting, or the next push that ends an
   alert, and takes `applied` from that.
+- **Answers in history.** Agent chat, task chat and task comments draw an
+  answer at the time of resolution. `alertReplies.js` merges the device's
+  cached alerts with those embedded in loaded messages by id and revision.
+  Pending answers appear at the end until the reply supplies a timestamp.
+  The quote can land on an older page through the same history loader as the
+  panel. The summary on the original message jumps back to the answer.
+  These rows have no message sequence or comment id and do not contribute to
+  unread counts, search or copied conversations.
 - **Unsent answers.** When an answer or a clear fails or loses, its draft holds
   `unsent` and the panel returns to that alert. A reader who has begun another
   answer, has focus in its field, or came to that alert from Needs you is left
@@ -10826,8 +10932,8 @@ enables Send by itself.
 `voiceRecordings.js` keeps one per conversation or task, so a recording survives
 the view being rebuilt.
 Only `start()` asks for the microphone, and it is released when recording ends
-for any reason. `composerVoice.js` covers the message field, and the text draft
-under it stays. Discard stands at the left in every state and Stop at the right,
+for any reason. Except for live dictation, `composerVoice.js` covers the
+message field and preserves the draft underneath. Discard stands at the left in every state and Stop at the right,
 so a second tap on Stop cannot throw the recording away. What a recording is to the bridge is under Recordings in
 [Messages to agents](#messages-to-agents).
 
@@ -10858,14 +10964,22 @@ a `standalone` submission in `chatRepository.js`. That takes the files and the
 viewing context, and leaves the words and their secrets as the draft. Refused,
 it is kept as a failed message beside the draft, never put over it.
 
-Where the recipient's machine turns recordings into text (its `transcription`
-settings, cached per device by `transcriptionSettings.js`), Stop starts that
-instead. `wavRecording.js` has the browser decode its own recording, WebM or
+For batch transcription, Stop starts the conversion to text. When they do and which
+device does it is one choice in App settings › Transcription for every chat and
+task, whichever device they are on (#673). `transcriptionChoice.js` keeps it per
+account in this browser, and `chosenTranscription.js` turns it into the calls of
+that one device. Until something is chosen, each chat goes by its own device's
+`transcription` settings, cached per device by `transcriptionSettings.js`. A
+chosen device that is away, too old, unpaired or not set up fails the recording
+and is named; no other device is ever asked. Choosing a device that is off turns
+it on there, which reaches browsers with nothing chosen, so the page says so
+first and holds the choice until it has. While the choice is still being
+read, nothing is decided and the recording waits. `wavRecording.js` has the browser decode its own recording, WebM or
 MP4, and write 16 kHz mono WAV. `transcriptionJob.js` runs the job on the
 machine. `recordingText.js` holds one recording's text per recorder, so leaving
 the view loses neither. `voiceMessage.js` then puts the text after the draft, as
 if typed, and gives the recording up. A failed one keeps the recording, with the
-reason, Retry and Discard. Such a recording stops itself at 2:30, which the
+reason, Retry and Discard, and Use the sound where the recipient can hear it. Such a recording stops itself at 2:30, which the
 timer shows. An older bridge has no `transcription` capability and changes
 nothing. The microphone is hidden only when the recipient can neither hear a
 recording nor have it made into text, and never while one is being transcribed
@@ -10873,17 +10987,60 @@ or has failed; the composer stays open over both. It is also offered before the
 machine has listed its models, because a recording is then usable either way:
 once the list arrives it is sent as sound or turned into text.
 
+Live dictation keeps the typing layout on all four surfaces. It requires
+a recording known to become text, the chosen device's cached built-in
+settings and the complete live capability. Server, Command, older devices
+and recordings intended for sound keep the existing flow. On the microphone
+press `dictationCapture.js` resumes Web Audio during user activation, then
+uses the same microphone stream as MediaRecorder. A silent AudioWorklet
+in `voiceAgent/worklet.js` filters and resamples at the native input rate,
+and flushes the final short block on Stop. There is no second microphone.
+
+`liveTranscription.js` serializes calls and bounds the backlog to eight
+blocks. `recordingText.js` pins the device across live recognition, fallback
+and retry. If capture stalls, the connection drops or the session fails,
+the browser still holds the file and uses the whole-recording path on Stop.
+If the whole file produces different wording for a settled phrase, the
+browser keeps that phrase and retries only the audio after the last settled
+sample. If the device is still away the recording is kept for Retry.
+
+`composerDictation.js` draws the preview after the editable draft with a
+quieter dotted underline for tentative words. The waveform replaces the
+microphone and stops dictation on the next press. Editing affects the draft
+alone. After composition ends the final text is appended once to the latest
+draft, preserving the selection. Nothing is submitted automatically.
+
 The new task form (`taskComposer.js`) has nobody to listen, so it mounts
-`voiceMessage.js` without a `deliver`: there is a microphone only where the
-machine the task is filed on turns recordings into text, and the text joins the
-description. The recording is never one of the task's files, and the task cannot
+`voiceMessage.js` without a `deliver`: there is a microphone only where
+recordings become text, and the text joins the description. The recording is never one of the task's files, and the task cannot
 be filed while one is under way, being transcribed or failed. Closing the form
 stops the microphone and keeps the recording in this page's memory, so its text
 joins the draft's description when the form is opened again. Cancel asks first, then throws
-both away. `transcriptionPanel.js` is the
-settings category, and `transcriptionEngine.js` its part for the built-in
-engine: what it costs, then downloading, cancelling and removing it. Its cached
+both away.
+
+`views/appSettings/transcription.js` is the settings category. Before it saves a
+device it makes sure that device takes recordings: a switch that is off is moved
+to `when_needed`, never `always`, because browsers with nothing chosen go by it,
+and one already on is left alone. If that fails the choice is not saved. The
+chosen device's own setup stands beneath, in `transcriptionPanel.js`, which
+never sends a mode. Old `#/device/<id>/settings/transcription` links and device
+settings search lead to this page. `transcriptionEngine.js` is its part for the
+built-in engine: what it costs, then downloading, cancelling and removing it. Its cached
 status is asked for again each second while an install runs.
+
+### Message replies (#693)
+
+`copyButton.js` puts Reply beside Copy. The task page keeps the existing
+review composer for review comments. Other comments use the draft shared
+by task chat and the task page. Agent chat keeps the selection in the
+conversation draft. `replyComposer.js` shows it above the field, with × or
+Escape to clear only the selection. Sending captures it with the words
+or recording for recovery and retry.
+
+`replyQuote.js` escapes a single line of text. A known missing source has
+no jump button. To visit an earlier page the reader presses the line, which
+uses the agent message or task comment history loader and arrival mark.
+Alert answers own the jumps inside `[data-alert-answer]`.
 
 ### Copy buttons and code wrapping (#481)
 

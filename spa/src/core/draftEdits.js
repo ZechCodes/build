@@ -207,34 +207,43 @@ function applyCollectionEdit(held, { remove, put }, key = attachmentKey) {
   return [...items.values()];
 }
 
+function scalarEdit(before = null, after = null) {
+  return JSON.stringify(before) === JSON.stringify(after) ? null : { before, after };
+}
+
+function applyScalarEdit(held = null, edit) {
+  if (!edit) return held;
+  if (edit.after || JSON.stringify(edit.before) === JSON.stringify(held)) return edit.after;
+  return held;
+}
+
 export function editConversationDraft(before, after, beforeParts, afterParts) {
-  const viewingContext = JSON.stringify(before.viewing_context) !== JSON.stringify(after.viewing_context)
-    ? { before: before.viewing_context ?? null, after: after.viewing_context ?? null } : null;
   return {
     body: bodyEdit(beforeParts, afterParts),
     attachments: collectionEdit(before.attachments, after.attachments, attachmentKey),
     secrets: collectionEdit(before.secrets, after.secrets, secretKey),
-    viewingContext,
+    viewingContext: scalarEdit(before.viewing_context, after.viewing_context),
+    reply: scalarEdit(before.reply, after.reply),
   };
 }
 
 export function applyDraftEdit(held, edit) {
   const body = storedBody(applyBodyEdit(draftBodyParts(held), edit.body));
-  const viewing_context = held.viewing_context ?? null;
-  const context = edit.viewingContext;
   return {
     ...body,
     attachments: applyCollectionEdit(held.attachments, edit.attachments, attachmentKey),
     secrets: applyCollectionEdit(held.secrets, edit.secrets, secretKey),
-    viewing_context: context && (context.after || JSON.stringify(context.before) === JSON.stringify(viewing_context))
-      ? context.after : viewing_context,
+    viewing_context: applyScalarEdit(held.viewing_context, edit.viewingContext),
+    reply: applyScalarEdit(held.reply, edit.reply),
   };
 }
 
 function applyJoin(held, join) {
   const draft = joinDrafts({ body: "", attachments: held.attachments || [], secrets: held.secrets || [],
     viewing_context: held.viewing_context }, join.draft);
-  return { ...draft, ...storedBody(appendDraftBody(draftBodyParts(held), join.parts, join.id)) };
+  // Recovery joins can race a new reply selection in another tab.
+  const reply = join.once ? held.reply ?? join.draft.reply : join.draft.reply ?? held.reply;
+  return { ...draft, reply: reply ?? null, ...storedBody(appendDraftBody(draftBodyParts(held), join.parts, join.id)) };
 }
 
 /** A second tab may catch up after the first already sent its carried draft.

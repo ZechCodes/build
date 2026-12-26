@@ -58,7 +58,7 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
         const [bin, cross, image] = await Promise.all([remove, close, shown].map((part) => part.boundingBox()));
         expect(cross.x - (bin.x + bin.width), "Remove stands well clear of Close").toBeGreaterThanOrEqual(48);
         expect(image.y, "Remove stands clear of the picture").toBeGreaterThanOrEqual(bin.y + bin.height);
-        expect((await remove.innerText()).trim()).toBe("Remove");
+        expect(await remove.locator("span").isVisible()).toBe(view.width > 720);
         expect(await preview.getByRole("button", { name: /Download/ }).count(), "a draft is not downloaded").toBe(0);
         if (view.hasTouch) {
           expect(await page.evaluate(() => matchMedia("(pointer:coarse)").matches)).toBe(true);

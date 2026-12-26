@@ -357,7 +357,7 @@ it("seeks an unloaded reply parent only when the reader presses its quote", asyn
   call = vi.fn(async (method, params) => method === "tasks.get" ? params.timeline_anchor ? anchor : newest : {});
   await mount();
   expect(listed("tasks.get")).toHaveLength(1);
-  host.querySelector(".tracker-task-comment-reply").click();
+  host.querySelector(".reply-quote").click();
   await vi.waitFor(() => expect(host.querySelector("#comment-tc-1")?.classList.contains("task-comment-target")).toBe(true));
   expect(listed("tasks.get").filter(([, params]) => params.timeline_anchor === "tc-1")).toHaveLength(1);
   expect(host.querySelector("[data-task-history-gap]")).not.toBeNull();
@@ -376,9 +376,9 @@ it("retains the newer reply anchor when two seek responses arrive in reverse ord
     return new Promise((resolve) => releases.set(params.timeline_anchor, resolve));
   });
   await mount();
-  host.querySelectorAll(".tracker-task-comment-reply")[0].click();
+  host.querySelectorAll(".reply-quote")[0].click();
   await vi.waitFor(() => expect(releases.has("tc-old-one")).toBe(true));
-  host.querySelectorAll(".tracker-task-comment-reply")[1].click();
+  host.querySelectorAll(".reply-quote")[1].click();
   await vi.waitFor(() => expect(releases.has("tc-old-two")).toBe(true));
   const anchor = (id) => ({ ...answerFor({}, [comment({ id, body: `Earlier ${id}` })]),
     has_more: false, next_cursor: null, timeline_incarnation: "store-one" });
@@ -525,6 +525,7 @@ describe("comment header reply", () => {
     expect(button.querySelector("svg")).not.toBeNull();
     expect(host.querySelectorAll("[data-review-reply]")).toHaveLength(1);
     expect(host.querySelector("#comment-tc-plain [data-review-reply]")).toBeNull();
+    expect(host.querySelector('#comment-tc-plain [data-reply-to="tc-plain"]')).not.toBeNull();
   });
 
   it("retains review comment forms and replies through task cache refreshes", async () => {
@@ -895,8 +896,13 @@ describe("the timeline", () => {
       expect(row().classList.contains("task-comment-mentioned")).toBe(false);
 
       await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
-        resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
-      await vi.waitFor(() => expect(row().querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Blue"));
+        resolution: { by: { kind: "user" }, at: ask.created_at, option_ids: ["one"] } }]);
+      await vi.waitFor(() => expect(row().querySelector(".alert-outcome")?.textContent).toBe("Answered · Blue"));
+      const answer = host.querySelector('[data-alert-answer="al-page"]');
+      expect(answer.previousElementSibling).toBe(row());
+      expect(answer.hasAttribute("data-comment-id")).toBe(false);
+      answer.querySelector("[data-quote-jump]").click();
+      await vi.waitFor(() => expect(row().classList.contains("task-comment-target")).toBe(true));
     } finally {
       await cacheAlertSupport("dev-1", false);
     }
@@ -1422,7 +1428,7 @@ describe("the composer", () => {
     it.each([
       ["rejected", "This task is Closed. Reopen the review to comment."],
       ["closed", "This task is Closed. Reopen the review to comment."],
-      ["merged", "This task is Done."],
+      ["merged", "This review was merged. Comments are off."],
     ])("keeps %s read-only with review-specific guidance", async (status, message) => {
       const taskReply = answerFor({ status: "done", review_summary: {
         ...mode, task_id: "task-1", workspace_id: "workspace-1", version: 2, status,

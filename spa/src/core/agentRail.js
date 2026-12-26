@@ -106,6 +106,7 @@ import { applyConversationReset, conversationResetSupportAddress, cachedConversa
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
 import { createUserMarksReader, userMarksAbove, userMarksSignature } from "./userMessageMarks.js";
 import { createUserMarkJump } from "./userMarkJump.js";
+import { mountReplyComposer, replyExcerpt } from "./replyComposer.js";
 import { createMessageJump } from "./messageJump.js";
 import { createArrivalMark } from "./arrivalMark.js";
 import {
@@ -220,6 +221,7 @@ import { notifyCommandFailure } from "./commandRefusal.js";
 import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
 import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
+import { wireAnswerJumps } from "./alertReplies.js";
 import { STARTING_LEVEL } from "./attentionLevel.js";
 import { followDeviceLevels } from "./deviceLevels.js";
 import { levelBellHtml, mountLevelBell } from "./levelBell.js";
@@ -1554,6 +1556,7 @@ function mountRailOnContext(host, context, swap) {
   // move — which shape it is wearing — and the model menu on the other side of
   // the row. Null whenever the panel is not showing the conversation.
   let composerControl = null;
+  let replyComposer = null;
   // The composer of an agent the rail has not read yet, and the caret it was
   // left with. Nothing that reaches a conversation may see it, so it is never
   // `composerControl`.
@@ -2653,6 +2656,8 @@ function mountRailOnContext(host, context, swap) {
     disposeComposerClearance = null;
     closeHeadMenus();
     composerControl?.dispose?.();
+    replyComposer?.dispose();
+    replyComposer = null;
     releaseAwaitedComposer();
     composerSecrets?.dispose?.();
     releaseSecretMetadata();
@@ -3260,6 +3265,8 @@ function mountRailOnContext(host, context, swap) {
     },
   });
 
+  const stopAnswerJumps = wireAnswerJumps(host, goToAlertMessage, "agent");
+
   /// Learn where the reader's messages above the window are, where the record
   /// does not say yet. The list lands in the record, which repaints the panel.
   const readOwedMarks = createUserMarksReader();
@@ -3520,7 +3527,7 @@ function mountRailOnContext(host, context, swap) {
       secretMetadata: secretMetadataSignature(),
       slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}:${userMarksSignature(thread)}`,
       ...threadOfferState(controller.threadState),
-    }) + `|${controller.canDismissFailed()}|${alertPaints}`;
+    }) + `|${controller.canDismissFailed()}|${controller.canReply()}|${alertPaints}`;
   };
 
   /// The conversation, unless nothing it is drawn from has moved.
@@ -3587,9 +3594,10 @@ function mountRailOnContext(host, context, swap) {
       previewItemsOf: (digests) => runs.previewItems(digests),
       threadState: controller.threadState,
       canDismissFailed: controller.canDismissFailed(),
+      canReply: controller.canReply(),
       unreadFrom,
       speakers: { agent: { name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
-      place: conversationPlace(),
+      place: { ...conversationPlace(), agentId: selectedId, entityId: controller.identity.entityId },
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),
       agentLabels: conversationAgentLabels(),
@@ -3859,7 +3867,10 @@ function mountRailOnContext(host, context, swap) {
     return { provider, model: model || settled.activeModel };
   };
 
-  const syncComposerDraft = () => composerControl?.syncDraft();
+  const syncComposerDraft = () => {
+    composerControl?.syncDraft();
+    replyComposer?.sync(composerController.readDraft().reply);
+  };
 
   const syncComposer = () => {
     syncComposerDraft();
@@ -3953,6 +3964,37 @@ function mountRailOnContext(host, context, swap) {
     await refresh();
   };
 
+  function quotedAuthor(message) {
+    if (message.from_webhook) return "Webhook";
+    if (message.from_build) return "Build";
+    const sender = message.from_agent;
+    if (sender) return conversationAgentLabels()[sender.id] || sender.name || "Agent";
+    const agent = agentOf(selectedId);
+    return message.role === "user" ? "You" : agent?.name || providerShortName(agent?.provider);
+  }
+
+  function pressedReply(target) {
+    const reply = target.closest?.("[data-reply-to]");
+    if (reply) {
+      selectMessageReply(reply.dataset.replyTo);
+      return true;
+    }
+    const quote = target.closest?.("[data-quote-jump]");
+    if (!quote || quote.closest("[data-alert-answer]")) return false;
+    void goToAlertMessage({ sequence: Number(quote.dataset.quoteJump) });
+    return true;
+  }
+
+  function selectMessageReply(id) {
+    const message = paintedThreadItems.find(item => item.type === "message" && item.data.id === id)?.data;
+    if (!message || !composerController?.canReply()) return;
+    const author = quotedAuthor(message);
+    replyComposer?.choose({
+      message_id: id, sequence: message.sequence, author,
+      excerpt: replyExcerpt(message.body, message.attachments, conversationPlace()),
+    });
+  }
+
   const wireTimeline = (body) => {
     const controller = controllerInFocus();
     wireExpansionReveal(body);
@@ -3984,6 +4026,7 @@ function mountRailOnContext(host, context, swap) {
     // Delegated, because the row a press lands on is redrawn under it: the
     // scroller outlives every repaint, and the heading identifies its run.
     body.onclick = (event) => {
+      if (pressedReply(event.target)) return;
       const retry = event.target.closest?.("[data-activity-retry]");
       if (retry) {
         event.preventDefault();
@@ -4135,6 +4178,7 @@ function mountRailOnContext(host, context, swap) {
         availability: (models) => voiceAvailability(models, voiceRecipient(controller)),
       },
     });
+    replyComposer = mountReplyComposer(panel.querySelector(`#${COMPOSER_IDS.input}`), reply => controller.writeDraft({ reply }));
     composerModelMenu = mountComposerModelMenu(panel, {
       ids: COMPOSER_IDS,
       onChoose: chooseModel,
@@ -4142,7 +4186,13 @@ function mountRailOnContext(host, context, swap) {
       cacheKey: conversationKey(controller),
     });
     unsubscribeComposerController?.();
-    unsubscribeComposerController = controller.subscribe(syncComposer);
+    let repliesEnabled = controller.canReply();
+    unsubscribeComposerController = controller.subscribe(() => {
+      syncComposer();
+      if (repliesEnabled === controller.canReply()) return;
+      repliesEnabled = controller.canReply();
+      paintChat();
+    });
     mountSurfaces(panel);
     syncComposer();
     openEnvironmentSecretIntent();
@@ -5372,6 +5422,7 @@ function mountRailOnContext(host, context, swap) {
     unsubscribePending();
     unsubscribeFeed();
     stopFollowingAlerts();
+    stopAnswerJumps();
     stopFollowingLevels();
     unsubscribeReferenceIndex();
     stopFollowingDevices();
@@ -5477,6 +5528,7 @@ function mountRailOnContext(host, context, swap) {
       alertPanel.dispose();
       closeHeadMenus();
       composerControl?.dispose?.();
+      replyComposer?.dispose();
       disposeComposerModelMenu();
       releaseFaces();
       document.removeEventListener("keydown", dismissOnEscape);

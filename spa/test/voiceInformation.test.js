@@ -9,7 +9,7 @@ import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ account: null, selected: null, chatListeners: new Set(), settings: null, handler: null, options: null, sent: [], filed: [] }));
 
@@ -92,7 +92,7 @@ async function voice({ room } = {}) {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.options.tools({ signal: new AbortController().signal });
   return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show(), ...(room && { fit: async (packed) => packed(room) }) });
+    steadyCall(room && { fit: async (packed) => packed(room) }));
 }
 
 /** The same tools behind the real session controller in push to talk, on a
@@ -598,4 +598,18 @@ it("says nothing about filters beside rows it did find", async () => {
   const call = await voice();
   expect(await call("find_tasks", { query: "ferry" })).not.toHaveProperty("note");
   expect(await call("list_environments", { device: "Goblin" })).not.toHaveProperty("note");
+});
+
+it("shows the exact unformatted message the agent receives, separate from its destination", async () => {
+  world.settings.permissions.message = "ask";
+  const call = await voice();
+  const text = "  Keep <b> & **this** literally.\n\n  Final line  ";
+  const sent = call("send_instruction", { agent: "the project agent for Relay Tools", text });
+  const dialog = await questionOnScreen();
+  expect(dialog.querySelector(".voice-action-text").textContent).toBe(text);
+  expect(dialog.querySelector(".voice-action-text").children).toHaveLength(0);
+  expect(world.sent).toEqual([]);
+  dialog.querySelector("[data-voice-choice]").click();
+  expect(await sent).toMatchObject({ status: "delivered" });
+  expect(world.sent).toEqual([{ agent: "agent-relay", body: text }]);
 });

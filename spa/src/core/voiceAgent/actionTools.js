@@ -1,6 +1,6 @@
 import { captureDeviceGreeting, knownDeviceContext } from "../deviceContexts.js";
 import { confirmReviewVerdict, reviewVerdictLabel } from "../taskReviewVerdictConfirm.js";
-import { readTaskReviewDraft, submitVoiceReviewBatch } from "../taskReviewBatch.js";
+import { readTaskReviewDraft, submitVoiceReviewBatch, voiceReviewPreview } from "../taskReviewBatch.js";
 import { isFinished } from "../trackerModel.js";
 import { postSubmission } from "../threadSend.js";
 import { reviewMetadata, taskDetail } from "./dataReads.js";
@@ -51,15 +51,15 @@ function thrownState(controller, { operationId }) {
   return kept?.status === "rejected" ? OUTCOMES.failed : OUTCOMES.unknown;
 }
 
-function instructionPlan(row, args, directory) {
+function instructionPlan(row, args, directory, lifetime) {
   const target = chatTarget(row);
   if (!target) return blocked("agent_cannot_receive_voice_instruction");
-  const { controller, choice } = target;
+  const { controller } = target;
   const revalidate = async () => await directory.currentRow(row) && chatStillCurrent(row, target);
   return {
     title: "Message an agent", target: row.qualified, change: [row.key, args.text],
-    detail: [`Model ${choice.requestedModel || "agent default"}`, args.text].join("\n\n"),
-    warning: "This message can start work by the coding agent.",
+    recipient: row, message: args.text, confirmLabel: "Send message",
+    warning: "The agent may start work right away.",
     revalidate,
     async execute(commit) {
       if (!await revalidate()) return blocked("agent_destination_changed");
@@ -71,7 +71,11 @@ function instructionPlan(row, args, directory) {
       try {
         await postSubmission(controller, submission, (receipt) => { outcome = postState(receipt); }, {
           claim: async () => {
-            const decision = await commit(() => chatStillCurrent(row, target) ? submission : null);
+            const decision = await commit(() => {
+              if (!chatStillCurrent(row, target)) return null;
+              lifetime.sent();
+              return submission;
+            });
             return decision?.operationId === submission.operationId ? decision : null;
           },
         });
@@ -136,7 +140,7 @@ async function queueVerdict(binding, draft, verdict, summary, lifetime, account)
   });
   try {
     return await submitVoiceReviewBatch(binding, draft, { summary, verdict, writeOperations: context.writeOperations,
-      callRpc: context.rpc, isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
+      callRpc: context.rpc, onSubmitting: lifetime.sent, isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
   } finally {
     stop();
   }
@@ -147,9 +151,8 @@ async function prepareVerdictDialog(row, args, lifetime, read) {
   if (prepared.error) return prepared;
   const { binding, draft } = prepared;
   return async (signal) => ({ binding, draft, confirmed: await confirmReviewVerdict({
-    verdict: args.verdict, revision: binding.snapshot.number, count: draft.drafts.length,
-    summary: args.summary ?? draft.summary, handoff: true, target: row.qualified,
-    pending: draft.drafts.map(({ body }) => body), signal,
+    verdict: args.verdict, revision: binding.snapshot.number, handoff: true, target: row.qualified,
+    ...voiceReviewPreview(binding, draft, args), signal,
   }) });
 }
 
@@ -169,13 +172,13 @@ async function confirmVerdict(row, args, lifetime, read, account, confirm) {
 }
 
 export const ACTION_TOOL_PLANS = {
-  send_instruction(args, directory) {
+  send_instruction(args, directory, lifetime) {
     const found = directory.addressee(args.agent);
-    return found.row ? instructionPlan(found.row, args, directory) : directory.refuse(found);
+    return found.row ? instructionPlan(found.row, args, directory, lifetime) : directory.refuse(found);
   },
-  async answer_request(args, directory, lifetime) {
+  async answer_request(args, directory, lifetime, account) {
     const found = await directory.heardRequest(args.request);
-    return found.row ? requestPlan(found.row, args, lifetime, directory) : directory.refuse(found);
+    return found.row ? requestPlan(found.row, args, directory, lifetime, account) : directory.refuse(found);
   },
   submit_verdict(args, directory, lifetime, account) {
     if (!verdicts.has(args.verdict)) return blocked("invalid_verdict");

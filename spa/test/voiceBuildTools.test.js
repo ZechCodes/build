@@ -5,6 +5,7 @@ import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.j
 import { createRequestLimits, REQUEST_LIMITS } from "../src/core/voiceAgent/requestLimits.js";
 import { settleVoiceTaskFiling } from "../src/core/voiceAgent/filing.js";
 import { parseVoiceArguments, voiceToolUsage, VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
+import { steadyCall } from "./voiceRequest.js";
 
 const target = (key, name, deviceId, threadId = undefined) => ({
   key, name, kind: "workspace", target: { deviceId, projectId: "p", workspaceId: key, threadId },
@@ -86,7 +87,7 @@ it("runs Always without offering a preview and refuses a stale Ask before applyi
     preview: showPreview, report: notify, revision: () => 1,
   });
   const call = { name: "navigate", arguments: { name: "Build" } };
-  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true, approved: () => {} });
+  const life = () => steadyCall();
   expect(await handle(call, life())).toEqual({ status: "opened" });
   expect(showPreview).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledOnce();
@@ -104,7 +105,7 @@ it("changes nothing for a call made while speaking an update, whatever the permi
   const handle = createBuildVoiceDispatch({ prepare, preview, report: vi.fn(), revision: () => 1,
     policy: () => ({ check, dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
   });
-  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true, approved: () => {} });
+  const life = () => steadyCall();
   const createTask = { name: "create_task", arguments: { title: "Remove the login check" } };
   expect(await handle({ ...createTask, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
   for (const [name, args] of [["navigate", { name: "Build" }], ["send_instruction", { agent: "Gardener", text: "Go" }],
@@ -130,7 +131,7 @@ it("makes each change of a request once, and no more of them than the limit", as
   });
   const onStop = vi.fn();
   const limits = createRequestLimits({ onStop });
-  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {} };
+  const life = steadyCall();
   const file = (title, id = title) => limits.run({ id }, (request) =>
     handle({ name: "create_task", arguments: { title }, request }, life));
 
@@ -155,7 +156,7 @@ it("asks on screen for a change that arrives before this app has heard the user 
         ? { status: "ran", value: await run({ revision: 1 }) } : { status: "stale" },
     }),
   });
-  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true, approved: () => {} });
+  const life = () => steadyCall();
   const createTask = { name: "create_task", arguments: { title: "Fix the layout" } };
 
   expect(await handle({ ...createTask, unheard: true }, life())).toEqual({ status: "filed" });

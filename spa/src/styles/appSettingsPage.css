@@ -70,10 +70,6 @@
   box-shadow: 0 10px 30px var(--shadow);
 }
 
-.app-settings-index .app-settings-switch > nav:not([hidden]) {
-  padding: 4px;
-}
-
 .app-settings-switch p {
   margin: 0;
   padding: .6rem .75rem;
@@ -90,6 +86,7 @@
 }
 
 .app-settings-index nav:not([hidden]),
+.app-settings-switch > nav:not([hidden]),
 .app-settings-index ul {
   display: grid;
   gap: 4px;
@@ -98,7 +95,12 @@
   list-style: none;
 }
 
-.app-settings-index :is(nav, li) a {
+.app-settings-switch > nav:not([hidden]) {
+  padding: 4px;
+}
+
+.app-settings-index :is(nav, li) a,
+.app-settings-switch > nav a {
   display: block;
   padding: .6rem .75rem;
   border-radius: 6px;
@@ -113,11 +115,11 @@
   font-size: .75rem;
 }
 
-.app-settings-index a:hover {
+:is(.app-settings-index, .app-settings-switch) a:hover {
   background: var(--panel2);
 }
 
-.app-settings-index a[aria-current] {
+:is(.app-settings-index, .app-settings-switch) a[aria-current] {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -155,6 +157,26 @@
 
 .app-settings-frame [hidden] {
   display: none;
+}
+
+/* What stands open within a category has a way back at every width. */
+[data-settings-within] .app-settings-index-link {
+  display: inline-flex;
+  margin-bottom: .75rem;
+}
+
+.project-page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+  margin-bottom: 1.25rem;
+}
+
+.project-page-bar .app-settings-switch {
+  flex: 0 1 18rem;
+  min-width: 0;
+  margin: 0;
 }
 
 .device-settings-notice {
@@ -214,7 +236,8 @@
     display: inline-flex;
   }
 
-  .app-settings-index :is(nav, li) a {
+  .app-settings-index :is(nav, li) a,
+  .app-settings-switch > nav a {
     min-height: 44px;
     padding-block: .75rem;
   }
@@ -290,4 +313,21 @@
   .voice-permission-row {
     grid-template-columns: minmax(0, 1fr) 7.5rem;
   }
+}
+
+.transcription-choice-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+  margin-bottom: .65rem;
+}
+
+.transcription-choice-status p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.transcription-choice-status:has(> p:empty) {
+  display: none;
 }

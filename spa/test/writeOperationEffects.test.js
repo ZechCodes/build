@@ -52,14 +52,15 @@ describe("typed durable write effects", () => {
     expect((await cache.readCanonicalCached(address)).value).toEqual(canonical);
   });
 
-  it("keeps review anchors and opinions in accepted and confirmed comments", async () => {
+  it("keeps review anchors, opinions and reply quotes in accepted and confirmed comments", async () => {
     const anchor = { snapshot_id: "snap", directory_id: "dir", path: "src/a.js", line: 2, side: "new" };
     const opinion = { snapshot_id: "snap", verdict: "request_changes" };
+    const reply = { reply_to: "review-root", reply_quote: { author: "Reviewer", excerpt: "Original note" } };
     const record = operation("tasks.comment", { task_id: ack.result.task_id });
-    const frame = { ...ack, result: { ...ack.result, overlay: [{ ...ack.result.overlay[0], anchor, opinion }] } };
-    expect((await effects.normalizeAckEffects(frame, record)).overlay[0].value).toMatchObject({ anchor, opinion });
-    const confirmed = { ...success, result: { ...success.result, comment: { ...success.result.comment, anchor, opinion } } };
-    expect((await effects.normalizeAckEffects(confirmed, record)).overlay[0].value).toMatchObject({ anchor, opinion });
+    const frame = { ...ack, result: { ...ack.result, overlay: [{ ...ack.result.overlay[0], anchor, opinion, ...reply }] } };
+    expect((await effects.normalizeAckEffects(frame, record)).overlay[0].value).toMatchObject({ anchor, opinion, ...reply });
+    const confirmed = { ...success, result: { ...success.result, comment: { ...success.result.comment, anchor, opinion, ...reply } } };
+    expect((await effects.normalizeAckEffects(confirmed, record)).overlay[0].value).toMatchObject({ anchor, opinion, ...reply });
   });
 
   it("resolves task projects from request parameters and held task addresses", async () => {
@@ -128,6 +129,21 @@ describe("typed durable write effects", () => {
     expect(painted.items).toHaveLength(2);
     expect(painted.items[1].data).toMatchObject({ operation_id: record.operationId, body: " draft ", provisional: true, delivery_status: "sending", created_at: "2026-10-21T14:59:00.000Z" });
     expect((await cache.readCanonicalCached(address)).value).toEqual(canonical);
+  });
+
+  it("preserves local and accepted chat reply quotes across durable overlays", async () => {
+    const reply = { message_id: "quotable", author: "Agent", excerpt: "Local quote", sequence: 1 };
+    const record = operation("thread.post", { ...threadParams, reply_to: reply.message_id },
+      { draft: { body: threadParams.body, reply } });
+    const local = await effects.normalizeIntentEffects(record);
+    expect(local.overlay[0].value.data.reply_to).toEqual(reply);
+
+    const canonical = { ...reply, excerpt: "Canonical quote" };
+    const frame = { ...ack, result: { overlay: [{
+      kind: "thread_message", body: threadParams.body, sequence: 2, reply_to: canonical,
+    }] } };
+    const accepted = await effects.normalizeAckEffects(frame, record);
+    expect(accepted.overlay[0].value.data.reply_to).toEqual(canonical);
   });
 
   it("uses accepted thread text, timestamp and reserved identity, and lets its canonical echo win", async () => {

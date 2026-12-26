@@ -65,7 +65,9 @@ const plural = (count, noun) => (count ? [`${count} ${noun}${count === 1 ? "" : 
 export function panelSummary(alerts) {
   const open = alerts.filter(isOpen);
   const asks = open.filter(isAsk).length;
-  return [...plural(asks, "question"), ...plural(open.length - asks, "update")].join(", ") || "Answered elsewhere";
+  const updates = open.length - asks;
+  const label = [...plural(asks, "question"), ...plural(updates, "update")].join(", ");
+  return { ask: asks > 0 || !updates, count: asks || updates, label: label || "Answered elsewhere" };
 }
 
 export const kindLabel = (alert) => (isAsk(alert) ? "Question" : "Update");

@@ -191,14 +191,32 @@ body[data-phone-panel] :is(#inbox-header, #conversation-host) .layout-menu-butto
 .layout-option.on .layout-option-icon { color:var(--accent); }
 .layout-option.on .layout-option-check { visibility:visible; }
 
-/* Reserve the right end of the console bar for connection status. */
+/* Reserve the right end of the console bar for connection status, and for the
+   voice controls left of it (voice-agent.css) while they show. Asking about
+   what it heard, voice takes what the console's own parts can spare. */
 #view { --status-room:46px; }
+#view:has(#voice-desktop:not([hidden])) { --voice-room:36px; --status-room:calc(50px + var(--voice-room)); }
+#view:has(#voice-desktop:not([hidden]) .voice-active:not([hidden])) { --voice-room:171px; }
+#view:has(#voice-desktop:not([hidden]) .voice-ignored:not([hidden])) { --voice-room:clamp(171px, 100% - 330px, 355px); }
 #status-tools { position:absolute; z-index:38; right:8px; bottom:0;
   height:var(--console-bar); display:flex; align-items:center; gap:4px; }
 #view:has(#console-region[data-size="half"]) #status-tools {
   bottom:calc(var(--console-half) - var(--console-bar)); }
 #view:has(#console-region[data-size="full"]) #status-tools { top:var(--toolbar-h); bottom:auto; }
+#view:has(#voice-desktop:not([hidden])) #status-tools { width:calc(var(--status-room) - 16px); }
 #view .console-head { padding-right:calc(var(--status-room) + 8px); }
+/* On a short bar the source picker narrows to its icon before the tabs lose
+   New terminal and the close button beside it. */
+#view:has(#voice-desktop:not([hidden])) .console-head {
+  & .console-tabs { flex-shrink:10000; min-width:60px; }
+  & .console-controls { flex-shrink:1; min-width:0; }
+  & .console-source-control { flex:0 1 auto; min-width:44px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  /* The page's .01ms transition would show voice's controls for a frame in the
+     width they had before. */
+  #status-tools, #view .console-head { transition:none; }
+}
 
 /* ---- no motion ----
    First paint and a restored preference arrive where they belong

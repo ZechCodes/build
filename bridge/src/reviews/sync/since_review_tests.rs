@@ -19,6 +19,7 @@ fn review_latest(fixture: &Fixture, author: Actor, at: &str) -> String {
         body: "Reviewed".into(),
         anchor: None,
         reply_to: None,
+        reply_quote: None,
         opinion: Some(Box::new(ReviewOpinion {
             snapshot_id: snapshot_id.clone(),
             verdict: ReviewVerdict::Approve,

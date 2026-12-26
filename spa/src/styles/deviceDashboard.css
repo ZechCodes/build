@@ -132,37 +132,6 @@ body:has(> #device-dialog-scrim) #scrim {
   background: var(--accent);
 }
 
-.device-dashboard [data-device-projects] {
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-}
-
-.device-dashboard .projrow {
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-
-.device-dashboard .projrow > * {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.device-dashboard .projrow .pname {
-  flex-basis: 100%;
-}
-
-.device-dashboard .addproj {
-  flex-wrap: wrap;
-}
-
-.projwork {
-  font-size: 11.5px;
-}
-
 .device-dashboard :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -196,7 +165,7 @@ body:has(> #device-dialog-scrim) #scrim {
     padding-inline: 16px;
   }
 
-  .device-dashboard :is(.device-dashboard-nav a, .btn, a.pname) {
+  .device-dashboard :is(.device-dashboard-nav a, .btn) {
     display: inline-flex;
     align-items: center;
     min-height: 44px;

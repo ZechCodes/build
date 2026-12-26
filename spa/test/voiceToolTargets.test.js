@@ -6,7 +6,7 @@ import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({
   feed: {}, tasks: {}, details: {}, selected: null, settings: null, handler: null, tools: null, map: null, filed: [], sent: [], answered: [],
@@ -98,7 +98,7 @@ async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
+    steadyCall());
 }
 async function openPage(route) {
   App.route = route;
@@ -133,6 +133,7 @@ it.each([[{}, "Garden", "garden"], [{ project: "this project" }, "Garden", "gard
     const refused = call("create_task", { ...place, title: "Paint the fence" }, { unheard: true });
     expect((await shown()).textContent).toContain(name);
     expect(onScreen().textContent).toContain("Paint the fence");
+    expect(onScreen().querySelector("[data-voice-choice]").textContent).toBe("Create task");
     expect(world.filed).toEqual([]);
     onScreen().querySelector("[data-voice-cancel]").click();
     expect(await refused).toEqual({ error: "declined" });
@@ -530,4 +531,20 @@ it("asks for an ID wherever a tool takes a target, and always needs one to act o
     ...Object.values(parameters.properties).map((field) => field.description ?? "x")]);
   expect(Math.max(...words.map((text) => new TextEncoder().encode(text).length))).toBeLessThanOrEqual(256);
   expect(new TextEncoder().encode(JSON.stringify(VOICE_TOOLS)).length).toBeLessThan(10 * 1024);
+});
+
+it.each([
+  ["list_agents", {}, "List agents"],
+  ["navigate", { kind: "task", name: "Water the plants" }, "Open task"],
+  ["navigate", { kind: "review", name: "Water the plants", revision: 2, directory: "api", range: "all", path: "a<b>.js" }, "Open review"],
+])("names the action for %s on Ask", async (name, args, label) => {
+  world.settings.permissions.lookup = "ask";
+  world.settings.permissions.navigate = "ask";
+  const call = await voice();
+  const pending = call(name, args);
+  const dialog = await shown();
+  expect(dialog.querySelector("[data-voice-choice]").textContent).toBe(label);
+  if (args.path) expect(dialog.textContent).toContain("Revision 2\napi\nall\na<b>.js");
+  dialog.querySelector("[data-voice-cancel]").click();
+  expect(await pending).toEqual({ error: "declined" });
 });

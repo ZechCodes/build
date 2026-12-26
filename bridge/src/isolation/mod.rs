@@ -24,6 +24,7 @@ use crate::git_process::GitError;
 
 pub(crate) use directory::remove_directory_with_rift_root;
 pub use directory::{copy_directory, copy_directory_with_rift_root};
+pub(crate) use rift::preflight_rift_source;
 pub use rift::RiftBackend;
 pub(crate) use worktree::is_away;
 pub use worktree::WorktreeBackend;
@@ -48,6 +49,8 @@ pub enum WorktreeError {
     /// the controls show. No git command ran, so it says only what it means.
     #[error("{0}")]
     IsolationUnavailable(String),
+    #[error("{0}")]
+    RiftSourceConflict(String),
 }
 
 impl From<GitError> for WorktreeError {

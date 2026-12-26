@@ -21,6 +21,7 @@ import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paint
 import { createOpeningPosition } from "./openingPosition.js";
 import { keepEndInView } from "./keepEndInView.js";
 import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
+import { withTaskAnswers } from "./taskAnswerRows.js";
 import { taskChatItems } from "./taskChatModel.js";
 import { projectBadgeSignature } from "./environmentIdentity.js";
 import { taskChatItemHtml } from "./taskChatRender.js";
@@ -127,7 +128,8 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     // form changes stay in the reply box. Cache, reference index and local
     // control changes have their own calls to paint.
     if (reusePaint(ifChanged, inputs)) return;
-    const items = taskChatItems([...rows, ...drawn.outgoing.rows, ...drawn.pendingRows], { boundary, now });
+    const visible = withTaskAnswers([...rows, ...drawn.outgoing.rows, ...drawn.pendingRows], state);
+    const items = taskChatItems(visible, { boundary, now });
     const markupContext = { ...drawn, now, stateOf: files.stateOf };
     const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, markupContext) }));
     lastDrawn = inputs;

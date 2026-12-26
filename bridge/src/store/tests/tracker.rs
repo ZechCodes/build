@@ -51,6 +51,7 @@ fn comment(task: &Task, body: &str, at: &str) -> TaskComment {
         body: body.into(),
         anchor: None,
         reply_to: None,
+        reply_quote: None,
         opinion: None,
         mentions_user: false,
         ask_pending: false,

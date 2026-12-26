@@ -1,0 +1,12 @@
+{
+  "method": "transcription.live_start",
+  "since": "3.74.0",
+  "params": {},
+  "result": {
+    "session_id": "live-1"
+  },
+  "errors": [
+    "invalid_params",
+    "unavailable"
+  ]
+}

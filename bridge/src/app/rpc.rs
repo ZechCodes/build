@@ -81,6 +81,10 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "transcription.engine_cancel",
     "transcription.engine_install",
     "transcription.engine_remove",
+    "transcription.live_append",
+    "transcription.live_cancel",
+    "transcription.live_start",
+    "transcription.live_status",
     "transcription.start",
     "capture.answer",
     "capture.cancel",
@@ -828,6 +832,8 @@ pub(in crate::app) fn allowed_during_project_deletion(method: &str) -> bool {
             | "transcription.cancel"
             | "transcription.engine_status"
             | "transcription.engine_cancel"
+            | "transcription.live_cancel"
+            | "transcription.live_status"
             | "device.metrics"
             | "device.metrics_history"
             | "changes.subscribe"

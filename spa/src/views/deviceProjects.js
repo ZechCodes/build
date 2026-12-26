@@ -15,7 +15,9 @@ import { isolationLabel } from "../core/isolation.js";
 import { environmentSupportAddress, readEnvironmentSupport, environmentWizardSupported } from "../core/environmentSupport.js";
 import { openCreateWorkspaceWizard } from "../core/createWorkspaceWizard.js";
 import { openNewRepo } from "../sheets/newRepo.js";
-import { projectSettingsLinkId, projectSettingsRoute } from "../core/projectSettingsRoute.js";
+import { projectIsArchived } from "../core/archivedProjectModel.js";
+import { deviceProjectSettingsRoute } from "../core/deviceSettingsRoute.js";
+import { projectSettingsLinkId } from "../core/projectSettingsRoute.js";
 import { hashFromRoute } from "../core/router.js";
 import { App } from "../app.js";
 import { creationCall } from "../core/inboxDevices.js";
@@ -25,7 +27,6 @@ import { readCached, mergeCachedAtomically } from "../core/localCache.js";
 
 export function deviceProjectsPanelHtml() {
   return `<div class="panel" data-device-projects>
-      <h2>Projects</h2>
       <div id="projlist"><span class="dim" style="font-size:13px">loading…</span></div>
       <div class="addproj">
         <button class="btn primary" id="newrepo">Add project…</button>
@@ -44,19 +45,25 @@ const projectGitHtml = (project) =>
 /** Nothing for a project known only by name, from the work cached on it. */
 const projectFactsHtml = (project) => project.path
   ? `<span class="ppath">${esc(project.path)}</span>
-    <span class="dim" style="font-size:11.5px">${projectGitHtml(project)}</span>
-    <span class="dim" style="font-size:11.5px;white-space:nowrap">${sourceCountText(project)}</span>`
+    <span class="projfact">${projectGitHtml(project)}</span>
+    <span class="projfact">${sourceCountText(project)}</span>`
   : "";
 
-const projectNameHtml = (project, work) => work
-  ? `<a class="pname" href="${esc(work.href)}" data-dashboard-project="${esc(project.project_id)}">${esc(project.name)}</a>`
-  : `<span class="pname">${esc(project.name)}</span>`;
+const archivedHtml = (project) => projectIsArchived(project) ? '<span class="projfact">Archived</span>' : "";
 
-const projectRowHtml = (project, deviceId, work) => `
-  <div class="projrow" data-patch-key="${esc(project.project_id)}">${projectNameHtml(project, work)}
+/** The whole row is the way into the project's settings. */
+const projectRowHtml = (project, deviceId, workText) => `
+  <a class="projrow" data-patch-key="${esc(project.project_id)}" id="${esc(projectSettingsLinkId(deviceId, project.project_id))}" href="${esc(hashFromRoute(deviceProjectSettingsRoute(deviceId, project.project_id)))}">
+    <span class="pname">${esc(project.name)}</span>
+    ${archivedHtml(project)}
     ${projectFactsHtml(project)}
-    ${work ? `<span class="dim projwork">${esc(work.text)}</span>` : ""}
-    <a class="btn mini projsettings" id="${esc(projectSettingsLinkId(deviceId, project.project_id))}" href="${esc(hashFromRoute(projectSettingsRoute(deviceId, project.project_id)))}">Settings…</a></div>`;
+    ${workText ? `<span class="projfact">${esc(workText)}</span>` : ""}</a>`;
+
+const NOTE = {
+  empty: '<p class="dim">No projects yet.</p>',
+  unread: '<p class="dim">This device’s projects haven’t been read in this browser yet.</p>',
+};
+const errorHtml = (message) => `<div class="adderr">${esc(message)}</div>`;
 
 const sourceCountText = (project) => {
   const count = (project.sources || []).length || 1;
@@ -81,8 +88,7 @@ async function copyProjectSettings(deviceId, projects, fence) {
  * machine's projects repaints it; `refresh` is the pull that asks the machine
  * and writes its answer there. The panel stays mounted across a reconnect.
  *
- * `work.of(projectId)` answers `{ href, text }`: where a row's name goes and what
- * is running there. `work.projects()` names the projects that work is on, shown
+ * `work.of(projectId)` says what is running there. `work.projects()` names the projects that work is on, shown
  * while the machine's own list has never been read. `work.watch(repaint)` hears
  * when either changes.
  *
@@ -94,21 +100,28 @@ export async function mountDeviceProjects(host, { callRpc, deviceId, onProjectCr
   const list = panel.querySelector("#projlist");
   const retain = retainMarkup(list);
   let projects = null;
+  let cacheRead = false;
+  let readError = "";
+  const rowsHtml = (known) => known.map((project) => projectRowHtml(project, deviceId, work?.of(project.project_id))).join("");
+  /** What stands while the machine's own list has never been read. */
+  const unreadHtml = () => rowsHtml(work?.projects() ?? []) || NOTE.unread + (readError ? errorHtml(readError) : "");
   const paint = () => {
     if (!panel.isConnected) return;
-    const known = Array.isArray(projects) ? projects : work?.projects();
-    if (!known || (known !== projects && !known.length)) return;
-    retain(known.map(project => projectRowHtml(project, deviceId, work?.of(project.project_id))).join("") || '<div class="dim" style="font-size:13px">No projects yet.</div>');
+    if (Array.isArray(projects)) retain(rowsHtml(projects) || NOTE.empty);
+    else if (cacheRead) retain(unreadHtml());
   };
   const record = watchSettingsRecord(deviceProjectsAddress(deviceId), (held) => {
     projects = held;
     paint();
   }, { owner: panel });
   work?.watch(paint);
+  void record.whenPainted().then(() => {
+    cacheRead = true;
+    paint();
+  });
 
-  let unread = false;
   const refresh = async () => {
-    unread = false;
+    readError = "";
     try {
       const fence = pushFence();
       await pullDeviceProjection(deviceId, record, async () => {
@@ -118,12 +131,12 @@ export async function mountDeviceProjects(host, { callRpc, deviceId, onProjectCr
       const projects = (await readCached(deviceProjectsAddress(deviceId)))?.value || [];
       if (!deviceScopedSyncOwns(deviceId)) await copyProjectSettings(deviceId, projects, fence);
     } catch (error) {
-      unread = true;
-      if (list.textContent.includes("loading…")) list.innerHTML = `<div class="adderr">${esc(error.message)}</div>`;
+      readError = error.message;
+      paint();
     }
   };
 
-  onReachable?.(() => { if (unread) void refresh(); });
+  onReachable?.(() => { if (readError) void refresh(); });
 
   let createEnvironment = false;
   const add = panel.querySelector("#newrepo");

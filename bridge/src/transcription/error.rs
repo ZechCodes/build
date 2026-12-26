@@ -34,6 +34,8 @@ pub enum TranscribeError {
     Busy,
     #[error("Transcription took too long and was stopped.")]
     TimedOut,
+    #[error("This live transcription has ended.")]
+    SessionEnded,
     #[error("No speech was heard in the recording.")]
     NoSpeech,
     #[error("The transcription server could not be reached.")]
@@ -71,6 +73,7 @@ impl TranscribeError {
             Self::AudioInvalid => "audio_invalid",
             Self::Busy => "busy",
             Self::TimedOut => "timed_out",
+            Self::SessionEnded => "session_ended",
             Self::NoSpeech => "no_speech",
             Self::ServerUnreachable => "server_unreachable",
             Self::ServerRefusedKey => "server_refused_key",

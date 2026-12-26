@@ -1,6 +1,6 @@
 // What stands on a device's dashboard besides its own facts. A feature sets its
 // entry once its view exists; without one nothing on the page mentions it, and
-// a project row links to the ordinary project page.
+// a link to a project's activity opens the device's overview.
 
 import { mountMetricHistory } from "./metricHistory.js";
 import { mountProjectActivity } from "./projectActivity.js";

@@ -336,10 +336,6 @@ const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-
   </div>
   <div data-alert-panel hidden></div>
   <form class="task-composer" data-task-composer>
-    <div class="task-comment-terminal" data-task-comment-restriction hidden>
-      <p class="sub" id="task-comment-terminal" data-task-comment-terminal role="status" hidden></p>
-      <button class="btn mini" type="button" data-task-comment-status hidden>Change status</button>
-    </div>
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
     ${composerPreviewsHtml(COMMENT_INPUT_ID)}
     ${taskSecretFormStatusHtml}

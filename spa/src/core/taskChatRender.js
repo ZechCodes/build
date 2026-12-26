@@ -61,7 +61,6 @@ const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
   : taskBack + taskCrumbs(hosted) + taskHeading + taskActions + headerSlot + taskOpen}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
-  <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
   ${composerPreviewsHtml(inputId)}
   ${taskSecretFormStatusHtml}

@@ -761,7 +761,8 @@ const sourceFingerprintParts = {
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
-  "core/taskChatComposer.js": ["3b8d758e", "6e066bb6", "892cc275", "bd5e3b7f", "60b7b8c8", "1cf43110", "f50b7acd", "2b264098"],
+  // #701: Chat shares the status notice. Attach and comment calls are unchanged.
+  "core/taskChatComposer.js": ["7c678c4c", "1768f32a", "ef5d68f0", "b2ae5d85", "1e6a6dae", "687df48a", "fc832bbb", "03f6d53e"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
@@ -774,6 +775,8 @@ const sourceFingerprintParts = {
   // #568: compares the project's badge before repainting; RPC calls are unchanged.
   // #692: interleave cached answers for display. The only forwarded call is still tasks.attachment.
   "core/taskChatTranscript.js": ["6f1c7393", "1da492c8", "3c86fb7e", "06b66ac9", "680d0738", "8b130900", "05132d1d", "66cb1fbc"],
+  // #701: Reopen uses the existing versioned review repository. Status opens Task info.
+  "core/taskCommentStatus.js": ["b1333806", "dcadba97", "97cdfaf3", "ebc6d9b5", "a2ac287c", "12e7e05b", "a23efb2e", "899dcca4"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
@@ -835,7 +838,8 @@ const sourceFingerprintParts = {
   // #506: the level menu wiring moved to taskLevelControl.js, shared with the task chat. Picks still go through levelChanges.js.
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
-  "core/trackerTaskPage.js": ["0fef66c2", "5e5454d4", "64f19cd4", "f21e6dfa", "fb6c311a", "6f373ca8", "054ffc42", "59040b39"],
+  // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
+  "core/trackerTaskPage.js": ["78dd230f", "fa6a5ea8", "96d14832", "1ce891ba", "b7450c34", "8c697c43", "b2b12a94", "980a7e50"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

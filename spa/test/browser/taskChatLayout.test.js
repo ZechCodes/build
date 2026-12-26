@@ -327,3 +327,27 @@ it("opens the mention menu above its button, inside the chat", async () => {
     expect(await menu.isHidden()).toBe(true);
   }, { width: 1280, height: 800 });
 }, 60_000);
+
+it("replaces a focused reply in a narrow side panel and restores its selection", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const record = { task: task(), timeline: timeline() };
+    await openChat(page, basePath, { header: "compact", width: 320, record });
+    const field = page.locator("[data-task-composer] textarea");
+    await field.fill("Finish this thought");
+    await field.evaluate(node => node.setSelectionRange(7, 11));
+    const write = (status) => page.evaluate(next => window.__writeTask(next), { ...record, task: task({ status }) });
+    await write("closed");
+    const button = page.getByRole("button", { name: "Change status", exact: true });
+    await button.waitFor();
+    expect(await button.evaluate(node => node === document.activeElement)).toBe(true);
+    expect(await field.isVisible()).toBe(false);
+    const bounds = await page.evaluate(boxes);
+    expect(bounds.send).toBeNull();
+    const action = await button.boundingBox();
+    expect(action.x + action.width).toBeLessThanOrEqual(bounds.host.right);
+    await write("ready");
+    await field.waitFor();
+    expect(await field.evaluate(node => [node === document.activeElement, node.value, node.selectionStart, node.selectionEnd]))
+      .toEqual([true, "Finish this thought", 7, 11]);
+  }, { width: 1280, height: 800 });
+}, 30_000);

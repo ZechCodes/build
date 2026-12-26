@@ -10759,6 +10759,14 @@ greeting, trying a failed read again with the next read of the alerts.
   panel waits for the reply. If the reply is lost, `resumeAlertWrites` sends the
   same operation id again after the next greeting, or the next push that ends an
   alert, and takes `applied` from that.
+- **Answers in history.** Agent chat, task chat and task comments draw an
+  answer at the time of resolution. `alertReplies.js` merges the device's
+  cached alerts with those embedded in loaded messages by id and revision.
+  Pending answers appear at the end until the reply supplies a timestamp.
+  The quote can land on an older page through the same history loader as the
+  panel. The summary on the original message jumps back to the answer.
+  These rows have no message sequence or comment id and do not contribute to
+  unread counts, search or copied conversations.
 - **Unsent answers.** When an answer or a clear fails or loses, its draft holds
   `unsent` and the panel returns to that alert. A reader who has begun another
   answer, has focus in its field, or came to that alert from Needs you is left

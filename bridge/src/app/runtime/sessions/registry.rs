@@ -516,6 +516,15 @@ impl SessionRegistry {
         receipt
     }
 
+    /// A tab stopped just before deletion can still be writing to its checkout.
+    pub(in crate::app) fn retiring_project_sessions(&self, project: &str) -> Vec<Retirement> {
+        self.retiring
+            .iter()
+            .filter(|entry| entry.project == project && !entry.receipt.is_reaped())
+            .map(|entry| entry.receipt.clone())
+            .collect()
+    }
+
     /// Nonblocking receipts remain separate from the visible tab list.
     pub(in crate::app) fn retiring_project_blockers(&mut self, project: &str) -> Vec<String> {
         self.retiring.retain(|entry| !entry.receipt.is_reaped());
@@ -581,6 +590,7 @@ impl SessionRegistry {
                 if let Some((owner, _)) = self.tabs.get(key).and_then(|tab| tab.role.agent()) {
                     return owner == plan.project_id
                         || plan.run_ids.iter().any(|id| id == owner)
+                        || plan.plan_ids.iter().any(|id| id == owner)
                         || plan.workspace_ids.iter().any(|id| id == owner);
                 }
                 match self.tab_projects.get(key) {
@@ -627,6 +637,10 @@ impl SessionRegistry {
             std::iter::once(claim.key.root.clone())
                 .chain(claim.shell.as_ref().map(|hold| hold.raw_root.clone()))
         })
+    }
+
+    pub(in crate::app) fn starting_agent_tabs(&self) -> impl Iterator<Item = String> + '_ {
+        self.spawns.agents().map(|claim| claim.key.tab_id.clone())
     }
 
     pub(in crate::app) fn pending_agent_within(&self, root: &Path) -> bool {

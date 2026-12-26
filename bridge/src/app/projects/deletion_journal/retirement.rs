@@ -2,12 +2,14 @@
 //! every attempt. Removed tabs' unreaped receipts survive a failed attempt.
 use super::*;
 use crate::app::git::deferred::DeferredGitWork;
+use crate::app::runtime::delivery::queue::DeliveryCompletion;
 use crate::store::secrets::ProjectTaskRetirement;
 
 struct RetireDeletionSessions {
     operation: DeletionOperation,
     deletion: ProjectDeletion,
     retirements: Vec<crate::reaper::Retirement>,
+    deliveries: Vec<DeliveryCompletion>,
     store: Store,
     sources: Vec<PathBuf>,
     handed_on: HandedOn,
@@ -26,6 +28,10 @@ impl AppState {
             .get(&plan.project_id)
             .cloned()
             .unwrap_or_default();
+        let deliveries = agents::deliveries(self, plan);
+        let stopping = self
+            .session_registry
+            .retiring_project_sessions(&plan.project_id);
         let keys = self.session_registry.project_deletion_keys(plan);
         for key in keys {
             if let Some(retirement) = self.retire_tab(&key, "closed") {
@@ -33,12 +39,15 @@ impl AppState {
             }
         }
         self.revoke_project_agents(&plan.run_ids);
+        self.revoke_project_agents(&plan.plan_ids);
         self.project_deletion_retirements
             .insert(plan.project_id.clone(), retirements.clone());
+        retirements.extend(stopping);
         Ok(Self::project_deletion_work(RetireDeletionSessions {
             operation,
             deletion,
             retirements,
+            deliveries,
             store: self.store.clone().ok_or("missing deletion store")?,
             sources: self.deletion_sources(),
             handed_on: HandedOn::default(),
@@ -69,6 +78,14 @@ impl DeferredGitWork for RetireDeletionSessions {
                 );
             }
         }
+        for delivery in &self.deliveries {
+            if !delivery.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
+                return Err(
+                    "Project deletion-pending: an agent is still stopping; retry project.delete"
+                        .into(),
+                );
+            }
+        }
         validate_plan(&self.store, &self.deletion, &self.sources)?;
         self.store
             .writer()
@@ -92,6 +109,14 @@ impl DeferredGitWork for RetireDeletionSessions {
     }
     fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         self.operation.check(app)?;
+        // A delivery caught by the fence may requeue itself as its last
+        // callback runs. Drop those retries before the owners disappear.
+        if !self.deliveries.is_empty() {
+            let plan = &self.deletion.plan;
+            app.delivery_queue.retain_queued(|turn| {
+                !plan.run_ids.contains(&turn.owner) && !plan.plan_ids.contains(&turn.owner)
+            });
+        }
         app.project_deletion_retirements.remove(&self.operation.id);
         let cleanup = app.recorded_cleanup(self.deletion.clone(), self.operation.clone())?;
         Ok(self.handed_on.hand_on(cleanup))

@@ -86,6 +86,14 @@ describe("a device's dashboard", () => {
     expect(root().querySelector(".device-reading-age").textContent).toMatch(/ago|just now/i);
   });
 
+  it("says how old a reading is once", async () => {
+    await writeDeviceMetrics("laptop", reading, Date.now() - 12 * 60_000);
+    await go(overview());
+    await vi.waitFor(() => expect(root()?.querySelector('[data-reading="cpu"]')).toBeTruthy());
+    expect(root().querySelector(".device-reading-age").textContent).toBe("Last reading 12 min ago");
+    expect(root().textContent.match(/min ago/g)).toHaveLength(1);
+  });
+
   it("says no reading has arrived, or that the bridge is too old for one", async () => {
     await go(overview());
     await vi.waitFor(() => expect(root()?.textContent).toContain("No reading yet"));

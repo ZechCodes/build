@@ -124,7 +124,8 @@ export function initInboxRail() {
   watchGrouping();
   keepLayoutSlotsFilled();
   wireInboxClose();
-  mountPushPrompt($("#push-prompt"));
+  // The optional prompt starts hidden. Leave it there if its settings fail.
+  void mountPushPrompt($("#push-prompt")).ready.catch(() => {});
   // Saved choices are optional. Wait for each before painting, even when
   // another read fails, and always mount the list for the next choice.
   railReady = Promise.allSettled([layoutReady, viewRecord.ready, prepareStatusGroups()]).then(async () => {

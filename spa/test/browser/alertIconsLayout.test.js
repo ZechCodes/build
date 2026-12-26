@@ -14,7 +14,7 @@ const alerts = ["tc-1", "tc-2"].map((comment, index) => alertOf({
   source: { kind: "task", task_id: TASK, number: 425, comment_id: comment }, text: "Should the preview keep its own database?",
 }));
 const SCREENS = [
-  ["320px phone", { width: 320, height: 640, hasTouch: true }, 40], ["390px phone", { width: 390, height: 844, hasTouch: true }, 40],
+  ["320px phone", { width: 320, height: 640, hasTouch: true }, 44], ["390px phone", { width: 390, height: 844, hasTouch: true }, 44],
   ["320px window", { width: 320, height: 640 }, 30], ["390px window", { width: 390, height: 844 }, 30], ["desktop", { width: 1100, height: 800 }, 30],
 ];
 
@@ -58,7 +58,7 @@ describe.each(SCREENS)("on a %s", (name, size, side) => {
       await open(page, basePath, theme);
       await captureLayout(page, `alert-icons-${name.replace(" ", "-")}-${theme}.png`);
       const buttons = await headButtons(page);
-      expect(buttons.map((button) => button.name)).toEqual(["Go to comment", "Previous alert", "Next alert"]);
+      expect(buttons.map((button) => button.name)).toEqual(["Previous alert", "Next alert", "Go to comment"]);
       for (const button of buttons) {
         expect.soft(button.size, button.name).toEqual([side, side]);
         expect.soft(button.icon, button.name).toEqual([16, 16]);

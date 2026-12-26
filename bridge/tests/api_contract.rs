@@ -2809,6 +2809,8 @@ fn environment_and_project_delete_contracts_are_additive_and_strict() {
     for name in [
         "environments.delete",
         "projects.deleteTasks",
+        "projects.deletePreview",
+        "project.delete_preview",
         "environment.delete",
     ] {
         assert!(capabilities(false).contains(&name));
@@ -2821,7 +2823,7 @@ fn environment_and_project_delete_contracts_are_additive_and_strict() {
         let params = if method == "environment.delete" {
             serde_json::json!({"environment_id":"env-1"})
         } else {
-            serde_json::json!({"project_id":"proj-1","confirm":true,"tasks":"delete"})
+            serde_json::json!({"project_id":"proj-1","confirm":true,"tasks":"delete","confirmation":"preview"})
         };
         handler.parse_params(&params).unwrap();
         let mut invalid = params.clone();

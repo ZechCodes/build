@@ -44,6 +44,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!("board.list", board_list, NoParams, BoardListResult),
         v1_method!("archived.list", archived_list, NoParams, ArchivedListResult),
         v1_method!(
+            "project.delete_preview",
+            project_delete_preview,
+            ProjectParams,
+            ProjectDeletePreview
+        ),
+        v1_method!(
             "project.delete",
             project_delete,
             ProjectDeleteParams,
@@ -188,6 +194,29 @@ pub struct ProjectDeleteParams {
     pub confirm: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tasks: Option<ProjectDeleteTasks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ProjectDeletePreview {
+    Progress {
+        project_id: String,
+        phase: String,
+        active: bool,
+    },
+    Preview {
+        project_id: String,
+        project_name: String,
+        confirmation: Option<String>,
+        workspaces: Vec<serde_json::Value>,
+        agents: Vec<serde_json::Value>,
+        tasks: usize,
+        conversations: usize,
+        kept_paths: Vec<String>,
+        blockers: Vec<String>,
+    },
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1321,6 +1350,13 @@ fn project_set_remote(
     answer(app.project_set_remote(&params.wire())).map_err(refine)
 }
 
+fn project_delete_preview(
+    app: &mut AppState,
+    params: ProjectParams,
+) -> Result<Answer<ProjectDeletePreview>, ApiError> {
+    answer(app.project_delete_preview(&params.project_id)).map_err(refine)
+}
+
 fn project_delete(
     app: &mut AppState,
     params: ProjectDeleteParams,
@@ -1563,6 +1599,7 @@ mod tests {
 
     #[test]
     fn the_project_delete_fixture_round_trips() {
+        round_trips("project.delete_preview");
         round_trips("project.delete");
     }
 

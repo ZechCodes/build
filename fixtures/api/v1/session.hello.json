@@ -146,6 +146,7 @@
       "project.asset_read",
       "project.create",
       "project.delete",
+      "project.delete_preview",
       "project.discard_unused",
       "project.disk",
       "project.ensure_conversation",
@@ -166,6 +167,7 @@
       "project_only_creation",
       "projects.addedSources",
       "projects.archive",
+      "projects.deletePreview",
       "projects.deleteTasks",
       "projects.rename",
       "push.registerKey",
@@ -488,6 +490,7 @@
     "since": "3.39.0",
     "capabilities": [
       "projects.archive",
+      "projects.deletePreview",
       "projects.rename",
       "environments.rename"
     ]
@@ -504,6 +507,10 @@
       "environments.delete",
       "projects.deleteTasks"
     ]
+  },
+  "project_delete_preview": {
+    "since": "3.74.0",
+    "capabilities": ["projects.deletePreview"]
   },
   "terminal_websocket": {
     "since": "3.42.0",

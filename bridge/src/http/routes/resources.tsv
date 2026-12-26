@@ -80,6 +80,7 @@ project.asset_read	POST	/v1/projects/{project_id}/assets/{asset_id}/content-quer
 project.add_source	POST	/v1/projects/{project_id}/sources
 project.create	POST	/v1/projects
 project.delete	DELETE	/v1/projects/{project_id}
+project.delete_preview	GET	/v1/projects/{project_id}/deletion-preview
 project.archive	POST	/v1/projects/{project_id}/archives
 project.restore	POST	/v1/projects/{project_id}/restores
 project.discard_unused	POST	/v1/projects/{project_id}/unused-discards

@@ -19,6 +19,23 @@ async function observeFirstPaint(page) {
   });
 }
 
+it("keeps the final heading click when reload starts in the same turn", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountGroupedInbox(page, basePath, false);
+    await observeFirstPaint(page);
+    await Promise.all([
+      page.waitForEvent("load"),
+      page.evaluate(() => {
+        document.querySelector("[data-inbox-group=working] .conversation-heading").click();
+        document.querySelector("[data-inbox-group=unread] .conversation-heading").click();
+        location.reload();
+      }),
+    ]);
+    await mountGroupedInbox(page, basePath, false);
+    expect(await page.evaluate(() => window.firstOpen)).toEqual(["working"]);
+  });
+}, 30_000);
+
 it("restores status groups on first paint and merges clicks from separate tabs without moving either list", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountGroupedInbox(page, basePath, false);

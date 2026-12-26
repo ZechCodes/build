@@ -45,6 +45,11 @@ function explicitLink({ value, fromTab }) {
   return fromPush || (link !== null && (!fromTab || value.link !== link));
 }
 
+function recoverPanel() {
+  resetPanelLayout();
+  releaseChat();
+}
+
 async function cachedRow({ deviceId, projectId, agentId, taskId }) {
   const feed = deviceFeedNow(deviceId);
   const projectKey = deviceKey(deviceId, projectId);
@@ -110,11 +115,8 @@ export async function restoreInboxPanel() {
   } catch {
     // A bad record or a failed open must leave a way to choose another chat.
     // If even the read failed, leave an incoming link alone.
-    linked ??= fromPush || pageChat() !== null;
-    if (epoch === App.accountEpoch && !linked) {
-      resetPanelLayout();
-      releaseChat();
-    }
+    linked ??= explicitLink({ fromTab: false });
+    if (epoch === App.accountEpoch && !linked) recoverPanel();
   } finally {
     if (epoch === App.accountEpoch) rememberPanel(epoch, linked);
   }

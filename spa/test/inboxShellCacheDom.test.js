@@ -83,8 +83,8 @@ describe("what the cache remembers", () => {
     const { inboxStatusGroups } = await import("../src/core/inboxFolds.js");
     expect([...inboxStatusGroups().expanded]).toEqual(["unread"]);
     inboxStatusGroups().toggle("done");
-    const status = ui.uiAddress({ view: "inbox", kind: "fold", sub: "status" });
-    await vi.waitFor(async () => expect((await uiStore.readUiRecord(status)).value.done).toBe(true));
+    const status = ui.uiAddress({ view: "inbox", kind: "fold", sub: "status:done" });
+    await vi.waitFor(async () => expect((await uiStore.readUiRecord(status)).value).toBe(true));
   });
 
   it("mounts a cached layout and face without a click", async () => {

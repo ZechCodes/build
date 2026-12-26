@@ -79,7 +79,6 @@ const readPending = (address) => {
   }
 };
 const uiWriterId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`;
-const pendingFor = (address, debounceMs) => (debounceMs > 0 ? readPending(address) : undefined);
 const journalFits = (storage, key, raw) => {
   if (raw.length > UI_JOURNAL_ENTRY_MAX_BYTES || bytes(raw) > UI_JOURNAL_ENTRY_MAX_BYTES) return false;
   const otherBytes = pendingEntries(storage).filter((entryKey) => entryKey !== key)
@@ -199,9 +198,10 @@ const NEWEST_WINS = Object.freeze({
  * `flush` on send or teardown so the last keystroke cannot be stranded.
  * `active` fences reads, queued writes and page-exit replay after ownership
  * changes, without altering the persisted address. `store` replaces the way
- * values are saved. Patch writers may also combine pending edits. */
+ * values are saved. Patch writers may also combine pending edits. Enable
+ * `journal` for immediate writes that must survive a reload before commit. */
 export function watchUiState(address, paint, {
-  debounceMs = 0, active = () => true, store = NEWEST_WINS, combine = (_, value) => value, observe,
+  debounceMs = 0, journal = debounceMs > 0, active = () => true, store = NEWEST_WINS, combine = (_, value) => value, observe,
 } = {}) {
   const source = uiWriterId();
   let disposed = false;
@@ -234,7 +234,7 @@ export function watchUiState(address, paint, {
     return next;
   };
   const unwatch = subscribeUiRecords(address, () => { void read(); });
-  const journaled = pendingFor(address, debounceMs);
+  const journaled = journal ? readPending(address) : undefined;
 
   const persist = async (value, sequence) => {
     const edit = retry === undefined ? value : combine(retry, value);
@@ -330,12 +330,12 @@ export function watchUiState(address, paint, {
   const flushWhenHidden = () => {
     if (globalThis.document?.visibilityState === "hidden") flushOnPageExit();
   };
-  if (debounceMs > 0) {
+  if (journal) {
     globalThis.addEventListener?.("pagehide", flushOnPageExit);
     globalThis.document?.addEventListener?.("visibilitychange", flushWhenHidden);
   }
   const dispose = ({ flushPending = true } = {}) => {
-    if (debounceMs > 0) {
+    if (journal) {
       globalThis.removeEventListener?.("pagehide", flushOnPageExit);
       globalThis.document?.removeEventListener?.("visibilitychange", flushWhenHidden);
     }

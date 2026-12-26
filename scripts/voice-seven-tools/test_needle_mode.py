@@ -17,13 +17,13 @@ def call(name, /, **arguments): return {"name": name, "arguments": arguments}
 class Ears:
     """Parakeet and Needle: says what the test tells it to."""
 
-    def __init__(self): self.sound, self.chosen, self.held, self.nothing, self.asked = b"", {}, {}, set(), []
+    def __init__(self): self.sound, self.chosen, self.held, self.nothing, self.asked, self.thinks = b"", {}, {}, set(), [], .01
     def listen(self, listener): self.listener = listener
     def leave(self): self.listener = None
     def hear(self, sound): self.sound += sound
     async def pick(self, text):
         self.asked.append(text)
-        await asyncio.sleep(.01)
+        await asyncio.sleep(self.thinks)
         assert text in self.chosen or text in self.held or text in self.nothing, text  # A test that means other words proves nothing.
         return {"calls": self.chosen.get(text, []), "held": self.held.get(text, [])}
 
@@ -35,7 +35,8 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         self.app, self.model, self.notes, self.answers = [], [], [], {}
         self.up, self.item, self.open_turn, self.last = 0, False, None, 0
         self.answering = []  # What EdgeIn makes of the next results
-        self.ears = Ears()
+        self.pending, self.retired, self.takes = {}, 0, .02  # Build's calls in progress, the last turn cut short, and how long an answer takes.
+        self.ears, self.mouth = Ears(), asyncio.Lock()
         self.mode = M.NeedleMode(self.to_app, self.to_model, lambda event, **facts: self.notes.append((event, facts)), self.ears)
         await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "tools": [{"name": n} for n in TOOLS], "tool_choice": "auto"}})
         await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "instructions": "theirs\n" + json.dumps(MAP, separators=(",", ":"))}})
@@ -55,28 +56,49 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
             self.open_turn = self.last = m["turn"]
         elif kind == "response.function_call_arguments.done":
             self.assertEqual(m["turn"], self.open_turn)
+            self.assertGreater(m["turn"], self.retired)
             answer = self.answers.get(m["name"], {"rows": []})
             answer = answer(json.loads(m["arguments"])) if callable(answer) else answer
-            if answer is not None: asyncio.get_running_loop().call_later(.02, lambda: asyncio.ensure_future(self.mode.from_app(
-                {"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": m["call_id"], "output": json.dumps(answer)}})))
+            self.pending[m["call_id"]] = m["turn"]
+            if answer is not None: asyncio.get_running_loop().call_later(self.takes, lambda: asyncio.ensure_future(self.answer(m["call_id"], answer)))
+        elif kind == "edgeinstant.playback.stop_requested":
+            self.assertEqual(m["turn"], self.last)
+            self.drop_calls(m["turn"])
         elif kind == "response.done":
             self.assertEqual(m["turn"], self.open_turn)
             self.open_turn = None
+            if m["response"]["status"] == "cancelled": self.drop_calls(m["turn"])
+
+    def drop_calls(self, through):
+        """The bridge tells the page, but nobody else."""
+        self.retired = through
+        self.pending = {call: turn for call, turn in self.pending.items() if turn > through}
+
+    async def answer(self, call_id, answer):
+        if self.pending.pop(call_id, None) is None: return
+        await self.mode.from_app({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": call_id, "output": json.dumps(answer)}})
 
     # EdgeIn
     async def to_model(self, m):
         self.model.append(m)
         if m["type"] == "conversation.item.create": self.item = True
-        if m["type"] == "response.create": asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.reply(self.answering.pop(0) if self.answering else "The answer.")))
+        if m["type"] == "response.create": asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.reply(self.answering.pop(0) if self.answering else "I'm not sure it was sent." if "not known" in self.told()[-1] else "The answer.")))
 
-    async def reply(self, words, last=.05):
+    async def reply(self, words, last=.05, cut=None):
+        """`cut`: seconds after which the user talks over it. 0 is before its first sound."""
+        async with self.mouth: await self.one_reply(words, last, cut)  # EdgeIn finishes one before the next.
+
+    async def one_reply(self, words, last, cut):
         self.up += 1
         ids = {"turn": self.up * 10, "response_id": f"resp-{self.up}"}
         await self.mode.from_model({"type": "response.created", "turn": ids["turn"], "response": {"id": ids["response_id"]}})
         await self.mode.from_model({"type": "response.output_item.added", **ids, "output_index": 0, "item": {"type": "message", "role": "assistant", "id": f"item-{self.up}"}})
         await self.mode.from_model({"type": "response.output_audio_transcript.delta", **ids, "delta": words, "text": words})
-        await self.mode.from_model({"type": "response.output_audio.delta", **ids, "delta": "AAAA"})
-        await asyncio.sleep(last)
+        if cut != 0: await self.mode.from_model({"type": "response.output_audio.delta", **ids, "delta": "AAAA"})
+        await asyncio.sleep(last if cut is None else cut)
+        if cut is not None:
+            await self.mode.from_model({"type": "edgeinstant.playback.stop_requested", **ids, "reason": "yield"})
+            return await self.mode.from_model({"type": "response.done", "turn": ids["turn"], "response": {"id": ids["response_id"], "status": "cancelled", "output": []}})
         await self.mode.from_model({"type": "response.done", "turn": ids["turn"], "response": {"id": ids["response_id"], "status": "completed", "output": []}})
 
     async def decide(self, action, playback=False): await self.mode.from_model({"type": "edgeinstant.decision", "action": action, "playback": playback, "waiting": False, "frame": 1})
@@ -268,7 +290,7 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_small_talk_is_left_to_edgein(self):
         self.ears.held["Tell me a joke."] = [call("open", name="joke")]
-        for words in ("how are you today", "tell me a joke", "thanks that's great"):
+        for words in ("how are you today", "by the way how are you today", "take your time", "tell me a joke", "thanks that's great"):
             await self.say(words, answer="Fine.")
             await asyncio.sleep(.8)
         self.assertEqual((self.called(), self.told()), ([], []))
@@ -323,6 +345,219 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
         await self.say("what tasks are in review")
         await asyncio.sleep(1)
         self.assertEqual(len(self.told()), 1)
+
+    def told_to_mira(self, answer=None):
+        self.ears.chosen["Tell mira to stop."] = [call("send_message", agent="Mira", message="to stop")]
+        self.answers["send_instruction"] = answer  # None: the question stays on screen.
+
+    async def test_a_change_waits_until_edgein_has_finished_talking(self):
+        self.told_to_mira({"status": "sent"})
+        await self.mode.from_app(SOUND)
+        self.ears.listener("tell mira to stop", True)
+        await self.decide("answer")
+        await self.reply("One moment.", last=1, cut=1)  # Longer than the quiet that a change waits for.
+        self.assertEqual(self.called(), [])
+        await asyncio.sleep(.5)
+        self.assertEqual(len(self.called()), 1)
+        self.assertIn("sent", self.told()[0])
+
+    async def test_a_question_that_disappears_is_mentioned_and_never_asked_again_by_itself(self):
+        self.told_to_mira()
+        await self.say("tell mira to stop")
+        await asyncio.sleep(.8)
+        self.assertEqual(len(self.pending), 1)
+        await self.reply("Take all the time you need.", cut=.1)
+        self.assertEqual(self.pending, {})
+        await asyncio.sleep(1)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("not known whether the message was sent", self.told()[0])
+        self.assertNotIn("Not done", self.told()[0])
+        self.assertEqual(len(self.called()), 1)
+
+    async def test_a_question_that_disappears_is_mentioned_after_the_answer_to_the_next_one(self):
+        self.told_to_mira()
+        self.ears.chosen["What tasks are in review?"] = [call("search", kind="task", status="in review")]
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "title": "Fix the gate"}], "total": 1}
+        await self.say("tell mira to stop")
+        await asyncio.sleep(.8)
+        await self.reply("Take all the time you need.", cut=.1)
+        await self.mode.from_app(SOUND)
+        self.ears.listener("what tasks are in review", True)
+        await self.decide("answer")
+        await self.reply("Let me check.", last=.8)
+        await asyncio.sleep(1)
+        self.assertEqual(len(self.told()), 2)  # In one, EdgeIn says only the last.
+        self.assertIn("Fix the gate", self.told()[0])
+        self.assertNotIn("not known", self.told()[0])
+        self.assertIn("not known whether the message was sent", self.told()[1])
+        self.assertEqual([name for name, _ in self.called()], ["send_instruction", "find_tasks"])
+
+    async def test_that_it_may_not_have_been_sent_is_told_once_more_if_edgein_says_something_else(self):
+        self.told_to_mira()
+        self.answering = ["There is one task in review: Fix the gate.", "And that is all."]  # It can be one result behind.
+        await self.say("tell mira to stop")
+        await asyncio.sleep(.8)
+        await self.reply("Take all the time you need.", cut=.1)
+        await asyncio.sleep(1.5)
+        self.assertEqual(["not known whether the message was sent" in t for t in self.told()], [True, True])
+        self.assertEqual(len(self.called()), 1)
+
+    async def test_a_question_that_disappears_with_the_users_own_stop_is_mentioned_too(self):
+        self.told_to_mira()
+        await self.say("tell mira to stop")
+        await asyncio.sleep(.8)
+        self.drop_calls(self.last)
+        await self.mode.from_app({"type": "response.cancel"})
+        await asyncio.sleep(.5)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("not known whether the message was sent", self.told()[0])
+
+    async def test_taking_it_back_while_a_change_waits_for_edgein_stops_it(self):
+        for taken in (True, False):
+            with self.subTest(taken=taken):
+                self.told_to_mira({"status": "sent"})
+                await self.mode.from_app(SOUND)
+                self.ears.listener("tell mira to stop", True)
+                await self.decide("answer")
+                talking = asyncio.create_task(self.reply("One moment.", last=1.2))
+                await asyncio.sleep(.8)
+                self.assertEqual([d.change for d in self.mode.doings], [True])
+                self.ears.listener("never mind", True)
+                if taken: await self.decide("yield", True)
+                await talking
+                await asyncio.sleep(1)
+                self.assertEqual((self.called(), self.told(), self.mode.doings), ([], [], []))
+
+    async def test_another_request_does_not_stop_a_change_that_waits(self):
+        self.told_to_mira({"status": "sent"})
+        self.ears.chosen["Who is working?"] = [call("search", kind="agent", status="working")]
+        await self.mode.from_app(SOUND)
+        self.ears.listener("tell mira to stop", True)
+        await self.decide("answer")
+        talking = asyncio.create_task(self.reply("One moment.", last=1.2))
+        await asyncio.sleep(.8)
+        self.ears.listener("who is working", True)
+        await self.decide("continue", True)
+        await talking
+        await self.decide("answer")
+        await asyncio.sleep(1.5)
+        self.assertEqual(sorted(name for name, _ in self.called()), ["list_agents", "send_instruction"])
+
+    async def test_a_lookup_cut_short_is_made_again_but_not_once_it_is_taken_back(self):
+        self.ears.chosen["Who is working?"] = [call("search", kind="agent", status="working")]
+        self.ears.nothing.add("Take your time.")
+        self.answers["list_agents"], self.takes = {"rows": [{"id": "agent-1", "name": "Mira"}], "total": 1}, .5
+        for then, after, calls, told in (("take your time", .6, 2, 1), ("never mind", 0, 1, 0), ("never mind", .3, 2, 0)):
+            with self.subTest(then=then, after=after):
+                self.app.clear(), self.model.clear()
+                await self.mode.from_app(SOUND)
+                self.ears.listener("who is working", True)
+                await self.decide("answer")
+                await self.reply("Let me check. One moment.", cut=.4)
+                await asyncio.sleep(after)
+                self.ears.listener(then, True)
+                await self.decide("answer")
+                await self.reply("All right.")
+                await asyncio.sleep(1.8)
+                self.assertEqual((len(self.called()), len(self.told())), (calls, told))
+
+    async def test_a_question_asked_just_as_a_lookup_ends_is_answered(self):
+        """Within the time that a pause may be the middle of a sentence. Parakeet may or may not have marked an end."""
+        self.ears.chosen["What tasks are in review?"] = [call("search", kind="task", status="in review")]
+        self.ears.chosen["What is mira doing?"] = [call("read", name="Mira")]
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "title": "Fix the gate"}], "total": 1}
+        self.answers["status"] = {"status": "looked_up", "name": "Mira", "doing": "Paints the door"}
+        self.ears.thinks = .3
+        for ended in (True, False):
+            with self.subTest(ended=ended):
+                # Needle mostly goes by how a sentence begins.
+                self.ears.chosen["What tasks are in review what is mira doing?"] = self.ears.chosen["What tasks are in review?" if ended else "What is mira doing?"]
+                self.app.clear(), self.model.clear()
+                await self.mode.from_app(SOUND)
+                self.ears.listener("what tasks are in review", ended)
+                await self.decide("answer")
+                talking = asyncio.create_task(self.reply("Let me check.", last=.4))
+                while not self.called(): await asyncio.sleep(.01)
+                await asyncio.sleep(.05)
+                await self.mode.from_app(SOUND)
+                await self.decide("yield")
+                self.ears.listener("what is mira doing" if ended else "what tasks are in review what is mira doing", True)
+                await talking
+                await asyncio.sleep(2)
+                self.assertEqual([name for name, _ in self.called()][-1], "status")
+                self.assertIn("Paints the door", self.told()[-1])
+
+    async def test_silence_taken_for_a_mute_is_owned_up_to_once_sound_is_back(self):
+        """Some microphones give exact silence after a sentence."""
+        for back, told in ((SOUND, 1), (SILENCE, 0)):
+            with self.subTest(told=told):
+                self.model.clear()
+                await self.mode.from_app(SOUND)
+                self.ears.listener("tell mira to stop", False)
+                for _ in range(10): await self.mode.from_app(SILENCE)
+                await self.decide("answer")
+                await self.reply("Let me check.")
+                for _ in range(3): await self.mode.from_app(back)
+                await asyncio.sleep(.8)
+                self.assertEqual((len(self.told()), self.called()), (told, []))
+
+    async def test_a_message_that_was_sent_is_said_in_plain_words(self):
+        self.told_to_mira({"status": "queued", "sent_to": {"agent": "Mira"}})
+        await self.say("tell mira to stop")
+        await asyncio.sleep(1)
+        self.assertIn("The message was sent.", self.told()[-1])
+
+    async def cut_result(self, then, own="Thank you.", again=False):
+        """A result whose reply is cut short, before its first sound, by something the user says. `again`: and once more."""
+        self.ears.chosen["What tasks are in review?"] = [call("search", kind="task", status="in review")]
+        self.ears.nothing.add("Take your time.")
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "title": "Fix the gate"}], "total": 1}
+        create = self.reply
+        async def reply(words, last=.05):
+            self.reply = second if again else create
+            await talked_over(words)
+        async def second(words, last=.05):
+            self.reply = create
+            await talked_over(words)
+        async def talked_over(words):
+            self.ears.listener(then, True)
+            await self.decide("answer")
+            await create(words, cut=0)
+            await create(own)
+        await self.say("what tasks are in review")
+        self.reply = reply
+        await asyncio.sleep(3 if again else 2)
+
+    async def test_a_result_cut_short_is_given_once_more(self):
+        await self.cut_result("take your time")
+        self.assertEqual(len(self.told()), 2)
+        self.assertIn("Fix the gate", self.told()[1])
+        self.assertEqual(len(self.called()), 1)
+
+    async def test_a_result_cut_short_twice_is_not_given_a_third_time(self):
+        await self.cut_result("take your time", again=True)
+        self.assertEqual(len(self.told()), 2)
+
+    async def test_a_result_cut_short_is_not_repeated_when_the_user_wants_something_else(self):
+        self.ears.chosen["Open task 7."] = [call("open", name="7")]
+        self.ears.nothing.add("Tell me a joke.")
+        self.answers["navigate"] = {"status": "opened"}
+        for then in ("never mind", "open task seven", "tell me a joke"):
+            with self.subTest(then=then):
+                self.model.clear()
+                await self.cut_result(then)
+                self.assertEqual(len(self.told()), 1)
+
+    async def test_a_result_cut_short_is_not_repeated_when_edgein_said_it_anyway(self):
+        await self.cut_result("take your time", own="Thanks. Fix the gate is in review.")
+        self.assertEqual(len(self.told()), 1)
+
+    async def test_a_stop_for_a_reply_that_the_bridge_has_left_behind_stays_here(self):
+        self.told_to_mira()
+        await self.say("tell mira to stop")
+        await asyncio.sleep(.8)
+        await self.mode.from_model({"type": "edgeinstant.playback.stop_requested", "turn": self.up * 10, "response_id": f"resp-{self.up}", "reason": "yield"})
+        self.assertEqual((len(self.pending), self.kinds("edgeinstant.playback.stop_requested")), (1, []))
 
     async def test_an_interruption_ends_the_wait_for_a_lookup(self):
         self.ears.chosen["Who is working?"] = [call("search", kind="agent", status="working")]

@@ -88,16 +88,22 @@ def opening(text, words=14):
 # The user takes it back.
 TAKEN_BACK = re.compile(r"(\bnever ?mind|\bforget (it|that|about (it|that))|\bscratch that|\bcancel (it|that)|\b(don't|do not) (send|do|file|open|create) (it|that)|\bno wait|\bactually no|\bhold on|^(okay |ok |please )?stop( it| that)?)( please| thanks| thank you)?\W*$", re.I)
 # Said in passing; there is nothing to do.
-IN_PASSING = re.compile(r"^((oh|ah|okay|ok|yes|yeah|yep|no|nope|sure|right|great|good|nice|cool|perfect|awesome|thanks?|thank you|so much|very much|a lot|that's|it's|is|all|fine|good (morning|evening|afternoon|night)|hi|hey|hello|there|bye|goodbye|please|got it|how are you( doing)?( today)?|you|mm+|hm+|uh huh|alright)\W*)+$", re.I)
+IN_PASSING = re.compile(r"^((oh|ah|okay|ok|yes|yeah|yep|no|nope|sure|right|great|good|nice|cool|perfect|awesome|thanks?|thank you|so much|very much|a lot|that's|it's|is|all|fine|good (morning|evening|afternoon|night)|hi|hey|hello|there|bye|goodbye|please|got it|how are you( doing)?( today)?|by the way|take your time|no (rush|hurry)|you|mm+|hm+|uh huh|alright)\W*)+$", re.I)
 # Needle sees an action in nearly everything. What it was unsure of is only followed when the words are about Build at all.
 ABOUT_BUILD = re.compile(r"\b(devices?|computers?|environments?|projects?|workspaces?|agents?|tasks?|requests?|reviews?|questions?|chats?|messages?|files?|working|idle|waiting|status|open|show|go to|find|doing|going on|happening|running|#?\d+)\b", re.I)
 TELLS = re.compile(r"(please |can you |could you )*(tell|ask|send|message|let) ", re.I)
-TELLS_THEM = re.compile(r"(please )?(tell|ask) (him|her|them|it)\b", re.I)
 OPENS = re.compile(r"(please |can you |could you )*(open|show me|go to|take me) ", re.I)
+# A question or a wish, not a remark.
+ASKED = re.compile(f"{ASKS.pattern}|{TELLS.pattern}|{OPENS.pattern}", re.I)
+TELLS_THEM = re.compile(r"(please )?(tell|ask) (him|her|them|it)\b", re.I)
 # EdgeIn said it would look something up.
 PROMISED = re.compile(r"\b(let me|i'll|i will|i'm going to|checking|looking|one (moment|second|sec)|just a|hang on|hold on|on it|i('m| am) (opening|sending|telling|asking|creating|filing|adding|getting|finding|searching|approving|rejecting|answering))\b", re.I)
+# What Build's word for a change that was made means to the user.
+DONE = {"queued": "The message was sent.", "delivered": "The message was sent.", "filed": "The task was filed.", "answered": "The answer was given."}
 # All that EdgeIn said was that it heard the user.
 ACKNOWLEDGES = re.compile(r"((sure( thing)?|okay|ok|all right|alright|of course|got it|certainly|absolutely|will do|on it|just|(one|a) (moment|second|sec)|hang on|hold on|please|(let me|i'll|i will) (check|look|see|do)( (that|it|this|on that|into that|that up|it up))?|for you|now)\W*)+$", re.I)
+# EdgeIn said that it isn't sure something was done.
+NOT_SURE = re.compile(r"\b(sure|certain|know|known|whether|may|might)\b", re.I)
 # EdgeIn said that it can't.
 DENIED = re.compile(r"\b(can't|cannot|can not|unable|not able|don't have|do not have|no access)\b", re.I)
 # What was just talked about, or is on screen.
@@ -127,3 +133,9 @@ def listing(text, names=()):
     status = "in review" if m and m[2].lower() == "review" else next((s for s in STATUSES if re.search(rf"\b{s}\b", text, re.I)), None)
     place = place_in(text, names)
     return [{"name": "search", "arguments": {k: v for k, v in dict(kind=kind, status=status, place=place).items() if v}}]
+
+
+def names_in(result, said):
+    """Is anything that the result names in what was said?"""
+    folded = lambda t: " ".join(re.findall(r"\w+", t.lower()))
+    return any(f" {folded(name)} " in f" {folded(said)} " for name in re.findall(r'"(?:name|title)":"([^"]+)"', result))

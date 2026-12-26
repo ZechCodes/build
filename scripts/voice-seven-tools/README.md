@@ -21,6 +21,12 @@ work as they do today.
 - `ears.py` (Parakeet) and `needle.py`: the two helpers of the Needle mode. `sandbox.sh` runs them on the processor, with no
   network, no home folder and nothing to write to.
 
+In the Needle mode a message or change waits until EdgeIn has finished talking. If the user speaks and its question on screen goes away
+all the same, EdgeIn says that it isn't sure whether it was sent: only the page knows if Approve had just been pressed. Nothing is sent
+again without being asked for. A lookup that is talked over is made again, and a result that was cut short is given once more. Pure
+silence in the middle of a sentence counts as a mute, so what was being said is dropped; when sound comes back, EdgeIn says once that
+it didn't catch that.
+
 Neither sound nor words are kept. `log.jsonl` in the state folder holds times, tool names and outcomes.
 
 ## Setting up, switching over and going back

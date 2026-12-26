@@ -12,8 +12,9 @@ export const headerModules = {
 export const headerWidths = [390, 1280];
 export const headerViewport = (width) => ({ width, height: width === 1280 ? 800 : 844 });
 
-function headerRecord({ longTimeline = false, parent = null } = {}) {
+function headerRecord({ longTimeline = false, parent = null, status } = {}) {
   const { task, timeline } = structuredClone(answer.result);
+  if (status) Object.assign(task, { status, state: status === "closed" ? "closed" : "open" });
   task.number = 1432;
   task.read_through = timeline[2].id;
   task.title = "Task header chips + info modal";
@@ -62,6 +63,9 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
     const writeTask = (next) => cache.writeTaskRecord(deviceId, projectId, task.id, next);
     const writes = [];
     async function callRpc(method, params) {
+      if (method === "tasks.attach") {
+        return { name: params.filename, path: `/store/${params.filename}`, mime: "text/plain", size: 13 };
+      }
       if (statusColumns.length && method === "tasks.update") {
         writes.push({ method, params });
         Object.assign(task, { status: params.status, state: "open" });

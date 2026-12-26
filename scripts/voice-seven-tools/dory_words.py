@@ -158,11 +158,14 @@ def aloud(sentence):
 # Said while listening; it doesn't ask for the word.
 ASIDE = re.compile(r"((mm+|hm+|mhm|uh|um|huh|ah|oh|yeah|yep|yes|okay|ok|right|sure|cool|nice|great|good|got it|i see|alright|all right|wow|thanks|thank you)[\s,.!?-]*)+", re.I)
 HUMS = re.compile(r"((mm+|hm+|mhm|uh|um|huh|ah|oh)[\s,.!?-]*)+", re.I)
-# The user asks for something to be sent or changed.
-WANTS_CHANGE = re.compile(r"\b(tell|ask|send|message|let|file|create|add|make|approve|reject|answer|say)\b", re.I)
+# The user asks for something to be sent or changed. "What did Ann say in her last message?" and "tell me" ask for nothing of the kind.
+CHANGES = re.compile(r"\b(tell|ask|send|message|let|file|create|add|make|approve|reject|answer|say)\b", re.I)
+NO_CHANGE = re.compile(r"\b(?:did|does)\b[^.?!,;]*?" + CHANGES.pattern + r"|\b(?:tell|let|ask|send) (?:me|us)\b|\bfor me to \w+"
+                       r"|\b(?:the|an?|any|no|this|that|these|which|what|my|your|his|her|its|their|our|last|latest|recent|newest|new|first|next|\w+['’]s) "
+                       r"(?:message|answer|file)\b", re.I)
 # Dory says that something has been sent or changed.
 CLAIMS = re.compile(r"\b(sent|told|messaged|filed|created|approved|rejected|answered|submitted|let (him|her|them|\w+) know|done)\b", re.I)
-DENIES = re.compile(r"\b(not|n't|never|nothing|no|unable|couldn't|can't|if|whether|before|once|when|waiting)\b", re.I)
+DENIES = re.compile(r"\b(not|never|nothing|no|unable|if|whether|before|once|when|waiting)\b|n['’]t\b", re.I)
 
 
 # There may be more to do than one call.
@@ -206,6 +209,9 @@ def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
     done = "error" not in result and result.get("note") is None and CONFIRMED.get((tool, result.get("status")))
     return done(given, result) if done else None
+
+
+def wants_change(words): return bool(CHANGES.search(NO_CHANGE.sub(" ", words)))
 
 
 def claims(sentence): return bool(CLAIMS.search(sentence)) and not DENIES.search(sentence) and not sentence.endswith("?")

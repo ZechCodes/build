@@ -13,7 +13,7 @@ import asyncio, base64, functools, time
 import dory_words as D
 import needle_words as W
 from build_side import CHANGES, UNSURE, Side, places
-from dory_helpers import ASIDE, Helpers  # noqa: F401 (the front starts the helpers)
+from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from dory_calls import UNREADABLE, Pieces, parse
 from dory_memory import Call, Memory, plain
 from hearing import Hearing
@@ -22,6 +22,7 @@ from voice import Voice
 
 TICK = .04
 NUDGE = 1.3         # Seconds of silence after the end of a request before Dory is asked to say something, which is heard at about two...
+NUDGE_SENT = .3     # ...or after something was sent, if Build hasn't confirmed it by then (the user may have to approve it)...
 NUDGE_AGAIN = 20.0  # ...and before it is asked again.
 RUNS = 8            # How often Dory may go on in one request.
 LOOKUP = 15.0       # Longest wait for a lookup.
@@ -89,7 +90,7 @@ class DoryMode:
         self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers.hear)
         self.voice = Voice(self.line, helpers.speak)
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
-        self.current, self.writing, self.cutting = None, None, None
+        self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
         self.update, self.updates, self.spare = "", [], {}
         self.tasks, self.failed = set(), None
@@ -147,10 +148,12 @@ class DoryMode:
 
     async def warm_up(self):
         """Dory reads its instructions in both places before anyone has said anything."""
-        async def read(place):
-            async for _ in self.helpers.write([*self.memory.always, {"role": "user", "content": "Hello."}], place, 1): pass
-        await read(0)
-        await read(ASIDE)
+        await self.read_ahead(MAIN)
+        await self.read_ahead(ASIDE)
+
+    async def read_ahead(self, place):
+        """Dory reads the conversation so far, so that it has less to read when it is needed."""
+        async for _ in self.helpers.write([*self.memory.to_send(), {"role": "user", "content": "Hello."}], place, 1): pass
 
     def take_item(self, item):
         if item.get("type") == "function_call_output": return self.line.answered(item)
@@ -291,7 +294,7 @@ class DoryMode:
 
     def stop_work(self):
         r, reply = self.current, self.writing
-        for task in (r.task, r.aside) if r else ():
+        for task in (r.task, r.aside, self.reading) if r else ():
             if task: task.cancel()
         self.writing = None
         if reply:
@@ -319,6 +322,7 @@ class DoryMode:
             else: self.say(r, "Sorry, I couldn't finish that.")
             while self.voice.busy: await asyncio.sleep(TICK)
             await self.line.release()
+            self.reading = self.start(self.read_ahead(ASIDE))
         finally: self.report(r)
 
     def by_itself(self, r):
@@ -358,8 +362,9 @@ class DoryMode:
         if not r or not r.working or r.stale or r.back or r.by_app or r.answering or self.voice.busy or r.aside and not r.aside.done(): return
         changes = [call for call in self.wanted() if call.change]
         if any(not call.sent_at for call in changes): return  # It is about to be sent, and waits for silence.
-        since = time.monotonic() - max(r.spoken_at, self.voice.ended_at, *(call.sent_at for call in changes))
-        if since < (NUDGE_AGAIN if r.nudges or r.heard_at else NUDGE): return
+        now, silent_since = time.monotonic(), max(r.spoken_at, self.voice.ended_at)
+        if now - silent_since < (NUDGE_AGAIN if r.nudges or r.heard_at else NUDGE): return
+        if any(now - call.sent_at < NUDGE_SENT for call in changes): return
         r.nudges += 1
         r.aside = self.start(self.say_aside(r, APPROVAL if changes else ""))
 
@@ -430,7 +435,7 @@ class DoryMode:
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
         if not sentence: return
-        if not r.changed and not r.by_app and D.WANTS_CHANGE.search(r.text) and D.claims(sentence): reply.held.append(sentence)
+        if not r.changed and not r.by_app and D.wants_change(r.text) and D.claims(sentence): reply.held.append(sentence)
         else: reply.sayings.append(self.say(r, sentence, reply))
 
     def sounded(self, r):
@@ -515,7 +520,7 @@ class DoryMode:
     def only_read_about(self, call):
         """The user asked for no change, and Dory wants one after it has read something: that may be what it was told to do there."""
         r = call.request
-        return not r.answers and not D.WANTS_CHANGE.search(r.text) and any(one.told and one.request is r for one in self.memory.calls)
+        return not r.answers and not D.wants_change(r.text) and any(one.told and one.request is r for one in self.memory.calls)
 
     def settled(self, r):
         """The user has finished, nothing they said is left to look at, and nothing is being said."""

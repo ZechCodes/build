@@ -77,6 +77,7 @@ function playback(panel, recording, createUrl, revokeUrl) {
   return {
     paint,
     toggle: () => (audio.paused ? audio.play().catch(paint) : audio.pause()),
+    pause: () => audio.pause(),
     stop() {
       audio.pause();
       audio.removeAttribute("src");
@@ -87,6 +88,7 @@ function playback(panel, recording, createUrl, revokeUrl) {
 
 const DEFAULTS = {
   offered: () => true,
+  suspended: () => false,
   readyWords: "Recording stopped. Play or discard it.",
   availability: () => ({ enabled: true, reason: "" }),
   text: NO_TEXT,
@@ -105,6 +107,7 @@ const DEFAULTS = {
  * `upload(file, base64)` is the attachment upload the composer already uses.
  * `availability()` answers `{ enabled, reason }` for the current recipient.
  * `offered()` is false where nothing can be sent at all.
+ * `suspended()` stops capture and playback while keeping the recording.
  * `readyWords` is read out for a recording that stopped.
  * `onChange()` hears every phase change, so the primary button can repaint.
  * `text` is the recording's text on its way, `retry()` asks for it again, and
@@ -113,7 +116,7 @@ const DEFAULTS = {
  */
 export function mountComposerVoice(root, options) {
   const {
-    ids, recorder, expansion, upload, availability, offered, readyWords, text, startOptions, retry, sound,
+    ids, recorder, expansion, upload, availability, offered, suspended, readyWords, text, startOptions, retry, sound,
     onChange, onError, now, watch, createUrl, revokeUrl,
   } = { ...DEFAULTS, ...options };
   const parts = composerPartIds(ids.input);
@@ -127,6 +130,8 @@ export function mountComposerVoice(root, options) {
   const said = { ...SPOKEN, ready: readyWords };
   const phaseOf = (state) => (state.phase === "ready" && TEXT_PHASES[text.state().phase]) || state.phase;
   let leave = () => {};
+  let pausePlayback = null;
+  let wasSuspended = false;
   let uploaded = null;
   let levels = [];
   const keepWaveform = () => {
@@ -159,10 +164,14 @@ export function mountComposerVoice(root, options) {
     },
     ready(state) {
       const player = playback(panel, state.recording, createUrl, revokeUrl);
-      panel.querySelector("[data-voice=play]").onclick = player.toggle;
+      pausePlayback = player.pause;
+      panel.querySelector("[data-voice=play]").onclick = () => {
+        if (!suspended()) player.toggle();
+      };
       const view = panel.ownerDocument.defaultView;
       view.addEventListener("resize", player.paint);
       return () => {
+        pausePlayback = null;
         view.removeEventListener("resize", player.paint);
         player.stop();
       };
@@ -188,18 +197,19 @@ export function mountComposerVoice(root, options) {
     if (mic.hidden !== shown) return;
     const hadFocus = mic === root.ownerDocument.activeElement;
     mic.hidden = !shown;
-    if (hadFocus) input.focus({ preventScroll: true });
+    if (hadFocus && !suspended()) input.focus({ preventScroll: true });
   };
 
   const paintMic = ({ phase }) => {
     const { enabled, reason, title: action = "Record a voice message" } = availability();
     const idle = phase === "idle";
     const title = enabled ? action : reason;
-    showMic(!idle || (enabled && offered()));
+    const available = enabled && offered();
+    showMic(!suspended() && (!idle || available));
     // Not `disabled`: a recording that cannot be sent keeps the button, which
     // must take focus and say why. Asked again on every repaint, so it writes
     // only what changed.
-    const off = String(!enabled || !idle);
+    const off = String(!available || !idle || suspended());
     if (mic.getAttribute("aria-disabled") !== off) mic.setAttribute("aria-disabled", off);
     mic.classList.toggle(RECORDS, phase === "recording");
     if (mic.title !== title) {
@@ -239,12 +249,13 @@ export function mountComposerVoice(root, options) {
     } else {
       uploaded = null;
     }
-    if (hadFocus) passFocusOn(html);
+    if (hadFocus && !suspended()) passFocusOn(html);
     if (state.error) onError(state.error);
     onChange();
   };
 
   mic.addEventListener("click", () => {
+    if (suspended() || !offered()) return;
     if (mic.getAttribute("aria-disabled") === "true") {
       const { enabled, reason } = availability();
       if (!enabled) onError(reason);
@@ -254,6 +265,7 @@ export function mountComposerVoice(root, options) {
     void recorder.start(startOptions());
   });
   panel.addEventListener("click", ({ target }) => {
+    if (suspended()) return;
     if (target.closest("[data-voice=discard]")) recorder.discard();
     if (target.closest("[data-voice=stop]")) void recorder.stop();
     if (target.closest("[data-voice=retry]")) retry();
@@ -270,6 +282,15 @@ export function mountComposerVoice(root, options) {
     /** The recipient changed: the recording stays, the microphone's own
      *  availability and a failed one's choices are asked again. */
     refresh() {
+      const blocked = suspended();
+      const justSuspended = blocked && !wasSuspended;
+      wasSuspended = blocked;
+      if (justSuspended) {
+        pausePlayback?.();
+        const { phase } = recorder.state();
+        if (phase === "requesting") recorder.discard();
+        if (phase === "recording") void recorder.stop().then(keepWaveform);
+      }
       paintMic(recorder.state());
       offerSound();
     },

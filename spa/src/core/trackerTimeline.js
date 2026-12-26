@@ -35,27 +35,29 @@ const keyOf = (entry, index) => String(entry.id || `${entry.type}-${index}`);
  *  under different keys. One reading, here. */
 const stampOf = (entry) => entry.created_at || entry.at || "";
 
-const pendingCommentFields = entry => entry.pending ? { pending: true } : {};
+const optionalCommentFields = entry => ({
+  ...(entry.pending ? { pending: true } : {}),
+  ...(Array.isArray(entry.readers) ? { readers: entry.readers } : {}),
+  ...(Array.isArray(entry.secrets) ? { secrets: entry.secrets } : {}),
+  ...(entry.reply_quote ? { replyQuote: entry.reply_quote } : {}),
+});
 
 /** What the comment asks or tells the user: its alert, or an older bridge's mention. */
 const askFields = (entry) => ({
   mentionsUser: entry.mentions_user === true,
   askPending: entry.ask_pending === true,
   alert: entry.alert || null,
-  ...(entry.reply_quote ? { replyQuote: entry.reply_quote } : {}),
 });
 
 const commentRow = (entry, base) => ({
   ...base,
   type: COMMENT,
-  ...pendingCommentFields(entry),
+  ...optionalCommentFields(entry),
   actor: entry.author || null,
   body: String(entry.body || ""),
   ...askFields(entry),
   refs: entry.refs || [],
-  ...(Array.isArray(entry.readers) ? { readers: entry.readers } : {}),
   attachments: entry.attachments || [],
-  ...(Array.isArray(entry.secrets) ? { secrets: entry.secrets } : {}),
   anchor: entry.anchor || null,
   replyTo: entry.reply_to || null,
   opinion: entry.opinion || null,

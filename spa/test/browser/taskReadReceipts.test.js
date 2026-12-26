@@ -47,7 +47,7 @@ for (const surface of ["chat", "page"]) {
         const header = button.closest(".task-entry-head");
         const receipt = button.getBoundingClientRect();
         const actions = [...header.querySelectorAll(".message-copy, .message-reply")];
-        return header.scrollWidth <= header.clientWidth && actions.every(action => {
+        return actions.length === 2 && header.scrollWidth <= header.clientWidth && actions.every(action => {
           const box = action.getBoundingClientRect();
           return receipt.right <= box.left && box.right <= innerWidth;
         });

@@ -119,6 +119,7 @@ async fn revises_only_the_last_phrase_and_consumes_the_final_answer_once() {
         .unwrap();
     let paused = f.read(&id).await;
     assert_eq!(paused.settled, "32000");
+    assert_eq!(paused.settled_samples, 36_000);
     assert!(paused.partial.is_empty());
     advance(Duration::from_secs(1)).await;
     f.append(&id, 3, &second(), false).unwrap();
@@ -129,6 +130,7 @@ async fn revises_only_the_last_phrase_and_consumes_the_final_answer_once() {
     let answer = f.read(&id).await;
     assert!(answer.done && answer.partial.is_empty());
     assert_eq!(answer.settled, "32000 16000");
+    assert_eq!(answer.settled_samples, 56_000);
     assert!(f.service.live_status(&f.owner, &id).is_err());
     f.free().await;
 }

@@ -9,6 +9,7 @@
   },
   "result": {
     "settled": "The first part.",
+    "settled_samples": 36000,
     "partial": "The next",
     "done": false
   },

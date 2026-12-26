@@ -19,6 +19,8 @@ const LIFETIME: Duration = Duration::from_secs(180);
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct LiveWords {
     pub settled: String,
+    /// End of the last committed phrase in the 16 kHz recording.
+    pub settled_samples: usize,
     pub partial: String,
     pub done: bool,
 }

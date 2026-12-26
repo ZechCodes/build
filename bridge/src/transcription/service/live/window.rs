@@ -76,6 +76,7 @@ impl Window {
             self.words.settled.push(' ');
         }
         self.words.settled.push_str(&text);
+        self.words.settled_samples += end;
         self.words.partial.clear();
         self.samples.drain(..end);
         self.previewed = 0;

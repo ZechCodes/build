@@ -7,6 +7,7 @@
 import { $ } from "../dom.js";
 import { go } from "../app.js";
 import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from "./inboxView.js";
+import { restoreInboxPanel } from "./inboxPanelState.js";
 import { prepareStatusGroups } from "./inboxFolds.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { bubbleOf, hasAlerts } from "./attentionBubble.js";
@@ -114,6 +115,7 @@ export function initInboxRail() {
     return railReady;
   }
   mounted = true;
+  document.body.classList.add("panel-loading");
   const layoutReady = initLayout();
   mountLayoutMenu();
   initConversationHost({ showProjects });
@@ -123,9 +125,13 @@ export function initInboxRail() {
   keepLayoutSlotsFilled();
   wireInboxClose();
   mountPushPrompt($("#push-prompt"));
-  railReady = Promise.all([layoutReady, viewRecord.ready, prepareStatusGroups()]).then(() => {
+  railReady = Promise.all([layoutReady, viewRecord.ready, prepareStatusGroups()]).then(async () => {
+    await restoreInboxPanel();
     mountInboxList({ onGrouping: chooseView });
     inboxRouteChanged();
+  }).finally(() => {
+    void document.body.offsetWidth;
+    document.body.classList.remove("panel-loading");
   });
   return railReady;
 }

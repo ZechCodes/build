@@ -1,0 +1,114 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { inboxTaskSelector } from "./inboxGrouping.mjs";
+import { ASK_TASK, WATCH_DEVICE, WATCH_PROJECT, mountWatchedTaskInbox } from "./watchedTaskInboxSeed.mjs";
+
+const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
+const wide = { width: 1520, height: 840 };
+const agent = '#inbox-list .conversation-row[data-kind="chat"] button[data-conversation-key]';
+const task = `#inbox-list ${inboxTaskSelector(ASK_TASK)} button[data-conversation-key]`;
+const back = page => page.getByRole("button", { name: "Back to Inbox" });
+const message = page => page.getByText("Agent response", { exact: true }).first();
+const discussion = page => page.locator("#task-chat").getByText("Your next choice", { exact: true }).first();
+
+async function openTask(page) {
+  if (!await page.locator(task).isVisible()) await page.locator("[data-inbox-group=idle] .conversation-heading").click();
+  await page.locator(task).press("Enter");
+}
+
+async function seed(page, basePath) {
+  page.setDefaultTimeout(6000);
+  await mountWatchedTaskInbox(page, basePath, { agentChat: true, unread: true });
+}
+
+// Boot the real gate with only what the previous document left on disk.
+async function boot(page, basePath) {
+  await page.route("**/api/devices", route => route.abort());
+  await mountLayout(page, body, { basePath });
+  await loadBrowserModules(page, {
+    gate: "src/views/gate.js", app: "src/app.js", layout: "src/core/layoutController.js",
+    cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js", router: "src/core/router.js",
+  }, basePath);
+  return page.evaluate(async () => {
+    const { app, gate } = window.__layoutModules;
+    app.initRouter();
+    const first = new Promise(resolve => {
+      function frame() {
+        const panel = document.querySelector("#side-panel");
+        if (!document.body.dataset.layout || !panel.checkVisibility({ visibilityProperty: true })) {
+          requestAnimationFrame(frame);
+          return;
+        }
+        resolve([document.body.dataset.layout, document.body.dataset.panelFace,
+          document.querySelector("#conversation-host").dataset.conversation]);
+      }
+      requestAnimationFrame(frame);
+    });
+    await gate.boot();
+    return first;
+  });
+}
+
+async function reload(page, basePath) {
+  await page.reload();
+  return boot(page, basePath);
+}
+
+it("returns to the conversation or Back to Inbox in one column, independently in each tab", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    await page.locator(agent).press("Enter");
+    await message(page).waitFor();
+    expect(await reload(page, basePath)).toEqual(["one", "detail", "agent"]);
+    await message(page).waitFor();
+
+    const fresh = await page.context().newPage();
+    await fresh.goto(page.url());
+    expect(await boot(fresh, basePath)).toEqual(["one", "detail", "agent"]);
+    await back(fresh).click();
+    expect((await reload(fresh, basePath)).slice(0, 2)).toEqual(["one", "list"]);
+    expect(await message(page).isVisible()).toBe(true);
+    expect(await reload(page, basePath)).toEqual(["one", "detail", "agent"]);
+    // An old tab reloading must not republish its selection as the default.
+    const latest = await page.context().newPage();
+    await latest.goto(page.url());
+    expect((await boot(latest, basePath)).slice(0, 2)).toEqual(["one", "list"]);
+  }, wide);
+}, 60_000);
+
+it("restores a task beside the list, then falls back when the task disappears", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    await page.locator("#inbox-header [data-layout-menu]").press("Enter");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    expect(await reload(page, basePath)).toEqual(["two", "list", "none"]);
+    await openTask(page);
+    await discussion(page).waitFor();
+    expect(await reload(page, basePath)).toEqual(["two", "detail", "task"]);
+    await discussion(page).waitFor();
+    await page.evaluate(async ([device, project]) => {
+      const { tracker } = window.__layoutModules;
+      await tracker.writeTasksRecord(device, project, tracker.tasksRecord([], []));
+    }, [WATCH_DEVICE, WATCH_PROJECT]);
+    expect(await reload(page, basePath)).toEqual(["two", "list", "none"]);
+    expect(await page.locator("#inbox-rail").getAttribute("inert")).toBeNull();
+  }, wide);
+}, 60_000);
+
+it("gives an explicit agent link precedence, remembers Back on that page, and honors a push to the same agent", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    await openTask(page);
+    await discussion(page).waitFor();
+    const hash = `#/device/${WATCH_DEVICE}/project/${WATCH_PROJECT}?agent=watched-project-agent`;
+    await page.evaluate(hash => history.replaceState(null, "", hash), hash);
+    expect(await reload(page, basePath)).toEqual(["one", "detail", "agent"]);
+    await message(page).waitFor();
+    await back(page).click();
+    expect((await reload(page, basePath)).slice(0, 2)).toEqual(["one", "list"]);
+    await page.evaluate(hash => history.replaceState(null, "", hash), hash + "&from=push");
+    expect(await reload(page, basePath)).toEqual(["one", "detail", "agent"]);
+  }, wide);
+}, 60_000);

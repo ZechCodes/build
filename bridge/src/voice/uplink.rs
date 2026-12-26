@@ -220,6 +220,9 @@ mod tests {
     /// how far away, for how long (ms) and which run. Every block that arrived
     /// has the milliseconds since the one before and since it was recorded.
     const HELD_UP_CONNECTIONS: &str = include_str!("../../../fixtures/voice/stalls.json");
+    /// Chromium's sound after the network was gone for up to 3 s, by how long a
+    /// round trip takes and for how long the network was gone (ms).
+    const FAR_CONNECTIONS: &str = include_str!("../../../fixtures/voice/far_stalls.json");
     /// The clock that this page and the bridge share.
     const START_MS: i64 = 1_000_000;
 
@@ -321,6 +324,30 @@ mod tests {
                 heard.len()
             );
         }
+    }
+
+    /// The network is gone for up to 3 s, near and far away.
+    #[test]
+    fn voice_goes_on_after_every_recorded_stall_of_up_to_3_s() {
+        let connections: BTreeMap<String, Vec<(i64, i64)>> =
+            serde_json::from_str(FAR_CONNECTIONS).unwrap();
+        let mut ended = Vec::new();
+        for (name, blocks) in connections {
+            let usual = blocks[..20].iter().map(|(_, age)| *age).max().unwrap();
+            let mut page = Page::new([usual, usual]);
+            for (nth, (gap, age)) in blocks.iter().enumerate() {
+                page.now_ms += gap;
+                if page.gave_up() {
+                    ended.push(name);
+                    break;
+                }
+                page.block(*age).unwrap();
+                if nth % 50 == 49 {
+                    page.answers(usual, *age);
+                }
+            }
+        }
+        assert!(ended.is_empty(), "voice ended: {ended:?}");
     }
 
     #[test]

@@ -3597,3 +3597,17 @@ fn live_transcription_is_the_3_74_capability_addition() {
         assert!(!journal.contains(method));
     }
 }
+
+#[test]
+fn comment_readers_are_the_only_3_78_addition() {
+    let previous = previous_release_manifest();
+    assert_eq!(previous["api_version"], "3.77.0");
+    let mut expected = string_set(&previous, "capabilities");
+    expected.insert("tasks.commentReads".into());
+    let hello = read_json(&fixtures_root().join("v1/session.hello.json"));
+    assert_eq!(string_set(&hello["result"], "capabilities"), expected);
+    let detail = read_json(&fixtures_root().join("v1/tasks.secretDetail.json"));
+    let readers = &detail["result"]["timeline"][1]["readers"];
+    assert!(readers[0]["read_at"].is_string());
+    assert!(readers[1]["read_at"].is_null());
+}

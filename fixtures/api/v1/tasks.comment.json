@@ -82,7 +82,19 @@
         "window": 1000000,
         "compact_at": 200000,
         "at": "2026-09-19T10:10:40Z"
-      }
+      },
+      "readers": [
+        {
+          "agent_id": "project-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
+          "name": "Project agent",
+          "read_at": null
+        },
+        {
+          "agent_id": "agent-2",
+          "name": "Layout",
+          "read_at": null
+        }
+      ]
     }
   },
   "errors": [

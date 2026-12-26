@@ -683,3 +683,15 @@ it("advertises environment scope with the settings and composer consumer", () =>
   expect(hello.capabilities).toContain("secrets.environmentScope");
   expect(v1.capabilitiesOf(hello).environments.secrets).toBe(true);
 });
+
+it("advertises 3.78 comment readers and carries a matching task subscription patch", () => {
+  const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
+  const greeting = result("session.hello");
+  expect(greeting.api_version).toBe("3.78.0");
+  expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
+  const comment = result("tasks.get").timeline.find(row => row.type === "comment");
+  const covered = result("tasks.secretDetail").timeline.find(row => row.id === comment.id);
+  expect(covered.readers).toEqual(comment.readers);
+  const change = eventExamples.flatMap(({ event }) => event.items || []).find(item => item.comment_reads);
+  expect(change.comment_reads).toEqual([{ task_id: comment.task_id, reader: comment.readers[0], comment_ids: [comment.id] }]);
+});

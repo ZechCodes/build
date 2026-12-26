@@ -39,6 +39,8 @@ class Line:
         self.waiting = {}      # call: (turn, tool, future)
         self.count, self.owed = 0, None
         self.stopped = None    # (item, future with the milliseconds heard)
+        self.closed = asyncio.Event()  # Does the bridge know that the last turn has ended? No other may begin before that.
+        self.closed.set()
 
     async def tell(self, *messages):
         """Sends messages next to each other, in the order in which this is called."""
@@ -65,6 +67,7 @@ class Line:
         for at in range(0, len(sound), PIECE * 2):
             if not self.turn:
                 if self.stopped: await asyncio.wait([self.stopped[1]], timeout=CUT)
+                await self.closed.wait()
                 turn = self.next_turn()
                 self.turn, self.stopped = turn, None
                 await self.tell(turn.begins())
@@ -82,12 +85,14 @@ class Line:
 
     async def close(self, turn, status, *before):
         self.owed = turn if turn.calls else None
-        await self.tell(*before, turn.ends(status))
+        try: await self.tell(*before, turn.ends(status))
+        finally: self.closed.set()
 
     def stop(self, by_app=False):
         """Stops what is playing at once. Returns a coroutine that says how many samples of the turn were heard."""
         turn, self.turn = self.turn, None
         if not turn: return self.nothing()
+        self.closed.clear()
         heard = max(0, turn.samples - int(self.left() * RATE))
         if self.changing():
             told = self.close(turn, "completed")
@@ -124,9 +129,12 @@ class Line:
         for turn, _, answer in list(self.waiting.values()):
             if (through is None or turn <= through) and not answer.done(): answer.set_result({"error": "dropped"})
 
+    def must_wait(self, change):
+        return not self.closed.is_set() or self.turn and (change or len(self.turn.calls) >= 8) or len(self.waiting) >= OPEN_CALLS
+
     async def call(self, tool, arguments, longest, change=False):
         """What one of Build's own tools answers; None if it doesn't within `longest` seconds."""
-        while self.turn and (change or len(self.turn.calls) >= 8) or len(self.waiting) >= OPEN_CALLS: await asyncio.sleep(.05)
+        while self.must_wait(change): await (asyncio.sleep(.05) if self.closed.is_set() else self.closed.wait())
         self.count += 1
         call, item = f"dory-call-{self.count}", f"dory-item-{self.count}"
         turn, before, after = self.turn, [], []

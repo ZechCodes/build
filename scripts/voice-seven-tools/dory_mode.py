@@ -23,6 +23,7 @@ from dory_memory import Call, Memory, plain
 from hearing import Hearing
 from lag import Lag
 from line import Line
+from pointing import Pointing
 from voice import Voice
 from which import about, called, in_speech, picked, question, undecided
 
@@ -89,6 +90,8 @@ class Request:
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
         self.tried = False           # Dory has called something other than `say`, readable or not.
+        self.screen, self.said = None, ""   # What was on screen, and what voice had just said.
+        self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.replies, self.took, self.doing = [], {"dory": 0.0, "tool": 0.0}, None
@@ -104,9 +107,9 @@ class Request:
 
 
 class Reply:
-    """What Dory wrote: sentences and calls. `held`: what is wrong with each sentence that isn't said."""
+    """What Dory wrote: sentences and calls. `held`: what is wrong with each sentence that isn't said. `ours`: Dory didn't write it."""
 
-    def __init__(self, message): self.message, self.sayings, self.lines, self.held = message, [], [], []
+    def __init__(self, message): self.message, self.sayings, self.lines, self.held, self.ours = message, [], [], [], False
 
     def put(self, words=None):
         """Writes it down: what was said, or only the words of it that were heard."""
@@ -120,12 +123,13 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode:
+class DoryMode(Pointing):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.helpers = note, helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers)
         self.lag = Lag(helpers)
         self.voice = Voice(self.line, helpers.speak, note)
+        self.begin_pointing()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
@@ -178,7 +182,7 @@ class DoryMode:
         elif kind == "conversation.item.truncate" and self.line.truncated(message): self.stopped_by_app(message["item_id"])
 
     async def set_up(self, session):
-        if "tools" in session: self.offered = {tool["name"] for tool in session["tools"]}
+        if "tools" in session: self.offered = self.screen.offered = {tool["name"] for tool in session["tools"]}
         if "instructions" in session:
             self.side.learn(session["instructions"])
             self.names = [place["name"] for place in places(session["instructions"])]
@@ -307,6 +311,7 @@ class DoryMode:
         r = self.current
         talking = bool(text) and not (r and r.open and r.raw == text) and not D.ASIDE.fullmatch(text) and not self.is_echo(text)
         if talking == self.talking: return
+        if talking and not (r and r.open): self.look()
         self.talking, at = talking, max(1, self.hearing.milliseconds - 500)
         self.start(self.line.tell({"type": f"input_audio_buffer.speech_{'started' if talking else 'stopped'}", f"audio_{'start' if talking else 'end'}_ms": at}))
 
@@ -361,7 +366,10 @@ class DoryMode:
         if old and old.open:
             r.prefix = old.prefix
             self.forget(old)
-        else: self.spare = {}
+        else:
+            self.spare = {}
+            if not self.looked: self.look()
+        self.looked = False
         if r.back: self.unwanted(None)
         self.memory.trim()
         self.memory.news(speaking=True)
@@ -404,11 +412,12 @@ class DoryMode:
 
     async def work(self, r):
         try:
+            if not r.by_app: await self.show(r)
             while r.runs < RUNS:
                 r.runs += 1
                 self.memory.news()
                 reply, calls = self.by_itself(r) or await self.write(r)
-                if self.stuck(r, calls): break
+                if self.stuck(r, calls) or self.ask_first(r, reply, calls): break
                 if self.correct(r, reply, calls) or calls and all(call.name == "say" for call in calls): continue
                 if calls: self.unwanted(r)
                 if not calls and not self.wanted(): break
@@ -436,6 +445,7 @@ class DoryMode:
         if D.only_stop(r.text): return self.go_quiet(r)
         if r.runs > 1: return self.open_as_well(r)
         if r.back and (last := self.last_change(r)) and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
+        if shown := self.about_screen(r): return shown
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
         if task := whom.asked_about_a_task(r.text): return self.call_for(r, written("search", {"kind": "task", "words": task}))
@@ -512,6 +522,7 @@ class DoryMode:
     def say_itself(self, r, sentence):
         """A reply that Dory need not write."""
         reply = self.new_reply(r)
+        reply.ours = True
         reply.sayings.append(self.say(r, sentence, reply))
         reply.put()
         return reply, []
@@ -595,7 +606,7 @@ class DoryMode:
 
     def form(self, r):
         """When the user has said who a message is for, Dory only writes the message: it mixes up names, or says that there is no such agent."""
-        names = [] if r.runs > 1 or r.back or r.by_app or self.reconsidered(r) else whom.first_named(r.text, self.side)
+        names = [] if r.runs > 1 or r.back or r.by_app or self.reconsidered(r) else whom.first_named(r.text, self.side) or self.shown_names(r)
         return {"grammar": whom.form(names)} if names else {}
 
     def reconsidered(self, r):
@@ -606,7 +617,7 @@ class DoryMode:
 
     def correct(self, r, reply, calls):
         """Dory called nothing, and what it wrote instead can't be right. It gets one more chance."""
-        why = not calls and self.wrong(r, reply)
+        why = not calls and not reply.ours and self.wrong(r, reply)
         if not why: return False
         if r.corrected:
             if why in STILL_WRONG and (why in reply.held or not reply.sayings): self.say(r, STILL_WRONG[why])
@@ -686,6 +697,8 @@ class DoryMode:
         if arguments and not exactly:
             for put_right in (self.by_number, self.by_user, self.by_project, self.by_device): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
+        if arguments and not exactly:
+            for put_right in (self.by_screen, self.by_question): put_right(r, call)   # The IDs aren't for Dory.
         self.memory.calls.append(call)
         reply.lines.append(call.line)
         if call.instead: pass
@@ -771,6 +784,7 @@ class DoryMode:
         if unknown(result): result = {**result, "choices": self.near(call, name, result.get("choices") or [])}
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
+        self.questions.learn([result, *(result.get("rows") or [])])
         return in_words(result)
 
     @staticmethod
@@ -838,7 +852,8 @@ class DoryMode:
     def only_read_about(self, call):
         """The user asked for no change, and Dory wants one after it has read something: that may be what it was told to do there."""
         r = call.request
-        return not r.answers and not D.wants_change(r.text) and any(one.told and one.request is r for one in self.memory.calls)
+        if r.answers or D.wants_change(r.text) or self.answers_question(call): return False
+        return bool(r.screen and r.screen.questions) or any(one.told and one.request is r for one in self.memory.calls)
 
     def settled(self, r):
         """The user has finished, nothing they said is left to look at, and nothing is being said."""

@@ -7,171 +7,12 @@ import dory_mode as M
 import dory_words as D
 import hearing as H
 import lag
-import line as L
-import voice as V
 import whom
 from dory_calls import parse, refusal
-from dory_helpers import ASIDE, MAIN
-
-MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
-                   {"name": "Attic", "environments": [{"name": "Loft", "projects": ["Quince"]}]}]}
-TOOLS = ["list_devices", "list_environments", "list_projects", "list_workspaces", "list_agents", "find_tasks", "list_requests", "status", "read_task",
-         "read_review", "recent_messages", "navigate", "open_request", "send_instruction", "create_task", "answer_request", "submit_verdict", "get_context"]
-LOUD = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x20" * 960).decode()}
-SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x00" * 960).decode()}  # .04 s of a quiet room.
-MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
-QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08},
-         M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0, "ECHO": .2}, L: {"AHEAD": .05}, V: {"PACE": 48, "LEAD": 0}}
-AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Workshop", "status": "working"}
+from stand_ins import AGENT, LOUD, MUTED, SOFT, Conversation, Sound
 
 
-class Sound:
-    """A sentence that lasts `seconds`."""
-    needed = 0
-
-    def __init__(self, seconds): self.samples, self.left, self.stopped = 0, seconds, False
-    def stop(self): self.stopped = True
-    async def __aiter__(self):
-        while self.left > 0 and not self.stopped:
-            self.left -= .04
-            self.samples += 960
-            yield b"\x01\x10" * 960
-
-
-class Helpers:
-    """Dory answers with what the test has written down for the last thing it reads."""
-    behind, heard, starts = 0, 0, 0
-
-    def __init__(self):
-        self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
-        self.lasts, self.thinks, self.aside_thinks = .1, .01, .01
-
-    def listen(self, listener): self.listener = listener
-    def start_again(self): self.behind, self.heard, self.starts = 0, 0, self.starts + 1
-    def leave(self): self.listener = None
-    def hear(self, sound): pass
-    def alive(self): return self.up
-
-    def speak(self, text):
-        self.spoken.append(text)
-        return Sound(self.lasts)
-
-    async def write(self, messages, place=MAIN, longest=300, **more):
-        if place == MAIN and longest > 1: self.forms.append(more.get("grammar"))
-        if longest == 1: return
-        last = messages[-1]["content"]
-        if place == ASIDE:
-            self.asides.append((messages, more))
-            await asyncio.sleep(self.aside_thinks)
-            yield "text", "I'm looking that up."
-            yield "done", {}
-            return
-        self.read.append(messages)
-        await asyncio.sleep(self.thinks)
-        reply = next((reply for start, reply in self.replies.items() if start in last), None)
-        assert reply is not None, last  # A test that means other words proves nothing.
-        for part in reply.pop(0) if isinstance(reply, list) else reply: yield "text", part
-        yield "done", {"prompt_n": 5, "predicted_n": 5}
-
-
-class DoryModeTest(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.before = [(module, name, getattr(module, name)) for module, values in QUICK.items() for name in values]
-        for module, values in QUICK.items():
-            for name, value in values.items(): setattr(module, name, value)
-        self.app, self.notes, self.answers = [], [], {"list_agents": {"rows": [AGENT], "total": 1}}
-        self.open_turn, self.last, self.pending, self.takes, self.stops = None, 0, {}, .01, 0
-        self.helpers = Helpers()
-        self.replies = self.helpers.replies
-        self.mode = M.DoryMode(self.to_app, None, lambda event, **facts: self.notes.append((event, facts)), self.helpers)
-        self.running = asyncio.create_task(self.mode.run())
-        await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "tools": [{"name": n} for n in TOOLS], "tool_choice": "auto"}})
-        await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "instructions": "theirs\n" + json.dumps(MAP, separators=(",", ":"))}})
-
-    async def asyncTearDown(self):
-        for module, name, value in self.before: setattr(module, name, value)
-        ended = self.running.done() and not self.expect_end and self.running.exception()
-        self.running.cancel()
-        await asyncio.gather(self.running, return_exceptions=True)
-        await self.mode.close()
-        if ended: raise ended
-        if not self.expect_end: self.assertIsNone(self.mode.failed)
-
-    expect_end = False
-
-    # The bridge: holds the order it insists on, and answers calls.
-    async def to_app(self, m):
-        self.app.append(m)
-        kind = m["type"]
-        if kind == "response.output_item.added" and m["item"]["type"] == "message":
-            self.check(self.open_turn is None and m["turn"] > self.last, "a turn within a turn")
-            self.open_turn = self.last = m["turn"]
-        elif kind == "response.output_audio.delta": self.check(m["turn"] == self.open_turn, "sound outside its turn")
-        elif kind == "response.function_call_arguments.done":
-            self.check(m["turn"] == self.open_turn, "a call outside its turn")
-            answer = self.answers.get(m["name"], {"rows": [], "total": 0})
-            self.pending[m["call_id"]] = m["turn"]
-            if answer is not None: asyncio.get_running_loop().call_later(self.takes, lambda: asyncio.ensure_future(self.answer(m["call_id"], answer)))
-        elif kind == "edgeinstant.playback.stop_requested":
-            self.stops += 1
-            self.drop_calls(m["turn"])
-            item = f"dory-says-{m['turn']}"
-            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.mode.from_app(
-                {"type": "conversation.item.truncate", "item_id": item, "content_index": 0, "audio_end_ms": m["played_samples"] // 24})))
-        elif kind == "response.done":
-            self.check(m["turn"] == self.open_turn, "an end without a beginning")
-            self.open_turn = None
-            if m["response"]["status"] == "cancelled": self.drop_calls(m["turn"])
-
-    def check(self, fine, what):
-        if not fine: self.mode.failed = AssertionError(what)
-
-    def drop_calls(self, through): self.pending = {call: turn for call, turn in self.pending.items() if turn > through}
-
-    async def answer(self, call_id, answer):
-        if self.pending.pop(call_id, None) is None: return
-        await self.mode.from_app({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": call_id, "output": json.dumps(answer)}})
-
-    # The user
-    async def hear(self, words, ended=False):
-        await self.mode.from_app(LOUD)
-        self.helpers.listener(words, ended)
-
-    async def ask(self, words, most=3.0):
-        """The user says something, and all that comes of it is waited for."""
-        await self.hear(words, True)
-        await self.until(lambda: self.count("answered") > self.asked, most)
-        self.asked += 1
-
-    asked = 0
-
-    async def until(self, true, most=3.0):
-        end = time.monotonic() + most
-        while not true():
-            self.assertLess(time.monotonic(), end, (self.notes, self.helpers.spoken))
-            if self.running.done(): self.running.result()
-            await asyncio.sleep(.005)
-
-    def playing(self): return self.open_turn is not None and self.mode.line.turn is not None
-    def count(self, event): return sum(name == event for name, _ in self.notes)
-    def sounds(self):
-        """What was played in each turn."""
-        heard = {}
-        for m in self.app:
-            if m["type"] == "response.output_audio.delta": heard[m["turn"]] = heard.get(m["turn"], b"") + base64.b64decode(m["delta"])
-        return list(heard.values())
-
-    def chimes(self):
-        """How often the falling notes were heard, whole and in a turn of their own."""
-        self.assertEqual(self.sounds().count(chime.FALLING), self.count("chimed"))
-        return self.count("chimed")
-
-    def facts(self, event): return [facts for name, facts in self.notes if name == event]
-    def called(self): return [(m["name"], json.loads(m["arguments"])) for m in self.app if m["type"] == "response.function_call_arguments.done"]
-    def changes(self): return [name for name, _ in self.called() if name in ("send_instruction", "create_task", "answer_request", "submit_verdict")]
-    def last_read(self): return self.helpers.read[-1][-1]["content"]
-    def remembered(self): return "\n".join(m["content"] for m in self.mode.memory.messages)
-
+class DoryModeTest(Conversation):
     # Turns
     async def test_the_app_hears_its_own_settings_back(self):
         sent = [m["session"] for m in self.app if m["type"] == "session.updated"][-1]
@@ -219,7 +60,7 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.replies["yourself"] = [self.replies["yourself"]]
         await self.ask("Tell me about yourself.")
         self.assertEqual(self.helpers.spoken, ["I'm the voice of Build.", "I can open pages."])
-        self.assertEqual(sum(m["type"] == "response.output_item.added" for m in self.app), 1)
+        self.assertEqual(len(self.sounds()), 1)
 
     async def test_sound_that_comes_too_late_is_counted(self):
         class Slow(Sound):

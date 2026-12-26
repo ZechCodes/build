@@ -24,6 +24,8 @@ work as they do today.
 - `dory_mode.py`: the Dory mode. `dory_words.py` holds what Dory is told and what the mode knows about wording, `dory_calls.py` how
   Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py` decides when the
   user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off, `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py` is the bridge's side of the conversation.
+- `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question that
+  is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox. `helpers.py` starts and watches the helpers.
 - `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
 
@@ -44,6 +46,12 @@ what it missed is dropped along with the request it belonged to, and Dory asks f
 caught up 10 seconds later. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been
 heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working, the conversation ends. Choosing the
 mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
+
+With every request Dory is told what is on the user's screen: the chat, the page and the questions there. It is fetched at the
+first words and waited for 0.2 seconds at most. "This task" goes by its ID. If nothing like it is open, or it changed while the user
+was speaking, voice asks. The questions are other people's text, so they never tell Dory what to do. An answer is only given to a
+question that the user names or has just heard; otherwise it is read out first. Fetching stops for the rest of the conversation once
+lookups went unanswered twice, as they do when "Look things up" is set to Ask.
 
 Neither sound nor words are kept. `log.jsonl` in the state folder holds times, tool names and outcomes.
 

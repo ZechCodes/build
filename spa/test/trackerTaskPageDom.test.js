@@ -895,8 +895,13 @@ describe("the timeline", () => {
       expect(row().classList.contains("task-comment-mentioned")).toBe(false);
 
       await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,
-        resolution: { by: { kind: "user" }, option_ids: ["one"] } }]);
-      await vi.waitFor(() => expect(row().querySelector(".alert-outcome")?.textContent).toBe("Answered by you: Blue"));
+        resolution: { by: { kind: "user" }, at: ask.created_at, option_ids: ["one"] } }]);
+      await vi.waitFor(() => expect(row().querySelector(".alert-outcome")?.textContent).toBe("Answered · Blue"));
+      const answer = host.querySelector('[data-alert-answer="al-page"]');
+      expect(answer.previousElementSibling).toBe(row());
+      expect(answer.hasAttribute("data-comment-id")).toBe(false);
+      answer.querySelector("[data-quote-jump]").click();
+      await vi.waitFor(() => expect(row().classList.contains("task-comment-target")).toBe(true));
     } finally {
       await cacheAlertSupport("dev-1", false);
     }

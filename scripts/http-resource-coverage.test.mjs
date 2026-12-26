@@ -491,7 +491,8 @@ const sourceFingerprintParts = {
   // #581: reads the composer's caret through a shared helper; RPC calls are unchanged.
   // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
   // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
-  "core/agentRail.js": ["bd9ce450", "e4d86156", "240a15e0", "e35f3d7a", "a4085872", "c0c3a19b", "3cc6aa21", "9d643874"],
+  // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
+  "core/agentRail.js": ["803df0f9", "fdd2b41b", "c16e4c99", "b4436436", "911c3059", "ede303bd", "820456bb", "e900fc0f"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -771,7 +772,8 @@ const sourceFingerprintParts = {
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
   // #467: wires the files of the task's own message as well as its comments'; the forwarded read is still only tasks.attachment.
   // #568: compares the project's badge before repainting; RPC calls are unchanged.
-  "core/taskChatTranscript.js": ["7ae190b5", "dbc1cb05", "c2e621a3", "4b1080be", "8636e168", "2445f857", "5407858e", "12f1c8a3"],
+  // #692: interleave cached answers for display. The only forwarded call is still tasks.attachment.
+  "core/taskChatTranscript.js": ["6f1c7393", "1da492c8", "3c86fb7e", "06b66ac9", "680d0738", "8b130900", "05132d1d", "66cb1fbc"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.

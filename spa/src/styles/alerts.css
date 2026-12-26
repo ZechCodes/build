@@ -172,3 +172,33 @@
   font-size:13px; line-height:1.4; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--ink);
 }
 .alert-outcome-by { color:var(--dim); }
+
+/* The answer is a row in its own right, with the same header as its
+   neighbours. Only the narrow rule and the avatar carry the ask colour. */
+button.alert-outcome {
+  display:block; max-width:100%; padding-block:0; padding-inline-end:0; border:0;
+  border-inline-start:2px solid var(--line2, var(--line)); background:none; color:var(--dim);
+  font-family:inherit; text-align:start; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;
+}
+button.alert-outcome:hover { color:var(--ink); text-decoration:underline; }
+.alert-answer { min-width:0; }
+.alert-answer .alert-answer-badge { background:var(--ask); border-color:var(--ask); color:var(--on-ask); font-size:12px; }
+.alert-answer-body {
+  min-width:0; margin:4px 0 0 7px; padding-inline-start:12px; border-inline-start:2px solid var(--ask);
+  font-size:14px; line-height:1.5; overflow-wrap:anywhere; color:var(--ink);
+}
+.alert-answer .reply-quote {
+  padding:0; margin-bottom:2px; border:0; background:none; border-radius:4px;
+  color:var(--secondary, var(--dim)); font-size:13px; line-height:20px;
+}
+.alert-answer .reply-quote > :first-child { color:inherit; }
+.alert-answer button.reply-quote:hover { color:var(--ink); background:var(--row-hover); }
+.alert-answer-option { display:flex; gap:6px; }
+.alert-answer-option > span { color:var(--ink2); }
+.alert-answer-text { white-space:pre-wrap; }
+.alert-answer-target { border-radius:8px; outline:2px solid var(--ask); outline-offset:3px; }
+@media (any-pointer: coarse) {
+  /* The answer header is static. Let the quote reach over its sticky
+     task header too, without changing the order of regular reply buttons. */
+  .alert-answer button.reply-quote::after { z-index:4; }
+}

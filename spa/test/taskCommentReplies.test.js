@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
+import { writeAlerts } from "../src/core/alertCache.js";
+import { heldAlert } from "../src/core/alertStore.js";
 import { timelineRows } from "../src/core/trackerTimeline.js";
 import { timelineHtml } from "../src/core/trackerTaskRender.js";
 import { notifyError } from "../src/core/notify.js";
@@ -82,6 +85,28 @@ describe("task comment reply quotes", () => {
     expect(next.querySelector(".task-reply-excerpt").textContent).toBe("Updated plain body");
     expect(next.textContent).not.toContain("200000");
   });
+});
+
+it("places answers in the loaded history and adds an older answer with its anchored comment", async () => {
+  const page = { ...context, deviceId: "answer-pages", taskId: "task", timelineMore: true };
+  const answered = (id, commentId, at) => alertOf({
+    id, state: "answered", source: { kind: "task", task_id: page.taskId, comment_id: commentId },
+    resolution: { at, by: parent.author, text: "Yes" },
+  });
+  const older = answered("older", parent.id, "2026-10-07T10:01:00Z");
+  const current = answered("current", "tc-elsewhere", "2026-10-07T10:20:00Z");
+  await cacheAlertSupport(page.deviceId);
+  await writeAlerts(page.deviceId, [older, current]);
+  await vi.waitFor(() => expect(heldAlert(page.deviceId, current.id)).not.toBeNull());
+  const latest = render([reply], page);
+  expect(latest.querySelector('[data-alert-answer="older"]')).toBeNull();
+  expect(latest.querySelector('[data-alert-answer="current"] [data-quote-jump]').dataset.quoteJump).toBe("tc-elsewhere");
+
+  const anchored = render([reply], { ...page, anchorRows: timelineRows([{ ...parent, alert: older }]) });
+  const answer = anchored.querySelector('[data-alert-answer="older"]');
+  expect(answer.textContent).toContain('Ada <&" answered');
+  expect(answer.nextElementSibling.hasAttribute("data-task-history-gap")).toBe(true);
+  expect(anchored.querySelectorAll("[data-alert-answer]")).toHaveLength(2);
 });
 
 describe("deliberate reply navigation", () => {

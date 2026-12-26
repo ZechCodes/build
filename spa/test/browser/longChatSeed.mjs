@@ -11,11 +11,14 @@ export const LAYOUTS = [
 
 /** A conversation of `total` messages the user spoke in every `every`th of,
  *  with agents' and Build's messages between, and only the newest 20 held. */
-async function seedLongChat({ total, every, start = 1, capable = true, failing = 0, slow = 0, alerts = null }) {
+async function seedLongChat({ total, every, start = 1, capable = true, failing = 0, slow = 0, alerts = null, messages = {} }) {
   const { app: { App }, rail: { mountAgentRail }, cache: { writeCached, mergeCachedAtomically }, events: { greetBridge }, feed: { startFeed } } = window.__layoutModules;
   const deviceId = "mark-device", entityId = "mark-run", projectId = "mark-project", agentId = "mark-agent";
   const at = (sequence) => new Date(Date.UTC(2026, 0, 1) + sequence * 60_000).toISOString();
   const words = (sequence) => {
+    const alert = alerts?.find((entry) => entry.source.message_id === `message-${sequence}`);
+    if (alert) return { role: "agent", body: alert.text, alert };
+    if (messages[sequence]) return messages[sequence];
     if (sequence % every === 1) return { role: "user", body: `Question ${sequence}` };
     if (sequence % 7 === 0) return { role: "user", from_agent: { id: "a-2" }, body: `Report ${sequence}` };
     if (sequence % 11 === 0) return { role: "user", from_build: true, body: `Notice ${sequence}` };

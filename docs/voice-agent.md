@@ -206,6 +206,11 @@ Click the red warning button beside the voice controls to see what happened and 
 If a session drops just as it creates a task, check your tasks before asking again. The task may
 already be there, and Build shows a notice when it is.
 
+"Voice action outcome unknown. Check before asking again." means Build sent a message, answer, review
+verdict or new task, but has not heard whether it arrived. It may still go through. Open the notice to
+see where it was going, and look there before you ask again. If the result comes in later, a notice
+with the result replaces this one.
+
 ### No voice model
 
 A machine without a working `voice.json` runs as normal and logs nothing about voice if there is no

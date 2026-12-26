@@ -1,3 +1,4 @@
+import { watchLateChange } from "./lateChange.js";
 import { onItsOwn } from "./listAnswers.js";
 import { voiceToolOnlyReads } from "./permissionRows.js";
 import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
@@ -51,7 +52,7 @@ const needsScreen = (call, permission) =>
 
 /** A plan's `change` lists what it acts on and its content. One request makes the
  * same change once, so a repeat is answered before anything is shown or sent. */
-export function createBuildVoiceDispatch({ policy, prepare, preview, report, revision, definitions }) {
+export function createBuildVoiceDispatch({ policy, prepare, preview, report, reportLate, revision, definitions }) {
   return async (call, lifetime) => {
     if (nobodyAsked(call)) return refusal("user_must_ask");
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
@@ -65,12 +66,22 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
     const plan = await prepare(call.name, args, initial.settings, owned);
     if (!current()) return refusal("stale");
     if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate, owned.fit);
-    const execute = () => executePlan({ call, gate, plan, initial, preview, report, owned });
-    return plan.change ? call.request.change([call.name, ...plan.change], execute) : execute();
+    const execute = () => executePlan({ call, gate, plan, initial, preview, report, reportLate, owned });
+    return plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime) : execute();
   };
 }
 
-async function executePlan({ call, gate, plan, initial, preview, report, owned }) {
+/** The page says how a change ended, in place of anything it said while nobody
+ * knew. A refusal the model hears needs saying only to a user who was asked, but
+ * no model hears how a change ended once its call was cut short. */
+function tellPage({ plan, outcome, asked, takeBack, report, owned }) {
+  if (takeBack && outcome.status === "unknown" && plan.reportUnknown !== false) return;
+  takeBack?.();
+  const unheard = owned.wasSent() && owned.signal.aborted;
+  if (outcome.status || (outcome.error && (asked || unheard))) report(plan, outcome);
+}
+
+async function executePlan({ call, gate, plan, initial, preview, report, reportLate, owned }) {
   const permission = await gate.check(call.name);
   if (!allowed(permission) || permission.revision !== initial.revision) return refusal("stale");
   const approval = permission.choice === "ask" ? permission.revision : undefined;
@@ -82,7 +93,8 @@ async function executePlan({ call, gate, plan, initial, preview, report, owned }
   const asks = needsScreen(call, permission);
   const execute = await selectExecution({ call, gate, plan, permission, asks, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
+  const stopWatching = watchLateChange(owned, () => reportLate(plan));
   const outcome = await runExecution(execute, commit, owned.fit);
-  if (outcome.status || (outcome.error && (plan.confirm || asks))) report(plan, outcome);
+  tellPage({ plan, outcome, asked: plan.confirm || asks, takeBack: stopWatching(), report, owned });
   return outcome;
 }

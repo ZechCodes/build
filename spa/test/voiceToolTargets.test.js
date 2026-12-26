@@ -6,7 +6,7 @@ import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({
   feed: {}, tasks: {}, details: {}, selected: null, settings: null, handler: null, tools: null, map: null, filed: [], sent: [], answered: [],
@@ -98,7 +98,7 @@ async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
+    steadyCall());
 }
 async function openPage(route) {
   App.route = route;

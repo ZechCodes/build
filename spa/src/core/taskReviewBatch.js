@@ -18,8 +18,10 @@ export async function readTaskReviewDraft(scope) {
 
 /** Send the confirmed draft. The caller owns the verdict confirmation and
  * permission check before admitting the batch. The review stays saved with the
- * revision until the bridge has it, so its page can carry on. */
-export async function submitVoiceReviewBatch(scope, expected, { summary, verdict, writeOperations, callRpc, isCurrent = () => true }) {
+ * revision until the bridge has it, so its page can carry on. `onSubmitting`
+ * hears of the moment after which the review goes ahead, whatever becomes of the
+ * call that asked for it. */
+export async function submitVoiceReviewBatch(scope, expected, { summary, verdict, writeOperations, callRpc, onSubmitting = () => {}, isCurrent = () => true }) {
   if (!writeOperations?.enqueueBatch && !callRpc) return { error: "review_submission_unavailable" };
   const address = batchAddress(scope);
   let submission;
@@ -32,6 +34,7 @@ export async function submitVoiceReviewBatch(scope, expected, { summary, verdict
     }
     if (!same(draft, expected)) return held;
     submission = prepareReviewSubmission(scope, draft, summary, verdict, () => crypto.randomUUID(), []);
+    onSubmitting();
     return { ...draft, submission };
   }, isCurrent);
   if (!written || !submission) return { error: refusal };

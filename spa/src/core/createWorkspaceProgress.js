@@ -7,7 +7,7 @@ import { modalDialogHtml, openModal } from "./modal.js";
 import { esc, messageOf } from "./text.js";
 import { deviceWriteOperations } from "./writeOperationRuntime.js";
 
-const STEP_LABELS = { environment: "Creating environment", project: "Creating project", workspace: "Creating workspace" };
+const STEP_LABELS = { environment: "Creating environment", project: "Creating project", agent: "Creating project agent", workspace: "Creating workspace" };
 const UNKNOWN_STATES = new Set(["outcome_unknown", "result_expired"]);
 const NOOP = () => {};
 
@@ -19,43 +19,59 @@ function operationError(record) {
   return record?.confirmation?.error || record?.error;
 }
 
-function resourcesOf(record) {
+function isProjectOnly(record) {
+  const method = record?.request?.method;
+  return record?.draft?.withoutWorkspace === true && ["environment.create", "environment.create_project"].includes(method);
+}
+
+function resourcesOf(record, withoutWorkspace) {
   const result = operationResult(record);
   const details = operationError(record)?.details || {};
   const landed = record?.draft?.landed || {};
   const resource = name => result[name] || details[name] || landed[name] || null;
-  return { environment: resource("environment"), project: resource("project"),
-    workspace: result.workspace || bareWorkspace(result) };
+  return { environment: resource("environment"), project: resource("project"), conversation: resource("conversation"),
+    workspace: withoutWorkspace ? null : result.workspace || bareWorkspace(result) };
 }
 
 function bareWorkspace(result) {
   return result.project_id && (result.workspace_id || result.id) ? result : null;
 }
 
-function progressSteps(record, phase, resources, error) {
-  const progress = record?.progress || [];
+function progressSteps(record, phase, resources, error, withoutWorkspace, failedStep) {
+  if (!record) return [];
+  const progress = record.progress || [];
   const held = Array.isArray(progress) ? progress : progress.steps || [];
-  const names = creationStepNames(record?.request?.method);
-  return names.map(step => {
+  const names = creationStepNames(record, withoutWorkspace);
+  const failureIndex = failedStepIndex(names, resources, failedStep);
+  return names.map((step, index) => {
     const current = held.find(item => item.step === step);
-    const state = stepState(current, step, phase, resources, names);
+    const state = stepState(current, index, phase, failureIndex);
     const detail = current?.detail || "";
     return { step, label: STEP_LABELS[step], state, detail: detail === error ? "" : detail };
   });
 }
 
-function creationStepNames(method) {
+function creationStepNames(record, withoutWorkspace) {
+  const method = record.request?.method;
   if (method === "workspace.create") return ["workspace"];
-  return method === "environment.create" ? ["environment", "project", "workspace"] : ["project", "workspace"];
+  const steps = method === "environment.create" ? ["environment", "project"] : ["project"];
+  if (record.draft?.createProjectAgent === true) steps.push("agent");
+  if (!withoutWorkspace) steps.push("workspace");
+  return steps;
 }
-function stepState(current, step, phase, resources, names) {
+
+function failedStepIndex(names, { environment, project, conversation }, failedStep) {
+  const landed = { environment, project, agent: conversation };
+  const firstUnfinished = names.findLastIndex(step => landed[step]) + 1;
+  return Math.max(firstUnfinished, names.indexOf(failedStep));
+}
+
+function stepState(current, index, phase, failureIndex) {
   if (phase === "done") return "done";
   if (phase === "checking") return "checking";
   if (phase !== "failed") return current?.state || "waiting";
-  const landed = resources.project ? names.indexOf("project") : resources.environment ? names.indexOf("environment") : -1;
-  const index = names.indexOf(step);
-  if (index <= landed) return "done";
-  return index === landed + 1 ? "failed" : "waiting";
+  if (index < failureIndex) return "done";
+  return index === failureIndex ? "failed" : "waiting";
 }
 
 function outcomePhase(record) {
@@ -75,51 +91,75 @@ function knownFailure(record) {
   return ["partial", "unapplied"].includes(effect);
 }
 
-function failureText(record, workspace) {
+function failureText(record, workspace, withoutWorkspace, agentFailed) {
   const detail = operationError(record);
   const directoryError = workspace?.directories?.find(directory => directory.error)?.error;
-  return messageOf(detail?.message || detail || directoryError || "Workspace creation failed.");
+  const fallback = withoutWorkspace ? "Project creation failed." : "Workspace creation failed.";
+  return messageOf(detail?.message || detail || directoryError || (agentFailed ? "" : fallback));
 }
 
 /** A write-operation record is the sole source of execution and outcome state.
  * A transport acknowledgment alone never means that provisioning has finished. */
 export function createWorkspaceProgressModel(record, support = {}) {
-  const resources = resourcesOf(record);
-  const { environment, project, workspace } = resources;
+  const withoutWorkspace = isProjectOnly(record);
+  const resources = resourcesOf(record, withoutWorkspace);
+  const failedStep = operationError(record)?.details?.creation?.step;
+  const agentFailed = failedStep === "agent";
+  const requiresProjectChoice = withoutWorkspace || record?.draft?.createProjectAgent === true;
   const phase = outcomePhase(record);
   const status = { done: "Done", failed: "Failed", checking: "Checking…", creating: "Creating…" }[phase];
-  const error = phase === "failed" ? failureText(record, workspace) : "";
-  const steps = progressSteps(record, phase, resources, error);
-  return { record, phase, status, steps, environment, project, workspace,
-    message: outcomeMessage(phase, resources, error), ...recoveryActions(record,outcomeActions(phase, resources),support) };
+  const error = phase === "failed" ? failureText(record, resources.workspace, withoutWorkspace, agentFailed) : "";
+  const steps = progressSteps(record, phase, resources, error, withoutWorkspace, failedStep);
+  const actions = outcomeActions(phase, resources, withoutWorkspace, agentFailed);
+  return { record, phase, status, steps, ...resources, withoutWorkspace,
+    message: outcomeMessage(phase, resources, error, withoutWorkspace, agentFailed),
+    ...recoveryActions(record, actions, support, requiresProjectChoice) };
 }
 
-function recoveryActions(record, candidates, support) {
+function recoveryActions(record, candidates, support, requiresProjectChoice) {
   // A pending cache read is not an unsupported device. Keep the action area neutral.
   if (support === null) return {actions:[],unavailable:""};
   const actions=candidates.filter(([action])=>{
     const method=creationMethodForRecovery(action,record?.request?.method);
-    return !method || creationSupportForMethod(support,method);
+    return !method || creationSupportForMethod(support, method, requiresProjectChoice);
   });
   const unavailable=actions.length===candidates.length ? "" : "Update Build on this device to use the remaining recovery actions. You can close this and return later.";
   return {actions,unavailable};
 }
-function outcomeMessage(phase, {environment, project}, error) {
-  if (phase === "checking") return "Build lost the reply; checking what happened";
-  if (phase !== "failed") return "";
-  if (!project && environment) return `Environment ${environment.name || environment.environment_id} was created with no projects yet: ${error}`;
-  if (!project) return `Nothing was created: ${error}`;
-  const prefix = environment ? `Environment ${environment.name || environment.environment_id} was created. ` : "";
-  return `${prefix}Project ${project.name || project.id} was created. Its workspace was not: ${error}`;
+
+function environmentLabel(environment) {
+  return `Environment ${environment.name || environment.environment_id || environment.id}`;
 }
 
-function outcomeActions(phase, {environment, project, workspace}) {
-  if (phase === "done") return workspace ? [["open", "Open workspace"]] : [];
+function outcomeMessage(phase, { environment, project }, error, withoutWorkspace, agentFailed) {
+  if (phase === "checking") return "Build lost the reply; checking what happened";
+  if (phase !== "failed") return "";
+  if (!project && environment) return `${environmentLabel(environment)} was created with no projects yet: ${error}`;
+  if (!project) return `Nothing was created: ${error}`;
+  return landedProjectMessage(environment, project, error, withoutWorkspace, agentFailed);
+}
+
+function landedProjectMessage(environment, project, error, withoutWorkspace, agentFailed) {
+  const prefix = environment ? `${environmentLabel(environment)} was created. ` : "";
+  const created = `${prefix}Project ${project.name || project.project_id || project.id} was created`;
+  if (agentFailed) return `${created}. Its project agent could not be created. ${error}`.trim();
+  return withoutWorkspace ? `${created}. ${error}` : `${created}. Its workspace was not: ${error}`;
+}
+
+function completedActions({ project, workspace }, withoutWorkspace) {
+  if (withoutWorkspace) return project ? [["open", "Open project"]] : [];
+  return workspace ? [["open", "Open workspace"]] : [];
+}
+
+function outcomeActions(phase, resources, withoutWorkspace, agentFailed) {
+  if (phase === "done") return completedActions(resources, withoutWorkspace);
   if (phase !== "failed") return [];
+  const { environment, project } = resources;
   if (!project && environment) return [["resume", "Resume"], ["keepEnvironment", "Keep the environment"], ["discardEnvironment", "Discard the environment"]];
-  return project
-    ? [["retry", "Try the workspace again"], ["keep", "Keep it"], ["discard", "Discard this project"]]
-    : [["back", "Back to the wizard"]];
+  if (!project) return [["back", "Back to the wizard"]];
+  const projectActions = [["keep", "Keep it"], ["discard", "Discard this project"]];
+  if (agentFailed) return [["retryAgent", "Try project agent again"], ...projectActions];
+  return withoutWorkspace ? projectActions : [["retry", "Try the workspace again"], ...projectActions];
 }
 
 function stepHtml({ step, label, state, detail }) {
@@ -251,19 +291,24 @@ export function openCreateWorkspaceProgress(options) {
     return previousPhase === null || document.activeElement === document.body || modal.body.contains(document.activeElement);
   }
   function scheduleOpen() {
-    if (!autoOpenDelay || !model.workspace || userTookOver) return;
+    if (!autoOpenDelay || userTookOver || !model.actions.some(([action]) => action === "open")) return;
     timer = setTimeout(() => {
       const focused = document.activeElement;
       if (!detached && modal.body.contains(focused) && focused.dataset.progressAction === "open") void act("open");
     }, autoOpenDelay);
+  }
+  function openCreatedResource(payload) {
+    const { record, project } = payload;
+    return model.withoutWorkspace ? options.onOpenProject?.({ record, project }) : options.onOpenWorkspace?.(payload);
   }
   async function act(action) {
     if (acting || detached) return;
     if (action === "close") return close();
     acting = true;
     actionError = "";
-    const handlers = { open: options.onOpenWorkspace, retry: options.onRetryWorkspace, discard: options.onDiscardProject, keep: options.onKeepProject, back: options.onBack, resume: options.onResumeEnvironment, keepEnvironment: options.onKeepEnvironment, discardEnvironment: options.onDiscardEnvironment };
-    const payload = { operationId, record, environment: model.environment, project: model.project, workspace: model.workspace };
+    const handlers = { open: openCreatedResource, retry: options.onRetryWorkspace, retryAgent: options.onRetryAgent, discard: options.onDiscardProject, keep: options.onKeepProject, back: options.onBack, resume: options.onResumeEnvironment, keepEnvironment: options.onKeepEnvironment, discardEnvironment: options.onDiscardEnvironment };
+    const { environment, project, conversation, workspace } = model;
+    const payload = { operationId, record, environment, project, conversation, workspace };
     paint();
     try {
       await handlers[action]?.(payload);

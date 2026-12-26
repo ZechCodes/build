@@ -1,0 +1,220 @@
+import { NO_AGENT_CHOICE, activeModelLabel, chosenProviderId, reconcileAgentChoice } from "./agentChoice.js";
+import { harnessIconHtml } from "./harnessIcon.js";
+import { ICON_CHEVRON_DOWN } from "./icons.js";
+import { effortLevels, effortOptionsHtml, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
+import { catalogForProvider, creatableCatalog, providerInSameFamily, providerLabel } from "./providerCatalog.js";
+import { esc } from "./text.js";
+import "../styles/projectAgentPicker.css";
+
+const PROVIDER_BUTTON = "[data-agent-picker-provider]";
+const MODEL_BUTTON = "[data-agent-picker-model]";
+const mountedPickers = new WeakMap();
+let pickerCount = 0;
+
+function installedCatalog(catalog) {
+  const offered = creatableCatalog(catalog);
+  const installed = new Set((catalog?.providers || []).filter(provider => provider.installed !== false).map(provider => provider.id));
+  return { ...offered, providers: offered.providers.filter(provider => installed.has(provider.id)) };
+}
+
+function providerFor(catalog, providerId, defaultChoice) {
+  return catalogForProvider(catalog, providerId || chosenProviderId(catalog, defaultChoice));
+}
+
+function offeredProvider(catalog, id) {
+  return catalog.providers.find(provider => provider.id === id)?.id || providerInSameFamily(catalog.providers, id);
+}
+
+function supportedEfforts(provider, model) {
+  const models = provider.models || [];
+  return model && effortSupported(models, model.id) ? effortLevels(provider.efforts, model) : [];
+}
+
+function clampChoice(catalog, choice, defaultChoice) {
+  const provider = offeredProvider(catalog, choice.provider);
+  if (choice.provider && !provider) return NO_AGENT_CHOICE;
+  const offer = providerFor(catalog, provider, defaultChoice);
+  const model = matchCatalogModel(offer.models, choice.model);
+  const effort = supportedEfforts(offer, model).includes(choice.effort) ? choice.effort : "";
+  return { provider, model: model?.id || "", effort };
+}
+
+/** The selected override; omitted fields let the device supply its defaults. */
+export function projectAgentParams(catalog, choice, defaultChoice) {
+  if (!catalog || !choice) return {};
+  const offered = installedCatalog(catalog);
+  const selected = clampChoice(offered, choice, defaultChoice);
+  const provider = providerFor(offered, selected.provider, defaultChoice);
+  return modelParams(provider.models || [], selected.model, selected.effort, selected.provider);
+}
+
+function pickerHtml(id) {
+  return `<div class="project-agent-picker">
+    <span id="${id}-label" class="project-agent-picker-label">Project agent</span>
+    <button type="button" class="project-agent-picker-trigger" aria-expanded="false" aria-controls="${id}-popup" aria-labelledby="${id}-label ${id}-value">
+      <span id="${id}-value" class="project-agent-picker-value"></span>
+      <span class="project-agent-picker-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
+    </button>
+    <div id="${id}-popup" class="project-agent-picker-popup" role="group" aria-label="Project agent choices" hidden></div>
+  </div>`;
+}
+
+function providerButton({ id, label }, chosen) {
+  return `<button type="button" data-agent-picker-provider="${esc(id)}" aria-pressed="${id === chosen}"
+    aria-label="${esc(label)}" title="${esc(label)}">${harnessIconHtml(id)}</button>`;
+}
+
+function modelButton({ id, label }, chosen) {
+  return `<button type="button" data-agent-picker-model="${esc(id)}" aria-pressed="${id === chosen}" title="${esc(label)}">${esc(label)}</button>`;
+}
+
+const defaultOption = { id: "", label: "Default" };
+
+function effortHtml(provider, choice) {
+  const models = provider.models || [];
+  const model = matchCatalogModel(models, choice.model);
+  if (!supportedEfforts(provider, model).length) return "";
+  return `<label class="project-agent-picker-effort"><span>Effort</span>
+    <select>${effortOptionsHtml(provider.efforts, choice.effort, model)}</select></label>`;
+}
+
+function popupHtml(catalog, choice, defaultChoice) {
+  const provider = providerFor(catalog, choice.provider, defaultChoice);
+  const providers = [defaultOption, ...catalog.providers];
+  const models = [defaultOption, ...(provider.models || [])];
+  return `<div class="project-agent-picker-columns">
+    <div class="project-agent-picker-harnesses" role="group" aria-label="Harness">
+      ${providers.map(option => providerButton(option, choice.provider)).join("")}
+    </div>
+    <div class="project-agent-picker-models" role="group" aria-label="Model">
+      ${models.map(option => modelButton(option, choice.model)).join("")}
+    </div>
+  </div>${effortHtml(provider, choice)}`;
+}
+
+function sameChoice(left, right) {
+  return left?.provider === right?.provider && left?.model === right?.model && left?.effort === right?.effort;
+}
+
+function changedInputs(previous, next) {
+  return previous.deviceId !== next.deviceId || previous.disabled !== next.disabled
+    || !sameChoice(previous.choice, next.choice) || !sameChoice(previous.defaultChoice, next.defaultChoice)
+    || (previous.catalog !== next.catalog && JSON.stringify(previous.catalog) !== JSON.stringify(next.catalog));
+}
+
+function focusButton(container, selector) {
+  (container.querySelector(`${selector}[aria-pressed="true"]`) || container.querySelector(selector))?.focus();
+}
+
+function moveInColumn(button, direction) {
+  const buttons = [...button.parentElement.querySelectorAll("button")];
+  buttons[(buttons.indexOf(button) + direction + buttons.length) % buttons.length]?.focus();
+}
+
+function isChoiceButton(button) {
+  return button.matches(`${PROVIDER_BUTTON}, ${MODEL_BUTTON}`);
+}
+
+/** Mount in a local form slot. Repeated mounts update the cached inputs without
+ * resetting an open choice when the surrounding form redraws. */
+export function mountProjectAgentPicker(host, options = {}) {
+  if (mountedPickers.has(host)) {
+    mountedPickers.get(host)(options);
+    return;
+  }
+  const id = `project-agent-picker-${++pickerCount}`;
+  host.innerHTML = pickerHtml(id);
+  const trigger = host.querySelector("button");
+  const value = host.querySelector(".project-agent-picker-value");
+  const popup = host.querySelector(".project-agent-picker-popup");
+  let inputs = {}, catalog, choice, browsing, defaultChoice;
+  mountedPickers.set(host, update);
+  update(options);
+
+  trigger.onclick = () => popup.hidden ? show() : hide(true);
+  host.addEventListener("focusout", () => {
+    queueMicrotask(() => { if (!host.contains(document.activeElement)) hide(false); });
+  });
+  popup.onclick = selectOption;
+  popup.onchange = event => commit({ ...browsing, effort: event.target.value });
+  const keyActions = {
+    Escape: () => hide(true),
+    Enter: button => button.click(),
+    ArrowUp: button => moveInColumn(button, -1),
+    ArrowDown: button => moveInColumn(button, 1),
+    ArrowLeft: () => focusButton(popup, PROVIDER_BUTTON),
+    ArrowRight: () => focusButton(popup, MODEL_BUTTON),
+  };
+  host.addEventListener("keydown", event => {
+    const action = keyActions[event.key];
+    if (popup.hidden || !action || (event.key !== "Escape" && !isChoiceButton(event.target))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    action(event.target);
+  });
+
+  function update(next) {
+    const refresh = !catalog || changedInputs(inputs, next);
+    inputs = next;
+    if (!refresh) return;
+    const hadFocus = popup.contains(document.activeElement);
+    catalog = installedCatalog(next.catalog);
+    defaultChoice = next.defaultChoice || NO_AGENT_CHOICE;
+    choice = clampChoice(catalog, next.choice || defaultChoice, defaultChoice);
+    trigger.disabled = Boolean(next.disabled);
+    hide(hadFocus);
+    paintValue();
+  }
+
+  function paintValue() {
+    const fallback = catalog.providers.length ? clampChoice(catalog, defaultChoice, defaultChoice) : defaultChoice;
+    const selected = choice.provider || choice.model || choice.effort ? choice : fallback;
+    const provider = providerFor(catalog, selected.provider, defaultChoice);
+    const providerId = provider.id || selected.provider;
+    const label = activeModelLabel(catalog, providerId, selected.model) || "Default";
+    const harness = providerId ? providerLabel(providerId) : "Default harness";
+    value.innerHTML = `${harnessIconHtml(providerId)}<span class="sr-only">${esc(harness)} </span><span title="${esc(label)}">${esc(label)}</span>`;
+    trigger.title = `${harness} · ${label}`;
+  }
+
+  function show() {
+    popup.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    browsing = choice;
+    paintPopup();
+    focusButton(popup, PROVIDER_BUTTON);
+  }
+
+  function hide(restoreFocus) {
+    if (popup.hidden) return;
+    popup.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+  }
+
+  function paintPopup() {
+    popup.innerHTML = popupHtml(catalog, browsing, defaultChoice);
+  }
+
+  function selectOption(event) {
+    const harness = event.target.closest(PROVIDER_BUTTON);
+    if (harness) {
+      const provider = harness.dataset.agentPickerProvider;
+      browsing = provider === choice.provider ? choice : reconcileAgentChoice({ provider }, { providerChanged: true });
+      paintPopup();
+      focusButton(popup, PROVIDER_BUTTON);
+      return;
+    }
+    const modelChoice = event.target.closest(MODEL_BUTTON);
+    if (!modelChoice) return;
+    const model = modelChoice.dataset.agentPickerModel;
+    commit(reconcileAgentChoice({ ...browsing, model }, { modelChanged: model !== browsing.model }));
+  }
+
+  function commit(next) {
+    choice = clampChoice(catalog, next, defaultChoice);
+    paintValue();
+    hide(true);
+    inputs.onChange?.(choice);
+  }
+}

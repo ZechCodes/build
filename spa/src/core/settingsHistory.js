@@ -2,13 +2,17 @@
 //
 // A visit opens on its own entry, so Back returns to the page that was left.
 // `steps` counts the entries between here and that page; it is missing when a
-// link opened the app here, because there is no such page. `fromIndex` says the
-// entry before this one is the category index. `over` counts the entries back
-// past a device's settings, to App settings when they were opened from there.
+// link opened the app here, because there is no such page. `over` counts the
+// entries back past a device's settings, to App settings when they were opened
+// from there. `fromIndex`, `fromList` and `fromProject` count them back to the
+// category index, a device's project list and the first page of the project that
+// stands; each is missing when this visit has no such entry behind it.
 // The entry that was left keeps `settingsReturn`: the control to focus again.
 
 import { isAppSettings, isAppSettingsIndex } from "./appSettingsRoute.js";
-import { isDeviceSettings, isDeviceSettingsIndex, sameDeviceSettings } from "./deviceSettingsRoute.js";
+import {
+  deviceSettingsDepth, isDeviceProjectList, isDeviceSettings, isDeviceSettingsIndex, openDeviceProject, sameDeviceProject, sameDeviceSettings,
+} from "./deviceSettingsRoute.js";
 import { elementById, returnFocus } from "./returnFocus.js";
 
 export const isSettingsEntry = (route) => isAppSettings(route) || isDeviceSettings(route);
@@ -24,24 +28,41 @@ export function pushFrom(trigger, hash, entry) {
   history.pushState(entry, "", hash);
 }
 
-const opensCategory = (previous, route) =>
-  isAppSettings(route)
-    ? isAppSettingsIndex(previous) && !isAppSettingsIndex(route)
-    : isDeviceSettingsIndex(previous) && !isDeviceSettingsIndex(route);
+const depthOf = (route) => isAppSettings(route) ? Number(!isAppSettingsIndex(route)) : deviceSettingsDepth(route);
 
-/** A move that stays on the surface standing: the index gives its categories
- *  one entry between them, and everything else takes over the entry it is on. */
-function writeWithin(previous, route, hash) {
-  const settings = visit();
-  if (opensCategory(previous, route)) {
-    const past = { steps: oneMore(settings?.steps), over: oneMore(settings?.over) };
-    history.pushState({ settings: { ...past, fromIndex: true } }, "", hash);
-  } else history.replaceState({ settings: { ...settings } }, "", hash);
+/** The places inside a visit that Back stops at: whether an entry is one, and
+ *  whether a later one is still under it. */
+const STOPS = {
+  fromIndex: { at: (route) => isAppSettingsIndex(route) || isDeviceSettingsIndex(route), under: (route) => depthOf(route) > 0 },
+  fromList: { at: isDeviceProjectList, under: (route) => Boolean(openDeviceProject(route)) },
+  fromProject: {
+    at: (route) => Boolean(openDeviceProject(route)) && !route.page,
+    under: (route, previous) => Boolean(route.page) && sameDeviceProject(previous, route),
+  },
+};
+
+/** The counts back to each stop, `added` entries on from the one standing. */
+function stopsUnder(previous, route, added) {
+  const settings = visit() || {};
+  const counted = Object.entries(STOPS)
+    .filter(([, { under }]) => under(route, previous))
+    .map(([stop, { at }]) => [stop, added && at(previous) ? added : settings[stop] && settings[stop] + added]);
+  return Object.fromEntries(counted.filter(([, count]) => count));
 }
 
-/** Another surface on this entry: the index before it was the last one's. */
+/** A move that stays on the surface standing: going further in adds an entry,
+ *  and everything else takes over the entry it is on. */
+function writeWithin(previous, route, hash) {
+  const { steps, over } = visit() || {};
+  if (depthOf(route) > depthOf(previous)) {
+    history.pushState({ settings: { steps: oneMore(steps), over: oneMore(over), ...stopsUnder(previous, route, 1) } }, "", hash);
+  } else history.replaceState({ settings: { steps, over, ...stopsUnder(previous, route, 0) } }, "", hash);
+}
+
+/** Another surface on this entry: the stops before it were the last one's. */
 function replaceSurface(route, hash) {
-  const { fromIndex: _lastIndex, over, ...settings } = visit() || {};
+  const { steps, over } = visit() || {};
+  const settings = { steps };
   history.replaceState({ settings: { ...settings, over: isDeviceSettings(route) && over } }, "", hash);
 }
 
@@ -75,11 +96,9 @@ function goBack(steps) {
 export const leaveAppSettings = () => goBack(visit()?.steps);
 export const leaveDeviceSettings = () => goBack(visit()?.over);
 
-export function returnToCategoryIndex() {
-  if (!visit()?.fromIndex) return false;
-  history.back();
-  return true;
-}
+export const returnToCategoryIndex = () => goBack(visit()?.fromIndex);
+export const returnToProjectList = () => goBack(visit()?.fromList);
+export const returnToFirstPage = () => goBack(visit()?.fromProject);
 
 export const settingsReturn = () => history.state?.settingsReturn;
 

@@ -291,7 +291,9 @@ impl Transcriber for Uncertain {
 }
 
 fn phrase(value: i16) -> Vec<i16> {
-    [vec![value; 16_000], vec![0; 8_000]].concat()
+    // Give the 500 ms pause detector enough complete 20 ms slices even
+    // when a cut leaves the next phrase halfway through a slice.
+    [vec![value; 16_000], vec![0; 9_600]].concat()
 }
 
 #[tokio::test]
@@ -319,7 +321,7 @@ async fn a_click_at_stop_finishes_live_without_a_retry() {
     let answer = window.hear(&engine, true).await.unwrap();
     assert!(answer.done && answer.partial.is_empty());
     assert_eq!(answer.settled, "first");
-    assert_eq!(answer.settled_samples, 24_320);
+    assert_eq!(answer.settled_samples, 25_920);
 }
 
 #[tokio::test]
@@ -332,7 +334,7 @@ async fn a_click_between_phrases_still_settles_both() {
     window.extend(phrase(500));
     let words = window.hear(&engine, false).await.unwrap();
     assert_eq!(words.settled, "first last");
-    assert_eq!(words.settled_samples, 55_520);
+    assert_eq!(words.settled_samples, 57_120);
     assert!(words.partial.is_empty());
     assert!(window.hear(&engine, true).await.unwrap().done);
 }

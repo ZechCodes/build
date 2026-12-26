@@ -146,7 +146,7 @@ fn level(samples: &[i16]) -> u64 {
 fn boundary(samples: &[i16]) -> Option<usize> {
     let heard = &samples[..samples.len().min(LIMIT)];
     let mut speech_end = None;
-    for (index, slice) in heard.chunks_exact(SLICE).enumerate() {
+    for (index, slice) in heard.as_chunks::<SLICE>().0.iter().enumerate() {
         let end = (index + 1) * SLICE;
         if level(slice) > QUIET {
             speech_end = Some(end);

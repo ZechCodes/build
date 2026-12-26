@@ -26,9 +26,14 @@ SAID = re.compile(rf"{PLEASE}(?:what(?:'s| has| did) (?P<says>{WHO}) (?:just |la
                   rf"|what(?:'s| is| was) (?:the )?(?:latest|news|latest news|(?:latest|last) message) (?:from|by) (?P<by>{WHO})"
                   rf"|what(?:'s| is| was) (?P<own>{WHO})'s (?:last|latest) message){JUST_NOW}", re.I)
 
+OF_A_TASK = re.compile(rf"{PLEASE}(?:what(?:'s| is) the (?:status|state) (?:of|on)|how(?:'s| is)|where are we (?:on|with)) (?:the|my) (?P<task>[\w'-]+(?: [\w'-]+)*?) task"
+                       rf"(?: (?:going|doing|coming along|getting on))?{JUST_NOW}", re.I)
+
 # Whoever these mean, the words don't name them.
 UNNAMED = re.compile(rf"(?:it|its|he|him|his|she|her|they|them|their|you|your|i|me|we|us|our|this|that|these|those|there|here|nobody|(?:{NOUNS})s|(?:every|any|some)(?:one|body|thing)?)\b.*"
                      rf"|.*\b(?:one|ones|same|other|others|both|all|each|who|whoever|which|whichever|whose|working|called|named)\b.*|(?:{NOUNS}|user|first|second|third|last)", re.I)
+# "The current task" and "the task Mira has" need Dory.
+NO_NAME = re.compile(r"\b(?:current|open|new|newest|next|latest|previous|only|top|task|'s)\b|'s\b", re.I)
 # After the name of the one a message is for, any of these may take back or change what was asked. Dory sorts that out better than a rule.
 DOUBT = re.compile(r"\b(?:no|nope|nah|not|never|don't|do not|\w+n't|wait|hang on|hold on|actually|sorry|oops|mean|meant|mind|forget|cancel|scratch|instead|rather|tell|ask)\b", re.I)
 YES = re.compile(r"(?:(?:yes|yeah|yep|yup|sure|right|correct|exactly|okay|ok|please|do|that one|that's (?:right|it|the one)|i do|i did)[\s,.!]*)+", re.I)
@@ -109,6 +114,12 @@ def asked_about(words, side):
     what, phrase = question_about(words)
     name = phrase and " and " not in phrase and not re.search(r"[#\d]", phrase) and name_in(phrase, side)
     return {"name": name, "what": what} if name and (side.known(name, "project") or not side.is_place(name, ["device", "environment"])) else None
+
+
+def asked_about_a_task(words):
+    """The words to look for in "What's the status of the voice task?"; None for a number and for "the other task", which name none."""
+    phrase = given(OF_A_TASK.fullmatch(in_line(words)))
+    return None if not phrase or re.search(r"\d", phrase) or UNNAMED.fullmatch(phrase) or NO_NAME.search(phrase) else phrase
 
 
 def asked_about_the_agent(words):

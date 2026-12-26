@@ -50,6 +50,12 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
                 ("task", "Orchid", ("find_tasks", {"project": "Orchard"})),
                 ("task", "Nowhere", ("find_tasks", {"project": "Nowhere"})),
                 ("project", "Orchard", ("list_projects", {"query": "Orchard"})),
+                ("task", "Garden on Goblin", ("find_tasks", {"project": "Garden", "device": "Goblin"})),
+                ("task", "Goblin on Garden", ("find_tasks", {"project": "Garden", "device": "Goblin"})),
+                ("agent", "Orchard on Work on Beast", ("list_agents", {"project": "Orchard", "environment": "Work", "device": "Beast"})),
+                ("agent", "Orchid on Beast", ("list_agents", {"project": "Orchard", "device": "Beast"})),
+                ("task", "all projects on Beast", ("find_tasks", {"device": "Beast"})),
+                ("task", "Garden on Nowhere", ("find_tasks", {"project": "Garden on Nowhere"})),
                 ("device", None, ("list_devices", {}))):
             with self.subTest(kind=kind, place=place):
                 await self.check("search", {"kind": kind, "place": place}, call)

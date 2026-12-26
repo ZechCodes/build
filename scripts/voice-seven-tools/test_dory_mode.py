@@ -8,6 +8,7 @@ import hearing as H
 import line as L
 import voice as V
 import whom
+from dory_calls import parse, refusal
 from dory_helpers import ASIDE, MAIN
 
 MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
@@ -503,9 +504,23 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("find_tasks", [name for name, given in self.called() if "status" in given or "device" in given])
 
     async def test_an_unreadable_call_is_handed_back(self):
-        self.replies |= {"Who is working": 'search("agent", status=working)', "could not be read": "Sorry, I can't look that up."}
+        self.replies |= {"Who is working": 'search("agent", status="working)', "could not be read": "Sorry, I can't look that up."}
         await self.ask("Who is working?")
         self.assertEqual((self.called(), self.helpers.spoken), ([], ["Sorry, I can't look that up."]))
+
+    async def test_dory_is_told_which_arguments_there_are(self):
+        self.replies |= {"Which tasks": 'search("task", assignee="Quill")', "The only ones it has are kind, status, place": "I can't look that up."}
+        await self.ask("Which tasks is Quill on?")
+        self.assertEqual((self.called(), self.helpers.spoken), ([], ["I can't look that up."]))
+        self.assertEqual(self.facts("unreadable"), [{"tool": "search", "arguments": ["assignee"]}])
+
+    async def test_a_refused_call_is_written_twice_at_most(self):
+        for line in ('search("task", assignee="Quill")', "say(why, not)"):
+            with self.subTest(line):
+                self.helpers.spoken, self.replies["Which tasks"], self.replies["Nothing was done"] = [], line, line
+                await self.ask("Which tasks is Quill on?")
+                self.assertEqual((self.facts("answered")[-1]["runs"], self.helpers.spoken), (2, [D.STUCK]))
+        self.assertEqual(self.facts("unreadable"), 2 * [{"tool": "search", "arguments": ["assignee"]}] + 2 * [{"tool": "say", "arguments": None}])
 
     # Changes
     def message(self):
@@ -904,6 +919,18 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         await self.ask("What did the project agent say?")
         self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Project agent for Plum"}))
 
+    async def test_the_project_agent_is_that_of_the_open_project_when_none_was_talked_about(self):
+        self.answers |= {"recent_messages": {"error": "no_exact_match"}, "status": {"rows": [{"id": "project-1", "name": "Pear", "device": "Attic"}]}}
+        self.replies["Result of read"] = "I can't find it."
+        await self.ask("What is the latest message from the project agent?")
+        self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "Project agent for Pear on Attic"}))
+
+    async def test_a_task_the_user_asks_about_is_looked_for_by_its_words(self):
+        self.answers["find_tasks"] = {"rows": [{"id": "task-9", "name": "#9 Rain chart", "status": "in review"}]}
+        self.replies["Result of search"] = "It's in review."
+        await self.ask("What's the status of the rain task?")
+        self.assertEqual((self.called(), self.helpers.spoken), ([("find_tasks", {"query": "rain"})], ["It's in review."]))
+
     async def test_an_unknown_name_is_asked_about_and_a_yes_sends_it(self):
         self.answers["send_instruction"] = self.unknown("Relay fixer", "Project agent for Pear")
         self.replies["Tell"] = 'send("Relay fixture", "Go on.")'
@@ -961,6 +988,25 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
             before = len(self.sent())
             await self.ask(words)
             self.assertEqual((len(self.sent()), self.helpers.spoken[-1]), (before, answer))
+
+
+class Calls(unittest.TestCase):
+    def test_other_names_for_arguments(self):
+        for line, meant in {
+            'search("agent", device="Attic")': {"kind": "agent", "place": "Attic"}, 'search("task", title="login", status="done")': {"kind": "task", "words": "login", "status": "done"},
+            'search("agent", project="Pear")': {"kind": "agent", "place": "Pear"}, 'search("agent", environment="Home")': {"kind": "agent", "place": "Home"},
+            'search("task", project="Pear", device="Attic")': {"kind": "task", "place": "Pear on Attic"}, 'search("task", place="Pear", project="Pear")': {"kind": "task", "place": "Pear"},
+            'search("agent", status=working)': {"kind": "agent", "status": "working"}, 'read(agent="Quill", what="messages")': {"name": "Quill", "what": "messages"},
+            'send(to="Quill", text="Stop.")': {"agent": "Quill", "message": "Stop."}, 'approve("#212")': {"task": "#212", "verdict": "approve"},
+        }.items(): self.assertEqual(parse(line)[2], meant, line)
+
+    def test_what_cannot_be_read(self):
+        for line, why in {
+            'search("task", assignee="Quill")': "no argument assignee. The only ones it has are kind, status, place, words, offset", 'search("task", words="a", title="b")': "words twice",
+            'read("Quill", "messages", 5)': "at most 2 arguments: name, what", 'search("task", status="done)': "double quotes",
+        }.items():
+            self.assertIsNone(parse(line)[2], line)
+            self.assertIn(why, refusal(line))
 
 
 class Words(unittest.TestCase):

@@ -47,6 +47,13 @@ class WhomTest(unittest.TestCase):
                             "What did the other agent say?": None, "What did the agent on Goblin say?": None, "What did it say?": None, "Tell the agent to go on.": None}.items():
             with self.subTest(words): self.assertEqual(whom.asked_about_the_agent(words), what)
 
+    def test_a_question_about_a_task(self):
+        for words, task in {"What's the status of the voice task?": "voice", "How is the rain chart task going?": "rain chart", "Okay, how's my login task coming along?": "login",
+                            "What is the status of the other task?": None, "What's the status of the current task?": None, "How is the first task going?": None,
+                            "What's the status of the task?": None, "What is the status of the 2020 task?": None, "How is Mira's task going?": None,
+                            "What's the status of the voice task and the rain task?": None}.items():
+            with self.subTest(words): self.assertEqual(whom.asked_about_a_task(words), task)
+
     def test_the_users_name_wins(self):
         for name, words, sent, right in (
                 ("Build Relay", "Tell Relay fixer to go on.", 0, "Relay fixer"), ("Project agent for Build Relay", "Tell relay fixer to go on.", 0, "relay fixer"),

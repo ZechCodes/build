@@ -15,7 +15,7 @@ import needle_words as W
 import whom
 from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
-from dory_calls import UNREADABLE, Pieces, parse, written
+from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
 from hearing import SECOND, Hearing
 from line import Line
@@ -50,6 +50,7 @@ STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I co
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
 NOT_THEM = plain({"error": "not_asked", "hint": "Nothing was sent, because the user named someone else. Never pick another agent for them."})
+SAID = "Said."
 WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, because the user went on talking. Call it again if they still want it."})
 
 
@@ -82,6 +83,7 @@ class Request:
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
         self.tried = False           # Dory has called something other than `say`, readable or not.
+        self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.replies, self.took, self.doing = [], {"dory": 0.0, "tool": 0.0}, None
 
@@ -359,6 +361,7 @@ class DoryMode:
                 r.runs += 1
                 self.memory.news()
                 reply, calls = self.by_itself(r) or await self.write(r)
+                if self.stuck(r, calls): break
                 if self.correct(r, reply, calls) or calls and all(call.name == "say" for call in calls): continue
                 if calls: self.unwanted(r)
                 if not calls and not self.wanted(): break
@@ -370,6 +373,17 @@ class DoryMode:
             self.reading = self.start(self.read_ahead(ASIDE))
         finally: self.report(r)
 
+    def stuck(self, r, calls):
+        """Dory writes a call again that was refused. It would go on like that, and the user would hear nothing for long."""
+        refused = [call for call in calls if call.instead not in (None, SAID)]
+        for call in refused:
+            if call.arguments is None: self.note("unreadable", tool=call.name, arguments=names_given(call.line))
+            else: self.note("refused", tool=call.name)
+        again = bool(refused) and len(refused) == len(calls) and all(call.line in r.refused for call in refused)
+        r.refused |= {call.line for call in refused}
+        if again: self.say(r, D.STUCK)
+        return again
+
     def by_itself(self, r):
         """The user only asked for silence, to open one thing by its name, or said which one they mean, so Dory needn't be asked."""
         if D.only_stop(r.text): return self.go_quiet(r)
@@ -377,6 +391,7 @@ class DoryMode:
         if r.back and (last := self.last_change(r)) and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
+        if task := whom.asked_about_a_task(r.text): return self.call_for(r, written("search", {"kind": "task", "words": task}))
         return self.open_by_place(r) or self.send_there(r) or self.finish_with(r) or self.find_again(r) or self.same_agent(r)
 
     def open_as_well(self, r):
@@ -441,6 +456,8 @@ class DoryMode:
     def same_agent(self, r):
         """ "What did the project agent say?" is about the one just read about or sent to."""
         what, last = whom.asked_about_the_agent(r.text), self.memory.calls and self.memory.calls[-1]
+        if what and "project agent" in r.text.lower() and not any(map(about_an_agent, self.memory.calls)):
+            return self.call_for(r, written("read", {"name": "the project agent", "what": what}))
         if not what or not last or not self.just_before(last) or not about_an_agent(last): return None
         name, spoken = (self.side.agent_called_for(arguments[NAMED[last.name]]) for arguments in (last.arguments, parse(last.line)[2]))
         return self.call_for(r, written("read", {"name": spoken, "what": what}), {"name": name, "what": what})
@@ -625,7 +642,7 @@ class DoryMode:
         self.memory.calls.append(call)
         reply.lines.append(call.line)
         if call.instead: pass
-        elif arguments is None: call.instead = UNREADABLE
+        elif arguments is None: call.instead = refusal(line)
         elif tool == "say": self.say_now(r, call)
         elif tool == "send_message" and whom.NO_MESSAGE.fullmatch(whom.in_line(r.text)): call.instead = NO_MESSAGE
         elif first and tool == "read" and self.wants_message(r):
@@ -638,7 +655,7 @@ class DoryMode:
         return call
 
     def say_now(self, r, call):
-        call.instead = "Said."
+        call.instead = SAID
         if text := D.aloud(str(call.arguments.get("text", ""))):
             r.says += 1
             self.say(r, text)

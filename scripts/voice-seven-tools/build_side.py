@@ -273,7 +273,7 @@ class Side:
     async def looked_up(self, called, key, name, **more):
         """Build's answer about one thing, which may be called something close to its name."""
         answer = await self.use(called, {key: name, **more} if name else more)
-        own = name and unknown(answer) and self.project_agent(name, by_project=key == "agent", near=True)
+        own = name and unknown(answer) and (self.project_agent(name, by_project=key == "agent", near=True) or await self.open_projects_agent(name))
         if own:
             answer = await self.use(called, {key: own, **more})
         pick = name and (await self.in_open_project(answer) or unknown(answer) and closest(name, answer.get("choices", [])))
@@ -287,12 +287,20 @@ class Side:
         choices = answer.get("choices") or []
         if answer.get("error") != "ambiguous" or len({tuple(map(choice.get, WIDE)) for choice in choices}) < 2:
             return None
-        project = only_row(await self.use("status", {"name": "this project"}), "project-")
+        project = await self.open_project()
         if not project:
             return None
         there = {**project, "project": project["name"]}
         here = [choice for choice in choices if choice["id"] == project["id"] or all(choice.get(key) == there.get(key) for key in WIDE)]
         return here[0] if len(here) == 1 else None
+
+    async def open_project(self):
+        return only_row(await self.use("status", {"name": "this project"}), "project-")
+
+    async def open_projects_agent(self, name):
+        """ "The project agent" alone is the one of the project open on screen."""
+        project = re.fullmatch("(the )?project agent", folded(name)) and await self.open_project()
+        return project and f"Project agent for {project['name']} on {project['device']}"
 
     def project_agent(self, name, by_project, near=False):
         """What Build calls the agent of a project; None if the name is not for one. `by_project`: the project's name alone will do."""
@@ -375,6 +383,16 @@ class Side:
         found = same or closest(name, known) or {"kind": within[0], "name": name}
         return {found["kind"]: found["name"]}
 
+    def where(self, name, within):
+        """The places that a lookup is limited to: "Garden" is one of them, and "Garden on Goblin" is two."""
+        if not name or not within or EVERYWHERE.fullmatch(folded(name)):
+            return {}
+        parts = WITH_PLACE.fullmatch(name)
+        if not parts or self.is_place(name, within) or not self.is_place(parts[2], within):
+            return self.place(name, within)
+        outer = self.place(parts[2], within)
+        return {**self.where(parts[1], [kind for kind in within if kind not in outer]), **outer}
+
     def is_place(self, name, kinds):
         return any(place["kind"] in kinds and folded(place["name"]) in (folded(name), bare(name)) for place in self.places)
 
@@ -383,15 +401,13 @@ class Side:
         if kind not in LISTS:
             return {"error": "invalid_arguments", "hint": f"The kind has to be one of: {', '.join(LISTS)}."}
         called, within, narrowing = LISTS[kind]
-        if place and EVERYWHERE.fullmatch(folded(place)):
-            place = None
         if place and not words and kind == "project" and self.is_place(place, ["project"]) and not self.is_place(place, within):
             place, words = None, place
         status = STATUS.get(kind, {}).get(given.get("status"), given.get("status"))
         wanted = {key: value for key, value in (("query", words), ("status", status)) if value and key in narrowing}
         if "offset" in given:
             wanted["offset"] = given["offset"]
-        where = self.place(place, within) if place and within else {}
+        where = self.where(place, within)
         answer = await self.use(called, {**wanted, **where})
         if answer.get("error") == "unknown_status" and str(status).lower().startswith("waiting"):  # on the user: a request
             answer = await self.use("list_requests", where)

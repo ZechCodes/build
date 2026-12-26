@@ -8,40 +8,76 @@ from typing import NamedTuple
 
 
 class Form(NamedTuple):
-    """What a call stands for: one of the seven tools, the names of its arguments in order, and those that never change."""
+    """What a call stands for: one of the seven tools, the names of its arguments in order, what else Dory calls them, and those that never change."""
     tool: str
     names: tuple
+    also: dict = {}
     fixed: dict = {}
 
 
+def also(**names): return {other: name for name, others in names.items() for other in others.split()}
+
+
 FORMS = {
-    "search": Form("search", ("kind", "status", "place", "words", "offset")),
-    "read": Form("read", ("name", "what")),
-    "open": Form("open", ("name", "kind")),
-    "send": Form("send_message", ("agent", "message")),
-    "create": Form("create_task", ("task", "project")),
-    "answer": Form("answer_request", ("name", "answer")),
-    "approve": Form("submit_verdict", ("task",), {"verdict": "approve"}),
-    "reject": Form("submit_verdict", ("task",), {"verdict": "reject"}),
+    "search": Form("search", ("kind", "status", "place", "words", "offset"), also(place="device environment project workspace", words="name title query text")),
+    "read": Form("read", ("name", "what"), also(name="agent task project request title")),
+    "open": Form("open", ("name", "kind"), also(name="agent task project request page title")),
+    "send": Form("send_message", ("agent", "message"), also(agent="to name", message="text words")),
+    "create": Form("create_task", ("task", "project"), also(task="title name text", project="place")),
+    "answer": Form("answer_request", ("name", "answer"), also(name="request")),
+    "approve": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "approve"}),
+    "reject": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "reject"}),
     "say": Form("say", ("text",)),
 }
-ALIASES = {"request": "name"}  # The name that Dory is given for an argument, where it is clearer.
 BEGINS = re.compile(rf"({'|'.join(FORMS)})\(")
 SENTENCE = re.compile(r"(?<=[.?!])[\"')]*\s+|\n+")
 UNREADABLE = "Nothing was done, because the call could not be read. Write it again on one line, with double quotes around each argument."
+
+
+class Wrong(ValueError):
+    """An argument that the tool doesn't have, said in a way that Dory can put right."""
 
 
 def parse(line):
     """What Dory called, the tool it stands for and its arguments; None instead of the arguments if they can't be read."""
     called = BEGINS.match(line)[1]
     form = FORMS[called]
-    try:
-        call = ast.parse(line.strip(), mode="eval").body
-        given = dict(zip(form.names, (ast.literal_eval(value) for value in call.args), strict=False))
-        given |= {ALIASES.get(one.arg, one.arg): ast.literal_eval(one.value) for one in call.keywords}
+    try: return called, form.tool, {**arguments(form, line), **form.fixed}
     except (SyntaxError, ValueError, AttributeError): return called, form.tool, None
-    if len(call.args) > len(form.names) or set(given) - set(form.names): return called, form.tool, None
-    return called, form.tool, {**given, **form.fixed}
+
+
+def arguments(form, line):
+    call = ast.parse(line.strip(), mode="eval").body
+    known = ", ".join(form.names)
+    if len(call.args) > len(form.names): raise Wrong(f"It has at most {len(form.names)} arguments: {known}.")
+    given = dict(zip(form.names, map(value, call.args), strict=False))
+    for one in call.keywords:
+        name, said = one.arg if one.arg in form.names else form.also.get(one.arg), value(one.value)
+        if name is None: raise Wrong(f"It has no argument {one.arg}. The only ones it has are {known}.")
+        if name == "place" and name in given: said = said if said == given[name] else f"{given[name]} on {said}"
+        elif name in given: raise Wrong(f"It was given {name} twice. The arguments it has are {known}, each once.")
+        given[name] = said
+    return given
+
+
+def names_given(line):
+    """The names of the arguments in a call, without what they say; None if it isn't even a call."""
+    try: call = ast.parse(line.strip(), mode="eval").body
+    except (SyntaxError, ValueError): return None
+    return [one.arg for one in getattr(call, "keywords", ())]
+
+
+def value(written):
+    """Dory sometimes leaves out the quotes of a single word."""
+    return written.id if isinstance(written, ast.Name) else ast.literal_eval(written)
+
+
+def refusal(line):
+    """What Dory is told about a call that `parse` can't read."""
+    try: arguments(FORMS[BEGINS.match(line)[1]], line)
+    except Wrong as wrong: return f"Nothing was done. {wrong} Write the call again."
+    except (SyntaxError, ValueError, AttributeError): pass
+    return UNREADABLE
 
 
 def written(tool, arguments):

@@ -289,6 +289,7 @@ CONFIRMED = {
 
 # Who or what is asked for again when Build has nothing by the name.
 UNKNOWN = {"send_message": ("agent", "an agent"), "open": ("name", "anything")}
+STUCK = "Sorry, I couldn't work out how to do that. Could you say it another way?"
 UNFINISHED = "You muted before I could tell that you had finished, so I haven't done that."
 
 

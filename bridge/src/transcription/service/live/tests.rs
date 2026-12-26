@@ -270,9 +270,98 @@ async fn silence_is_a_failure_and_abandoned_answers_expire() {
     assert!(f.service.live_status(&f.owner, &id).is_err());
 }
 
+// Only the complete recording supplies enough context for the middle word.
+struct Uncertain(TranscribeError);
+
+#[async_trait]
+impl Transcriber for Uncertain {
+    async fn transcribe(&self, audio: &WavAudio) -> Result<String, TranscribeError> {
+        let samples = audio.samples();
+        if samples.contains(&300) && samples.contains(&500) {
+            return Ok("first middle last first".into());
+        }
+        match samples.iter().copied().find(|sample| *sample != 0) {
+            Some(300) => Ok("first".into()),
+            Some(400) => Err(self.0),
+            Some(500) => Ok("last".into()),
+            Some(600) if samples.last() == Some(&600) => Ok("maybe".into()),
+            _ => Ok(String::new()),
+        }
+    }
+}
+
+fn phrase(value: i16) -> Vec<i16> {
+    [vec![value; 16_000], vec![0; 8_000]].concat()
+}
+
 #[tokio::test]
-#[ignore = "requires BUILD_TEST_TRANSCRIPTION_ROOT with a pinned local engine fixture"]
-async fn real_engine_settles_two_phrases() {
+async fn noise_before_speech_keeps_live_words_coming() {
+    for (sound, error) in [
+        (400, TranscribeError::SpeechMissed),
+        (400, TranscribeError::LostTrack),
+        (700, TranscribeError::SpeechMissed), // audible, but returned no words
+    ] {
+        let engine = Uncertain(error);
+        let mut window = Window::default();
+        window.extend(phrase(sound));
+        let noise = window.hear(&engine, false).await.unwrap();
+        assert_eq!(noise.settled_samples, 0);
+        window.extend(vec![500; 16_000]);
+        let speech = window.hear(&engine, false).await.unwrap();
+        assert_eq!(speech.partial, "last");
+        assert_eq!(window.hear(&engine, true).await.err(), Some(error));
+    }
+}
+
+#[tokio::test]
+async fn stop_retries_from_before_a_missed_phrase_even_after_more_pauses() {
+    let engine = Uncertain(TranscribeError::SpeechMissed);
+    let mut window = Window::default();
+    window.extend(phrase(300));
+    let first = window.hear(&engine, false).await.unwrap();
+    assert_eq!(first.settled, "first");
+    assert_eq!(first.settled_samples, 20_000);
+    window.extend(phrase(400));
+    window.extend(phrase(500));
+    let later = window.hear(&engine, false).await.unwrap();
+    assert_eq!(later.settled, first.settled);
+    assert_eq!(later.settled_samples, first.settled_samples);
+    assert_eq!(later.partial, "last");
+    window.extend(vec![300; 16_000]);
+    let preview = window.hear(&engine, false).await.unwrap();
+    assert_eq!(preview.partial, "last first");
+    assert_eq!(preview.settled_samples, first.settled_samples);
+    assert!(matches!(
+        window.hear(&engine, true).await,
+        Err(TranscribeError::SpeechMissed)
+    ));
+
+    // Stop retries the saved WAV if the live answer fails.
+    let recording = [phrase(300), phrase(400), phrase(500), vec![300; 16_000]].concat();
+    let wav = WavAudio::from_samples(&recording);
+    let request = Request::Recording(STANDARD.encode(wav.bytes()));
+    let recovered = transcription(Box::new(engine), request).await.unwrap();
+    assert_eq!(recovered, "first middle last first");
+}
+
+#[tokio::test]
+async fn empty_final_pass_after_a_preview_does_not_end_dictation() {
+    let mut window = Window::default();
+    let engine = Uncertain(TranscribeError::SpeechMissed);
+    window.extend(vec![600; 16_000]);
+    assert_eq!(window.hear(&engine, false).await.unwrap().partial, "maybe");
+    window.extend(vec![0; 8_000]);
+    window.extend(phrase(500));
+    let later = window.hear(&engine, false).await.unwrap();
+    assert_eq!(later.settled_samples, 0);
+    assert_eq!(later.partial, "maybe last");
+    assert!(matches!(
+        window.hear(&engine, true).await,
+        Err(TranscribeError::SpeechMissed)
+    ));
+}
+
+fn real_fixture() -> Fixture {
     let f = Fixture::new();
     // Read the fixture's release folder. Settings and scratch stay in the
     // empty temporary state root created by the test.
@@ -285,6 +374,46 @@ async fn real_engine_settles_two_phrases() {
             ..Default::default()
         })
         .unwrap();
+    f
+}
+
+#[tokio::test]
+#[ignore = "requires BUILD_TEST_TRANSCRIPTION_ROOT with a pinned local engine fixture"]
+async fn real_engine_previews_speech_after_noise_and_recovers_on_stop() {
+    let f = real_fixture();
+    let engine = f.service.transcriber(f.service.store.settings()).unwrap();
+    // A 100 Hz hum for six loud slices, enough to trigger SpeechMissed.
+    let mut recording: Vec<i16> = (0..9_600)
+        .map(|i| if i % 160 < 80 { 500 } else { -500 })
+        .collect();
+    recording.extend([0; 8_000]);
+    let mut window = Window::default();
+    window.extend(recording.clone());
+    let noise = window.hear(&*engine, false).await.unwrap();
+    assert!(noise.settled.is_empty() && noise.partial.is_empty());
+
+    let clip = include_bytes!("../../builtin/test-clip.wav");
+    let mut speech = WavAudio::parse(clip.to_vec()).unwrap().samples();
+    speech.extend([0; 8_000]);
+    recording.extend_from_slice(&speech);
+    window.extend(speech);
+    let heard = window.hear(&*engine, false).await.unwrap();
+    assert_eq!(heard.settled_samples, 0);
+    assert!(heard.partial.to_lowercase().contains("kindly"));
+    assert!(matches!(
+        window.hear(&*engine, true).await,
+        Err(TranscribeError::SpeechMissed)
+    ));
+    let wav = WavAudio::from_samples(&recording);
+    let request = Request::Recording(STANDARD.encode(wav.bytes()));
+    let recovered = transcription(engine, request).await.unwrap();
+    assert!(recovered.to_lowercase().contains("kindly"));
+}
+
+#[tokio::test]
+#[ignore = "requires BUILD_TEST_TRANSCRIPTION_ROOT with a pinned local engine fixture"]
+async fn real_engine_settles_two_phrases() {
+    let f = real_fixture();
     let id = f.service.live_start(&f.owner).unwrap();
     let clip = include_bytes!("../../builtin/test-clip.wav");
     let speech = &clip[44..];

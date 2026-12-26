@@ -16,6 +16,12 @@ pub(super) struct Window {
     samples: Vec<i16>,
     previewed: usize,
     words: LiveWords,
+    // Once a phrase is in doubt, Stop must retry the recording. Keep all
+    // later phrases tentative so a tail retry starts before the gap.
+    retry: Option<TranscribeError>,
+    // Byte length of earlier tentative phrases in words.partial. Only the
+    // current phrase can change as more audio arrives.
+    partial_prefix: usize,
 }
 
 impl Window {
@@ -28,11 +34,15 @@ impl Window {
         engine: &dyn Transcriber,
         finish: bool,
     ) -> Result<LiveWords, TranscribeError> {
+        if finish {
+            self.check_retry()?;
+        }
         while let Some(end) = boundary(&self.samples) {
             self.commit(engine, end).await?;
         }
         if finish {
             self.commit(engine, self.samples.len()).await?;
+            self.check_retry()?;
             if self.words.settled.is_empty() {
                 return Err(TranscribeError::NoSpeech);
             }
@@ -46,17 +56,13 @@ impl Window {
     async fn preview(&mut self, engine: &dyn Transcriber) -> Result<(), TranscribeError> {
         let new = &self.samples[self.previewed..];
         self.previewed = self.samples.len();
-        if !new.chunks(SLICE).any(|slice| level(slice) > QUIET) {
+        if !audible(new) {
             return Ok(());
         }
         match recognize(engine, &self.samples).await {
-            Ok(text) => {
-                self.check_size(&text)?;
-                self.words.partial = text;
-            }
-            // The phrase may end in the middle of a syllable. Try again with
-            // more audio. These errors on a committed phrase still fail it.
-            Err(TranscribeError::SpeechMissed | TranscribeError::LostTrack) => {}
+            Ok(text) if !text.is_empty() => self.replace_preview(&text)?,
+            // Keep the last preview until the phrase has a final reading.
+            Ok(_) | Err(TranscribeError::SpeechMissed | TranscribeError::LostTrack) => {}
             Err(error) => return Err(error),
         }
         Ok(())
@@ -67,20 +73,38 @@ impl Window {
         engine: &dyn Transcriber,
         end: usize,
     ) -> Result<(), TranscribeError> {
-        let text = recognize(engine, &self.samples[..end]).await?;
-        if text.is_empty() && !self.words.partial.is_empty() {
-            return Err(TranscribeError::SpeechMissed);
+        let phrase = &self.samples[..end];
+        let previewed = self.words.partial.len() > self.partial_prefix;
+        match recognize(engine, phrase).await {
+            Ok(text) if text.is_empty() && (previewed || audible(phrase)) => {
+                self.retry.get_or_insert(TranscribeError::SpeechMissed);
+            }
+            Err(error @ (TranscribeError::SpeechMissed | TranscribeError::LostTrack)) => {
+                self.retry.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+            Ok(text) if self.retry.is_some() => self.replace_preview(&text)?,
+            Ok(text) => {
+                self.check_size(&text)?;
+                append(&mut self.words.settled, &text);
+                self.words.settled_samples += end;
+                self.words.partial.clear();
+            }
         }
-        self.check_size(&text)?;
-        if !text.is_empty() && !self.words.settled.is_empty() {
-            self.words.settled.push(' ');
-        }
-        self.words.settled.push_str(&text);
-        self.words.settled_samples += end;
-        self.words.partial.clear();
+        self.partial_prefix = self.words.partial.len();
         self.samples.drain(..end);
         self.previewed = 0;
         Ok(())
+    }
+
+    fn check_retry(&self) -> Result<(), TranscribeError> {
+        self.retry.map_or(Ok(()), Err)
+    }
+
+    fn replace_preview(&mut self, text: &str) -> Result<(), TranscribeError> {
+        self.words.partial.truncate(self.partial_prefix);
+        append(&mut self.words.partial, text);
+        self.check_size(&self.words.partial)
     }
 
     fn check_size(&self, text: &str) -> Result<(), TranscribeError> {
@@ -92,11 +116,22 @@ impl Window {
     }
 }
 
+fn append(words: &mut String, text: &str) {
+    if !words.is_empty() && !text.is_empty() {
+        words.push(' ');
+    }
+    words.push_str(text);
+}
+
 async fn recognize(engine: &dyn Transcriber, samples: &[i16]) -> Result<String, TranscribeError> {
     if samples.iter().all(|sample| *sample == 0) {
         return Ok(String::new());
     }
     engine.transcribe(&WavAudio::from_samples(samples)).await
+}
+
+fn audible(samples: &[i16]) -> bool {
+    samples.chunks(SLICE).any(|slice| level(slice) > QUIET)
 }
 
 fn level(samples: &[i16]) -> u64 {

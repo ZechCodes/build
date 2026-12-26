@@ -196,7 +196,7 @@ function trapProgressTab(event, body) {
 
 function progressBodyHtml(model, targetSummary, actionError, target) {
   return `<h3 id="create-workspace-progress-title" aria-live="polite">${esc(model.status)}</h3>
-    <p class="create-target-summary">${targetSummaryHtml(target, targetSummary, model.environment)}</p>${targetOutcomeHtml(target)}
+    <p class="create-target-summary">${targetSummaryHtml(target, targetSummary, model.environment)}</p>${model.withoutWorkspace ? "" : targetOutcomeHtml(target)}
     <ol class="create-progress-steps" aria-label="Creation steps">${model.steps.map(stepHtml).join("")}</ol>
     <p class="create-progress-outcome" role="status" aria-live="polite">${esc(model.message)}</p>
     ${model.unavailable ? `<p class="sub" role="status">${esc(model.unavailable)}</p>` : ""}

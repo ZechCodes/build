@@ -2,6 +2,9 @@ import { closeFolderBrowser, folderDraftError, wireFolderDrafts } from './create
 import { initialEnvironmentDraft, draftEnvironmentTarget, environmentDraftError, wireEnvironmentDraft, refusalDraftPage } from './createWorkspaceEnvironmentDraft.js';
 import { creationSupportForMethod, creationMethodForTarget } from './writeOperationProgress.js';
 import { environmentWizardSupported } from './environmentSupport.js';
+import { createdProjectRoute } from './createdProjectConversation.js';
+import { mountProjectAgentPicker, projectAgentParams } from './projectAgentPicker.js';
+import { projectAgentChoiceOf } from './projectAgentSetting.js';
 import { go } from '../app.js';
 import { messageOf } from './text.js';
 import { openModal } from './modal.js';
@@ -15,11 +18,13 @@ import { optionalProjectName, createWorkspaceWizardModel } from './createWorkspa
 import { openCreateWorkspaceProgress } from './createWorkspaceProgress.js';
 import { openCreateWorkspaceLegacy } from './createWorkspaceLegacy.js';
 import { readCreateWorkspaceTargets, followCreateWorkspaceTargets, submitCreateWorkspace,
-  createLegacyWorkspace, cacheCreatedResources, createdWorkspaceRoute, discardCreatedProject, discardCreatedEnvironment, consumeCreateWorkspaceAttempt } from './createWorkspaceTargets.js';
+  createLegacyWorkspace, recoverProjectAgent, cacheCreatedResources, createdWorkspaceRoute, discardCreatedProject, discardCreatedEnvironment, consumeCreateWorkspaceAttempt } from './createWorkspaceTargets.js';
 export { createWorkspaceWizardModel } from './createWorkspaceWizardModel.js';
 const draftOf = state => ({
   target:state.target,page:state.page,name:state.name,isolation:state.isolation,operationId:state.operationId,
   continues:state.continues,landed:state.landed,environmentDraft:state.environmentDraft,addedSources:state.addedSources,
+  withoutWorkspace:state.withoutWorkspace,createProjectAgent:state.createProjectAgent,
+  agentSelection:state.agentSelection,projectAgent:state.projectAgent,
   advancedExpanded:state.advancedExpanded,...(state.projectOnly ? {projectOnly:true}:{}),
 });
 function trapTab(event,body) {
@@ -47,6 +52,9 @@ function deviceSupportsWizard(snapshot,deviceId) {
 function targetSupportsDurableCreation(snapshot,target) {
   const flags=snapshot.features?.[target.deviceId] || {createProject:snapshot.support?.[target.deviceId] === true};
   return creationSupportForMethod(flags,creationMethodForTarget(target));
+}
+function canChooseProjectAgent(snapshot,target) {
+  return target && target.kind !== 'project' && snapshot.features?.[target.deviceId]?.projectOnly === true;
 }
 function supportsWorkspaceWizard(snapshot,options) {
   if(options.deviceId)return deviceSupportsWizard(snapshot,options.deviceId);
@@ -106,7 +114,8 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   let legacyScreen=null;
   let detached=false,submitting=false,readGeneration=0;
   let draft,stop=()=>{};
-  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
+  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',
+    isCovered:()=>!!modal.body.querySelector('[data-project-agent-picker] [aria-expanded="true"]'),canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
   modal.body.setAttribute('aria-labelledby','create-workspace-title');
   modal.body.dataset.createPage=String(state.page);
   draft=watchUiState(address,restoreDraft,{active:()=>!detached});
@@ -116,8 +125,13 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   return {ready,close:()=>legacyScreen ? legacyScreen.close():cancel(),
     detach:()=>legacyScreen ? legacyScreen.detach():detach(),flushDraft:()=>draft.flush()};
 
+  function applyAttempt({draft,operationId}) {
+    // Drafts from before the agent picker always requested a workspace.
+    Object.assign(state,draft,{operationId,page:1,withoutWorkspace:draft.withoutWorkspace === true,
+      createProjectAgent:draft.createProjectAgent === true});
+  }
   function recoverProgress(attempt) {
-    Object.assign(state,attempt.draft,{operationId:attempt.operationId,page:1});
+    applyAttempt(attempt);
     let progress=null,closed=false;
     const ready=updateUiState(address,()=>draftOf(state)).then(async()=>{
       if(closed)return;
@@ -132,12 +146,12 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const latest=retainedCreationAttempts(snapshot,options);
     const attempt=state.operationId ? latest.find(row=>row.operationId===state.operationId):latest[0];
     if(!attempt)return;
-    Object.assign(state,attempt.draft,{operationId:attempt.operationId,page:1});updateModel();paint();
+    applyAttempt(attempt);updateModel();paint();
     await draft.write(draftOf(state));
     if(['failed','result_expired'].includes(attempt.state))await showProgress(attempt.operationId);
   }
   function restoreDraft(value) {
-    if(!value || detached) return;
+    if(!value || detached || submitting) return;
     const current=draftOf(state);
     const changes=Object.fromEntries(Object.entries(value).filter(([key,next])=>JSON.stringify(next)!==JSON.stringify(current[key])));
     if(!Object.keys(changes).length)return;
@@ -180,8 +194,18 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     }
     if(!state.environmentDraft.sources.length && state.target?.kind!=='new-environment')state.draftTarget=null;
   }
+  function updateCreationMode() {
+    // Only the unsubmitted form follows the cached offer. Recovery must use
+    // the original intent even when a different greeting has arrived.
+    if(state.operationId || state.busy)return;
+    const target=state.target;
+    state.createProjectAgent=!!canChooseProjectAgent(snapshot,target);
+    state.withoutWorkspace=state.projectOnly && (!target || state.createProjectAgent);
+    if(state.agentSelection?.deviceId !== target?.deviceId)state.agentSelection=null;
+  }
   function updateAdvanced() {
     syncEnvironmentTarget();
+    updateCreationMode();
     state.showAdvanced=state.target?.kind !== 'project' && snapshot.features?.[state.target?.deviceId]?.addedSources === true;
   }
   function refreshTarget(model) {
@@ -234,7 +258,27 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       if(event.key==='Enter' && event.target.id==='create-work-input'){event.preventDefault();void submit();}
       if(event.key==='Enter' && event.target.hasAttribute('data-create-target')){event.preventDefault();event.target.click();}
     };
-    wirePicker();wireName();wireActions();wireFolders();
+    wirePicker();wireName();wireActions();wireFolders();wireProjectAgent();
+  }
+  function agentPickerOptions() {
+    const deviceId=state.target.deviceId;
+    const {catalog,settings}=snapshot.agentOptions?.[deviceId] || {};
+    const defaultChoice=projectAgentChoiceOf(settings);
+    return {deviceId,catalog,defaultChoice,choice:state.agentSelection?.choice || defaultChoice};
+  }
+  function wireProjectAgent() {
+    const host=modal.body.querySelector('[data-project-agent-picker]');
+    if(!host)return;
+    const options=agentPickerOptions();
+    mountProjectAgentPicker(host,{...options,disabled:state.busy || !!state.operationId,onChange:choice=>{
+      state.agentSelection={deviceId:options.deviceId,choice};
+      save();
+    }});
+  }
+  function selectedProjectAgent() {
+    if(!state.createProjectAgent)return undefined;
+    const {catalog,choice,defaultChoice}=agentPickerOptions();
+    return projectAgentParams(catalog,choice,defaultChoice);
   }
   function wireActions() {
     modal.body.querySelector('[data-create-cancel]').onclick=()=>{void cancel();};
@@ -267,7 +311,12 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   }
   function wireName() {
     const input=modal.body.querySelector('#create-work-input');
-    if(input)input.oninput=()=>{state.name=input.value;modal.body.querySelector('[data-branch-preview]').textContent=branchNamePreview(state.name);save();};
+    if(input)input.oninput=()=>{
+      state.name=input.value;
+      const preview=modal.body.querySelector('[data-branch-preview]');
+      if(preview)preview.textContent=branchNamePreview(state.name);
+      save();
+    };
     const isolation=modal.body.querySelector('#create-work-isolation');if(isolation)isolation.onchange=()=>{state.isolation=isolation.value;save();};
   }
   function validEnvironmentDraft() {
@@ -289,6 +338,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       paint();modal.body.querySelector('#create-workspace-search')?.focus();return;
     }
     if(!validSubmission())return;
+    state.projectAgent=selectedProjectAgent();
     submitting=true;state.busy=true;state.error='';paint();
     try {
       await draft.write(draftOf(state));
@@ -333,6 +383,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     // Retain the original landing in the next operation, including its discard authority.
     state.landed={...record?.draft?.landed,project,environment,creationOperationId:record?.draft?.landed?.creationOperationId || operationId};
     state.target=landedProjectTarget(project);
+    state.createProjectAgent=false;
     await submitContinuation(operationId);
   }
   async function submitContinuation(operationId) {
@@ -356,16 +407,35 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     state.operationId=null;state.continues=operationId;
     await submitContinuation(operationId);
   }
+  async function openProject(operationId,result) {
+    const {deviceId}=state.target;
+    const route=createdProjectRoute(deviceId,result.project,result.conversation);
+    await cacheCreatedResources(deviceId,result);
+    await consumeCreateWorkspaceAttempt(deviceId,operationId);
+    await deleteDraft(address);
+    if(options.navigate)return options.navigate(route,result.project);
+    return go(route);
+  }
+  async function retryAgent(payload) {
+    const {project,environment,operationId}=payload;
+    const conversation=await recoverProjectAgent(state.target.deviceId,project,state.projectAgent);
+    const result={project,environment,conversation};
+    if(state.withoutWorkspace)return openProject(operationId,result);
+    await cacheCreatedResources(state.target.deviceId,result);
+    await retryWorkspace(payload);
+  }
   function openProgress(operationId) {
     return openCreateWorkspaceProgress({operationId,deviceId:state.target.deviceId,target:state.target,targetSummary:targetText(state.target),
-      onKeepProject:async()=>{await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},onClose:({done}={})=>{if(done)void finishCreation(address,state.target.deviceId,operationId);if(!document.activeElement?.closest('[role="dialog"]'))opener?.focus();},
+      onKeepProject:async()=>{await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},onClose:({done}={})=>{if(done)void finishCreation(address,state.target.deviceId,operationId);if(document.activeElement===document.body)opener?.focus();},
       onBack:payload=>returnToWizard(payload?.record?.confirmation?.error || payload?.record?.error || ''),onRetryWorkspace:retryWorkspace,
       onResumeEnvironment:resumeEnvironment,
       onKeepEnvironment:async()=>{await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},
       onDiscardEnvironment:async payload=>{await discardCreatedEnvironment({...payload,target:state.target});await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},
       onDiscardProject:async payload=>{await discardCreatedProject({...payload,target:state.target});await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},
+      onRetryAgent:retryAgent,
+      onOpenProject:({record,project})=>openProject(operationId,record.confirmation?.result || record.result || record.ack?.result || {project}),
       onOpenWorkspace:async({record,workspace})=>{
-        const result=record.confirmation?.result || workspace;
+        const result=record.confirmation?.result || record.result || record.ack?.result || workspace;
         const route=createdWorkspaceRoute(state.target.deviceId,result);
         await cacheCreatedResources(state.target.deviceId,result);await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);(options.navigate || go)(route);
       }});

@@ -87,3 +87,26 @@ it.each(['','  '])('omits a blank existing-project workspace name %j',name=>{
  submitCreateWorkspace({target:{kind:'project',id:'p1',deviceId:'d1'},name,isolation:'worktree'});
  expect(mocked.service.submit.mock.calls[0][0].params).toEqual({project_id:'p1',isolation:'worktree'});
 });
+
+it('omits workspace options on both project-only commands and keeps the environment isolation',()=>{
+ const source={kind:'path',path:'/source',name:'Source',base_branch:''};
+ const input={projectOnly:true,withoutWorkspace:true,name:'Release',isolation:'rift',addedSources:[source]};
+ submitCreateWorkspace({...input,target:{kind:'environment',id:'e1',deviceId:'d1'},continues:'prior'});
+ submitCreateWorkspace({...input,target:{kind:'new-environment',deviceId:'d1'},environmentDraft:{name:'App',sources:[{...source,path:'/app',name:'App'}],isolation:'worktree'}});
+ const project={name:'Release',added_sources:[{path:'/source',name:'Source'}]};
+ expect(mocked.service.submit.mock.calls.map(([row])=>row.params)).toEqual([
+  {environment_id:'e1',...project,continues:'prior'},
+  {name:'App',sources:[{path:'/app',name:'App'}],isolation:'worktree',project},
+ ]);
+});
+
+it.each([true,false])('sends the project agent choice alongside the optional workspace (withoutWorkspace=%s)',withoutWorkspace=>{
+ const projectAgent={provider:'codex_app_server',model:'gpt-6',effort:'high'};
+ const input={name:'Release',createProjectAgent:true,projectAgent,withoutWorkspace};
+ for(const kind of ['environment','new-environment']){
+  submitCreateWorkspace({...input,target:{kind,deviceId:'d1',id:'e1'},environmentDraft:{name:'Platform',sources:[]}});
+  const {params}=mocked.service.submit.mock.calls.at(-1)[0];
+  expect(params.project || params).toEqual({name:'Release',project_agent:projectAgent,
+   ...(kind==='environment'?{environment_id:'e1'}:{}),...(withoutWorkspace?{}:{workspace:{name:'Release'}})});
+ }
+});

@@ -37,7 +37,7 @@ afterEach(async()=>{const cancel=query('[data-create-cancel]');if(cancel&&!cance
 async function bind(flags,refusal){
  mocks.liveFlags=flags;
  await rememberEnvironmentSupport('d1',{environments:{list:true,...flags,addedSources:true}});
- greeting={bridge_epoch:'epoch',journal_incarnation:'journal',capabilities:['bridge.epoch',...(flags.create?['environments.create']:[]),...(flags.createProject?['environments']:[])],ack_confirm_methods:['environment.create','environment.create_project','workspace.create']};
+ greeting={bridge_epoch:'epoch',journal_incarnation:'journal',capabilities:['bridge.epoch',...(flags.create?['environments.create']:[]),...(flags.createProject?['environments']:[]),...(flags.projectOnly?['project_only_creation']:[])],ack_confirm_methods:['environment.create','environment.create_project','workspace.create']};
  raw=vi.fn(async(method,_params,options)=>{
   if(method.startsWith('writes.'))return {journal_incarnation:'journal',operations:[]};
   if(refusal)throw refusal;
@@ -344,4 +344,49 @@ it('a reopened failure can retry and still names what landed',async()=>{
  expect(row.request.params).toMatchObject({project_id:'landed-project',continues:before});
  expect(row.draft.landed).toEqual(landed);
  expect(row.draft.landed).toMatchObject({environment:{environment_id:'landed-env',name:'API'},project:{project_id:'landed-project',name:'Ship'},creationOperationId:resumed,environmentCreationOperationId:original});
+});
+
+it.each([true, false])('repairs a missing agent on the saved project after reload (projectOnly=%s)', async projectOnly => {
+ const flags = {create:true, createProject:true, projectOnly:true};
+ const options = {deviceId:'d1', environmentId:'e1', projectOnly};
+ await bind(flags);
+ await open(options);
+ input('#create-work-input','Ship');
+ click('[data-create-go]');
+ await vi.waitFor(() => expect(mocks.progress).toHaveBeenCalled());
+ const operationId = mocks.progress.mock.calls.at(-1)[0].operationId;
+ const {request} = await cache.get(operationId);
+ expect(request.params.project_agent).toEqual({});
+ expect(request.params.workspace).toEqual(projectOnly ? undefined : {name:'Ship'});
+ const project = {project_id:'landed', environment_id:'e1', name:'Ship'};
+ await mocks.service.handleFrame({type:'writes.confirmed', bridge_epoch:'epoch', operation_id:operationId,
+  revision:2, state:'failed', effect:'partial', error:{code:'creation_failed', message:'Agent unavailable',
+   details:{project, creation:{step:'agent'}}}});
+ await screen.close();
+ await mocks.service.close();
+ await bind(flags);
+ const {openCreateWorkspaceProgress} = await vi.importActual('../src/core/createWorkspaceProgress.js');
+ mocks.progress.mockImplementation(config => {
+  const progress = openCreateWorkspaceProgress({...config, autoOpenDelay:0});
+  progressScreens.push(progress);
+  return progress;
+ });
+ await open(options);
+ await progressScreens.at(-1).ready;
+ mocks.legacy.mockResolvedValueOnce({project_id:'landed', entity_id:'owner'})
+  .mockResolvedValueOnce({entity_id:'owner', pinned_agent_id:'pin', agents:[{id:'pin', conversation_id:'thread', project_role:'coordinator'}]});
+ click('[data-progress-action="retryAgent"]');
+ if(projectOnly) {
+  await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
+   name:'project', projectId:'landed', agent:'pin'})));
+  expect(raw.mock.calls.filter(([method]) => !method.startsWith('writes.'))).toEqual([]);
+ } else {
+  await expectDurable('workspace.create');
+  expect(raw.mock.calls.find(([method]) => method === 'workspace.create')[1]).toMatchObject({project_id:'landed', continues:operationId});
+ }
+ expect(mocks.legacy.mock.calls).toEqual([
+  ['project.ensure_conversation',{project_id:'landed'}],
+  ['agent.list',{entity_id:'owner', include_project_workers:true}],
+ ]);
+ expect(raw.mock.calls.some(([method]) => method.startsWith('environment.'))).toBe(false);
 });

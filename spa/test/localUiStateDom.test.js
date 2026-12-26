@@ -287,3 +287,33 @@ describe("local UI cache wiring", () => {
     activity.dispose();
   });
 });
+
+describe("this tab's reload state", () => {
+  it("keeps small UI choices across mounts and clears them on account reset", async () => {
+    const panel = ui.uiAddress({ view: "inbox", kind: "layout", sub: "panel" });
+    const folds = ui.uiAddress({ view: "inbox", kind: "fold", sub: "status" });
+    sessionStorage.setItem("other", "keep");
+    ui.writeTabUiState(panel, { face: "detail" });
+    ui.writeTabUiState(folds, { idle: true });
+    vi.resetModules();
+    const next = await import("../src/core/localUiState.js");
+    expect(next.readTabUiState(panel)).toEqual({ face: "detail" });
+    expect(next.readTabUiState(folds)).toEqual({ idle: true });
+    next.resetUiWriters();
+    expect(next.readTabUiState(panel)).toBeUndefined();
+    expect(next.readTabUiState(folds)).toBeUndefined();
+    expect(sessionStorage.getItem("other")).toBe("keep");
+  });
+
+  it("treats broken or unavailable storage as no saved choice", () => {
+    const address = ui.uiAddress({ view: "inbox", kind: "layout", sub: "panel" });
+    ui.writeTabUiState(address, { open: true });
+    sessionStorage.setItem(sessionStorage.key(0), "{");
+    expect(ui.readTabUiState(address)).toBeUndefined();
+    vi.stubGlobal("sessionStorage", null);
+    try {
+      ui.writeTabUiState(address, { open: false });
+      expect(ui.readTabUiState(address)).toBeUndefined();
+    } finally { vi.unstubAllGlobals(); }
+  });
+});

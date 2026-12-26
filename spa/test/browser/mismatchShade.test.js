@@ -9,7 +9,8 @@ import { sidePanelModules } from "./sidePanelSeed.mjs";
 
 const body = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
-const modules = { ...sidePanelModules, toolbar: "src/core/toolbar.js", conversation: "src/core/conversationHost.js", conversations: "src/core/inboxConversations.js" };
+const modules = { ...sidePanelModules, ring: "src/connectionStatus.js",
+  toolbar: "src/core/toolbar.js", conversation: "src/core/conversationHost.js", conversations: "src/core/inboxConversations.js" };
 const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 
 const PROJECT = "#/device/dev/project/build";
@@ -123,12 +124,15 @@ async function onPage({ hash = LANDING, layoutMode, theme = "light", ...viewport
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(6000);
     await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
-    await mountLayout(page, body, { basePath });
-    await loadChatOverviewModules(page, basePath, modules);
-    await page.evaluate(seed, { hash, layoutMode, theme });
-    await page.locator('#toolbar [data-select="agents"]').waitFor();
-    await settled(page);
-    await check(page);
+    const mount = async () => {
+      await mountLayout(page, body, { basePath });
+      await loadChatOverviewModules(page, basePath, modules);
+      await page.evaluate(seed, { hash, layoutMode, theme });
+      await page.locator('#toolbar [data-select="agents"]').waitFor();
+      await settled(page);
+    };
+    await mount();
+    await check(page, mount);
   }, viewport);
 }
 
@@ -430,7 +434,7 @@ it("is walked by keyboard: the greyed side is out of reach and focus follows the
     await openChat(page, "Builder");
     const usable = await page.evaluate(() => [...document.querySelectorAll("#view > :not(.mismatch-shade, #status-tools), #status-tools > *")]
       .filter((node) => !node.inert).map((node) => node.id));
-    expect(usable.sort()).toEqual(["view-head", "voice-desktop"]);
+    expect(usable.sort()).toEqual(["connection-status", "view-head", "voice-desktop"]);
     expect(await pageShade(page).getAttribute("role")).toBe("group");
     await note(pageShade(page)).focus();
     await page.keyboard.press("Enter");
@@ -500,6 +504,49 @@ it("greys the page beside a floating panel only where both fit", async () => {
   await onPage({ ...IPAD_UPRIGHT, width: 739 }, async (page) => {
     await openChat(page, "Builder");
     await expectGreyed(page, null);
+  });
+}, 60_000);
+
+// In landscape a phone can show both sides. At 750px the connection menu
+// spans the floating panel as well as the page beside it.
+it.each([
+  ["click", LAPTOP],
+  ["tap", { width: 750, height: 390, layoutMode: "workspace", hasTouch: true }],
+])("keeps the connection menu above either shade on the first %s", async (press, size) => {
+  await onPage(size, async (page, mount) => {
+    const mountRing = () => page.evaluate(() => { window.__layoutModules.ring.mountConnectionStatus(); });
+    await mountRing();
+    await openChat(page, "Builder");
+    const button = page.locator("#connection-status-button");
+    const device = page.locator('.connection-menu [data-device-overview="dev"]');
+    await expectGreyed(page, "page");
+    await button[press]();
+    await device[press]({ trial: true });
+    await expectGreyed(page, "page");
+
+    // Let the menu restore from its own record over a standing shade.
+    await page.reload();
+    await mount();
+    await openChat(page, "Builder");
+    await mountRing();
+    await device[press]({ trial: true });
+    await expectGreyed(page, "page");
+    await button.focus();
+    await page.keyboard.press("ArrowDown");
+    expect(await focusIn(page, ".connection-menu")).toBe(true);
+    await page.keyboard.press("Escape");
+    await device.waitFor({ state: "hidden" });
+    expect(await focusIn(page, "#connection-status-button")).toBe(true);
+    await expectGreyed(page, "page");
+
+    await note(pageShade(page))[press]();
+    await settled(page);
+    await expectGreyed(page, "chat");
+    await button[press]();
+    await device.waitFor();
+    await expectGreyed(page, "chat");
+    await device[press]();
+    await expect.poll(() => hashOf(page)).toBe("#/device/dev/overview");
   });
 }, 60_000);
 

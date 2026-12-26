@@ -15,12 +15,15 @@ import {
 const PENDING_PREFIX = "build.ui.pending:";
 export const UI_JOURNAL_ENTRY_MAX_BYTES = 64 * 1024;
 export const UI_JOURNAL_TOTAL_MAX_BYTES = 256 * 1024;
-const pendingKey = (address) => `${PENDING_PREFIX}${JSON.stringify([
+const TAB_PREFIX = "build.ui.tab:";
+const storageKey = (prefix, address) => `${prefix}${JSON.stringify([
   address.deviceId || "", address.entityId || "", address.kind || "", address.sub || "",
 ])}`;
+const pendingKey = (address) => storageKey(PENDING_PREFIX, address);
 const bytes = (text) => new TextEncoder().encode(text).length;
-const pendingEntries = (storage) => Array.from({ length: storage.length }, (_, index) => storage.key(index))
-  .filter((key) => key?.startsWith(PENDING_PREFIX));
+const storageEntries = (storage, prefix) => Array.from({ length: storage.length }, (_, index) => storage.key(index))
+  .filter((key) => key?.startsWith(prefix));
+const pendingEntries = (storage) => storageEntries(storage, PENDING_PREFIX);
 const clearJournal = (storage) => pendingEntries(storage).forEach((key) => storage.removeItem(key));
 const isBinary = (value) => value instanceof ArrayBuffer || ArrayBuffer.isView(value)
   || (globalThis.Blob && value instanceof Blob);
@@ -76,7 +79,9 @@ const readPending = (address) => {
   }
 };
 const uiWriterId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`;
-const pendingFor = (address, debounceMs) => (debounceMs > 0 ? readPending(address) : undefined);
+const journalFor = (address, debounceMs, enabled = debounceMs > 0) => ({
+  enabled, pending: enabled ? readPending(address) : undefined,
+});
 const journalFits = (storage, key, raw) => {
   if (raw.length > UI_JOURNAL_ENTRY_MAX_BYTES || bytes(raw) > UI_JOURNAL_ENTRY_MAX_BYTES) return false;
   const otherBytes = pendingEntries(storage).filter((entryKey) => entryKey !== key)
@@ -105,13 +110,43 @@ const releasePending = (address) => {
   try { globalThis.sessionStorage?.removeItem(pendingKey(address)); } catch { /* Storage may be refused. */ }
 };
 
+// Like the previous destination in navigationVisits, a tab's own place
+// survives a reload without following another tab's navigation. Only compact
+// UI choices and IDs belong here. The browser default stays in build-ui.
+export function readTabUiState(address) {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(storageKey(TAB_PREFIX, address));
+    return raw ? JSON.parse(raw) : undefined;
+  } catch { return undefined; }
+}
+
+export function writeTabUiState(address, value) {
+  try {
+    const raw = JSON.stringify(value);
+    if (hasBody(value) || bytes(raw) > UI_JOURNAL_ENTRY_MAX_BYTES) return;
+    globalThis.sessionStorage?.setItem(storageKey(TAB_PREFIX, address), raw);
+  } catch { /* Storage may be refused. */ }
+}
+
+// A newly opened window can inherit its opener's sessionStorage. As in
+// navigationVisits, only a returning document owns that copy.
+export async function initialUiState(address) {
+  const fresh = globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.type === "navigate";
+  const tab = fresh ? undefined : readTabUiState(address);
+  return { value: tab ?? (await readUiRecord(address))?.value, fromTab: tab != null };
+}
+
 const liveWriters = new Set();
 
 /** Account reset retires pending writers before the UI store is wiped. A
  * journal already saved for page exit belongs to that account too. */
 export function resetUiWriters() {
   for (const writer of [...liveWriters]) writer.discard();
-  try { clearJournal(globalThis.sessionStorage); } catch { /* Storage may be refused. */ }
+  try {
+    const storage = globalThis.sessionStorage;
+    clearJournal(storage);
+    for (const key of storageEntries(storage, TAB_PREFIX)) storage.removeItem(key);
+  } catch { /* Storage may be refused. */ }
 }
 
 const pendingAddress = (key) => {
@@ -166,9 +201,10 @@ const NEWEST_WINS = Object.freeze({
  * `flush` on send or teardown so the last keystroke cannot be stranded.
  * `active` fences reads, queued writes and page-exit replay after ownership
  * changes, without altering the persisted address. `store` replaces the way
- * values are saved. Patch writers may also combine pending edits. */
+ * values are saved. Patch writers may also combine pending edits. Enable
+ * `journal` for immediate writes that must survive a reload before commit. */
 export function watchUiState(address, paint, {
-  debounceMs = 0, active = () => true, store = NEWEST_WINS, combine = (_, value) => value, observe,
+  debounceMs = 0, journal: onExit, active = () => true, store = NEWEST_WINS, combine = (_, value) => value, observe,
 } = {}) {
   const source = uiWriterId();
   let disposed = false;
@@ -201,7 +237,7 @@ export function watchUiState(address, paint, {
     return next;
   };
   const unwatch = subscribeUiRecords(address, () => { void read(); });
-  const journaled = pendingFor(address, debounceMs);
+  const { enabled: journal, pending: journaled } = journalFor(address, debounceMs, onExit);
 
   const persist = async (value, sequence) => {
     const edit = retry === undefined ? value : combine(retry, value);
@@ -297,12 +333,12 @@ export function watchUiState(address, paint, {
   const flushWhenHidden = () => {
     if (globalThis.document?.visibilityState === "hidden") flushOnPageExit();
   };
-  if (debounceMs > 0) {
+  if (journal) {
     globalThis.addEventListener?.("pagehide", flushOnPageExit);
     globalThis.document?.addEventListener?.("visibilitychange", flushWhenHidden);
   }
   const dispose = ({ flushPending = true } = {}) => {
-    if (debounceMs > 0) {
+    if (journal) {
       globalThis.removeEventListener?.("pagehide", flushOnPageExit);
       globalThis.document?.removeEventListener?.("visibilitychange", flushWhenHidden);
     }

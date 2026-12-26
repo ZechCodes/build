@@ -10559,6 +10559,16 @@ The outgoing face becomes inert immediately and stops reporting reads.
 Reversing a transition starts at its current position. Reduced motion
 settles both faces immediately.
 
+On reload, `layoutController.js` and `inboxPanelState.js` restore the tab's
+preferred layout, panel visibility, choice of list or chat, and conversation
+IDs from `sessionStorage`. A fresh tab or reopened app starts from the latest
+choices in the browser's `build-ui` store. Existing tabs keep their own place.
+Before showing the panel, `inboxShell.js` waits for the saved choices and
+the conversation lookup in the cached rosters or task list. A missing
+conversation returns the reader to the Inbox. A new conversation link or
+notification takes precedence. The tab remembers which chat the page URL
+already named so a reload after Back leaves the list in view.
+
 `conversationHost.js` opens a task or an agent from cached records.
 Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
@@ -10578,8 +10588,8 @@ the one they last asked for by opening a chat or moving the page. Hovering,
 scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
 lays a shade over the other side, from the foot of its nav down. `shadeCover.js`
 measures that nav (`#view-head`, or the head of the open chat or task
-discussion) and follows it as it grows or is redrawn. It makes everything else
-in the side inert without unmounting it. The nav stays usable: a press anywhere
+discussion) and follows it as it grows or is redrawn. It makes the covered
+content inert without unmounting it. The nav stays usable: a press anywhere
 on it turns to its side and does what the control pressed does, while focus only
 passing through leaves the sides alone, so the keyboard can reach the shade. The
 shade blurs what it covers, and its tint alone keeps its words readable where
@@ -10593,11 +10603,11 @@ an open list does only that. A change of page, chat and side is answered once,
 after the turn that made it. A phone, and a floating panel under 740 px, show
 one side at a time and are never greyed.
 
-Using a control marked `data-over-shade` is not turning to its side
-(`focusedSide.js`). The desktop voice controls carry the mark from when voice
-starts until it is off, so Mute and Stop take the first press and leave the
-reader where they are (#1967). They stand above the page's shade in the bottom
-bar, spared with the nav (`SPARED`); the connection indicator beside them does not.
+`focusedSide.js` keeps the bottom bar's voice and connection controls
+usable above the shade (`SPARED`). The connection indicator and its menu
+carry `data-over-shade`, as do Mute and Stop during a voice session (#1967).
+Using them leaves the focused side unchanged. The open connection menu
+also clears the floating panel on narrow screens.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
@@ -10631,9 +10641,14 @@ The selected row stays in its expanded group if it would move into a folded
 group or age out, except that terminal tasks leave Unread immediately and
 closed tasks leave Done immediately. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
-`conversationInbox.js` owns these holds, open groups and device, project and type filters
+`conversationInbox.js` owns these holds and the device, project and type filters
 for one mounted rail. The clock wakes on the next deadline. The badge counts
 unread messages on open rows before filtering and the filter banner counts hidden ones.
+
+`inboxFolds.js` reads the browser's saved status groups from `build-ui` before
+the list first appears. By default only Unread is open. Each heading click
+saves just that group's choice. Counts, empty groups and filters leave the
+choice intact. Other tabs pick it up when they next load the Inbox.
 
 **Mark all read** (`inboxMarkAllRead.js`) takes a snapshot of matching unread
 rows and their cached thread sequences or task timeline cursors at each click.

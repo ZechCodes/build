@@ -14,15 +14,15 @@
 export const PAGE_SIDE = "page";
 export const CHAT_SIDE = "chat";
 
-/** A control in a nav that acts for the whole window, such as the running voice
- *  session's Mute and Stop: using it is not turning to the side it stands in. */
+/** A control for the whole window, such as the connection menu or voice's
+ *  Mute and Stop. Using it leaves the reader on the same side. */
 export const OVER_SHADE = "[data-over-shade]";
 /** The shade over a side (core/mismatchShade.js) acts for itself. */
 const NOT_A_SIDE = `[data-mismatch-shade], ${OVER_SHADE}`;
 /** What stands above each side's shade, whichever conversation is open. */
 export const NAV = { [PAGE_SIDE]: "#view-head", [CHAT_SIDE]: ".rail-head, .task-chat-header" };
-/** What stays usable while its side is greyed: the nav, and voice in the page's bottom bar. */
-export const SPARED = { ...NAV, [PAGE_SIDE]: `${NAV[PAGE_SIDE]}, #voice-desktop` };
+/** The nav and the page's voice and connection controls stay usable while greyed. */
+export const SPARED = { ...NAV, [PAGE_SIDE]: `${NAV[PAGE_SIDE]}, #status-tools` };
 /** On a side's host while it is greyed. */
 export const GREYED = "data-greyed";
 export const GREYED_NAV = Object.values(SPARED).map((spared) => `[${GREYED}] :is(${spared})`).join(", ");

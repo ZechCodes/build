@@ -545,7 +545,11 @@ export function mountTaskPage(host, options) {
     if (!commentBar) {
       host.insertAdjacentHTML("beforeend", TASK_COMMENT_BAR);
       const bar = host.querySelector("[data-task-comment-bar]");
-      commentBar = mountTaskCommentBar(host, bar, bar.querySelector("textarea"), timelineEnd);
+      const field = bar.querySelector("textarea");
+      commentBar = mountTaskCommentBar(host, bar, field, timelineEnd);
+      syncCommentStatus = mountTaskCommentStatus(field, state, {
+        readOnly: archiveView.readOnly, reviewSupport: () => state.reviewSupport, openStatus: header.openStatus, refresh,
+      });
       commentReviewActions = mountTaskCommentReviewActions(host, bar.querySelector("[data-task-comment-review]"));
       wireComposer();
     }
@@ -1454,9 +1458,6 @@ export function mountTaskPage(host, options) {
   function wireComposer() {
     const form = host.querySelector("[data-task-composer]");
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
-    syncCommentStatus = mountTaskCommentStatus(field, state, {
-      readOnly: archiveView.readOnly, reviewSupport: () => state.reviewSupport, openStatus: header.openStatus, refresh,
-    });
     wireCommentAttachments(form);
     secretComment.attach(form);
     const inputRange = trackDraftInput(field);

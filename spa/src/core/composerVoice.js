@@ -130,14 +130,21 @@ export function mountComposerVoice(root, options) {
   const said = { ...SPOKEN, ready: readyWords };
   const phaseOf = (state) => (state.phase === "ready" && TEXT_PHASES[text.state().phase]) || state.phase;
   let leave = () => {};
-  let pausePlayback = null;
-  let wasSuspended = false;
   let uploaded = null;
   let levels = [];
+  let pausePlayback = null;
+  let wasSuspended = false;
   const keepWaveform = () => {
     const { recording } = recorder.state();
     if (recording && levels.length) keepLevels(recording.file, levels);
   };
+
+  // The microphone never outlives the composer that shows it is on.
+  function stopCapture() {
+    const { phase } = recorder.state();
+    if (phase === "requesting") recorder.discard();
+    if (phase === "recording") void recorder.stop().then(keepWaveform);
+  }
 
   const ENTER = {
     recording(state) {
@@ -255,12 +262,12 @@ export function mountComposerVoice(root, options) {
   };
 
   mic.addEventListener("click", () => {
-    if (suspended() || !offered()) return;
     if (mic.getAttribute("aria-disabled") === "true") {
       const { enabled, reason } = availability();
       if (!enabled) onError(reason);
       return;
     }
+    if (suspended() || !offered()) return;
     onError("");
     void recorder.start(startOptions());
   });
@@ -282,17 +289,15 @@ export function mountComposerVoice(root, options) {
     /** The recipient changed: the recording stays, the microphone's own
      *  availability and a failed one's choices are asked again. */
     refresh() {
-      const blocked = suspended();
-      const justSuspended = blocked && !wasSuspended;
-      wasSuspended = blocked;
-      if (justSuspended) {
-        pausePlayback?.();
-        const { phase } = recorder.state();
-        if (phase === "requesting") recorder.discard();
-        if (phase === "recording") void recorder.stop().then(keepWaveform);
-      }
       paintMic(recorder.state());
       offerSound();
+      const blocked = suspended();
+      if (blocked === wasSuspended) return;
+      wasSuspended = blocked;
+      if (blocked) {
+        pausePlayback?.();
+        stopCapture();
+      }
     },
     /** Upload the reviewed recording and answer its descriptor, or null when
      *  there is none. A retried send reuses the upload that already landed. */
@@ -308,9 +313,7 @@ export function mountComposerVoice(root, options) {
     dispose() {
       for (const stop of stops) stop();
       leave();
-      // The microphone never outlives the composer that shows it is on.
-      if (recorder.state().phase === "requesting") recorder.discard();
-      else void recorder.stop().then(keepWaveform);
+      stopCapture();
     },
   };
 }

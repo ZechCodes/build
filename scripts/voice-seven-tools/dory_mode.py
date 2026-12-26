@@ -86,7 +86,8 @@ class Request:
         self.spoken_at = time.monotonic()
         self.heard_at, self.nudges = None, 0
         self.answering = False       # Dory is writing a sentence that will be said.
-        self.changed, self.corrected = set(), False
+        self.changed, self.corrected = set(), None   # What was wrong with Dory's reply, if it had to write another.
+        self.named = False           # Dory could write only the message, because the user said who it is for.
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
         self.tried = False           # Dory has called something other than `say`, readable or not.
@@ -607,6 +608,7 @@ class DoryMode(Pointing):
     def form(self, r):
         """When the user has said who a message is for, Dory only writes the message: it mixes up names, or says that there is no such agent."""
         names = [] if r.runs > 1 or r.back or r.by_app or self.reconsidered(r) else whom.first_named(r.text, self.side) or self.shown_names(r)
+        r.named = bool(names)
         return {"grammar": whom.form(names)} if names else {}
 
     def reconsidered(self, r):
@@ -623,7 +625,7 @@ class DoryMode(Pointing):
             if why in STILL_WRONG and (why in reply.held or not reply.sayings): self.say(r, STILL_WRONG[why])
             return False
         self.note("corrected", why=why)
-        r.corrected = True
+        r.corrected = why
         self.memory.add("user", WRONG[why])
         return True
 
@@ -686,6 +688,14 @@ class DoryMode(Pointing):
         answered = getattr(answer, "begun_at", None)
         self.note("answered", by_app=r.by_app, runs=r.runs, calls=r.calls, says=r.says, nudges=r.nudges, read=r.read, written=r.written, stale=r.stale,
                   first=r.heard_at and r.heard_at - r.spoken_at, answer=answered and answered - r.spoken_at)
+        if not r.calls and not r.by_app and not r.stale: self.note("no_call", **self.without_call(r))
+
+    def without_call(self, r):
+        """Why nothing was looked up or done, without any words, so that a run of such replies can be explained later."""
+        said = " ".join(saying.text for reply in r.replies for saying in reply.sayings)
+        wanted = {"message": self.wants_message(r), "change": D.wants_change(r.text), "opening": bool(D.OPENS.match(r.text)), "answer": r.answers, "question": r.text.endswith("?")}
+        return {"wanted": next((kind for kind, so in wanted.items() if so), "other"), "asked": said.endswith("?"), "missing": bool(D.GAVE_UP.search(said)),
+                "words": len(said.split()), "by_code": any(reply.ours for reply in r.replies), "corrected": r.corrected, "named": r.named, "refused": len(r.refused)}
 
     # Tools
     def call(self, r, reply, line, exactly=None):

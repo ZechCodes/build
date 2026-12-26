@@ -364,6 +364,19 @@ class DoryModeTest(Conversation):
         self.assertEqual((self.called(), self.helpers.spoken), ([], ["I can't look that up."]))
         self.assertEqual(self.facts("unreadable"), [{"tool": "search", "arguments": ["assignee"]}])
 
+    async def test_the_log_says_why_nothing_was_called_without_any_words(self):
+        self.replies |= {"Let them": "Who should I tell?", "without calling": "Who should I tell?", "How are": "Fine, thanks.", "Result of": "It is working."}
+        for words, facts in (("Let them know it works.", {"wanted": "message", "asked": True, "words": 4, "by_code": False}),
+                             ("How are you?", {"wanted": "answer", "asked": False, "words": 2, "by_code": False}),
+                             ("Stop.", {"wanted": "other", "asked": False, "words": 1, "by_code": True})):
+            with self.subTest(words):
+                await self.ask(words)
+                logged = self.facts("no_call")[-1]
+                self.assertEqual({key: logged[key] for key in facts}, facts)
+                self.assertFalse([value for value in logged.values() if isinstance(value, str) and " " in value])
+        await self.ask("What's Quill doing?")
+        self.assertEqual(len(self.facts("no_call")), 3)
+
     async def test_a_refused_call_is_written_twice_at_most(self):
         for line in ('search("task", assignee="Quill")', "say(why, not)"):
             with self.subTest(line):

@@ -52,15 +52,21 @@ async function openSettings(page, basePath, { settings = OFF, devices = [LAPTOP]
   await page.locator("#transcription-mode:enabled").waitFor();
 }
 
-async function mountChat(page, basePath) {
+/** A chat with an agent on the laptop, whose model hears recordings or not. */
+async function mountChat(page, basePath, { hears = false, choice } = {}) {
   await mountLayout(page, '<div id="tabbody"><main id="composer-host"></main></div>', {
     basePath, styles: "body { display:block; } #tabbody { height:100vh; display:flex; align-items:flex-end; } #composer-host { width:100%; max-width:760px; margin:0 auto; padding:12px; box-sizing:border-box; }",
   });
   await loadBrowserModules(page, MODULES, basePath);
   await page.evaluate(useToneForMicrophone);
+  if (choice) {
+    await signIn(page);
+    await holdChoice(page, choice);
+  }
   await standUp(page, SETTINGS);
-  await page.evaluate(async (deviceId) => {
+  await page.evaluate(async ([deviceId, takesSound, devices]) => {
     const { composer, thread, voice } = window.__layoutModules;
+    window.__layoutModules.app.App.devices = devices;
     const host = document.querySelector("#composer-host");
     host.innerHTML = composer.composerHtml({
       inputId: "chat", sendId: "send", hintId: "hint", placeholder: "Message", attachable: true, voice: true,
@@ -72,10 +78,10 @@ async function mountChat(page, basePath) {
       readDraft: () => draft, writeDraft: (next) => { draft = next; },
       upload: async () => { throw new Error("The recording must not be uploaded."); },
       onSubmit: async (text, options) => { window.__sent.push([text, options?.attachments ?? []]); },
-      voice: { key: "chat-1", deviceId, availability: (catalog) => voice.voiceAvailability(catalog, { provider: "claude", model: "opus" }) },
+      voice: { key: "chat-1", deviceId, availability: (catalog) => takesSound ? { enabled: true, reason: "" } : voice.voiceAvailability(catalog, { provider: "claude", model: "opus" }) },
     });
     await window.__greet();
-  }, DEVICE);
+  }, [DEVICE, hears, [LAPTOP, DESKTOP]]);
 }
 
 for (const { label, ...size } of [{ label: "narrow phone", width: 320, height: 640 }, ...SIZES]) {
@@ -242,5 +248,23 @@ it.each(PAGE_SIZES)("names a chosen device that cannot be asked at $label px", a
       expect(await overflow(page, part)).toBeLessThanOrEqual(0);
     }
     await captureLayout(page, `transcription-settings-away-${label}.png`);
+  }, size);
+}, 60_000);
+
+it.each(PAGE_SIZES)("keeps a recording its chosen device cannot take, and offers the sound at $label px", async ({ label, ...size }) => {
+  await browser.withPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, { hears: true, choice: { mode: "always", deviceId: DESKTOP.id } });
+    await record(page);
+    await page.locator("[data-voice=stop]").click();
+    await page.locator(".composer-voice-words.is-error", { hasText: "Desktop in the back room isn’t connected." }).waitFor();
+    for (const name of ["discard", "sound", "retry"]) expect(await page.locator(`[data-voice=${name}]`).isVisible()).toBe(true);
+    expect(await overflow(page, ".composer")).toBeLessThanOrEqual(0);
+    expect(await overflow(page, ".composer-voice-choices")).toBeLessThanOrEqual(0);
+    await captureSettled(page, `transcription-chosen-away-${label}.png`);
+
+    await page.locator("[data-voice=sound]").click();
+    await page.locator("#send:enabled").waitFor();
+    // The laptop the chat is on could transcribe, and is never asked to.
+    expect(await asked(page, "transcription.start")).toEqual([]);
   }, size);
 }, 60_000);

@@ -32,7 +32,7 @@ beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
 /** The app over a cache an earlier visit filled. `live` devices answer. */
-async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serves = ["device.metrics"], cached = true, live = false } = {}) {
+async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serves = ["device.metrics"], cached = true, live = false, readAgo = 4000 } = {}) {
   page.setDefaultTimeout(15_000);
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: DEVICES } }));
   await mountLayout(page, body, { basePath });
@@ -42,7 +42,7 @@ async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serv
     history: "src/core/deviceMetricHistory.js",
     support: "src/core/deviceMethodSupport.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js", merge: "src/core/feedMerge.js",
   }, basePath);
-  await page.evaluate(async ({ devices, theme, hash, serves, cached, live, reading, projects }) => {
+  await page.evaluate(async ({ devices, theme, hash, serves, cached, live, readAgo, reading, projects }) => {
     const { app, cache, ring, rail, toolbar, contexts, metrics, support, records, feed, merge } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
     history.replaceState(null, "", hash);
@@ -50,7 +50,7 @@ async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serv
     app.App.devices = devices;
     if (serves) for (const { id } of devices) await support.rememberDeviceMethodSupport(id, serves);
     if (cached) {
-      await metrics.writeDeviceMetrics("workstation", reading, Date.now() - 4000);
+      await metrics.writeDeviceMetrics("workstation", reading, Date.now() - readAgo);
       await cache.writeCached(records.deviceProjectsAddress("workstation"), projects);
       const agent = (id, working) => ({ id, conversation_id: `c-${id}`, working });
       const run = { kind: "branch", run_id: "r1", entity_id: "r1", project_id: "docs", title: "Rewrite the guide", agents: [agent("a", true), agent("b", false)] };
@@ -77,7 +77,7 @@ async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serv
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { devices: DEVICES, theme, hash, serves, cached, live, reading, projects: PROJECTS });
+  }, { devices: DEVICES, theme, hash, serves, cached, live, readAgo, reading, projects: PROJECTS });
 }
 
 const OVERVIEW = "#/device/workstation/overview";
@@ -120,6 +120,20 @@ it.each(LOOKS)("shows the last readings in the menu and all of them on the overv
     expect(text).not.toMatch(/undefined|NaN|\b0%/);
     await expectFits(page, "#view, .device-dashboard, .device-dashboard *");
     await captureLayout(page, `device-overview-${width}-${theme}.png`);
+  }, { width, height: 900, hasTouch: width <= 760 });
+}, 60_000);
+
+it.each([390, 1280])("says an offline device's reading age once in the menu and on the overview at %s px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { theme: "dark", readAgo: 12 * 60_000 });
+    await openMenu(page);
+    const row = menuRow(page, "workstation");
+    await row.getByText("Last reading 12 min ago").waitFor();
+    expect((await row.textContent()).match(/min ago/g)).toHaveLength(1);
+    await captureLayout(page, `device-menu-offline-age-${width}.png`);
+    await page.locator('[data-device-overview="workstation"]').click();
+    await page.locator(".device-reading-age").getByText("Last reading 12 min ago").waitFor();
+    expect((await page.locator(".device-dashboard").innerText()).match(/min ago/g)).toHaveLength(1);
   }, { width, height: 900, hasTouch: width <= 760 });
 }, 60_000);
 

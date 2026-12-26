@@ -10328,7 +10328,8 @@ last `device.metrics` reading from the cache. While either is open and the page
 is visible, `deviceMetricsRefresh.js` asks each connected device again every five
 seconds and writes the answer to the cache; nothing is asked when both are shut.
 `deviceReadings.js` turns a reading into words. A number that was not measured
-is never shown as zero, and one older than a minute says how old it is. Whether
+is never shown as zero. One line gives the age of the newest reading, and a
+number says its own age only when it is over a minute older than that. Whether
 a bridge serves a method comes from the methods its last greeting named, kept
 per device by `deviceMethodSupport.js`.
 The overview adds every drive, the agents and workspaces counted off the cached

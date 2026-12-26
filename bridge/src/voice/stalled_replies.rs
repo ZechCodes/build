@@ -8,13 +8,13 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::{
     net::TcpStream,
-    time::{interval, sleep, timeout, Instant},
+    time::{interval, sleep, Instant},
 };
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
 use super::edgeinstant::tests::{begin_assistant, send};
 use super::ignored_speech::Session;
-use super::stalls::for_each_stall;
+use super::stalls::{for_each_stall, in_own_time};
 use super::{uplink::BLOCK_MS, wire::BLOCK_BYTES, BLOCK_SAMPLES};
 
 async fn pause(ms: u64) {
@@ -181,7 +181,7 @@ async fn a_second_interruption_waits_for_the_first() {
         assert_eq!(truncated(&mut session.model).await, ("item_1".into(), 20));
         assert_eq!(next_sound(&mut session).await, (3, 0, 1));
     };
-    timeout(Duration::from_secs(5), test).await.unwrap();
+    in_own_time(5, test).await;
 }
 
 /// The page counts what it was sent, the model what it said.
@@ -205,7 +205,7 @@ async fn an_interruption_after_dropped_sound_names_the_models_own_place() {
         let end = truncated(&mut session.model).await;
         assert_eq!(end, ("item_1".into(), said * BLOCK_MS));
     };
-    timeout(Duration::from_secs(5), test).await.unwrap();
+    in_own_time(5, test).await;
 }
 
 /// The events that came while the page took nothing are read at once after it.
@@ -221,7 +221,7 @@ async fn a_talkative_model_is_no_flood_after_a_stall() {
         talks_on(&mut session.model, 1100).await;
         assert_eq!(session.ending().await, "provider_unavailable");
     };
-    timeout(Duration::from_secs(5), test).await.unwrap();
+    in_own_time(5, test).await;
 }
 
 async fn talks_on(model: &mut WebSocketStream<TcpStream>, events: usize) {

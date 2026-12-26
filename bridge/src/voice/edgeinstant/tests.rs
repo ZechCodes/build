@@ -88,6 +88,8 @@ async fn accept_synthetic_provider(
 ) -> WebSocketStream<TcpStream> {
     readiness(listener, "200 OK").await;
     let (stream, _) = listener.accept().await.unwrap();
+    // Send every event at once, not only when the one before it is confirmed.
+    stream.set_nodelay(true).unwrap();
     let mut socket = accept_hdr_async(stream, ProviderUpgrade { busy: false })
         .await
         .unwrap();

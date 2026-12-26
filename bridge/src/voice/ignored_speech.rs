@@ -2,12 +2,16 @@
 //! drops one `response.create` for each reply that called functions, as the
 //! real one does.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::{io::DuplexStream, net::TcpStream, time::timeout};
+use tokio::{
+    io::DuplexStream,
+    net::TcpStream,
+    time::{timeout, Instant},
+};
 use tokio_tungstenite::{
     tungstenite::{protocol::Role, Message},
     WebSocketStream,

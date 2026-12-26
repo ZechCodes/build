@@ -25,7 +25,7 @@ pub(super) fn now_ms() -> i64 {
     let time = clock_gettime(CLOCK);
     let now = time.tv_sec * 1000 + time.tv_nsec / 1_000_000;
     #[cfg(test)]
-    let now = now + tests::SLEPT_MS.get();
+    let now = tests::own_ms().unwrap_or(now) + tests::SLEPT_MS.get();
     now
 }
 
@@ -103,10 +103,18 @@ fn page_ms(at: u64) -> i64 {
 pub(super) mod tests {
     use super::*;
     use std::cell::Cell;
+    use tokio::time::Instant;
 
     thread_local! {
         /// How long the bridge's computer has slept, for the sessions of this thread.
         pub(in crate::voice) static SLEPT_MS: Cell<i64> = const { Cell::new(0) };
+        /// When a test of this thread began that has its own time.
+        pub(in crate::voice) static OWN_TIME: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn own_ms() -> Option<i64> {
+        let passed = OWN_TIME.get()?.elapsed().as_millis();
+        Some(1_000_000 + i64::try_from(passed).unwrap())
     }
 
     /// A page whose clock is this far behind the bridge's, and its line there

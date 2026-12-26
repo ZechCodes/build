@@ -8,11 +8,15 @@ use futures_util::{future::join_all, StreamExt};
 use serde_json::{json, Value};
 use tokio::{
     net::TcpStream,
-    time::{sleep, timeout},
+    task::yield_now,
+    time::{advance, sleep, timeout, Instant},
 };
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
-use super::{ignored_speech::Session, page_clock::tests::SLEPT_MS};
+use super::{
+    ignored_speech::Session,
+    page_clock::tests::{OWN_TIME, SLEPT_MS},
+};
 
 const BLOCK_MS: i64 = 40;
 const LATE: u8 = 11;
@@ -20,7 +24,30 @@ const LIVE: u8 = 29;
 
 pub(super) async fn for_each_stall<T: From<u16>, F: Future<Output = ()>>(test: impl Fn(T) -> F) {
     let all = join_all([500, 1000, 2000, 3000].map(|ms| test(ms.into())));
-    timeout(Duration::from_secs(15), all).await.unwrap();
+    in_own_time(15, all).await;
+}
+
+/// Run a test in its own time, which goes on once everybody has done what there
+/// is to do. So nobody is late on a slow computer. Tokio's own way to skip time
+/// doesn't wait for what is on its way through a socket.
+pub(super) async fn in_own_time<T>(seconds: u64, test: impl Future<Output = T>) -> T {
+    tokio::time::pause();
+    OWN_TIME.set(Some(Instant::now()));
+    let time_goes_on = async {
+        loop {
+            // One message may lead to the next, over several sockets.
+            for _ in 0..8 {
+                yield_now().await;
+            }
+            advance(Duration::from_millis(1)).await;
+        }
+    };
+    let done = tokio::select! {
+        done = timeout(Duration::from_secs(seconds), test) => done.unwrap(),
+        () = time_goes_on => unreachable!(),
+    };
+    OWN_TIME.set(None);
+    done
 }
 
 async fn pause(ms: i64) {
@@ -130,7 +157,7 @@ async fn voice_ends_and_says_so_when_the_sound_stays_late() {
         assert_eq!(next_heard(&mut session.model).await, Some(1));
         assert_eq!(next_heard(&mut session.model).await, None);
     };
-    timeout(Duration::from_secs(15), test).await.unwrap();
+    in_own_time(15, test).await;
 }
 
 #[tokio::test]
@@ -146,7 +173,7 @@ async fn sound_from_before_the_bridge_slept_is_not_heard_after_it() {
         SLEPT_MS.set(0);
         assert_eq!(heard_until(&mut session.model, LIVE).await, [1]);
     };
-    timeout(Duration::from_secs(5), test).await.unwrap();
+    in_own_time(5, test).await;
 }
 
 /// A page from before the clock is served as it was.
@@ -169,7 +196,7 @@ async fn an_earlier_page_gives_no_time_and_must_leave_nothing_out() {
         session.speak(LIVE).await;
         assert_eq!(session.ending().await, "protocol");
     };
-    timeout(Duration::from_secs(5), test).await.unwrap();
+    in_own_time(5, test).await;
 }
 
 /// The clock comes once, and before any sound.
@@ -184,5 +211,5 @@ async fn a_page_has_a_clock_from_the_start_or_not_at_all() {
             .await;
         assert_eq!(session.ending().await, "protocol");
     };
-    timeout(Duration::from_secs(5), test).await.unwrap();
+    in_own_time(5, test).await;
 }

@@ -15,6 +15,7 @@ use super::{
     end_turn_tests::{print, run_wire_probe, ProbedModel},
     ignored_speech::Session,
     page_clock::tests::SLEPT_MS,
+    stalls::in_own_time,
     uplink::BLOCK_MS,
 };
 
@@ -120,7 +121,7 @@ impl Talk {
 }
 
 async fn within(test: impl Future<Output = ()>) {
-    timeout(Duration::from_secs(10), test).await.unwrap();
+    in_own_time(10, test).await;
 }
 
 #[tokio::test]

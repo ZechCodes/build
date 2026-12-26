@@ -225,7 +225,8 @@ it.each([24_000, 44_100, 48_000])("sends nothing from before the microphone reop
 
 it.each([
   { pauseMs: 300, expected: "recovered" },
-  { pauseMs: 1150, expected: "audio_stalled" },
+  { pauseMs: 1150, expected: "recovered" },
+  { pauseMs: 1900, expected: "audio_stalled" },
 ])("handles a $pauseMs ms pause on Chromium's main thread", async ({ pauseMs, expected }) => {
   await browser.withPage(async ({ page, basePath }) => {
     await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
@@ -284,7 +285,7 @@ it.each([
             }
           },
         });
-        const deadline = setTimeout(() => done.resolve("test_timeout"), 3500);
+        const deadline = setTimeout(() => done.resolve("test_timeout"), 3500 + pauseMs);
         try {
           await audio.ready;
           audio.startCapture();

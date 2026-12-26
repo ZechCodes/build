@@ -165,8 +165,11 @@ it("shows metrics without a list of projects in the device's dialog", () => sess
   await page.locator('[data-reading="cpu"]').waitFor();
   await page.locator(".device-dialog").getByText("1 agent running · 1 workspace").waitFor();
   expect(await page.locator(".device-dialog").textContent()).not.toMatch(/Docs|Engine/);
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((animation) => animation.effect.getTiming().iterations !== Infinity)
+    .map((animation) => animation.finished.catch(() => {}))));
   await captureLayout(page, "device-metrics-1440.png");
-}, { width: 1440, height: 900 }), 30_000);
+}, { width: 1440, height: 1500 }), 30_000);
 
 it("sends the old link to a device's list to its settings", () => session.withPage(async ({ page, basePath }) => {
   await openApp(page, basePath, { hash: "#/device/workstation/projects" });

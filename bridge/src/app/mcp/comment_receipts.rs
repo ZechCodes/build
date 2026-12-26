@@ -3,12 +3,13 @@
 use super::ControlPlane;
 use crate::app::comment_reads::CommentReads;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub(super) struct Reader {
     agent: String,
     name: String,
     project: String,
-    pub(super) confirm_output: bool,
+    confirm_output: bool,
 }
 
 impl Reader {
@@ -29,15 +30,22 @@ impl Reader {
         })
     }
 
-    pub(super) fn pending(self, reply: &Value) -> Option<Pending> {
+    pub(super) fn sent(self, reply: &Value, reads: &CommentReads) -> Option<Pending> {
         if reply["ok"] != true {
             return None;
         }
         let evidence = evidence(&reply["result"])?;
-        Some(Pending {
+        let pending = Pending {
             reader: self,
             evidence,
-        })
+        };
+        if pending.reader.confirm_output {
+            Some(pending)
+        } else {
+            // Older clients expose only successful socket handoff.
+            pending.delivered(reads);
+            None
+        }
     }
 }
 
@@ -49,7 +57,7 @@ pub(super) struct Pending {
 
 enum Evidence {
     Full { task: String, ids: Vec<String> },
-    Excerpts(Vec<(String, String, String)>),
+    Excerpts(BTreeMap<String, Vec<(String, String)>>),
 }
 
 impl Pending {
@@ -60,14 +68,13 @@ impl Pending {
                 reads.record(&reader.project, &task, &reader.agent, &reader.name, ids)
             }
             Evidence::Excerpts(rows) => {
-                for (task, id, text) in rows {
-                    reads.record_text(
+                for (task, excerpts) in rows {
+                    reads.record_excerpts(
                         &reader.project,
                         &task,
                         &reader.agent,
                         &reader.name,
-                        &id,
-                        &text,
+                        excerpts,
                     );
                 }
             }
@@ -107,27 +114,33 @@ fn full_body_id(row: &Value, key: &str) -> Option<String> {
 // The worker compares these strings with the source comment. An alert can
 // carry just the first line or custom text. A reply quote can be shortened.
 fn excerpts(result: &Value) -> Option<Evidence> {
-    let mut rows: Vec<_> = result["alerts"]
+    let mut rows = BTreeMap::<String, Vec<(String, String)>>::new();
+    for alert in result["alerts"]
         .as_array()
         .into_iter()
         .flatten()
         .chain(result.get("alert"))
-        .filter_map(|alert| {
-            let source = &alert["source"];
-            Some((
-                source["task_id"].as_str()?.into(),
-                source["comment_id"].as_str()?.into(),
-                alert["text"].as_str()?.into(),
-            ))
-        })
-        .collect();
+    {
+        let source = &alert["source"];
+        if let (Some(task), Some(id), Some(text)) = (
+            source["task_id"].as_str(),
+            source["comment_id"].as_str(),
+            alert["text"].as_str(),
+        ) {
+            rows.entry(task.into())
+                .or_default()
+                .push((id.into(), text.into()));
+        }
+    }
     let comment = &result["comment"];
     if let (Some(task), Some(id), Some(text)) = (
         comment["task_id"].as_str(),
         comment["reply_to"].as_str(),
         comment["reply_quote"]["excerpt"].as_str(),
     ) {
-        rows.push((task.into(), id.into(), text.into()));
+        rows.entry(task.into())
+            .or_default()
+            .push((id.into(), text.into()));
     }
     (!rows.is_empty()).then_some(Evidence::Excerpts(rows))
 }

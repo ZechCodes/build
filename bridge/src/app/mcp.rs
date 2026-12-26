@@ -380,15 +380,7 @@ pub(in crate::app) async fn handle_done_stream(
             {
                 break;
             }
-            let Some(reader) = reader else { continue };
-            let confirm = reader.confirm_output;
-            if let Some(read) = reader.pending(&response) {
-                if confirm {
-                    pending = Some(read);
-                } else {
-                    read.delivered(&plane.comment_reads);
-                }
-            }
+            pending = reader.and_then(|reader| reader.sent(&response, &plane.comment_reads));
         }
     }
 }

@@ -1,4 +1,4 @@
-import playIcon from "lucide-static/icons/play.svg?raw";
+import startVoiceIcon from "./startVoice.svg?raw";
 import micIcon from "lucide-static/icons/mic.svg?raw";
 import micOffIcon from "lucide-static/icons/mic-off.svg?raw";
 import handIcon from "lucide-static/icons/hand.svg?raw";
@@ -21,7 +21,7 @@ const stopHtml = '<span class="voice-stop-square" aria-hidden="true"></span>';
 function controlsHtml(phone) {
   const pressed = 'aria-pressed="false"';
   return `${phone ? ignoredHtml : ""}<div class="voice-controls" role="group" aria-label="Voice agent">
-    ${button("start", "Start voice", playIcon)}
+    ${button("start", "Start voice", startVoiceIcon)}
     ${button("error", "Voice session ended. Show details", alertIcon, 'aria-haspopup="dialog" hidden')}
     <div class="voice-active" hidden>
       ${phone ? "" : ignoredHtml}

@@ -46,10 +46,13 @@ it("shows the recipient and exact message, with Cancel focused and Send message 
       for (const theme of ["dark", "light"]) {
         await page.evaluate(theme => window.__layoutModules.theme.applyTheme(theme), theme);
         await page.evaluate(() => document.fonts.ready);
+        const cancel = await page.locator("[data-voice-cancel]").boundingBox();
+        const send = await page.locator("[data-voice-choice]").boundingBox();
+        const footer = await page.locator(".voice-action-preview .row").boundingBox();
+        expect(send.x).toBeGreaterThan(cancel.x + cancel.width);
+        expect(send.x + send.width).toBeCloseTo(footer.x + footer.width);
+        expect(send.y).toBe(cancel.y);
         await captureLayout(page, `message-${width}-${theme}.png`);
-        if (width === 1280 && process.env.BUILD_LAYOUT_SCREENSHOTS) await page.screenshot({
-          path: `${process.env.BUILD_LAYOUT_SCREENSHOTS}/desktop-${theme}.png`, clip: { x: 352, y: 208, width: 576, height: 384 },
-        });
       }
     }
     const dialog = page.getByRole("dialog");
@@ -96,6 +99,7 @@ it("keeps the buttons visible while reading to the end of a long message or verd
         await page.evaluate(plan => window.showPreview(plan), message(text));
         await page.waitForSelector("[data-voice-cancel]:focus");
         expect(await page.locator(".voice-action-text").textContent()).toBe(text);
+        if (width === 320) await captureLayout(page, `long-${theme}.png`);
         await checkScroll(page);
         await page.keyboard.press("Escape");
         expect(await page.evaluate(() => window.answer)).toBe(false);
@@ -108,6 +112,7 @@ it("keeps the buttons visible while reading to the end of a long message or verd
       });
     }, text);
     await page.waitForSelector("[data-confirm-cancel]:focus");
+    await captureLayout(page, "verdict-320.png");
     await checkScroll(page);
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => window.answer)).toEqual({ confirmed: false });
@@ -124,10 +129,33 @@ it("distinguishes same-named agents and returns the selected destination at 320p
     await page.evaluate(choices => window.showPreview({ title: "Choose what to open", choices }), choices);
     await page.waitForSelector("[data-voice-cancel]:focus");
     await checkScroll(page);
+    await captureLayout(page, "agents-320.png");
     const last = page.locator("[data-voice-choice]").last();
     expect(await last.locator("[data-harness-icon=codex]").count()).toBe(1);
     expect(await last.innerText()).toContain(choices[7].qualified.slice(choices[7].name.length + 3));
     await last.click();
     expect(await page.evaluate(() => window.answer)).toEqual(choices[7]);
+  }, { width: 320, height: 480 });
+}, 30000);
+
+it("separates the text to send from its context on a narrow phone", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await setup(page, basePath);
+    for (const plan of [
+      { title: "Create a task", target: "Build · the-beast", confirmLabel: "Create task",
+        taskTitle: "Retry uploads", message: "Show progress during each retry." },
+      { title: "Answer a request", target: "#12 Retry uploads · Build · the-beast", confirmLabel: "Send answer",
+        question: "How many times should I retry?", answerLabel: "Selected · Three", message: "Retry up to three times." },
+    ]) {
+      await page.evaluate(plan => window.showPreview(plan), plan);
+      await page.waitForSelector("[data-voice-cancel]:focus");
+      const dialog = page.getByRole("dialog");
+      expect(await dialog.locator(".voice-action-text").textContent()).toBe(plan.message);
+      expect(await dialog.locator(".sub").first().textContent()).toBe(plan.target);
+      expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await captureLayout(page, plan.taskTitle ? "task-320.png" : "answer-320.png");
+      await page.keyboard.press("Enter");
+      expect(await page.evaluate(() => window.answer)).toBe(false);
+    }
   }, { width: 320, height: 480 });
 }, 30000);

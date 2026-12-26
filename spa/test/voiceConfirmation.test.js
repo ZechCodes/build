@@ -295,7 +295,6 @@ it("shows the full verdict and pending comments, keeps Cancel focused and traps 
   await expect(answer).resolves.toEqual({ confirmed: false });
 });
 
-
 it("previews option messages in delivery order and the words of legacy replies separately", async () => {
   const options = [{ id: "green", label: "Green", message: "Use green for <headers>." }, { id: "blue", label: "Blue" }];
   const row = { key: "1", author: "agent", qualified: "#1 Colors · Build · Studio", text: "Pick colors." };

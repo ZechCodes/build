@@ -679,7 +679,6 @@ esac
 mod real_rift_tests {
     use super::*;
     use crate::isolation::{IsolationBackend, RiftBackend};
-    use std::process::Command;
 
     fn executable() -> PathBuf {
         let path = PathBuf::from(std::env::var_os("BUILD_TEST_RIFT").unwrap());
@@ -688,7 +687,7 @@ mod real_rift_tests {
     }
 
     fn run(executable: &Path, database: &Path, args: &[&std::ffi::OsStr]) {
-        let output = Command::new(executable)
+        let output = crate::core_dump::command(executable)
             .current_dir(database.parent().unwrap())
             .arg("--database")
             .arg(database)

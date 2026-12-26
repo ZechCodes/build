@@ -89,7 +89,7 @@ class DoryMode:
     def __init__(self, to_app, _, note, helpers):
         self.note, self.helpers = note, helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers.hear)
-        self.voice = Voice(self.line, helpers.speak)
+        self.voice = Voice(self.line, helpers.speak, note)
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
@@ -449,7 +449,7 @@ class DoryMode:
     def say(self, r, text, reply=None):
         async def gate():
             while not self.may_speak(r): await asyncio.sleep(TICK / 2)
-        return self.voice.say(text, reply, gate, lambda: self.sounded(r))
+        return self.voice.say(text, reply, gate, lambda heard_at: self.sounded(r, heard_at))
 
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
@@ -457,8 +457,7 @@ class DoryMode:
         if not r.changed and not r.by_app and D.wants_change(r.text) and D.claims(sentence): reply.held.append(sentence)
         else: reply.sayings.append(self.say(r, sentence, reply))
 
-    def sounded(self, r):
-        now = time.monotonic()
+    def sounded(self, r, now):
         self.close_request(r)
         if not r.heard_at:
             r.now_doing(None)

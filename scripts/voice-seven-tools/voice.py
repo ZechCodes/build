@@ -1,9 +1,11 @@
 """Says one sentence after another, and knows how much of each was heard."""
 import asyncio, time
 
-from line import RATE
+from gaps import Gaps, waits, whole
+from line import BLOCK, RATE
 
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
+LEAD = 3   # Blocks of silence before a reply. The app plays the first block as soon as it has it, so what is late falls into these, and the speech model gets ahead.
 
 
 class Saying:
@@ -22,8 +24,9 @@ class Saying:
 
 
 class Voice:
-    def __init__(self, line, speak):
-        self.line, self.speak = line, speak
+    def __init__(self, line, speak, note=lambda event, **facts: None):
+        self.line, self.speak, self.note = line, speak, note
+        self.gaps = Gaps()     # In this turn's sound.
         self.waiting, self.now, self.lately = [], None, []   # `lately`: what this turn has said, newest last.
         self.news, self.ended_at = asyncio.Event(), 0.0
         self.talking = asyncio.create_task(self.talk())
@@ -35,7 +38,7 @@ class Voice:
     def busy(self): return bool(self.playing or self.waiting or self.now)
 
     def say(self, text, message=None, gate=None, first=None):
-        """`gate()` is waited for before the sentence begins; `first()` is called when its first sound goes out."""
+        """`gate()` is waited for before the sentence begins; `first(at)` is called when its first sound goes out, to be heard at `at`."""
         saying = Saying(text, self.speak(text), message, gate, first)
         self.waiting.append(saying)
         self.news.set()
@@ -54,16 +57,24 @@ class Voice:
 
     async def play(self, saying):
         if saying.gate and not self.playing: await saying.gate()
-        async for piece in saying.sound:
+        async for piece, waited in waits(whole(saying.sound)):
+            if not self.playing: await self.line.play(bytes(LEAD * BLOCK * 2))
             begins = saying not in self.lately
             if begins: self.lately = [*self.lately[-8:], saying]
+            self.gaps.piece(self.line.until - time.monotonic(), waited, not begins)
             await self.line.play(piece)
             if begins:
                 saying.turn, saying.at = self.line.turn, self.line.turn.samples - len(piece) // 2
-                if saying.first: saying.first()
+                if saying.first: saying.first(self.line.until - len(piece) / 2 / RATE)
         saying.whole = True
 
+    def played(self):
+        """The turn is over."""
+        gaps, self.gaps = self.gaps, Gaps()
+        if gaps.pieces: self.note("played", **gaps.facts())
+
     async def end_turn(self):
+        self.played()
         self.ended_at = time.monotonic()
         await self.line.finish()
 
@@ -72,6 +83,7 @@ class Voice:
         turn, cut = self.line.turn, [s for s in (self.now, *self.waiting) if s]
         cut = [s for s in self.lately if s.turn is turn and turn and s not in cut] + cut
         self.talking.cancel()
+        self.played()
         for saying in cut: saying.sound.stop()
         self.waiting, self.now, self.ended_at = [], None, time.monotonic()
         stopped = self.line.stop(by_app)

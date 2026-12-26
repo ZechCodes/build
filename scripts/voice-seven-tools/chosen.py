@@ -34,7 +34,7 @@ class Chosen:
     def is_the_one(self, name, sent):
         """Does the name mean the agent that a message went to?"""
         agent, device = self.agent_and_device(name)
-        return bool(agent) and letters(agent) == letters(sent["agent"]) and device in (None, sent.get("device"))
+        return bool(agent) and letters(agent) == letters(sent["agent"]) and (not device or device == sent.get("device"))
 
     def the_project_agent(self, r):
         """The one of the request before this one, or that of the open project, or the last one there was."""

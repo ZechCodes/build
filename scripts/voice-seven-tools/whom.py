@@ -11,6 +11,7 @@ WHO = r"(?!(?:me|us|for|about|if|whether|what|how)\b)(?:(?:the|my|an?) )?[\w#'-]
 LEAD = r"(?:(?:and|so|now|then|okay|ok|well|yes|no|please|just|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and) )*"
 # "Let Mira know that lunch is ready", as far as the message itself.
 PASSED_ON = re.compile(rf"\W*{LEAD.replace(' )*', r'[, ]+)*')}(?:let (?P<let>{WHO}) know(?: that)?|tell (?P<told>{WHO}) (?:that|to)),? (?P<rest>\S.*)", re.I | re.S)
+LET_THEM_KNOW = re.compile(r"\W*let (?:me|them|him|her|it) know(?: that)?,? (?P<rest>\S.*)", re.I | re.S)
 A_NOTE = r"(?:a |an? new |another )?(?:message|note)"
 SAYING = r"(?:that|saying|to say|asking|telling (?:it|him|her|them)) [\w#]"
 MESSAGE = re.compile(rf"{LEAD}(?:(?:tell|ask|message) (?P<told>{WHO}) {WHAT}|let (?P<let>{WHO}) know [\w#]"
@@ -167,7 +168,8 @@ def right_name(name, words, side, sent):
 def repeated(text, words):
     """The message itself, when the text of one begins with the request to pass it on; None if it doesn't."""
     found, asked = PASSED_ON.fullmatch(text), MESSAGE.match(in_line(words))
-    if not found or not asked or letters(found["let"] or found["told"]) != letters(given(asked)): return None
+    if asked and asked["let"] and (short := LET_THEM_KNOW.fullmatch(text)): found = short
+    elif not found or not asked or letters(found["let"] or found["told"]) != letters(given(asked)): return None
     return found["rest"][0].upper() + found["rest"][1:]
 
 

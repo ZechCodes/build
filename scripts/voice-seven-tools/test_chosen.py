@@ -65,6 +65,15 @@ class Chosen(Conversation):
             await self.ask(words)
             self.assertEqual(self.told()[-1]["text"], text)
 
+    async def test_nor_does_it_when_it_says_them_or_me(self):
+        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
+        self.replies["twice"] = 'send("Paper Mill", "Let me know that I had to say it twice.")'
+        await self.ask("Let Paper Mill know that I had to say it twice.")
+        self.assertEqual(self.told()[-1]["text"], "I had to say it twice.")
+        self.replies["done"] = 'send("Paper Mill", "Let me know that it is done.")'
+        await self.ask("Tell Paper Mill to let me know that it is done.")
+        self.assertEqual(self.told()[-1]["text"], "Let me know that it is done.")
+
     async def test_a_message_to_be_passed_on_stays_whole(self):
         self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
         self.replies["pass"] = 'send("Paper Mill", "Tell Mira that lunch is ready.")'
@@ -76,3 +85,11 @@ class Chosen(Conversation):
         await asyncio.sleep(.8)  # Longer than an echo takes.
         await self.ask("I mean the project agent for Quince on Attic.")
         self.assertEqual((self.helpers.spoken[-1], len(self.told())), ("Yes, it went to the project agent for Quince on Attic.", 2))
+
+    async def test_an_agent_with_only_its_name_can_be_named_again_too(self):
+        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill", "device": "Attic"}}
+        self.replies["Tell Paper"] = 'send("Paper Mill", "The tests broke.")'
+        await self.ask("Tell Paper Mill that the tests broke.")
+        await asyncio.sleep(.8)
+        await self.ask("I mean Paper Mill.")
+        self.assertEqual((self.helpers.spoken[-1], len(self.told())), ("Yes, it went to Paper Mill on Attic.", 1))

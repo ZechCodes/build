@@ -13,6 +13,7 @@ class OwnWords(unittest.TestCase):
         self.check("Let Mira know that I had to say everything twice.", "You had to say everything twice.", "I had to say everything twice.")
         self.check("Tell Mira that the sound stops when I walk around my house.", "The sound stops when you walk around your house.", "The sound stops when I walk around my house.")
         self.check("Tell Mira I was out all day.", "You were out all day.", "I was out all day.")
+        self.check("I tried it and it's a lot better, can you pass that on to Mira?", "You're a lot better.", "It's a lot better.")
 
     def test_whom_the_message_is_for_becomes_you(self):
         self.check(TRY, "You're going to try the new version and let me know what you find.", "I'm going to try the new version and let you know what I find.")

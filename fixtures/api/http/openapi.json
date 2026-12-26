@@ -31959,6 +31959,7 @@
                       "ok": true,
                       "result": {
                         "settled": "The first part.",
+                        "settled_samples": 36000,
                         "partial": "The next",
                         "done": false
                       }
@@ -32309,6 +32310,7 @@
                       "ok": true,
                       "result": {
                         "settled": "The first part. The next part.",
+                        "settled_samples": 56000,
                         "partial": "",
                         "done": true
                       }

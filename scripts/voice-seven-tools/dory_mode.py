@@ -326,13 +326,22 @@ class DoryMode:
         finally: self.report(r)
 
     def by_itself(self, r):
-        """The only thing asked for is to open a task by its number, so Dory needn't be asked."""
+        """The user only asked for silence, or to open a task by its number, so Dory needn't be asked."""
+        if D.only_stop(r.text): return self.go_quiet(r)
         asked = r.runs == 1 and D.OPEN_NUMBER.fullmatch(r.text)
         if not asked: return None
         reply = self.new_reply(r)
         call = self.call(r, reply, f'open("#{asked[2]}", "{(asked[1] or "task").lower()}")')
         reply.put()
         return reply, [call]
+
+    def go_quiet(self, r):
+        """Dory would sooner begin again with what was stopped."""
+        self.unwanted(None)
+        reply = self.new_reply(r)
+        reply.sayings.append(self.say(r, "Okay.", reply))
+        reply.put()
+        return reply, []
 
     def wanted(self): return [call for call in self.memory.pending() if call.wanted]
 

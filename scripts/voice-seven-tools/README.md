@@ -1,6 +1,6 @@
 # Voice with seven tools
 
-A trial for #2016: who should act on what is said to Build? A small program sits between Build's bridge and
+A trial for #2016 and #2020: who should talk, and who should act on what is said to Build? A small program sits between Build's bridge and
 EdgeIn's server and lets you choose. The bridge and the app don't change and don't know it is there.
 
 | Mode | Who talks | Who acts |
@@ -8,8 +8,9 @@ EdgeIn's server and lets you choose. The bridge and the app don't change and don
 | EdgeIn today | EdgeIn | EdgeIn, with Build's 18 tools. Everything is passed on unchanged. |
 | EdgeIn, 7 tools | EdgeIn | EdgeIn, with seven simpler tools (`seven_tools.py`) |
 | Needle | EdgeIn, with no tools | Parakeet hears the same sound, and Needle picks one of the seven tools (`needle_mode.py`) |
+| Dory | A small speech model | Parakeet hears, and Dory answers and uses the seven tools (`dory_mode.py`). EdgeIn isn't used. |
 
-Both new modes turn the seven tools into Build's own with `build_side.py`. The app still checks every call, so Always, Ask and Never
+The three new modes turn the seven tools into Build's own with `build_side.py`. The app still checks every call, so Always, Ask and Never
 work as they do today.
 
 ## Files
@@ -20,6 +21,11 @@ work as they do today.
 - `needle_mode.py`: the Needle mode. `needle_words.py` holds what it knows about wording, and what EdgeIn is told.
 - `ears.py` (Parakeet) and `needle.py`: the two helpers of the Needle mode. `sandbox.sh` runs them on the processor, with no
   network, no home folder and nothing to write to.
+- `dory_mode.py`: the Dory mode. `dory_words.py` holds what Dory is told and what the mode knows about wording, `dory_calls.py` how
+  Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py` decides when the
+  user is talking, `voice.py` keeps track of what was heard of a reply, and `line.py` is the bridge's side of the conversation.
+- `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox. `helpers.py` starts and watches the helpers.
+- `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
 
 In the Needle mode a message or change waits until EdgeIn has finished talking. If the user speaks and its question on screen goes
 away all the same, EdgeIn says that it isn't sure whether it was sent: only the page knows if Approve had just been pressed. It is
@@ -28,11 +34,16 @@ without being asked for. A lookup that is talked over is made again, and a resul
 silence in the middle of a sentence counts as a mute, so what was being said is dropped; when sound comes back, EdgeIn says once
 that it didn't catch that.
 
+In the Dory mode only words start a turn, never noise. Dory begins at the first short pause, and more words extend the request. A
+message or change waits for 1.6 seconds of quiet. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was
+heard. If nothing has been heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working, the
+conversation ends. Choosing the mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
+
 Neither sound nor words are kept. `log.jsonl` in the state folder holds times, tool names and outcomes.
 
 ## Setting up, switching over and going back
 
-    ./setup.sh          # about 2.5 GB in ~/.local/share/build-voice-seven-tools; half a minute; doesn't touch the live voice
+    ./setup.sh          # about 8 GB in ~/.local/share/build-voice-seven-tools; about a minute; doesn't touch the live voice
     ./switch-over.sh    # EdgeIn restarts, about half a minute; the bridge doesn't
     ./go-back.sh        # as it was before; EdgeIn restarts again
 
@@ -42,6 +53,33 @@ is "EdgeIn today" until another is chosen, and the choice is kept. After a resta
 The voice lab's own files stay as they are. `switch-over.sh` stops `build-voice-lab` and starts `build-voice-model` (the same model in
 the same sandbox, without its port) and `build-voice-modes` (the program, with the port). They run from the copy that `setup.sh` made.
 After a change here, run `setup.sh`, then `systemctl --user restart build-voice-modes` when nobody is talking.
+
+## Dory and its llama.cpp
+
+`setup.sh` copies them from `~/.cache/build-voice-seven-tools/dory`, or from the folder in `DORY_FROM`, and checks them against
+`dory.sha256`. The folder holds `dory.gguf` and `lib/`, and they were made like this:
+
+- **llama.cpp**, commit `c7a2009584dce855eb7dece379010e89f1ceb521` of the branch `nemotron-academia` in
+  `github.com/shan18/llama.cpp` (pull request 32766 of llama.cpp), built with `-DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON` and CUDA 12.
+  `lib/` is `llama-server` with its libraries and CUDA's `libcudart`, `libcublas` and `libcublasLt`.
+- **Dory**: `NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16.gguf` from `huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF`, revision
+  `a08b6fd522cfca5b2a5d63cb075073da944125c9` (sha256 `9cbc59e3100d768affe4372fb0cc5cbc2ed28c3e19529171aadd254f344ccd17`), made
+  smaller with `llama-quantize BF16.gguf dory.gguf Q5_K_M 6`.
+
+On 28 requests the 5-bit model chose as well as the 8-bit one (27 right) and was a little faster. With one loop instead of two, only
+22 were right.
+
+## Licences
+
+| What | Licence |
+|---|---|
+| Dory 2.0 4B | OpenMDW 1.1 (`openmdw.ai/license/1-1`) |
+| llama.cpp | MIT |
+| Pocket TTS, the program | MIT |
+| Pocket TTS, the model | CC BY 4.0. Its page forbids some uses, such as imitating a real person without their consent. |
+| The voice "Alba", by Alba MacKenna | CC BY 4.0 |
+
+Before any of this goes out with Build, CUDA's libraries need a look too: NVIDIA's own licence covers them.
 
 ## Trying it without touching the live voice
 

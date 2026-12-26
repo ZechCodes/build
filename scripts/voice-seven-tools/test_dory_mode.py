@@ -330,6 +330,14 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("ten", self.remembered())
         self.assertIn("The user interrupted you after", self.last_read())
 
+    async def test_asked_only_to_stop_it_does_not_begin_again(self):
+        await self.begin_reply()
+        read = len(self.helpers.read)
+        await self.hear("Wait, stop.", True)
+        await self.until(lambda: self.helpers.spoken[-1] == "Okay.")
+        self.assertEqual((self.stops, len(self.helpers.read)), (1, read))
+        self.assertIn("did not hear the rest", self.remembered())
+
     async def test_a_hum_during_a_reply_does_not_stop_it(self):
         await self.begin_reply()
         await self.hear("Mm-hm.", True)
@@ -414,6 +422,12 @@ class Words(unittest.TestCase):
             self.assertTrue(D.wants_change(words), words)
         for words in ("What was Ann's last message?", "What did Ann say last?", "Tell me about task 12", "Let me know who's working", "What's waiting for me to approve?"):
             self.assertFalse(D.wants_change(words), words)
+
+    def test_what_only_asks_for_silence(self):
+        for words in ("Wait, stop.", "Stop.", "Okay, stop talking.", "Hold on a second.", "That's enough, thanks.", "Hang on"):
+            self.assertTrue(D.only_stop(words), words)
+        for words in ("Stop the tests.", "Wait, which one?", "Tell it to stop.", "Hang on, who's working right now?", "Okay.", "No.", "Hey.", "Please.", "No, thanks."):
+            self.assertFalse(D.only_stop(words), words)
 
     def test_what_claims_to_be_done(self):
         for sentence in ("I've sent it.", "I told Ann."): self.assertTrue(D.claims(sentence), sentence)

@@ -1,10 +1,12 @@
 #!/usr/bin/bash
-# setup.sh — puts the program, its two helpers and their models in one folder, ready for switch-over.sh.
-# Needs uv, curl, unzip, bwrap and about 2.5 GB. Can be run again; what is already there and right is kept. It doesn't touch the live voice.
+# setup.sh — puts the program, its helpers and their models in one folder, ready for switch-over.sh.
+# Needs uv, curl, unzip, bwrap and about 8 GB. Can be run again; what is already there and right is kept. It doesn't touch the live voice.
+# Dory and its llama.cpp are made beforehand, as the README says, and copied from DORY_FROM.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 into=${VOICE_MODELS:-$HOME/.local/share/build-voice-seven-tools}
-mkdir -p "$into/engine" "$into/program" "$into/state"; into=$(readlink -f -- "$into"); chmod 700 "$into/state"
+dory_from=${DORY_FROM:-$HOME/.cache/build-voice-seven-tools/dory}
+mkdir -p "$into/engine" "$into/speech-model" "$into/program" "$into/state"; into=$(readlink -f -- "$into"); chmod 700 "$into/state"
 
 fetch() {  # fetch FILE SHA256 ADDRESS
   if [[ -f $1 ]] && echo "$2  $1" | sha256sum -c --status; then return; fi
@@ -21,42 +23,64 @@ environment() {  # environment NAME, with the versions that requirements-NAME.tx
   # Read by every start of this Python, and before anything is installed: usage counts stay off.
   echo 'import os; os.environ.update(CACTUS_TELEMETRY="0", DO_NOT_TRACK="1", HF_HUB_DISABLE_TELEMETRY="1")' \
     > "$("$python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/aa_no_tracking.pth"
-  local cpu; cpu=$(grep '+cpu$' "$want" || :)
-  [[ -z $cpu ]] || uv pip install -q --compile-bytecode --python "$python" --no-deps --default-index https://download.pytorch.org/whl/cpu $cpu
+  local cpu; mapfile -t cpu < <(grep '+cpu$' "$want")
+  (( ${#cpu[@]} == 0 )) || uv pip install -q --compile-bytecode --python "$python" --no-deps --default-index https://download.pytorch.org/whl/cpu "${cpu[@]}"
   uv pip install -q --compile-bytecode --python "$python" --no-deps -r <(grep -v '+cpu$' "$want")
   cp "$want" "$made"
+}
+
+dory() {  # The model and llama.cpp, if they are the ones that dory.sha256 names
+  local sums=$here/dory.sha256 new=$into/dory.new
+  if [[ -d $into/dory ]] && (cd "$into/dory" && sha256sum -c --status "$sums" 2>/dev/null); then return; fi
+  [[ -f $dory_from/dory.gguf ]] || { echo "Dory isn't in $dory_from. The README says how to make it." >&2; exit 1; }
+  rm -rf "$new"; mkdir -p "$new"
+  cp -L --reflink=auto "$dory_from/dory.gguf" "$new/"
+  cp -a --reflink=auto "$dory_from/lib" "$new/"
+  (cd "$new" && sha256sum -c --quiet "$sums") || { rm -rf "$new"; echo "Dory in $dory_from isn't the one it was. Nothing was kept." >&2; exit 1; }
+  rm -rf "$into/dory"; mv "$new" "$into/dory"
 }
 
 pids=()
 environment needle & pids+=($!)
 environment ears & pids+=($!)
+environment speech & pids+=($!)
+dory & pids+=($!)
 fetch "$into/engine/needle3.cact" c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38 \
   $hub/Cactus-Compute/needle3/resolve/d6c7d6a2e9655505e0f8e23339356dd1705900eb/needle3.cact & pids+=($!)
 fetch "$into/engine/engine.whl" b4dd0d35c755825046cb35590f340d55acdae2b1521dccc571349049446a5944 \
   $hub/Cactus-Compute/cactus/resolve/7a7cdaecce37d83bea9060a1b8be81daba02c00c/releases/4.2.2/python/cactus_runtime-4.2.2-py3-none-manylinux2014_x86_64.whl & pids+=($!)
 fetch "$into/ears.nemo" 6603a22a53b7c1a4bac4736cb24628fb568a7102ba931a28c799e2e72f109893 \
   $hub/nvidia/parakeet_realtime_eou_120m-v1/resolve/a7e2b4629593dce0ec19f600e00e9904353fda2d/parakeet_realtime_eou_120m-v1.nemo & pids+=($!)
+speech=$hub/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english
+fetch "$into/speech-model/model.safetensors" 4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d $speech/model.safetensors & pids+=($!)
+fetch "$into/speech-model/tokenizer.json" f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687 $speech/tokenizer.json & pids+=($!)
+fetch "$into/speech-model/alba.safetensors" 5850f417028fb2bf6de31e5e395e56ee7a21ac0e52ef31aebd4a6a2847d72e9c $speech/embeddings/alba.safetensors & pids+=($!)
 for pid in "${pids[@]}"; do wait "$pid"; done
 unzip -p "$into/engine/engine.whl" '*/libcactus.so' > "$into/engine/libcactus.so"
 echo "239f2e5d2b7b58c82a6b2a6b2d226847db05b526394b5abe2fa732f798f7f1c9  $into/engine/libcactus.so" | sha256sum -c --status
 
 # The live voice runs from this copy, so changing the branch doesn't change it.
-for file in front.py page.html seven_tools.py build_side.py needle_mode.py needle_words.py needle.py ears.py sandbox.sh serve-model.sh; do
+for file in front.py page.html build_side.py seven_tools.py helpers.py ears.py needle_mode.py needle_words.py needle.py \
+    dory_mode.py dory_words.py dory_calls.py dory_memory.py dory_helpers.py hearing.py voice.py line.py speech.py sandbox.sh serve-model.sh; do
   install -m "$([[ $file == *.sh ]] && echo 755 || echo 644)" "$here/$file" "$into/program/$file"
 done
 
 echo "Trying the helpers..."
 cd "$into/program"
-VOICE_MODELS=$into PYTHONDONTWRITEBYTECODE=1 "$into/needle/bin/python" - <<'P'
-import asyncio, sys
+try=(needle_mode)
+# The live voice may have its own Dory loaded, so there has to be room for a second one.
+if (( $(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1) > 4500 )); then try+=(dory_helpers)
+else echo "The graphics card is too full to try Dory now. Everything for it is there."; fi
+VOICE_MODELS=$into PYTHONDONTWRITEBYTECODE=1 "$into/needle/bin/python" - "${try[@]}" <<'P'
+import asyncio, importlib, sys, time
 sys.path.insert(0, ".")
-from needle_mode import Helpers
-async def main():
-    helpers = Helpers(lambda *a, **k: None)
+async def main(module):
+    helpers, begun = importlib.import_module(module).Helpers(lambda *a, **k: None), time.monotonic()
     try:
         await helpers.start()
         assert helpers.alive()
+        print(f"{module.split('_')[0].capitalize()} was ready in {time.monotonic() - begun:.0f} s")
     finally: await helpers.stop()
-asyncio.run(main())
+for module in sys.argv[1:]: asyncio.run(main(module))
 P
 echo "Ready in $into"

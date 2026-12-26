@@ -108,6 +108,9 @@ EXAMPLES = (
 SHOWN = [{"role": role, "content": content} for pair in EXAMPLES for role, content in zip(("user", "assistant"), pair, strict=True)]
 
 
+def only_stop(words): return bool(STOP.fullmatch(words))
+
+
 def counted(number, one):
     return f"{number} {one}{'' if number == 1 else 's'}"
 
@@ -158,6 +161,9 @@ def aloud(sentence):
 # Said while listening; it doesn't ask for the word.
 ASIDE = re.compile(r"((mm+|hm+|mhm|uh|um|huh|ah|oh|yeah|yep|yes|okay|ok|right|sure|cool|nice|great|good|got it|i see|alright|all right|wow|thanks|thank you)[\s,.!?-]*)+", re.I)
 HUMS = re.compile(r"((mm+|hm+|mhm|uh|um|huh|ah|oh)[\s,.!?-]*)+", re.I)
+# Asks for silence and nothing else.
+STOP = re.compile(r"(?=.*\b(?:wait|stop|on|enough|quiet|shush|pause)\b)(?:(?:okay|ok|oh|no|please|just|hey|thanks|thank you|wait|stop(?: talking| it| that| there)?|(?:hold|hang) on|(?:a|one|just a) (?:second|sec|moment|minute)|"
+                  r"that['’]s enough|enough|be quiet|quiet|shush|pause)[\s,.!?-]*)+", re.I)
 # The user asks for something to be sent or changed. "What did Ann say in her last message?" and "tell me" ask for nothing of the kind.
 CHANGES = re.compile(r"\b(tell|ask|send|message|let|file|create|add|make|approve|reject|answer|say)\b", re.I)
 NO_CHANGE = re.compile(r"\b(?:did|does)\b[^.?!,;]*?" + CHANGES.pattern + r"|\b(?:tell|let|ask|send) (?:me|us)\b|\bfor me to \w+"

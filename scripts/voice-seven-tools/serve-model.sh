@@ -3,6 +3,7 @@
 # the port. It holds the same lock, so the two never run at once.
 set -eu
 lab=$(cd -- "$1" && pwd)
+# shellcheck disable=SC2174
 mkdir -m 700 -p "$lab/run/home" "$lab/run/tmp" "$lab/kernels"
 exec 9>"$lab/run/server.lock"
 flock -w 10 9 || { echo "The voice lab is already running" >&2; exit 1; }
@@ -17,6 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 0' TERM INT
+# shellcheck disable=SC2016
 "$lab/sandbox.sh" /usr/bin/bash -c '
   set -eu
   socat "UNIX-LISTEN:$1/run/edge.sock,fork,mode=0600" TCP4:127.0.0.1:18611 &

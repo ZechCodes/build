@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034
 # live.sh — what switch-over.sh and go-back.sh share. The VOICE_* names are there to try both without the live voice.
 set -euo pipefail
 lab=${VOICE_LAB:-$HOME/Projects/voice-lab.qcSh}

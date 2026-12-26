@@ -129,6 +129,8 @@
 .composer-voice-words { flex:1 1 0; min-width:0; font-size:13px; line-height:1.35; overflow-wrap:anywhere; color:var(--secondary, var(--ink2)); }
 .composer-voice-words.is-error { color:var(--red); }
 .composer-voice .btn { flex:none; }
+.composer-voice-choices { flex:none; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.composer-voice-choices .btn[hidden] { display:none; }
 .composer-voice-busy { flex:none; width:14px; height:14px; border:2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color:var(--accent); border-radius:50%; animation:composer-voice-turn .9s linear infinite; }
 @keyframes composer-voice-turn { to { transform:rotate(360deg); } }
 .composer-voice .iconbtn { flex:none; display:grid; place-items:center; width:36px; height:36px; padding:0; border-radius:50%; }
@@ -136,7 +138,7 @@
 .composer-voice .composer-voice-stop { color:var(--red); }
 .composer-voice .composer-voice-stop svg { fill:currentColor; }
 /* What ends the row without a button's own space around it. */
-.composer-voice > :is(.composer-voice-time, .composer-voice-words, .btn):last-child { margin-right:8px; }
+.composer-voice > :is(.composer-voice-time, .composer-voice-words, .composer-voice-choices):last-child { margin-right:8px; }
 
 /* ---- what goes with the message ------------------------------------------
    One row above the box that scrolls sideways: files, then the page the writer

@@ -2855,6 +2855,26 @@ mod subscriptions {
         (bus, sender, rx, key)
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn comment_reads_only_push_one_batch_to_task_subscribers() {
+        let (bus, sender, mut rx, key) = bench();
+        bus.subscribe(&sender, spec("s-read", Scope::Entity("p".into()), Mode::Realtime, Priority::Foreground));
+        let ids: Vec<_> = (0..200).map(|i| format!("tc-{i}")).collect();
+        let batch = json!({"task_id":"t","reader":{"agent_id":"a","name":"Reader","read_at":"now"},"comment_ids":ids});
+        bus.note_comment_reads("other", batch.clone());
+        bus.note_comment_reads("p", batch.clone());
+        settle(Duration::from_millis(30)).await;
+        let sent = frames(drained(&mut rx, &key));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["items"], json!([{"entity_id":"p","comment_reads":[batch]}]));
+        bus.note_tasks("p", &["new".into()]);
+        bus.note_comment_reads("p", batch.clone());
+        settle(Duration::from_millis(30)).await;
+        let sent = frames(drained(&mut rx, &key));
+        assert_eq!(sent[0]["items"][0]["tasks"]["task_ids"], json!(["new"]));
+        assert_eq!(sent[0]["items"][0]["comment_reads"], json!([batch]));
+    }
+
     /// The realtime half of the spec's cadence check: a hundred notes are one
     /// item, delivered on the bus's own window.
     #[tokio::test(start_paused = true)]

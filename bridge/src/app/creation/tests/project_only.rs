@@ -234,9 +234,13 @@ fn project_agent_save_survives_restart_before_its_checkpoint_without_launching()
     assert_eq!(conversation["pinned_agent_id"], pin);
     assert_eq!(conversation["agents"].as_array().unwrap().len(), 1);
     assert!(result["workspace"]["workspace_id"].is_string());
+    assert_idle_project_agent(&f, &owner, &pin);
+}
+
+fn assert_idle_project_agent(f: &Fixture, owner: &str, pin: &str) {
     let app = f.state.lock().unwrap();
     assert_eq!(app.runs.len(), 1);
-    let agent = app.runs[&owner].agents.primary().unwrap();
+    let agent = app.runs[owner].agents.primary().unwrap();
     assert_eq!(agent.id, pin);
     assert_eq!(agent.choice.model.as_deref(), Some("gpt-5"));
     assert_eq!(agent.choice.effort.as_deref(), Some("high"));

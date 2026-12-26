@@ -3,7 +3,7 @@
 Dory writes about 37 tokens a second. A call in this form takes a quarter of the tokens of the one it was trained with, and Dory writes it
 as reliably once it has seen a few (`EXAMPLES` in dory_words.py).
 """
-import ast, re
+import ast, json, re
 from typing import NamedTuple
 
 
@@ -42,6 +42,14 @@ def parse(line):
     except (SyntaxError, ValueError, AttributeError): return called, form.tool, None
     if len(call.args) > len(form.names) or set(given) - set(form.names): return called, form.tool, None
     return called, form.tool, {**given, **form.fixed}
+
+
+def written(tool, arguments):
+    """The line that stands for a tool with these arguments."""
+    called, form = next((called, form) for called, form in FORMS.items() if form.tool == tool and form.fixed.items() <= arguments.items())
+    given = {key: json.dumps(value, ensure_ascii=False) for key, value in arguments.items() if key not in form.fixed}
+    in_order = [name for at, name in enumerate(form.names) if set(form.names[:at + 1]) <= set(given)]
+    return f"{called}({', '.join([given[name] for name in in_order] + [f'{key}={value}' for key, value in given.items() if key not in in_order])})"
 
 
 class Pieces:

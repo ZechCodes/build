@@ -8,17 +8,18 @@ Tools run on their own. Dory is told what came of each, and the user can go on t
 Dory is asked in its second place to say what it is doing, while the first one works on. What Build confirms, such as an opened page,
 is said without asking Dory again.
 """
-import asyncio, base64, functools, time
+import asyncio, base64, functools, json, time
 
 import dory_words as D
 import needle_words as W
 from build_side import CHANGES, UNSURE, Side, places
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
-from dory_calls import UNREADABLE, Pieces, parse
+from dory_calls import UNREADABLE, Pieces, parse, written
 from dory_memory import Call, Memory, plain
 from hearing import SECOND, Hearing
 from line import Line
 from voice import Voice
+from which import called, picked, question
 
 TICK = .04
 NUDGE = 1.3         # Seconds of silence after the end of a request before Dory is asked to say something, which is heard at about two...
@@ -34,10 +35,21 @@ QUESTION = 20.0     # How long a short answer still belongs to a question.
 WORKING = "[The user has been waiting for {seconds} seconds. Tell them in one short sentence what you are doing right now.{more}]"
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a tool nor say that something is done.
 APPROVAL = " It may be waiting for the user to approve it on the screen."
-CALL_IT = "[You said that you would do it, but called no tool. Call it now.]"
-NOTHING_YET = "[Nothing has been sent or changed yet. Call the tool now, or tell the user that it was not done.]"
+# What Dory is told when its reply can't be right.
+WRONG = {
+    "promised": "[You said that you would do it, but called no tool. Call it now.]",
+    "claimed": "[Nothing has been sent or changed yet. Call the tool now, or tell the user that it was not done.]",
+    "unopened": "[Nothing was opened. Call open now, or ask the user which one they mean.]",
+    "gave_up": "[You gave up without looking. Call the tool that can find it. If no tool can do what the user wants, say so in one short sentence.]",
+    "asked_for_id": "[Never ask for an ID or speak of one. Call the tool with the name, or ask the user for the name, project or device.]",
+}
+STILL_WRONG = {"claimed": "I couldn't do that.", "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, because the user went on talking. Call it again if they still want it."})
+
+
+# The argument of each tool that says which thing it is for.
+NAMED = {"search": "place", "read": "name", "open": "name", "send_message": "agent", "create_task": "project", "answer_request": "name", "submit_verdict": "task"}
 
 
 class Request:
@@ -55,6 +67,7 @@ class Request:
         self.heard_at, self.nudges = None, 0
         self.answering = False       # Dory is writing a sentence that will be said.
         self.changed, self.corrected = set(), False
+        self.tried = False           # Dory has called something other than `say`, readable or not.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.replies, self.took, self.doing = [], {"dory": 0.0, "tool": 0.0}, None
 
@@ -69,7 +82,7 @@ class Request:
 
 
 class Reply:
-    """What Dory wrote: sentences and calls. `held`: sentences that aren't true, so they aren't said."""
+    """What Dory wrote: sentences and calls. `held`: what is wrong with each sentence that isn't said."""
 
     def __init__(self, message): self.message, self.sayings, self.lines, self.held = message, [], [], []
 
@@ -82,7 +95,7 @@ class Reply:
 
 def in_words(result):
     """What was found, as it is. What Build calls a change that was made is put in words."""
-    return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(result)]))
+    return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
 class DoryMode:
@@ -202,7 +215,7 @@ class DoryMode:
 
     def is_echo(self, text):
         if self.voice.playing: return D.echoes(text, self.spoken())
-        return len(D.folded(text)) > 2 and time.monotonic() - self.voice.ended_at < ECHO and D.echoes(text, self.spoken())
+        return len(D.folded(text)) > 2 and time.monotonic() - self.voice.ended_at < ECHO and D.echoes(text, self.spoken(), ended=True)
 
     def ignore(self, why):
         self.note("not_taken", why=why, words=len(self.hearing.take().split()))
@@ -210,7 +223,7 @@ class DoryMode:
     def step(self):
         text, r = self.hearing.text, self.current
         self.tell_talking(text)
-        if text and self.voice.playing: return self.talked_over(text)
+        if text and self.voice.playing and not (r and r.open and text == r.raw): return self.talked_over(text)
         if r and r.open and not r.stale and text != r.raw:
             r.stale = True
             self.stop_work()
@@ -336,22 +349,48 @@ class DoryMode:
         finally: self.report(r)
 
     def by_itself(self, r):
-        """The user only asked for silence, or to open a task by its number, so Dory needn't be asked."""
+        """The user only asked for silence, to open one thing by its name, or said which one they mean, so Dory needn't be asked."""
         if D.only_stop(r.text): return self.go_quiet(r)
-        asked = r.runs == 1 and D.OPEN_NUMBER.fullmatch(r.text)
-        if not asked: return None
+        if r.runs > 1: return None
+        if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
+        return self.open_by_place(r) or self.finish_with(r)
+
+    def call_for(self, r, line, exactly=None):
+        """A call that Dory need not write."""
         reply = self.new_reply(r)
-        call = self.call(r, reply, f'open("#{asked[2]}", "{(asked[1] or "task").lower()}")')
+        call = self.call(r, reply, line, exactly)
         reply.put()
         return reply, [call]
+
+    def open_by_place(self, r):
+        """ "The second one" is the second of what was found last."""
+        found = next((call.outcome["rows"] for call in reversed(self.memory.calls) if call.outcome and call.outcome.get("rows")), [])
+        row = D.by_place(r.text, found)
+        return self.call_for(r, written("open", {"name": row["name"]}), {"name": row["id"]}) if row else None
+
+    def finish_with(self, r):
+        """ "On Goblin" says which of several things the last call was for. It is made again for that one."""
+        last = r.answers and self.memory.calls and self.memory.calls[-1]
+        if not last or not last.outcome or last.outcome.get("error") != "ambiguous": return None
+        choices, wanted = last.outcome.get("choices") or [], NAMED[last.name]
+        left = picked(choices, r.text)
+        if len(left) == 1:
+            line = written(last.name, {**last.arguments, wanted: called(left[0], choices)})
+            return self.call_for(r, line, {**last.arguments, wanted: left[0]["id"]})
+        last.outcome = {**last.outcome, "choices": left or choices}
+        return self.say_itself(r, question(left)) if question(left) else None
+
+    def say_itself(self, r, sentence):
+        """A reply that Dory need not write."""
+        reply = self.new_reply(r)
+        reply.sayings.append(self.say(r, sentence, reply))
+        reply.put()
+        return reply, []
 
     def go_quiet(self, r):
         """Dory would sooner begin again with what was stopped."""
         self.unwanted(None)
-        reply = self.new_reply(r)
-        reply.sayings.append(self.say(r, "Okay.", reply))
-        reply.put()
-        return reply, []
+        return self.say_itself(r, "Okay.")
 
     def wanted(self): return [call for call in self.memory.pending() if call.wanted]
 
@@ -365,14 +404,13 @@ class DoryMode:
 
     def confirm(self, r, calls):
         """If the request was one thing and Build says that it is done, that is said at once."""
-        if len(calls) != 1 or len(self.wanted()) != 1 or D.AND_MORE.search(r.text): return False
+        if len(calls) != 1 or len(self.wanted()) != 1: return False
         call = calls[0]
+        if D.AND_MORE.search(r.text) and call.outcome and "error" not in call.outcome: return False
         sentence = call.done and call.outcome and D.confirmation(call.name, call.arguments, call.outcome)
         if not sentence: return False
         self.memory.news()
-        reply = self.new_reply(r)
-        reply.sayings.append(self.say(r, sentence, reply))
-        reply.put()
+        self.say_itself(r, sentence)
         return True
 
     # While the user waits
@@ -427,17 +465,31 @@ class DoryMode:
         return reply, calls
 
     def correct(self, r, reply, calls):
-        """Dory says that it did or will do something, but called nothing. It gets one more chance."""
-        promised = not calls and not r.calls and reply.sayings and len(reply.sayings) < 3 and W.PROMISED.search(reply.message["content"])
-        claimed = reply.held and not calls
-        if not promised and not claimed: return False
+        """Dory called nothing, and what it wrote instead can't be right. It gets one more chance."""
+        why = not calls and self.wrong(r, reply)
+        if not why: return False
         if r.corrected:
-            if claimed: self.say(r, "I couldn't do that.")
+            if why in STILL_WRONG and why in reply.held: self.say(r, STILL_WRONG[why])
             return False
-        self.note("corrected", why="claimed" if claimed else "promised")
+        self.note("corrected", why=why)
         r.corrected = True
-        self.memory.add("user", NOTHING_YET if claimed else CALL_IT)
+        self.memory.add("user", WRONG[why])
         return True
+
+    @staticmethod
+    def wrong(r, reply):
+        if reply.held: return reply.held[0]
+        if r.tried: return None
+        text = reply.message["content"]
+        if reply.sayings and len(reply.sayings) < 3 and W.PROMISED.search(text): return "promised"
+        return "unopened" if D.OPENS.match(r.text) and not text.endswith("?") else None
+
+    @staticmethod
+    def not_to_say(r, sentence):
+        """Why a sentence is kept back: it says that something was done that wasn't, or gives up too early."""
+        if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
+        if not r.changed and not r.by_app and D.wants_change(r.text) and D.claims(sentence): return "claimed"
+        return "gave_up" if not r.tried and not r.corrected and not r.by_app and D.GAVE_UP.search(sentence) else None
 
     # Talking
     def may_speak(self, r):
@@ -454,7 +506,7 @@ class DoryMode:
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
         if not sentence: return
-        if not r.changed and not r.by_app and D.wants_change(r.text) and D.claims(sentence): reply.held.append(sentence)
+        if why := self.not_to_say(r, sentence): reply.held.append(why)
         else: reply.sayings.append(self.say(r, sentence, reply))
 
     def sounded(self, r):
@@ -473,12 +525,13 @@ class DoryMode:
                   first=r.heard_at and r.heard_at - r.spoken_at, answer=answered and answered - r.spoken_at)
 
     # Tools
-    def call(self, r, reply, line):
-        """Begins what Dory wrote."""
-        called, tool, arguments = parse(line)
+    def call(self, r, reply, line, exactly=None):
+        """Begins what Dory wrote. `exactly`: the arguments, when they say more than the line."""
+        name, tool, arguments = parse(line)
         reply.lines.append(line)
-        call = Call(called, tool, arguments, r, reply.message)
+        call = Call(name, tool, exactly or arguments, r, reply.message)
         self.memory.calls.append(call)
+        r.tried = r.tried or tool != "say"
         if arguments is None: call.instead = UNREADABLE
         elif tool == "say": self.say_now(r, call)
         elif tool == "send_message" and D.NO_MESSAGE.fullmatch(r.text): call.instead = NO_MESSAGE
@@ -486,7 +539,7 @@ class DoryMode:
             r.calls += 1
             self.by_number(r, call)
             spare = self.spare.pop(call.key, None)
-            call.task = spare.task if spare else self.start(self.perform(call))
+            call.task = self.start(self.perform_with(call, spare) if spare else self.perform(call))
         return call
 
     def say_now(self, r, call):
@@ -507,6 +560,13 @@ class DoryMode:
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
         return in_words(result)
+
+    @staticmethod
+    async def perform_with(call, spare):
+        """The same lookup is under way or done."""
+        words = await spare.task
+        call.outcome = spare.outcome
+        return words
 
     async def use(self, call, tool, arguments):
         """One of Build's own tools."""

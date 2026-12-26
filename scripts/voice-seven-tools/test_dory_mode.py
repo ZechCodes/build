@@ -214,6 +214,104 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.helpers.read, [])
         self.assertIn("open", self.helpers.spoken[-1])
 
+    async def test_a_name_is_opened_without_dory(self):
+        self.answers["status"] = {"error": "no_exact_match", "choices": [{"id": "task-9", "name": "Hourly rain chart"}]}
+        self.answers["navigate"] = {"status": "opened"}
+        await self.ask("Open the hourly rain chart.")
+        self.assertEqual((self.helpers.read, self.called()[-1]), ([], ("navigate", {"name": "task-9"})))
+        self.assertIn("open", self.helpers.spoken[-1])
+
+    async def test_a_name_that_fits_several_things_is_asked_about(self):
+        self.answers["status"] = self.answers["navigate"] = {"error": "ambiguous", "choices": [{"id": "task-9", "name": "Rain chart"}, {"id": "task-8", "name": "Rain map"}]}
+        await self.ask("Open rain.")
+        self.assertEqual(self.helpers.spoken, ["Do you mean Rain chart or Rain map?"])
+
+    async def test_what_was_opened_is_never_called_by_its_id(self):
+        self.assertEqual(D.confirmation("open", {"name": "task-9"}, {"status": "opened"}), "It's open.")
+        self.assertEqual(D.confirmation("open", {"name": "project agent for Pear"}, {"status": "opened"}), "The project agent for Pear is open.")
+        self.assertEqual(D.confirmation("send_message", {"agent": "agent-9"}, {"status": "queued"}), "I've sent that.")
+
+    async def test_one_of_a_list_is_opened_by_where_it_stands(self):
+        self.answers["find_tasks"] = {"rows": [{"id": "task-9", "name": "Rain chart", "number": 1}, {"id": "task-8", "name": "Rain map", "number": 1}], "total": 2}
+        self.answers["navigate"] = {"status": "opened"}
+        self.replies |= {"in review": 'search("task", status="in review")', "Result of search": "Rain chart and Rain map."}
+        await self.ask("What is in review?")
+        await self.ask("Open the second one.")
+        self.assertEqual((self.called()[-1], self.helpers.spoken[-1]), (("navigate", {"name": "task-8"}), "Rain map is open."))
+        self.assertIn('open("Rain map")', self.remembered())
+
+    # Which one is meant
+    BUILDS = {"error": "ambiguous", "hint": "Ask which, then use the ID of that choice.", "choices": [
+        {"id": f"agent-{n}", "name": "Project agent for Pear", "project": "Pear", "device": device} for n, device in enumerate(("The Beast", "Goblin"))]}
+
+    async def test_a_short_answer_finishes_a_lookup(self):
+        self.answers["recent_messages"] = self.BUILDS
+        self.replies |= {"Pear's agent": 'read("Pear", "messages")', "All tests pass": "It said that all tests pass."}
+        await self.ask("What did Pear's agent say?")
+        self.assertEqual(self.helpers.spoken, ["Do you mean the project agent for Pear on The Beast or on Goblin?"])
+        self.answers["recent_messages"] = {"messages": [{"text": "All tests pass."}]}
+        await self.ask("Goblin.")
+        self.assertEqual(self.called()[-1], ("recent_messages", {"agent": "agent-1"}))
+        self.assertEqual((self.helpers.spoken[-1], len(self.helpers.read)), ("It said that all tests pass.", 2))
+        self.assertIn('read("Project agent for Pear on Goblin", "messages")', self.remembered())
+        self.assertNotIn("agent-1", self.remembered())
+
+    async def test_a_lookup_that_goes_on_after_more_words_still_asks(self):
+        self.answers["recent_messages"], self.takes = self.BUILDS, .15
+        self.replies["Pear's agent"] = 'read("Pear", "messages")'
+        await self.hear("What did Pear's agent", True)
+        await self.until(self.called)
+        await self.hear("What did Pear's agent say?", True)
+        await self.until(lambda: self.count("first_sound"))
+        self.assertEqual(self.helpers.spoken, ["Do you mean the project agent for Pear on The Beast or on Goblin?"])
+        self.assertEqual([name for name, _ in self.called()].count("recent_messages"), 1)
+
+    async def test_a_short_answer_sends_what_was_asked_for_before(self):
+        self.answers["send_instruction"] = self.BUILDS
+        self.replies["Tell Pear"] = 'send("Pear", "Run the tests.")'
+        await self.ask("Tell Pear's agent to run the tests.")
+        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Project agent for Pear"}}
+        await self.ask("The one on the beast.")
+        self.assertEqual(self.called()[-1], ("send_instruction", {"agent": "agent-0", "text": "Run the tests."}))
+        self.assertIn("sent", self.helpers.spoken[-1])
+
+    async def test_any_other_answer_is_for_dory(self):
+        self.answers["send_instruction"] = self.BUILDS
+        self.replies |= {"Tell Pear": 'send("Pear", "Run the tests.")', "Never mind": "Okay."}
+        await self.ask("Tell Pear's agent to run the tests.")
+        await self.ask("Never mind.")
+        self.assertEqual((len(self.called()), self.helpers.spoken[-1]), (1, "Okay."))
+
+    async def test_dory_sees_no_ids(self):
+        self.answers["list_agents"] = {"rows": [AGENT], "total": 1, "note": "Use its ID."}
+        self.answers["read_task"] = {"error": "stale", "hint": "That ID's task is gone. Get a current ID."}
+        self.replies |= {"working": 'search("agent")', "Result of search": "Paper Mill."}
+        await self.ask("Who is working?")
+        self.assertNotRegex(self.last_read(), r"agent-1|\bID")
+
+    async def test_the_user_is_never_asked_for_an_id(self):
+        self.replies |= {"Pear say": "I need the agent ID for that.", "Never ask": 'read("Pear", "messages")', "Result of read": "It said hello."}
+        self.answers["recent_messages"] = {"messages": [{"text": "Hello."}]}
+        await self.ask("What did Pear say?")
+        self.assertEqual((self.helpers.spoken, self.facts("corrected")), (["It said hello."], [{"why": "asked_for_id"}]))
+
+    async def test_dory_does_not_give_up_before_it_has_looked(self):
+        self.replies |= {"Pear project": "I don't have a way to look up a project.", "without looking": 'search("task", place="Pear")', "Result of search": "It has no tasks."}
+        await self.ask("Look up the Pear project.")
+        self.assertEqual((self.helpers.spoken, self.facts("corrected")), (["It has no tasks."], [{"why": "gave_up"}]))
+
+    async def test_what_dory_really_cannot_do_is_said_once(self):
+        self.replies |= {"pizza": "I can't order pizza.", "without looking": "I can't order pizza."}
+        await self.ask("Order a pizza.")
+        self.assertEqual(self.helpers.spoken, ["I can't order pizza."])
+
+    async def test_dory_is_told_when_it_opened_nothing(self):
+        self.answers["navigate"] = {"status": "opened", "name": "Rain map"}
+        self.replies |= {"the other one": "Sure, there it is.", "Nothing was opened": 'open("task-8")'}
+        await self.ask("Open the other one.")
+        self.assertEqual([name for name, _ in self.called()], ["navigate"])
+        self.assertEqual(self.facts("corrected"), [{"why": "unopened"}])
+
     async def test_a_number_is_looked_up_without_older_filters(self):
         self.replies |= {"finished": 'search("task", status="in review", place="Attic", words="212")', "Result of": "It is."}
         await self.ask("Is number 212 finished?")
@@ -356,6 +454,19 @@ class DoryModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.stops, len(self.helpers.read)), (0, 1))
         self.assertEqual({facts["why"] for facts in self.facts("not_taken")}, {"echo"})
 
+    async def test_an_answer_in_the_words_of_the_question_is_heard(self):
+        self.replies |= {"Look": "Do you mean Pear on the beast or on Goblin?", "On the beast": "The beast it is."}
+        await self.ask("Look at Pear.")
+        await self.ask("On the beast.")
+        self.assertEqual((self.helpers.spoken[-1], self.facts("not_taken")), ("The beast it is.", []))
+
+    async def test_the_end_of_what_we_said_is_not_an_answer(self):
+        self.replies["Look"] = "Do you mean Pear on the beast or on Goblin?"
+        await self.ask("Look at Pear.")
+        await self.hear("beast or on Goblin.", True)
+        await self.until(lambda: self.facts("not_taken"))
+        self.assertEqual((self.facts("not_taken")[0]["why"], len(self.helpers.read)), ("echo", 1))
+
     async def test_a_late_result_is_not_said_after_the_user_moved_on(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "What projects": 'search("project")', "Result of search": "Here they are."}
         self.takes = .7
@@ -477,6 +588,19 @@ class Words(unittest.TestCase):
             self.assertTrue(D.wants_change(words), words)
         for words in ("What was Ann's last message?", "What did Ann say last?", "Tell me about task 12", "Let me know who's working", "What's waiting for me to approve?"):
             self.assertFalse(D.wants_change(words), words)
+
+    def test_what_is_asked_to_be_opened(self):
+        for words, wanted in {
+            "Open the hourly rain chart.": {"name": "hourly rain chart"}, "Can you open up Lantern Sync please?": {"name": "Lantern Sync"},
+            "Open the chat with Shop Builder.": {"name": "Shop Builder", "kind": "chat"}, "Go to the Lantern project.": {"name": "Lantern", "kind": "project"},
+            "Open the review for the rain chart": {"name": "rain chart", "kind": "review"}, "Open review 212.": {"name": "#212", "kind": "review"},
+            "Open the project agent for Pear.": {"name": "project agent for Pear", "kind": "chat"}, "Open Pear's agent on Attic": {"name": "Pear's agent on Attic", "kind": "chat"},
+            "Open the chat with the agent for Pear": {"name": "agent for Pear", "kind": "chat"}, "Open the Paper Mill agent.": {"name": "Paper Mill", "kind": "chat"},
+            "Open number 212.": {"name": "#212", "kind": "task"}, "Pull up the sign-in on phones task": {"name": "sign-in on phones", "kind": "task"},
+        }.items(): self.assertEqual(D.to_open(words), wanted, words)
+        for words in ("Open it.", "Open the other one.", "Open that task", "Open Shop Builder's task.", "Open tasks on Goblin?", "Open the review.", "Open the chart and tell Ann.",
+                      "What is open?", "Which tasks are open?", "Open the first task", "Open the chart. Who works on it?"):
+            self.assertIsNone(D.to_open(words), words)
 
     def test_what_only_asks_for_silence(self):
         for words in ("Wait, stop.", "Stop.", "Okay, stop talking.", "Hold on a second.", "That's enough, thanks.", "Hang on"):

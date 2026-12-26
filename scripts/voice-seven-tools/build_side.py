@@ -5,7 +5,8 @@
     result = await side.do("send_message", {"agent": "Mira", "message": "..."}, said=None)
 
 Build's app does most of the work: it knows what is on screen, finds things by name, number or ID, and refuses a name that is only
-nearly right. A near name is picked here only to look something up or to open it, never to send or change anything.
+nearly right. A near name is picked here only to look something up or to open it, never to send or change anything. The same goes
+for the one of several that is in the project open on screen. A project's name, or "its agent", stands for the project's own agent.
 `said` is everything the user said, when that is known. It is then sent in place of the model's own wording.
 """
 import copy
@@ -76,6 +77,9 @@ NOUNS = "device|computer|environment|project|workspace|agent|task|request|review
 EVERYWHERE = re.compile(rf"(all|any|every|everywhere|anywhere)( (of )?(my |the )?({NOUNS})s?)?")
 POINTING = re.compile(r"(?:this|the current|the open) (device|environment|project)")
 NUMBERED = re.compile(r"#(\d+)[ :.,-]+(.+)")
+# "The project agent on Harbor", "Harbor's agent" and "Harbor agent": the agent that every project has.
+PROJECT_AGENT = re.compile(r"(?:project )?agent (?:for|on|in|of|at|from|with) (.+)|(.+?)(?:'s)? (?:project )?agent((?: (?:on|in|at|from) .+)?)")
+WITH_PLACE = re.compile(r"(.+) (?:on|in|at|from) (.+)")
 IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request)-[a-z0-9]+")
 
 NO_DESCRIPTION = "Filed with a title only. It has no description."
@@ -135,6 +139,10 @@ def places(instructions):
             found.append(("environment", environment["name"]))
             found += [("project", p["name"] if isinstance(p, dict) else p) for p in environment.get("projects", [])]
     return [{"kind": kind, "name": name} for kind, name in dict.fromkeys(found)]
+
+
+def unknown(answer):
+    return answer.get("error") == "no_exact_match"
 
 
 def only_row(answer, kind=""):
@@ -257,11 +265,47 @@ class Side:
     async def looked_up(self, called, key, name, **more):
         """Build's answer about one thing, which may be called something close to its name."""
         answer = await self.use(called, {key: name, **more} if name else more)
-        pick = name and answer.get("error") == "no_exact_match" and closest(name, answer.get("choices", []))
+        own = name and unknown(answer) and self.project_agent(name, by_project=key == "agent", near=True)
+        if own:
+            answer = await self.use(called, {key: own, **more})
+        pick = name and (await self.in_open_project(answer) or unknown(answer) and closest(name, answer.get("choices", [])))
         if not pick:
             return answer
         answer = await self.use(called, {key: pick["id"], **more})
-        return answer if "error" in answer else {"name": pick["name"], **answer}
+        return answer if "error" in answer else {"name": pick["name"], **({"device": pick["device"]} if "device" in pick else {}), **answer}
+
+    async def in_open_project(self, answer):
+        """The only one of several things with the same name that is in the project open on screen."""
+        choices = answer.get("choices") or []
+        if answer.get("error") != "ambiguous" or len({tuple(map(choice.get, WIDE)) for choice in choices}) < 2:
+            return None
+        project = only_row(await self.use("status", {"name": "this project"}), "project-")
+        if not project:
+            return None
+        there = {**project, "project": project["name"]}
+        here = [choice for choice in choices if choice["id"] == project["id"] or all(choice.get(key) == there.get(key) for key in WIDE)]
+        return here[0] if len(here) == 1 else None
+
+    def project_agent(self, name, by_project, near=False):
+        """What Build calls the agent of a project; None if the name is not for one. `by_project`: the project's name alone will do."""
+        name = re.sub(r"^the ", "", folded(name))
+        said = PROJECT_AGENT.fullmatch(name)
+        where = (said[1] or said[2] + said[3]) if said else by_project and name
+        if not where:
+            return None
+        parts, near = WITH_PLACE.fullmatch(where), near and said
+        project, device = self.known(where, "project"), ""
+        if not project and parts:
+            project, device = self.known(parts[1], "project", near), self.known(parts[2], "device", near)
+        project = project or self.known(where, "project", near)
+        return f"Project agent for {project}{device and f' on {device}'}" if project and device is not None else None
+
+    def known(self, name, kind, near=False):
+        """The name that Build has for a place."""
+        known = [place for place in self.places if place["kind"] == kind]
+        same = next((place for place in known if re.sub("^the ", "", folded(place["name"])) in (re.sub("^the ", "", folded(name)), bare(name))), None)
+        found = same or near and closest(name, known)
+        return found["name"] if found else None
 
     def place(self, name, within):
         """Which of Build's places a name is for, and the name Build has for it. An unknown one is left for Build to refuse."""
@@ -351,10 +395,16 @@ class Side:
 
     async def nearest(self, name, kind):
         """The ID of what is clearly meant by a name that is only nearly right. Build's app would make the user pick it from a list."""
+        def fitting(rows):
+            return [row for row in rows or [] if kind in (None, identity(row.get("id")))]
         answer = await self.use("status", {"name": name})
-        near = [choice for choice in answer.get("choices") or [] if kind in (None, identity(choice.get("id")))]
-        pick = answer.get("error") == "no_exact_match" and closest(name, near)
-        return pick["id"] if pick else name
+        exact = not unknown(answer) and fitting(answer.get("rows") or answer.get("choices"))
+        own = not exact and self.project_agent(name, by_project=kind == "agent", near=True)
+        if own:
+            name, answer = own, await self.use("status", {"name": own})
+        choices = fitting(answer.get("choices"))
+        pick = closest(name, choices) if unknown(answer) else await self.in_open_project({**answer, "choices": choices})
+        return pick["id"] if pick and (unknown(answer) or identity(pick["id"]) != "project") else name
 
     async def opened(self, name, kind):
         if kind == "request" or identity(name) == "request":
@@ -368,7 +418,10 @@ class Side:
 
     # Sending and changing
     async def send_message(self, given, said):
-        return await self.use("send_instruction", {"agent": given["agent"], "text": said or given["message"]})
+        text = said or given["message"]
+        answer = await self.use("send_instruction", {"agent": given["agent"], "text": text})
+        own = unknown(answer) and self.project_agent(given["agent"], by_project=True)
+        return await self.use("send_instruction", {"agent": own, "text": text}) if own else answer
 
     async def create_task(self, given, said):
         title, body = title_of(given["task"]), said or given["task"]

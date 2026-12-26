@@ -244,6 +244,51 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         self.answers = {"list_requests": [found(*(row(f"request-{n:04}", "A", request="May I?") for n in range(12)))]}
         self.assertEqual(len((await self.side.do("search", {"kind": "request"}))["rows"]), 12)
 
+    # The agent of a project
+    async def test_a_projects_agent_is_found_however_it_is_called(self):
+        agent = "Project agent for Orchard"
+        for name, meant in (("Orchard", agent), ("Orchard's agent", agent), ("the agent for Orchard", agent), ("the project agent on Orchard", agent),
+                            ("Orchard project agent", agent), ("Orchard's project agent on the Beast", agent + " on Beast"),
+                            ("agent for the Orchard project on Beast", agent + " on Beast"), ("Orchard on Beast", agent + " on Beast")):
+            with self.subTest(name=name):
+                self.answers = {tool: [no_match(), {"status": "looked_up"}] for tool in ("recent_messages", "send_instruction")}
+                await self.check("read", {"name": name, "what": "messages"}, ("recent_messages", {"agent": name}), ("recent_messages", {"agent": meant}))
+                await self.check("send_message", {"agent": name, "message": "Go"}, ("send_instruction", {"agent": name, "text": "Go"}),
+                                 ("send_instruction", {"agent": meant, "text": "Go"}))
+
+    async def test_a_projects_name_stands_for_its_agent_only_where_an_agent_is_wanted(self):
+        self.answers = {"status": [no_match()]}
+        await self.check("read", {"name": "Orchard", "what": "status"}, ("status", {"name": "Orchard"}))
+        await self.check("read", {"name": "Orchard's agent", "what": "status"}, ("status", {"name": "Orchard's agent"}), ("status", {"name": "Project agent for Orchard"}))
+        self.answers = {"status": [found(row("project-1", "Orchard")), found(row("agent-7", "Project agent for Orchard"))], "navigate": [{"status": "opened"}]}
+        await self.check("open", {"name": "Orchard", "kind": "chat"}, ("status", {"name": "Orchard"}), ("status", {"name": "Project agent for Orchard"}),
+                         ("navigate", {"name": "Project agent for Orchard", "kind": "agent"}))
+
+    async def test_nothing_is_sent_to_the_agent_of_a_project_with_nearly_the_name(self):
+        self.answers = {"send_instruction": [no_match()], "recent_messages": [no_match(), {"status": "looked_up"}]}
+        await self.check("send_message", {"agent": "Orchid's agent", "message": "Go"}, ("send_instruction", {"agent": "Orchid's agent", "text": "Go"}))
+        await self.check("read", {"name": "Orchid's agent", "what": "messages"}, ("recent_messages", {"agent": "Orchid's agent"}),
+                         ("recent_messages", {"agent": "Project agent for Orchard"}))
+
+    # Several with the same name
+    async def test_the_one_in_the_open_project_counts_for_looking_up_only(self):
+        both = {"error": "ambiguous", "choices": [row("agent-1", "Finder"), row("agent-2", "Finder", project="Orchard", environment="Work", device="Beast")]}
+        here = found({"id": "project-1", "name": "Orchard", "environment": "Work", "device": "Beast"})
+        self.answers = {"recent_messages": [both, {"status": "looked_up"}], "status": [here], "send_instruction": [both]}
+        result = await self.check("read", {"name": "Finder", "what": "messages"}, ("recent_messages", {"agent": "Finder"}), ("status", {"name": "this project"}),
+                                  ("recent_messages", {"agent": "agent-2"}))
+        self.assertEqual((result["name"], result["device"]), ("Finder", "Beast"))
+        result = await self.check("send_message", {"agent": "Finder", "message": "Go"}, ("send_instruction", {"agent": "Finder", "text": "Go"}))
+        self.assertEqual(result["error"], "ambiguous")
+
+    async def test_the_open_project_settles_nothing_if_none_or_two_are_in_it(self):
+        two = {"error": "ambiguous", "choices": [row("agent-1", "Finder"), row("agent-2", "Finder"), row("agent-3", "Finder", project="Plum")]}
+        for project, device in (("Garden", "Goblin"), ("Orchard", "Beast")):
+            with self.subTest(project=project):
+                self.answers = {"recent_messages": [two], "status": [found({"id": "project-1", "name": project, "environment": project, "device": device})]}
+                result = await self.check("read", {"name": "Finder", "what": "messages"}, ("recent_messages", {"agent": "Finder"}), ("status", {"name": "this project"}))
+                self.assertEqual(result["error"], "ambiguous")
+
     async def test_hints_name_the_seven_tools(self):
         self.answers = {"answer_request": [{"error": "request_ended", "hint": "Use list_requests, then use read_task with its ID."}]}
         result = await self.side.do("answer_request", {"name": "Gate", "answer": "Yes"})

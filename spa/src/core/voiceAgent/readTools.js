@@ -230,7 +230,9 @@ async function readTask(args, directory, lifetime) {
 const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args, directory);
 
 export const READ_TOOL_PLANS = {
-  get_context: (_, directory) => lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory), AT_ONCE),
+  // Voice reads this before each request, so the page doesn't say each time that it did.
+  get_context: (_, directory) => ({ reportDone: false,
+    ...lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory), AT_ONCE) }),
   list_devices: listOf("List Build devices", "devices"),
   list_environments: listOf("List environments", "environments"),
   list_projects: listOf("List projects", "projects"),

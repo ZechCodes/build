@@ -2043,6 +2043,8 @@ the field is missing, because knowing would take a request. Being told of a
 question neither answers it nor marks it as read, and one the user has not had
 time to hear is still refused as `request_not_heard`. File contents, terminal
 output and diffs are never part of the answer.
+The page shows no “Looked up” notice for it (`reportDone: false`), because voice
+reads it before each request. Its permission is that of any other lookup.
 
 `send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user

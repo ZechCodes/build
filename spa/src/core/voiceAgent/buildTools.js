@@ -144,7 +144,7 @@ function report(plan, result) {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {
     notifyError(OUTCOME_UNKNOWN, plan.target);
-  } else if (resultText[result.status]) {
+  } else if (resultText[result.status] && plan.reportDone !== false) {
     notifySuccess(`${resultText[result.status]} ${plan.target}`);
   }
 }

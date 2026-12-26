@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url":"https://127.0.0.1:9443/app/"}
 // What `get_context` says of the screen (#2023): the open chat, the page in the
 // workspace area, and the questions the user can see there.
-import { ask, olderTaskBridge, openAgentChat, openTaskChat, taskBridge, voiceFeed, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
+import { ask, dialog, olderTaskBridge, openAgentChat, openTaskChat, press, taskBridge, voiceFeed, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
 import { threadCacheAddress } from "../src/core/conversationCache.js";
@@ -10,6 +10,7 @@ import { disposeLayout, initLayout, revealFace, setConversationShown, setPanelOp
 import { writeCached } from "../src/core/localCache.js";
 import { libraryAddress } from "../src/core/projectPages/records.js";
 import { paintTaskDashboard } from "../src/core/trackerDashboardRender.js";
+import { dismissAllNotices } from "../src/core/notify.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
 import { deviceId } from "./voiceBridgeFixture.js";
 
@@ -380,5 +381,51 @@ describe("without waiting for more calls of the same reply", () => {
     expect(context.questions_on_screen.at(-1)).toMatchObject({ request_cut: true });
     expect(context.tasks_waiting_on_user).toBe(31);
     expect(context.waiting_tasks.length).toBeGreaterThan(0);
+  });
+});
+
+/** Voice reads the screen before each request, so saying so each time tells the user nothing. */
+describe("on the user's own screen", () => {
+  const notices = () => [...document.querySelectorAll("#notices .notice-summary")].map(({ textContent }) => textContent);
+  const allowed = (lookup) => { voiceSettings().permissions = { ...voiceSettings().permissions, lookup }; };
+  afterEach(dismissAllNotices);
+
+  it("shows no notice when voice has read it", async () => {
+    allowed("always");
+    const call = await voiceOn(taskBridge(retry("Three tries or five?")));
+    expect(await call("get_context")).toMatchObject({ status: "looked_up" });
+    expect(notices()).toEqual([]);
+  });
+
+  it("still says what voice looked up for the user", async () => {
+    allowed("always");
+    const call = await voiceOn(taskBridge(retry("Three tries or five?")));
+    expect(await call("list_requests")).toMatchObject({ status: "looked_up" });
+    expect(notices()).toEqual([expect.stringMatching(/^Looked up /u)]);
+  });
+
+  it("still asks when lookups are set to Ask, and shows no notice once allowed", async () => {
+    allowed("ask");
+    const call = await voiceOn(taskBridge());
+    const answer = call("get_context");
+    expect((await dialog(".voice-action-preview")).textContent).toContain("Read Build context");
+    await press("[data-voice-choice='0']");
+    expect(await answer).toMatchObject({ status: "looked_up" });
+    expect(notices()).toEqual([]);
+  });
+
+  it("still tells voice nothing when the user says no", async () => {
+    allowed("ask");
+    const call = await voiceOn(taskBridge());
+    const answer = call("get_context");
+    await press("[data-voice-cancel]");
+    expect(await answer).toEqual({ error: "declined" });
+  });
+
+  it("is still refused when lookups are set to Never", async () => {
+    allowed("never");
+    const call = await voiceOn(taskBridge());
+    expect(await call("get_context")).toEqual({ error: "denied" });
+    expect(document.querySelector(".voice-action-preview")).toBeNull();
   });
 });

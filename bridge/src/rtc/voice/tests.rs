@@ -766,12 +766,14 @@ impl Page<'_> {
     }
 
     async fn says(&mut self, block: u8) {
-        let _ = tokio::time::timeout_at(self.began + BLOCK * u32::from(block), async {
-            loop {
-                self.answers().await;
-            }
-        })
-        .await;
+        let until = self.began + BLOCK * u32::from(block);
+        // Only the wait is cut short. An answer that is cut off uses up a number
+        // that the bridge then misses, and it ends voice.
+        while let Ok(frame) =
+            tokio::time::timeout_at(until, self.talker.frame(&self.conversation.attempt)).await
+        {
+            self.answers(frame).await;
+        }
         self.sends(json!({
             "kind": "input_audio_buffer.append", "start": u64::from(block) * 960,
             "audio": STANDARD.encode([block; 1920]),
@@ -779,8 +781,7 @@ impl Page<'_> {
         .await;
     }
 
-    async fn answers(&mut self) {
-        let frame = self.talker.frame(&self.conversation.attempt).await;
+    async fn answers(&mut self, frame: Value) {
         assert_ne!(frame["kind"], "error", "{frame}");
         if frame["delta"].is_string() {
             let next = self.heard.len() * 960;

@@ -287,6 +287,22 @@ async fn half_a_request_that_the_model_passes_over_is_marked_at_the_next_word() 
     .await;
 }
 
+/// The user was told about the silence, and not about "don't".
+#[tokio::test]
+async fn half_a_request_after_a_loss_the_user_knows_of_is_marked_at_the_next_word() {
+    within(async {
+        let mut talk = Talk::open().await;
+        talk.loses(600 / BLOCK_MS).await;
+        talk.says(1).await;
+        talk.asks_the_user_to_repeat().await;
+        talk.says(1200 / BLOCK_MS).await;
+        talk.hears_half_a_request().await;
+        talk.passes_over_what_it_hears().await;
+        assert_eq!(talk.calls_at_the_next_word().await, (true, true));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn half_a_request_before_an_announcement_is_marked_at_the_next_word() {
     within(async {

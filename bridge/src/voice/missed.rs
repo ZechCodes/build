@@ -42,7 +42,9 @@ impl Missed {
         }
         let moved_on = std::mem::take(&mut self.moved_on);
         // Until the user is told, it stays one loss with what was lost before.
-        self.loss.take_if(|loss| loss.told && moved_on);
+        // Being told about that says nothing about sound lost a while later.
+        self.loss
+            .take_if(|loss| loss.told && (moved_on || loss.is_clearly_before(at)));
         let loss = self.loss.get_or_insert_default();
         loss.at = at;
         loss.length_ms += length_ms;
@@ -134,6 +136,17 @@ mod tests {
         assert!(answers_speech_from(&mut missed, 10_000));
         assert!(missed.must_tell());
         assert!(!answers_speech_from(&mut missed, 15_000));
+    }
+
+    #[test]
+    fn being_told_of_a_loss_does_not_cover_a_later_one() {
+        let mut missed = Missed::default();
+        missed.lost(1_000, 600);
+        assert!(missed.must_tell(), "lost in a silence");
+        missed.lost(6_000, 240);
+        assert!(!missed.must_tell());
+        assert!(answers_speech_from(&mut missed, 6_000));
+        assert!(missed.must_tell(), "the start of a request");
     }
 
     #[test]

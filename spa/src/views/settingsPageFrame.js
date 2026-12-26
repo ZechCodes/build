@@ -50,8 +50,9 @@ function frameHtml(surface) {
     </div>`;
 }
 
-const resultHtml = ({ categories, route, trail }) => ({ name, category }, index) =>
-  `<li><a href="${hrefTo(route(category))}" data-setting-result="${index}">${esc(name)}<small>${esc(trail())} › ${esc(categories.get(category))}</small></a></li>`;
+const resultHtml = ({ categories, route: routeTo, trail }) =>
+  ({ name, category, route = routeTo(category), place = `${trail()} › ${categories.get(category)}` }, index) =>
+    `<li><a href="${hrefTo(route)}" data-setting-result="${index}">${esc(name)}<small>${esc(place)}</small></a></li>`;
 
 const foundText = (count, title) =>
   count ? `${count} ${count === 1 ? "setting" : "settings"} found` : `No ${title} match.`;
@@ -109,8 +110,8 @@ export function mountSettingsFrame(root, surface) {
   const content = find("[data-settings-content]");
   let shown = null;
 
-  const openSetting = async ({ category, control }) => {
-    if (await go(surface.route(category)) === false) return;
+  const openSetting = async ({ category, control, route = surface.route(category) }) => {
+    if (await go(route) === false) return;
     // The category is drawn once the navigation has settled, and some of its
     // controls only after their own record is read.
     queueMicrotask(() => {

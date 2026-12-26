@@ -27,7 +27,7 @@ const save = () => find("form").dispatchEvent(new Event("submit", { cancelable: 
 async function mount(settings, serves = ["transcription.start"]) {
   held = settings;
   await rememberDeviceMethodSupport("d1", serves);
-  document.body.innerHTML = `<div id="host">${transcriptionPanelHtml()}</div>`;
+  document.body.innerHTML = `<div id="host">${transcriptionPanelHtml("Laptop")}</div>`;
   host = document.querySelector("#host");
   mountTranscription(host, { callRpc: call, deviceId: "d1", deviceName: () => "Laptop" });
   await vi.waitFor(() => expect(line("unavailable")).not.toBe("Loading…"));
@@ -59,30 +59,31 @@ describe("who hears the recordings", () => {
 describe("transcription settings", () => {
   it("shows what the machine holds, and never a key", async () => {
     await mount(SETTINGS);
-    expect([at("mode").value, at("transcriber").value, at("url").value, at("model").value])
-      .toEqual(["when_needed", "server", "http://127.0.0.1:8000", "whisper-1"]);
+    expect([at("transcriber").value, at("url").value, at("model").value])
+      .toEqual(["server", "http://127.0.0.1:8000", "whisper-1"]);
     expect([at("key").value, at("key").placeholder]).toEqual(["", "Saved"]);
     expect(find("[data-transcriber=command]").hidden).toBe(true);
+    expect(find("h2").textContent).toBe("Setup on Laptop");
+    expect(host.textContent).toContain("Kept on Laptop and never shown again.");
     expect(host.textContent).toContain("A server on another machine receives the audio.");
   });
 
   it("asks an older machine to update, and asks it nothing", async () => {
     await mount(SETTINGS, ["settings.get"]);
-    expect(line("unavailable")).toBe("Update Build on this device to use transcription.");
+    expect(line("unavailable")).toBe("Update Build on Laptop to use transcription.");
     expect(find("form").hidden).toBe(true);
     expect(call).not.toHaveBeenCalled();
   });
 
   it("saves a server and its key, and keeps the key out of the page and the cache", async () => {
     await mount(OFF);
-    choose("mode", "always");
     type("url", " https://api.example.com ");
     type("model", "whisper-1");
     type("key", "a-secret");
     save();
     await vi.waitFor(() => expect(line("status")).toBe("Saved."));
     expect(call).toHaveBeenCalledWith("transcription.configure", {
-      mode: "always", transcriber: "server", server: { url: "https://api.example.com", model: "whisper-1", key: "a-secret" },
+      transcriber: "server", server: { url: "https://api.example.com", model: "whisper-1", key: "a-secret" },
     });
     expect([at("key").value, at("key").placeholder]).toEqual(["", "Saved"]);
     expect(JSON.stringify(await readCached(transcriptionAddress("d1")))).not.toContain("a-secret");
@@ -109,7 +110,7 @@ describe("transcription settings", () => {
     save();
     await vi.waitFor(() => expect(line("status")).toBe("Saved."));
     expect(call.mock.calls.at(-1)[1]).toEqual({
-      mode: "off", transcriber: "command", command: { program: "/usr/bin/transcribe", args: ["--file", "{audio}", "--language en"] },
+      transcriber: "command", command: { program: "/usr/bin/transcribe", args: ["--file", "{audio}", "--language en"] },
     });
   });
 

@@ -7,6 +7,7 @@
 // `deviceId`/`projectId` of a work route: it is a page about the machine, so
 // neither the rail nor the terminals follow it.
 
+import { appSettingsRoute } from "./appSettingsRoute.js";
 import { deviceSettingsRoute, deviceSettingsSection } from "./deviceSettingsRoute.js";
 
 export const DASHBOARD_RANGES = Object.freeze(["1h", "24h", "7d", "30d"]);
@@ -27,10 +28,12 @@ function isDay(text) {
 }
 
 /** The page `#/device/<id>/<page>/<part>` names, the part being a project or a
- *  settings category. Anything that is not the dashboard is settings. */
+ *  settings category. Anything that is not the dashboard is settings.
+ *  Transcription was one of a device's own and is now an app setting. */
 export function devicePage(id, page, part) {
   if (page === "projects" && part) return deviceProjectRoute(id, part);
   if (page === "overview" || page === "projects") return deviceOverviewRoute(id);
+  if (page === "settings" && part === "transcription") return appSettingsRoute(part);
   return deviceSettingsRoute(id, page === "settings" && part ? deviceSettingsSection(part) : undefined);
 }
 

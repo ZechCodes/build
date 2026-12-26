@@ -291,3 +291,20 @@
     grid-template-columns: minmax(0, 1fr) 7.5rem;
   }
 }
+
+.transcription-choice-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+  margin-bottom: .65rem;
+}
+
+.transcription-choice-status p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.transcription-choice-status:has(> p:empty) {
+  display: none;
+}

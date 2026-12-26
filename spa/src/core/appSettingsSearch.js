@@ -23,6 +23,9 @@ const SETTINGS = [
   setting("voice-agent", "Voice agent", "#voice-agent-enabled", "microphone speech duplex experimental"),
   setting("voice-agent", "Inference device", "#voice-agent-device", "voice model provider"),
   setting("voice-agent", "Voice permissions", "#voice-agent-permissions", "always ask never approval"),
+  setting("transcription", "Turn recordings into text", "#transcription-mode", "voice dictation speech microphone audio when always off"),
+  setting("transcription", "Transcription device", "#transcription-device", "speech to text machine where recording goes"),
+  setting("transcription", "Transcriber", "#transcription-transcriber", "speech to text whisper server command program key model built in local offline download"),
 ];
 
 export const searchAppSettings = settingsSearch(APP_SETTINGS_CATEGORIES, SETTINGS);

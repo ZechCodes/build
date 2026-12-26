@@ -1,5 +1,6 @@
+import { appSettingsRoute } from "./appSettingsRoute.js";
 import { DEVICE_SETTINGS_CATEGORIES } from "./deviceSettingsRoute.js";
-import { setting, settingsSearch } from "./settingsSearch.js";
+import { setting, settingElsewhere, settingsSearch } from "./settingsSearch.js";
 
 const SETTINGS = [
   setting("general", "Device label", "#device-label", "name rename machine title"),
@@ -17,8 +18,8 @@ const SETTINGS = [
   setting("tasks", "Watch tasks agents file", "#watchagenttasks", "follow notify tracker"),
   setting("workspaces", "Idle threshold", "#workspaceidlehours", "quiet hours inactive"),
   setting("workspaces", "Prune build output", "#workspaceprune", "disk space clean target reclaim"),
-  setting("transcription", "Turn recordings into text", "#transcription-mode", "voice dictation speech microphone audio when always off"),
-  setting("transcription", "Transcriber", "#transcription-transcriber", "speech to text whisper server command program key model built in local offline download"),
+  settingElsewhere("App settings › Transcription", appSettingsRoute("transcription"),
+    "Transcription", "#transcription-mode", "recordings into text voice dictation speech whisper transcriber"),
   setting("webhooks", "Webhooks", "#device-webhooks-panel button", "hooks http calls inbound events"),
   setting("updates", "Bridge updates", "[data-bridge-check]", "version upgrade install release check"),
   setting("remove", "Deactivate device", "#device-deactivate", "unpair revoke delete access"),

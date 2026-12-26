@@ -11,7 +11,6 @@ export const DEVICE_SETTINGS_CATEGORIES = new Map([
   ["isolation", "Work isolation"],
   ["tasks", "Tasks"],
   ["workspaces", "Workspaces"],
-  ["transcription", "Transcription"],
   ["webhooks", "Webhooks"],
   ["updates", "Updates"],
   ["remove", "Remove device"],

@@ -36,12 +36,17 @@ export function whyNotAsked(deviceId) {
   return servesTranscription(deviceId) === false ? updateToTranscribe(transcriberName(deviceId)) : "";
 }
 
-/** The chosen device's calls. It may not be the one the chat is on, so what
- *  goes wrong there names it. */
-const chosenCall = (deviceId) => async (...asked) => {
+/** A device's calls, refused by its name when it cannot be asked. */
+export const namedCall = (deviceId) => async (...asked) => {
   const problem = whyNotAsked(deviceId);
   if (problem) throw new Error(problem);
-  const answer = await machineCall(deviceId)(...asked);
+  return machineCall(deviceId)(...asked);
+};
+
+/** The chosen device's calls. It may not be the one the chat is on, so what
+ *  goes wrong there names it too. */
+const chosenCall = (deviceId) => async (...asked) => {
+  const answer = await namedCall(deviceId)(...asked);
   return answer?.state === "failed" && answer.message
     ? { ...answer, message: `${transcriberName(deviceId)}: ${answer.message}` } : answer;
 };

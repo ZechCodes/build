@@ -1,4 +1,4 @@
-// Build's own transcriber in Settings → Transcription: what it costs, then
+// Build's own transcriber in a machine's transcription setup: what it costs, then
 // downloading, following and removing it.
 //
 // The bridge decides what is offered and how an install goes. This words its
@@ -9,8 +9,8 @@ import { transcriptionEngineAddress, watchMachineAnswer } from "./transcriptionS
 
 const POLL_MS = 1000;
 const ACTIONS = ["install", "cancel", "remove"];
-const UPDATE = "Update Build on this device to use this transcriber.";
-const UNSUPPORTED = "Build has no transcription engine for this machine.";
+const update = (machine) => `Update Build on ${machine} to use this transcriber.`;
+const unsupported = (machine) => `Build has no transcription engine for ${machine}.`;
 
 const megabytes = (bytes) => Math.round(bytes / 1e6);
 
@@ -25,9 +25,9 @@ const STATES = {
 const isRunning = (status) => STATES[status?.state]?.({}).action === "cancel";
 
 function engineView(status, { served, ...context }) {
-  if (served === false) return { message: UPDATE };
+  if (served === false) return { message: update(context.machine) };
   if (!status) return { message: "Loading…" };
-  if (!status.offer) return { message: UNSUPPORTED };
+  if (!status.offer) return { message: unsupported(context.machine) };
   return STATES[status.state](context);
 }
 
@@ -37,7 +37,7 @@ const cost = ({ download_bytes: download, installed_bytes: disk, memory_bytes: m
 const noticeHtml = ({ name, licence, url }) =>
   `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>, ${esc(licence)}</li>`;
 
-export const transcriptionEngineHtml = () => `<p class="dim">Runs on this machine, so no recording leaves it. English only.</p>
+export const transcriptionEngineHtml = (name) => `<p class="dim">Runs on ${name}, so no recording is sent on from there. English only.</p>
       <p class="dim" data-engine="cost"></p>
       <p data-engine="message" role="status" aria-live="polite"></p>
       <div class="transcription-download" data-engine="download" hidden>

@@ -34,6 +34,7 @@ const widthIs = (px) => {
 
 beforeEach(async () => {
   vi.resetModules();
+  sessionStorage.clear();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
@@ -62,14 +63,15 @@ describe("what the cache remembers", () => {
     expect(setInboxView).toHaveBeenLastCalledWith("projects");
   });
 
-  it("repaints a mounted panel after an external cache write", async () => {
+  it("keeps this tab’s panel when another tab changes the default layout", async () => {
     await shell.initInboxRail();
     expect(body().dataset.layout).toBe("one");
     await uiStore.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: "workspace" });
-    await vi.waitFor(() => expect(body().dataset.layout).toBe("workspace"));
-    expect($("#inbox-open").hidden).toBe(false);
+
     await uiStore.writeUiRecord(FACE(), { view: "projects" });
     await vi.waitFor(() => expect(setInboxView).toHaveBeenLastCalledWith("projects"));
+    expect(body().dataset.layout).toBe("one");
+    expect($("#inbox-open").hidden).toBe(true);
     expect((await uiStore.readUiRecord(layout.LAYOUT_ADDRESS)).value.mode).toBe("workspace");
   });
 

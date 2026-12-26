@@ -126,6 +126,14 @@ export function writeTabUiState(address, value) {
   } catch { /* Storage may be refused. */ }
 }
 
+// A newly opened window can inherit its opener's sessionStorage. As in
+// navigationVisits, only a returning document owns that copy.
+export async function initialUiState(address) {
+  const fresh = globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.type === "navigate";
+  const tab = fresh ? undefined : readTabUiState(address);
+  return { value: tab ?? (await readUiRecord(address))?.value, fromTab: tab != null };
+}
+
 const liveWriters = new Set();
 
 /** Account reset retires pending writers before the UI store is wiped. A

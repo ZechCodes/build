@@ -15,12 +15,15 @@ import {
 const PENDING_PREFIX = "build.ui.pending:";
 export const UI_JOURNAL_ENTRY_MAX_BYTES = 64 * 1024;
 export const UI_JOURNAL_TOTAL_MAX_BYTES = 256 * 1024;
-const pendingKey = (address) => `${PENDING_PREFIX}${JSON.stringify([
+const TAB_PREFIX = "build.ui.tab:";
+const storageKey = (prefix, address) => `${prefix}${JSON.stringify([
   address.deviceId || "", address.entityId || "", address.kind || "", address.sub || "",
 ])}`;
+const pendingKey = (address) => storageKey(PENDING_PREFIX, address);
 const bytes = (text) => new TextEncoder().encode(text).length;
-const pendingEntries = (storage) => Array.from({ length: storage.length }, (_, index) => storage.key(index))
-  .filter((key) => key?.startsWith(PENDING_PREFIX));
+const storageEntries = (storage, prefix) => Array.from({ length: storage.length }, (_, index) => storage.key(index))
+  .filter((key) => key?.startsWith(prefix));
+const pendingEntries = (storage) => storageEntries(storage, PENDING_PREFIX);
 const clearJournal = (storage) => pendingEntries(storage).forEach((key) => storage.removeItem(key));
 const isBinary = (value) => value instanceof ArrayBuffer || ArrayBuffer.isView(value)
   || (globalThis.Blob && value instanceof Blob);
@@ -105,13 +108,35 @@ const releasePending = (address) => {
   try { globalThis.sessionStorage?.removeItem(pendingKey(address)); } catch { /* Storage may be refused. */ }
 };
 
+// Like the previous destination in navigationVisits, a tab's own place
+// survives a reload without following another tab's navigation. Only compact
+// UI choices and IDs belong here. The browser default stays in build-ui.
+export function readTabUiState(address) {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(storageKey(TAB_PREFIX, address));
+    return raw ? JSON.parse(raw) : undefined;
+  } catch { return undefined; }
+}
+
+export function writeTabUiState(address, value) {
+  try {
+    const raw = JSON.stringify(value);
+    if (hasBody(value) || bytes(raw) > UI_JOURNAL_ENTRY_MAX_BYTES) return;
+    globalThis.sessionStorage?.setItem(storageKey(TAB_PREFIX, address), raw);
+  } catch { /* Storage may be refused. */ }
+}
+
 const liveWriters = new Set();
 
 /** Account reset retires pending writers before the UI store is wiped. A
  * journal already saved for page exit belongs to that account too. */
 export function resetUiWriters() {
   for (const writer of [...liveWriters]) writer.discard();
-  try { clearJournal(globalThis.sessionStorage); } catch { /* Storage may be refused. */ }
+  try {
+    const storage = globalThis.sessionStorage;
+    clearJournal(storage);
+    for (const key of storageEntries(storage, TAB_PREFIX)) storage.removeItem(key);
+  } catch { /* Storage may be refused. */ }
 }
 
 const pendingAddress = (key) => {

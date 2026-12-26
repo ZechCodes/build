@@ -870,6 +870,7 @@ struct PendingItem {
     kinds: KindSet,
     files: NameSet,
     tasks: NameSet,
+    comment_reads: Vec<Value>,
 }
 
 impl PendingItem {
@@ -898,6 +899,27 @@ impl PendingItem {
         }
     }
 
+    // Bound pending receipts even on an off/cooling subscription. An
+    // overflow uses the existing task invalidation recovery path.
+    fn add_reads(&mut self, batches: &[Value]) {
+        if self.tasks.truncated || batches.is_empty() {
+            return;
+        }
+        let count = self
+            .comment_reads
+            .iter()
+            .chain(batches)
+            .filter_map(|batch| batch["comment_ids"].as_array())
+            .map(Vec::len)
+            .sum::<usize>();
+        if count > 1024 {
+            self.comment_reads.clear();
+            self.tasks.truncated = true;
+        } else {
+            self.comment_reads.extend_from_slice(batches);
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.kinds.is_empty()
     }
@@ -907,13 +929,14 @@ impl PendingItem {
     fn split_worktree(self) -> (PendingItem, PendingItem) {
         let mut held = PendingItem {
             files: self.files,
-            tasks: self.tasks,
             ..PendingItem::default()
         };
         let mut due = PendingItem {
             overflow_resync: self.overflow_resync,
             compaction: self.compaction,
             secrets: self.secrets,
+            tasks: self.tasks,
+            comment_reads: self.comment_reads,
             ..PendingItem::default()
         };
         for kind in self.kinds.iter() {
@@ -1038,6 +1061,9 @@ impl Subscription {
             if !kinds.contains(Kind::CompactionChanged) {
                 item.compaction.clear();
             }
+            if !kinds.contains(Kind::Tasks) {
+                item.comment_reads.clear();
+            }
             if !kinds.contains(Kind::SecretsChanged) {
                 item.secrets = secrets::SecretHints::default();
             }
@@ -1086,6 +1112,9 @@ impl Subscription {
             if let Some(held) = self.pending.get_mut(id) {
                 held.files.truncated |= item.files.truncated;
                 held.tasks.truncated |= item.tasks.truncated;
+                if held.kinds.contains(Kind::Tasks) {
+                    held.add_reads(&item.comment_reads);
+                }
             }
             if self.accepts_compaction() {
                 self.note_compaction(&item.compaction, now);
@@ -1508,7 +1537,12 @@ fn item_payload(
     if item.kinds.contains(Kind::Terminals) {
         out.insert("terminals".into(), terminals_payload(facts));
     }
-    if item.kinds.contains(Kind::Tasks) {
+    if !item.comment_reads.is_empty() {
+        out.insert("comment_reads".into(), json!(item.comment_reads));
+    }
+    if item.kinds.contains(Kind::Tasks)
+        && (item.comment_reads.is_empty() || item.tasks.truncated || !item.tasks.names.is_empty())
+    {
         out.insert(
             "tasks".into(),
             json!({ "task_ids": item.tasks.names, "truncated": item.tasks.truncated }),
@@ -2080,6 +2114,24 @@ impl ChangeBus {
     /// feed for something the feed does not show.
     pub fn note_tasks(&self, project_id: &str, task_ids: &[String]) {
         self.note_subscriptions(project_id, Kind::Tasks, task_ids);
+    }
+
+    /// Receipts ride the project subscription, but leave its task list
+    /// alone. One committed read batch becomes one cache patch.
+    pub(crate) fn note_comment_reads(&self, project: &str, batch: Value) {
+        let now = Instant::now();
+        let mut subscriptions = self.subscriptions.lock().unwrap();
+        for sub in subscriptions
+            .iter_mut()
+            .filter(|sub| sub.wants(project, Kind::Tasks))
+        {
+            sub.note(project, Kind::Tasks, &[], now);
+            if let Some(item) = sub.pending.get_mut(project) {
+                item.add_reads(std::slice::from_ref(&batch));
+            }
+        }
+        drop(subscriptions);
+        self.wake.notify_one();
     }
 
     /// The feed is stale: bump the revision a client compares against, and
@@ -2858,7 +2910,15 @@ mod subscriptions {
     #[tokio::test(start_paused = true)]
     async fn comment_reads_only_push_one_batch_to_task_subscribers() {
         let (bus, sender, mut rx, key) = bench();
-        bus.subscribe(&sender, spec("s-read", Scope::Entity("p".into()), Mode::Realtime, Priority::Foreground));
+        bus.subscribe(
+            &sender,
+            spec(
+                "s-read",
+                Scope::Entity("p".into()),
+                Mode::Realtime,
+                Priority::Foreground,
+            ),
+        );
         let ids: Vec<_> = (0..200).map(|i| format!("tc-{i}")).collect();
         let batch = json!({"task_id":"t","reader":{"agent_id":"a","name":"Reader","read_at":"now"},"comment_ids":ids});
         bus.note_comment_reads("other", batch.clone());
@@ -2866,7 +2926,10 @@ mod subscriptions {
         settle(Duration::from_millis(30)).await;
         let sent = frames(drained(&mut rx, &key));
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["items"], json!([{"entity_id":"p","comment_reads":[batch]}]));
+        assert_eq!(
+            sent[0]["items"],
+            json!([{"entity_id":"p","comment_reads":[batch]}])
+        );
         bus.note_tasks("p", &["new".into()]);
         bus.note_comment_reads("p", batch.clone());
         settle(Duration::from_millis(30)).await;

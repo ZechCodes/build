@@ -5,6 +5,7 @@ from pathlib import Path
 import aiohttp
 
 import helpers
+from dory_words import RULES
 from gaps import Making
 
 SETTINGS = ("--ctx-size", "16384", "--parallel", "2", "--kv-unified", "--reasoning", "off", "--checkpoint-min-step", "0",
@@ -76,10 +77,15 @@ class Helpers(helpers.Helpers):
         while server.returncode is None:
             try:
                 async with self.http.get("http://dory/health") as r:
-                    if r.status == 200: return
+                    if r.status == 200: return await self.read_rules()
             except aiohttp.ClientError: pass
             await asyncio.sleep(.1)
         raise RuntimeError("Dory didn't start")
+
+    async def read_rules(self):
+        """Dory keeps what it has read, so the first conversation begins with only the user's devices to read."""
+        for place in (MAIN, ASIDE):
+            async for _ in self.write([{"role": "system", "content": RULES}], place, 1): pass
 
     async def write(self, messages, place=MAIN, longest=300, **more):
         """Dory's next message as it is written: ("text", words) and at last ("done", times)."""

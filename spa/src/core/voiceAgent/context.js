@@ -11,8 +11,11 @@ import { navigationCatalog } from "../navigationModel.js";
 import { subscribeFeed } from "../taskFeed.js";
 import { readTasksRecord } from "../trackerCache.js";
 import { alertsFor } from "./alertRequests.js";
-import { mostThatFit } from "./listAnswers.js";
+import { ANSWER_BYTES, bytesAsRead, mostThatFit } from "./listAnswers.js";
 import { createOpenHistory } from "./openHistory.js";
+import { AT_ONCE } from "./replyRoom.js";
+import { readScreen } from "./screen.js";
+import { questionsOnScreen } from "./screenQuestions.js";
 import { livesIn, placedRows } from "./voiceRows.js";
 
 const PROJECT_LIMIT = 120;
@@ -179,20 +182,47 @@ function unsureContext(unsure, describe) {
     note: changed.map(([, { note }]) => note).join(" ") };
 }
 
-export function currentBuildContext({ sources, alerts, onScreen, unsure, describe, sharedSelection }) {
+function pointedContext({ sources, alerts, onScreen, unsure, describe, sharedSelection }) {
   const { projects: project, workspaces: workspace, tasks, agents: agent } = onScreen;
   const task = tasks ?? sources.tasks.find((row) => row.key === selectedConversationKey());
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
-  const [waiting, asking] = [sources.tasks, sources.agents].map((rows) => rows.filter((row) => row.waiting));
   const describeCurrent = (row) => row ? describe(row) : null;
-  const context = {
+  return {
     project: describeCurrent(project), workspace: describeCurrent(workspace),
     task: describeCurrent(task), agent: describeCurrent(agent),
     ...unsureContext(unsure, describe),
     selection: selection ? { start: selection.line_start, end: selection.line_end, ...(sharedSelection && { text: sharedSelection }) } : null,
     ...(alerts.everywhere && { requests_waiting_on_user: alerts.asks.length }),
-    tasks_waiting_on_user: waiting.length, ...(asking.length && { agents_waiting_on_user: asking.length }),
   };
-  return mostThatFit([...waiting, ...asking].map(describe), (shown) => ({ status: "looked_up", ...context,
-    waiting_tasks: shown.slice(0, waiting.length), ...(asking.length && { waiting_agents: shown.slice(waiting.length) }) }));
+}
+
+/** What is waiting on the user anywhere: how many, and which of them were `shown`. */
+const waitingContext = (tasks, agents, shown) => ({
+  tasks_waiting_on_user: tasks.length, ...(agents.length && { agents_waiting_on_user: agents.length }),
+  waiting_tasks: shown.slice(0, tasks.length), ...(agents.length && { waiting_agents: shown.slice(tasks.length) }),
+});
+
+/** What the user is looking at, from what the app holds. Room goes first to the
+ * questions on screen, then to what is waiting elsewhere. It is as long as can
+ * be given at once, or longer if that holds every question to be told of. */
+export async function currentBuildContext(directory) {
+  const { places, shown: screen } = await readScreen(directory);
+  const questions = await questionsOnScreen(places, directory);
+  const context = { status: "looked_up", ...pointedContext(directory), ...screen };
+  const [tasks, agents] = [directory.sources.tasks, directory.sources.agents].map((rows) => rows.filter((row) => row.waiting));
+  const waiting = [...tasks, ...agents].map(directory.describe);
+  const rows = questions?.rows ?? [];
+
+  function answerIn(room) {
+    const answerWith = (asked, shown) => ({ ...context, ...asked, ...waitingContext(tasks, agents, shown) });
+    const asked = questions?.pack((packed) => bytesAsRead(answerWith(packed, [])) <= room);
+    return mostThatFit(waiting, (shown) => answerWith(asked, shown), room);
+  }
+  const holdsAll = (answer) => bytesAsRead(answer) <= AT_ONCE && (answer.questions_on_screen ?? []).length === rows.length;
+
+  return (limit = ANSWER_BYTES) => {
+    const brief = answerIn(Math.min(limit, AT_ONCE));
+    const answer = holdsAll(brief) ? brief : answerIn(limit);
+    return { ...answer, onShared: () => directory.giveRequests(rows, answer.questions_on_screen ?? []) };
+  };
 }

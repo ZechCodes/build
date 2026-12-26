@@ -128,6 +128,29 @@ describe("the conversation host with nothing chosen", () => {
   });
 });
 
+describe("the place of the chosen conversation", () => {
+  it("is none, then the agent's, then the task's, whichever page stands behind it", () => {
+    expect(host.selectedChatPlace()).toBeNull();
+    host.openConversation(chatRow("w-2", "agent-2"));
+    expect(host.selectedChatPlace()).toEqual({ kind: "agent", deviceId: "dev-1", agentId: "agent-2" });
+    host.openConversation(taskRow("t-7"));
+    expect(host.selectedChatPlace()).toEqual({ kind: "task", deviceId: "dev-1", taskId: "t-7" });
+    // Back shows the list again, and the conversation stays chosen behind it.
+    host.closeConversation();
+    expect(host.selectedChatPlace()).toEqual({ kind: "task", deviceId: "dev-1", taskId: "t-7" });
+  });
+});
+
+describe("the console's size on the page", () => {
+  it("is what the console says of itself, and nothing once it is gone", () => {
+    const region = document.querySelector("#console-region");
+    region.dataset.size = "half";
+    expect(shell.consoleSizeShown()).toBe("half");
+    delete region.dataset.size;
+    expect(shell.consoleSizeShown()).toBeUndefined();
+  });
+});
+
 describe("opening an agent's conversation", () => {
   it("stands it in the host without moving the page", () => {
     host.openConversation(chatRow("w-2", "agent-2"));

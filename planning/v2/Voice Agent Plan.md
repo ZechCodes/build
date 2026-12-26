@@ -507,7 +507,10 @@ across the complete scope. Otherwise show choices and ask. Accept deliberate sel
 revalidated IDs. Fuzzy results are suggestions only. Keep choices local unless authorized to
 share them.
 
-`get_context` reads the scoped snapshot above on demand. Register permitted read tools with the other
+`get_context` reads the scoped snapshot above on demand. It also says what stands on the screen: the
+open chat, the page in the workspace area, which of the two a phone has in front, and up to five
+questions the user can see there, with their IDs and exact options (#2023). The three-model voice mode
+asks for it with every spoken request, so it uses only what the app already holds. Register permitted read tools with the other
 allowed schemas before the first mic frame, including synthetic zeros. An open-task change increments the
 revision. Reply with current facts in `function_call_output`, discarding stale results. If an adapter
 supports tested idle text injection, it may instead send the new bounded facts as data on a requested

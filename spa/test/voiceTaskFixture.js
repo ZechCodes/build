@@ -8,6 +8,7 @@ import { App } from "../src/appState.js";
 import { startAlertSync } from "../src/core/alertSync.js";
 import { alertsFor } from "../src/core/voiceAgent/alertRequests.js";
 import { deviceKey } from "../src/core/deviceKey.js";
+import { chatRowKey, taskConversationKey } from "../src/core/inboxConversations.js";
 import { writeCached } from "../src/core/localCache.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
@@ -15,7 +16,7 @@ import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 import { ownRequests, steadyCall } from "./voiceRequest.js";
 
-const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
+const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null, chat: null }));
 
 /** Opening a page changes the route, without drawing the page. */
 vi.mock("../src/app.js", async () => {
@@ -26,7 +27,8 @@ vi.mock("../src/core/taskFeed.js", async (original) => ({
   ...await original(), subscribeFeed: (listener) => { listener(world.feed); return () => {}; },
 }));
 vi.mock("../src/core/conversationHost.js", async (original) => ({
-  ...await original(), selectedConversationKey: () => null, subscribeConversation: () => () => {},
+  ...await original(), selectedConversationKey: () => world.chat?.key ?? null, selectedChatPlace: () => world.chat?.place ?? null,
+  subscribeConversation: () => () => {},
 }));
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({
   ...await original(), readVoiceSettings: async () => world.settings, watchVoiceSettings: () => () => {},
@@ -159,6 +161,7 @@ let unmount;
 let stopAlerts;
 beforeEach(() => {
   App.route = { name: "inbox" };
+  world.chat = null;
   world.feed = { devices: { [deviceId]: { listKnowledge: { projects: { present: true }, workspaces: { present: true } }, resolutionReady: true } },
     items: [], runs: [], workspaces: [], projects: [project] };
   world.settings = { enabled: true, revision: 1, provider: { deviceId }, shareAcrossDevices: false,
@@ -228,6 +231,14 @@ export const askedOf = ({ rows }) => rows.map(({ name, request }) => [name, requ
 
 /** The lists the app's pages and voice share. */
 export const voiceFeed = () => world.feed;
+
+/** The chat the user opened: an agent's by its ID, or a task's. */
+export const openAgentChat = (agentId, on = deviceId) => {
+  world.chat = { key: chatRowKey(deviceKey(on, "relay"), agentId), place: { kind: "agent", deviceId: on, agentId } };
+};
+export const openTaskChat = ({ task }, on = deviceId) => {
+  world.chat = { key: taskConversationKey({ projectKey: deviceKey(on, "relay"), taskId: task.id }), place: { kind: "task", deviceId: on, taskId: task.id } };
+};
 
 /** Every setting the user gave voice. */
 export const voiceSettings = () => world.settings;

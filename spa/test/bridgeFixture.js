@@ -24,6 +24,7 @@ export const CARGO_BACKED_SUITES = Object.freeze([
   "test/voiceReplyRoomWire.test.js",
   "test/voiceRequestLimitsWire.test.js",
   "test/voiceRequestRoom.test.js",
+  "test/voiceScreenContext.test.js",
   "test/voiceTaskReads.test.js",
   "test/watchedTaskInboxWire.test.js",
   "test/browser/agentAttachmentPages.test.js",

@@ -44,7 +44,7 @@ function callControls(lifetime, { isLive, isHeld, onApproved, room }, remainingM
     repeats(first) { firstWasSent = first?.wasSent ?? (() => false); },
     waitForUser: async (show) => isCurrent() ? paused(() => room.away(show)) : false,
     /** What `packed` answers with within the bytes it is given. */
-    fit: async (packed) => isCurrent() ? paused(() => room.fit(packed)) : onItsOwn(packed),
+    fit: async (packed, atOnce) => isCurrent() ? paused(() => room.fit(packed, atOnce)) : onItsOwn(packed),
   };
 }
 

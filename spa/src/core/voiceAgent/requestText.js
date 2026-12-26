@@ -25,12 +25,20 @@ export function wholeText({ text, body }) {
 /** Whether there is room for all of it. */
 export const fitsWhole = (row) => bytesAsRead([wholeText(row), optionsOf(row)]) <= WHOLE_BYTES;
 
+/** Whether its text is no longer than what a list gives of any request. */
+export const fitsBriefly = (row) => displayText(wholeText(row), LISTED_BYTES) === wholeText(row);
+
 /** A request in a list, where many share the room. */
 export function listedRequest(row) {
-  const [whole, options] = [wholeText(row), optionsOf(row)];
-  const fits = displayText(whole, LISTED_BYTES) === whole && bytesAsRead(options) <= LISTED_BYTES;
-  return fits && !lacksOriginal(row) ? { request: whole, ...options } : cutTo(row.text, LISTED_BYTES);
+  const options = optionsOf(row);
+  const fits = fitsBriefly(row) && bytesAsRead(options) <= LISTED_BYTES;
+  return fits && !lacksOriginal(row) ? { request: wholeText(row), ...options } : cutTo(row.text, LISTED_BYTES);
 }
+
+/** A request the user is looking at, `whole` or its first words. Its options are
+ * on screen by their labels, so they are always all there. */
+export const shownRequest = (row, whole) => ({
+  ...(whole && !lacksOriginal(row) ? { request: wholeText(row) } : cutTo(row.text, LISTED_BYTES)), ...optionsOf(row) });
 
 /** A request the user asked to hear. */
 export function wholeRequest(row) {

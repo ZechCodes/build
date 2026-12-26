@@ -11,6 +11,7 @@ import { bytesAsRead, leftOut, mostThatFit, onItsOwn, packedList, withClosest } 
 import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
+import { AT_ONCE } from "./replyRoom.js";
 import { nearNames } from "./resolve.js";
 import { chatRequestReading, taskReading, withComments } from "./taskReading.js";
 import { taskTitle } from "./voiceRows.js";
@@ -87,11 +88,12 @@ function answerWithin(found, limit) {
 }
 
 /** `load` finds an answer, or a function that makes one within so many bytes.
- * `onShared` in the answer runs once voice is really given the rest of it. */
-const lookedUp = (title, target, load) => ({
+ * `onShared` in the answer runs once voice is really given the rest of it.
+ * One no longer than `atOnce` doesn't wait for other calls of the same reply. */
+const lookedUp = (title, target, load, atOnce) => ({
   title, target, execute: async (commit, fit = onItsOwn) => {
     const found = await load(commit);
-    const { onShared, ...answer } = await fit((limit) => answerWithin(found, limit));
+    const { onShared, ...answer } = await fit((limit) => answerWithin(found, limit), atOnce);
     return commit(() => {
       onShared?.();
       return answer;
@@ -228,7 +230,7 @@ async function readTask(args, directory, lifetime) {
 const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args, directory);
 
 export const READ_TOOL_PLANS = {
-  get_context: (_, directory) => lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory)),
+  get_context: (_, directory) => lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory), AT_ONCE),
   list_devices: listOf("List Build devices", "devices"),
   list_environments: listOf("List environments", "environments"),
   list_projects: listOf("List projects", "projects"),

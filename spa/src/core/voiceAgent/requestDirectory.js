@@ -86,5 +86,6 @@ export function requestDirectory({ pending, resolve, isAsking, ids, memory, life
   const listing = async (at, gaps) => (at ? memory.listing(scope) : null)
     ?? { scope, gaps, entries: await pending.all() };
 
-  return { request, heardRequest, taskOrRequest, requestsOf, requestListing: listing, keepRequestListing: memory.keepListing, giveRequests: memory.give };
+  return { request, heardRequest, taskOrRequest, requestsOf, requestListing: listing, keepRequestListing: memory.keepListing,
+    newestRequests: pending.newest, giveRequests: memory.give };
 }

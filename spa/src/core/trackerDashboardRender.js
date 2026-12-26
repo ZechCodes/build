@@ -118,6 +118,9 @@ function frameHtml({ shown, selected, sections, grouped }) {
   </div>`;
 }
 
+/** Whether a dashboard on the page is standing on its Needs you section. */
+export const needsYouShown = () => Boolean(document.querySelector('.task-dashboard-section[data-dashboard-section="needsYou"]'));
+
 /** One selected section, from cached records only. The Dashboard's links are
  *  the same task routes as List and Board, including inside a workspace. */
 export function paintTaskDashboard(body, sections, context) {

@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { mountTasksPane } from "../src/core/trackerTasksPane.js";
+import { needsYouShown } from "../src/core/trackerDashboardRender.js";
 import { resetChangeEvents } from "../src/core/changeEvents.js";
 import { adoptBridgeSelection, adoptDeviceSession, knownDeviceContext, resetDeviceContexts } from "../src/core/deviceContexts.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
@@ -52,10 +53,12 @@ it("wires a mounted tasks pane to cached dashboard tabs and live counts", async 
 
   await awaitPaint(() => expect(host.querySelector('[role="tabpanel"]')?.dataset.dashboardSection).toBe("needsYou"));
   await awaitPaint(() => expect(host.querySelector(".task-dashboard-title")?.textContent).toBe("Review changes"));
+  expect(needsYouShown()).toBe(true);
   expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count').textContent).toBe("1");
 
   host.querySelector('[data-dashboard-tab="active"]').click();
   await awaitPaint(() => expect(host.querySelector('[role="tabpanel"]')?.dataset.dashboardSection).toBe("active"));
+  expect(needsYouShown()).toBe(false);
   expect(host.querySelector(".task-dashboard-empty")?.textContent).toBe("No one holds a task right now.");
 
   const assigned = task({ id: "assigned", number: 8, title: "Take a look", assignee: { kind: "user" } });

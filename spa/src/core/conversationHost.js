@@ -67,6 +67,13 @@ export function selectedConversationKey() {
 /** The row of the task whose discussion is open, or null. */
 export const selectedTask = () => task?.row ?? null;
 
+/** The device the chosen conversation is on, and its task or its agent, or null. */
+export function selectedChatPlace() {
+  if (task) return { kind: "task", deviceId: task.row.deviceId, taskId: task.row.taskId };
+  const chosen = chosenChat();
+  return chosen?.agentId ? { kind: "agent", deviceId: chosen.route.deviceId, agentId: chosen.agentId } : null;
+}
+
 /** The scoped Projects control that opened the chosen conversation. */
 export function selectedProjectsOrigin() {
   return (task ? task.projectOrigin : chosenChat()?.projectOrigin) ?? null;

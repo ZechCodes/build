@@ -1993,6 +1993,12 @@ then share what is left, and each says what it left out. A lookup on its own has
 all the room. Waiting loses no time: the provider uses no result before it has
 them all.
 
+`get_context` is asked for with every spoken request, by a program that does wait
+for it. Up to 2,560 bytes of it (`AT_ONCE`) are therefore given at once as well,
+which leaves three more calls of the same reply a short answer each. It cuts long
+questions and lists fewer waiting tasks to stay within that. Only when the names
+and questions on screen alone take more does it wait like any other lookup.
+
 If the provider still finds the results too long, for the reply or for the whole
 conversation, it drops the turn (`tool_result_too_large`) and keeps the session.
 So does the bridge. It sends an app that takes notices
@@ -2018,7 +2024,27 @@ the user's press, or another call with its ID or exact name. `get_context` count
 the tasks waiting on the user and names as many of them as fit, as
 `waiting_tasks`. Where every device keeps alerts it also counts the requests
 (`requests_waiting_on_user`), and names the agents asking in their own chats, as
-`waiting_agents`. `send_instruction`
+`waiting_agents`.
+
+`get_context` also says what stands on the screen, from what the app holds, with
+no request to a device. `screen.js` gives `chat_panel` (an agent's chat, a task's
+chat or the project thread), `workspace_area` (the page by the name the user sees,
+what it belongs to, and the open file, commit or revision) and `in_front`: a
+phone shows one of the two, and the other is `open_behind`. A new route needs a
+row in its `PAGES` table. `screenQuestions.js` lists the open asks drawn there as
+`questions_on_screen`: at most five, newest first, chosen by the same rules that
+draw them (`showsInPanel` in a chat or on a task, `needsYouAlerts` under Needs
+you). Only the asks waiting in that place count, not whether one is scrolled out
+of view. Their words are given before the tasks waiting elsewhere, up to 2 KiB; a
+question over that is cut and marked `request_cut`, while its options always come
+whole. A place on a device that `shareAcrossDevices` keeps back is only
+`{ hidden: true }`, and its questions are left out. Where a bridge keeps no alerts
+the field is missing, because knowing would take a request. Being told of a
+question neither answers it nor marks it as read, and one the user has not had
+time to hear is still refused as `request_not_heard`. File contents, terminal
+output and diffs are never part of the answer.
+
+`send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user
 was speaking. If the open chat changed between then and the call, nothing is sent
 and the model is told to ask which of the two is meant (`open_chat_changed`). The

@@ -9568,10 +9568,14 @@ Words written beside a staged secret are never sent without it.
   in-memory entry per operation, shared by the task page and the task chat, and
   both draw it as a pending row and empty their reply boxes in the same turn as
   Send. The saved draft keeps the words until the write queue has admitted the
-  operation, and sends leave in the order they were made. Rows are matched to
-  comments by the comment ID the operation reserved. A push that arrives before
-  the answer is matched to a comment that was not there at Send with the same
-  words and number of files. The row keeps its element when the comment lands.
+  operation, and sends leave in the order they were made. When a cached task
+  opens before its device has a session, the outbox holds ordinary replies
+  until the same device adopts its first session. That session handles the
+  greeting. A failed opening returns the draft, and a replacement session
+  never replays the send. Rows are matched to comments by the comment ID the
+  operation reserved. A push that arrives before the answer is matched to a
+  comment that was not there at Send with the same words and number of files.
+  The row keeps its element when the comment lands.
   The task chat keeps a reader who is at its end there while the reply box or a
   phone keyboard takes height from it (`keepEndInView.js`), so their send shows.
   After a reload the write queue's journal restores the entries. A send that

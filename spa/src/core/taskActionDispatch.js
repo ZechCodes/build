@@ -1,12 +1,10 @@
 // What a surface showing one task sends about it, and whose answer it keeps.
 //
-// Moved here unchanged from the task page (core/trackerTaskPage.js) so the
-// task conversation (core/taskChat.js, #1665) sends read marks and dismissals
-// through the very same authority check and cache write: one task open in two
-// panes must not have two readings of whose answer is current.
+// The task page and task chat share authority checks for read marks,
+// dismissals and comments, even when the task is open in both panes.
 
 import { deviceSession } from "./deviceReconnect.js";
-import { contextFor, deviceContextIdentity } from "./deviceContexts.js";
+import { awaitingFirstAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged } from "./deviceContexts.js";
 import { advanceTaskReadThrough, taskAddress } from "./trackerCache.js";
 import { cacheTaskWaitingOnResponse } from "./taskWaitingOnCache.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
@@ -16,13 +14,37 @@ export const namesTask = (items, taskId) =>
   (items || []).some((item) => item.tasks && (item.tasks.truncated || (item.tasks.task_ids || []).includes(taskId)));
 export const DISMISS_TASK_ASK = "tasks.dismiss_ask";
 
-export function captureTaskAction(state) {
+function taskOwner(state) {
   const { deviceId, projectId, taskId, callRpc } = state;
-  const captured = { deviceId, projectId, taskId, callRpc, number: state.task?.number,
+  return { deviceId, projectId, taskId, callRpc, number: state.task?.number,
     context: contextFor(deviceId), identity: deviceContextIdentity(deviceId), session: deviceSession(deviceId) };
-  return { ...captured, accept: () => sameTaskVisit(state, captured) && currentTaskOwner(captured) };
 }
 
+export function captureTaskAction(state) {
+  const captured = taskOwner(state);
+  return { ...captured, accept: () => ownsTaskAction(state, captured) };
+}
+
+/** A cached task can take a reply before its device has a session. Bind that
+ * first session at adoption, even during draft flush. A failed opening also
+ * ends the wait so the normal refusal can return the draft. Never follow a
+ * replacement session or context. */
+export function captureTaskCommentAction(state) {
+  const owner = taskOwner(state);
+  const { context } = owner;
+  const accept = () => ownsTaskAction(state, owner);
+  if (!context?.offline || !awaitingFirstAnswer(context)) return { accept };
+  const ready = Promise.withResolvers();
+  const stop = onDeviceStateChanged(() => {
+    if (context.active() && awaitingFirstAnswer(context)) return;
+    stop();
+    owner.session = context.session;
+    ready.resolve();
+  });
+  return { accept, ready: ready.promise, stop };
+}
+
+const ownsTaskAction = (state, owner) => sameTaskVisit(state, owner) && currentTaskOwner(owner);
 const sameTaskVisit = (state, captured) => state.deviceId === captured.deviceId && state.projectId === captured.projectId
   && state.taskId === captured.taskId && state.callRpc === captured.callRpc;
 const currentTaskOwner = ({ deviceId, context, identity, session }) => contextFor(deviceId) === context

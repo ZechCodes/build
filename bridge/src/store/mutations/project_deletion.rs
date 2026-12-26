@@ -168,7 +168,7 @@ pub(in crate::store) fn review_recovery_pending(
 }
 
 pub(crate) struct HistoryPreview {
-    pub tasks: usize,
+    pub tasks: u64,
     pub creations: Vec<MutationRecord>,
     pub reviews: std::collections::BTreeSet<String>,
     pub recovery_pending: bool,
@@ -192,7 +192,7 @@ fn history_preview(tx: &Connection, key: &str) -> Result<HistoryPreview, StoreEr
     let tasks = tx.query_row(
         "SELECT COUNT(*) FROM tracker_tasks WHERE project_key=?1",
         [key],
-        |row| row.get(0),
+        |row| Ok(row.get::<_, i64>(0)? as u64),
     )?;
     let reviews = tx
         .prepare("SELECT workspace_id FROM review_workspace_claims WHERE project_key=?1")?

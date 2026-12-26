@@ -27,12 +27,29 @@ pub(super) async fn for_each_stall<T: From<u16>, F: Future<Output = ()>>(test: i
     in_own_time(15, all).await;
 }
 
+/// A test's own time ends with it, also when it fails.
+struct OwnTime;
+
+impl OwnTime {
+    fn begin() -> Self {
+        tokio::time::pause();
+        OWN_TIME.set(Some(Instant::now()));
+        Self
+    }
+}
+
+impl Drop for OwnTime {
+    fn drop(&mut self) {
+        OWN_TIME.set(None);
+        tokio::time::resume();
+    }
+}
+
 /// Run a test in its own time, which goes on once everybody has done what there
 /// is to do. So nobody is late on a slow computer. Tokio's own way to skip time
 /// doesn't wait for what is on its way through a socket.
 pub(super) async fn in_own_time<T>(seconds: u64, test: impl Future<Output = T>) -> T {
-    tokio::time::pause();
-    OWN_TIME.set(Some(Instant::now()));
+    let _own_time = OwnTime::begin();
     let time_goes_on = async {
         loop {
             // One message may lead to the next, over several sockets.
@@ -42,12 +59,25 @@ pub(super) async fn in_own_time<T>(seconds: u64, test: impl Future<Output = T>) 
             advance(Duration::from_millis(1)).await;
         }
     };
-    let done = tokio::select! {
+    tokio::select! {
         done = timeout(Duration::from_secs(seconds), test) => done.unwrap(),
         () = time_goes_on => unreachable!(),
-    };
-    OWN_TIME.set(None);
-    done
+    }
+}
+
+#[test]
+fn a_test_that_fails_leaves_its_own_time() {
+    let failed = std::panic::catch_unwind(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(in_own_time(1, async {
+                assert!(OWN_TIME.get().is_none(), "this fails on purpose");
+            }));
+    });
+    assert!(failed.is_err());
+    assert!(OWN_TIME.get().is_none());
 }
 
 async fn pause(ms: i64) {

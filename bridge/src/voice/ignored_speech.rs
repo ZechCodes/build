@@ -20,7 +20,10 @@ use tokio_tungstenite::{
 use super::edgeinstant::tests::{
     begin_assistant, send, send_synthetic_call, synthetic_provider_offered,
 };
-use super::{page_clock::now_ms, wire::BLOCK_BYTES, ToolDefinitions, VoiceService, BLOCK_SAMPLES};
+use super::{
+    page_clock::now_ms, stalls::in_own_time, wire::BLOCK_BYTES, ToolDefinitions, VoiceService,
+    BLOCK_SAMPLES,
+};
 
 const SPOKEN: &str = "speech_started speech_stopped ignore";
 const NOISE: &str = "ignore";
@@ -403,7 +406,7 @@ impl Session {
 }
 
 async fn within<T>(test: impl std::future::Future<Output = T>) -> T {
-    timeout(Duration::from_secs(10), test).await.unwrap()
+    in_own_time(10, test).await
 }
 
 #[tokio::test]

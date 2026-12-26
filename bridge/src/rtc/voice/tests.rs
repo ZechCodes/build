@@ -1,10 +1,10 @@
 //! Voice over a real peer connection: the bridge's end against the browser's,
 //! with a synthetic voice model behind it. Nothing leaves the machine.
 
+use std::future::Future;
 use std::sync::atomic::AtomicU64;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
@@ -65,7 +65,7 @@ impl Bridge {
             .unwrap()
             .set_peer_factory(WebrtcPeerFactory::with_voice(
                 intake.clone(),
-                IcePolicy::default(),
+                IcePolicy::on_one_network(),
                 voice_offered.then(|| voice.clone()),
             ));
         Self {
@@ -390,6 +390,7 @@ fn across(turn: &ForwardingTurn) -> BrowserIce {
             json!({"urls": [turn.url], "username": "synthetic", "credential": "synthetic"}),
         ],
         relay_only: true,
+        servers_are_local: true,
     }
 }
 
@@ -812,16 +813,22 @@ impl Line {
             turn,
         }
     }
+}
 
-    /// One for each stall that has to be survived. They connect one after
-    /// another, because connecting is slow on a computer with many networks.
-    async fn for_each_stall() -> Vec<(Duration, Self)> {
-        let mut lines = Vec::new();
-        for ms in [500, 1000, 2000, 3000] {
-            let line = Self::across(ForwardingTurn::start().await).await;
-            lines.push((Duration::from_millis(ms), line));
-        }
-        lines
+/// Try each stall that has to be survived. This end tries again after 1, 3 and 7
+/// seconds. A stall of 3 seconds ends just as it does, so a busy computer decides
+/// whether that try gets through. Chromium's recorded sound after 3 seconds is to
+/// cover that one: `far_stalls.json` on the branch `build/voice-stall-far`.
+async fn for_each_stall<F: Future<Output = ()>>(test: impl Fn(Duration, Line) -> F) {
+    // Every conversation takes work, and a busy computer has little to spare. So
+    // no more than two run at once, and they connect one after the other.
+    for [one, other] in [[500, 2500], [1000, 2000]] {
+        let first = Line::across(ForwardingTurn::start().await).await;
+        let second = Line::across(ForwardingTurn::start().await).await;
+        tokio::join!(
+            test(Duration::from_millis(one), first),
+            test(Duration::from_millis(other), second),
+        );
     }
 }
 
@@ -883,24 +890,12 @@ async fn hears_a_reply_through(stall: Duration, mut line: Line) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reply_goes_on_after_a_network_stall() {
-    let lines = Line::for_each_stall().await;
-    join_all(
-        lines
-            .into_iter()
-            .map(|(stall, line)| hears_a_reply_through(stall, line)),
-    )
-    .await;
+    for_each_stall(hears_a_reply_through).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn speech_goes_on_after_a_network_stall() {
-    let lines = Line::for_each_stall().await;
-    join_all(
-        lines
-            .into_iter()
-            .map(|(stall, line)| is_heard_through(stall, line)),
-    )
-    .await;
+    for_each_stall(is_heard_through).await;
 }
 
 /// After the stall the held up sound takes seconds to get through, and what is

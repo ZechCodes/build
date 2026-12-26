@@ -730,6 +730,7 @@ async fn a_browser_that_can_only_relay_rides_cloudflare_turn() {
         BrowserIce {
             servers,
             relay_only: true,
+            servers_are_local: false,
         },
     )
     .await;
@@ -898,6 +899,7 @@ async fn direct_only_offers_the_peer_no_turn_server_and_still_carries() {
         BrowserIce {
             servers: minted,
             relay_only: false,
+            servers_are_local: false,
         },
     )
     .await;

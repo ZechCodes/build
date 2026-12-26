@@ -249,7 +249,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   }
 
   function onMouseDown(event) {
-    if (event.target.closest(".alert-panel-head .btn, .alert-panel-notice")) event.preventDefault();
+    if (event.target.closest(".alert-panel-head button, .alert-panel-notice")) event.preventDefault();
   }
 
   host.addEventListener("click", onClick);

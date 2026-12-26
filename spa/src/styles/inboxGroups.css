@@ -128,9 +128,13 @@
   -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; touch-action:manipulation; }
 .row-actions { --row-action:28px; --row-shade:var(--inbox-hover-shade, var(--hover)); box-sizing:border-box;
   display:flex; align-items:center; justify-content:flex-end; max-width:100%; padding-inline:16px 4px;
-  border-radius:0 7px 7px 0; opacity:0; pointer-events:none;
+  border-radius:0 7px 7px 0; opacity:0; pointer-events:none; transition-property:none;
   background:linear-gradient(var(--row-shade), var(--row-shade)) var(--inbox, var(--panel));
   -webkit-mask-image:linear-gradient(to right, transparent, black 14px); mask-image:linear-gradient(to right, transparent, black 14px); }
+/* Fade the shade and buttons together. Hit testing changes immediately. */
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .row-actions { transition:opacity var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
+}
 [data-actions-shown] > .row-actions { opacity:1; pointer-events:auto; }
 [data-actions-shown=hold] > .row-actions { --row-action:40px; }
 .conversation-row > .row-actions { position:absolute; inset:1px 1px 1px auto; }

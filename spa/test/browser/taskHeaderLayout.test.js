@@ -461,7 +461,7 @@ it.each([[390, "closed"], [1280, "done"]])("keeps the draft and reachable status
     await field.fill(draft);
     await overwriteCachedTask(page, { status, state: status === "closed" ? "closed" : "open" });
     const outcome = status === "closed" ? "Closed" : "Done";
-    await page.getByText(`This task is ${outcome}. Comments are off.`, { exact: true }).waitFor();
+    await page.locator("[data-task-comment-terminal]").filter({ hasText: `This task is ${outcome}. Comments are off.` }).waitFor();
     expect(await field.inputValue()).toBe(draft);
     expect(await page.locator("[data-task-composer] button[type=submit]").isVisible()).toBe(false);
     await page.mouse.move(160, 430);

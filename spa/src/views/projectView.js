@@ -290,7 +290,7 @@ function mountTasks(state, pane) {
 
 function paintWorkspacePrompt(state, pane) {
   const prompt = pane.querySelector(".project-workspace-empty");
-  if (prompt) prompt.hidden = !(state.page.empty && projectRecord(state));
+  if (prompt) prompt.hidden = !(state.page.workspaceListPresent && state.page.empty && projectRecord(state));
 }
 
 export async function renderProject({ isCurrent } = {}) {

@@ -352,12 +352,29 @@ describe("the project's two tabs", () => {
     expect(document.querySelector(".project-workspace-empty").hidden).toBe(true);
   });
 
+  it("waits for this device's workspace list before announcing an empty project", async () => {
+    const listed = { listKnowledge: { workspaces: { present: true } } };
+    snapshot = { ...snapshot, workspaces: [], devices: {
+      "dev-1": { listKnowledge: { projects: { present: true }, workspaces: { present: false } } },
+      "dev-2": listed,
+    } };
+    await openProject();
+    const empty = document.querySelector(".project-workspace-empty");
+    expect(empty.hidden).toBe(true);
+    snapshot = { ...snapshot, workspaces: [workspace("ws-existing")], devices: { "dev-1": listed } };
+    deliver();
+    expect(empty.hidden).toBe(true);
+  });
+
   it("offers creation on the Tasks page until its first workspace appears in the feed", async () => {
-    snapshot = { ...snapshot, workspaces: [] };
+    snapshot = { ...snapshot, workspaces: [], devices: {} };
     await openProject();
     await flush();
     const empty = document.querySelector(".project-workspace-empty");
-    expect(empty?.hidden).toBe(false);
+    expect(empty.hidden).toBe(true);
+    snapshot = { ...snapshot, devices: { "dev-1": { listKnowledge: { workspaces: { present: true } } } } };
+    deliver();
+    expect(empty.hidden).toBe(false);
     expect(empty.querySelector("h2").textContent).toBe("No workspaces yet");
     const action = empty.querySelector("button");
     expect(action.textContent).toBe("New workspace");

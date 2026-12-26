@@ -240,3 +240,18 @@ it('does not inspect device status when projecting a new-environment draft',asyn
  const device={id:'d1',name:'Laptop',get status(){throw new Error('connection state read');}};
  expect(draftEnvironmentTarget({deviceId:'d1',name:'API',sources:[]},[device])).toMatchObject({deviceId:'d1',name:'API'});
 });
+
+it('preserves project-only intent when resuming after the environment landed', async()=>{
+ const data=snapshot();data.features.d1.projectOnly=true;
+ mocks.read.mockResolvedValue(data);
+ await open({projectOnly:true,newEnvironment:true,deviceId:'d1'});
+ expect(query('#create-environment-isolation')).not.toBeNull();
+ click('[data-folder-add="remote"]');input('[data-folder-value]','https://example.org/platform.git');
+ click('[data-create-next]');
+ expect(query('#create-work-isolation')).toBeNull();
+ click('[data-create-go]');await vi.waitFor(()=>expect(mocks.progress).toHaveBeenCalledOnce());
+ expect(mocks.submit.mock.calls[0][0].draft.withoutWorkspace).toBe(true);
+ await mocks.progress.mock.calls[0][0].onResumeEnvironment({environment:{environment_id:'env',name:'Platform'},operationId:'one'});
+ expect(mocks.submit.mock.calls[1][0]).toMatchObject({target:{kind:'environment',id:'env'},continues:'one',
+   withoutWorkspace:true,draft:{withoutWorkspace:true,landed:{environmentCreationOperationId:'one'}}});
+});

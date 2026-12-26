@@ -115,7 +115,8 @@ use std::collections::BTreeSet;
 /// 3.73.0 adds Build's own transcription engine, installed on request (#557).
 /// 3.74.0 adds live transcription on the chosen device (#689).
 /// 3.75.0 adds replies to chat messages and quoted task comments (#693).
-pub const API_VERSION: &str = "3.75.0";
+/// 3.76.0 lets durable environment creation complete with a project only (#695).
+pub const API_VERSION: &str = "3.76.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -144,6 +145,7 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    v1::environment::PROJECT_ONLY_CREATION_CAPABILITY, // Since 3.76.0 (#695).
     "thread.replies", // Since 3.75.0: quoted replies in agent conversations (#693).
     // Since 3.74.0: live transcription on this opening (#689).
     v1::transcription_live::LIVE_CAPABILITY,

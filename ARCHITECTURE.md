@@ -357,9 +357,10 @@ verbs; the two stream reads retain their legacy shapes and QA-only gate.
 producer-owned source observations. `environment.list` returns environment
 identity, home and source metadata, isolation, project IDs and the device name.
 `environment.create_project` takes an existing environment, a project name,
-first-workspace options and optional `added_sources`; it requires frame
-`write.operation_id` and returns the project and workspace through the creation
-journal described below.
+an optional `added_sources` list and optional `project_agent` and `workspace` objects. It requires
+frame `write.operation_id`. The creation journal returns the project and any
+requested conversation and workspace. For `environment.create` these options
+live under `project` and the result also includes the new environment.
 `project.list` rows carry `environment_id`, `environment_name`, `project_key`,
 `diverged`, `device`, `open_tasks`, `total_tasks` and `workspaces` counts, and
 `added_sources`; their `path` remains the project home and `sources` lists
@@ -2308,7 +2309,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.75.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.76.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`
+  and requesting a silent coordinator with `project_agent` on both durable
+  environment creation methods. The operation list is unchanged.
   3.75.0 adds `thread.replies` (#693). A `thread.post` can name the original
   message ID in `reply_to`. The bridge resolves it within the conversation's
   retained history. The stored message, conversation pages and agent delivery
@@ -3976,7 +3980,10 @@ rows keep the configured non-empty project name; legacy rows without one keep
 the home path's basename. Config projection and reload preserve sibling names.
 Known partial failures retain the project and name it in `error.details.project`.
 `project.discard_unused` requires that attempt's identity and refuses workspaces,
-tasks, and live or retained agent sessions.
+tasks, and live or retained agent sessions. The one exception is an untouched
+coordinator created by this attempt. Discard checks its recorded identity,
+original settings, empty thread and scratch directory, and absence of pending
+work before removing it.
 
 Creation stores completed sub-outcomes, write-ahead effect proof and
 residual-resource evidence in the mutation journal introduced in schema 18,
@@ -4731,19 +4738,37 @@ a home route stored identity by `project_key`, resolved through
 retain the old home path; newly created sibling keys are `project:<uuid>`.
 Filesystem work uses the resolved `home_path` or source path.
 
-Creating a project in an existing environment and its first workspace is one
-journaled attempt in `app/creation/`: it saves the project identity before
-preparing added sources and writing config, then materializes the workspace
-unpublished and records the terminal outcome. Reusing the operation ID recovers
-that attempt. M2.1's staged `environment.create` includes source preparation and
-environment config in the same attempt before the project and workspace steps.
+Creating a project is one journaled attempt in `app/creation/`. The bridge
+saves the project identity before preparing added sources and writing config.
+`environment.create` first prepares sources and publishes the environment.
+With `project_agent`, the bridge then ensures the project's conversation and
+pinned coordinator over its stable scratch directory. The empty object uses
+device settings. Explicit provider, model and effort apply to this pin alone.
+The step posts no message and launches no harness. A restart before the
+checkpoint finds the same owner. On a known failure after project creation,
+the SPA can repeat `project.ensure_conversation` for that project, then resume
+any requested workspace with `workspace.create`.
+
+Only a supplied `workspace` object (including `{}`) runs workspace preflight,
+reservation and materialization. Omitting it creates no checkout or branch.
+Replay compares the saved request, including the presence of those objects,
+and returns the original outcome.
 Creating another workspace in an existing project with frame `write.operation_id`
 uses the same executor without the project step (see
 [Durable write foundation](#durable-write-foundation-739)).
 
 The SPA wizard (`createWorkspaceWizard.js`, with page rendering in
-`createWorkspaceWizardRender.js`) combines selection and optional workspace
-naming on page 1. Search and footer actions stay pinned while targets scroll
+`createWorkspaceWizardRender.js`) has separate New project and New workspace
+drafts. New project lists environments and asks for a project name. New
+workspace still makes a first workspace when an environment is chosen.
+On a device with cached `project_only_creation`, both ways of creating a
+project offer `projectAgentPicker.js` using that device's cached models and
+project agent setting. The write service rechecks the greeting on admission
+and replay. Older environment bridges show **Create project and workspace**
+before submission. Progress uses the retained attempt's steps across reloads.
+On success the SPA caches the conversation with the project, opens the
+project with its agent selected or returns it to the Inbox create window.
+Search and footer actions stay pinned while targets scroll
 in the middle region. Advanced is one native details
 element in the footer: its body stays directly below its summary, has a capped
 height and scrolls independently. The list shrinks to keep pinned controls

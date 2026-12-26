@@ -85,11 +85,11 @@ export function createWriteOperationService(options) {
       detachRefresh(entry); refreshes.delete(id);
     }
   }
-  function supports(method) {
+  function supports(method, params) {
     if (!binding || !current(binding)) return false;
     const { greeting } = binding;
     return greeting.capabilities?.includes("bridge.epoch") && greeting.ack_confirm_methods?.includes(method) === true
-      && creationWritesSupported(greeting, method);
+      && creationWritesSupported(greeting, method, params);
   }
   function raw(held, method, params, extra = {}) {
     if (method === "thread.post" && params.reply_to && !held.greeting.capabilities?.includes("thread.replies")) {
@@ -104,7 +104,7 @@ export function createWriteOperationService(options) {
   async function submit(input) {
     await ready;
     const request = copyIntent(input.request || { method: input.method, params: input.params || {} });
-    if (!supports(request.method)) throw writeRefusal("This bridge does not support durable acceptance for this action");
+    if (!supports(request.method, request.params)) throw writeRefusal("This bridge does not support durable acceptance for this action");
     const operationId = input.operationId || randomUUID();
     const old = await cache.get(operationId);
     if (old) return waitLocally(existingSubmit(old, request, input), input);
@@ -174,7 +174,7 @@ export function createWriteOperationService(options) {
 
   async function adoptQueuedJournal(row, held) {
     if (row.journalIncarnation !== null || row.acknowledged || row.state !== "queued") return row;
-    if (!supports(row.request.method)) {
+    if (!supports(row.request.method, row.request.params)) {
       await cache.update(row.operationId, (value) => ({ ...value, state: "failed", effect: "unapplied", overlayActive: false,
         error: { code: "write_unsupported", message: "This bridge cannot send the pending review comments. Update it, then try again." } }), { accept: () => current(held) });
       return null;
@@ -280,7 +280,7 @@ export function createWriteOperationService(options) {
     }, { accept: () => current(held) });
   }
   function eligibleToSend(row, held) {
-    return current(held) && supports(row.request.method) && sending.get(row.operationId) !== held;
+    return current(held) && supports(row.request.method, row.request.params) && sending.get(row.operationId) !== held;
   }
   async function predecessorsAccepted(row) {
     for (const id of row.after || []) {
@@ -351,7 +351,7 @@ export function createWriteOperationService(options) {
     if (!current(held)) return false;
     const row = await cache.get(wireOperationId(frame));
     if (!row || terminalWrite(row) || row.journalIncarnation !== held.greeting.journal_incarnation) return false;
-    if (!isCreationWrite(row.request.method) || !creationWritesSupported(held.greeting,row.request.method)) return false;
+    if (!isCreationWrite(row.request.method) || !creationWritesSupported(held.greeting, row.request.method, row.request.params)) return false;
     if (!normalizeWriteProgress(frame.progress)) return false;
     await cache.recordProgress(row.operationId, frame.progress, {
       journalIncarnation: held.greeting.journal_incarnation, accept: () => current(held),
@@ -548,7 +548,7 @@ export function createWriteOperationService(options) {
     });
   }
   function obsoleteSummary(summary, row, held) {
-    if (summary.state === "not_found" && !creationWritesSupported(held.greeting, row.request.method)) return true;
+    if (summary.state === "not_found" && !creationWritesSupported(held.greeting, row.request.method, row.request.params)) return true;
     const revision = wireRevision(summary);
     return Number.isSafeInteger(revision) && revision < row.revision;
   }
@@ -652,7 +652,7 @@ export function createWriteOperationService(options) {
       if (!row) continue;
       if (!held.greeting.capabilities?.includes("bridge.epoch")) await quarantine(row, "bridge_incapable", held);
       else if (row.journalIncarnation !== held.greeting.journal_incarnation) await quarantine(row, "journal_changed", held);
-      else if (!creationWritesSupported(held.greeting, row.request.method)) await retainCreationForGreeting(row, held, compatible);
+      else if (!creationWritesSupported(held.greeting, row.request.method, row.request.params)) await retainCreationForGreeting(row, held, compatible);
       else compatible.push(row);
     }
     return compatible;

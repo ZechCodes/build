@@ -3,15 +3,15 @@ export { environmentWizardSupported } from "./writeOperationProgress.js";
 import { mergeCachedAtomically, readCached } from "./localCache.js";
 
 const FLAGS = ["list", "createProject", "create", "addedSources", "archive", "projectRename", "environmentRename", "secrets"];
-const DELETE_FLAGS = ["deleteEnvironment", "deleteProject"];
-const supportOf = (capabilities) => Object.fromEntries([...FLAGS, ...DELETE_FLAGS].map((flag) => [flag, capabilities?.[flag] === true]));
+const ADDITIVE_FLAGS = ["deleteEnvironment", "deleteProject", "projectOnly"];
+const supportOf = (capabilities) => Object.fromEntries([...FLAGS, ...ADDITIVE_FLAGS].map((flag) => [flag, capabilities?.[flag] === true]));
 
 export const environmentSupportAddress = (deviceId) => ({ deviceId, entityId: "", kind: "environment-support" });
 
 // Missing flags are not negative evidence: only a complete cached greeting
 // without any environment capability identifies a pre-environment device.
 export const predatesEnvironments = support => FLAGS.every(flag => support?.[flag] === false)
-  && DELETE_FLAGS.every(flag => support?.[flag] !== true);
+  && ADDITIVE_FLAGS.every(flag => support?.[flag] !== true);
 
 export async function readEnvironmentSupportRecord(deviceId = "") {
   return (await readCached(environmentSupportAddress(deviceId)))?.value ?? null;

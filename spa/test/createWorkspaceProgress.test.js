@@ -3,13 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as supportCache from "../src/core/environmentSupport.js";
 import { createWorkspaceProgressModel as progressModel, openCreateWorkspaceProgress } from "../src/core/createWorkspaceProgress.js";
 vi.mock("../src/core/motion.js", () => ({ reveal: async e => { e.hidden = false; }, hide: async e => { e.hidden = true; }, settleHidden: () => {} }));
-const createWorkspaceProgressModel=record=>progressModel(record,{create:true,createProject:true});
+const environmentSupport = { create: true, createProject: true, projectOnly: true };
+const createWorkspaceProgressModel = record => progressModel(record, environmentSupport);
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 const operation = (fields = {}) => ({ operationId: "attempt-1", request: { method: "environment.create_project", params: { name: "Release" } }, state: "executing", ...fields });
 const workspace = { id: "ws-1", project_id: "p1", name: "Release", directories: [] };
 const project = { id: "p1", name: "Payments" };
 const completed = () => operation({ state: "succeeded", confirmation: { result: { project, workspace } } });
 const failed = () => operation({ state: "failed", effect: "partial", confirmation: { error: { message: "checkout refused", details: { project } } } });
+const projectOnlyOperation = (fields = {}) => operation({ draft: { projectOnly: true, withoutWorkspace: true }, ...fields });
 function serviceFor(initial) {
   let row = initial; const listeners = new Set();
   return { readOperations: () => row ? [row] : [], get: vi.fn(async () => row),
@@ -19,7 +21,7 @@ function serviceFor(initial) {
 let dialogs;
 function open(row, extra = {}) {
   const writeOperations = serviceFor(row);
-  const dialog = openCreateWorkspaceProgress({ operationId: "attempt-1", deviceId: "laptop", targetSummary: "Laptop · Sources › Payments", writeOperations, environmentSupport:{create:true,createProject:true}, autoOpenDelay: 0, ...extra });
+  const dialog = openCreateWorkspaceProgress({ operationId: "attempt-1", deviceId: "laptop", targetSummary: "Laptop · Sources › Payments", writeOperations, environmentSupport, autoOpenDelay: 0, ...extra });
   dialogs.push(dialog); return { ...dialog, writeOperations };
 }
 beforeEach(() => { document.body.innerHTML = ""; dialogs = []; });
@@ -189,6 +191,131 @@ describe("workspace creation progress", () => {
   it("auto-opens a completed cached attempt after a short pause", async () => {
     vi.useFakeTimers(); const onOpenWorkspace = vi.fn(); open(completed(), { onOpenWorkspace, autoOpenDelay: 900 });
     await vi.advanceTimersByTimeAsync(900); expect(onOpenWorkspace).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("project-only creation progress", () => {
+  const environment = { environment_id: "e1", name: "Sources" };
+  const newEnvironmentOperation = fields => projectOnlyOperation({ request: { method: "environment.create" }, ...fields });
+  const partial = () => newEnvironmentOperation({ state: "failed", effect: "partial",
+    confirmation: { error: { message: "project refused", details: { environment } } } });
+
+  it.each([
+    ["environment.create_project", ["Creating project"]],
+    ["environment.create", ["Creating environment", "Creating project"]],
+  ])("uses only the retained project's %s steps", (method, labels) => {
+    const row = projectOnlyOperation({ request: { method }, progress: [{ step: "workspace", state: "running" }] });
+    expect(createWorkspaceProgressModel(row).steps.map(step => step.label)).toEqual(labels);
+  });
+
+  it("keeps the workspace steps on a legacy New project operation", () => {
+    const row = operation({ draft: { projectOnly: true } });
+    expect(createWorkspaceProgressModel(row).steps.map(step => step.label)).toEqual(["Creating project", "Creating workspace"]);
+  });
+
+  it("waits for a cached attempt before showing its steps", () => {
+    open(undefined);
+    expect(document.querySelector("h3").textContent).toBe("Checking…");
+    expect(document.querySelectorAll("[data-progress-step]")).toHaveLength(0);
+  });
+
+  it("waits for terminal success before opening a cached project", async () => {
+    const onOpenProject = vi.fn(), onOpenWorkspace = vi.fn();
+    const held = open(projectOnlyOperation({ state: "accepted", ack: { result: { project } } }), { onOpenProject, onOpenWorkspace });
+    await held.ready;
+    expect(document.querySelector("h3").textContent).toBe("Creating…");
+    expect(document.querySelector('[data-progress-action="open"]')).toBeNull();
+    const row = projectOnlyOperation({ state: "succeeded", confirmation: { result: { project } } });
+    held.writeOperations.update(row);
+    const button = document.querySelector('[data-progress-action="open"]');
+    expect(button.textContent).toBe("Open project");
+    expect(document.activeElement).toBe(button);
+    button.click(); await flush();
+    expect(onOpenProject).toHaveBeenCalledExactlyOnceWith({ record: row, project });
+    expect(onOpenWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("auto-opens a finished new environment's project from the cache", async () => {
+    vi.useFakeTimers();
+    const row = newEnvironmentOperation({ state: "succeeded", confirmation: { result: { environment, project } } });
+    const onOpenProject = vi.fn();
+    const screen = open(row, { onOpenProject, autoOpenDelay: 900 });
+    await screen.ready;
+    expect(document.body.textContent).not.toMatch(/workspace/i);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(onOpenProject).toHaveBeenCalledExactlyOnceWith({ record: row, project });
+  });
+
+  it("offers Back after an unapplied project-only failure without workspace copy", () => {
+    const model = createWorkspaceProgressModel(projectOnlyOperation({ state: "failed", effect: "unapplied" }));
+    expect(model.message).toBe("Nothing was created: Project creation failed.");
+    expect(model.actions).toEqual([["back", "Back to the wizard"]]);
+  });
+
+  it("recovers an empty environment without suggesting workspace recovery", () => {
+    const model = createWorkspaceProgressModel(partial());
+    expect(model.steps.map(({ step, state }) => [step, state])).toEqual([["environment", "done"], ["project", "failed"]]);
+    expect(model.message).toContain("Environment Sources was created with no projects yet");
+    expect(model.actions.map(([action]) => action)).toEqual(["resume", "keepEnvironment", "discardEnvironment"]);
+    const afterDowngrade = progressModel(partial(), { create: true, createProject: true });
+    expect(afterDowngrade.actions.map(([action]) => action)).toEqual(["keepEnvironment", "discardEnvironment"]);
+    expect(afterDowngrade.unavailable).toContain("Update Build on this device");
+  });
+
+  it("offers retaining or discarding a project if a partial failure left it behind", () => {
+    const row = projectOnlyOperation({ state: "failed", effect: "partial",
+      confirmation: { error: { message: "Storage unavailable.", details: { project } } } });
+    const model = createWorkspaceProgressModel(row);
+    expect(model.message).toBe("Project Payments was created. Storage unavailable.");
+    expect(model.actions).toEqual([["keep", "Keep it"], ["discard", "Discard this project"]]);
+  });
+});
+
+describe("project agent creation progress", () => {
+  const agentOperation = (withoutWorkspace, fields) => operation({ draft: { createProjectAgent: true, withoutWorkspace }, ...fields });
+  const conversation = { agent_id: "agent-1" };
+  const agentFailure = withoutWorkspace => agentOperation(withoutWorkspace, { state: "failed", effect: "partial",
+    confirmation: { error: { message: "harness unavailable", details: { project, creation: { step: "agent" } } } } });
+
+  it.each([true, false])("shows the agent step after the project on success (project-only: %s)", withoutWorkspace => {
+    const row = agentOperation(withoutWorkspace, { state: "succeeded", confirmation: { result: { project, conversation, ...(!withoutWorkspace && { workspace }) } } });
+    const model = createWorkspaceProgressModel(row);
+    const steps = [["project", "done"], ["agent", "done"]];
+    if (!withoutWorkspace) steps.push(["workspace", "done"]);
+    expect(model.steps.map(({ step, state }) => [step, state])).toEqual(steps);
+    expect(model.steps[1].label).toBe("Creating project agent");
+  });
+
+  it.each([true, false])("offers agent recovery when the project landed and its agent failed (project-only: %s)", withoutWorkspace => {
+    const model = createWorkspaceProgressModel(agentFailure(withoutWorkspace));
+    expect(model.steps[1]).toMatchObject({ step: "agent", state: "failed" });
+    if (!withoutWorkspace) expect(model.steps[2]).toMatchObject({ step: "workspace", state: "waiting" });
+    expect(model.message).toBe("Project Payments was created. Its project agent could not be created. harness unavailable");
+    expect(model.actions).toEqual([["retryAgent", "Try project agent again"], ["keep", "Keep it"], ["discard", "Discard this project"]]);
+  });
+
+  it("retains the agent as done when the later workspace step fails", () => {
+    const row = agentOperation(false, { state: "failed", effect: "partial",
+      confirmation: { error: { message: "checkout refused", details: { project, conversation, creation: { step: "workspace" } } } } });
+    const model = createWorkspaceProgressModel(row);
+    expect(model.steps.map(step => step.state)).toEqual(["done", "done", "failed"]);
+    expect(model.actions[0]).toEqual(["retry", "Try the workspace again"]);
+  });
+
+  it("hands the landed project and its operation to agent recovery", async () => {
+    const onRetryAgent = vi.fn();
+    const row = agentFailure(true);
+    open(row, { onRetryAgent });
+    document.querySelector('[data-progress-action="retryAgent"]').click(); await flush();
+    expect(onRetryAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ record: row, project, operationId: row.operationId }));
+  });
+
+  it("requires a current project-agent-capable device to resume an environment", () => {
+    const environment = { environment_id: "e1", name: "Sources" };
+    const row = agentOperation(false, { request: { method: "environment.create" }, state: "failed", effect: "partial",
+      confirmation: { error: { message: "project refused", details: { environment } } } });
+    const afterDowngrade = progressModel(row, { create: true, createProject: true });
+    expect(afterDowngrade.actions.map(([action]) => action)).toEqual(["keepEnvironment", "discardEnvironment"]);
   });
 });
 

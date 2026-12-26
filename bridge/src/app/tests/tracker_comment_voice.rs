@@ -967,3 +967,68 @@ fn comment_reads_follow_sent_alert_text_only_for_the_complete_comment() {
     assert!(read_by_agent(&app, &full, agent));
     assert!(!read_by_agent(&app, &cut, agent));
 }
+
+#[test]
+fn comment_reads_use_the_quote_span_even_when_the_notice_contains_the_same_word() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = held(tmp.path());
+    let result = h.state.handle(req(
+        "tasks.comment",
+        json!({"task_id": h.id, "body":"comment"}),
+    ));
+    let id = result["result"]["comment"]["id"].as_str().unwrap();
+    user_comment(&mut h.state, &h.id, Some(id));
+    let (owner, agent) = &h.holder;
+    let frozen = h
+        .state
+        .freeze_legacy_delivery(owner, agent)
+        .unwrap()
+        .unwrap();
+    let message = frozen
+        .payload
+        .messages
+        .iter()
+        .find(|m| {
+            m.comment_sources
+                .iter()
+                .any(|source| source.comment_id == id)
+        })
+        .unwrap();
+    let bytes = &message.comment_sources[0].bytes;
+    assert_eq!(bytes.end, message.body.len());
+    assert_eq!(&message.body[bytes.clone()], "comment");
+}
+
+#[test]
+fn comment_reads_count_a_sent_operationless_native_message() {
+    use crate::thread::MessageDeliveryStatus;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = held(tmp.path());
+    let first = user_comment(&mut h.state, &h.id, None);
+    user_comment(&mut h.state, &h.id, Some(&first));
+    let (owner, agent) = &h.holder;
+    let frozen = h
+        .state
+        .freeze_legacy_delivery(owner, agent)
+        .unwrap()
+        .unwrap();
+    let message = frozen
+        .payload
+        .messages
+        .iter()
+        .find(|m| {
+            m.comment_sources
+                .iter()
+                .any(|source| source.comment_id == first)
+        })
+        .unwrap();
+    h.state
+        .record_native_delivery_receipt(
+            owner,
+            agent,
+            &format!("@legacy/{}", message.sequence),
+            MessageDeliveryStatus::Sent,
+        )
+        .unwrap();
+    assert!(read_by_agent(&h.state, &first, agent));
+}

@@ -118,7 +118,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
 
   return { ...info, ...requests, onScreen, unsure, scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
-    choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
+    choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,
   };
 }

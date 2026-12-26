@@ -5,6 +5,7 @@ import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.j
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import * as confirmation from "../src/core/voiceAgent/toolPreview.js";
+import { requestPlan } from "../src/core/voiceAgent/requestAnswers.js";
 import { steadyCall } from "./voiceRequest.js";
 
 const settings = vi.hoisted(() => ({ value: null, listeners: new Set() }));
@@ -116,7 +117,7 @@ it.each(cancellations)("says a visible Ask was cancelled when %s, and never runs
   expect(fixture.write).toHaveBeenCalledExactlyOnceWith("Second agent");
 });
 
-it("says so when Continue is pressed just after the page changed", async () => {
+it("says so when the action is confirmed just after the page changed", async () => {
   vi.useFakeTimers();
   const { send, write, page } = askFixture();
   const cancelled = send("First agent");
@@ -275,4 +276,48 @@ it("uses the verdict dialog alone for Ask and still refuses Never", async () => 
   choice = "never";
   await expect(run(call, life)).resolves.toEqual({ error: "denied" });
   expect(confirm).toHaveBeenCalledOnce();
+});
+
+it("shows the full verdict and pending comments, keeps Cancel focused and traps Tab on rejection", async () => {
+  const signal = new AbortController().signal;
+  const answer = confirmReviewVerdict({ verdict: "reject", revision: 3, target: "#12 Layout · Build · Studio",
+    count: 1, pending: ["Keep <these> columns."], summary: "Too wide", signal });
+  const dialog = document.querySelector("#confirm-scrim");
+  const cancel = dialog.querySelector("[data-confirm-cancel]");
+  await vi.waitFor(() => expect(document.activeElement).toBe(cancel));
+  expect(dialog.textContent).toContain("Keep <these> columns.");
+  expect(dialog.querySelector("[data-review-reject-reason]").value).toBe("Too wide");
+  dialog.querySelector("[data-confirm-ok]").focus();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(dialog.querySelector("[data-confirm-ok]"));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await expect(answer).resolves.toEqual({ confirmed: false });
+});
+
+it("previews option messages in delivery order and the words of legacy replies separately", async () => {
+  const options = [{ id: "green", label: "Green", message: "Use green for <headers>." }, { id: "blue", label: "Blue" }];
+  const row = { key: "1", author: "agent", qualified: "#1 Colors · Build · Studio", text: "Pick colors." };
+  const { preview } = confirmation.createVoiceConfirmations({});
+  const lifetime = steadyCall({ policyRevision: 1, current: () => true });
+  const directory = { currentRow: () => true };
+  for (const [request, text, expected] of [
+    [{ answeredBy: "alert", alert: { selection: "multi", options } }, "Blue, green", "Use green for <headers>.\n\nBlue"],
+    [{ answeredBy: "alert", alert: { selection: "single", options } }, "  Yellow  ", "Yellow"],
+    [{ answeredBy: "comment", pendingSet: ["first", "second"] }, "  Yellow  ", "  Yellow  "],
+  ]) {
+    const plan = requestPlan({ ...row, ...request }, { text }, directory, lifetime);
+    const pending = preview(plan, lifetime);
+    const dialog = await vi.waitFor(() => {
+      const node = document.querySelector("#voice-action-scrim");
+      expect(node).not.toBeNull();
+      return node;
+    });
+    expect(dialog.textContent).toContain(row.qualified);
+    expect(dialog.textContent).toContain(row.text);
+    expect(dialog.querySelector(".voice-action-text").textContent).toBe(expected);
+    if (request.pendingSet) expect(dialog.textContent).toContain("1 earlier");
+    dialog.querySelector("[data-voice-cancel]").click();
+    await expect(pending).resolves.toBe(false);
+  }
 });

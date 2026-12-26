@@ -73,11 +73,26 @@ function uniqueBatchAnchors(anchors) {
   return [...new Map(anchors.map((anchor) => [identity(anchor), anchor])).values()];
 }
 
+const opinionBody = ({ taskNumber, snapshot }, drafts, summary, verdict, priorAnchors) =>
+  reviewBatchVerdictBody(summary, drafts, taskNumber, snapshot.number, priorAnchors)
+    || (verdict === "approve" ? "Approved." : "Changes requested.");
+
+/** A rejection reason is editable until confirmed. Show the links that will
+ * follow it separately, so editing cannot discard or duplicate them. */
+export function voiceReviewPreview(scope, draft, { verdict, summary = draft.summary ?? "" }) {
+  const drafts = draft.drafts.filter(nonempty);
+  const pending = drafts.map(({ body }) => body.trim());
+  const content = verdict === "reject"
+    ? { summary, links: reviewBatchVerdictBody("", drafts, scope.taskNumber, scope.snapshot.number) }
+    : { summary: opinionBody(scope, drafts, summary, verdict) };
+  return { ...content, pending, count: pending.length };
+}
+
 function submissionOperations(options, drafts, summary, verdict, uuid, priorAnchors) {
-  const { taskId, taskNumber, snapshot } = options;
+  const { taskId, snapshot } = options;
   const params = drafts.map((draft) => paramsFor(taskId, draft));
   if (verdict) params.push({ task_id: taskId,
-    body: reviewBatchVerdictBody(summary, drafts, taskNumber, snapshot.number, priorAnchors) || (verdict === "approve" ? "Approved." : "Changes requested."),
+    body: opinionBody(options, drafts, summary, verdict, priorAnchors),
     opinion: { snapshot_id: snapshot.id, verdict } });
   else if (summary.trim()) params.push({ task_id: taskId, body: summary.trim() });
   let previous = null;

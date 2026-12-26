@@ -15,7 +15,8 @@ vi.mock("../src/core/taskActionDispatch.js", async (original) => ({ ...await ori
 vi.mock("../src/core/taskReviewVerdictConfirm.js", async (original) => ({
   ...await original(), confirmReviewVerdict: bridge.confirmVerdict,
 }));
-vi.mock("../src/core/taskReviewBatch.js", () => ({
+vi.mock("../src/core/taskReviewBatch.js", async (original) => ({
+  ...await original(),
   readTaskReviewDraft: () => ({ drafts: [], summary: "", submission: null }), submitVoiceReviewBatch: bridge.submitVerdict,
 }));
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({ ...await original(), watchVoiceSettings: () => () => {} }));
@@ -99,6 +100,7 @@ it("returns a decline for a dismissed native verdict with no notice or write", a
   await expect(run(verdict)).resolves.toEqual({ error: "declined" });
   expect(report).not.toHaveBeenCalled();
   expect(bridge.submitVerdict).not.toHaveBeenCalled();
+  expect(bridge.confirmVerdict).toHaveBeenCalledWith(expect.objectContaining({ summary: "Approved." }));
 });
 
 it("distinguishes a settings change during the preview from an explicit decline", async () => {

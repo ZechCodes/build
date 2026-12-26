@@ -107,9 +107,10 @@ function placedResult(result, { body }, row, directory) {
 }
 
 export function taskFilingPlan(args, row, directory, lifetime, account, recovery) {
-  const detail = [args.title, args.body].filter(Boolean).join("\n\n");
+  const draft = composedTaskParams(args, { projectId: row.target.projectId });
   return {
-    title: "Create a task", target: row.qualified, detail, reportUnknown: false,
+    title: "Create a task", target: row.qualified, confirmLabel: "Create task", reportUnknown: false,
+    taskTitle: draft.title, message: draft.body,
     change: [row.key, args.title, args.body],
     revalidate: () => directory.currentRow(row),
     execute: (commit) => fileVoiceTask(args, row, directory, lifetime, account, recovery, commit),

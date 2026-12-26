@@ -310,6 +310,7 @@ fn asking_comment(task: &Task) -> TaskComment {
         body: "Which one?\nBoth work.".into(),
         anchor: None,
         reply_to: None,
+        reply_quote: None,
         opinion: None,
         mentions_user: true,
         ask_pending: true,

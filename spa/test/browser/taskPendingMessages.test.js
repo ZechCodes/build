@@ -78,3 +78,26 @@ it.each(views)("returns a message the device refused to the task %s box on a %s"
     await captureLayout(page, `task-pending-${name}-${label}-refused.png`);
   }, { width, height });
 }, 60_000);
+
+it.each(["page", "chat"])("holds Ctrl+Enter on the cached task %s until the first session", async (name) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountPendingTask(page, basePath, name, { cold: true });
+    const field = page.locator(FIELD);
+    await field.fill("Early reply");
+    await field.press("Control+Enter");
+    await field.press("Control+Enter");
+    await expect.poll(() => page.evaluate(() => window.__pending.saved())).toBe("Early reply");
+    expect(await field.inputValue()).toBe("");
+    expect(await page.locator("[data-pending-task-comment]").count()).toBe(1);
+    expect(await page.evaluate(() => window.__pending.sent)).toEqual([]);
+
+    await field.fill("Next draft");
+    await page.evaluate(() => window.__pending.connect());
+    const sent = () => page.evaluate(() => window.__pending.sent.map(({ body }) => body));
+    await expect.poll(sent).toEqual(["Early reply"]);
+    await page.evaluate(() => window.__pending.accept());
+    await expect.poll(() => page.evaluate(() => window.__pending.saved())).toBe("Next draft");
+    expect(await field.inputValue()).toBe("Next draft");
+    expect(await sent()).toEqual(["Early reply"]);
+  }, { width: 1360, height: 860 });
+}, 60_000);

@@ -191,6 +191,38 @@ pub(in crate::store) fn initialize(connection: &rusqlite::Connection) -> rusqlit
     initialize_atomic(connection, None, false)
 }
 
+/// Whether a pre-27 store holds nothing the secret migration needs a config
+/// for. The config supplies only environments and project membership, and those
+/// only authorize secrets, so a row in any secret table, or an unfinished
+/// membership write, means the config matters. Stores before 24 have no such
+/// tables. Reads only; callers treat an error as "holds some".
+pub(in crate::store) fn holds_no_secret_state(
+    connection: &rusqlite::Connection,
+) -> rusqlite::Result<bool> {
+    let tables = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'secret_*'")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for table in tables {
+        let name = table.replace('"', "\"\"");
+        if connection.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM \"{name}\")"),
+            [],
+            |row| row.get(0),
+        )? {
+            return Ok(false);
+        }
+    }
+    if !connection.table_exists(None, "sync_dirty")? {
+        return Ok(true);
+    }
+    connection.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM sync_dirty WHERE kind='secrets')",
+        [],
+        |row| row.get(0),
+    )
+}
+
 pub(in crate::store) fn initialize_store(
     connection: &rusqlite::Connection,
     config: Option<&serde_json::Value>,

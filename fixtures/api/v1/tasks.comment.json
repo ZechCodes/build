@@ -198,13 +198,17 @@
             "line": 1
           },
           "reply_to": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
+          "reply_quote": {
+            "author": "You",
+            "excerpt": "Does this handler wait for the column read?"
+          },
           "opinion": {
             "snapshot_id": "rs-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
             "verdict": "request_changes"
           }
         }
       },
-      "since": "3.7.0"
+      "since": "3.75.0"
     },
     {
       "name": "task_secret_attachments",

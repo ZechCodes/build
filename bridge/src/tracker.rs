@@ -676,6 +676,8 @@ pub struct TaskComment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_quote: Option<Box<TaskReplyQuote>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opinion: Option<Box<ReviewOpinion>>,
     /// Whether this comment carried an ask when it was written, for clients
     /// that know mentions and not alerts.
@@ -702,6 +704,13 @@ pub struct TaskComment {
     /// written before it had a reading, and on every comment before #68.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_context: Option<crate::thread::ContextReading>,
+}
+
+/// The quoted comment's preview as it appeared when the reply was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskReplyQuote {
+    pub author: String,
+    pub excerpt: String,
 }
 
 impl TaskComment {

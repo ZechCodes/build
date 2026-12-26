@@ -262,22 +262,14 @@ describe("a device's settings", () => {
   });
 });
 
-describe("a project's settings", () => {
-  it("give focus back to the row's own link, which is drawn after the dialog", async () => {
-    const { writeCached } = await import("../src/core/localCache.js");
-    const { deviceProjectsAddress } = await import("../src/core/settingsRecords.js");
-    await writeCached(deviceProjectsAddress(laptop.id), [{ project_id: "p1", name: "Site", path: "/site", base_branch: "main", is_git: true, sources: [] }]);
+describe("the device's settings", () => {
+  it("give focus back to the dialog's own link, which is drawn after the dialog", async () => {
     await openOverview();
-    const link = await vi.waitFor(() => {
-      const found = dialog().querySelector("a.projsettings");
-      expect(found).not.toBeNull();
-      return found;
-    });
-    link.click();
+    dialog().querySelector("#device-dashboard-settings").click();
     await gone();
     history.back();
     await shown();
-    await vi.waitFor(() => expect(document.activeElement.id).toBe(link.id));
+    await vi.waitFor(() => expect(document.activeElement.id).toBe("device-dashboard-settings"));
     expect(dialog().contains(document.activeElement)).toBe(true);
   });
 });

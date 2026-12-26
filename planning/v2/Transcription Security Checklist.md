@@ -24,7 +24,8 @@ with that user's access.
 | 7 | Audio on disk is brief and private: only a command needs a file, in a 0700 folder, 0600, deleted when the run ends in any way, and swept at the next start if the bridge was killed. | `a_recording_is_the_owners_alone_and_goes_with_its_folder`, `a_failed_command_leaves_no_recording`, `opening_removes_what_a_killed_bridge_left` |
 | 8 | Audio, transcripts and keys are not logged or journaled. A command's error output is discarded, since it may hold a transcript, and none of the operations is one the write journal keeps. | `debug_never_prints_audio`; by inspection, the transcription code writes no log line, and `ACK_CONFIRM_METHODS` names no `transcription.*` operation |
 | 9 | What comes in is checked. Audio must be exactly one format, so no transcriber parses a file a client made up. The answer must be plain text without control characters. It joins the draft as typed text and is sent only by the person. | `takes_exactly_the_one_format`, `refuses_audio_that_is_not_the_one_format`, `refuses_what_is_not_text`; `voiceMessage.test.js`: "adds the text after the draft and gives up the recording, sending nothing"; `taskComposerVoice.test.js`: "puts the text after the description and files nothing until asked, never with the recording" |
-| 10 | The person is told who hears them and loses nothing. Settings names the server that receives the audio, a failure says why and keeps the recording, and a discarded recording's text is dropped. | `browser/transcription.test.js`: "sets up and tests a server"; `voiceMessage.test.js`: "keeps a recording that failed, says why, and tries it again", "drops text that arrives after the recording was discarded"; `taskComposerVoice.test.js`: "keeps a failed recording for Retry or Delete…", "asks before Cancel throws a recording away…" |
+| 10 | The person is told who hears them and loses nothing. Settings names the server that receives the audio, a failure says why and keeps the recording, and a discarded recording's text is dropped. | `browser/transcription.test.js`: "chooses and sets up a transcriber for this browser"; `voiceMessage.test.js`: "keeps a recording that failed, says why, and tries it again", "drops text that arrives after the recording was discarded"; `taskComposerVoice.test.js`: "keeps a failed recording for Retry or Delete…", "asks before Cancel throws a recording away…" |
+| 11 | A recording goes only to the device chosen in App settings (#673). One that is away, too old, unpaired or not set up is named and the recording kept; no other device is asked. Choosing a device turns its switch on only when it was off, only to `when_needed`, and the page says so first; if that fails the choice is not saved. The choice is kept per account in this browser and holds no key. | `chosenTranscription.test.js`, `transcriptionChoice.test.js`, `transcriptionPage.test.js`, `transcriptionTwoBrowsers.test.js`; `browser/transcription.test.js`: "keeps a recording its chosen device cannot take, and offers the sound" |
 
 ## Validation record
 
@@ -109,3 +110,24 @@ digest, so it is refused until Build pins the new one.
   there.
 - A piece that ends early but still returns text would not be noticed. It did
   not happen in the recordings above.
+
+## #689 Live composer dictation
+
+Scope covers wire 3.74.0, the live worker and the browser from microphone
+press to draft. The engine, scratch files, process group and whole-recording
+job retain the controls above. No new download, listener or service is added.
+
+**Scoped score: 100/100** (ten points each).
+
+| Control | Evidence |
+| --- | --- |
+| Live capture requires a text destination, all four advertised methods, the live capability and the chosen device's ready built-in transcriber. The bridge independently checks its switch and engine. | `chosenTranscription.test.js`, `transcriptionSettings.test.js`, `voiceMessage.test.js`, `live_is_only_for_an_enabled_builtin_engine` |
+| All four methods require write authority. They use the existing encrypted connection. The session is bound to the exact initiating Opening, including reads and cancellation. | `every_live_call_needs_write_scope_and_skips_the_journal`, `one_opening_owns_the_audio_results_and_cancellation` |
+| Audio does not enter the write journal, logs or push feed. Session audio and words have no debug output. Results stay in memory and terminal results are consumed once or expire after ten seconds. | `bridgeApiWrites.test.js`, `silence_is_a_failure_and_abandoned_answers_expire`, `process.rs` discards stderr. The worker publishes only to its own in-memory receiver. |
+| Chunks must be consecutive base64 PCM16LE mono at 16 kHz. Each holds at most one second. A gap, invalid payload or overflow invalidates the session. | `bad_audio_wrong_order_and_overflow_end_the_session`, `liveAudio.test.js` |
+| Eight chunks per second with burst eight, at most two seconds ahead, eight queued, 16 status polls per second, 150 seconds of samples, 64 KiB combined text, 32 live entries. | `caps_the_chunk_rate_and_recording_length`, `status_polls_are_bounded_and_do_not_extend_a_session`, `live/input.rs`, `Window::check_size` |
+| Live and batch share two running slots. Closing the Opening, cancelling, dropping the service, ten seconds idle or decoding and the 180-second deadline all end recognition. Dropping a pass kills the process group and deletes its private scratch files. | `shares_the_batch_limit_and_stops_even_a_stuck_engine_on_cancel_or_idle`, `a_slow_trickle_cannot_extend_the_hard_limit`, `dropping_the_run_kills_the_whole_group` |
+| Preview work is serial. Each recognition pass covers at most eight seconds. Settled words and their audio boundary advance together. | `revises_only_the_last_phrase_and_consumes_the_final_answer_once`, `no_samples_are_dropped_when_a_slow_worker_combines_chunks`, `quiet_previews_skip_recognition_but_soft_audio_is_still_finalized` |
+| The browser keeps the complete recording independently of Web Audio. A stalled stream, interrupted context or lost connection falls back to the whole WAV on the original device. A failed job keeps that file for retry or discard. | `liveTranscription.test.js`, `browser/liveDictation.test.js` checks that the WAV includes audio recorded after disconnection. |
+| The worklet uses one microphone lease and silent output. The client closes the audio context on completion, failure or discard, limits outstanding blocks to eight and cancels a late session after discard. | `dictationCapture.js`, `liveTranscription.test.js`, `voiceRecorder.test.js` |
+| Preview words are DOM text outside the saved draft. The final result joins the current draft once, after any active composition ends. User edits, selection and send controls survive dictation. | `composerVoice.test.js`, `voiceMessage.test.js`, `browser/liveDictation.test.js` across agent chat, task chat, task page and new task form |

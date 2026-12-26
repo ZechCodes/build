@@ -59,6 +59,9 @@ export const bubbleAlertsOn = (deviceId) => viewOf(deviceId).bubble;
 export const isPassedUpOn = (deviceId, kind, id) =>
   bubbleAlertsOn(deviceId).some((alert) => wasPassedUp(alert) && placeKey(alert) === `${kind}:${id}`);
 
+/** Cached sources can outlive the page of history they were attached to. */
+export const cachedAlerts = (deviceId) => mirror.get(deviceId).alerts;
+
 /** One alert as last heard, resolved or not. */
 export const heldAlert = (deviceId, alertId) => mirror.get(deviceId).alerts[alertId] || null;
 

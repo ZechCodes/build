@@ -9,8 +9,9 @@
 // A recording and a comment with secrets still go through `sendTaskComment`,
 // which holds the box until they are on their way.
 
-import { availableCommentDraft, commentRecoveryDraft, prepareTaskCommentPost, taskCommentLocked, taskCommentSender,
+import { availableCommentDraft, commentReplyParams, commentRecoveryDraft, prepareTaskCommentPost, taskCommentLocked, taskCommentSender,
   watchCommentAdmission, withCommentFiles } from "./taskCommentDraft.js";
+import { captureTaskCommentAction } from "./taskActionDispatch.js";
 import { taskCommentOutbox } from "./taskCommentOutbox.js";
 import { captureOutgoingMessage } from "./outgoingMotion.js";
 import { isFinished } from "./trackerModel.js";
@@ -54,7 +55,8 @@ function drawFromBox(host, operationId, draw) {
 export function sendTaskWords(state, { params, draft, previousOperationId }, surface) {
   if (taskCommentLocked(state)) return;
   const { host, saved, secrets, post, refresh, refused } = surface;
-  const send = taskCommentSender(state), outbox = taskCommentOutbox(state), operationId = crypto.randomUUID();
+  const owner = captureTaskCommentAction(state);
+  const send = taskCommentSender(state, owner), outbox = taskCommentOutbox(state), operationId = crypto.randomUUID();
   const journaled = () => Boolean(send.service?.readOperations().some((row) => row.operationId === operationId));
 
   const prepare = async () => {
@@ -65,6 +67,12 @@ export function sendTaskWords(state, { params, draft, previousOperationId }, sur
     // Secrets staged where this box could not see them take the words along.
     if (await secrets.submit(send, outgoing, available, false)) return null;
     if (!outgoing.body && !outgoing.attachments?.length) return null;
+    // Resolve the saved secrets before waiting, so a secret staged for the
+    // next draft during startup cannot join this reply.
+    if (owner.ready) {
+      await owner.ready;
+      if (!send.accept() || isFinished(state.task)) return null;
+    }
     const submission = await prepareTaskCommentPost(send, available, previousOperationId, operationId);
     return { available, outgoing, submission };
   };
@@ -87,7 +95,8 @@ export function sendTaskWords(state, { params, draft, previousOperationId }, sur
   };
 
   drawFromBox(host, operationId, () =>
-    outbox.add(operationId, params, { parts: draft.parts, files: draft.files || [] }, state.rows));
+    outbox.add(operationId, { ...params, ...commentReplyParams(draft.reply) },
+      { parts: draft.parts, files: draft.files || [], reply: draft.reply }, state.rows));
   return outbox.inOrder(async (handOver) => {
     try {
       const prepared = await prepare();
@@ -96,6 +105,8 @@ export function sendTaskWords(state, { params, draft, previousOperationId }, sur
     } catch (error) {
       if (!journaled()) outbox.withdraw(operationId);
       if (!state.disposed) refused(error);
+    } finally {
+      owner.stop?.();
     }
   });
 }

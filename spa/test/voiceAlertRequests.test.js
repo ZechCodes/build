@@ -39,7 +39,7 @@ async function agentsListed(message = DROP) {
   if (message) await writeCached(threadCacheAddress(CHAT), windowWith(message));
 }
 
-/** Answers, pressing Continue when the user is asked first. Says what was on screen. */
+/** Answers, pressing Send answer when the user is asked first. Says what was on screen. */
 async function answerShown(call, request, text) {
   const answered = call("answer_request", { request, text });
   if (voiceSettings().permissions.answer !== "ask") return { answer: await answered };
@@ -414,4 +414,24 @@ it("counts what waits on the user the way the list does", async () => {
   await agentsListed();
   const call = await voiceOn(server);
   await expect(call("get_context")).resolves.toMatchObject({ requests_waiting_on_user: 3 });
+});
+
+it("shows the whole instruction behind a selected option before sending its ID", async () => {
+  voiceSettings().permissions.answer = "ask";
+  const server = taskBridge(waitingTask(1, "Pick the logo", []));
+  const message = "Use green.\nKeep <all> the borders & shadows.";
+  server.add(chatAsk({ options: [{ id: "one", label: "Green", message }], selection: "single" }));
+  await agentsListed();
+  const call = await voiceOn(server);
+  const { rows: [row] } = await call.thenUserSpeaks("list_requests");
+  const answered = call("answer_request", { request: row.id, text: "Green" });
+  const card = await dialog("#voice-action-scrim");
+  expect(card.textContent).toContain(DROP);
+  expect(card.textContent).toContain("Green");
+  expect(card.querySelector(".voice-action-text").textContent).toBe(message);
+  expect(card.querySelector("[data-voice-choice]").textContent).toBe("Send answer");
+  expect(server.answers).toEqual([]);
+  await press("[data-voice-choice]");
+  await expect(answered).resolves.toEqual({ status: "answered" });
+  expect(server.answers[0].option_ids).toEqual(["one"]);
 });

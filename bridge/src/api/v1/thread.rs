@@ -287,6 +287,9 @@ pub struct ThreadPostParams {
     /// batch. A post carrying attachments may have neither.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// The message being quoted in a single chat post, in this conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<MessageAnchor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -108,8 +108,8 @@ export function taskCommentRestriction(task) {
   if (!isFinished(task)) return "";
   const outcome = taskOutcomeLabel(task);
   const message = `This task is ${outcome}.`;
-  if (!isPullRequestTask(task)) return `${message} Change its status to an active status to comment.`;
-  return outcome === "Closed" ? `${message} Reopen the review to comment.` : message;
+  if (!isPullRequestTask(task)) return `${message} Comments are off.`;
+  return outcome === "Closed" ? `${message} Reopen the review to comment.` : "This review was merged. Comments are off.";
 }
 
 export const supportsClosedStatus = (columns) => columns?.some(({ id }) => id === "closed") === true;

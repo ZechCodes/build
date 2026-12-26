@@ -42,7 +42,6 @@ import { messageOf } from "./text.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { patchList } from "./patchList.js";
 import { toolbarHtml, patchToolbarProjectIdentity } from "./toolbarRender.js";
-import { detachToolbarVoice, replaceToolbarHtml } from "./toolbarVoiceHost.js";
 import { navigationCatalog } from "./navigationModel.js";
 import { agentMenuModel, createHeldOrder, workspaceNewAgentRoute } from "./agentMenuModel.js";
 import { agentMenuEntries, agentMenuShellHtml, agentSearchLabel } from "./agentMenuView.js";
@@ -329,7 +328,7 @@ function drawToolbar(host, shown, entering) {
   const signature = JSON.stringify(structure);
   if (!entering && signature === paintedIdentity && host.querySelector(".toolbar")) return;
   paintedIdentity = signature;
-  replaceToolbarHtml(host, toolbarHtml(shown));
+  host.innerHTML = toolbarHtml(shown);
   wireToolbar(host);
   stopToolbarMeasurement?.();
   stopToolbarMeasurement = mountMeasuredHeight(host, host.closest("#view"), "--toolbar-h");
@@ -900,7 +899,6 @@ export function toolbarRouteChanged() {
 
 /** Teardown, for tests and for a gate that tears the session down. */
 export function stopToolbar() {
-  detachToolbarVoice();
   const settled = settleToolbarState();
   visitTracker = null;
   visits = [];

@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ACTION_TOOL_PLANS } from "../src/core/voiceAgent/actionTools.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
-import { ownRequests } from "./voiceRequest.js";
+import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const bridge = vi.hoisted(() => ({
   taskDetail: vi.fn(), reviewMetadata: vi.fn(), confirmVerdict: vi.fn(), submitVerdict: vi.fn(), writeComment: vi.fn(),
@@ -15,7 +15,8 @@ vi.mock("../src/core/taskActionDispatch.js", async (original) => ({ ...await ori
 vi.mock("../src/core/taskReviewVerdictConfirm.js", async (original) => ({
   ...await original(), confirmReviewVerdict: bridge.confirmVerdict,
 }));
-vi.mock("../src/core/taskReviewBatch.js", () => ({
+vi.mock("../src/core/taskReviewBatch.js", async (original) => ({
+  ...await original(),
   readTaskReviewDraft: () => ({ drafts: [], summary: "", submission: null }), submitVoiceReviewBatch: bridge.submitVerdict,
 }));
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({ ...await original(), watchVoiceSettings: () => () => {} }));
@@ -51,7 +52,7 @@ function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
     prepare: (name, args, _, lifetime) => ACTION_TOOL_PLANS[name](args, directory, lifetime, account),
     preview, report, revision: () => 1,
   });
-  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() };
+  const life = steadyCall();
   return { preview, report, settings, run: (call) => ownRequests(run)(call, life) };
 }
 
@@ -99,6 +100,7 @@ it("returns a decline for a dismissed native verdict with no notice or write", a
   await expect(run(verdict)).resolves.toEqual({ error: "declined" });
   expect(report).not.toHaveBeenCalled();
   expect(bridge.submitVerdict).not.toHaveBeenCalled();
+  expect(bridge.confirmVerdict).toHaveBeenCalledWith(expect.objectContaining({ summary: "Approved." }));
 });
 
 it("distinguishes a settings change during the preview from an explicit decline", async () => {

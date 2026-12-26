@@ -242,7 +242,11 @@ pub(super) fn project_step(
         validate_saved_project(state, &evidence)?;
         return Ok(evidence);
     }
+    super::rift_preflight::check(state, record, &writer, &mut evidence)?;
     super::sources::prepare(state, &writer, record, &mut evidence)?;
+    if !super::environment::cloned_paths(&evidence).is_empty() {
+        super::rift_preflight::check(state, record, &writer, &mut evidence)?;
+    }
     super::environment::step(state, &writer, record, &mut evidence)?;
     progress(
         state,

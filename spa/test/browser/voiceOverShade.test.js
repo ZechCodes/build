@@ -71,7 +71,7 @@ async function seed({ hash, layoutMode, theme }) {
 }
 
 const settled = (page) => page.evaluate(() => new Promise((done) => setTimeout(done, 400)));
-const control = (page, name) => page.locator(`[data-voice-toolbar] [data-voice-action="${name}"]`);
+const control = (page, name) => page.locator(`#voice-desktop [data-voice-action="${name}"]`);
 const pageShade = (page) => page.locator("#view > .mismatch-shade");
 const microphone = (page) => page.evaluate(() => window.__voice.evidence.microphone);
 const connection = (page) => page.evaluate(() => window.__voice.controller.state().connection);

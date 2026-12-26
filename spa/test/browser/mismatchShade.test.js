@@ -428,15 +428,16 @@ it("takes the first press for itself, and only a press, typing or a tab turns to
 it("is walked by keyboard: the greyed side is out of reach and focus follows the switch", async () => {
   await onPage(LAPTOP, async (page) => {
     await openChat(page, "Builder");
-    const inert = await page.evaluate(() => [...document.querySelectorAll("#view > :not(.mismatch-shade, #view-head)")].every((node) => node.inert));
-    expect(inert).toBe(true);
+    const usable = await page.evaluate(() => [...document.querySelectorAll("#view > :not(.mismatch-shade, #status-tools), #status-tools > *")]
+      .filter((node) => !node.inert).map((node) => node.id));
+    expect(usable.sort()).toEqual(["view-head", "voice-desktop"]);
     expect(await pageShade(page).getAttribute("role")).toBe("group");
     await note(pageShade(page)).focus();
     await page.keyboard.press("Enter");
     await settled(page);
     await expectGreyed(page, "chat");
     expect(await focusIn(page, "#root")).toBe(true);
-    expect(await page.evaluate(() => document.querySelectorAll("#view > [inert]:not(.mismatch-shade)").length)).toBe(0);
+    expect(await page.evaluate(() => document.querySelectorAll("#view > [inert]:not(.mismatch-shade), #status-tools > [inert]").length)).toBe(0);
     await choice(chatShade(page), "Workspace agent").focus();
     await page.keyboard.press("Enter");
     await settled(page);

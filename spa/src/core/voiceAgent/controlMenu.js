@@ -1,9 +1,7 @@
 import { claimSurface, releaseSurface } from "../openSurface.js";
-import { PHONE_UP_TO } from "../layoutModel.js";
 import { canShareVoiceSelection, shareVoiceSelection } from "./selectionShare.js";
 import { voiceErrorMessage } from "./status.js";
 
-const WIDTH_QUERY = `(max-width: ${PHONE_UP_TO}px)`;
 const modifierCodes = /^(Alt|Control|Meta|Shift)(Left|Right)$/u;
 const modifiers = [
   ["ctrlKey", "Ctrl"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "⌘"],
@@ -44,14 +42,16 @@ const trustOf = {
   device: () => "Voice audio and text are encrypted between this browser and that device. A TURN server between them cannot read either.",
 };
 
+/** Above its button, unless there is more room below: a full console stands its
+ *  bar at the top of the page. */
 function place(element, trigger) {
   const viewport = window.visualViewport;
   const top = viewport?.offsetTop || 0;
   const height = viewport?.height || window.innerHeight;
   const anchor = trigger.getBoundingClientRect();
   const box = element.getBoundingClientRect();
-  const phone = window.matchMedia(WIDTH_QUERY).matches;
-  const targetTop = phone ? anchor.top - box.height - 8 : anchor.bottom + 8;
+  const opensUp = anchor.top - top >= top + height - anchor.bottom;
+  const targetTop = opensUp ? anchor.top - box.height - 8 : anchor.bottom + 8;
   element.style.maxHeight = `${Math.max(0, height - 16)}px`;
   element.style.left = `${Math.max(8, Math.min(anchor.right - box.width, window.innerWidth - box.width - 8))}px`;
   element.style.top = `${Math.max(top + 8, Math.min(targetTop, top + height - box.height - 8))}px`;

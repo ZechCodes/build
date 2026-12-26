@@ -44,6 +44,11 @@ registration order. Manage workspaces in Project settings → Workspaces,
 which the Agents menu’s Manage opens.
 
 Task replies are comments on that task. Keep questions and replies visible.
+In agent chat, task chat and the task page, show Reply beside Copy on hover
+or keyboard focus and faintly on touch. Focus the field and keep a one-line
+quote with the draft. Cancel with × or Escape without losing text. A sent
+quote goes to the highlighted original on press, loading history as needed.
+Keep its excerpt readable if the source is gone.
 Fold consecutive actions by the same agent only when they belong to the
 task's own timeline. Split runs at comments, day changes and unread
 boundaries. Full conversations retain agent configuration, option replies
@@ -256,6 +261,13 @@ with Attach and Comment. When the reader enters text, the field expands above
 the controls and scrolls internally past 40% of the visible viewport. When the
 review header offers verdicts, the bar mirrors its Approve action and puts the
 other verdicts in an upward-opening menu on phones.
+
+On a finished task, the same composer shows why comments are off. Change
+status opens Task info. Closed reviews offer Reopen review when available,
+and merged reviews have no action. The switch is immediate on first paint
+and with reduced motion. Otherwise the box eases into place. Finishing the
+task stops the microphone and keeps the draft, files and recording for when
+the task reopens. Focus follows the switch only from within the composer.
 
 #### Task header and info
 

@@ -12,6 +12,13 @@ use super::{
 };
 use crate::git_process::{git_failure, run_command_with_deadline, run_git, run_git_with_deadline};
 
+mod registry;
+use registry::{BuildRegistries, SourceMarker};
+
+pub(crate) fn preflight_rift_source(root: &Path, source: &Path) -> Result<(), WorktreeError> {
+    BuildRegistries::preflight(root, source)
+}
+
 const RIFT_DEADLINE: Duration = Duration::from_secs(30);
 const RIFT_MATERIALIZE_DEADLINE: Duration = Duration::from_secs(300);
 
@@ -22,6 +29,7 @@ const RIFT_MATERIALIZE_DEADLINE: Duration = Duration::from_secs(300);
 pub struct RiftBackend {
     worktrees_root: PathBuf,
     database_path: PathBuf,
+    build_registries: Option<BuildRegistries>,
     /// Set only by tests. Otherwise the program is looked up for each command,
     /// since a backend can outlive the install of the CLI it runs.
     fixed_executable: Option<OsString>,
@@ -62,9 +70,20 @@ impl RiftBackend {
     ) -> Self {
         Self {
             worktrees_root: worktrees_root.into(),
-            database_path: registry_root.into().join(".rift").join("registry.sqlite"),
+            database_path: registry::project_database(&registry_root.into()),
+            build_registries: None,
             fixed_executable: None,
         }
+    }
+
+    pub(crate) fn with_project_registry_root(
+        worktrees_root: impl Into<PathBuf>,
+        registry_root: impl Into<PathBuf>,
+    ) -> Self {
+        let registry_root = registry_root.into();
+        let mut backend = Self::with_registry_root(worktrees_root, &registry_root);
+        backend.build_registries = BuildRegistries::for_project(&registry_root);
+        backend
     }
 
     #[cfg(test)]
@@ -72,8 +91,11 @@ impl RiftBackend {
         &self.database_path
     }
 
-    fn database_exists(&self) -> bool {
-        self.database_path.is_file()
+    fn database_exists(&self) -> Result<bool, WorktreeError> {
+        match &self.build_registries {
+            Some(registries) => registries.check_project_path(&self.database_path),
+            None => Ok(self.database_path.is_file()),
+        }
     }
 
     fn ensure_database_parent(&self) -> Result<(), WorktreeError> {
@@ -127,7 +149,7 @@ impl RiftBackend {
     }
 
     fn list(&self, project: &Path) -> Result<Vec<PathBuf>, WorktreeError> {
-        if !self.database_exists() || !project.join(".rift").is_file() {
+        if !self.database_exists()? || !project.join(".rift").is_file() {
             return Ok(Vec::new());
         }
         let output = match self.run_optional(project, &[OsStr::new("list"), project.as_os_str()]) {
@@ -150,7 +172,7 @@ impl RiftBackend {
     }
 
     fn gc(&self, project: &Path) -> Result<(), WorktreeError> {
-        if self.database_exists() {
+        if self.database_exists()? {
             self.run_optional(project, &[OsStr::new("gc")])?;
         }
         Ok(())
@@ -179,6 +201,98 @@ impl RiftBackend {
         }
     }
 
+    pub(crate) fn lock_git_checkout(
+        &self,
+        source: &Path,
+    ) -> Result<Option<std::fs::File>, WorktreeError> {
+        let Some(registries) = &self.build_registries else {
+            return Ok(None);
+        };
+        let database = self
+            .database_exists()?
+            .then_some(self.database_path.as_path());
+        registries.check_source(source, database)?;
+        // On btrfs init may replace the source with a subvolume, including
+        // .git. Serialize branch creation through checkout materialization
+        // so the first conversion cannot leave another new branch behind.
+        let source = crate::worktree::canonical_planned_path(source);
+        registries.lock_checkout(&source).map(Some)
+    }
+
+    fn init_source(
+        &self,
+        source: &Path,
+        validate: impl Fn() -> Result<(), String>,
+    ) -> Result<(), WorktreeError> {
+        validate().map_err(WorktreeError::Refused)?;
+        super::probe::validate_database_path(source, &self.database_path)
+            .map_err(WorktreeError::Refused)?;
+        match &self.build_registries {
+            Some(registries) => self.init_managed_source(source, registries, validate),
+            None => {
+                self.ensure_database_parent()?;
+                validate().map_err(WorktreeError::Refused)?;
+                super::probe::validate_database_path(source, &self.database_path)
+                    .map_err(WorktreeError::Refused)?;
+                self.run_init(source)
+            }
+        }
+    }
+
+    fn run_init(&self, source: &Path) -> Result<(), WorktreeError> {
+        self.run_with_deadline(
+            source,
+            &[OsStr::new("init"), source.as_os_str(), OsStr::new("--here")],
+            RIFT_MATERIALIZE_DEADLINE,
+        )?;
+        Ok(())
+    }
+
+    fn init_managed_source(
+        &self,
+        source: &Path,
+        registries: &BuildRegistries,
+        validate: impl Fn() -> Result<(), String>,
+    ) -> Result<(), WorktreeError> {
+        let canonical = crate::worktree::canonical_planned_path(source);
+        let _source = registries.lock(&canonical)?;
+        let source = std::fs::canonicalize(source)?;
+        let database = crate::worktree::canonical_planned_path(&self.database_path);
+        let _database = registries.lock(&database)?;
+        let database_exists = self.database_exists()?;
+        let shared =
+            registries.source_to_share(&source, database_exists.then_some(database.as_path()))?;
+        self.ensure_database_parent()?;
+        validate().map_err(WorktreeError::Refused)?;
+        super::probe::validate_database_path(&source, &self.database_path)
+            .map_err(WorktreeError::Refused)?;
+        self.database_exists()?;
+        if let Some((marker, created_at)) = shared {
+            if !database_exists {
+                // Let Rift make its schema in the empty registry before Build
+                // checks its format and inserts the one proven source row.
+                self.run(&source, &[OsStr::new("gc")])?;
+            }
+            registry::accept_source(&self.database_path, &marker, created_at)?;
+        }
+        self.run_init(&source)?;
+        self.remember_source(&source, registries);
+        Ok(())
+    }
+
+    fn remember_source(&self, source: &Path, registries: &BuildRegistries) {
+        let recorded = SourceMarker::read(source).and_then(|marker| match marker {
+            Some(marker) => registries.remember(&self.database_path, &marker),
+            None => Ok(()),
+        });
+        if let Err(error) = recorded {
+            eprintln!(
+                "Could not record the Rift source {}: {error}",
+                source.display()
+            );
+        }
+    }
+
     /// Check whether this configured Rift executable can copy an ordinary
     /// directory into this backend's root.
     pub(crate) fn directory_availability(&self, source: &Path) -> Result<(), String> {
@@ -197,6 +311,9 @@ impl RiftBackend {
         source: &Path,
         destination: &Path,
     ) -> Result<(), WorktreeError> {
+        if self.build_registries.is_some() {
+            return self.materialize_directory_inner(source, destination);
+        }
         let marker = source.join(".rift");
         let marker_existed = marker.exists();
         self.materialize_directory_inner(source, destination)
@@ -227,17 +344,9 @@ impl RiftBackend {
                 root.display()
             )));
         }
-        super::probe::validate_database_path(source, &self.database_path)
-            .map_err(WorktreeError::Refused)?;
-        self.ensure_database_parent()?;
-        super::probe::validate_storage_paths(source, root).map_err(WorktreeError::Refused)?;
-        super::probe::validate_database_path(source, &self.database_path)
-            .map_err(WorktreeError::Refused)?;
-        self.run_with_deadline(
-            source,
-            &[OsStr::new("init"), source.as_os_str(), OsStr::new("--here")],
-            RIFT_MATERIALIZE_DEADLINE,
-        )?;
+        self.init_source(source, || {
+            super::probe::validate_storage_paths(source, root)
+        })?;
         // `--name` is the directory Rift is told to make under `--into`, not
         // the name the record is keyed by, so it stays the path's last segment.
         let name = directory_name(destination).ok_or_else(|| {
@@ -305,23 +414,9 @@ impl IsolationBackend for RiftBackend {
                 worktrees_root.display()
             )));
         }
-        super::probe::validate_database_path(project, &self.database_path)
-            .map_err(WorktreeError::Refused)?;
-        self.ensure_database_parent()?;
-        // Re-check after creating the registry parent so symlink races cannot
-        // place Rift's database inside the project that `init` may convert.
-        super::probe::validate_paths(project, worktrees_root).map_err(WorktreeError::Refused)?;
-        super::probe::validate_database_path(project, &self.database_path)
-            .map_err(WorktreeError::Refused)?;
-        self.run_with_deadline(
-            project,
-            &[
-                OsStr::new("init"),
-                project.as_os_str(),
-                OsStr::new("--here"),
-            ],
-            RIFT_MATERIALIZE_DEADLINE,
-        )?;
+        self.init_source(project, || {
+            super::probe::validate_paths(project, worktrees_root)
+        })?;
 
         let parent = path.parent().ok_or_else(|| {
             WorktreeError::Refused(format!("checkout path has no parent: {}", path.display()))
@@ -432,7 +527,7 @@ impl IsolationBackend for RiftBackend {
                 path.display()
             )));
         }
-        if !self.database_exists() {
+        if !self.database_exists()? {
             return Err(WorktreeError::Refused(format!(
                 "Rift registry is missing for {}",
                 path.display()

@@ -75,6 +75,7 @@ const mount = () => {
 const bodyList = () => host.querySelector(".task-page-attachments");
 const commentList = () => host.querySelector(".task-comment-attachments");
 const lightbox = () => document.querySelector(".thread-lightbox");
+const filename = () => lightbox().querySelector(".thread-lightbox-filename");
 const press = (key, target = document) =>
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
 
@@ -142,17 +143,21 @@ describe("the lightbox on a task", () => {
     await openedOn(shot);
     expect(lightbox().querySelector(".thread-lightbox-stage img").getAttribute("src")).toMatch(/^blob:/);
     expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 3");
+    expect(filename().textContent).toBe(SHOT.name);
     expect(lightbox().getAttribute("aria-label")).toBe("Image preview: before.png");
 
     press("ArrowRight");
     await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-stage video")).toBeTruthy());
     expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("2 of 3");
+    expect(filename().textContent).toBe(CLIP.name);
 
     // The body's list is three long: the comment's files are not in it, and
     // the log is read here like the rest.
     press("ArrowRight");
     await vi.waitFor(() => expect(lightbox().querySelector(".attachment-text")?.textContent).toBe("CCCCC"));
     expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("3 of 3");
+    expect(filename().hidden).toBe(true);
+    await vi.waitFor(() => expect(lightbox().querySelector(".attachment-document-name")?.textContent).toBe(LOG.name));
     expect(lightbox().getAttribute("aria-label")).toBe("Text preview: vitest.log");
     press("ArrowRight");
     await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("1 of 3"));
@@ -222,6 +227,35 @@ describe("the lightbox on a task", () => {
     touch("touchend", 120, 210);
     await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("2 of 2"));
     await vi.waitFor(() => expect(lightbox().querySelector(".thread-lightbox-stage video")).toBeTruthy());
+    expect(filename().textContent).toBe(WEBM.name);
+  });
+
+  it("names the loading and failure cards once, then shows the next filename as plain text", async () => {
+    const { openAttachmentLightbox } = await import("../src/core/threadAttachmentLightbox.js");
+    const name = '<em title="picture">name</em>.png';
+    const modal = openAttachmentLightbox([
+      { kind: "image", source: async () => null },
+      { kind: "image", name, source: async () => ({ pages: ["AAAA"], mime: "image/png" }) },
+    ]);
+    try {
+      const stageName = () => lightbox().querySelector(".media-card-name")?.textContent;
+      expect(stageName()).toBe("attachment");
+      expect(filename().hidden).toBe(true);
+      await vi.waitFor(() => expect(lightbox().querySelector('[data-media-phase="failed"]')).toBeTruthy());
+      expect(stageName()).toBe("attachment");
+      expect(filename().hidden).toBe(true);
+      expect(lightbox().getAttribute("aria-label")).toBe("Image preview: attachment");
+
+      press("ArrowRight");
+      expect(stageName()).toBe(name);
+      await vi.waitFor(() => expect(filename().hidden).toBe(false));
+      expect(filename().textContent).toBe(name);
+      expect(filename().title).toBe(name);
+      expect(filename().querySelector("em")).toBeNull();
+      expect(stageName()).toBeUndefined();
+    } finally {
+      await modal.close();
+    }
   });
 
   it("keeps Tab inside the lightbox", async () => {

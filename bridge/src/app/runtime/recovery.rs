@@ -244,9 +244,11 @@ pub(in crate::app) fn record_session_loss_in_thread(
 pub(in crate::app) fn load_stored_tasks(
     dir: std::path::PathBuf,
     config: Option<&serde_json::Value>,
+    config_absent: bool,
 ) -> Result<StoredTasks, String> {
     let store = match config {
         Some(config) => Store::new_with_secret_config(dir, config),
+        None if config_absent => Store::new_with_absent_config(dir),
         None => Store::new(dir),
     }
     .map_err(|error| error.to_string())?;
@@ -1276,7 +1278,7 @@ mod review_boot_tests {
                 .unwrap();
             task.id
         };
-        let recovered = load_stored_tasks(state, None).unwrap();
+        let recovered = load_stored_tasks(state, None, false).unwrap();
         assert!(!checkout.exists());
         assert!(
             git_command(&repo, &["show-ref", "--verify", "refs/heads/target"])

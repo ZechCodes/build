@@ -75,7 +75,7 @@ export async function mountTask(page, basePath, theme = "light") {
   await start(page, basePath, theme);
 }
 
-/** How far each visible copy icon is from the right edge of what holds it,
+/** How far the outer icon (Reply when paired with Copy) is from the right edge,
  * beside how far that box's own first thing (the sender's icon, the label, the
  * words) is from its left edge. Also what cuts the button off, and what scrolls
  * sideways around it. */
@@ -107,13 +107,14 @@ export const copyIconInsets = (page) => page.evaluate(() => {
   };
   return [...document.querySelectorAll(".copy-button:not(.md-code-wrap)")].filter(shown).map((button) => {
     const frame = button.closest(FRAMES), box = button.getBoundingClientRect();
-    const icon = [...button.querySelectorAll("svg")].find(shown).getBoundingClientRect();
+    const outer = button.nextElementSibling?.matches(".message-reply") ? button.nextElementSibling : button;
+    const icon = [...outer.querySelectorAll("svg")].find(shown).getBoundingClientRect();
     const holders = around(button);
     return {
       button: `${button.getAttribute("aria-label")} in ${nameOf(frame)}`,
       avatar: Boolean(frame.matches(".task-comment-card")),
       lead: leadInset(frame), icon: frame.getBoundingClientRect().right - icon.right, size: box.width,
-      cutBy: holders.filter((one) => { const edge = one.getBoundingClientRect(); return box.right > edge.right + .5 || box.left < edge.left - .5; }).map(nameOf),
+      cutBy: holders.filter((one) => { const edge = one.getBoundingClientRect(); return outer.getBoundingClientRect().right > edge.right + .5 || box.left < edge.left - .5; }).map(nameOf),
       scrolls: holders.filter((one) => /auto|scroll/.test(getComputedStyle(one).overflowX) && one.scrollWidth > one.clientWidth).map(nameOf),
     };
   });

@@ -9,9 +9,11 @@
 //
 // Pure: HTML in, no DOM.
 
-import { commentCopyButtonHtml } from "./copyButton.js";
+import { commentReplyHtml } from "./taskCommentReplies.js";
+import { commentReplyButtonHtml, commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
+import { taskAnswerHtml } from "./taskAnswerRows.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
@@ -60,7 +62,6 @@ const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
   : taskBack + taskCrumbs(hosted) + taskHeading + taskActions + headerSlot + taskOpen}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
-  <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
   ${composerPreviewsHtml(inputId)}
   ${taskSecretFormStatusHtml}
@@ -152,7 +153,7 @@ function speakerHeadHtml(actor, context, saidHtml) {
   </div>`;
 }
 const commentHeadHtml = (item, context) => speakerHeadHtml(item.actor, context,
-  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}`);
+  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}${commentReplyButtonHtml(item.row, context)}`);
 
 /** The day as well as the time once it was filed before today: no day line
  *  stands above the task's message to say it. */
@@ -193,6 +194,7 @@ const messageHtml = (item, context) =>
   `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${asksHere(item, context) ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}${item.row.pending ? " data-pending-task-comment" : ""}>
   <div class="task-comment-card${item.actor?.kind === "user" ? " task-chat-user-body" : ""}">
     ${commentHeadHtml(item, context)}
+    ${commentReplyHtml(item.row, context)}
     ${asksHere(item, context) ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
   </div>
 </li>`;
@@ -233,7 +235,7 @@ const eventHtml = (item, context) =>
 const dayHtml = (item) => `<li class="task-chat-day" role="separator" data-chat-day="${esc(item.key)}"><span>${esc(item.label)}</span></li>`;
 const unreadHtml = () => '<li class="task-chat-unread" role="separator" data-task-chat-unread><span>Unread</span></li>';
 
-const ITEM_HTML = Object.freeze({ message: messageHtml, actions: actionsHtml, event: eventHtml, day: dayHtml, unread: unreadHtml });
+const ITEM_HTML = Object.freeze({ message: messageHtml, answer: taskAnswerHtml, actions: actionsHtml, event: eventHtml, day: dayHtml, unread: unreadHtml });
 
 /** One transcript item as one element's markup. */
 export const taskChatItemHtml = (item, context) => ITEM_HTML[item.type](item, context);

@@ -66,6 +66,7 @@ const actorKey = (actor) => (actor?.kind === "agent" ? `agent:${agentIdOf(actor)
 const isAction = (row) => row.type === "event" && Boolean(agentIdOf(row.actor));
 const kindOf = (row) => {
   if (row.type === "comment") return "message";
+  if (row.type === "answer") return "answer";
   return isAction(row) ? "actions" : "event";
 };
 
@@ -95,7 +96,7 @@ const messageItem = (row, ms, head) => ({
   type: "message", key: row.key, actor: row.actor, row, head, question: row.askPending === true, endMs: ms,
 });
 const eventItem = (row, ms) => ({ type: "event", key: row.key, actor: row.actor, row, endMs: ms });
-const ITEM_OF = Object.freeze({ actions: runItem, message: messageItem, event: eventItem });
+const ITEM_OF = Object.freeze({ actions: runItem, message: messageItem, event: eventItem, answer: (row) => row });
 
 function extendRun(run, row, ms, range) {
   run.rows.push(row);

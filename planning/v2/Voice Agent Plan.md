@@ -77,7 +77,7 @@ are still open. The account-scoped preference in
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0, the starting map and answers to ignored speech use 3.71.0 and carrying on after a network stall uses 3.74.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0, the starting map and answers to ignored speech use 3.71.0 and carrying on after a network stall uses 3.76.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -618,13 +618,11 @@ changes rebind controls. They never create audio sessions. Dispose on `spa/src/a
 sign-out, flag disable and `pagehide`. Dismiss menus through `openSurface.js`. Restore focus without
 stealing it from an editor.
 
-- **Desktop.** `toolbarRender.js::toolbarHtml` needs a trailing host on both workspace actions and
-  `#tb-verb` branches. `toolbar.js::drawToolbar` replaces the nodes around that host and leaves the host
-  in place, so a redraw keeps an open voice dialog, focus and a held press. Close a Start or Retry dialog
-  when the machine's voice offer goes or changes; a reconnect with the same offer keeps it. Cancel a held
-  press before a real detach and reuse the controller. Reserve fixed control width in `spa/src/styles/toolbar.css`.
-  Let breadcrumbs and #1884's cached machine chip truncate on the left. Keep the lock, actions, menus and
-  `window-controls.css` macOS 44 px overlay with non-draggable buttons. Stopped shows only Start. In
+- **Desktop.** `#voice-desktop` in `spa/index.html` stands inside `#status-tools`, left of
+  `#connection-status` (#674). Nothing redraws it on navigation, so an open voice dialog, focus and a
+  held press stay. Close a Start or Retry dialog when the machine's voice offer goes or changes; a
+  reconnect with the same offer keeps it. `layout.css` reserves the controls' width at the end of the
+  console's head, so its tabs scroll beside them. Menus open upwards. Stopped shows only Start. In
   session, left to right, show eight mint bars from actual rendered output (flat grey when silent), a
   white mic filling green with real input (red slash when gated), a white hand (red on Hold), and a solid
   red Stop square. No surrounding capsule. Tooltip for Hold says “Keep listening but wait to speak until

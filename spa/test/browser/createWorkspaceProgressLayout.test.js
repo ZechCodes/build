@@ -50,3 +50,34 @@ for (const width of [1280,390,320]) for (const theme of ["light","dark"]) {
     }, {width,height:844});
   }, 30_000);
 }
+
+it("shows one Rift error and lets the user retry from the failed sheet", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await mountLayout(page, '<button id="opener">New workspace</button>', {basePath});
+    await loadBrowserModules(page, {progress:"src/core/createWorkspaceProgress.js"}, basePath);
+    const error = "rift marker does not match the registry at: /projects/shared-source";
+    await page.evaluate(async error => {
+      const {progress} = window.__layoutModules;
+      const row = {
+        operationId:"attempt", state:"failed", effect:"partial", request:{method:"environment.create_project"},
+        confirmation:{error:{message:error,details:{project:{id:"project",name:"Payments"}}}},
+        progress:[{step:"project",state:"done"},{step:"workspace",state:"failed",detail:error}],
+      };
+      const dialog = progress.openCreateWorkspaceProgress({
+        operationId:"attempt",deviceId:"test-device",environmentSupport:{create:true,createProject:true},
+        targetSummary:"Shared sources · Laptop",
+        writeOperations:{readOperations:()=>[row],get:async()=>row,subscribe:()=>()=>{}},
+        onRetryWorkspace:payload=>{window.__retriedProject=payload.project.id;},
+      });
+      await dialog.ready;
+    }, error);
+    const dialog = page.getByRole("dialog", {name:"Failed",exact:true});
+    await dialog.waitFor({state:"visible"});
+    expect((await dialog.textContent()).split(error)).toHaveLength(2);
+    await captureLayout(page, "rift-workspace-error-once.png");
+    await dialog.getByRole("button", {name:"Try the workspace again"}).click();
+    await dialog.waitFor({state:"hidden"});
+    expect(await page.evaluate(() => window.__retriedProject)).toBe("project");
+  }, {width:390,height:844});
+}, 30_000);

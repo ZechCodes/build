@@ -17,6 +17,7 @@
 import { modalDialogHtml, openModal } from "./modal.js";
 import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_DOWNLOAD, ICON_TRASH_2 } from "./icons.js";
 import { wirePreviewDownload } from "./attachmentDownload.js";
+import { wirePreviewFilename } from "./previewFilename.js";
 import { createMediaBody } from "./mediaBlob.js";
 import { formatAttachmentSize } from "./composer.js";
 import { mediaCardElement } from "./mediaCover.js";
@@ -60,6 +61,7 @@ const lightboxHtml = (count, { downloadable, removable }) => modalDialogHtml(`
     ${count > 1 ? COUNT_HTML : ""}
     ${downloadable ? DOWNLOAD_HTML : ""}
     ${removable ? REMOVE_HTML : ""}
+    <span class="thread-lightbox-filename" dir="auto" aria-hidden="true" hidden></span>
   </div>
   <div class="thread-lightbox-stage"></div>
   ${stepsHtml(count)}
@@ -118,6 +120,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     onClose: () => {
       conversationLightboxes.delete(modal);
       clearStage();
+      filename.dispose();
       unwireKeys();
       leaveHistory();
       // A chat opened over the preview may have taken the focus by now.
@@ -137,6 +140,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   };
   conversationLightboxes.set(modal, { scope: ownership, retire });
   const count = dialog.querySelector(".thread-lightbox-count");
+  const filename = wirePreviewFilename(dialog.querySelector(".thread-lightbox-filename"));
   const remove = dialog.querySelector(".thread-lightbox-remove");
 
   const download = wirePreviewDownload(dialog.querySelector(".thread-lightbox-download"), () => show(current));
@@ -167,9 +171,12 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     clearStage();
     onStage = view;
     stage.replaceChildren(view.element);
+    // Reading views already include the filename in their document header.
+    if (!wanted.reading) filename.show(item.name || "attachment");
   };
   const put = (item, state) => {
     clearStage();
+    filename.hide(); // The placeholder card carries its own name.
     stage.replaceChildren(stageCard(doc, item, state, () => {
       show(current, { fresh: true });
       // The pressed button went with its card.

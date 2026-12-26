@@ -11,19 +11,62 @@ import {
 
 const browser = await useLayoutSession();
 const MODULES = {
-  ...MACHINE_MODULES, app: "src/app.js", page: "src/views/deviceSettingsPage.js",
+  ...MACHINE_MODULES, app: "src/app.js", page: "src/views/appSettingsPage.js", ui: "src/core/localUiStore.js", choice: "src/core/transcriptionChoice.js",
   composer: "src/core/composer.js", thread: "src/core/thread.js", voice: "src/core/voiceAvailability.js",
 };
 
-async function mountChat(page, basePath) {
+const PAGE_SIZES = [
+  { label: "320", width: 320, height: 640 }, { label: "390", width: 390, height: 760 }, { label: "1440", width: 1440, height: 900 },
+];
+const ACCOUNT = "11111111-1111-4111-8111-111111111111";
+const signIn = (page) => page.evaluate((id) => document.head.insertAdjacentHTML("beforeend", `<meta name="build-account-id" content="${id}">`), ACCOUNT);
+
+/** The choice this browser holds, and one it held before the page opened. */
+const savedChoice = (page) => page.evaluate((id) => window.__layoutModules.choice.readTranscriptionChoice({ id, current: () => true }), ACCOUNT);
+const holdChoice = (page, choice) => page.evaluate(([id, held]) =>
+  window.__layoutModules.choice.saveTranscriptionChoice({ id, current: () => true }, held), [ACCOUNT, choice]);
+
+const shell = '<div id="shell"><div id="view"><div id="view-body"><main id="root"></main></div></div></div><div id="scrim"></div>';
+const LAPTOP = { id: DEVICE, name: "Laptop", status: "online", fingerprint: "fixture-key" };
+const DESKTOP = { id: "desktop", name: "Desktop in the back room", status: "offline", fingerprint: "other-key" };
+
+async function openSettings(page, basePath, { settings = OFF, devices = [LAPTOP], choice } = {}) {
+  await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
+  await mountLayout(page, shell, { basePath });
+  await loadBrowserModules(page, MODULES, basePath);
+  await signIn(page);
+  await page.evaluate(async (paired) => {
+    const { app, cache } = window.__layoutModules;
+    app.App.devices = paired;
+    app.App.gated = false;
+    history.replaceState(null, "", "#/account/settings/transcription");
+    app.initRouter();
+    await cache.writeCached(cache.DEVICES_ADDRESS, paired);
+  }, devices);
+  if (choice) await holdChoice(page, choice);
+  await standUp(page, settings);
+  await page.evaluate(async () => {
+    void window.__layoutModules.page.renderAppSettings();
+    await window.__greet();
+  });
+  await page.locator("#transcription-mode:enabled").waitFor();
+}
+
+/** A chat with an agent on the laptop, whose model hears recordings or not. */
+async function mountChat(page, basePath, { hears = false, choice } = {}) {
   await mountLayout(page, '<div id="tabbody"><main id="composer-host"></main></div>', {
     basePath, styles: "body { display:block; } #tabbody { height:100vh; display:flex; align-items:flex-end; } #composer-host { width:100%; max-width:760px; margin:0 auto; padding:12px; box-sizing:border-box; }",
   });
   await loadBrowserModules(page, MODULES, basePath);
   await page.evaluate(useToneForMicrophone);
+  if (choice) {
+    await signIn(page);
+    await holdChoice(page, choice);
+  }
   await standUp(page, SETTINGS);
-  await page.evaluate(async (deviceId) => {
+  await page.evaluate(async ([deviceId, takesSound, devices]) => {
     const { composer, thread, voice } = window.__layoutModules;
+    window.__layoutModules.app.App.devices = devices;
     const host = document.querySelector("#composer-host");
     host.innerHTML = composer.composerHtml({
       inputId: "chat", sendId: "send", hintId: "hint", placeholder: "Message", attachable: true, voice: true,
@@ -35,10 +78,10 @@ async function mountChat(page, basePath) {
       readDraft: () => draft, writeDraft: (next) => { draft = next; },
       upload: async () => { throw new Error("The recording must not be uploaded."); },
       onSubmit: async (text, options) => { window.__sent.push([text, options?.attachments ?? []]); },
-      voice: { key: "chat-1", deviceId, availability: (catalog) => voice.voiceAvailability(catalog, { provider: "claude", model: "opus" }) },
+      voice: { key: "chat-1", deviceId, availability: (catalog) => takesSound ? { enabled: true, reason: "" } : voice.voiceAvailability(catalog, { provider: "claude", model: "opus" }) },
     });
     await window.__greet();
-  }, DEVICE);
+  }, [DEVICE, hears, [LAPTOP, DESKTOP]]);
 }
 
 for (const { label, ...size } of [{ label: "narrow phone", width: 320, height: 640 }, ...SIZES]) {
@@ -125,35 +168,30 @@ for (const { label, ...size } of SIZES) {
       expect(await page.evaluate(() => window.__sent)).toEqual([]);
     }, size);
   }, 60_000);
+}
 
-  it(`sets up and tests a server on ${label}`, async () => {
+const status = (page, words) => page.locator("[data-choice=status]", { hasText: words }).waitFor();
+
+for (const { label, ...size } of PAGE_SIZES) {
+  it(`chooses and sets up a transcriber for this browser at ${label} px`, async () => {
     await browser.withPage(async ({ page, basePath }) => {
-      await mountLayout(page, '<div id="shell"><div id="view"><div id="view-body"><main id="root"></main></div></div></div><div id="scrim"></div>', { basePath });
-      await loadBrowserModules(page, MODULES, basePath);
-      await page.evaluate(async (id) => {
-        const { app, cache } = window.__layoutModules;
-        const devices = [{ id, name: "Laptop", status: "online", fingerprint: "fixture-key" }];
-        app.App.devices = devices;
-        app.App.gated = false;
-        history.replaceState(null, "", `#/device/${id}/settings/transcription`);
-        app.initRouter();
-        await cache.writeCached(cache.DEVICES_ADDRESS, devices);
-      }, DEVICE);
-      await standUp(page, OFF);
-      await page.evaluate(async () => {
-        void window.__layoutModules.page.renderDeviceSettingsPage();
-        await window.__greet();
-      });
+      await openSettings(page, basePath);
       const panel = "[data-transcription=panel]";
-      const shot = async (name) => {
-        await page.locator(panel).scrollIntoViewIfNeeded();
+      const shot = async (name, part = panel) => {
+        await page.locator(part).scrollIntoViewIfNeeded();
+        expect(await overflow(page, part)).toBeLessThanOrEqual(0);
         await captureLayout(page, `transcription-settings-${name}-${label}.png`);
       };
-      await page.locator("#transcription-mode").waitFor();
-      expect(await page.locator("#transcription-mode").inputValue()).toBe("off");
-      await shot("off");
+      // The only device there is is already picked, and nothing is chosen yet.
+      expect(await page.locator("#transcription-mode").inputValue()).toBe("");
+      expect(await page.locator("#transcription-device").inputValue()).toBe(DEVICE);
+      await shot("unset", ".voice-settings-provider");
 
       await page.locator("#transcription-mode").selectOption("always");
+      await status(page, "Not saved. Set up a transcriber on Laptop first.");
+      expect((await savedChoice(page)).mode).toBe("");
+      await shot("not-saved", ".transcription-choice-status");
+
       await page.locator("#transcription-url").fill("https://speech.example.com");
       await page.locator("#transcription-model").fill("whisper-1");
       await page.locator("#transcription-key").fill("fixture-key");
@@ -161,6 +199,11 @@ for (const { label, ...size } of SIZES) {
       await answer(page, { state: "failed", code: "server_refused_key", message: "The transcription server refused the key." });
       await page.locator("[data-transcription=test]").click();
       await page.locator("[data-transcription=error]", { hasText: "refused the key" }).waitFor();
+      // With a transcriber set up, the choice that waited for it is saved, and
+      // the device's own switch goes no further than it has to.
+      await page.waitForFunction(() => document.querySelector("[data-choice=status]").textContent === "");
+      expect(await savedChoice(page)).toEqual({ mode: "always", deviceId: DEVICE });
+      expect((await asked(page, "transcription.configure")).flatMap(({ mode }) => mode ?? [])).toEqual(["when_needed"]);
       expect(await page.locator("#transcription-key").inputValue()).toBe("");
       await shot("refused");
 
@@ -195,3 +238,56 @@ for (const { label, ...size } of SIZES) {
     }, size);
   }, 60_000);
 }
+
+it.each(PAGE_SIZES)("names a chosen device that cannot be asked at $label px", async ({ label, ...size }) => {
+  await browser.withPage(async ({ page, basePath }) => {
+    await openSettings(page, basePath, { settings: SETTINGS, devices: [LAPTOP, DESKTOP], choice: { mode: "always", deviceId: DESKTOP.id } });
+    await status(page, "Desktop in the back room isn’t connected. Recordings are kept until it answers.");
+    expect(await page.locator("#transcription-device").inputValue()).toBe(DESKTOP.id);
+    for (const part of [".voice-settings-provider", ".transcription-choice-status", "[data-choice=setup]"]) {
+      expect(await overflow(page, part)).toBeLessThanOrEqual(0);
+    }
+    await captureLayout(page, `transcription-settings-away-${label}.png`);
+  }, size);
+}, 60_000);
+
+it.each(PAGE_SIZES)("says what choosing a device that is off does before it is saved at $label px", async ({ label, ...size }) => {
+  await browser.withPage(async ({ page, basePath }) => {
+    const held = { mode: "always", deviceId: DESKTOP.id };
+    await openSettings(page, basePath, { settings: { ...SETTINGS, mode: "off" }, devices: [LAPTOP, DESKTOP], choice: held });
+    await page.locator("#transcription-device").selectOption(DEVICE);
+    await status(page, "Not saved yet. Transcription is off on Laptop.");
+    await page.locator("#transcription-turns-on-note", { hasText: "Choosing Laptop also turns transcription on there" }).waitFor();
+    expect(await savedChoice(page)).toEqual(held);
+    expect(await asked(page, "transcription.configure")).toEqual([]);
+    for (const part of [".transcription-choice-status", "#transcription-turns-on-note"]) expect(await overflow(page, part)).toBeLessThanOrEqual(0);
+    await captureLayout(page, `transcription-settings-turns-on-${label}.png`);
+
+    await page.locator("[data-choice=action]", { hasText: "Turn it on" }).click();
+    await page.waitForFunction(() => document.querySelector("[data-choice=status]").textContent === "");
+    expect(await savedChoice(page)).toEqual({ mode: "always", deviceId: DEVICE });
+    expect(await asked(page, "transcription.configure")).toEqual([{ mode: "when_needed" }]);
+    await page.locator("#transcription-turns-on-note").waitFor({ state: "hidden" });
+    await captureLayout(page, `transcription-settings-chosen-${label}.png`);
+  }, size);
+}, 60_000);
+
+it.each(PAGE_SIZES)("keeps a recording its chosen device cannot take, and offers the sound at $label px", async ({ label, ...size }) => {
+  await browser.withPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, { hears: true, choice: { mode: "always", deviceId: DESKTOP.id } });
+    await record(page);
+    await page.locator("[data-voice=stop]").click();
+    await page.locator(".composer-voice-words.is-error", { hasText: "Desktop in the back room isn’t connected." }).waitFor();
+    for (const name of ["discard", "sound", "retry"]) expect(await page.locator(`[data-voice=${name}]`).isVisible()).toBe(true);
+    expect(await overflow(page, ".composer")).toBeLessThanOrEqual(0);
+    expect(await overflow(page, ".composer-voice-choices")).toBeLessThanOrEqual(0);
+    // Room to read the reason, with no word broken across lines.
+    expect((await page.locator(".composer-voice-words").boundingBox()).width).toBeGreaterThanOrEqual(140);
+    await captureSettled(page, `transcription-chosen-away-${label}.png`);
+
+    await page.locator("[data-voice=sound]").click();
+    await page.locator("#send:enabled").waitFor();
+    // The laptop the chat is on could transcribe, and is never asked to.
+    expect(await asked(page, "transcription.start")).toEqual([]);
+  }, size);
+}, 60_000);

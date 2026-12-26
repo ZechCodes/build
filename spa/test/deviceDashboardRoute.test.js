@@ -25,8 +25,8 @@ describe("a device's dashboard links", () => {
     expect(round(`#/device/d/projects/p?day=${day}`)).toBe("#/device/d/projects/p");
   });
 
-  it("opens the overview for a projects link that names no project", () => {
-    expect(round("#/device/d/projects")).toBe("#/device/d/overview");
+  it("opens the device's projects for a projects link that names none", () => {
+    expect(round("#/device/d/projects")).toBe("#/device/d/settings/projects");
   });
 
   it.each(["#/device/d", "#/device/d/settings", "#/device/d/anything"])("leaves %s on device settings", (hash) => {

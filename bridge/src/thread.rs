@@ -10,10 +10,13 @@ mod items;
 mod metadata;
 mod paging;
 mod rendering;
+mod replies;
 mod secrets;
 mod sent_messages;
 mod user_messages;
 
+pub(crate) use replies::reply_excerpt;
+pub use replies::MessageReply;
 pub use secrets::{MessageSecret, MessageSecretScope, SecretEnvironment};
 pub use sent_messages::SentMessageFacts;
 #[cfg(test)]

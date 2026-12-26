@@ -3,6 +3,19 @@
 **Status:** 100/100. #1492 targeted tests and changed-file scanners passed on 2026-12-12.
 **Verified:** 2026-12-12 (#1492, evidence on the task). 2026-10-26 (#889; evidence below); 2026-10-22 (post-merge scanner refresh); 2026-10-20 (#695 rich markdown rendering; #701 boundary revisions; #700 production-CSP redirect consent policy); earlier desktop link, credential, persistence and API authentication evidence remains recorded below (#262, #615, #616).
 
+## Message replies — #693 (2026-12-26)
+
+The composer and sent quote share `replyQuote.js`. The excerpt is plain text.
+The component escapes the author, excerpt, label and target before using
+fixed markup. Quoted links, mentions and raw HTML cannot add controls or
+trigger navigation. Only a deliberate press on a jump button reads history.
+`replyQuote.test.js` checks escaping and the noninteractive missing source.
+`threadChatRows.test.js` and `taskCommentReplies.test.js` exercise the hosts.
+
+The client sends only the original ID. The bridge checks the conversation
+or task, derives the author and bounded excerpt from stored history, and
+labels the quote separately from the new words in agent delivery.
+
 ## Copy buttons and code wrapping — #481 (2026-12-24)
 
 Rendered Markdown now holds buttons of its own: copy and wrap on a code block,

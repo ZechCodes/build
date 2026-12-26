@@ -6,7 +6,8 @@ import { voiceAvailability } from "../src/core/voiceAvailability.js";
 import { fakeRecorder, mockVoiceBrowser, READY, RECORDING, voiceFile } from "./voiceRecorderFake.js";
 
 const settings = vi.hoisted(() => ({ paint: null, transcription: null, dispose: vi.fn() }));
-const machine = vi.hoisted(() => ({ rpc: vi.fn(), serves: true }));
+const machine = vi.hoisted(() => ({ rpc: vi.fn(), serves: true, asked: null }));
+const choice = vi.hoisted(() => ({ held: undefined, move: null }));
 vi.mock("../src/core/settingsRecords.js", () => ({
   deviceModelsAddress: (deviceId) => ({ deviceId, kind: "models" }),
   watchSettingsRecord: ({ kind }, paint) => {
@@ -19,13 +20,24 @@ vi.mock("../src/core/deviceMethodSupport.js", () => ({
   onDeviceMethodSupportChanged: () => () => {},
   readDeviceMethodSupport: async () => {},
 }));
-vi.mock("../src/core/deviceContexts.js", () => ({ contextFor: () => ({ rpc: machine.rpc }) }));
+vi.mock("../src/core/deviceContexts.js", () => ({
+  canAnswer: Boolean,
+  contextFor: (deviceId) => ({ rpc: (...asked) => { machine.asked = deviceId; return machine.rpc(...asked); } }),
+}));
+vi.mock("../src/core/transcriptionChoice.js", () => ({
+  watchTranscriptionChoice: (_account, listener) => {
+    choice.move = listener;
+    listener(choice.held);
+    return () => {};
+  },
+}));
 vi.mock("../src/core/wavRecording.js", () => ({ TRANSCRIBED_MAX_MS: 150_000, recordingAsWav: async () => new Blob(["wav"]) }));
 vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
 vi.mock("../src/core/composerExpansion.js", () => ({
   composerExpansionOf: () => ({ expand: vi.fn(), hold: () => () => {}, focus: vi.fn() }),
 }));
 const { mountVoiceMessage } = await import("../src/core/voiceMessage.js");
+const { recordingTextFor } = await import("../src/core/recordingText.js");
 
 const CATALOG = { providers: [{ id: "codex", models: [
   { id: "astra", label: "Astra", audio_input: true }, { id: "sol", label: "Sol" },
@@ -40,6 +52,7 @@ const paint = (over) => { voice.paintSend(send, { ...EMPTY, ...over }); return [
 beforeEach(() => {
   vi.clearAllMocks();
   machine.serves = true;
+  choice.held = { mode: "", deviceId: "" };
   machine.rpc.mockImplementation(async (method) => (method === "transcription.settings" ? { mode: "off", ready: false } : {}));
   mockVoiceBrowser();
   document.body.innerHTML = `<div id="root">${composerControlHtml({
@@ -170,6 +183,17 @@ describe("a recording that becomes text", () => {
     expect(recorder.start).toHaveBeenCalledWith({ maxMs: 150_000 });
   });
 
+  it("prepares live audio in the microphone press only where the recording is to become text", () => {
+    const listen = vi.spyOn(recordingTextFor(recorder), "listen");
+    settings.transcription(NEEDED);
+    mic().click();
+    expect(listen).not.toHaveBeenCalled();
+    agent = DEAF;
+    mic().click();
+    expect(listen).toHaveBeenCalledOnce();
+    expect(listen.mock.invocationCallOrder[0]).toBeLessThan(recorder.start.mock.invocationCallOrder[1]);
+  });
+
   it("hides the microphone only while a recording could be neither heard nor made into text", () => {
     agent = DEAF;
     settings.paint(CATALOG);
@@ -217,6 +241,20 @@ describe("a recording that becomes text", () => {
     expect(voice.active()).toBe(false);
     expect(field().inert).toBe(false);
     expect([upload.mock.calls, deliver.mock.calls]).toEqual([[], []]);
+  });
+
+  it("waits for a composing keyboard to commit its own words before appending speech", async () => {
+    settings.transcription(ALWAYS);
+    answer(DONE);
+    field().dispatchEvent(new CompositionEvent("compositionstart"));
+    recorder.move(READY);
+    await started();
+    await settled();
+    expect(field().value).toBe("");
+    field().value = "試してください";
+    field().dispatchEvent(new CompositionEvent("compositionend"));
+    await reads("試してください Run the tests again.");
+    expect(deliver).not.toHaveBeenCalled();
   });
 
   it("sends as sound to a model that takes recordings, unless it is always text", async () => {
@@ -312,6 +350,81 @@ describe("a recording that becomes text", () => {
     await vi.waitFor(() => expect(voice.ready()).toBe(true));
   });
 
+  describe("a failed one, for a model that takes recordings", () => {
+    const sound = () => panel().querySelector("[data-voice=sound]");
+    beforeEach(async () => {
+      settings.transcription(ALWAYS);
+      answer(FAILED);
+      recorder.move(READY);
+      await failed();
+    });
+
+    it("can be sent as sound instead", async () => {
+      expect(sound().hidden).toBe(false);
+      press("sound");
+      expect(voice.ready()).toBe(true);
+      expect(paint()).toEqual(["send", "Send message", false]);
+      await settled();
+      expect(starts()).toHaveLength(1);
+      await expect(voice.send()).resolves.toBe("taken");
+    });
+
+    it("offers that only while the model takes them", () => {
+      agent = DEAF;
+      settings.paint(CATALOG);
+      expect(sound().hidden).toBe(true);
+      agent = { provider: "codex", model: "astra" };
+      settings.paint(CATALOG);
+      expect(sound().hidden).toBe(false);
+    });
+
+    it("becomes text after all when the model is changed to one that cannot take it", async () => {
+      press("sound");
+      answer(DONE);
+      agent = DEAF;
+      settings.paint(CATALOG);
+      await reads("Run the tests again.");
+    });
+  });
+
+  describe("on the device chosen in App settings", () => {
+    const ON_DESK = { mode: "always", deviceId: "desk" };
+
+    it("goes there and not to the chat's own", async () => {
+      settings.transcription({ mode: "off", ready: true });
+      choice.move(ON_DESK);
+      answer(DONE);
+      recorder.move(READY);
+      await reads("Run the tests again.");
+      expect(machine.asked).toBe("desk");
+    });
+
+    it("finishes where it started when the choice moves on", async () => {
+      choice.move(ON_DESK);
+      const late = Promise.withResolvers();
+      machine.rpc.mockImplementation(async (method) => (method === "transcription.start" ? late.promise : DONE));
+      recorder.move(READY);
+      await started();
+      choice.move({ mode: "always", deviceId: "laptop" });
+      late.resolve({ job_id: "job", state: "running" });
+      await reads("Run the tests again.");
+      expect(machine.asked).toBe("desk");
+    });
+
+    it("leaves a failed one alone until the choice has been read", async () => {
+      choice.move(ON_DESK);
+      answer(FAILED);
+      recorder.move(READY);
+      await failed();
+      choice.move(undefined);
+      await settled();
+      choice.move(ON_DESK);
+      await settled();
+      expect(starts()).toHaveLength(1);
+      expect(panel().textContent).toContain("The server did not answer.");
+    });
+  });
+
   describe("in a form with nobody to hear it", () => {
     beforeEach(() => {
       voice.dispose();
@@ -340,6 +453,7 @@ describe("a recording that becomes text", () => {
       settings.transcription({ mode: "off", ready: true });
       await settled();
       expect(panel().querySelector("[data-voice=retry]")).not.toBeNull();
+      expect(panel().querySelector("[data-voice=sound]").hidden).toBe(true);
     });
 
     it("hides the microphone while the form takes nothing, and holds the text until it does", async () => {

@@ -1,12 +1,12 @@
 {
-  "sourceTask": 557,
-  "sourceCommit": "b7659e81062d7c5a9e9b029392dfec2383b98b6c",
+  "sourceTask": 689,
+  "sourceCommit": "256f72722d5de6a48461a800f537d64fb3f2a2a6",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "600888def959d314ebe684423a95dbfd04257970a30936d2edec352ccf3bd077",
+  "sha256": "f08c8d54800f71d062a0b463d67285a43b9cfdd310f0b773c455529b55fd017a",
   "predecessor": {
-    "sourceTask": 556,
-    "sourceCommit": "ba3367accdb7f3eb1daac0f4e56d538da6c5819c",
-    "sha256": "9feff192d37924a51afb45d504bfb1936f291cd6ccbe073e42af887e40c2bc9a"
+    "sourceTask": 557,
+    "sourceCommit": "b7659e81062d7c5a9e9b029392dfec2383b98b6c",
+    "sha256": "600888def959d314ebe684423a95dbfd04257970a30936d2edec352ccf3bd077"
   },
-  "scope": "#557 packages the 214-operation manifest: installing, following, cancelling and removing Build's own transcription engine. The four operations are optional, because older bridges have none."
+  "scope": "#689 packages the 218-operation manifest. The four live transcription operations are optional for earlier bridges."
 }

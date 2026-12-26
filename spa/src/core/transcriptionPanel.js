@@ -1,17 +1,18 @@
-// Settings → Transcription for one machine: when recordings become text, which
-// transcriber does it, and a test that says whether it works.
+// One machine's transcriber, on App settings › Transcription: which one it uses,
+// what that needs, and a test that says whether it works.
 //
 // Painted from the cached settings (core/transcriptionSettings.js) and saved
-// as a whole form. The server key goes one way: the machine answers only
+// as a whole form. When recordings become text is not in it: it never sends the
+// machine a `mode`. The server key goes one way: the machine answers only
 // whether it holds one.
 
+import { updateToTranscribe } from "./chosenTranscription.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_MIC } from "./icons.js";
 import { watchSheetLifetime } from "./sheetLifetime.js";
 import { esc } from "./text.js";
 import { mountTranscriptionEngine, transcriptionEngineHtml } from "./transcriptionEngine.js";
 import { runTranscription } from "./transcriptionJob.js";
-import { servesTranscription, TRANSCRIPTION_MODES, watchTranscription } from "./transcriptionSettings.js";
+import { servesTranscription, watchTranscription } from "./transcriptionSettings.js";
 
 const LOOPBACK = /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/;
 
@@ -33,20 +34,21 @@ const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boole
 const field = (id, label, control, help = "") => `<div class="field"><label for="transcription-${id}">${label}</label>${control}${help && `<p class="dim">${help}</p>`}</div>`;
 const input = (id, placeholder) => `<input id="transcription-${id}" type="text" ${fieldTraits("identifier")} placeholder="${esc(placeholder)}" />`;
 
-/** Every transcriber there is to choose. Each states its own fields, shows the
+/** Every transcriber there is to choose. Each states its own fields for a
+ *  machine by its escaped `name`, shows the
  *  saved settings in them, and answers its part of a `transcription.configure`,
  *  or undefined when it has none. */
 export const TRANSCRIBERS = [
   {
     id: "server",
     label: "Server",
-    fieldsHtml: () => `<p class="dim">Any server with OpenAI’s <code>/v1/audio/transcriptions</code>. A server on another machine receives the audio.</p>
+    fieldsHtml: (name) => `<p class="dim">Any server with OpenAI’s <code>/v1/audio/transcriptions</code>. A server on another machine receives the audio.</p>
       ${field("url", "Server address", input("url", "http://127.0.0.1:8000"))}
       <p data-transcription="note"></p>
       ${field("model", "Model", input("model", "whisper-1"))}
       ${field("key", "Key (optional)", `<div class="transcription-key"><input id="transcription-key" type="password" ${fieldTraits("identifier")} />
         <button type="button" class="btn mini" data-transcription="forget">Remove</button></div>`,
-      "Kept on this machine and never shown again. Changing to another server removes it.")}`,
+      `Kept on ${name} and never shown again. Changing to another server removes it.`)}`,
     mount(find, { machine, touched }) {
       const [url, model, key] = ["url", "model", "key"].map((name) => find(`#transcription-${name}`));
       const forget = find("[data-transcription=forget]");
@@ -81,7 +83,7 @@ export const TRANSCRIBERS = [
   {
     id: "command",
     label: "Command",
-    fieldsHtml: () => `<p class="dim">A program on this machine that is given a WAV file and prints its text.</p>
+    fieldsHtml: (name) => `<p class="dim">A program on ${name} that is given a WAV file and prints its text.</p>
       ${field("program", "Program", input("program", "/usr/local/bin/transcribe"), "The full path. It runs directly, not through a shell.")}
       ${field("args", "Arguments, one per line", `<textarea id="transcription-args" rows="3" ${fieldTraits("identifier", "enter")} placeholder="{audio}"></textarea>`,
       "<code>{audio}</code> is the WAV file’s path. Without it, the path comes last.")}`,
@@ -107,14 +109,13 @@ export const TRANSCRIBERS = [
 
 const options = (choices) => choices.map(({ id, label }) => `<option value="${id}">${label}</option>`).join("");
 
-export const transcriptionPanelHtml = () => `<div class="panel" data-transcription="panel">
-      <h3>${ICON_MIC}Transcription</h3>
-      <div class="dim" style="font-size:13px;margin-bottom:10px">Turns a recording into text in the message field, for you to edit and send. The recording itself is not sent.</div>
+export const transcriptionPanelHtml = (name) => `<section class="panel" data-transcription="panel">
+      <h2>Setup on ${esc(name)}</h2>
+      <p class="settings-intro">The transcriber runs on ${esc(name)}, so its settings are kept there.</p>
       <p class="dim" data-transcription="unavailable" role="status">Loading…</p>
       <form class="transcription-form" data-transcription="form" hidden>
-        ${field("mode", "Turn recordings into text", `<select id="transcription-mode">${options(TRANSCRIPTION_MODES)}</select>`)}
         ${field("transcriber", "Transcriber", `<select id="transcription-transcriber">${options(TRANSCRIBERS)}</select>`)}
-        ${TRANSCRIBERS.map(({ id, fieldsHtml }) => `<div class="transcription-fields" data-transcriber="${id}" hidden>${fieldsHtml()}</div>`).join("")}
+        ${TRANSCRIBERS.map(({ id, fieldsHtml }) => `<div class="transcription-fields" data-transcriber="${id}" hidden>${fieldsHtml(esc(name))}</div>`).join("")}
         <div class="transcription-actions">
           <button type="submit" class="btn primary">Save</button>
           <button type="button" class="btn" data-transcription="test">Save and test</button>
@@ -122,9 +123,7 @@ export const transcriptionPanelHtml = () => `<div class="panel" data-transcripti
         <p class="dim" data-transcription="status" role="status" aria-live="polite"></p>
         <p class="adderr" data-transcription="error" role="alert"></p>
       </form>
-    </div>`;
-
-const UNSUPPORTED = "Update Build on this device to use transcription.";
+    </section>`;
 
 /** The form itself: showing settings, reading them back, and its one line of
  *  what happened. */
@@ -132,7 +131,6 @@ function transcriptionForm(panel, context) {
   const find = (selector) => panel.querySelector(selector);
   const [form, unavailable, status, error, test] = ["form", "unavailable", "status", "error", "test"]
     .map((name) => find(`[data-transcription=${name}]`));
-  const mode = find("#transcription-mode");
   const chosen = find("#transcription-transcriber");
   const parts = new Map(TRANSCRIBERS.map(({ id, mount }) => [id, mount(find, context)]));
   const showFields = () => {
@@ -143,14 +141,13 @@ function transcriptionForm(panel, context) {
   return {
     form, test,
     paint(settings) {
-      mode.value = settings.mode;
       chosen.value = settings.transcriber;
       for (const part of parts.values()) part.paint(settings);
       showFields();
     },
     read() {
       const part = parts.get(chosen.value).read();
-      return { mode: mode.value, transcriber: chosen.value, ...(part && { [chosen.value]: part }) };
+      return { transcriber: chosen.value, ...(part && { [chosen.value]: part }) };
     },
     offer(reason) {
       form.hidden = Boolean(reason);
@@ -167,7 +164,7 @@ function transcriptionForm(panel, context) {
 }
 
 /** Wire the panel to one machine. What is being edited is never painted over. */
-export function mountTranscription(host, { callRpc, deviceId, deviceName = () => "this machine", pollMs }) {
+export function mountTranscription(host, { callRpc, deviceId, deviceName, pollMs }) {
   const panel = host.querySelector("[data-transcription=panel]");
   if (!panel) return;
   const lifetime = new AbortController();
@@ -181,7 +178,7 @@ export function mountTranscription(host, { callRpc, deviceId, deviceName = () =>
 
   const paint = () => {
     const settings = held.settings();
-    if (servesTranscription(deviceId) === false) ui.offer(UNSUPPORTED);
+    if (servesTranscription(deviceId) === false) ui.offer(updateToTranscribe(deviceName()));
     else if (settings) {
       ui.offer("");
       if (!edited) ui.paint(settings);

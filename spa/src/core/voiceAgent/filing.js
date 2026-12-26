@@ -3,6 +3,7 @@ import { readUiRecord } from "../localUiStore.js";
 import { notifyError, notifyRecovery, notifySuccess } from "../notify.js";
 import { composedTaskParams } from "../taskComposer.js";
 import { voiceRpc } from "./dataReads.js";
+import { sending } from "./lateChange.js";
 
 const addressFor = (account) => uiAddress({ view: "account", entityId: account.id, kind: "voice-filing" });
 const supportsFiling = (flags) => flags?.tasks?.file === true;
@@ -82,8 +83,7 @@ async function fileVoiceTask(args, row, directory, lifetime, account, recovery, 
   const target = row.target;
   const params = { ...composedTaskParams({ title: args.title, body: args.body }, { projectId: target.projectId }),
     operation_id: crypto.randomUUID() };
-  const rpc = voiceRpc(target, lifetime, commit, supportsFiling);
-  const probe = await rpc("tasks.file", followUp(params)).catch(() => null);
+  const probe = await voiceRpc(target, lifetime, commit, supportsFiling)("tasks.file", followUp(params)).catch(() => null);
   const ledger = filingLedger(account);
   const canFile = incarnation(probe) && probe.task === null;
   if (canFile) params.receipt_incarnation = probe.receipt_incarnation;
@@ -91,7 +91,7 @@ async function fileVoiceTask(args, row, directory, lifetime, account, recovery, 
   const saved = await commit(() => ledger.hold(entry));
   if (saved !== true) return { error: "could_not_save_filing_intent" };
   const result = canFile
-    ? await settleVoiceTaskFiling({ rpc, ledger, entry, checkReceipt: (held) => receiptLookup(account, held) })
+    ? await settleVoiceTaskFiling({ rpc: voiceRpc(target, lifetime, sending(lifetime, commit), supportsFiling), ledger, entry, checkReceipt: (held) => receiptLookup(account, held) })
     : { status: "draft_saved" };
   if (result.status !== "filed") recovery?.show(entry);
   return placedResult(result, args, row, directory);
@@ -107,9 +107,10 @@ function placedResult(result, { body }, row, directory) {
 }
 
 export function taskFilingPlan(args, row, directory, lifetime, account, recovery) {
-  const detail = [args.title, args.body].filter(Boolean).join("\n\n");
+  const draft = composedTaskParams(args, { projectId: row.target.projectId });
   return {
-    title: "Create a task", target: row.qualified, detail, reportUnknown: false,
+    title: "Create a task", target: row.qualified, confirmLabel: "Create task", reportUnknown: false,
+    taskTitle: draft.title, message: draft.body,
     change: [row.key, args.title, args.body],
     revalidate: () => directory.currentRow(row),
     execute: (commit) => fileVoiceTask(args, row, directory, lifetime, account, recovery, commit),

@@ -307,14 +307,20 @@ it("stops answering once a press on the page is some seconds old, whatever is pr
 }, at(1280)), 60_000);
 
 it("takes no key held since before it reached the page", () => session.withPage(async ({ page, basePath }) => {
-  await openProject(page, basePath, withPageScript("for (let n = 0; n < 6; n += 1) button.after(button.cloneNode(true)); setInterval(act, 50);"), { hash: ASSETS });
+  await openProject(page, basePath, withPageScript(`for (let n = 0; n < 6; n += 1) button.after(button.cloneNode(true)); setInterval(act, 50);
+    addEventListener("keydown", ({ repeat }) => { if (repeat) document.body.dataset.heard = "held key"; });`), { hash: ASSETS });
   await pageFrame(page).locator("#out", { hasText: "refused" }).waitFor();
   const holdingTab = async () => {
+    const before = await page.evaluateHandle(() => document.activeElement);
     await page.keyboard.down("Tab");
+    // The focus reaches the page a little after the Tab. Letting go before then
+    // would make the next Tab a new press on the page, which does count.
+    await page.waitForFunction((before) => ![before, document.body].includes(document.activeElement), before);
     return page.evaluate(() => document.activeElement.className === "project-page-frame");
   };
   for (let stop = 0; stop < 60 && !(await holdingTab()); stop += 1) await page.keyboard.up("Tab");
   await page.keyboard.down("Tab");
+  await pageFrame(page).locator('body[data-heard="held key"]').waitFor();
   await page.waitForTimeout(300);
   await page.keyboard.up("Tab");
   expect(await outcomes(page)).toEqual(new Set(["refused"]));
@@ -370,7 +376,7 @@ it.each([1280, 760, 390])("keeps every page reachable when there are many, at %i
   await page.waitForFunction((hash) => location.hash === hash, `${PROJECT}/page/page-10`);
 }, at(width)), 60_000);
 
-/** The voice controls of a live conversation, as the header row holds them. */
+/** The voice controls of a live conversation. */
 const showLiveVoice = (page) => page.evaluate(() => {
   const state = {
     enabled: true, canStart: true, canTakeOver: false, connection: "live", mic: "ready", playback: "idle", mode: "open",
@@ -410,29 +416,42 @@ async function settledRow(page, width) {
   return last;
 }
 
-async function openWithVoice(page, basePath, stage) {
+async function openWithAssets(page, basePath, stage) {
   await openProject(page, basePath, stage);
   await page.locator('#dir-rail [data-tab="page:assets"]').waitFor({ state: "attached" });
-  await showLiveVoice(page);
-  await page.locator('[data-voice-toolbar] [data-voice-action="stop"]').waitFor();
 }
 
-it.each([2, 12])("shares the header row between voice and %i page tabs", (count) => session.withPage(async ({ page, basePath }) => {
+async function startLiveVoice(page) {
+  await showLiveVoice(page);
+  await page.locator('#voice-desktop [data-voice-action="stop"]').waitFor();
+}
+
+async function rowsAtEveryWidth(page, name) {
+  const rows = {};
+  for (const width of [560, 640, 759, 760, 850, 999, 1000, 1200, 1400]) {
+    rows[width] = await settledRow(page, width);
+    await captureLayout(page, `project-pages-${name}-${width}.png`);
+  }
+  return rows;
+}
+
+it.each([2, 12])("gives voice none of the header row beside %i page tabs", (count) => session.withPage(async ({ page, basePath }) => {
   const stage = structuredClone(library.after);
   const [assets] = stage.library.pages;
   stage.library.pages = [...stage.library.pages, ...Array.from({ length: count }, (_, index) => ({ ...assets, id: `page-${index}`, title: `A page with quite a long name ${index}` }))].slice(0, count);
-  await openWithVoice(page, basePath, stage);
-  for (const width of [560, 640, 759, 760, 850, 999, 1000, 1200, 1400]) {
-    const row = await settledRow(page, width);
-    await captureLayout(page, `project-pages-voice-${count}-${width}.png`);
-    expect.soft(row, `${width}px`).toMatchObject({ covered: [], spill: 0, labels: width >= 1000 });
-    expect.soft(row.project, `${width}px`).toBeGreaterThanOrEqual(40);
-    if (count === 2) expect.soft(row.hiddenTabs, `${width}px`).toBe(0);
+  await openWithAssets(page, basePath, stage);
+  const without = await rowsAtEveryWidth(page, `quiet-${count}`);
+  await startLiveVoice(page);
+  const live = await rowsAtEveryWidth(page, `voice-${count}`);
+  expect(live).toEqual(without);
+  for (const [width, row] of Object.entries(live)) {
+    expect.soft(row, `${width}px`).toMatchObject({ covered: [], spill: 0, labels: width >= 760 });
   }
 }, at(1280)), 90_000);
 
-it("keeps the page menu whole beside voice in a narrow head", () => session.withPage(async ({ page, basePath }) => {
-  await openWithVoice(page, basePath, library.after);
+it("keeps the page menu whole in a narrow head while voice runs", () => session.withPage(async ({ page, basePath }) => {
+  await openWithAssets(page, basePath, library.after);
+  await startLiveVoice(page);
   await settledRow(page, 540);
   await page.locator(".dirtrigger").click();
   await page.locator(".dirmenu .dirtab").last().waitFor();
@@ -454,11 +473,11 @@ const agentsButtonRow = (page) => page.evaluate(() => {
   const button = document.querySelector('[data-select="agents"]');
   const own = boxOf('[data-select="agents"]');
   const neighbours = { chip: boxOf("#toolbar .chat-head-device"), tabs: boxOf("#dir-rail"),
-    voice: boxOf("[data-voice-toolbar] .voice-controls, #voice-mobile .voice-strip") };
+    voice: boxOf("#voice-desktop .voice-controls, #voice-mobile .voice-strip") };
   const meets = (box) => box && box.left < own.right - 0.5 && own.left < box.right - 0.5 && box.top < own.bottom && own.top < box.bottom;
   return {
     head: document.querySelector("#view-head").clientWidth,
-    voiceInHeader: Boolean(boxOf("[data-voice-toolbar] .voice-controls")),
+    voiceInBar: Boolean(boxOf("#voice-desktop .voice-controls")),
     shown: Object.keys(neighbours).filter((name) => neighbours[name]),
     overlapping: Object.keys(neighbours).filter((name) => meets(neighbours[name])),
     text: button.innerText, icons: [...button.querySelectorAll("svg")].map((icon) => icon.getBoundingClientRect().width),
@@ -478,13 +497,11 @@ it.each([320, 390, 760, 1000, 1280])("keeps the Agents button whole beside page 
   expect(quiet, JSON.stringify(quiet)).toMatchObject({ ...whole, shown: ["chip", "tabs"] });
 
   await showLiveVoice(page);
-  const voiceInHeader = width > PHONE_UP_TO;
-  await page.locator(voiceInHeader ? '[data-voice-toolbar] [data-voice-action="stop"]' : "#voice-mobile .voice-strip").waitFor();
+  const voiceInBar = width > PHONE_UP_TO;
+  await page.locator(voiceInBar ? '#voice-desktop [data-voice-action="stop"]' : "#voice-mobile .voice-strip").waitFor();
   const live = await agentsButtonRow(page);
   await captureLayout(page, `project-agents-button-${width}-voice.png`);
-  // The machine gives its room to voice only where they share a narrow header.
-  const chipShown = !(voiceInHeader && live.head < 760);
-  expect(live, JSON.stringify(live)).toMatchObject({ ...whole, voiceInHeader, shown: [...(chipShown ? ["chip"] : []), "tabs", "voice"] });
+  expect(live, JSON.stringify(live)).toMatchObject({ ...whole, voiceInBar, shown: ["chip", "tabs", "voice"] });
 
   await page.locator('[data-select="agents"]').click();
   const menu = page.locator(".tb-picker");

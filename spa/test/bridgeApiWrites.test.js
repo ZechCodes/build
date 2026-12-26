@@ -96,7 +96,8 @@ describe("the coordinated write protocol adapter", () => {
 
   it("keeps reads and exempt session controls on their ordered raw path", async () => {
     const exempt = ["session.hello", "rtc.candidate", "changes.subscribe", "writes.subscribe", "stream.start",
-      "term.attach", "agent.attach", "term.input", "term.resize", "term.ack"];
+      "term.attach", "agent.attach", "term.input", "term.resize", "term.ack",
+      "transcription.start", "transcription.live_start", "transcription.live_append", "transcription.live_status", "transcription.live_cancel"];
     const call = vi.fn(async () => ({ ok: true }));
     const submit = vi.fn();
     const adapter = v1.create(call, greeting({ ack_confirm_methods: exempt }), { writeOperations: { submit } });

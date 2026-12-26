@@ -1,9 +1,11 @@
-//! Review context attached to ordinary task comments. The snapshot identity
-//! is checked on write; older comments remain readable after replacement.
+//! Reply and review context attached to task comments.
 
 use super::TaskWrite;
 use crate::app::AppState;
-use crate::tracker::{ReviewCommentAnchor, ReviewOpinion, Task, TaskComment};
+use crate::thread::{reply_excerpt, TaskNotice};
+use crate::tracker::{
+    Actor, ReviewCommentAnchor, ReviewOpinion, Task, TaskComment, TaskReplyQuote,
+};
 use serde_json::Value;
 use std::path::{Component, Path};
 
@@ -22,6 +24,7 @@ pub(super) struct AnchorCommitCheck {
 pub(super) struct CommentMetadata {
     pub anchor: Option<ReviewCommentAnchor>,
     pub reply_to: Option<String>,
+    pub reply_quote: Option<Box<TaskReplyQuote>>,
     pub opinion: Option<ReviewOpinion>,
     pub expected_review_version: Option<u64>,
     pub commit_check: Option<AnchorCommitCheck>,
@@ -43,23 +46,12 @@ impl CommentMetadata {
         let anchor: Option<ReviewCommentAnchor> = parse_optional(params, "anchor")?;
         let reply_to: Option<String> = parse_optional(params, "reply_to")?;
         let opinion: Option<ReviewOpinion> = parse_optional(params, "opinion")?;
+        let reply_quote = reply_to
+            .as_deref()
+            .map(|id| checked_reply_source(app, task_id, id).map(|source| make_quote(app, &source)))
+            .transpose()?;
         let mut expected_review_version = None;
         let mut commit_check = None;
-        if let Some(comment_id) = reply_to.as_deref() {
-            if comment_id.trim().is_empty() {
-                return Err("invalid review reply_to: comment id is empty".into());
-            }
-            let reply = app
-                .tracker_store()?
-                .load_tracker_comment(comment_id)
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| format!("unknown reply_to: {comment_id}"))?;
-            if reply.task_id != task_id {
-                return Err(format!(
-                    "invalid review reply_to: comment belongs to another task: {comment_id}"
-                ));
-            }
-        }
         if anchor.is_some() || opinion.is_some() {
             let review = app
                 .tracker_store()?
@@ -92,10 +84,76 @@ impl CommentMetadata {
         Ok(Self {
             anchor,
             reply_to,
+            reply_quote: reply_quote.map(Box::new),
             opinion,
             expected_review_version,
             commit_check,
         })
+    }
+}
+
+fn checked_reply_source(app: &AppState, task_id: &str, id: &str) -> Result<TaskComment, String> {
+    if id.trim().is_empty() {
+        return Err("invalid review reply_to: comment id is empty".into());
+    }
+    let source = app
+        .tracker_store()?
+        .load_tracker_comment(id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("unknown reply_to: {id}"))?;
+    if source.task_id != task_id {
+        return Err(format!(
+            "invalid review reply_to: comment belongs to another task: {id}"
+        ));
+    }
+    Ok(source)
+}
+
+fn make_quote(app: &AppState, source: &TaskComment) -> TaskReplyQuote {
+    let author = match source.author {
+        Actor::User => "You".into(),
+        _ => app.actor_words(&source.author).to_agent,
+    };
+    let excerpt = reply_excerpt(&source.body);
+    let excerpt = if excerpt.is_empty() {
+        blank_comment_excerpt(source).into()
+    } else {
+        excerpt
+    };
+    TaskReplyQuote { author, excerpt }
+}
+
+fn blank_comment_excerpt(comment: &TaskComment) -> &'static str {
+    if comment.author == Actor::User
+        && comment
+            .attachments
+            .iter()
+            .any(crate::voice_message::is_voice_message)
+    {
+        "Voice message"
+    } else if !comment.attachments.is_empty() {
+        "Attachment"
+    } else {
+        "Comment"
+    }
+}
+
+pub(super) fn noticed_comment<'a>(
+    write: &'a TaskWrite,
+    notice: &TaskNotice,
+) -> Option<&'a TaskComment> {
+    let id = notice.comment_id.as_deref()?;
+    write.comments.iter().find(|comment| comment.id == id)
+}
+
+pub(super) fn reply_source(app: &AppState, comment: &TaskComment) -> Option<TaskComment> {
+    let id = comment.reply_to.as_deref()?;
+    match checked_reply_source(app, &comment.task_id, id) {
+        Ok(source) => Some(source),
+        Err(error) => {
+            eprintln!("read replied-to comment {id}: {error}");
+            None
+        }
     }
 }
 

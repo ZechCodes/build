@@ -86,6 +86,14 @@ describe("a device's dashboard", () => {
     expect(root().querySelector(".device-reading-age").textContent).toMatch(/ago|just now/i);
   });
 
+  it("says how old a reading is once", async () => {
+    await writeDeviceMetrics("laptop", reading, Date.now() - 12 * 60_000);
+    await go(overview());
+    await vi.waitFor(() => expect(root()?.querySelector('[data-reading="cpu"]')).toBeTruthy());
+    expect(root().querySelector(".device-reading-age").textContent).toBe("Last reading 12 min ago");
+    expect(root().textContent.match(/min ago/g)).toHaveLength(1);
+  });
+
   it("says no reading has arrived, or that the bridge is too old for one", async () => {
     await go(overview());
     await vi.waitFor(() => expect(root()?.textContent).toContain("No reading yet"));
@@ -102,19 +110,13 @@ describe("a device's dashboard", () => {
     expect(root().querySelector('[href*="range="], [href*="day="]')).toBeNull();
   });
 
-  it("links a project to its ordinary page until projects have a page here", async () => {
+  it("shows metrics only, and leaves the projects to the device's settings", async () => {
     await writeProjects();
     await go(overview());
-    await vi.waitFor(() => expect(root()?.querySelector('[data-dashboard-project="p1"]')).toBeTruthy());
-    expect(root().querySelector('[data-dashboard-project="p1"]').getAttribute("href")).toMatch(/^#\/device\/laptop\/project\/p1/);
-    expect(root().querySelector("a.projsettings").getAttribute("href")).toBe("#/device/laptop/project/p1/settings");
-  });
-
-  it("links a project to its page here once projects have one", async () => {
-    features.projectActivity = feature().mount;
-    await writeProjects();
-    await go(overview());
-    await vi.waitFor(() => expect(root()?.querySelector('[data-dashboard-project="p1"]')?.getAttribute("href")).toBe("#/device/laptop/projects/p1"));
+    await titled("Laptop");
+    await settled();
+    expect(root().textContent).not.toContain("Docs");
+    expect(root().querySelector("[data-device-projects]")).toBeNull();
   });
 
   it("says how the device is reached", async () => {

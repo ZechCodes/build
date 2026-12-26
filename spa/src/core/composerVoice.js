@@ -2,10 +2,11 @@
 // the message field's place, and the review of it before it is sent.
 //
 // The recorder (core/voiceRecorder.js) owns the microphone and the result, and
-// outlives this view. The message field is covered, never removed, so the text
-// draft is there again when the recording is sent or discarded.
+// outlives this view. Live dictation keeps the field open for typing. Other
+// recordings cover it until they are sent, discarded or turned into text.
 
 import { composerPartIds, readAsBase64 } from "./composer.js";
+import { showDictation } from "./composerDictation.js";
 import { ICON_PAUSE, ICON_PLAY, ICON_SQUARE, ICON_TRASH_2 } from "./icons.js";
 import { drawLevels, keepLevels, levelsOf, watchLevels } from "./voiceLevels.js";
 
@@ -32,7 +33,8 @@ const PANELS = {
   transcribing: `${DISCARD}<span class="composer-voice-busy" aria-hidden="true"></span>
     <span class="composer-voice-words"></span>`,
   failed: `${DISCARD}<span class="composer-voice-words is-error"></span>
-    <button type="button" class="btn mini" data-voice="retry">Retry</button>`,
+    <span class="composer-voice-choices"><button type="button" class="btn mini" data-voice="sound" hidden>Use the sound</button>
+    <button type="button" class="btn mini" data-voice="retry">Retry</button></span>`,
 };
 /** Where the focus goes when the control that had it is gone. Never Discard,
  *  which a second press of the same key would set off: a state with nothing
@@ -76,6 +78,7 @@ function playback(panel, recording, createUrl, revokeUrl) {
   return {
     paint,
     toggle: () => (audio.paused ? audio.play().catch(paint) : audio.pause()),
+    pause: () => audio.pause(),
     stop() {
       audio.pause();
       audio.removeAttribute("src");
@@ -86,11 +89,13 @@ function playback(panel, recording, createUrl, revokeUrl) {
 
 const DEFAULTS = {
   offered: () => true,
+  suspended: () => false,
   readyWords: "Recording stopped. Play or discard it.",
   availability: () => ({ enabled: true, reason: "" }),
   text: NO_TEXT,
   startOptions: () => undefined,
   retry: () => {},
+  sound: { offered: () => false, use: () => {} },
   onChange: () => {},
   onError: () => {},
   now: Date.now,
@@ -103,14 +108,16 @@ const DEFAULTS = {
  * `upload(file, base64)` is the attachment upload the composer already uses.
  * `availability()` answers `{ enabled, reason }` for the current recipient.
  * `offered()` is false where nothing can be sent at all.
+ * `suspended()` stops capture and playback while keeping the recording.
  * `readyWords` is read out for a recording that stopped.
  * `onChange()` hears every phase change, so the primary button can repaint.
  * `text` is the recording's text on its way, `retry()` asks for it again, and
- * `startOptions()` is what the recorder is started with.
+ * `startOptions()` is what the recorder is started with. `sound.use()` leaves a
+ * recording whose text failed as sound, where `sound.offered()`.
  */
 export function mountComposerVoice(root, options) {
   const {
-    ids, recorder, expansion, upload, availability, offered, readyWords, text, startOptions, retry,
+    ids, recorder, expansion, upload, availability, offered, suspended, readyWords, text, startOptions, retry, sound,
     onChange, onError, now, watch, createUrl, revokeUrl,
   } = { ...DEFAULTS, ...options };
   const parts = composerPartIds(ids.input);
@@ -124,12 +131,22 @@ export function mountComposerVoice(root, options) {
   const said = { ...SPOKEN, ready: readyWords };
   const phaseOf = (state) => (state.phase === "ready" && TEXT_PHASES[text.state().phase]) || state.phase;
   let leave = () => {};
+  let dictation = null;
   let uploaded = null;
   let levels = [];
+  let pausePlayback = null;
+  let wasSuspended = false;
   const keepWaveform = () => {
     const { recording } = recorder.state();
     if (recording && levels.length) keepLevels(recording.file, levels);
   };
+
+  // The microphone never outlives the composer that shows it is on.
+  function stopCapture() {
+    const { phase } = recorder.state();
+    if (phase === "requesting") recorder.discard();
+    if (phase === "recording") void recorder.stop().then(keepWaveform);
+  }
 
   const ENTER = {
     recording(state) {
@@ -156,17 +173,28 @@ export function mountComposerVoice(root, options) {
     },
     ready(state) {
       const player = playback(panel, state.recording, createUrl, revokeUrl);
-      panel.querySelector("[data-voice=play]").onclick = player.toggle;
+      pausePlayback = player.pause;
+      panel.querySelector("[data-voice=play]").onclick = () => {
+        if (!suspended()) player.toggle();
+      };
       const view = panel.ownerDocument.defaultView;
       view.addEventListener("resize", player.paint);
       return () => {
+        pausePlayback = null;
         view.removeEventListener("resize", player.paint);
         player.stop();
       };
     },
     transcribing: (state) => words(workingWords(state)),
-    failed: () => words(text.state().message),
+    failed() {
+      offerSound();
+      return words(text.state().message);
+    },
   };
+  function offerSound() {
+    const button = panel.querySelector("[data-voice=sound]");
+    if (button) button.hidden = !sound.offered();
+  }
   function words(message) {
     panel.querySelector(".composer-voice-words").textContent = message;
     spoken.textContent = message;
@@ -178,24 +206,28 @@ export function mountComposerVoice(root, options) {
     if (mic.hidden !== shown) return;
     const hadFocus = mic === root.ownerDocument.activeElement;
     mic.hidden = !shown;
-    if (hadFocus) input.focus({ preventScroll: true });
+    if (hadFocus && !suspended()) input.focus({ preventScroll: true });
   };
 
+  function setMicTitle(title) {
+    if (mic.title === title) return;
+    mic.title = title;
+    mic.setAttribute("aria-label", title);
+  }
+
   const paintMic = ({ phase }) => {
+    if (dictation) return;
     const { enabled, reason, title: action = "Record a voice message" } = availability();
     const idle = phase === "idle";
-    const title = enabled ? action : reason;
-    showMic(!idle || (enabled && offered()));
+    const available = enabled && offered();
+    showMic(!suspended() && (!idle || available));
     // Not `disabled`: a recording that cannot be sent keeps the button, which
     // must take focus and say why. Asked again on every repaint, so it writes
     // only what changed.
-    const off = String(!enabled || !idle);
+    const off = String(!available || !idle || suspended());
     if (mic.getAttribute("aria-disabled") !== off) mic.setAttribute("aria-disabled", off);
     mic.classList.toggle(RECORDS, phase === "recording");
-    if (mic.title !== title) {
-      mic.title = title;
-      mic.setAttribute("aria-label", title);
-    }
+    setMicTitle(enabled ? action : reason);
   };
 
   /** The microphone hands its focus to the recording it started. */
@@ -208,10 +240,22 @@ export function mountComposerVoice(root, options) {
     else expansion.focus();
   };
 
+  const paintDictation = (phase) => {
+    if (text.state().live && (phase === "recording" || phase === "transcribing")) {
+      dictation ??= showDictation({ box, input, mic, spoken, expansion });
+      dictation.update(phase, text.state());
+      return true;
+    }
+    dictation?.dispose();
+    dictation = null;
+    return false;
+  };
+
   const paint = (state = recorder.state()) => {
     leave();
     leave = () => {};
     const phase = phaseOf(state);
+    if (paintDictation(phase)) return onChange();
     const html = PANELS[phase] || "";
     const hadFocus = holdsFocus(phase);
     panel.innerHTML = html;
@@ -229,26 +273,37 @@ export function mountComposerVoice(root, options) {
     } else {
       uploaded = null;
     }
-    if (hadFocus) passFocusOn(html);
+    if (hadFocus && !suspended()) passFocusOn(html);
     if (state.error) onError(state.error);
     onChange();
   };
 
   mic.addEventListener("click", () => {
+    if (dictation) {
+      if (recorder.state().phase === "recording") void recorder.stop();
+      return;
+    }
     if (mic.getAttribute("aria-disabled") === "true") {
       const { enabled, reason } = availability();
       if (!enabled) onError(reason);
       return;
     }
+    if (suspended() || !offered()) return;
     onError("");
     void recorder.start(startOptions());
   });
   panel.addEventListener("click", ({ target }) => {
+    if (suspended()) return;
     if (target.closest("[data-voice=discard]")) recorder.discard();
     if (target.closest("[data-voice=stop]")) void recorder.stop();
     if (target.closest("[data-voice=retry]")) retry();
+    if (target.closest("[data-voice=sound]")) sound.use();
   });
-  const stops = [recorder.subscribe(paint), text.subscribe(() => { if (recorder.state().phase === "ready") paint(); })];
+  const stops = [recorder.subscribe(paint), text.subscribe(() => {
+    const state = recorder.state();
+    if (dictation && text.state().live) dictation.update(phaseOf(state), text.state());
+    else if (state.phase === "ready") paint();
+  })];
   paint();
 
   return {
@@ -257,8 +312,19 @@ export function mountComposerVoice(root, options) {
     say(message) { spoken.textContent = message; },
     discard: () => recorder.discard(),
     /** The recipient changed: the recording stays, the microphone's own
-     *  availability is asked again. */
-    refresh: () => paintMic(recorder.state()),
+     *  availability and a failed one's choices are asked again. */
+    refresh() {
+      dictation?.refresh();
+      paintMic(recorder.state());
+      offerSound();
+      const blocked = suspended();
+      if (blocked === wasSuspended) return;
+      wasSuspended = blocked;
+      if (blocked) {
+        pausePlayback?.();
+        stopCapture();
+      }
+    },
     /** Upload the reviewed recording and answer its descriptor, or null when
      *  there is none. A retried send reuses the upload that already landed. */
     async attachment() {
@@ -272,10 +338,9 @@ export function mountComposerVoice(root, options) {
     },
     dispose() {
       for (const stop of stops) stop();
+      dictation?.dispose();
       leave();
-      // The microphone never outlives the composer that shows it is on.
-      if (recorder.state().phase === "requesting") recorder.discard();
-      else void recorder.stop().then(keepWaveform);
+      stopCapture();
     },
   };
 }

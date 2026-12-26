@@ -767,7 +767,8 @@ it.each([1280, 375].flatMap((width) => cancellations.map((row) => [...row.slice(
 
       await ask("first");
       await dialog.waitFor();
-      const late = await dialog.getByRole("button", { name: "Continue" }).elementHandle();
+      const name = tool === "create_task" ? "Create task" : "Send message";
+      const late = await dialog.getByRole("button", { name }).elementHandle();
       await cancel(page);
       const notice = page.locator(".notice.update");
       await notice.waitFor();
@@ -783,7 +784,7 @@ it.each([1280, 375].flatMap((width) => cancellations.map((row) => [...row.slice(
 
       // Asking again works, which also proves this test would see a write.
       await ask("second");
-      await dialog.getByRole("button", { name: "Continue" }).click();
+      await dialog.getByRole("button", { name }).click();
       await expect.poll(written, { timeout: 7000 }).toBeGreaterThan(0);
       await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
     }, { width, height: 812, hasTouch: width === 375 });
@@ -802,9 +803,10 @@ it("lets the keyboard scroll the whole text that voice asks about", async () => 
       kind: "response.function_call_arguments.done", response_id: "response", call_id: "long", name: "create_task",
       arguments: { title: "Water the plants", body }, remaining_ms: 12_000,
     }), "Give every plant half a litre of water.\n".repeat(60));
-    const text = page.locator("#voice-action-scrim .voice-action-text");
+    const text = page.locator("#voice-action-scrim .confirm-preview-body");
     await text.waitFor();
-    await page.keyboard.press("Tab");
+    await page.waitForSelector("[data-voice-cancel]:focus");
+    await page.keyboard.press("Shift+Tab");
     expect(await text.evaluate((node) => node === document.activeElement)).toBe(true);
     await page.keyboard.press("End");
     await expect.poll(() => text.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);

@@ -10,10 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod admission;
+mod agents;
 mod execution;
 mod fence;
 mod inventory;
+mod loss;
 mod preparation;
+mod preview;
 mod reconciliation;
 mod recovery;
 mod registration;
@@ -23,13 +26,20 @@ use inventory::{capture_plan_inventory, inventory_unchanged};
 #[derive(Clone)]
 struct DeletionOperation {
     id: String,
-    token: String,
+    progress: Arc<std::sync::Mutex<&'static str>>,
     _filesystem: Option<FilesystemLease>,
     _manifest_publications: Vec<ManifestPublication>,
 }
 impl DeletionOperation {
+    fn report(&self, phase: &'static str) {
+        *self.progress.lock().unwrap() = phase;
+    }
     fn check(&self, app: &AppState) -> Result<(), String> {
-        if app.project_deletion_operations.get(&self.id) != Some(&self.token) {
+        if !app
+            .project_deletion_operations
+            .get(&self.id)
+            .is_some_and(|owner| Arc::ptr_eq(owner, &self.progress))
+        {
             return Err("project deletion claim changed; cleanup refused".into());
         }
         Ok(())
@@ -92,12 +102,12 @@ impl AppState {
         }
         let operation = DeletionOperation {
             id: id.into(),
-            token: uuid::Uuid::new_v4().to_string(),
+            progress: Arc::new(std::sync::Mutex::new("checking")),
             _filesystem: None,
             _manifest_publications: Vec::new(),
         };
         self.project_deletion_operations
-            .insert(operation.id.clone(), operation.token.clone());
+            .insert(operation.id.clone(), operation.progress.clone());
         Ok(operation)
     }
     fn claim_deletion<'a>(
@@ -195,6 +205,12 @@ impl AppState {
             .flat_map(|p| {
                 std::iter::once(p.repo_path.clone()).chain(p.sources.iter().map(|s| s.path.clone()))
             })
+            .chain(
+                self.workspaces
+                    .iter()
+                    .filter(|w| !w.managed)
+                    .map(|w| w.root.clone()),
+            )
             .collect()
     }
     fn publish_deletion_records(&mut self, id: &str, records: Vec<ProjectDeletion>) {
@@ -263,6 +279,12 @@ fn validate_plan(
     sources: &[PathBuf],
 ) -> Result<(), String> {
     for checkout in &deletion.plan.checkouts {
+        if checkout.git_evidence.is_some()
+            && checkout.path.exists()
+            && loss::checkout_digest(&checkout.path) != checkout.git_evidence
+        {
+            return Err("Project deletion-pending checkout changed; restart to preserve it and review again".into());
+        }
         crate::isolation::WorktreeBackend::default()
             .verify_recorded(&checkout.source, &checkout.path, &checkout.registered_name)
             .map_err(|e| e.to_string())?;

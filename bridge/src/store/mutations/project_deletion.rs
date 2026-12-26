@@ -33,6 +33,9 @@ pub struct ProjectDeletionCheckout {
     pub registered_name: String,
     pub registry_root: PathBuf,
     pub isolation: crate::isolation::Isolation,
+    // Linked worktrees keep HEAD and staged content outside the owned roots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_evidence: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,6 +149,58 @@ fn history(connection: &Connection, key: &str) -> Result<String, StoreError> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+pub(in crate::store) fn review_recovery_pending(
+    connection: &Connection,
+    project_path: &str,
+) -> Result<bool, StoreError> {
+    Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_openings AS opening
+                 JOIN review_workspace_claims AS claim ON claim.task_id = opening.task_id
+                 WHERE opening.project_key = ?1
+                 AND opening.state IN ('preparing', 'failed', 'interrupted')) OR EXISTS(
+                    SELECT 1 FROM review_sync_candidates AS candidates
+                    JOIN tracker_tasks ON tracker_tasks.id = candidates.task_id
+                    WHERE tracker_tasks.project_key = ?1) OR EXISTS(
+                    SELECT 1 FROM review_merge_intents WHERE project_key = ?1 AND state = 'running')",
+                [project_path],
+                |row| row.get(0),
+            )?)
+}
+
+pub(crate) struct HistoryPreview {
+    pub tasks: usize,
+    pub reviews: std::collections::BTreeSet<String>,
+    pub recovery_pending: bool,
+    pub fingerprint: String,
+}
+
+impl super::super::Store {
+    /// Report the same scope the writer fingerprints at admission. There is
+    /// at most one active review claim per workspace.
+    pub(crate) fn project_history_preview(&self, key: &str) -> Result<HistoryPreview, StoreError> {
+        let connection = self.connection();
+        let tx = connection.unchecked_transaction()?;
+        let tasks = tx.query_row(
+            "SELECT COUNT(*) FROM tracker_tasks WHERE project_key=?1",
+            [key],
+            |row| row.get(0),
+        )?;
+        let reviews = tx
+            .prepare("SELECT workspace_id FROM review_workspace_claims WHERE project_key=?1")?
+            .query_map([key], |row| row.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+        let recovery_pending = review_recovery_pending(&tx, key)?;
+        let fingerprint = history(&tx, key)?;
+        tx.commit()?;
+        Ok(HistoryPreview {
+            tasks,
+            reviews,
+            recovery_pending,
+            fingerprint,
+        })
+    }
+}
+
 impl StoreWriter {
     pub fn project_deletions(&self) -> Result<Vec<ProjectDeletion>, StoreError> {
         records(&self.connection())
@@ -155,12 +210,23 @@ impl StoreWriter {
         &self,
         plan: ProjectDeletionPlan,
     ) -> Result<ProjectDeletion, StoreError> {
+        self.begin_checked_project_deletion(plan, None)
+    }
+
+    pub(crate) fn begin_checked_project_deletion(
+        &self,
+        plan: ProjectDeletionPlan,
+        expected_history: Option<&str>,
+    ) -> Result<ProjectDeletion, StoreError> {
         self.durable_transaction(|tx| {
             if records(tx)?.iter().any(|record| record.tombstone.is_none()
                 && (record.plan.project_id == plan.project_id || record.plan.project_key == plan.project_key)) {
                 return Err(invalid("project deletion is already pending"));
             }
             let fingerprint = history(tx, &plan.project_key)?;
+            if expected_history.is_some_and(|expected| expected != fingerprint) {
+                return Err(invalid("Project changed since preview. Check the updated details."));
+            }
             let operation_id=uuid::Uuid::new_v4().to_string();
             tx.execute("INSERT INTO mutation_commands(principal,operation_id,state,accepted_at,intent,record) VALUES(?1,?2,?3,unixepoch(),?4,'{}')",
                 params![PRINCIPAL, operation_id, PENDING, json!(plan).to_string()])?;

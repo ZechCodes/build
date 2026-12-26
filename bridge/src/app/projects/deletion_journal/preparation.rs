@@ -67,20 +67,19 @@ impl PrepareDeletion {
                 if let Some(gate) = &self.gate {
                     gate.arrive();
                 }
-                if self
-                    .store
-                    .writer()
-                    .pending_creations()
-                    .map_err(|e| e.to_string())?
-                    .iter()
-                    .any(|record| {
-                        record.execution["project_key"].as_str() == Some(&captured.plan.project_key)
-                    })
-                {
+                if pending_creation(&self.store, &captured.plan.project_key)? {
                     return Err(crate::reclaim::BUSY.into());
                 }
                 self.failure.check("record")?;
-                let plan = complete_capture(captured)?;
+                let mut plan = complete_capture(captured)?;
+                if let Some(inputs) = &captured.preview {
+                    let history = inputs.verify(&self.store, captured, &mut plan)?;
+                    return self
+                        .store
+                        .writer()
+                        .begin_checked_project_deletion(plan, Some(&history))
+                        .map_err(|e| e.to_string());
+                }
                 self.store
                     .writer()
                     .begin_project_deletion(plan)
@@ -119,6 +118,7 @@ impl DeferredGitWork for PrepareDeletion {
         app.project_deletion_provisional.remove(&self.operation.id);
         app.refresh_deletion_fences();
         app.publish_read_metadata();
+        self.operation.report("stopping");
         let retirement = app.deletion_retirement(deletion, self.operation.clone())?;
         Ok(self.handed_on.hand_on(retirement))
     }
@@ -137,9 +137,21 @@ impl DeferredGitWork for PrepareDeletion {
         }
     }
 }
-fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDeletionPlan, String> {
+pub(super) fn pending_creation(store: &Store, key: &str) -> Result<bool, String> {
+    Ok(store
+        .writer()
+        .pending_creations()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .any(|record| record.execution["project_key"].as_str() == Some(key)))
+}
+
+pub(super) fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDeletionPlan, String> {
     // Resolving the roots below would name whatever a link stands for.
     refuse_linked_library(&captured.library)?;
+    if captured.preview.is_some() {
+        preview::verify_storage(captured)?;
+    }
     let mut plan = captured.plan.clone();
     plan.roots = plan
         .roots
@@ -165,6 +177,7 @@ fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDeletionPlan, 
             registered_name: crate::isolation::checkout_name(path)
                 .ok_or("checkout has no registration name")?,
             isolation,
+            git_evidence: None,
         });
     }
     plan.lock_markers = plan

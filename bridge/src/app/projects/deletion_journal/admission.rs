@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) struct CapturedDeletion {
+    pub(super) preview: Option<Box<preview::Inputs>>,
     pub(super) plan: ProjectDeletionPlan,
     pub(super) sources: Vec<PathBuf>,
     pub(super) workspaces: Vec<crate::workspace::Workspace>,
@@ -13,9 +14,19 @@ impl AppState {
     pub(in crate::app::projects) fn prepare_recorded_project_delete(
         &mut self,
         id: &str,
-        delete_tasks: bool,
+        params: &Value,
     ) -> Result<VerbReply, String> {
-        let captured = self.capture_deletion(id, delete_tasks)?;
+        let mut captured = self.capture_deletion(
+            id,
+            params["tasks"] == "delete",
+            params["confirmation"].is_string(),
+        )?;
+        if let Some(inputs) = &mut captured.preview {
+            if let Some(reason) = inputs.blockers.first() {
+                return Err(reason.clone());
+            }
+            inputs.confirmation = params["confirmation"].as_str().map(str::to_owned);
+        }
         let operation = self.claim_deletion(
             &captured.plan,
             captured
@@ -26,20 +37,32 @@ impl AppState {
         let job = super::preparation::PrepareDeletion::new(self, captured, operation)?;
         Ok(VerbReply::deferred(Self::project_deletion_work(job)))
     }
-    fn capture_deletion(&self, id: &str, delete_tasks: bool) -> Result<CapturedDeletion, String> {
+    pub(super) fn capture_deletion(
+        &self,
+        id: &str,
+        delete_tasks: bool,
+        with_preview: bool,
+    ) -> Result<CapturedDeletion, String> {
         let project = self.projects.get(id).ok_or("unknown project")?;
-        let workspaces: Vec<_> = self
+        let mut workspaces: Vec<_> = self
             .project_deletion_workspaces(id)?
             .into_iter()
             .cloned()
             .collect();
-        validate_workspaces(&workspaces, delete_tasks)?;
-        let run_ids: Vec<_> = self
+        if with_preview && !delete_tasks {
+            return Err("Project deletion confirmation requires tasks: delete".into());
+        }
+        if !with_preview {
+            validate_workspaces(&workspaces, delete_tasks)?;
+        }
+        workspaces.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut run_ids: Vec<_> = self
             .runs
             .keys()
             .filter(|run| self.projects.project_id_of(run) == Some(id))
             .cloned()
             .collect();
+        run_ids.sort();
         let refs = workspaces.iter().collect::<Vec<_>>();
         let roots = self.owned_project_roots(id, &run_ids, &refs);
         let session_paths: Vec<_> = workspaces
@@ -47,20 +70,21 @@ impl AppState {
             .map(|w| w.root.clone())
             .chain(run_ids.iter().map(|id| self.runs[id].worktree.path.clone()))
             .collect();
-        if session_paths
+        let shell_pending = session_paths
             .iter()
-            .any(|root| self.session_registry.pending_shell_within(root))
-        {
+            .any(|root| self.session_registry.pending_shell_within(root));
+        if !with_preview && shell_pending {
             return Err(crate::reclaim::BUSY.into());
         }
-        if session_paths
-            .iter()
-            .any(|root| self.delivery_queue.has_in_flight_at_root(root))
+        if !with_preview
+            && session_paths
+                .iter()
+                .any(|root| self.delivery_queue.has_in_flight_at_root(root))
         {
             return Err("Stop running agents before deleting the project".into());
         }
         let config = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
-        let plan = ProjectDeletionPlan {
+        let mut plan = ProjectDeletionPlan {
             project_id: id.into(),
             project_key: project.project_key.clone(),
             project_config: config["projects"]
@@ -102,14 +126,25 @@ impl AppState {
             inventory: Default::default(),
         };
         let candidates = self.checkout_candidates(&plan, &workspaces);
-        Ok(CapturedDeletion {
+        plan.plan_ids.sort();
+        plan.capture_ids.sort();
+        let mut captured = CapturedDeletion {
+            preview: None,
             plan,
             workspaces,
             sources: self.deletion_sources(),
             candidates,
             library: self.project_library.project_home(id),
             storage_roots: self.workspaces.storage_roots(),
-        })
+        };
+        if with_preview {
+            captured.preview = Some(Box::new(preview::Inputs::capture(
+                self,
+                &captured,
+                shell_pending,
+            )));
+        }
+        Ok(captured)
     }
     fn checkout_candidates(
         &self,

@@ -1,0 +1,86 @@
+"""Says one sentence after another, and knows how much of each was heard."""
+import asyncio, time
+
+from line import RATE
+
+PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
+
+
+class Saying:
+    def __init__(self, text, sound, message=None, gate=None, first=None):
+        self.text, self.sound, self.message, self.gate, self.first = text, sound, message, gate, first
+        self.turn, self.at, self.whole = None, 0, False
+
+    def heard(self, turn, samples):
+        """The words of this sentence that were heard when `samples` of `turn` were."""
+        if self.turn is not turn: return self.text if self.whole else ""
+        length = self.sound.samples if self.whole else max(self.sound.samples, len(self.text) / PACE * RATE)
+        share = (samples - self.at) / length if length else 1
+        if share > .97: return self.text
+        words = self.text.split()
+        return " ".join(words[:max(0, int(share * len(words)))])
+
+
+class Voice:
+    def __init__(self, line, speak):
+        self.line, self.speak = line, speak
+        self.waiting, self.now, self.lately = [], None, []   # `lately`: what this turn has said, newest last.
+        self.news, self.ended_at = asyncio.Event(), 0.0
+        self.talking = asyncio.create_task(self.talk())
+
+    @property
+    def playing(self): return self.line.turn is not None
+
+    @property
+    def busy(self): return bool(self.playing or self.waiting or self.now)
+
+    def say(self, text, message=None, gate=None, first=None):
+        """`gate()` is waited for before the sentence begins; `first()` is called when its first sound goes out."""
+        saying = Saying(text, self.speak(text), message, gate, first)
+        self.waiting.append(saying)
+        self.news.set()
+        return saying
+
+    async def talk(self):
+        while True:
+            while not self.waiting:
+                self.news.clear()
+                try: await asyncio.wait_for(self.news.wait(), max(.01, self.line.left()) if self.playing else None)
+                except asyncio.TimeoutError:
+                    if not self.line.left(): await self.end_turn()
+            self.now = self.waiting.pop(0)
+            await self.play(self.now)
+            self.now = None
+
+    async def play(self, saying):
+        if saying.gate and not self.playing: await saying.gate()
+        async for piece in saying.sound:
+            begins = saying not in self.lately
+            if begins: self.lately = [*self.lately[-8:], saying]
+            await self.line.play(piece)
+            if begins:
+                saying.turn, saying.at = self.line.turn, self.line.turn.samples - len(piece) // 2
+                if saying.first: saying.first()
+        saying.whole = True
+
+    async def end_turn(self):
+        self.ended_at = time.monotonic()
+        await self.line.finish()
+
+    def interrupt(self, by_app=False):
+        """Stops at once and drops the rest. Returns a coroutine for [(saying, words heard)] of what was cut short or never begun."""
+        turn, cut = self.line.turn, [s for s in (self.now, *self.waiting) if s]
+        cut = [s for s in self.lately if s.turn is turn and turn and s not in cut] + cut
+        self.talking.cancel()
+        for saying in cut: saying.sound.stop()
+        self.waiting, self.now, self.ended_at = [], None, time.monotonic()
+        stopped = self.line.stop(by_app)
+        self.talking = asyncio.create_task(self.talk())
+        async def told():
+            samples = await stopped
+            return [(saying, saying.heard(turn, samples)) for saying in cut]
+        return told()
+
+    async def close(self):
+        self.talking.cancel()
+        await asyncio.gather(self.talking, return_exceptions=True)

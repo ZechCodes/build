@@ -13,17 +13,33 @@ mode object, chosen when it starts:
 
 The mode sends everything itself. Each side's messages are handed over one at a time and in order. A mode that raises ends the
 conversation. The log holds times, tool names and outcomes; never sound, words, names or arguments.
+
+A mode that works alone talks to the bridge itself, without EdgeIn. In place of `from_model` it has `run()`, which lasts as long as the
+conversation, and only one conversation is held at a time.
 """
 import argparse, asyncio, importlib, json, logging, os, re, signal, sys, time
 from pathlib import Path
+from typing import NamedTuple
 
 import aiohttp
 from aiohttp import web
 
-MODES = {  # name on the wire: (title, what it does, module, class, helper class)
-    "today": ("EdgeIn today", "EdgeIn talks and acts, with all of Build's tools.", None, None, None),
-    "seven": ("EdgeIn, 7 tools", "EdgeIn talks and acts, with the seven simpler tools.", "seven_tools", "SevenTools", None),
-    "needle": ("Needle", "EdgeIn talks. Needle listens along and acts, with the seven tools.", "needle_mode", "NeedleMode", "Helpers"),
+
+class Kind(NamedTuple):
+    title: str
+    about: str
+    module: str | None = None
+    mode: str | None = None
+    helpers: str | None = None
+    alone: bool = False
+
+
+MODES = {
+    "today": Kind("EdgeIn today", "EdgeIn talks and acts, with all of Build's tools."),
+    "seven": Kind("EdgeIn, 7 tools", "EdgeIn talks and acts, with the seven simpler tools.", "seven_tools", "SevenTools"),
+    "needle": Kind("Needle", "EdgeIn talks. Needle listens along and acts, with the seven tools.", "needle_mode", "NeedleMode", "Helpers"),
+    "dory": Kind("Dory", "Parakeet listens, Dory thinks and acts with the seven tools, and a speech model talks. EdgeIn isn't used.",
+                 "dory_mode", "DoryMode", "Helpers", alone=True),
 }
 LARGEST = 1 << 20  # The bridge itself allows 256 KB.
 HERE = Path(__file__).resolve().parent
@@ -80,11 +96,11 @@ class Front:
     # Modes
     def parts(self, name):
         """The mode's class and its helpers' class; None when the mode isn't in this folder."""
-        _, _, module, mode, helper = MODES[name]
-        if module is None: return None, None
-        if not (HERE / f"{module}.py").exists(): raise LookupError("This mode isn't installed.")
-        found = importlib.import_module(module)
-        return getattr(found, mode), getattr(found, helper) if helper else None
+        kind = MODES[name]
+        if kind.module is None: return None, None
+        if not (HERE / f"{kind.module}.py").exists(): raise LookupError("This mode isn't installed.")
+        found = importlib.import_module(kind.module)
+        return getattr(found, kind.mode), getattr(found, kind.helpers) if kind.helpers else None
 
     def load(self, name, to_app, to_model, note):
         mode, _ = self.parts(name)
@@ -137,7 +153,9 @@ class Front:
 
     # The bridge's side
     async def readyz(self, request):
-        if not self.ready(self.choice.get()): return web.Response(status=503, text="not ready")
+        name = self.choice.get()
+        if not self.ready(name): return web.Response(status=503, text="not ready")
+        if MODES[name].alone: return web.Response(text="ready")
         try:
             async with self.http.get("http://edgein/readyz", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=5)) as r:
                 return web.Response(status=r.status, text=(await r.content.read(4096)).decode("utf-8", "replace"))
@@ -148,11 +166,17 @@ class Front:
         if origin and origin not in (f"http://{request.host}", f"https://{request.host}"): raise web.HTTPForbidden()
         name = self.choice.get()
         if not self.ready(name): return web.Response(status=503, text="not ready")
+        if MODES[name].alone: return web.Response(status=503, text="busy") if self.talking else await self.talk(name, request)
         try:
             up = await self.http.ws_connect("http://edgein" + str(request.rel_url), max_msg_size=LARGEST, compress=0, autoclose=True,
                                             timeout=aiohttp.ClientWSTimeout(ws_close=2))
         except aiohttp.WSServerHandshakeError as e: return web.Response(status=e.status, text="refused")
         except (aiohttp.ClientError, OSError): return web.Response(status=503, text="not ready")
+        try: return await self.talk(name, request, up)
+        finally: await up.close()
+
+    async def talk(self, name, request, up=None):
+        """One conversation. `up` is EdgeIn's side, if the mode has one."""
         down = web.WebSocketResponse(max_msg_size=LARGEST, compress=False, timeout=2)
         self.count += 1
         number, begun = self.count, time.monotonic()
@@ -164,14 +188,16 @@ class Front:
             why = await self.converse(name, number, up, down)
         finally:
             self.talking.discard(down)
-            await asyncio.gather(up.close(), down.close(code=self.code(up)), return_exceptions=True)
+            if up: await up.close()
+            await asyncio.gather(down.close(code=self.code(up, why)), return_exceptions=True)
             self.note("ended", conversation=number, mode=name, why=why, seconds=time.monotonic() - begun)
             await self.tidy()
         return down
 
     @staticmethod
-    def code(up):
+    def code(up, why):
         """The close code to pass on; those that may only be reported, not sent, become a plain close."""
+        if up is None: return 1011 if why in ("mode_failed", "error") else 1000
         return up.close_code if up.close_code in (1000, 1001, 1008, 1009, 1011, 1012, 1013) else 1000
 
     async def converse(self, name, number, up, down):
@@ -185,12 +211,12 @@ class Front:
             def sender(socket):
                 async def send(message): await socket.send_str(json.dumps(message, separators=(",", ":")))
                 return send
-            mode = self.open_mode(name, sender(down), sender(up), lambda event, **facts: self.note(event, conversation=number, **facts))
+            mode = self.open_mode(name, sender(down), sender(up) if up else None, lambda event, **facts: self.note(event, conversation=number, **facts))
             async def hand_over(source, take):
                 async for m in source:
                     if m.type is not aiohttp.WSMsgType.TEXT: raise ValueError("not a text message")
                     await take(json.loads(m.data))
-            sides = {"app": hand_over(down, mode.from_app), "model": hand_over(up, mode.from_model)}
+            sides = {"app": hand_over(down, mode.from_app), "model": hand_over(up, mode.from_model) if up else mode.run()}
         tasks = {asyncio.create_task(run): side for side, run in sides.items()}
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -225,7 +251,7 @@ class Front:
         on = self.choice.get()
         ready = self.ready(on)
         return {"on": on, "ready": ready, "trouble": self.trouble.get(on), "talking": bool(self.talking),
-                "modes": [{"name": n, "title": m[0], "about": m[1]} for n, m in MODES.items()]}
+                "modes": [{"name": n, "title": m.title, "about": m.about} for n, m in MODES.items()]}
 
     async def show(self, request): return web.json_response(self.now())
 

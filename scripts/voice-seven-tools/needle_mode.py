@@ -13,15 +13,11 @@ nothing is ever sent again without being asked for. That is kept until EdgeIn ha
 comes after the answer to what they asked last. A lookup that was dropped is made again, and a result that was cut short is given
 once more, unless the user has moved on.
 """
-import array, asyncio, base64, json, os, re, struct, time
+import array, asyncio, base64, json, re, time
 from collections import deque
-from pathlib import Path
 
-import needle_words as W
-from build_side import Side, closest, folded, places
-
-HERE = Path(__file__).resolve().parent
-MODELS = Path(os.environ.get("VOICE_MODELS") or Path.home() / ".local/share/build-voice-seven-tools")
+import helpers, needle_words as W
+from build_side import UNSURE, Side, closest, folded, places
 
 LOUD = .01          # Sound above this is taken as somebody talking.
 PAUSE = .6          # Seconds without a new word after which Needle has a look, also without Parakeet's end mark...
@@ -39,11 +35,7 @@ HEARD = 1.5         # A result cut short after this much of it has been heard.
 TELLS = 2           # How often EdgeIn is told that it isn't known whether a change was made, apart from when the user talks over it.
 LOOKUPS = 3         # How often a lookup is tried when the user talks over it.
 QUESTION = 40.0     # How long a short answer still belongs to EdgeIn's question.
-BEHIND = 240_000    # Bytes of sound (5 s) that Parakeet may be behind.
 CHANGES = {"send_message", "create_task", "give_answer", "submit_verdict"}
-# What nobody knows once a change has been dropped, and where the user can see it.
-UNSURE = {"send_instruction": ("the message was sent", "the agent's chat"), "create_task": ("the task was filed", "the task list"),
-          "answer_request": ("the answer was given", "the question's page"), "submit_verdict": ("the verdict was given", "the task's page")}
 UNHEARD = "The helper has finished, but the user hasn't heard this yet. Don't say that you will check. Tell them now: "
 NAME = {"search": "place", "read": "name", "open": "name", "send_message": "agent", "create_task": "project", "give_answer": "name", "submit_verdict": "task"}
 
@@ -89,35 +81,21 @@ def instructions(theirs):
     return VOICE + (f"\nThe user's devices, environments and projects:\n{theirs[at:]}" if at >= 0 else "")
 
 
-class Helpers:
-    """Parakeet and Needle, each in a sandbox without a network. They stay loaded between conversations."""
+class Helpers(helpers.Helpers):
+    """Parakeet and Needle."""
+
+    NEEDS = ("ears", "needle", "ears.nemo", "engine")
+    MISSING = "Needle and Parakeet aren't installed. Run setup.sh first."
 
     def __init__(self, note):
-        self.note, self.ears, self.needle = note, None, None
-        self.conversation, self.listener = 0, None
-        self.waiting, self.count, self.reading = {}, 0, []
+        super().__init__(note)
+        self.waiting, self.count = {}, 0
 
-    async def start(self):
-        if not all((MODELS / part).exists() for part in ("ears", "needle", "ears.nemo", "engine")): raise LookupError("Needle and Parakeet aren't installed. Run setup.sh first.")
-        self.ears, self.needle = await asyncio.gather(*(self.run(name) for name in ("ears", "needle")))
-        ready = asyncio.get_running_loop().create_future()
-        self.reading = [asyncio.create_task(self.read_ears(ready)), asyncio.create_task(self.read_needle())]
+    async def load(self):
+        self.needle = await self.run("needle")
+        self.read(self.read_needle())
         # Needle loads with its first request.
-        await asyncio.wait_for(asyncio.gather(ready, self.pick("Open task 1.")), 120)
-
-    async def run(self, name):
-        # What the helpers print about themselves might quote what they heard, so it is not kept.
-        return await asyncio.create_subprocess_exec(str(HERE / "sandbox.sh"), name, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.DEVNULL, limit=1 << 20, env={"PATH": "/usr/bin", "VOICE_MODELS": str(MODELS)})
-
-    async def read_ears(self, ready):
-        try:
-            async for line in self.ears.stdout:
-                m = json.loads(line)
-                if m.get("ready"): ready.set_result(None)
-                elif m["n"] == self.conversation and self.listener: self.listener(m["words"], m["end"])
-        finally:
-            if not ready.done(): ready.set_exception(RuntimeError("Parakeet ended"))
+        await asyncio.gather(super().load(), self.pick("Open task 1."))
 
     async def read_needle(self):
         try:
@@ -129,21 +107,6 @@ class Helpers:
             for waiting in self.waiting.values():
                 if not waiting.done(): waiting.set_exception(RuntimeError("Needle ended"))
 
-    def alive(self): return all(p and p.returncode is None for p in (self.ears, self.needle))
-
-    def listen(self, listener):
-        """Begins a conversation: `listener(words, ended)` hears the words since the last end mark."""
-        self.conversation += 1
-        self.listener = listener
-        self.ears.stdin.write(struct.pack("<I", 0))
-
-    def hear(self, sound):
-        if self.ears.stdin.transport.get_write_buffer_size() > BEHIND: raise RuntimeError("Parakeet can't keep up")
-        self.ears.stdin.write(struct.pack("<I", len(sound)) + sound)
-
-    def leave(self):
-        self.listener = None
-
     async def pick(self, text):
         """The calls Needle chose, and those it held back."""
         self.count += 1
@@ -151,17 +114,6 @@ class Helpers:
         self.waiting[number] = asyncio.get_running_loop().create_future()
         self.needle.stdin.write((json.dumps({"id": number, "text": text, "tools": W.TOOLS}) + "\n").encode())
         return await self.waiting[number]
-
-    async def stop(self):
-        running = [p for p in (self.ears, self.needle) if p and p.returncode is None]
-        for p in running: p.stdin.close()
-        for p in running:
-            try: await asyncio.wait_for(p.wait(), 2)
-            except asyncio.TimeoutError:
-                p.kill()
-                await p.wait()
-        for task in self.reading: task.cancel()
-        await asyncio.gather(*self.reading, return_exceptions=True)
 
 
 class Request:

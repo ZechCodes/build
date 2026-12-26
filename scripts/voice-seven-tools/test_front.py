@@ -55,6 +55,20 @@ class Loud:
     async def close(self): self.closed = True
 
 
+class Alone:
+    """A mode that needs no EdgeIn. It repeats what it is sent, and ends when it is told to."""
+
+    def __init__(self, to_app, to_model, note):
+        self.to_app, self.to_model, self.over, self.closed = to_app, to_model, asyncio.Event(), False
+    async def from_app(self, m):
+        if m["type"] == "break": self.over.set()
+        await self.to_app(m)
+    async def run(self):
+        await self.over.wait()
+        raise RuntimeError("the user's words")
+    async def close(self): self.closed = True
+
+
 class FrontTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -67,7 +81,7 @@ class FrontTest(unittest.IsolatedAsyncioTestCase):
 
     async def launch(self):
         def open_mode(name, *a):
-            self.modes.append(Loud(*a))
+            self.modes.append((Alone if program.MODES[name].alone else Loud)(*a))
             return self.modes[-1]
         self.port, self.page = free_port(), free_port()
         self.front = program.Front(self.root / "edge.sock", self.root / "state", self.page, open_mode)
@@ -170,6 +184,25 @@ class FrontTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.05)
         self.assertEqual(await self.ready(), 503)
         async with self.http.get(f"http://127.0.0.1:{self.page}/mode") as r: self.assertEqual((await r.json())["trouble"], "This mode isn't installed.")
+
+    async def test_a_mode_can_work_without_edgein(self):
+        await self.up.runner.cleanup()
+        await self.choose("dory")
+        await asyncio.sleep(.05)
+        self.assertEqual(await self.ready(), 200)
+        async with self.talk() as ws:
+            self.assertIsNone(self.modes[0].to_model)
+            await ws.send_json({"type": "hello"})
+            self.assertEqual(await ws.receive_json(), {"type": "hello"})
+            with self.assertRaises(aiohttp.WSServerHandshakeError) as e: await self.talk()
+            self.assertEqual(e.exception.status, 503)
+            await ws.send_json({"type": "break"})
+            while (await ws.receive()).type is not aiohttp.WSMsgType.CLOSE: pass
+            self.assertEqual(ws.close_code, 1011)
+        await asyncio.sleep(.05)
+        self.assertTrue(self.modes[0].closed)
+        self.assertEqual([e["why"] for e in self.log() if e["event"] == "ended"], ["mode_failed"])
+        self.assertNotIn("words", (self.root / "state/log.jsonl").read_text())
 
 
 if __name__ == "__main__": unittest.main()

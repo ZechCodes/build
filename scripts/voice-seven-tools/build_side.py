@@ -58,6 +58,9 @@ NEEDS = {"search": {"list_agents"}, "read": {"status"}, "open": {"navigate"}, "s
 # Build's tools that do something. Nothing more is asked of Build after one of these has worked.
 CHANGES = {"send_instruction", "create_task", "answer_request", "submit_verdict"}
 
+# What nobody knows once a change has been dropped, and where the user can see it.
+UNSURE = {"send_instruction": ("the message was sent", "the agent's chat"), "create_task": ("the task was filed", "the task list"),
+          "answer_request": ("the answer was given", "the question's page"), "submit_verdict": ("the verdict was given", "the task's page")}
 # Where the thing that a tool is for may be called by a task's number and title at once, and whether the title alone will do.
 CALLED = {"read": ("name", True), "open": ("name", True), "answer_request": ("name", False), "submit_verdict": ("task", False)}
 

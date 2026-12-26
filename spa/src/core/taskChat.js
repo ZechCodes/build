@@ -180,7 +180,7 @@ export function mountTaskChat(host, options) {
   const reads = createTaskChatReads(state, { host: transcript.scroller });
   const controls = createTaskChatControls(host, state, {
     reads, body: message, readOnly, catalog: options.catalog, refreshCatalog: options.refreshCatalog,
-    navigate: (to) => options.navigate?.(to), onChange: () => paintIdentity(context()),
+    navigate: (to) => options.navigate?.(to), onChange: () => { paintIdentity(context()); composer.sync(); },
   });
   const openingHistory = createTaskOpeningHistory(state, {
     selection: () => openingSelection,
@@ -193,7 +193,7 @@ export function mountTaskChat(host, options) {
   });
   const composer = mountTaskChatComposer(host, state, {
     inputId, session, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
-    readOnly, onSecrets: () => paint({ ifChanged: true }),
+    readOnly, openStatus: controls.openStatus, reviewSupport: controls.reviewSupport, onSecrets: () => paint({ ifChanged: true }),
   });
   // Replies on their way. It listens after the composer, so a box has let go
   // of its words when their row is drawn.

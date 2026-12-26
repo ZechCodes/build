@@ -2,6 +2,7 @@
 // comment for the agent that holds the task.
 
 import { deviceCatalog } from "./inboxDevices.js";
+import { isFinished } from "./trackerModel.js";
 import { taskVoiceAvailability } from "./voiceAvailability.js";
 import { mountVoiceMessage } from "./voiceMessage.js";
 
@@ -23,6 +24,7 @@ export function mountTaskVoice(form, { state, post, ...composer }) {
     key: JSON.stringify([state.deviceId, state.projectId, state.taskId]),
     deviceId: state.deviceId,
     noun: "comment",
+    suspended: () => isFinished(state.task),
     availability: (catalog) => taskVoiceAvailability({
       catalog, feed: state.feed(), projectKey: state.projectKey, task: state.task,
     }),

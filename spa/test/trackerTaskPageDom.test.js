@@ -1427,7 +1427,7 @@ describe("the composer", () => {
     it.each([
       ["rejected", "This task is Closed. Reopen the review to comment."],
       ["closed", "This task is Closed. Reopen the review to comment."],
-      ["merged", "This task is Done."],
+      ["merged", "This review was merged. Comments are off."],
     ])("keeps %s read-only with review-specific guidance", async (status, message) => {
       const taskReply = answerFor({ status: "done", review_summary: {
         ...mode, task_id: "task-1", workspace_id: "workspace-1", version: 2, status,

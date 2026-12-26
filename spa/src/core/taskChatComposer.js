@@ -18,6 +18,7 @@
 // So do secrets, by reference: their values stay in the secret form
 // (core/taskCommentSecrets.js), which both boxes share.
 
+import { mountTaskCommentStatus } from "./taskCommentStatus.js";
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
@@ -92,11 +93,11 @@ function submittedReplies(state, reply, onResolved) {
  * `onSecrets()` is told when the reply's secrets, or the reply they are on its
  * way with, may have changed.
  */
-export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session, readOnly, onSecrets }) {
+export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session, readOnly, onSecrets, openStatus, reviewSupport }) {
   const form = host.querySelector("[data-task-composer]");
   const field = form.querySelector("textarea");
   const send = form.querySelector("[data-task-chat-send]");
-  const terminalNotice = form.querySelector("[data-task-comment-terminal]");
+  const syncStatus = mountTaskCommentStatus(field, state, { readOnly, reviewSupport, openStatus, refresh });
   const attachControl = form.querySelector(".composer-attach");
   const mentionControl = form.querySelector(".task-chat-mention");
   const mentionPress = form.querySelector("[data-task-chat-mention]");
@@ -177,15 +178,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     const finished = terminal();
     field.readOnly = !state.task || finished || reply.sending || secrets.locked();
     mentionPress.disabled = secrets.locked();
-    if (secrets.locked()) mentionMenu.close();
-    terminalNotice.hidden = !finished;
+    syncStatus(hasContent() || secrets.hasContent() || voice?.active());
+    if (secrets.locked() || finished) mentionMenu.close();
     attachControl.hidden = mentionControl.hidden = !state.task || finished;
-    const message = taskCommentRestriction(state.task);
-    if (terminalNotice.textContent !== message) terminalNotice.textContent = message;
-    if (finished) {
-      field.setAttribute("aria-describedby", terminalNotice.id);
-      mentionMenu.close();
-    } else field.removeAttribute("aria-describedby");
   }
 
   async function clearDraft() {

@@ -442,6 +442,55 @@ describe("reading", () => {
 });
 
 describe("replying", () => {
+  it("moves focus with the composer and announces each change once", async () => {
+    await mounted();
+    const form = field().form;
+    const live = form.querySelector("[data-comment-announcement]");
+    const editor = field();
+    editor.focus();
+    type(editor, "Keep me");
+    await writeRecord({ status: "done" });
+    await vi.waitFor(() => expect(editor.readOnly).toBe(true));
+    const button = form.querySelector("[data-task-comment-status]");
+    expect(document.activeElement).toBe(button);
+    expect(button.textContent).toBe("Change status");
+    expect(live.textContent).toContain("Done");
+    expect(form.querySelector("[data-task-comment-restriction]").textContent).toContain("Draft kept");
+    const announced = live.firstChild;
+    await writeRecord({ status: "done", title: "Renamed" });
+    await vi.waitFor(() => expect(host.querySelector(".task-chat-title").textContent).toBe("Renamed"));
+    expect(live.firstChild).toBe(announced);
+    await writeRecord({ status: "ready" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor));
+    expect(live.textContent).toBe("Comments are open again.");
+    expect(editor.value).toBe("Keep me");
+  });
+
+  it("opens the status picker from a finished chat", async () => {
+    await mounted();
+    await writeRecord({ status: "closed" });
+    await vi.waitFor(() => expect(field().readOnly).toBe(true));
+    host.querySelector("[data-task-comment-status]").click();
+    expect(document.querySelector("#task-status").value).toBe("closed");
+  });
+
+  it("offers versioned reopening for a closed review but never for a merge", async () => {
+    const { rememberReviewSupport } = await import("../src/core/taskReviewSupport.js");
+    await rememberReviewSupport("dev-1", { reviews: { pullRequests: true, reopen: true } });
+    await mounted();
+    const review = { task_id: "task-1", version: 3, status: "rejected" };
+    await writeRecord({ review_summary: review });
+    const button = host.querySelector("[data-task-comment-status]");
+    await vi.waitFor(() => expect(field().readOnly).toBe(true));
+    expect(button.hidden).toBe(false);
+    expect(button.textContent).toBe("Reopen review");
+    button.click();
+    await vi.waitFor(() => expect(listed("tasks.review.reopen")[0][1]).toEqual({ task_id: "task-1", expected_version: 3 }));
+    await writeRecord({ review_summary: { ...review, version: 4, status: "merged" } });
+    await vi.waitFor(() => expect(host.querySelector("[data-task-comment-terminal]").textContent).toContain("merged"));
+    expect(button.hidden).toBe(true);
+  });
+
   it.each([
     [{ status: "done" }, "Done"],
     [{ status: "closed" }, "Closed"],

@@ -853,7 +853,7 @@ const sourceFingerprintParts = {
   // #689: watches the chosen transcriber's settings and supplies its caller for live audio.
   "core/chosenTranscription.js": ["9400a466", "ecee1acb", "b6b0308e", "d6060caa", "657f496a", "ebaff4a5", "83243c97", "f057e736"],
   // #689: literal live_start, live_append, live_status and live_cancel, all on the initial caller.
-  "core/liveTranscription.js": ["58d4753c", "4c6855dd", "91c20f2b", "1bdecc37", "21eb235b", "98887bb2", "06f6154f", "26d8f352"],
+  "core/liveTranscription.js": ["be583bd0", "c77d34a1", "e28183f5", "2de01737", "e27b845e", "e40baec5", "0fb3e0fe", "c6bf4e27"],
   // #557: literal transcription.engine_status, install, cancel and remove for the mounted device.
   "core/transcriptionEngine.js": ["6722b86c", "9aae5702", "0eecc261", "8f1295f7", "904552e8", "ffd1e824", "6b6fa1e2", "4f44668d"],
   // #556: literal transcription.start, status and cancel on the caller it is given.

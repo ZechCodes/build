@@ -193,3 +193,27 @@ describe("making sure a device takes recordings", () => {
     expect(desk.calls).toEqual([]);
   });
 });
+
+describe("live dictation on the chosen device", () => {
+  const serves = ["transcription.start", "transcription.live", "transcription.live_start",
+    "transcription.live_append", "transcription.live_cancel", "transcription.live_status"];
+
+  it.each(["built_in", "server", "command"])("checks the chosen transcriber (%s) even for a chat elsewhere", async (transcriber) => {
+    await machine("chat", { ...ON, transcriber: "built_in" }, { serves });
+    await machine("desk", { ...ON, transcriber }, { serves });
+    watch();
+    choice.say({ mode: "when_needed", deviceId: "desk" });
+    await watched.refresh();
+    expect(watched.live()).toBe(transcriber === "built_in");
+    expect(watched.becomesText(true)).toBe(false);
+    expect(machines.chat.calls).toEqual([]);
+  });
+
+  it("leaves a built-in transcriber on an older bridge in recording mode", async () => {
+    await machine("desk", { ...ON, transcriber: "built_in" });
+    watch();
+    choice.say({ mode: "always", deviceId: "desk" });
+    await watched.refresh();
+    expect(watched.live()).toBe(false);
+  });
+});

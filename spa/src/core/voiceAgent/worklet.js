@@ -11,10 +11,10 @@ const METER_INTERVAL = Math.round(sampleRate / 100);
 const FILTER_TAPS = 31;
 
 // Low-pass the native capture stream before decimating to provider PCM.
-function lowPass() {
+function lowPass(rate) {
   const taps = new Float32Array(FILTER_TAPS);
   const center = (FILTER_TAPS - 1) / 2;
-  const cutoff = 0.41 * PCM_RATE / sampleRate;
+  const cutoff = 0.41 * rate / sampleRate;
   let total = 0;
   for (let i = 0; i < taps.length; i++) {
     const x = i - center;
@@ -26,7 +26,11 @@ function lowPass() {
 }
 
 class CaptureResampler {
-  taps = sampleRate > PCM_RATE ? lowPass() : null;
+  constructor(rate = PCM_RATE) {
+    this.rate = rate;
+    this.taps = sampleRate > rate ? lowPass(rate) : null;
+  }
+
   history = new Float32Array(FILTER_TAPS);
   position = 0;
   last = 0;
@@ -54,10 +58,10 @@ class CaptureResampler {
 
   append(sample, emit) {
     const next = this.filter(sample);
-    this.phase += PCM_RATE;
+    this.phase += this.rate;
     while (this.phase >= sampleRate) {
       this.phase -= sampleRate;
-      emit(next + (this.last - next) * this.phase / PCM_RATE);
+      emit(next + (this.last - next) * this.phase / this.rate);
     }
     this.last = next;
   }
@@ -220,7 +224,7 @@ class VoicePlayback extends AudioWorkletProcessor {
       const sample = this.read(block);
       output[frame++] = sample;
       this.energy += sample * sample;
-      this.phase += PCM_RATE;
+      this.phase += this.rate;
     }
     const complete = this.phase >= limit;
     this.recordSpan({ id: block.id, startFrame, endFrame: currentFrame + frame, phase, complete });
@@ -245,3 +249,48 @@ class VoicePlayback extends AudioWorkletProcessor {
 
 registerProcessor("build-voice-capture", VoiceCapture);
 registerProcessor("build-voice-playback", VoicePlayback);
+
+// Dictation uses the same anti-alias filter as voice chat. The input is mixed
+// to mono by the node. Keep the last short block when the user presses Stop.
+class DictationCapture extends AudioWorkletProcessor {
+  resampler = new CaptureResampler(16_000);
+  block = new DataView(new ArrayBuffer(4000 * SAMPLE_BYTES));
+  count = 0;
+  energy = 0;
+  ended = false;
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => {
+      this.ended = true;
+      if (data === "finish") {
+        if (this.count) this.flush();
+        this.port.postMessage(null);
+      }
+    };
+  }
+
+  flush() {
+    const buffer = this.block.buffer.slice(0, this.count * SAMPLE_BYTES);
+    const level = Math.min(1, 4 * Math.sqrt(this.energy / this.count));
+    this.port.postMessage({ buffer, level }, [buffer]);
+    this.count = 0;
+    this.energy = 0;
+  }
+
+  write = (value) => {
+    const sample = Math.max(-1, Math.min(1, value));
+    this.block.setInt16(this.count * SAMPLE_BYTES, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+    this.energy += sample * sample;
+    this.count++;
+    if (this.count * SAMPLE_BYTES === this.block.byteLength) this.flush();
+  };
+
+  process([[mono]]) {
+    if (this.ended) return false;
+    if (mono) for (const sample of mono) this.resampler.append(sample, this.write);
+    return true;
+  }
+}
+
+registerProcessor("build-dictation", DictationCapture);

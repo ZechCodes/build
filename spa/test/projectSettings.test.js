@@ -1593,16 +1593,22 @@ describe("project deletion preview", () => {
     await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 3 commits"));
     expect(modal().textContent).toContain("3 commits only in this workspace");
     expect(modal().textContent).not.toContain("no other branch");
-    expect(modal().textContent).not.toContain("stashed work");
+    expect(modal().textContent).not.toContain("stash");
     modal().querySelector("[data-confirm-cancel]").click();
     await wait(() => expect(modal()).toBeNull());
   });
 
-  it("explains that lost stashes can contain several commits without adding to the loss count", async () => {
-    await clickDelete(device(() => ({ ...initial, workspaces: [{ ...clean, unique_commits: 2, includes_stashes: true }] })));
-    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 2 commits"));
-    const warning = modal().querySelector(".deletion-risk li");
-    expect(warning.textContent).toContain("Includes stashed work. Git can store one stash as several commits.");
+  it.each([
+    [[{ stashes: 1 }], "1 stash"],
+    [[{ stashes: 2 }], "2 stashes"],
+    [[{ unsaved_files: 3 }, { unique_commits: 2, stashes: 1 }], "3 files, 2 commits, 1 stash"],
+    [[{ stashes: 1 }, { stashes: 2, open_reviews: 1 }], "3 stashes, 1 open review"],
+  ])("counts stashes separately from commits for %j", async (losses, label) => {
+    const workspaces = losses.map((row, i) => ({ ...clean, id: String(i), name: "Workspace " + i, ...row }));
+    await clickDelete(device(() => ({ ...initial, workspaces })));
+    await wait(() => expect(ok()).toBeTruthy());
+    expect(ok().textContent).toBe("Delete project and lose " + label);
+    expect(modal().querySelector(".deletion-risk").textContent).toMatch(/1 stash|2 stashes/);
     modal().querySelector("[data-confirm-cancel]").click();
     await wait(() => expect(modal()).toBeNull());
   });

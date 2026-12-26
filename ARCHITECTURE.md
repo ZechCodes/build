@@ -8633,7 +8633,11 @@ file: the steps, Download, focus, the placeholder card and Back, which closes it
 another chat closes it too (`conversationHost.js`), and since a chat writes over
 the current entry's address, the entry is then kept, not gone back past. What a kind
 looks like in it is a view in `attachmentViews.js`, which `open`s a body and
-answers an element and how to dispose of it. `attachmentPreviewKinds.js` chooses
+answers an element and how to dispose of it. Pictures and videos show their
+filename in the toolbar, with room reserved for the controls and extension.
+On phones the dialog fills the width and the actions use labeled icons.
+Reading views and placeholder cards carry the name on the stage.
+`attachmentPreviewKinds.js` chooses
 the kind. The bridge sends HTML and anything it cannot vouch for as
 `application/octet-stream`, so the name decides where the type says nothing, and
 null means the chip downloads. That covers `.env` files, an SVG not typed as a

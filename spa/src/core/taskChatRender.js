@@ -9,7 +9,8 @@
 //
 // Pure: HTML in, no DOM.
 
-import { commentCopyButtonHtml } from "./copyButton.js";
+import { commentReplyHtml } from "./taskCommentReplies.js";
+import { commentReplyButtonHtml, commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { taskAnswerHtml } from "./taskAnswerRows.js";
@@ -152,7 +153,7 @@ function speakerHeadHtml(actor, context, saidHtml) {
   </div>`;
 }
 const commentHeadHtml = (item, context) => speakerHeadHtml(item.actor, context,
-  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}`);
+  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}${commentReplyButtonHtml(item.row, context)}`);
 
 /** The day as well as the time once it was filed before today: no day line
  *  stands above the task's message to say it. */
@@ -193,6 +194,7 @@ const messageHtml = (item, context) =>
   `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${asksHere(item, context) ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}${item.row.pending ? " data-pending-task-comment" : ""}>
   <div class="task-comment-card${item.actor?.kind === "user" ? " task-chat-user-body" : ""}">
     ${commentHeadHtml(item, context)}
+    ${commentReplyHtml(item.row, context)}
     ${asksHere(item, context) ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
   </div>
 </li>`;

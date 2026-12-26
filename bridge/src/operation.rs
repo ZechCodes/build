@@ -16,8 +16,9 @@ use crate::models::{AgentProvider, ModelChoice};
 use crate::templates::{
     fill, MESSAGE_AGENT_NAME, MESSAGE_DELIVERY_EMPTY_BODY, MESSAGE_DELIVERY_HANDED_TASK,
     MESSAGE_DELIVERY_NATIVE_PAYLOAD, MESSAGE_DELIVERY_PRIOR_CONTEXT,
-    MESSAGE_DELIVERY_SCOPE_OPERATION, MESSAGE_DELIVERY_SCOPE_UNREAD,
-    MESSAGE_DELIVERY_SCOPE_WEBHOOK, MESSAGE_DELIVERY_VIEWED_TASK, MESSAGE_DELIVERY_WORKSPACE,
+    MESSAGE_DELIVERY_REPLY_CONTEXT, MESSAGE_DELIVERY_SCOPE_OPERATION,
+    MESSAGE_DELIVERY_SCOPE_UNREAD, MESSAGE_DELIVERY_SCOPE_WEBHOOK, MESSAGE_DELIVERY_VIEWED_TASK,
+    MESSAGE_DELIVERY_WORKSPACE,
 };
 use crate::thread::ThreadMessage;
 
@@ -173,17 +174,30 @@ impl OperationPayload {
         let task = self.task_note(provider);
         let looking = self.viewing_task_note(provider);
         let secrets = self.secret_note(provider);
+        let reply_context = self.reply_context_note();
         let user_prompt = self
             .messages
             .first()
             .map(|message| message.body.trim())
             .filter(|body| !body.is_empty())
             .unwrap_or(MESSAGE_DELIVERY_EMPTY_BODY);
-        let prompt = format!("{user_prompt}\n\n{scope}{context}{sender_context}{workspace}{task}{looking}{secrets}\n{MESSAGE_DELIVERY_NATIVE_PAYLOAD}\n{NATIVE_REVIEWER_MESSAGES_HEADING}\n{messages}");
+        let prompt = format!("{user_prompt}\n\n{scope}{context}{sender_context}{workspace}{task}{looking}{secrets}\n{MESSAGE_DELIVERY_NATIVE_PAYLOAD}{reply_context}\n{NATIVE_REVIEWER_MESSAGES_HEADING}\n{messages}");
         if cold {
             crate::orchestrator::conversation_prompt(&prompt)
         } else {
             prompt
+        }
+    }
+
+    fn reply_context_note(&self) -> String {
+        if self
+            .messages
+            .iter()
+            .any(|message| message.reply_to.is_some())
+        {
+            format!("\n{MESSAGE_DELIVERY_REPLY_CONTEXT}")
+        } else {
+            String::new()
         }
     }
 
@@ -378,6 +392,9 @@ impl OperationPayload {
         let [message] = self.messages.as_slice() else {
             return None;
         };
+        if message.reply_to.is_some() {
+            return None;
+        }
         let body = message.body.trim();
         crate::harness::harness_for(provider)
             .requires_unadorned_command(body)

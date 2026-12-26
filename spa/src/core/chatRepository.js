@@ -4,6 +4,7 @@ import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbo
 import { createThreadCache, createThreadState, isDismissedPost, isRecoverableRecording, isUndeliveredPost } from "./thread.js";
 import { createOptimisticStore, uncertainWriteError } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
+import { CHAT_REPLY_UPDATE_REQUIRED, chatReplyQuote } from "./chatReply.js";
 import { normalizeViewingContext } from "./viewingContext.js";
 import { joinBodies } from "./draftJoin.js";
 import { applyDraftEdit, appendDraftBody, combineDraftEdits, conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody, rejectedDraftJoin } from "./draftEdits.js";
@@ -16,7 +17,8 @@ import { readSecretSupport, rememberSecretSupport } from "./secretSupport.js";
 import { cacheDismissedPost, claimPendingPost, pendingPostOwners, prunePendingPostOwner, removeFailedPost, restartUndeliveredPost } from "./conversationCache.js";
 import { conversationRecordAddress, deliverPreparedPost, retryPreparedPost, settleProvisional } from "./threadSend.js";
 
-const EMPTY_DRAFT = Object.freeze({ body: "", attachments: [], secrets: [], viewing_context: null });
+const EMPTY_DRAFT = Object.freeze({ body: "", attachments: [], secrets: [], viewing_context: null, reply: null });
+const draftAfterSend = (draft, standalone) => standalone ? { ...draft, attachments: [], reply: null } : EMPTY_DRAFT;
 export const CHAT_LOCAL_STATE_PREFIX = "build.chat.v1:";
 const OPERATION_STATES = new Set(["queued", "claimed", "delivered", "uncertain"]);
 const REQUIRED_OPERATION_RECEIPT_FIELDS = [
@@ -33,15 +35,17 @@ const REQUIRED_OPERATION_RECEIPT_FIELDS = [
  * or `thread.operation` when the named capability comes without it. */
 function chatCapabilitiesOf(greeting) {
   const selection = selectAdapter(greeting);
-  const capabilities = selection.unsupported ? null : selection.create(() => {}).capabilities;
+  const { messages, threads, secrets } = selection.unsupported ? {} : selection.create(() => {}).capabilities;
+  const chat = Object(threads);
   const offered = greeting.thread_post_operations;
   const statusMethod = typeof offered?.status_method === "string" && offered.status_method
     ? offered.status_method : "thread.operation";
   return {
-    messageContext: Object(Object(capabilities).messages).context === true,
-    dismissFailed: capabilities?.threads?.dismissFailed === true,
-    secretAttachments: secretFeaturesAvailable(Object(capabilities).secrets),
-    threadPostOperations: capabilities?.threads?.postOperations
+    messageContext: Object(messages).context === true,
+    dismissFailed: chat.dismissFailed === true,
+    threadReplies: chat.replies === true,
+    secretAttachments: secretFeaturesAvailable(secrets),
+    threadPostOperations: chat.postOperations
       ? Object.freeze({ version: 1, statusMethod }) : null,
   };
 }
@@ -66,19 +70,20 @@ const cloneSecrets = (secrets = []) => secrets.map(secretMetadataOf);
 const safeSecrets = (secrets = []) => secrets.flatMap((secret) => {
   try { return [secretMetadataOf(secret)]; } catch { return []; }
 });
-const initialSecrets = (repository, saved) => repository.cacheDrafts
-  ? [] : safeSecrets(Array.isArray(saved.draft?.secrets) ? saved.draft.secrets : []);
-const savedSecretsOf = (saved) => safeSecrets(Array.isArray(saved.secrets) ? saved.secrets : []);
+const savedSecretsOf = (saved) => safeSecrets(Array.isArray(saved?.secrets) ? saved.secrets : []);
 const submissionSecretIds = (submission) => {
   const descriptors = safeSecrets(submission.originalDraft?.secrets || []);
   return descriptors.length ? descriptors.map((secret) => secret.secret_id) : [...(submission.message.secret_ids || [])];
 };
 const secretsChangedBetween = (left, right) => JSON.stringify(left) !== JSON.stringify(right);
 const draftContext = (draft) => draft?.viewing_context ?? null;
+const draftReply = (draft) => chatReplyQuote(draft?.reply);
+const durableDraftReply = (draft) => draftReply(draft) ?? chatReplyQuote(draft?.message?.reply_to);
+const sameReply = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const hasDraftContent = (draft) => Boolean(draft && [
-  draft.body, draft.attachments?.length, draft.secrets?.length, draftContext(draft)?.items?.length,
+  draft.body, draft.attachments?.length, draft.secrets?.length, draftContext(draft)?.items?.length, draftReply(draft),
 ].some(Boolean));
-const holdsUserContent = (draft) => Boolean(draft.body || draft.attachments.length || draft.secrets?.length);
+const holdsUserContent = (draft) => Boolean(draft.body || draft.attachments.length || draft.secrets?.length || draft.reply);
 const attachmentPath = (entry) => (entry.descriptor || entry).path;
 const secretId = (secret) => secret.secret_id;
 const allFrom = (held, sent, identify) => {
@@ -88,7 +93,8 @@ const allFrom = (held, sent, identify) => {
 /** Nothing in `draft` was added beside the failed message it was restored from. */
 const holdsOnly = (draft, failed) => draft.body === failed.body
   && allFrom(draft.attachments, failed.attachments, attachmentPath)
-  && allFrom(draft.secrets, failed.secrets, secretId);
+  && allFrom(draft.secrets, failed.secrets, secretId)
+  && sameReply(draftReply(draft), durableDraftReply(failed));
 const contextField = (draft) => draftContext(draft) ? { viewing_context: structuredClone(draft.viewing_context) } : {};
 const failedPostWrites = new Map();
 
@@ -104,8 +110,8 @@ function withFailedPostWrite(address, write, operationId = null) {
   return result;
 }
 
-function createFailedPostSupport(scope, onCachedSupport) {
-  const address = scope?.address?.({ entityId: "", kind: "failed-post-support" });
+function createChatSupport(scope, kind, onCachedSupport) {
+  const address = scope?.address?.({ entityId: "", kind });
   let supported = false;
   let configured = false;
   if (address) {
@@ -140,8 +146,11 @@ const deviceIdOf = (scope) => scope?.deviceId;
 const unsupportedSecretPost = () => Object.assign(new Error("This bridge cannot attach staged secrets"), {
   name: "ApiError", code: "unknown_method",
 });
-const dispatchPostNow = ({ hasSecrets, supported, send }) => {
+const dispatchPostNow = ({ hasSecrets, supported, hasReply, replySupported, send }) => {
   if (hasSecrets && !supported) throw unsupportedSecretPost();
+  if (hasReply && !replySupported) throw Object.assign(new Error(CHAT_REPLY_UPDATE_REQUIRED), {
+    name: "ApiError", code: "unsupported_feature",
+  });
   return send();
 };
 const postDispatcher = (provided) => provided || dispatchPostNow;
@@ -196,11 +205,13 @@ function previousDraftIdentity(identity, window) {
 const matchesFailedDraft = (draft, restored) => Boolean(draft && !draft.secrets?.length
   && draft.body === restored.body
   && JSON.stringify(storedAttachments(draft.attachments, false)) === JSON.stringify(storedAttachments(restored.attachments, false))
-  && JSON.stringify(draftContext(draft)) === JSON.stringify(draftContext(restored)));
+  && JSON.stringify(draftContext(draft)) === JSON.stringify(draftContext(restored))
+  && sameReply(draftReply(draft), draftReply(restored)));
 const storedMessageDraft = (submission, message = submission.message) => ({
   body: message.body,
   attachments: draftAttachmentsForMessage(message.attachments),
   secrets: cloneSecrets(submission.originalDraft?.secrets),
+  ...(message.reply_to ? { reply: message.reply_to } : {}),
   message,
   choiceRevision: submission.choiceRevision,
 });
@@ -278,17 +289,22 @@ const draftSnapshot = (draft) => ({
   attachments: cloneAttachments(draft.attachments),
   secrets: cloneSecrets(draft.secrets),
   ...contextField(draft),
+  reply: draftReply(draft),
   revision: draft.revision,
 });
 
-const messageSnapshot = ({ body = "", attachments = [], secrets: _secrets, secret_ids, viewing_context, ...rest } = {}) =>
-  Object.freeze({
+const messageSnapshot = ({ body = "", attachments = [], secrets: _secrets, secret_ids, viewing_context,
+  reply: _draftReply, reply_to, ...rest } = {}) => {
+  const quote = chatReplyQuote(reply_to);
+  return Object.freeze({
     ...rest,
     body,
     attachments: Object.freeze(cloneAttachments(attachments)),
     ...(Array.isArray(secret_ids) ? { secret_ids: Object.freeze([...secret_ids]) } : {}),
     ...(viewing_context ? { viewing_context: deepFreeze(structuredClone(viewing_context)) } : {}),
+    ...(quote ? { reply_to: Object.freeze(quote) } : {}),
   });
+};
 
 const deliveryMayHaveStarted = (error) =>
   error?.uncertain === true || (error?.timedOut === true && error?.uncertain !== false);
@@ -422,11 +438,13 @@ class ChatController {
     this.#identity = { ...identity };
     this.#bound = !identity.draftId;
     const saved = repository.readControllerState(identity);
+    const savedDraft = repository.cacheDrafts ? null : saved.draft;
     this.#draft = {
-      body: !repository.cacheDrafts && typeof saved.draft?.body === "string" ? saved.draft.body : "",
-      attachments: cloneAttachments(!repository.cacheDrafts && Array.isArray(saved.draft?.attachments) ? saved.draft.attachments : []),
-      secrets: initialSecrets(repository, saved),
-      viewing_context: repository.cacheDrafts ? null : draftContext(saved.draft),
+      body: typeof savedDraft?.body === "string" ? savedDraft.body : "",
+      attachments: cloneAttachments(Array.isArray(savedDraft?.attachments) ? savedDraft.attachments : []),
+      secrets: savedSecretsOf(savedDraft),
+      viewing_context: draftContext(savedDraft),
+      reply: draftReply(savedDraft),
       revision: 0,
       attachmentRevision: 0,
     };
@@ -463,12 +481,15 @@ class ChatController {
       const viewingContext = draftContext(saved);
       const contextChanged = JSON.stringify(viewingContext) !== JSON.stringify(draftContext(this.#draft));
       const before = this.#draft;
-      if ([saved.body !== this.#draft.body, attachmentsChanged, secretsChanged, contextChanged].some(Boolean)) {
+      const reply = draftReply(saved);
+      const replyChanged = !sameReply(reply, this.#draft.reply);
+      if ([saved.body !== this.#draft.body, attachmentsChanged, secretsChanged, contextChanged, replyChanged].some(Boolean)) {
         this.#draft = {
           body: saved.body,
           attachments,
           secrets: savedSecrets,
           viewing_context: viewingContext,
+          reply,
           revision: this.#draft.revision + 1,
           attachmentRevision: this.#draft.attachmentRevision + (attachmentsChanged ? 1 : 0),
         };
@@ -523,7 +544,7 @@ class ChatController {
   }
 
   writeDraft({ body = this.#draft.body, attachments = this.#draft.attachments, secrets = this.#draft.secrets,
-    viewing_context = this.#draft.viewing_context } = {}, selection) {
+    viewing_context = this.#draft.viewing_context, reply = this.#draft.reply } = {}, selection) {
     this.#repository.assertActive();
     const before = this.#storedDraft();
     const beforeParts = this.#bodyParts;
@@ -534,6 +555,7 @@ class ChatController {
       attachments: this.#repository.cacheDrafts ? identifyDraftAttachments(attachments) : cloneAttachments(attachments),
       secrets: secretsForDraftWrite(this.#repository, replacesSecrets, secrets),
       viewing_context,
+      reply: chatReplyQuote(reply),
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + (replacesAttachments ? 1 : 0),
     };
@@ -598,8 +620,8 @@ class ChatController {
   }
 
   #draftToJoin() {
-    const { attachments, secrets, viewing_context } = this.#storedDraft();
-    return { id: randomOperationId(), draft: { attachments, secrets, viewing_context }, parts: this.#bodyParts };
+    const { attachments, secrets, viewing_context, reply } = this.#storedDraft();
+    return { id: randomOperationId(), draft: { attachments, secrets, viewing_context, reply }, parts: this.#bodyParts };
   }
 
   #saveDraftEdit(before, beforeParts, immediate = false) {
@@ -624,6 +646,7 @@ class ChatController {
       attachments: storedAttachments(this.#draft.attachments),
       secrets: cloneSecrets(this.#draft.secrets),
       ...contextField(this.#draft),
+      reply: draftReply(this.#draft),
       owner: this.#draftOwner,
     };
   }
@@ -699,14 +722,14 @@ class ChatController {
     const previousFiles = new Set(this.#draft.attachments.map(file => file.draftAttachmentId));
     const files = [...this.#draft.attachments, ...attachments.filter(file => !previousFiles.has(file.draftAttachmentId))];
     const parts = appendDraftBody(this.#bodyParts, join.parts, join.id);
-    this.#updateMovedDraft(parts, files, join.draft.viewing_context ?? this.#draft.viewing_context);
+    this.#updateMovedDraft(parts, { attachments: files, viewing_context: join.draft.viewing_context ?? this.#draft.viewing_context });
     this.announce();
   }
 
-  #updateMovedDraft(parts, attachments, viewing_context, secrets = this.#draft.secrets) {
+  #updateMovedDraft(parts, { attachments, viewing_context, secrets = this.#draft.secrets, reply = this.#draft.reply }) {
     this.#bodyParts = parts;
     const attachmentRevision = this.#draft.attachmentRevision + Number(JSON.stringify(storedAttachments(this.#draft.attachments)) !== JSON.stringify(storedAttachments(attachments)));
-    this.#draft = { ...this.#draft, body: parts.map(part => part.text).join(""), attachments, viewing_context, secrets,
+    this.#draft = { ...this.#draft, body: parts.map(part => part.text).join(""), attachments, viewing_context, secrets, reply,
       revision: this.#draft.revision + 1, attachmentRevision };
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
   }
@@ -782,10 +805,12 @@ class ChatController {
 
   /** What leaves with a message, frozen, beside the secrets staged on it. A
    * standalone message takes none: they belong to the words left behind. */
-  #captureMessage(message, { shareContext, standalone }) {
-    const staged = standalone ? [] : safeSecrets(message.secrets || this.#draft.secrets);
+  #captureMessage(message, { shareContext, standalone, preserveDraft }) {
+    const staged = standalone || preserveDraft ? [] : safeSecrets(message.secrets || this.#draft.secrets);
     const secrets = this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {};
-    return { staged, captured: messageSnapshot(this.#contextualizeDraftMessage({ ...message, ...secrets }, shareContext)) };
+    const reply = this.#bound && !message.option_reply ? draftReply(this.#draft) : null;
+    const outgoing = { ...message, ...secrets, ...(reply ? { reply_to: reply } : {}) };
+    return { staged, captured: messageSnapshot(this.#contextualizeDraftMessage(outgoing, shareContext)) };
   }
 
   /** The message took the draft with it, except that a standalone one leaves
@@ -794,8 +819,7 @@ class ChatController {
     const before = this.#storedDraft();
     const beforeParts = this.#bodyParts;
     this.#draft = {
-      ...(standalone ? draftSnapshot(this.#draft) : EMPTY_DRAFT),
-      attachments: [],
+      ...draftAfterSend(this.#draft, standalone),
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + 1,
     };
@@ -807,16 +831,17 @@ class ChatController {
   /** `shareContext: false` sends the message with no viewing context at all:
    * not the page's, not a restored draft's, not one the caller stamped.
    * `standalone` sends a message that is not the draft's words, such as a
-   * recording: it takes the files and leaves the rest of the draft. */
+   * recording: it takes the files and reply selection while the words stay. */
   captureSubmission(message = this.#draft, { shareContext = true, standalone = false, agentRunning = false, stageDraft = false, preserveDraft = false } = {}) {
     const durable = this.#repository.usesWriteOperations("thread.post");
-    const waitsForStaging = stageDraft && !durable && !preserveDraft;
+    const keepsDraft = this.#preservesDraft(message, preserveDraft);
+    const waitsForStaging = stageDraft && !durable && !keepsDraft;
     this.#assertCanCapturePost(waitsForStaging);
     const operationId = this.#repository.createOperationId();
-    const { staged, captured } = this.#captureMessage(message, { shareContext, standalone });
+    const { staged, captured } = this.#captureMessage(message, { shareContext, standalone, preserveDraft: keepsDraft });
     const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
     const call = this.#repository.currentCall();
-    const draftClear = this.#prepareDraftClear({ waitsForStaging, preserveDraft, standalone });
+    const draftClear = this.#prepareDraftClear({ waitsForStaging, preserveDraft: keepsDraft, standalone });
     const submission = Object.freeze({
       operationId,
       address: publicIdentity(this.#identity),
@@ -831,11 +856,16 @@ class ChatController {
       call,
       durable,
       waitsForStaging,
+      preserveDraft: keepsDraft,
       draftClear,
     });
     this.#operations.set(operationId, { submission, status: "sending", error: "" });
     this.announce();
     return submission;
+  }
+
+  #preservesDraft(message, preserveDraft) {
+    return preserveDraft || Boolean(message.option_reply && this.#draft.reply);
   }
 
   #assertCanCapturePost(waitsForStaging) {
@@ -851,7 +881,7 @@ class ChatController {
       return null;
     }
     const before = this.#storedDraft();
-    return editConversationDraft(before, standalone ? { ...before, attachments: [] } : EMPTY_DRAFT,
+    return editConversationDraft(before, draftAfterSend(before, standalone),
       this.#bodyParts, standalone ? this.#bodyParts : []);
   }
 
@@ -875,7 +905,7 @@ class ChatController {
     const bodyRanges = this.#bodyParts.map(({ id, start, text }) => ({ id, start, length: text.length }));
     const retained = applyDraftEdit({ ...this.#storedDraft(), bodyRanges }, edit);
     const attachments = retainLiveAttachments(retained.attachments, this.#draft.attachments);
-    this.#updateMovedDraft(draftBodyParts(retained), attachments, retained.viewing_context, retained.secrets);
+    this.#updateMovedDraft(draftBodyParts(retained), { ...retained, attachments });
     this.#queueDraftWrite({ edit }, true);
     this.announce();
   }
@@ -1056,6 +1086,10 @@ class ChatController {
     return settleProvisional(address, submission, receipt || { localStatus: "failed", legacy: "restore" });
   }
 
+  canReply() {
+    return this.#bound && this.#repository.threadReplies();
+  }
+
   canDismissFailed() {
     return Boolean(this.#identity.threadId) && this.#repository.dismissFailed();
   }
@@ -1118,6 +1152,7 @@ class ChatController {
       body: row.body || "",
       attachments: attachmentsOfFailedRow(row),
       viewing_context: row.viewing_context || null,
+      reply: row.retired_post_thread_id ? null : chatReplyQuote(row.reply_to),
     };
     if (this.#alreadyRestoredFailedDraft(row, restored, held)) return;
     if (hasDraftContent(this.#draft) || hasDraftContent(held)) {
@@ -1146,15 +1181,17 @@ class ChatController {
   }
 
   preserveLostPostEdit(operationId, body) {
-    this.#threadState.rememberLostPostEdit(operationId, body);
+    const row = this.history.threadCache.readWindow()?.items.find(({ data }) => data?.operation_id === operationId)?.data;
+    const reply = row?.retired_post_thread_id ? null : chatReplyQuote(row?.reply_to);
+    this.#threadState.rememberLostPostEdit(operationId, { body, reply });
     this.copyLostPostEditToDraft(operationId);
   }
 
   copyLostPostEditToDraft(operationId) {
-    const body = this.#threadState.lostPostEdit(operationId);
-    if (!body || !this.#draftReady || hasDraftContent(this.#draft)) return false;
-    this.writeDraft({ body });
-    this.#threadState.rememberLostPostEdit(operationId, "");
+    const edit = this.#threadState.lostPostEdit(operationId);
+    if (!edit?.body || !this.#draftReady || hasDraftContent(this.#draft)) return false;
+    this.writeDraft(edit);
+    this.#threadState.rememberLostPostEdit(operationId, { body: "" });
     return true;
   }
 
@@ -1214,6 +1251,7 @@ class ChatController {
           ...(threadId ? { thread_id: threadId } : {}),
           choice_revision: submission.choiceRevision,
           operation_id: submission.operationId,
+          ...(message.reply_to ? { reply_to: message.reply_to.message_id } : {}),
         };
         return selectedCall("thread.post", params, {
           operationId: submission.operationId,
@@ -1224,6 +1262,8 @@ class ChatController {
       receipt = await this.#repository.dispatchPost({
         hasSecrets: stagedIds.length > 0,
         supported: this.#repository.secretDispatchSupported() === true,
+        hasReply: Boolean(submission.message.reply_to),
+        replySupported: this.#repository.replyDispatchSupported(),
         send,
       });
     } catch (error) {
@@ -1461,6 +1501,7 @@ class ChatController {
         body: recovery.body,
         attachments: recovery.operation.draft?.attachments || [],
         secrets: recovery.operation.draft?.secrets || [],
+        reply: durableDraftReply(recovery.operation.draft),
       };
       if (!this.#cacheDraft) this.writeDraft(draft);
       else {
@@ -1478,7 +1519,9 @@ class ChatController {
       operationId: this.#repository.createOperationId(),
       address: publicIdentity(this.#identity),
       choiceRevision: this.#choices.read().revision,
-      message: messageSnapshot(draft.message || { body: draft.body, attachments: (draft.attachments || []).map((entry) => entry.descriptor || entry) }),
+      message: messageSnapshot(draft.message || {
+        body: draft.body, attachments: (draft.attachments || []).map((entry) => entry.descriptor || entry), reply_to: durableDraftReply(draft),
+      }),
       scopeEpoch: this.#repository.epoch,
       threadPostOperations: this.#repository.threadPostOperations(),
       call: this.#repository.currentCall(),
@@ -1500,7 +1543,7 @@ class ChatController {
   restoreRejected(submission, error) {
     if (!this.#repository.active || !this.#repository.isCurrentConversation(submission.address)) return "retired";
     this.#repository.assertSubmissionActive(submission);
-    if (submission.standalone || this.#draft.revision !== submission.clearedDraftRevision) {
+    if (submission.standalone || submission.preserveDraft || this.#draft.revision !== submission.clearedDraftRevision) {
       this.#retainRejectedDraft(submission, error);
       return "retained";
     }
@@ -1509,6 +1552,7 @@ class ChatController {
     const join = rejectedDraftJoin(submission.operationId, {
       body: original.body, attachments: draftAttachmentsForMessage(original.attachments), secrets: cloneSecrets(original.secrets),
       viewing_context: draftContext(original),
+      reply: draftReply(original),
     });
     this.#draft = {
       ...join.draft,
@@ -1701,7 +1745,10 @@ export function createChatRepository({
   let threadPostOperations = null;
   let greeted = false;
   let messageContext = false;
-  const dismissalSupport = createFailedPostSupport(scope, () => { if (active) announceCapabilityChanges(controllers); });
+  const notifySupport = () => { if (active) announceCapabilityChanges(controllers); };
+  const dismissalSupport = createChatSupport(scope, "failed-post-support", notifySupport);
+  const replySupport = createChatSupport(scope, "thread-reply-support", notifySupport);
+  let liveThreadReplies = false;
   let secretAttachments = null;
   let liveSecretAttachments = null;
   const optimisticStore = createOptimisticStore();
@@ -1899,6 +1946,8 @@ export function createChatRepository({
 
     hasGreeting() { return greeted; },
     dismissFailed: dismissalSupport.read,
+    threadReplies: replySupport.read,
+    replyDispatchSupported: () => liveThreadReplies,
 
     secretAttachments() {
       return secretAttachments;
@@ -1933,6 +1982,8 @@ export function createChatRepository({
       const capabilities = chatCapabilitiesOf(greeting);
       ({ messageContext, threadPostOperations, secretAttachments } = capabilities);
       dismissalSupport.remember(capabilities.dismissFailed);
+      liveThreadReplies = capabilities.threadReplies;
+      replySupport.remember(liveThreadReplies);
       liveSecretAttachments = secretAttachments;
       void rememberSecretSupport(scope?.deviceId, { secrets: {
         attachments: secretAttachments,

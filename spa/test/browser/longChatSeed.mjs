@@ -11,13 +11,17 @@ export const LAYOUTS = [
 
 /** A conversation of `total` messages the user spoke in every `every`th of,
  *  with agents' and Build's messages between, and only the newest 20 held. */
-async function seedLongChat({ total, every, start = 1, capable = true, failing = 0, slow = 0, alerts = null, messages = {} }) {
+async function seedLongChat({ total, every, start = 1, capable = true, failing = 0, slow = 0, alerts = null, messages = {}, replies = null }) {
   const { app: { App }, rail: { mountAgentRail }, cache: { writeCached, mergeCachedAtomically }, events: { greetBridge }, feed: { startFeed } } = window.__layoutModules;
+  // This fixture mounts only the rail. Mirror inboxShell.syncOpener on
+  // the docked desktop panel, where the global opener is hidden.
+  document.querySelector("#inbox-open").hidden = !window.__layoutModules.layout.layoutFloats();
   const deviceId = "mark-device", entityId = "mark-run", projectId = "mark-project", agentId = "mark-agent";
   const at = (sequence) => new Date(Date.UTC(2026, 0, 1) + sequence * 60_000).toISOString();
   const words = (sequence) => {
     const alert = alerts?.find((entry) => entry.source.message_id === `message-${sequence}`);
     if (alert) return { role: "agent", body: alert.text, alert };
+    if (replies?.[sequence]) return replies[sequence];
     if (messages[sequence]) return messages[sequence];
     if (sequence % every === 1) return { role: "user", body: `Question ${sequence}` };
     if (sequence % 7 === 0) return { role: "user", from_agent: { id: "a-2" }, body: `Report ${sequence}` };
@@ -30,14 +34,15 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
   App.selectedDeviceId = deviceId;
   await greetBridge(async () => ({ api_version: capable ? "3.70.0" : "3.69.0",
-    capabilities: ["threads.leanActivity", ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
+    capabilities: ["threads.leanActivity", ...(replies ? ["thread.replies"] : []), ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
   const writeRow = () => writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
     kind: "project", entity_id: entityId, run_id: entityId, project_id: projectId,
-    agents: [{ id: agentId, ordinal: 1, topic: "Long history", provider: "claude_adk", state: "idle", working: false,
+    agents: [{ id: agentId, ordinal: 1, topic: replies ? "Project search" : "Long history", provider: "claude_adk", state: "idle", working: false,
       unread_count: 0, read_through_sequence: total, ...(threadId && { thread_id: threadId }) }],
   });
   await writeRow();
-  await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: "Build fixture" }]);
+  if (replies) await writeCached({ deviceId, entityId: "", kind: "thread-reply-support", sub: "" }, true);
+  await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: replies ? "Build" : "Build fixture" }]);
   await writeCached({ deviceId, entityId, kind: "thread", sub: agentId }, {
     items: history.slice(-20), deliveredSequence: total, olderItemsRemain: total - start >= 20, knownTotalItems: null, activityDigests: [],
     ...(start > 1 && { historyStartSequence: start }),
@@ -62,7 +67,7 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
     });
     await writeRow();
   };
-  mountAgentRail(document.querySelector("#agent-rail"), {
+  const mount = () => mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method, params) => {
       if (method === "models.list") return { providers: [] };
@@ -86,6 +91,11 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
         has_more: eligible.length > items.length, activity_digests: [], ...(start > 1 && { history_start_sequence: start }) };
     },
   });
+  let panel = mount();
+  window.__reopenChat = () => {
+    panel.dispose();
+    panel = mount();
+  };
 }
 
 /** `before()` runs with the modules loaded and no chat on the page yet. */

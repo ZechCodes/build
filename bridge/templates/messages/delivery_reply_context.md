@@ -1,0 +1,1 @@
+For a chat reply, `reply_to` contains quoted history from the earlier message named there. Use it to understand what the reviewer is answering. A quoted author of “You” means the human reviewer. The new message's `body` contains their current words.

@@ -12,6 +12,7 @@ pub(in crate::app) struct ReviewerMessage {
     pub body: String,
     pub anchor: Option<crate::thread::MessageAnchor>,
     pub viewing_context: Option<crate::thread::ViewingContext>,
+    pub reply_to: Option<crate::thread::MessageReply>,
     /// The agent that wrote these words, when one did. Every parser leaves it
     /// `None` — the human is what a post is until something says otherwise —
     /// and only [`ReviewerMessage::sent_by`] fills it in.
@@ -268,6 +269,7 @@ pub(in crate::app) fn parse_thread_inputs(
                     body: body.to_string(),
                     anchor,
                     viewing_context,
+                    reply_to: None,
                     from_agent: None,
                     from_task: None,
                     from_webhook: None,
@@ -288,6 +290,7 @@ pub(in crate::app) fn parse_thread_inputs(
         body: body.to_string(),
         anchor: None,
         viewing_context: parse_viewing_context(params.get("viewing_context"))?,
+        reply_to: None,
         from_agent: None,
         from_task: None,
         from_webhook: None,
@@ -379,6 +382,7 @@ pub(in crate::app) fn parse_thread_post_input(
             body: String::new(),
             anchor,
             viewing_context: parse_viewing_context(params.get("viewing_context"))?,
+            reply_to: None,
             from_agent: None,
             from_task: None,
             from_webhook: None,
@@ -580,6 +584,9 @@ pub(in crate::app) fn append_user_thread_messages_with_attachments(
         }
         if let Some(from_webhook) = from_webhook {
             thread.wear_webhook(from_webhook);
+        }
+        if let Some(crate::thread::ThreadItem::Message(posted)) = thread.items.last_mut() {
+            posted.reply_to = message.reply_to.map(Box::new);
         }
     }
     last_appended_sequence(thread)

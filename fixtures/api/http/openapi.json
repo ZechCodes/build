@@ -18862,7 +18862,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.74.0",
+                        "api_version": "3.75.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -19166,6 +19166,7 @@
                           "thread.operation",
                           "thread.page",
                           "thread.post",
+                          "thread.replies",
                           "thread.retention",
                           "thread.revision",
                           "thread.user_messages",

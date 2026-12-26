@@ -150,7 +150,7 @@ const sameJournalThread = (address, held, agent) => agent?.owner_id === address.
 // Files, vault grants and actions refer to a particular transcript. Only
 // freshly submitted text can follow its recipient across a stale roster.
 const canRetargetMessage = (message) => !message.attachments?.length && !message.secret_ids?.length
-  && !message.option_reply && !message.interrupt;
+  && !message.option_reply && !message.reply_to && !message.interrupt;
 
 export function prunePendingPostOwner(address) {
   return mergeCachedTogether([address, pendingPostIndex(address.deviceId)], ([held, index]) => {

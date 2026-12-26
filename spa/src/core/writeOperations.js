@@ -1,5 +1,6 @@
 import { createWriteOperationCache } from "./writeOperationCache.js";
 import { createWriteOperationWorker } from "./writeOperationWorker.js";
+import { CHAT_REPLY_UPDATE_REQUIRED } from "./chatReply.js";
 import { creationNeverSent, creationSendEvidenceMatches, creationTransportIntent, creationWritesSupported,
   isCreationWrite, creationRefusalDetails, nextCreationEvidence, normalizeWriteProgress, unsupportedCreationOutcome } from "./writeOperationProgress.js";
 import {
@@ -91,6 +92,9 @@ export function createWriteOperationService(options) {
       && creationWritesSupported(greeting, method);
   }
   function raw(held, method, params, extra = {}) {
+    if (method === "thread.post" && params.reply_to && !held.greeting.capabilities?.includes("thread.replies")) {
+      throw writeRefusal(CHAT_REPLY_UPDATE_REQUIRED, "unsupported_feature");
+    }
     const call = held.session.rawCall || held.session.callRaw || held.session.call;
     return call.call(held.session, method, params, { ...extra, assertCurrent: () => {
       if (!current(held)) throw writeRefusal("The write opening ended", "scope_ended");

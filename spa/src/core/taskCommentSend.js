@@ -9,7 +9,7 @@
 // A recording and a comment with secrets still go through `sendTaskComment`,
 // which holds the box until they are on their way.
 
-import { availableCommentDraft, commentRecoveryDraft, prepareTaskCommentPost, taskCommentLocked, taskCommentSender,
+import { availableCommentDraft, commentReplyParams, commentRecoveryDraft, prepareTaskCommentPost, taskCommentLocked, taskCommentSender,
   watchCommentAdmission, withCommentFiles } from "./taskCommentDraft.js";
 import { captureTaskCommentAction } from "./taskActionDispatch.js";
 import { taskCommentOutbox } from "./taskCommentOutbox.js";
@@ -95,7 +95,8 @@ export function sendTaskWords(state, { params, draft, previousOperationId }, sur
   };
 
   drawFromBox(host, operationId, () =>
-    outbox.add(operationId, params, { parts: draft.parts, files: draft.files || [] }, state.rows));
+    outbox.add(operationId, { ...params, ...commentReplyParams(draft.reply) },
+      { parts: draft.parts, files: draft.files || [], reply: draft.reply }, state.rows));
   return outbox.inOrder(async (handOver) => {
     try {
       const prepared = await prepare();

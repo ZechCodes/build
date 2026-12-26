@@ -23,6 +23,7 @@
 
 use super::comment_addressee::CommentAddressee;
 use super::comment_audience::CommentAudience;
+use super::comments::{noticed_comment, reply_source};
 use super::TaskWrite;
 use crate::app::runtime::agents::endpoints::AddressedAgent;
 use crate::app::transactions::AgentWrite;
@@ -30,10 +31,10 @@ use crate::app::{AppState, PendingAgentTurn, TurnText};
 use crate::store::ToldAs;
 use crate::templates::{
     fill, MESSAGE_TASK_CHANGED, MESSAGE_TASK_COMMENT, MESSAGE_TASK_COMMENT_NOT_FOR_YOU,
-    MESSAGE_TASK_COMMENT_ON_YOURS,
+    MESSAGE_TASK_COMMENT_ON_YOURS, MESSAGE_TASK_COMMENT_QUOTE,
 };
 use crate::thread::{MessageAttachment, NoticeWake, TaskEnvelope, TaskNotice};
-use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
+use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
 
 pub(super) struct TrackerNotices {
     pub(super) envelope: TaskEnvelope,
@@ -194,7 +195,11 @@ impl AppState {
             .as_ref()
             .and_then(crate::tracker::Assignee::agent_id)
             .map(str::to_string);
-        let addressee = self.comment_addressee(write, &notice);
+        let comment = noticed_comment(write, &notice);
+        let replied = comment.and_then(|comment| reply_source(self, comment));
+        let replied_author = replied.as_ref().map(|source| &source.author);
+        let addressee = comment.and_then(|_| self.comment_addressee(write, replied_author));
+        let quote = comment.and_then(|comment| self.quoted_reply(comment, replied.as_ref()));
         let addressing = Addressing {
             holder: holder.as_deref(),
             addressee: addressee.as_ref(),
@@ -210,6 +215,7 @@ impl AppState {
                     Some(audience) => audience.said_after(line, &agent_id),
                     None => line,
                 };
+                let line = addressing.with_quote(&agent_id, line, quote.as_deref());
                 let recordings = if addressing.is_for(&agent_id) {
                     comment_recordings(write)
                 } else {
@@ -232,6 +238,20 @@ impl AppState {
             recipients,
             audience,
         })
+    }
+
+    fn quoted_reply(&self, comment: &TaskComment, source: Option<&TaskComment>) -> Option<String> {
+        let quote = comment.reply_quote.as_deref()?;
+        let source = source?;
+        let author = self.actor_words(&source.author);
+        Some(fill(
+            MESSAGE_TASK_COMMENT_QUOTE,
+            &[
+                ("comment_id", &source.id),
+                ("author", &crate::thread::reply_excerpt(&author.to_agent)),
+                ("excerpt", &quote.excerpt),
+            ],
+        ))
     }
 
     fn suppress_author_verdict_notice(&self, write: &TaskWrite, told: &mut Vec<String>) {
@@ -735,6 +755,14 @@ struct Addressing<'a> {
 }
 
 impl Addressing<'_> {
+    fn with_quote(&self, agent_id: &str, mut line: String, quote: Option<&str>) -> String {
+        if let Some(quote) = quote.filter(|_| self.addressee.is_none() || self.is_for(agent_id)) {
+            line.push_str("\n\n");
+            line.push_str(quote);
+        }
+        line
+    }
+
     /// Whether `agent_id` is the one to answer.
     fn is_for(&self, agent_id: &str) -> bool {
         self.addressee
@@ -1056,6 +1084,7 @@ mod tests {
             author_context: None,
             anchor: None,
             reply_to: None,
+            reply_quote: None,
             opinion: None,
             mentions_user: false,
             ask_pending: false,
@@ -1120,6 +1149,7 @@ mod tests {
             author_context: None,
             anchor: None,
             reply_to: None,
+            reply_quote: None,
             opinion: None,
             mentions_user: false,
             ask_pending: false,

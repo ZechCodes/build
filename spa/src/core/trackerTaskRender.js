@@ -1,6 +1,6 @@
 // The task page, its timeline and the composer, rendered from cached data.
 
-import { commentCopyButtonHtml } from "./copyButton.js";
+import { commentCopyButtonHtml, commentReplyButtonHtml } from "./copyButton.js";
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { taskAnswerHtml, withTaskAnswers } from "./taskAnswerRows.js";
@@ -20,7 +20,7 @@ import { taskUnreadKey } from "./trackerUnread.js";
 import { ageHtml, ageText, numberHtml, stateMarkHtml, statusChipHtml, taskStalledHtml } from "./trackerChips.js";
 import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
-import { ICON_REPLY, ICON_SEND } from "./icons.js";
+import { ICON_SEND } from "./icons.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
 import { taskLinkedReviewsHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
@@ -147,11 +147,6 @@ const reviewMetadataHtml = (row, context) => {
 
 const reservesReadOnlyReply = (row, context) => context.readOnlyReview && Boolean(row.anchor || row.opinion || row.replyTo);
 
-const commentReplyButtonHtml = (row, context) =>
-  !context.readOnlyReview && !context.taskFinished && (row.anchor || row.opinion || row.replyTo)
-    ? `<button class="task-comment-reply" type="button" data-review-reply="${esc(row.key)}" aria-label="Reply" title="Reply">${ICON_REPLY}</button>`
-    : "";
-
 /** A bridge that keeps alerts asks through them, not through comment mentions. */
 const mentionsStand = (context) => !keepsAlerts(context.deviceId);
 
@@ -162,7 +157,7 @@ const commentDismissButtonHtml = (row, context) => row.askPending && mentionsSta
 const commentHeaderHtml = (row, context) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
     <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
-    ${whenHtml(row)}${commentCopyButtonHtml(row)}${commentReplyButtonHtml(row, context)}${commentDismissButtonHtml(row, context)}
+    ${whenHtml(row)}${commentCopyButtonHtml(row)}${commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
   </div>`;
 
 /// The id an action line in a conversation lands on: a comment is linked as
@@ -173,7 +168,7 @@ const commentHtml = (row, context) => `<li class="task-entry task-comment${row.r
       ${commentHeaderHtml(row, context)}
       ${reviewMetadataHtml(row, context)}
       ${reviewNoticeText(row, context) ? `<p class="task-review-service-notice">${esc(reviewNoticeText(row, context))}</p>` : ""}
-      ${commentReplyHtml(row, context)}
+      ${row.replyTo && row.replyTo === context.adjacentComment ? "" : commentReplyHtml(row, context)}
       <div class="task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
       ${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
       ${taskCommentSecretsHtml(row, context.taskSecrets)}
@@ -239,10 +234,12 @@ const timelineRowPart = (row, context) => ({
   html: row.type === "comment" ? commentHtml(row, context) : eventHtml(row, context),
 });
 
-const timelineEntryParts = (row, context) => {
+const timelineEntryParts = (row, context, previous) => {
   if (row.type === "answer") return [{ name: row.key, html: taskAnswerHtml(row, context) }];
-  const entry = timelineRowPart(row, context);
-  if (context.unreadFrom == null || context.unreadFrom !== taskUnreadKey(row.key)) return [entry];
+  const unread = context.unreadFrom != null && context.unreadFrom === taskUnreadKey(row.key);
+  const adjacentComment = !unread && previous?.type === "comment" ? previous.key : null;
+  const entry = timelineRowPart(row, { ...context, adjacentComment });
+  if (!unread) return [entry];
   return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>New</span></li>' }, entry];
 };
 
@@ -271,10 +268,11 @@ function revisionTimelineParts(rows, context) {
   const rowIndex = new Map(rows.map((row) => [row.key, row]));
   const revisionOf = (row) => rowRevision(row, context.reviewSnapshots || [], rowIndex);
   const divides = (first, row) => revisionOf(first)?.id !== revisionOf(row)?.id;
-  return groupSubtaskAdditions(rows, { boundary: context.unreadFrom, divides }).flatMap((row) => {
-    const parts = timelineEntryParts(row, context);
+  return groupSubtaskAdditions(rows, { boundary: context.unreadFrom, divides }).flatMap((row, i, shown) => {
     const revision = revisionOf(row);
-    if (!revision || revision.id === previous) return parts;
+    const divider = revision && revision.id !== previous;
+    const parts = timelineEntryParts(row, context, divider ? null : shown[i - 1]);
+    if (!divider) return parts;
     previous = revision.id;
     return [{ name: `revision:${revision.id}:${row.key}`, html: `<li class="task-review-revision-divider" role="separator"><span>Revision ${esc(revision.number)}</span></li>` }, ...parts];
   });
@@ -290,7 +288,7 @@ export function timelineParts(rows, context) {
   const index = commentReplyIndex(history);
   const split = anchor.length && rows.length ? drawn.indexOf(rows[0]) : 0;
   const parts = (items) => context.reviewSupport?.reject ? revisionTimelineParts(items, { ...context, replyIndex: index })
-    : groupSubtaskAdditions(items, { boundary: context.unreadFrom }).flatMap((row) => timelineEntryParts(row, { ...context, replyIndex: index }));
+    : groupSubtaskAdditions(items, { boundary: context.unreadFrom }).flatMap((row, i, shown) => timelineEntryParts(row, { ...context, replyIndex: index }, shown[i - 1]));
   return {
     frame: '<ul class="task-timeline"></ul>',
     rows: [...parts(drawn.slice(0, split)), ...timelineGapParts(context, split > 0), ...parts(drawn.slice(split))],

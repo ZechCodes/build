@@ -279,3 +279,30 @@ describe("the unread line", () => {
     expect(rows.map((row) => row.classList.contains("thread-continues"))).toEqual([false, false]);
   });
 });
+
+describe("replies in a conversation", () => {
+  const original = said(1, "agent", 0, { id: "message-1", body: "How about **Friday**?" });
+  const reply_to = { message_id: "message-1", sequence: 1, author: "Ada", excerpt: "How about **Friday**?" };
+  const answer = said(2, "user", 2, { id: "message-2", body: "Yes", reply_to });
+
+  it("offers Reply beside Copy and on my own messages only with bridge support", () => {
+    paint([original, answer]);
+    expect(document.querySelector(".message-reply")).toBeNull();
+    const [first, last] = paint([original, answer], { canReply: true });
+    expect(first.querySelector(".message-copy + .message-reply")?.dataset.replyTo).toBe("message-1");
+    expect(last.querySelector(".message-reply")?.dataset.replyTo).toBe("message-2");
+    expect(last.querySelector(".reply-quote").textContent).toBe("↩ Ada: How about Friday?");
+    expect(last.querySelector(".reply-quote").dataset.quoteJump).toBe("1");
+  });
+
+  it("keeps the excerpt but drops the jump when the original is gone", () => {
+    const [row] = paint([answer]);
+    expect(row.querySelector(".reply-quote").textContent).toContain("How about Friday?");
+    expect(row.querySelector("[data-quote-jump]")).toBeNull();
+    const dismissed = { ...original, data: { ...original.data, delivery_status: "dismissed" } };
+    const [hidden] = paint([dismissed, answer]);
+    expect(hidden.querySelector("[data-quote-jump]")).toBeNull();
+    const [paged] = paint([answer], { olderOnBridge: true });
+    expect(paged.querySelector("[data-quote-jump]").dataset.quoteJump).toBe("1");
+  });
+});

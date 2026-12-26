@@ -238,3 +238,17 @@
 @media (prefers-reduced-motion: reduce) {
   .composer-voice, .composer-tip, .composer-row .composer-send svg, .composer-voice-busy, .composer-previews .composer-chip.uploading::after { animation:none; }
 }
+
+/* The fixed task and agent composers can float over the conversation. */
+.composer-reply:not([hidden]) {
+  display:flex; align-items:center; min-width:0; gap:4px; margin-bottom:3px;
+  background:var(--panel); border-radius:6px;
+}
+.composer-reply > .reply-quote { flex:1; margin:0; }
+.composer-reply > button {
+  flex:none; display:grid; place-items:center; width:28px; height:28px; padding:0;
+  color:var(--secondary); background:none; border:none; border-radius:6px; cursor:pointer;
+}
+.composer-reply > button:hover { background:var(--hover); color:var(--text); }
+.composer-reply > button svg { width:16px; height:16px; }
+@media (any-pointer:coarse) { .composer-reply > button { width:44px; height:44px; } }

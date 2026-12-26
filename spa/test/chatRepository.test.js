@@ -30,6 +30,87 @@ const OPERATIONS_GREETING = {
 
 const operationContract = JSON.parse(readFileSync(resolve("../fixtures/api/v1/thread.post.json"), "utf8")).operations;
 
+const REPLY = { message_id: "message-1", author: "Agent", excerpt: "Earlier text", sequence: 2 };
+const REPLIES_GREETING = { api_version: "3.75.0", capabilities: ["thread.replies"] };
+
+describe("chat replies", () => {
+  it("keeps the target with its conversation draft and captures only its ID for the wire", async () => {
+    const values = new Map();
+    const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    const call = vi.fn(async () => ({}));
+    const options = { scope: { key: "reply-device" }, call, storage };
+    const first = createChatRepository(options);
+    const controller = first.controller(address());
+    const selection = { ...REPLY };
+    controller.writeDraft({ reply: selection });
+    selection.excerpt = "changed elsewhere";
+    controller.writeDraft({ body: "replying now" });
+    expect(first.controller(address({ agentId: "agent-2", conversationId: "conversation-2" })).readDraft().reply).toBeNull();
+
+    const reopened = createChatRepository(options);
+    reopened.configureCapabilities(REPLIES_GREETING);
+    const restored = reopened.controller(address());
+    expect(restored.canReply()).toBe(true);
+    expect(restored.readDraft()).toMatchObject({ body: "replying now", reply: REPLY });
+    const submission = restored.captureSubmission();
+    expect(submission.message.reply_to).toEqual(REPLY);
+    expect(restored.readDraft()).toMatchObject({ body: "", reply: null });
+    await restored.post(submission);
+    expect(call).toHaveBeenCalledWith("thread.post", expect.objectContaining({ body: "replying now", reply_to: REPLY.message_id }),
+      expect.objectContaining({ draft: expect.objectContaining({ reply: REPLY }) }));
+  });
+
+  it("takes the reply with a recording and keeps the typed words", async () => {
+    const repository = createRepository();
+    repository.configureCapabilities(REPLIES_GREETING);
+    const controller = repository.controller(address());
+    controller.writeDraft({ body: "typed", reply: REPLY });
+    const recording = controller.captureSubmission({ body: "", attachments: [{ path: "recording.webm" }] }, { standalone: true });
+
+    expect(recording.message.reply_to).toEqual(REPLY);
+    expect(controller.readDraft()).toMatchObject({ body: "typed", reply: null });
+  });
+
+  it("leaves a selected reply alone when sending a suggested option", () => {
+    const repository = createRepository();
+    repository.configureCapabilities(REPLIES_GREETING);
+    const controller = repository.controller(address());
+    controller.writeDraft({ body: "typed", reply: REPLY });
+    const submission = controller.captureSubmission({ option_reply: { message_id: "suggestion-id", option_ids: ["accept"] } });
+
+    expect(submission.message.reply_to).toBeUndefined();
+    expect(controller.readDraft().reply).toEqual(REPLY);
+  });
+
+  it("refuses to dispatch a captured reply after the destination loses support", async () => {
+    const call = vi.fn(async () => ({}));
+    const repository = createRepository(call);
+    repository.configureCapabilities(REPLIES_GREETING);
+    const controller = repository.controller(address());
+    controller.writeDraft({ body: "quoted reply", reply: REPLY });
+    const submission = controller.captureSubmission();
+    repository.configureCapabilities({ api_version: "3.73.0", capabilities: [] });
+
+    await expect(controller.post(submission)).rejects.toThrow("This bridge cannot send replies");
+    expect(call).not.toHaveBeenCalled();
+    expect(controller.restoreRejected(submission, new Error("replies unavailable"))).toBe("restored");
+    expect(controller.readDraft()).toMatchObject({ body: "quoted reply", reply: REPLY });
+  });
+
+  it("carries unsent words to a different thread generation", async () => {
+    const repository = createRepository();
+    repository.configureCapabilities(REPLIES_GREETING);
+    const owner = { agentId: "reply-agent", conversationId: "reply-repair" };
+    const previous = address({ ...owner, threadId: "old-thread", threadGenerationRevision: 1 });
+    const current = address({ ...owner, threadId: "new-thread", threadGenerationRevision: 2 });
+    repository.controller(previous).writeDraft({ body: "keep these words", reply: REPLY });
+
+    repository.observeThreadGeneration(current.conversationId, current.threadId, current.threadGenerationRevision);
+
+    await vi.waitFor(() => expect(repository.controller(current).readDraft()).toMatchObject({ body: "keep these words", reply: null }));
+  });
+});
+
 describe("chat controller ownership", () => {
   it("carries typed words and an inactive file to the newly observed generation", async () => {
     const repository = createRepository();
@@ -566,6 +647,19 @@ describe("shared durable thread writes", () => {
     controller.writeDraft({ body: "a newer thought" });
     publish([failed(), failed({ operationId: "another", draft: { body: "another preserved message" } })]);
     expect(controller.readDraft().body).toBe("a newer thought");
+  });
+
+  it("restores and retries a durable reply without clearing a newer target", async () => {
+    const { repository, controller, call, publish } = durableHarness();
+    repository.configureCapabilities(REPLIES_GREETING);
+    publish([failed({ draft: { body: "held reply", attachments: [], reply: REPLY } })]);
+    expect(controller.readDraft()).toMatchObject({ body: "held reply", reply: REPLY });
+
+    const newer = { ...REPLY, message_id: "different" };
+    controller.writeDraft({ reply: newer });
+    await controller.retryOperation("old-op");
+    expect(call).toHaveBeenCalledWith("thread.post", expect.objectContaining({ body: "held reply", reply_to: REPLY.message_id }), expect.anything());
+    expect(controller.readDraft()).toMatchObject({ body: "held reply", reply: newer });
   });
 
   it.each(["partial", "unknown"])("checks %s outcomes with their original ID", async (effect) => {

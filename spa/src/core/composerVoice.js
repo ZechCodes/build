@@ -209,11 +209,16 @@ export function mountComposerVoice(root, options) {
     if (hadFocus && !suspended()) input.focus({ preventScroll: true });
   };
 
+  function setMicTitle(title) {
+    if (mic.title === title) return;
+    mic.title = title;
+    mic.setAttribute("aria-label", title);
+  }
+
   const paintMic = ({ phase }) => {
     if (dictation) return;
     const { enabled, reason, title: action = "Record a voice message" } = availability();
     const idle = phase === "idle";
-    const title = enabled ? action : reason;
     const available = enabled && offered();
     showMic(!suspended() && (!idle || available));
     // Not `disabled`: a recording that cannot be sent keeps the button, which
@@ -222,10 +227,7 @@ export function mountComposerVoice(root, options) {
     const off = String(!available || !idle || suspended());
     if (mic.getAttribute("aria-disabled") !== off) mic.setAttribute("aria-disabled", off);
     mic.classList.toggle(RECORDS, phase === "recording");
-    if (mic.title !== title) {
-      mic.title = title;
-      mic.setAttribute("aria-label", title);
-    }
+    setMicTitle(enabled ? action : reason);
   };
 
   /** The microphone hands its focus to the recording it started. */

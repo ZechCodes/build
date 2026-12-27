@@ -31,15 +31,15 @@ const titleHtml = (deviceId, alert) => {
   const number = alert.source?.kind === "task" && alert.source.number ? `#${alert.source.number} ` : "";
   return `${bubbleHtml(countAlerts([alert]), { className: "alert-mark", describe: () => kindLabel(alert) })}
     <span class="task-dashboard-title">${esc(number + (alert.title || ""))}</span>
-    <span class="task-dashboard-detail">${esc(alertPlain(deviceId, alert))}</span>`;
+    <span class="task-dashboard-detail"${drawsAlert(alert)}>${esc(alertPlain(deviceId, alert))}</span>`;
 };
 
 const linkedRowHtml = (deviceId, alert) => {
   const { href, attributes } = alertLink(deviceId, alert);
-  return `<li class="task-dashboard-row"${drawsAlert(alert)}><a class="task-dashboard-link" href="${esc(href)}"${attributes}>${titleHtml(deviceId, alert)}</a></li>`;
+  return `<li class="task-dashboard-row"><a class="task-dashboard-link" href="${esc(href)}"${attributes}>${titleHtml(deviceId, alert)}</a></li>`;
 };
 
-const detachedRowHtml = (deviceId, alert, expanded) => `<li class="task-dashboard-row is-detached"${drawsAlert(alert)}>
+const detachedRowHtml = (deviceId, alert, expanded) => `<li class="task-dashboard-row is-detached">
     <button type="button" class="task-dashboard-link" data-alert-expand aria-expanded="${expanded}">${titleHtml(deviceId, alert)}</button>
     <div class="alert-card" data-alert-card ${KEYED_LIST_ATTRIBUTE}${expanded ? "" : " hidden"}></div>
   </li>`;

@@ -2,7 +2,7 @@
 // area, and which of the two is in front. Names, places and paths only. What a
 // file, a diff or a terminal says is never part of it.
 import { App } from "../../appState.js";
-import { isAlertDrawn } from "../alertsDrawn.js";
+import { alertsDrawnIn } from "../alertsDrawn.js";
 import { appSettingsCategory, APP_SETTINGS_CATEGORIES } from "../appSettingsRoute.js";
 import { selectedChatPlace, selectedConversationKey } from "../conversationHost.js";
 import { DEVICE_SETTINGS_CATEGORIES, deviceSettingsCategory, openDeviceProject } from "../deviceSettingsRoute.js";
@@ -151,11 +151,12 @@ const PANES = [
   { at: "workspace_area", within: "#view", deviceId: () => pageShown() ? deviceOf(openRoute()) : null },
 ];
 
-/** The places in sight that can draw questions, and whether each `shows` one now.
- * A place the user's settings hide from voice is none of them. */
+/** The places in sight that can draw questions, and the IDs of the alerts `drawn`
+ * in each now. A place the user's settings hide from voice is none of them. */
 export const questionPlaces = (directory) => PANES
-  .map(({ at, within, deviceId }) => ({ at, deviceId: deviceId(), shows: ({ id }) => isAlertDrawn(document.querySelector(within), id) }))
-  .filter(({ deviceId }) => deviceId && allowed(deviceId, directory));
+  .map(({ at, within, deviceId }) => ({ at, within, deviceId: deviceId() }))
+  .filter(({ deviceId }) => deviceId && allowed(deviceId, directory))
+  .map(({ at, within, deviceId }) => ({ at, deviceId, drawn: alertsDrawnIn(document.querySelector(within)) }));
 
 /** The screen as voice is told of it. */
 export async function readScreen(directory) {

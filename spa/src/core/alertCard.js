@@ -130,6 +130,7 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     const written = draft();
     const { problem, answer } = answerOf(alert, written);
     patchInnerHtml(parts.text, alertWordsHtml(deviceId, alert));
+    markDrawn(parts.text, alert);
     paintNotes();
     paintOptions(open, written.optionIds || []);
     paintWords(open, written.text || "", Boolean(written.text?.trim() && answer && !answer.text));
@@ -140,7 +141,6 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     paintActions(open, problem);
     if (shownId !== alert.id) parts.body.scrollTop = 0;
     shownId = alert.id;
-    markDrawn(host, alert);
   }
 
   const edit = (next) => {

@@ -2029,10 +2029,12 @@ phone shows one of the two, and the other is `open_behind`. A new route needs a
 row in its `PAGES` table. `screenQuestions.js` lists the open asks drawn there as
 `questions_on_screen`: at most five, newest first. Only what the user can see
 counts: the card the alert panel shows while it is unfolded, a message or comment
-in view, and a row under Needs you. The panel's other cards and a folded panel
-are only part of `requests_waiting_on_user`. Whatever draws an alert's words
-marks that element with the alert's ID, and `alertsDrawn.js` finds the marks
-that are in sight, so a new way to show alerts needs only the mark. Voice's
+in view, a row under Needs you, and a sub-task's question in its parent's strip.
+The panel's other cards and a folded panel are only part of
+`requests_waiting_on_user`. Whatever draws an alert's words marks the element
+that holds only them, not the row or card around it, with the alert's ID.
+`alertsDrawn.js` finds every mark in sight in one look at a pane, so a new way
+to show alerts needs only the mark. Voice's
 answer is made from what is asked and drawn when it is given, after any approval
 and any wait for room, and only the questions in it count as told. The questions
 come before the tasks waiting elsewhere, up to 2 KiB together. One over that, or

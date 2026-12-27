@@ -109,7 +109,7 @@ function lookup(found) {
   const approved = Promise.withResolvers();
   const run = createBuildVoiceDispatch({
     policy: (isCurrent) => createVoicePolicy({ isCurrent, read: () => ({ enabled: true, revision: 1, permissions: { lookup: "ask" } }) }),
-    prepare: async () => { const { target, answer } = found; return { title: "Read Build context", target, execute: async () => answer }; },
+    prepare: async () => { const { answer, ...about } = found; return { title: "Read Build context", ...about, execute: async () => answer }; },
     preview: () => { opened.resolve(); return approved.promise; }, report: vi.fn(), revision: () => 1,
   });
   const answer = ownRequests(run)({ name: "get_context", arguments: {} }, steadyCall());
@@ -125,14 +125,15 @@ it("looks things up as they are once the user allows it", async () => {
   await expect(answer).resolves.toEqual({ status: "looked_up", asked: 1 });
 });
 
-it("doesn't look up something else than what the user allowed", async () => {
-  const found = { target: "Relay", answer: { status: "looked_up" } };
-  const { answer, opened, approve } = lookup(found);
-  await opened;
-  found.target = "Harbor";
-  approve();
-  await expect(answer).resolves.toEqual({ error: "stale" });
-});
+it.each([["", { target: "Harbor" }], [" of the same name", { identity: "thread-8" }]])(
+  "doesn't look up something else%s than what the user allowed", async (_, changed) => {
+    const found = { target: "Relay", identity: "thread-7", answer: { status: "looked_up" } };
+    const { answer, opened, approve } = lookup(found);
+    await opened;
+    Object.assign(found, changed);
+    approve();
+    await expect(answer).resolves.toEqual({ error: "stale" });
+  });
 
 it("distinguishes a settings change during the preview from an explicit decline", async () => {
   const opened = Promise.withResolvers();

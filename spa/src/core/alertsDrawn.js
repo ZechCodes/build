@@ -1,6 +1,7 @@
 // Which alerts are drawn on the page now. Every renderer that shows an alert's
-// words marks the element that holds them with the alert's ID, so nothing else
-// has to know where alerts can show, or when they are folded away.
+// words marks the element that holds just those with the alert's ID. A title or
+// button in sight never counts for them, and nothing else has to know where
+// alerts can show, or when they are folded away.
 import { setAttribute } from "./domPatch.js";
 import { EXITING_ATTRIBUTE } from "./patchList.js";
 import { esc } from "./text.js";
@@ -31,6 +32,7 @@ function inSight(element) {
 const seen = (element) => !element.closest(PUT_AWAY)
   && (element.checkVisibility?.({ visibilityProperty: true }) ?? true) && inSight(element);
 
-/** Whether the user can see the words of the alert `id` somewhere in `root`. */
-export const isAlertDrawn = (root, id) =>
-  Boolean(root) && [...root.querySelectorAll(`[${DRAWS}]`)].some((element) => element.getAttribute(DRAWS) === id && seen(element));
+/** The IDs of the alerts whose words the user can see somewhere in `root`, from
+ * one look at the page however many alerts are asked about. */
+export const alertsDrawnIn = (root) =>
+  new Set([...(root?.querySelectorAll(`[${DRAWS}]`) ?? [])].filter(seen).map((element) => element.getAttribute(DRAWS)));

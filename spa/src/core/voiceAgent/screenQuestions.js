@@ -23,7 +23,7 @@ const questionsAnswer = (questions, total) => ({ questions_on_screen: questions,
   ...(total > questions.length && { more_questions_on_screen: total - questions.length }) });
 
 const shownIn = (places, { deviceId, alert }) =>
-  places.filter((place) => place.deviceId === deviceId && place.shows(alert)).map(({ at }) => at);
+  places.filter((place) => place.deviceId === deviceId && place.drawn.has(alert.id)).map(({ at }) => at);
 
 /** As many of the `drawn` as `fits` lets in, then as many of those whole as it can. */
 function mostOf(drawn, question, fits) {

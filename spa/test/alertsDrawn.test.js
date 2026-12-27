@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // Which alerts the user can see on the page (#2023).
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { drawsAlert, isAlertDrawn, markDrawn } from "../src/core/alertsDrawn.js";
+import { alertsDrawnIn, drawsAlert, markDrawn } from "../src/core/alertsDrawn.js";
 
 const box = (top, bottom, left = 0, right = 300) => ({ top, bottom, left, right, width: right - left, height: bottom - top });
 const at = (element, ...edges) => { element.getBoundingClientRect = () => box(...edges); return element; };
-const drawn = (id = "al-1") => isAlertDrawn(document.querySelector("#pane"), id);
+const drawnIn = (pane) => [...alertsDrawnIn(document.querySelector(pane))];
+const drawn = () => drawnIn("#pane").length > 0;
 const words = () => document.querySelector("[data-draws-alert]");
 
 beforeEach(() => {
@@ -15,10 +16,10 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-it("finds an alert by its ID, in the part of the page asked about", () => {
-  expect(drawn()).toBe(true);
-  expect(drawn("al-2")).toBe(false);
-  expect(isAlertDrawn(null, "al-1")).toBe(false);
+it("finds the alerts by their IDs, in the part of the page asked about", () => {
+  expect(drawnIn("#pane")).toEqual(["al-1"]);
+  expect(drawnIn("body")).toEqual(["al-1", "al-2"]);
+  expect(drawnIn("#gone")).toEqual([]);
 });
 
 it("marks nothing without an alert, and escapes the ID", () => {
@@ -28,7 +29,7 @@ it("marks nothing without an alert, and escapes the ID", () => {
 
 it("goes by the alert an element was last given", () => {
   markDrawn(words(), { id: "al-3" });
-  expect([drawn(), drawn("al-3")]).toEqual([false, true]);
+  expect(drawnIn("#pane")).toEqual(["al-3"]);
 });
 
 it.each([

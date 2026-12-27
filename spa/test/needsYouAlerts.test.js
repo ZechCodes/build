@@ -64,11 +64,14 @@ describe("Needs you", () => {
     expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count').textContent).toBe("3");
   });
 
-  it("marks each row as drawing its alert", async () => {
+  it("marks the line of each row that holds its alert's words", async () => {
     const alerts = [onTask(1, { created_at: at(10) }), detached()];
     await open(alerts);
     await settled(() => expect(rows()).toHaveLength(2));
-    expect(rows().map((row) => row.dataset.drawsAlert).sort()).toEqual(alerts.map(({ id }) => id).sort());
+    const lines = [...host.querySelectorAll(".task-dashboard-link [data-draws-alert]")];
+    expect(lines.map((line) => [line.dataset.drawsAlert, line.textContent]).sort())
+      .toEqual([["al-detached", "Keep the old table?"], [alerts[0].id, "Which one?"]].sort());
+    expect(rows().some((row) => row.matches("[data-draws-alert]"))).toBe(false);
   });
 
   it("lists an agent's alert as soon as the user holds it, and not before", async () => {

@@ -14,13 +14,16 @@ async function refusalOf(plan, gate, fit = onItsOwn) {
   return shared.status === "ran" ? { ...answer, choices: shared.value } : answer;
 }
 
+/** What the user approves of a lookup: the words they read, and the exact thing. */
+const APPROVED = ["title", "target", "identity"];
+
 const allowed = (check) => check.choice === "ask" || check.choice === "always";
 
 /** A lookup planned again once the user approved it, because what it finds can
  * change while they decide. It has to be the lookup they approved. */
 async function lookupNow(plan, planNow) {
   const latest = await planNow();
-  const same = latest?.execute && latest.title === plan.title && latest.target === plan.target;
+  const same = latest?.execute && APPROVED.every((part) => latest[part] === plan[part]);
   return same ? latest.execute : refusal("stale");
 }
 

@@ -393,6 +393,23 @@ describe("the questions on screen", () => {
     expect(context.more_questions_on_screen).toBe(2);
   });
 
+  it("looks at the page as often for sixty waiting questions as for one", async () => {
+    const looks = async (count) => {
+      const call = await voiceOn(taskBridge(retry(...questions(count))));
+      const list = needsYou();
+      const asked = vi.spyOn(Element.prototype, "querySelectorAll");
+      const context = await call("get_context");
+      const times = asked.mock.calls.filter(([selector]) => selector === "[data-draws-alert]").length;
+      asked.mockRestore();
+      list.remove();
+      return { times, shown: context.questions_on_screen.length + (context.more_questions_on_screen ?? 0) };
+    };
+    const one = await looks(1);
+    expect(one).toEqual({ times: expect.any(Number), shown: 1 });
+    expect(one.times).toBeGreaterThan(0);
+    expect(await looks(60)).toEqual({ times: one.times, shown: 60 });
+  });
+
   it("cuts a long question, says so, keeps its options, and takes no answer to it", async () => {
     const task = retry(`May I delete it? ${"The old index is large. ".repeat(400)}`);
     const server = taskBridge(task);
@@ -514,6 +531,18 @@ describe("what changed since voice asked for the screen", () => {
     await press("[data-voice-choice='0']");
     return answer;
   }
+
+  it("doesn't read the messages of another agent that took the name before the user allowed it", async () => {
+    voiceSettings().permissions = { ...voiceSettings().permissions, lookup: "ask" };
+    const call = await voiceOn(taskBridge());
+    const answer = call("recent_messages", { agent: "Upload fixer" });
+    expect((await dialog(".voice-action-preview")).textContent).toContain("Upload fixer");
+    for (const { projectRoster } of voiceFeed().projects) {
+      Object.assign(projectRoster.agents[0], { conversation_id: "conversation-9", thread_id: "thread-9" });
+    }
+    await press("[data-voice-choice='0']");
+    expect(await answer).toEqual({ error: "stale" });
+  });
 
   it("leaves out a question that was answered elsewhere before the user allowed the lookup", async () => {
     const { server, call, panel } = await twoCards();

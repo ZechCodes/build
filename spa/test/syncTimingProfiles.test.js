@@ -23,6 +23,10 @@ vi.mock("../src/core/changeEvents.js", () => ({
   subscriptionsSettledFor: async () => {}, onSubscriptionHeld: () => () => {},
   watchChanges: (registration) => { watchers.push(registration); return { dispose() {} }; },
 }));
+// The feed groups its reads on a timer (test/updatePace.test.js). Here time is
+// logical, so each write is read at once and the counts are the sync's own.
+vi.mock("../src/core/updatePace.js", async (original) => ({ ...await original(),
+  createPace: (run) => ({ now: run, soon: run, stop() {} }) }));
 vi.mock("../src/core/syncLists.js", async (original) => {
   const actual = await original();
   return { ...actual, readSyncLists: async (...args) => { mark("lists"); return actual.readSyncLists(...args); } };

@@ -25,6 +25,8 @@ import { tasksAddress, readTasksRecord } from "./trackerCache.js";
 import { taskAgentIsRunning, watchedTaskEntries } from "./watchedTaskRows.js";
 import { taskUnreadTally } from "./taskUnread.js";
 import { createWatchedTaskDependencies } from "./watchedTaskDependencies.js";
+import { sameContent } from "./sameContent.js";
+import { sourceContent, withoutNotes } from "./watchedTaskContent.js";
 import { trailingRead } from "./trailingRead.js";
 import { createTaskUnreadDisplayOwner } from "./taskUnreadDisplay.js";
 
@@ -42,7 +44,9 @@ const callOn = (deviceId) => (method, params) => {
  *
  *  `standIn` is what the follower before it last showed, when a new session
  *  replaces one. It is what this one answers until its own records are read,
- *  so a connection that opens never empties the list or its counts (#2033). */
+ *  so a connection that opens never empties the list or its counts (#2033).
+ *  Only the project's list is taken from the new session at once, because that
+ *  is where a change the user makes arrives. */
 function followProject(project, onChange, dependencies, standIn = null) {
   const { deviceId, id: projectId } = project;
   let tasks = [];
@@ -57,12 +61,21 @@ function followProject(project, onChange, dependencies, standIn = null) {
   let taskSignature = null;
   let disposed = false;
   let invalidation = 0;
+  // What was last told of, and the counts the rail has painted from it.
+  let told = null;
+  const painted = new Map();
   let tasksReady = false;
   let dependenciesReady = false;
   const ready = () => tasksReady && dependenciesReady;
+  /** Tell of what is held now, unless it says what the last one did: most
+   *  passes only write the same facts again (#2033). */
   const notify = () => {
     if (disposed || !ready()) return;
+    const content = sourceContent(own());
+    if (told && sameContent(told, content)) return keepPainted();
+    told = content;
     standIn = null;
+    painted.clear();
     onChange();
   };
   const display = createTaskUnreadDisplayOwner({ scope: { deviceId, projectId }, consumer: "inbox",
@@ -86,6 +99,7 @@ function followProject(project, onChange, dependencies, standIn = null) {
     taskSignature = signature;
     tasks = next;
     columns = nextColumns;
+    followInStandIn();
     notify();
     try {
       await details.updateTasks(tasks.filter(followsDetail));
@@ -131,6 +145,20 @@ function followProject(project, onChange, dependencies, standIn = null) {
   const own = () => ({ project, tasks: ready() ? tasks : [], columns, details: details.read(), askedOnly, reviewSupport, reviewFacts, runningAgentIds, projectAgentId, workspaces,
     unreadOf: display.preview });
 
+  /** Bring the stand-in to the list as it is now. A task that says what it did
+   *  keeps the count it had: what else that came from may not be read yet. */
+  function followInStandIn() {
+    if (!standIn) return;
+    const { tasks: before, details: shownDetails, unreadOf } = standIn;
+    const shown = new Map(before.map((task) => [task.id, withoutNotes(task)]));
+    const unread = new Map(tasks.map((task) => [task.id, sameContent(shown.get(task.id), withoutNotes(task))
+      ? unreadOf(task) : display.preview(task, shownDetails.get(task.id) || null)]));
+    const next = { ...standIn, tasks, columns, unreadOf: ({ id }) => unread.get(id) };
+    if (sameContent(sourceContent(standIn), sourceContent(next))) return;
+    standIn = next;
+    onChange();
+  }
+
   /** What it shows, holding still: later writes and its disposal leave it be. */
   function lastShown() {
     if (!ready()) return standIn;
@@ -139,15 +167,26 @@ function followProject(project, onChange, dependencies, standIn = null) {
     return { ...source, unreadOf: ({ id }) => unread.get(id) };
   }
 
+  function noteRendered(taskId, unreadCount) {
+    const task = tasks.find((one) => one.id === taskId);
+    if (task) display.rendered(task, details.read().get(taskId) || null, unreadCount, tasksAddress(deviceId, projectId));
+  }
+
+  /** The same rows stand for the records as they are now written, so the
+   *  display's own memory of them is kept against those. */
+  function keepPainted() {
+    for (const [taskId, unreadCount] of painted) noteRendered(taskId, unreadCount);
+  }
+
   return {
     // A reconnect is a new session: reads the old one refused are asked again.
     session: sessionOf(deviceId),
     source: () => standIn || own(),
     lastShown,
     rendered(entry) {
-      const task = ready() && tasks.find((one) => one.id === entry.taskId);
-      if (!task) return;
-      display.rendered(task, details.read().get(task.id) || null, entry.unreadCount, tasksAddress(deviceId, projectId));
+      if (!ready()) return;
+      painted.set(entry.taskId, entry.unreadCount);
+      noteRendered(entry.taskId, entry.unreadCount);
     },
     dispose() {
       disposed = true;

@@ -107,12 +107,13 @@ const {
 const { stopWatchingPresence } = await import("../src/devices.js");
 const { clearMemoryCacheRecords, DEVICES_ADDRESS, readCached, writeCached } = await import("./memoryCache.js");
 const { startFeed, stopFeed, subscribeFeed } = await import("../src/core/taskFeed.js");
+const { LONGEST_WAIT_MS } = await import("../src/core/updatePace.js");
 const { startCacheSync, stopCacheSync, syncDevice } = await import("../src/core/cacheSync.js");
 const { dispatchChangeEvent } = await import("../src/core/changeEvents.js");
 const { configureHttpManifest } = await import("../src/core/httpConnections.js");
 const { openHttpDeviceConnection } = await vi.importActual("../src/core/httpDeviceConnection.js");
 const { allDevicesOfflineText, deviceUnreachableText, devicesBlockedText } = await import("../src/core/text.js");
-const { mountInboxList, setInboxView } = await import("../src/core/inboxView.js");
+const { mountInboxList, setInboxView, unmountInboxList } = await import("../src/core/inboxView.js");
 const { initCompose, openCompose } = await import("../src/core/composeView.js");
 const { holdAppWhileNoDeviceAnswers } = await import("../src/views/gate.js");
 const { mountConnectionStatus, unmountConnectionStatus } = await import("../src/connectionStatus.js");
@@ -560,6 +561,7 @@ describe("waking recovery when the window is focused", () => {
 
 afterEach(() => {
   stopCacheSync();
+  unmountInboxList();
   unmountConnectionStatus();
   delete globalThis.RTCPeerConnection;
   stopWatchingPresence();
@@ -1360,6 +1362,8 @@ describe("per-device connections", () => {
     await flush();
 
     expect(routes.renderInbox).toHaveBeenCalledTimes(1);
+    // Its records are read together with what else landed (core/updatePace.js).
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
     expect(feed.items.map((item) => item.deviceId)).toContain("dev-a");
   });
 

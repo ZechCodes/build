@@ -35,12 +35,16 @@ import { AGENT_LINEAGE_SUPPORT_KIND } from "./agentLineageSupport.js";
 import { withFeedAgentRollups } from "./agentLineageFeedModel.js";
 import { createSnoozeClock } from "./snoozeClock.js";
 import { snapshotThreadReaders, subscribeThreadReaders } from "./syncVisibleScopes.js";
+import { freshestRosters } from "./inboxRoster.js";
+import { sameContent } from "./sameContent.js";
+import { trailingRead } from "./trailingRead.js";
+import { createPace } from "./updatePace.js";
 
 const subscribers = new Set();
 const byDevice = new Map(); // deviceId → that device's last snapshot
 const lineageSupport = new Map();
 const watchers = new Map(); // deviceId → the cache subscription behind it
-const readers = new Map(); // deviceId → the read queued or running for it
+const readers = new Map(); // deviceId → what reads its records, and how often
 let running = false; // whether startFeed has been called and not stopped
 let unwatchDevices = null;
 let unwatchReaders = null;
@@ -49,7 +53,6 @@ let unwatchReaders = null;
  *  device — a status, a diff, a conversation — moves several times a second
  *  while an agent works and says nothing about the rail, so an announcement
  *  naming one of those is not a re-read. */
-const FEED_READ_BATCH_SIZE = 64;
 const FEED_KINDS = new Set(["project-agents", "project-agents-support", "feed", "projects", "workspaces", "row", AGENT_LINEAGE_SUPPORT_KIND]);
 
 /** Subscribe to feed snapshots ({items, plans, runs, externalWorktrees,
@@ -69,6 +72,10 @@ const merged = () => {
   return mergeFeeds(displayed, App.devices.map((device) => device.id));
 };
 
+/** The devices the last delivery was merged in the order of. */
+let deliveredOrder = "";
+const deviceOrder = () => JSON.stringify(App.devices.map((device) => device.id));
+
 /** Everything in the merge that can be snoozed: the rows and their agents. */
 const feedConversations = ({ items = [], projects = [], runs = [] }) => [...items, ...projects, ...runs].flatMap((row) =>
   [row, ...[row, row.run, row.projectRoster].flatMap((holder) => holder?.agents || [])]);
@@ -84,6 +91,7 @@ onAlertsChanged(() => deliverFeed());
  *  is about a different machine now. */
 export function deliverFeed() {
   const snapshot = merged();
+  deliveredOrder = deviceOrder();
   if (running) snoozes.follow(feedConversations(snapshot));
   subscribers.forEach((fn) => fn(snapshot));
 }
@@ -144,42 +152,64 @@ function rowsOverBoard(listed, rows) {
   return [...items, ...rows.filter((row) => !named.has(entityIdOf(row)))];
 }
 
+/** What a snapshot says. When its lists were last observed is not part of it:
+ *  nothing shows that, and every pass moves it. When its rows were observed is
+ *  part only where it decides which of two rosters is shown. */
+function contentOf({ listKnowledge, ...rest }) {
+  const rosterOf = freshestRosters([...rest.items, ...rest.runs]);
+  return [
+    rest,
+    Object.entries(listKnowledge).map(([list, { present }]) => [list, present]),
+    rest.runs.map((run) => rosterOf(run.projectKey, entityIdOf(run))?.agents),
+  ];
+}
+
+/** Whether everyone has already been handed what this read found. */
+const alreadyDelivered = (deviceId, state, snapshot, namesMakers) => state.delivered
+  && deliveredOrder === deviceOrder()
+  && lineageSupport.get(deviceId) === namesMakers
+  && byDevice.has(deviceId) && sameContent(contentOf(byDevice.get(deviceId)), contentOf(snapshot));
+
+/** Read a device's records and hand the snapshot on if it says something new.
+ *  Most writes repeat what the cache already said: a pass rewrites the board
+ *  whether or not it moved (#2033). The snapshot is kept either way, for the
+ *  observation times the next read is compared by. */
 async function readDeviceOnce(deviceId, state) {
-  const changed = state.full ? null : [...state.changed.values()].slice(0, FEED_READ_BATCH_SIZE);
-  state.full = false;
-  if (changed) changed.forEach((address) => state.changed.delete(JSON.stringify(address)));
-  else state.changed.clear();
-  const { record, view, namesMakers } = await state.cache.refresh(changed);
+  const { record, view, namesMakers } = await state.cache.refresh();
   if (readers.get(deviceId) !== state) return;
   const snapshot = feedSnapshot(record, view, state.live);
   if (!snapshot) return;
+  const isKnown = alreadyDelivered(deviceId, state, snapshot, namesMakers);
   byDevice.set(deviceId, snapshot);
   lineageSupport.set(deviceId, namesMakers);
+  if (isKnown) return;
+  state.delivered = true;
   deliverFeed();
 }
 
-/** One read per device with a trailing set of dirty addresses. Repeated writes
- * to a row replace its queued address, rather than queueing device scans. */
-async function drainReads(deviceId, state) {
-  state.busy = true;
-  try {
-    do {
-      await readDeviceOnce(deviceId, state);
-    } while ((state.full || state.changed.size) && readers.get(deviceId) === state);
-  } finally {
-    state.busy = false;
+/** The one reader of a device's records. The cache keeps count of which moved,
+ *  so writes that arrive together are one read; `pace` says when. */
+function readerFor(deviceId) {
+  if (!readers.has(deviceId)) {
+    const state = { live: false, delivered: false, first: null, cache: createFeedCacheReader(deviceId) };
+    state.read = trailingRead(() => readDeviceOnce(deviceId, state));
+    state.pace = createPace(() => void state.read());
+    readers.set(deviceId, state);
   }
+  return readers.get(deviceId);
 }
 
-function readDevice(deviceId, live, address = null) {
-  const state = readers.get(deviceId) || { busy: false, full: true, changed: new Map(),
-    live: false, done: null, cache: createFeedCacheReader(deviceId) };
-  readers.set(deviceId, state);
-  state.live = state.live || live;
-  if (address?.kind) state.changed.set(JSON.stringify(address), address);
-  else state.full = true;
-  if (!state.busy) state.done = drainReads(deviceId, state);
-  return state.done;
+/** A page may be standing empty until a device has listed what it holds, so
+ *  what comes before that list, and the list itself, is read at once. */
+function hearWrite(deviceId) {
+  const { pace } = Object.assign(readerFor(deviceId), { live: true });
+  if (byDevice.get(deviceId)?.boardListed) pace.soon();
+  else pace.now();
+}
+
+function dropReader(deviceId) {
+  readers.get(deviceId)?.pace.stop();
+  readers.delete(deviceId);
 }
 
 /** Whether an announcement is one the rail is made of. An eviction names a
@@ -199,14 +229,16 @@ export function joinFeed(context) {
 
 function watchDevice(deviceId) {
   if (!running || !deviceId) return undefined;
-  if (watchers.has(deviceId)) return readers.get(deviceId)?.done;
+  if (watchers.has(deviceId)) return readers.get(deviceId)?.first;
   watchers.set(
     deviceId,
     subscribeCache({ deviceId }, (address) => {
-      if (movesTheFeed(address)) void readDevice(deviceId, true, address);
+      if (movesTheFeed(address)) hearWrite(deviceId);
     }),
   );
-  return readDevice(deviceId, false);
+  const state = readerFor(deviceId);
+  state.first = state.read();
+  return state.first;
 }
 
 /** Every device the account knows paints from its own cache — the rail is the
@@ -249,7 +281,7 @@ export function startFeed() {
 export function stopFeed() {
   watchers.forEach((unsubscribe) => unsubscribe());
   watchers.clear();
-  readers.clear();
+  [...readers.keys()].forEach(dropReader);
   running = false;
   snoozes.dispose();
   if (unwatchDevices) unwatchDevices();
@@ -263,7 +295,7 @@ export function stopFeed() {
 export function dropFeedDevice(deviceId) {
   watchers.get(deviceId)?.();
   watchers.delete(deviceId);
-  readers.delete(deviceId);
+  dropReader(deviceId);
   lineageSupport.delete(deviceId);
   if (byDevice.delete(deviceId)) deliverFeed();
 }

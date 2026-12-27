@@ -140,7 +140,11 @@ beforeEach(async () => {
   await land();
 });
 
-afterEach(() => mounts.forEach((mount) => mount.dispose()));
+afterEach(() => {
+  mounts.forEach((mount) => mount.dispose());
+  // A send can still be on its way out. It must not land in the next case's queue.
+  call.mockImplementation(() => new Promise(() => {}));
+});
 
 describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
   it("keeps a send when the first session arrives during draft flush", async () => {
@@ -307,6 +311,21 @@ describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
     expect(view.host.querySelectorAll(".chat-recovery-entry")).toHaveLength(1);
     expect(notifyError).not.toHaveBeenCalled();
     expect(view.button().disabled).toBe(false);
+  });
+
+  it("gives back the refused message's own words while an earlier one is still on its way", async () => {
+    const view = await open(name);
+    say(view, "Still going");
+    say(view, "Refused");
+    await vi.waitFor(async () => {
+      expect(listed("tasks.comment").map(([, params]) => params.body)).toEqual(["Still going", "Refused"]);
+      expect((await savedDraft())?.body).toBe("");
+    });
+    queue.refuse(1);
+    await vi.waitFor(() => expect(view.field().value).toBe("Refused"));
+    await settled();
+    expect(view.field().value).toBe("Refused");
+    expect(view.pending()).toEqual(["Still going"]);
   });
 
   it("leaves newer words alone when an earlier message is refused, and draws its retry", async () => {

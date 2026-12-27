@@ -1,4 +1,4 @@
-import { loadAlerts, onAlertsChanged } from "./alertStore.js";
+import { loadAlerts } from "./alertStore.js";
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
 import { $ } from "../dom.js";
@@ -35,6 +35,7 @@ import { followWatchedTasks } from "./watchedTaskFollower.js";
 import { createInboxTaskWatch } from "./inboxTaskWatch.js";
 import { createInboxRowActions } from "./inboxRowActions.js";
 import { createInboxClock } from "./inboxClock.js";
+import { createPace } from "./updatePace.js";
 
 let conversations = null;
 let items = [];
@@ -90,7 +91,16 @@ function resetGrouping(list) {
   list.replaceChildren();
 }
 
-function draw() {
+const pace = createPace(paintInbox);
+
+/** Draw at once: for what the user did, and for what the feed delivers, which
+ *  has already waited its turn (core/taskFeed.js). */
+function draw() { pace.now(); }
+
+/** Draw for an update nobody asked for, together with the others behind it. */
+const drawSoon = () => pace.soon();
+
+function paintInbox() {
   followInboxTasks();
   const deviceIds = App.devices.map(device => device.id);
   rowActions?.follow(deviceIds);
@@ -262,6 +272,7 @@ export function unmountInboxList() {
   // Last: putting away an open question paints its row once more.
   watchedTasks?.dispose();
   watchedTasks = null;
+  pace.stop();
   scrollByView.clear();
   clock?.dispose();
   clock = null;
@@ -326,7 +337,7 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
   mounted = true;
   environmentWatcher = followEnvironmentNavigation(() => App.devices, context => {
     environmentNavigation = context;
-    draw();
+    drawSoon();
   });
   rowActions = createInboxRowActions({ redraw: draw, taskWatch });
   conversations = createConversationInbox({
@@ -345,11 +356,10 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
     folds = saved;
     draw();
   });
-  watchedTasks = followWatchedTasks({ onChange: draw });
+  watchedTasks = followWatchedTasks({ onChange: drawSoon });
   // The account listing is a separate cache record from the feed.
   stopSubscriptions = [
-    onDevicesChanged(draw),
-    onAlertsChanged(draw),
+    onDevicesChanged(drawSoon),
     subscribeConversation(draw),
     subscribeLayout(() => { if (!paneShown("list")) conversations?.closeMenus(); }),
     subscribeFeed((next) => {

@@ -6,6 +6,13 @@ import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { comment } from "./trackerWireFixture.js";
 import { watchDatabaseWork } from "./waits.js";
 
+/** Holds back one of the records rows are made from, as a busy browser does. */
+let ruleHeld = null;
+vi.mock("../src/core/needsYouRule.js", async (original) => {
+  const rule = await original();
+  return { ...rule, readNeedsYouRule: async (deviceId) => { await ruleHeld; return rule.readNeedsYouRule(deviceId); } };
+});
+
 const DEVICE = "reconnect-device";
 const PROJECTS = ["p0", "p1", "p2"].map((id) => ({ id, projectKey: `${DEVICE}|${id}`, deviceId: DEVICE, entity_id: `owner-${id}` }));
 const UNREAD = 4;
@@ -69,6 +76,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  ruleHeld = null;
   follower.dispose();
   contexts.resetDeviceContexts();
 });
@@ -122,6 +130,24 @@ it("shows what changed while the new session's records were being read", async (
   expect(counts()).toEqual({ p1: UNREAD, p2: UNREAD });
 });
 
+it("shows what the user does to a task before the rest of the new session's records are read", async () => {
+  let release;
+  ruleHeld = new Promise((resolve) => { release = resolve; });
+  connect();
+  followAgain();
+  await idle();
+  expect(seen).toEqual([UNREAD * PROJECTS.length]);
+  await writeTasks("p0", [taskOf("p0", { status: "done", state: "closed", unread_count: 0, updated_at: "2026-12-27T01:00:00Z" })]);
+  await writeTasks("p1", [taskOf("p1", { unread_count: 0, updated_at: "2026-12-27T01:00:00Z" })]);
+  await idle();
+  expect(counts()).toEqual({ p1: 0, p2: UNREAD });
+  expect(seen).toEqual([12, 8, 4]);
+  release();
+  await idle();
+  expect(counts()).toEqual({ p1: 0, p2: UNREAD });
+  expect(new Set(seen)).toEqual(new Set([12, 8, 4]));
+});
+
 it("drops a project the Inbox no longer lists at once, also while a connection opens", async () => {
   connect();
   followAgain();
@@ -135,4 +161,28 @@ it("empties with the cache, also while a connection opens", async () => {
   await cache.wipeCache();
   await idle();
   expect(follower.entries()).toEqual([]);
+});
+
+it("says nothing of a pass that writes the same facts again, and tells of a count that moved", async () => {
+  await writeTasks("p0", [taskOf("p0")]);
+  await writeTimelineTask("p2");
+  await cache.writeCached(at("", "projects"), PROJECTS);
+  await idle();
+  expect(seen).toEqual([]);
+  await writeTasks("p0", [taskOf("p0", { unread_count: UNREAD + 1, updated_at: "2026-12-27T01:00:00Z" })]);
+  await idle();
+  expect(seen).toEqual([UNREAD * PROJECTS.length + 1]);
+});
+
+it("still notes a painted count when its records are written again behind the paint", async () => {
+  const { taskWatchIntentAddress } = await import("../src/core/taskReadOrder.js");
+  const noted = async () => (await cache.readCached(taskWatchIntentAddress({ deviceId: DEVICE, projectId: "p0" }, "task-p0")))?.value.task_unread_display?.inbox?.total;
+  const painted = follower.entries().find(({ projectId }) => projectId === "p0");
+  // The count has to be new for there to be anything to note.
+  expect(await noted()).toBeUndefined();
+  await writeTasks("p0", [taskOf("p0")]);
+  follower.renderEntry(painted, () => "");
+  await idle();
+  expect(seen).toEqual([]);
+  expect(await noted()).toBe(UNREAD);
 });

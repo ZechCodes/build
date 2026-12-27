@@ -736,7 +736,7 @@ describe("a pass racing the wire", () => {
       answerProjects();
       await settle();
 
-      expect(rail.agentsOf("run-1")).toEqual(["ag-1", "ag-2"]);
+      await vi.waitFor(() => expect(rail.agentsOf("run-1")).toEqual(["ag-1", "ag-2"]));
     } finally {
       rail.stop();
     }
@@ -759,7 +759,7 @@ describe("a pass racing the wire", () => {
       await settle();
 
       expect(await agentsOf("run-1")).toEqual(["ag-2"]);
-      expect(rail.agentsOf("run-1")).toEqual(["ag-2"]);
+      await vi.waitFor(() => expect(rail.agentsOf("run-1")).toEqual(["ag-2"]));
     } finally {
       rail.stop();
     }

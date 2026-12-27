@@ -682,7 +682,8 @@ const sourceFingerprintParts = {
   // #403: openProjectWorkspaces opens the Workspaces settings section through projectWorkspacesRoute. Navigation only; RPC call sites and params are unchanged.
   // #425: redraws from the alert cache; no RPC edge changed.
   // #647 inboxView.js: openProjectPage goes to the project's own page through the toolbar's projectReturnTarget; no RPC or mutation dispatch.
-  "core/inboxView.js": ["743da464", "07c6dde5", "26d129af", "e16d7823", "7d98320b", "1e370573", "a7a39dfc", "e79990f2"],
+  // #2033: updates nobody asked for are drawn together through updatePace; no RPC or mutation dispatch.
+  "core/inboxView.js": ["f332f454", "78232345", "521bb7cc", "54c1ce61", "f0cfc534", "d3f9834d", "482957d4", "4edf9e7b"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
@@ -965,7 +966,8 @@ const sourceFingerprintParts = {
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
   "core/voiceAgent/wss.js": ["e4570444", "3159a04b", "b0248793", "908ee291", "225d8fc5", "0fb12858", "8d68fdfa", "eff0ace9"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
-  "core/watchedTaskFollower.js": ["a32752be", "511d3dd4", "3fe5a783", "e1817d9c", "be0afaad", "15cb4eb8", "da60949f", "535e7aac"],
+  // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
+  "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.
   // #647 watchSetting.js: the levels note uses the shared level names; no RPC or mutation dispatch.

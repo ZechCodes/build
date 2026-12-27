@@ -20,6 +20,9 @@ AT_ONCE, A_WORD = .3, .25   # Nobody answers a question sooner than this, and ea
 def words_of(text): return figures(folded(text)).split()
 
 
+def sentences(spoken): return re.split(r"(?<=[.!?:…])\s+", spoken.strip())
+
+
 @functools.lru_cache(4096)
 def alike(word, other):
     """Parakeet writes "sink" for "Sync" and "corey" for "Quarry"."""
@@ -81,7 +84,7 @@ class Echo:
 
     def may_come(self, words, said, end, spoken, since):
         """After the voice has ended, only its last words can still come in, and what repeats a question may be the answer."""
-        last = re.split(r"(?<=[.!?:])\s+", spoken.strip())[-1]
+        last = sentences(spoken)[-1]
         if last.endswith("?") and end > len(said) - len(words_of(last)): in_time = end >= len(said) - 1 and since <= AT_ONCE + A_WORD * len(words)
         else: in_time = True
         if not in_time or since + (len(said) - end) * PLAYS > LATEST: return False
@@ -94,7 +97,7 @@ class Echo:
         heard, said = text.split(), words_of(spoken)
         if len(heard) <= WHOLE or not said: return text
         begins = [0]
-        for sentence in re.split(r"(?<=[.!?:])\s+", spoken.strip()): begins.append(begins[-1] + len(words_of(sentence)))
+        for sentence in sentences(spoken): begins.append(begins[-1] + len(words_of(sentence)))
         best, own = 0, text
         for n in range(WHOLE, len(heard)):
             for ours, rest, after in ((heard[:n], heard[n:], len(heard) - n), (heard[-n:], heard[:-n], 0)):

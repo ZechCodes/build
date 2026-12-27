@@ -95,6 +95,11 @@ class Around(unittest.TestCase):
         for text, since in (("no only tell the build agent to run the tests", 3.0), ("yes the build agent to lint the tests", .8), ("yes run the tests", .5)):
             self.assertEqual(self.own(text, asked, since), text)
 
+    def test_ours_begin_after_a_sentence_that_was_cut_off(self):
+        """The user's question came in on top of the end of it, and voice took all of it for the question."""
+        spoken = "One is about picking a new logo for the Harbor Site,… And the other is about deleting old snapshots for the Tundra Backup."
+        self.assertEqual(self.own("and the other is about deleting old snapshots which tasks are in review", spoken, 1.0), "which tasks are in review")
+
     def test_nothing_was_said(self): self.assertEqual(self.own("tell builds agent to run the tests", ""), "tell builds agent to run the tests")
 
 

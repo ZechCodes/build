@@ -1,8 +1,9 @@
 """Words that make no sense, in whole conversations: `python -m unittest test_unclear`."""
 import unittest
 
+import echo as E
 from stand_ins import Conversation
-from unclear import DIDNT_CATCH
+from unclear import BOTH_TALKED, DIDNT_CATCH
 
 
 class Unclear(Conversation):
@@ -55,6 +56,36 @@ class Unclear(Conversation):
         await self.hear_noise("Heavy rain across the north.", "She left on the train.", "The final winter penalty.")
         self.assertEqual(self.helpers.spoken, ["Which project do you mean?", DIDNT_CATCH])
         self.assertNotIn("send_instruction", self.called())
+
+
+class BothTalked(Conversation):
+    """The user talked while voice did, and only the end of it wasn't lost."""
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        E.LATEST = 60
+        self.replies |= {"What is there": "The other is about deleting old snapshots.", "reviews for backup": "Got it.", "Which tasks": "Two of them are.",
+                         "Which one": "Do you mean the red shelf or the blue shelf?", "Paper Mill please": "Paper Mill it is."}
+        await self.ask("What is there?")
+
+    async def test_voice_asks_for_it_again(self):
+        await self.ask("the other is about deleting old snapshots and reviews for backup")
+        self.assertEqual((self.helpers.spoken[-1], len(self.helpers.read)), (BOTH_TALKED, 1))
+        await self.ask("Which tasks are in review?")
+        self.assertEqual(self.helpers.spoken[-1], "Two of them are.")
+
+    async def test_voice_does_not_ask_that_twice_in_a_row(self):
+        await self.ask("the other is about deleting old snapshots and reviews for backup")
+        await self.ask("sorry we were both talking and reviews for backup")
+        self.assertNotEqual(self.helpers.spoken[-1], BOTH_TALKED)
+
+    async def test_a_request_that_is_whole_is_dealt_with(self):
+        await self.ask("the other is about deleting old snapshots which tasks are in review?")
+        self.assertEqual(self.helpers.spoken[-1], "Two of them are.")
+
+    async def test_an_answer_to_a_question_is_one(self):
+        await self.ask("Which one do you mean?")
+        await self.ask("do you mean the red shelf or the blue shelf Paper Mill please")
+        self.assertEqual(self.helpers.spoken[-1], "Paper Mill it is.")
 
 
 if __name__ == "__main__": unittest.main()

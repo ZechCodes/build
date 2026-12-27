@@ -93,5 +93,19 @@ class Position(unittest.TestCase):
         self.assertEqual(voice.said().split()[-1], "Site,")
         self.assertEqual(voice.maybe_said().split()[-1], "Quarry")
 
+    def test_an_echo_may_be_further_while_the_sentence_is_still_being_made(self):
+        """How long it will be is a guess then. This one was said in 5.3 s and not in 7.7, and its own echo stopped it here."""
+        voice, text = self.voice(.35), "One is about picking a new logo for the Harbor Site, and the other is about deleting old snapshots for Tundra Backup."
+        voice.lately[0].text, voice.lately[0].whole, voice.lately[0].sound.samples = text, False, 4 * RATE
+        self.assertIn("Site, and the other is", voice.maybe_said())
+        self.assertNotIn("other", voice.said())
+
+    def test_an_echo_is_told_where_a_sentence_was_cut_off(self):
+        voice = self.voice(.5)
+        cut = V.Saying("And the other is", Made(1))
+        cut.out, voice.lately = "And the", [cut, *voice.lately]
+        self.assertTrue(voice.maybe_said().startswith("And the… On The Beast"))
+        self.assertTrue(voice.said().startswith("And the On The Beast"))
+
 
 if __name__ == "__main__": unittest.main()

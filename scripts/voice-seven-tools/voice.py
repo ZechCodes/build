@@ -9,6 +9,7 @@ from transcript import words_of
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
 LEAD = 3   # Blocks of silence before a reply. The app plays the first block as soon as it has it, so what is late falls into these, and the speech model gets ahead.
 SOON = .5  # Seconds by which that guess, and the time at which a word is played, may be out.
+QUICK = 25 # The most. Our own echo is looked for in what this may have reached: one that was looked for too early stopped the reply.
 FAR = 1.0  # The same for our own echo. In a list of ten seconds the guess was up to .75 s behind.
 
 
@@ -19,10 +20,10 @@ class Saying:
         self.request = None   # What the user asked that this belongs to.
         self.out = None       # What was played of it before it was cut off.
 
-    def heard(self, turn, samples):
+    def heard(self, turn, samples, pace=PACE):
         """The words of this sentence that were heard when `samples` of `turn` were."""
         if self.turn is not turn: return self.text if self.whole else ""
-        length = self.sound.samples if self.whole else max(self.sound.samples, len(self.text) / PACE * RATE)
+        length = self.sound.samples if self.whole else max(self.sound.samples, len(self.text) / pace * RATE)
         share = (samples - self.at) / length if length else 1
         if share > .97: return self.text
         reached = max(0, int(share * len(self.text)))
@@ -46,15 +47,15 @@ class Voice:
     def busy(self): return bool(self.line.turn or self.waiting or self.now)
 
     def maybe_said(self):
-        """What an echo may have of what was said."""
-        return self.said(within=FAR)
+        """What an echo may have of what was said. A sentence that was cut off ends in "…", so the next one is known to begin there."""
+        return self.said(within=FAR, pace=QUICK, cut="…")
 
-    def said(self, last=False, within=SOON):
+    def said(self, last=False, within=SOON, pace=PACE, cut=""):
         """What has been said lately, up to the words that are being played. `last`: only for the last request that got a reply."""
         turn, played = self.line.turn, self.so_far(within)
         def words(saying):
-            if saying.out is not None and not last: return saying.out
-            return saying.heard(turn, played) if turn else saying.text
+            if saying.out is not None and not last: return saying.out and saying.out + cut
+            return saying.heard(turn, played, pace) if turn else saying.text
         return " ".join(words(saying) for saying in self.lately if not last or saying.request is self.lately[-1].request)
 
     def so_far(self, within=SOON):

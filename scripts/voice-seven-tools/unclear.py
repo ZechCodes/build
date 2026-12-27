@@ -8,6 +8,8 @@ import re
 import dory_words as D
 
 DIDNT_CATCH = "I didn't catch that."
+BOTH_TALKED = "Sorry, we were both talking. What did you say?"
+A_REST = 6    # So few words may be all that is left of a request.
 ANSWERS = 2   # So many times in a row what the user says may belong to a clear request: what it should say, and who it is for.
 # Dory says that it doesn't understand, or asks for just anything.
 LOST = re.compile(r"\bnot sure (?:I|what|which|who)\b|\b(?:don['’]t|didn['’]t|do not|did not) (?:quite )?(?:understand|catch|follow)\b|\btell me more\b|\b(?:clarify|rephrase)\b"
@@ -20,6 +22,11 @@ class Unclear:
     def begin(self, r):
         r.clear = D.is_clear(r.text) or r.answers and self.answers > 0
         self.answers = ANSWERS if D.is_clear(r.text) else self.answers - 1 if r.clear else 0
+
+    def only_a_rest(self, r):
+        """Voice was talking too: these words came in right after its own, and they ask for nothing. The beginning of them was lost."""
+        after_ours = r.own != r.raw and r.raw.endswith(r.own)
+        return after_ours and not r.clear and not r.answers and not self.asked and len(r.own.split()) <= A_REST
 
     def one_too_many(self, r, sentence):
         if not self.asked or r.tried and not r.refused or r.by_app: return False

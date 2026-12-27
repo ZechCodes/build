@@ -30,7 +30,7 @@ from line import Line
 from own_words import speaks_of, theirs
 from pointing import Pointing
 from transcript import words_of
-from unclear import Unclear
+from unclear import BOTH_TALKED, Unclear
 from voice import Voice
 from which import about, called, in_speech, picked, question, undecided
 
@@ -513,6 +513,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         if r.runs > 1: return self.open_as_well(r)
         if sent := self.after_reading_back(r): return sent
         if r.back: return self.take_back(r)
+        if self.unclear.only_a_rest(r): return self.say_itself(r, BOTH_TALKED)
         if shown := self.about_screen(r) or self.make_sense_of(r): return shown
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))

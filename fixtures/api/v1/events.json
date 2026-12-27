@@ -245,7 +245,7 @@
               "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
               "reader": {
                 "agent_id": "project-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
-                "name": "Project agent",
+                "name": "build Bot",
                 "read_at": "2026-09-19T10:12:00Z"
               },
               "comment_ids": [

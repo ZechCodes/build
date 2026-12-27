@@ -86,7 +86,7 @@
       "readers": [
         {
           "agent_id": "project-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
-          "name": "Project agent",
+          "name": "build Bot",
           "read_at": null
         },
         {

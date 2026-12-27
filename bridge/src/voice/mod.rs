@@ -1,5 +1,6 @@
 //! Private, bounded voice streams with no application dispatch or agent state.
 
+mod abilities;
 mod announcement;
 mod config;
 mod controls;
@@ -10,6 +11,7 @@ mod missed;
 mod output;
 mod page_clock;
 mod passed_over;
+mod pending_calls;
 mod plain_json;
 mod slot;
 mod starting_map;
@@ -23,6 +25,8 @@ mod end_turn_tests;
 mod ignored_speech;
 #[cfg(test)]
 mod missed_speech;
+#[cfg(test)]
+mod own_calls_tests;
 #[cfg(test)]
 mod result_budget_tests;
 #[cfg(test)]
@@ -48,6 +52,7 @@ use tokio::time::{sleep_until, timeout, Instant};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use uuid::Uuid;
 
+use abilities::Abilities;
 use announcement::Announcement;
 use config::VoiceConfig;
 use controls::Controls;
@@ -56,12 +61,13 @@ use endpoint::Endpoint;
 use output::Output;
 use page_clock::PageClock;
 use passed_over::Ignored;
+use pending_calls::{PendingCalls, Withdrawn};
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
 use starting_map::StartingMap;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
-use tools::{PendingCalls, ToolCall, ToolResult, MAX_OPEN_CALLS, TOOL_WORK_BUDGET_MS};
+use tools::{ToolCall, ToolResult, MAX_OPEN_CALLS, TOOL_WORK_BUDGET_MS};
 use uplink::{Arrival, Rate, Uplink};
 use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_SAMPLES};
 
@@ -304,7 +310,7 @@ struct Flow {
 }
 
 impl Flow {
-    fn new(ready: i64) -> Self {
+    fn new(ready: i64, abilities: Abilities) -> Self {
         let now = Instant::now();
         Self {
             ready,
@@ -313,7 +319,7 @@ impl Flow {
             cut: None,
             heartbeat: now,
             output: Output::new(),
-            calls: PendingCalls::default(),
+            calls: PendingCalls::new(abilities.owns_calls),
             controls: Controls::new(),
         }
     }
@@ -484,7 +490,7 @@ impl Flow {
         self.controls.next_hold(generation)?;
         if held {
             self.local_cut(peer, input, provider, turn, samples).await?;
-            self.retire_through(peer, u64::MAX).await?;
+            send_retirements(peer, self.calls.drop_all(), "cancelled").await?;
             provider.withdraw_answer();
             end_wait(input, provider).await?;
         } else if turn != 0 || samples != 0 {
@@ -495,7 +501,9 @@ impl Flow {
             .current_interruption()
             .or_else(|| provider.interruption_for(self.output.latest_turn()));
         if let Some(active) = active {
+            let turn = active.turn;
             self.retire(peer, input, active, 0).await?;
+            self.end_calls(peer, input, turn).await?;
         }
         if !held {
             peer.send(ServerFrame::Resumed {
@@ -657,19 +665,31 @@ impl Flow {
         if active.turn <= self.controls.retired_turn {
             return Ok(());
         }
-        self.silence_turn(peer, active.turn).await?;
+        self.silence_turn(peer, input, active.turn).await?;
         truncate(peer, input, &active, samples).await
     }
 
-    /// Pass on nothing more of a turn: no sound, and no calls.
+    /// Pass on nothing more of what a turn says. Its calls end with it, unless
+    /// the program looks after them itself.
     async fn silence_turn<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
         turn: u64,
     ) -> Result<(), Failure> {
         self.controls.retired_turn = turn;
         self.output.discard_through(turn);
-        self.retire_through(peer, turn).await
+        withdraw(peer, input, self.calls.silence_through(turn)).await
+    }
+
+    /// End the calls of the turns up to this one, whoever looks after them.
+    async fn end_calls<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        turn: u64,
+    ) -> Result<(), Failure> {
+        withdraw(peer, input, self.calls.end_through(turn)).await
     }
 
     /// Stop the turn a call belongs to. A model carries on from any answer, and
@@ -688,7 +708,8 @@ impl Flow {
         };
         let sent = self.output.sent_prefix(active.turn);
         let said = self.output.said(active.turn, sent);
-        self.silence_turn(peer, active.turn).await?;
+        self.silence_turn(peer, input, active.turn).await?;
+        self.end_calls(peer, input, active.turn).await?;
         self.controls.ended_turn = active.turn;
         peer.check()?;
         input.truncate(&active, said).await?;
@@ -725,7 +746,7 @@ impl Flow {
                     // been sent nothing since.
                     return self.retire(peer, input, interruption, 0).await;
                 }
-                self.silence_turn(peer, interruption.turn).await?;
+                self.silence_turn(peer, input, interruption.turn).await?;
                 peer.send(ServerFrame::Cut {
                     turn: interruption.turn,
                 })
@@ -742,18 +763,14 @@ impl Flow {
                 response_id,
                 call_ids,
             } => {
-                send_retirements(
-                    peer,
-                    self.calls.retire_cancelled(turn, &response_id, &call_ids),
-                    "cancelled",
-                )
-                .await
+                let withdrawn = self.calls.retire_cancelled(turn, &response_id, &call_ids);
+                withdraw(peer, input, withdrawn).await
             }
             ProviderEvent::ResultsTooLong => peer.notify(ServerFrame::ResultsTooLong).await,
             ProviderEvent::Finished {
                 turn,
                 cancelled: true,
-            } => self.retire_through(peer, turn).await,
+            } => withdraw(peer, input, self.calls.silence_through(turn)).await,
             ProviderEvent::Ignored(Ignored { id, spoken }) => {
                 peer.notify(ServerFrame::SpeechIgnored { id, spoken }).await
             }
@@ -798,7 +815,7 @@ impl Flow {
         provider: &mut ProviderOutput,
         call: ToolCall,
     ) -> Result<(), Failure> {
-        if self.controls.held || call.turn <= self.controls.retired_turn {
+        if self.controls.held || !self.calls.takes(&call) {
             return Ok(());
         }
         self.calls.open(&call, Instant::now())?;
@@ -812,14 +829,6 @@ impl Flow {
             incomplete: provider.missed.mark_call(),
         })
         .await
-    }
-
-    async fn retire_through<S: VoiceSocket, F: Fn() -> bool>(
-        &mut self,
-        peer: &mut Peer<'_, S, F>,
-        turn: u64,
-    ) -> Result<(), Failure> {
-        send_retirements(peer, self.calls.retire_through(turn), "cancelled").await
     }
 
     async fn play<S: VoiceSocket, F: Fn() -> bool>(
@@ -870,7 +879,7 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     output: &mut ProviderOutput,
     ready: i64,
 ) -> Result<(), Failure> {
-    let mut flow = Flow::new(ready);
+    let mut flow = Flow::new(ready, input.abilities());
     loop {
         peer.check()?;
         if output.missed.must_tell() {
@@ -913,6 +922,20 @@ async fn at(deadline: Option<Instant>) {
         Some(deadline) => sleep_until(deadline).await,
         None => std::future::pending().await,
     }
+}
+
+/// Have the page drop these calls. It still says how each one ended, which a
+/// program that looks after its calls is told.
+async fn withdraw<S: VoiceSocket, F: Fn() -> bool>(
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    withdrawn: Withdrawn,
+) -> Result<(), Failure> {
+    send_retirements(peer, withdrawn.shown, "cancelled").await?;
+    for call_id in withdrawn.unseen {
+        input.tool_result(ToolResult::interrupted(call_id)).await?;
+    }
+    Ok(())
 }
 
 async fn send_retirements<S: VoiceSocket, F: Fn() -> bool>(

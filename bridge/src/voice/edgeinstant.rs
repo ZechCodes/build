@@ -17,6 +17,7 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
+use super::abilities::Abilities;
 use super::announcement::{Announcement, Prompting};
 use super::endpoint::{Endpoint, ProviderStream};
 use super::heard::Heard;
@@ -104,6 +105,7 @@ pub struct ProviderInput {
     sent_samples: u64,
     /// How much had been sent when the microphone last gave anything.
     heard_samples: u64,
+    abilities: Abilities,
 }
 
 pub struct ProviderOutput {
@@ -160,6 +162,7 @@ async fn connect_and_configure(
         takes_map: !schema.is_empty(),
         sent_samples: 0,
         heard_samples: 0,
+        abilities: Abilities::default(),
     };
     let mut output = ProviderOutput {
         socket: stream,
@@ -180,13 +183,17 @@ async fn connect_and_configure(
         heard: Heard::new(None),
         overflowed: false,
     };
-    output.heard = Heard::new(verify_created(&output.next_text().await?)?);
-    input.send(provider_setup(&schema)?).await?;
+    let created = verify_created(&output.next_text().await?)?;
+    output.heard = Heard::new(created.frame_ms);
+    input.abilities = created.abilities;
+    input
+        .send(provider_setup(&schema, created.abilities)?)
+        .await?;
     verify_configured(&output.next_text().await?, &schema)?;
     Ok((input, output))
 }
 
-fn provider_setup(schema: &[Value]) -> Result<Value, ProviderError> {
+fn provider_setup(schema: &[Value], abilities: Abilities) -> Result<Value, ProviderError> {
     let mut setup = json!({
         "type":"session.update",
         "session":{
@@ -198,6 +205,9 @@ fn provider_setup(schema: &[Value]) -> Result<Value, ProviderError> {
         setup["session"]["tool_timeout_seconds"] = json!(EDGEIN_RESULT_TIMEOUT_SECS);
         setup["session"]["max_tool_result_tokens"] = json!(EDGEIN_RESULT_TOKENS);
         setup["session"]["instructions"] = json!(instructions(None)?);
+    }
+    if abilities.any() {
+        setup["session"]["build"] = json!(abilities);
     }
     Ok(setup)
 }
@@ -228,6 +238,10 @@ fn upgrade_error(error: SocketError) -> ProviderError {
 }
 
 impl ProviderInput {
+    pub(super) fn abilities(&self) -> Abilities {
+        self.abilities
+    }
+
     /// What the microphone gave.
     pub async fn send_audio(&mut self, pcm: &[u8]) -> Result<(), ProviderError> {
         self.append(pcm).await?;
@@ -700,12 +714,25 @@ impl Turn {
     }
 }
 
-/// How long the server's frames are, if it says so.
-fn verify_created(text: &str) -> Result<Option<u64>, ProviderError> {
+/// What the server says of itself before anything is asked of it.
+struct Created {
+    /// How long its frames are, if it says so.
+    frame_ms: Option<u64>,
+    abilities: Abilities,
+}
+
+fn verify_created(text: &str) -> Result<Created, ProviderError> {
     require(kind(text)? == "session.created")?;
     let event: Setup<'_> = decode(text)?;
     verify_formats(&event.session)?;
-    event.session.edgeinstant.map(Frames::length_ms).transpose()
+    Ok(Created {
+        frame_ms: event
+            .session
+            .edgeinstant
+            .map(Frames::length_ms)
+            .transpose()?,
+        abilities: event.session.build,
+    })
 }
 
 fn verify_configured(text: &str, schema: &[Value]) -> Result<(), ProviderError> {
@@ -784,6 +811,8 @@ struct Session<'a> {
     tool_timeout_seconds: Option<f64>,
     max_tool_result_tokens: Option<u64>,
     edgeinstant: Option<Frames>,
+    #[serde(default)]
+    build: Abilities,
 }
 
 #[derive(Deserialize)]

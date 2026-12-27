@@ -19,7 +19,8 @@ MESSAGE = re.compile(rf"{LEAD}(?:(?:tell|ask|message) (?P<told>{WHO}) {WHAT}|let
                      rf"|(?:send|write|leave) (?:{A_NOTE} to (?P<to>{WHO})|(?P<sent>{WHO}) {A_NOTE}) {SAYING})", re.I)
 AND_TELL = re.compile(rf"\b(?:and|then|also) (?:(?:then|also|please) )*(?:tell|ask|message) (?P<told>{WHO}) {WHAT}", re.I)
 # A message was asked for, but not what it should say.
-NO_MESSAGE = re.compile(r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:send|write|leave) (?:a |an? new |another )?(?:message|note) to "
+ASKED_FOR = r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:send|write|leave) (?:a |an? new |another )?(?:message|note)"
+NO_MESSAGE = re.compile(rf"{ASKED_FOR} to "
                         r"(?!.*\b(?:that|saying|say|about|ask|asking|telling)\b)(?P<to>[\w'-]+(?: [\w'-]+){0,2})\W*", re.I)
 
 # Just a name, as in "To Mira." It can't be told from a message, so it only counts as the answer to a question, once the user has said what to send.
@@ -64,6 +65,23 @@ def given(found): return next(filter(None, found.groupdict().values()), "") if f
 
 
 def is_message(words): return bool(MESSAGE.match(in_line(words)))
+
+
+def only_wants_one(words):
+    """Is this only that a message should be sent, perhaps with who to?"""
+    return re.fullmatch(ASKED_FOR, in_line(words), re.I) or NO_MESSAGE.fullmatch(in_line(words))
+
+
+def only_names(words, agent):
+    """Is this only who a message is for, as in "To Mira"? "Someone" is nobody yet."""
+    words = in_line(words)
+    found = NO_MESSAGE.fullmatch(words) or ONLY_A_NAME.fullmatch(words)
+    return bool(found) and letters(found[found.lastgroup]) in (letters(agent), "someone", "somebody")
+
+
+def says_nothing(text, agent, words):
+    """Is this message only who it is for, or that one should be sent? `words`: what the user said, who may ask an agent to send a message."""
+    return only_names(text, agent) or bool(re.fullmatch(ASKED_FOR, in_line(text), re.I)) and not is_message(words)
 
 
 def name_in(phrase, side):

@@ -177,7 +177,7 @@ class Pointing(Conversation):
         self.assertEqual(len(self.changes()), 2)
 
     async def test_a_name_that_begins_like_a_verb_is_no_message(self):
-        self.replies |= {"Send a message": "What should I send?", "To Relay": 'send("Relay fixer", "Hello.")', "not_asked": "What should I tell Relay fixer?"}
+        self.replies |= {"Send a message": "What should I send?", "To Relay": 'send("Relay fixer", "Hello.")', "has not said what": "What should I tell Relay fixer?"}
         await self.ask("Send a message.")
         await self.ask("To Relay fixer.")
         self.assertEqual(self.changes(), [])

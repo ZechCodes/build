@@ -1146,6 +1146,17 @@ class DoryModeTest(Conversation):
         await self.ask("That the key changed.")
         self.assertEqual(self.sent(), [("Relay fixer", "The key changed.")])
 
+    async def test_only_who_a_message_is_for_is_not_a_message(self):
+        self.answers["send_instruction"] = self.SENT
+        for words in ("To Relay fixer.", "Send a message.", "Relay fixer", "What should I send?", "Hello there."):
+            self.replies |= {"Send a message": "What should I send?", "To Relay": f'send("Relay fixer", "{words}")', "has not said what": "What should I tell it?"}
+            await self.ask("Send a message.")
+            await self.ask("To Relay fixer.")
+            self.assertEqual((self.sent(), self.helpers.spoken[-1]), ([], "What should I tell it?"), words)
+        self.replies |= {"That the key": 'send("Relay fixer", "The key changed.")'}
+        await self.ask("That the key changed.")
+        self.assertEqual(self.sent(), [("Relay fixer", "The key changed.")])
+
     async def test_what_a_named_agent_does_or_says_is_looked_up_at_once(self):
         self.answers |= {"status": {"rows": [AGENT], "total": 1}, "recent_messages": {"messages": [{"text": "Done."}]}}
         self.replies["Result of read"] = "It's running the tests."

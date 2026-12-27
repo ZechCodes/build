@@ -890,10 +890,10 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             for put_right in (self.by_screen, self.by_question, self.by_words, self.by_loudness): put_right(r, call)   # The IDs aren't for Dory.
         self.memory.calls.append(call)
         reply.lines.append(call.line)
+        if tool == "send_message" and arguments and self.says_nothing(r, call): call.instead = NO_MESSAGE
         if call.instead: pass
         elif arguments is None: call.instead = refusal(line)
         elif tool == "say": self.say_now(r, call)
-        elif tool == "send_message" and whom.NO_MESSAGE.fullmatch(whom.in_line(r.text)): call.instead = NO_MESSAGE
         elif first and tool == "read" and self.wants_message(r):
             self.note("not_looked_up", tool=tool)
             call.instead = A_MESSAGE
@@ -903,6 +903,13 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             call.task = self.start(self.perform_with(call, spare) if spare else self.perform(call))
         self.words("called", tool=call.name, line=line, arguments=call.arguments, refused=None if call.instead == SAID else call.instead)
         return call
+
+    @staticmethod
+    def says_nothing(r, call):
+        """The user has only said that they want to send a message, or who to."""
+        message, agent = (str(call.arguments.get(name, "")) for name in ("message", "agent"))
+        only_who = r.answers and whom.only_wants_one(r.before) and whom.only_names(r.text, agent)
+        return only_who or whom.NO_MESSAGE.fullmatch(whom.in_line(r.text)) or whom.says_nothing(message, agent, r.text)
 
     def say_now(self, r, call):
         call.instead = SAID

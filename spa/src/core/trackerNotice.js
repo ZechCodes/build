@@ -158,7 +158,9 @@ function assignmentAction(operation, task, line, context) {
 
 function assignmentActor(sender) {
   if (!sender?.id) return "";
-  return { kind: "agent", agent_id: sender.id, name: sender.name };
+  // Older assignments carry the project even when the sender has no saved name.
+  const projectName = sender.owner?.kind === "project" ? sender.owner.name : undefined;
+  return { kind: "agent", agent_id: sender.id, name: sender.name, projectName };
 }
 
 function verdictActor(body, taskId, commentId) {

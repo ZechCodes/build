@@ -125,6 +125,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
+  sessionStorage.clear();
   document.body.innerHTML = '<div id="pane"></div><div id="page"></div>';
   mounts = [];
   queue = writeQueue();
@@ -294,7 +295,11 @@ describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
   it("gives a refused message back to an empty box, beside its notice", async () => {
     const view = await open(name);
     say(view, "Please save this");
-    await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
+    await vi.waitFor(async () => {
+      expect(listed("tasks.comment").map(([, params]) => params.body)).toEqual(["Please save this"]);
+      expect((await savedDraft())?.body).toBe("");
+    });
+    expect(view.field().value).toBe("");
     queue.refuse(0);
     await vi.waitFor(() => expect(view.field().value).toBe("Please save this"));
     expect(view.pending()).toEqual([]);

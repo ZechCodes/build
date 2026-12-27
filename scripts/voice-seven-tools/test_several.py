@@ -1,7 +1,7 @@
 import unittest
 
 from build_side import Side
-from several import Agent, group, how_it_went, who_for
+from several import Agent, group, how_it_went, says_told, who_for
 from stand_ins import Conversation
 
 ROWS = [{"id": f"agent-{n}", "name": name, "project": "Pear", "device": "Workshop", "status": status}
@@ -28,6 +28,11 @@ class Words(unittest.TestCase):
     def test_what_they_should_do_says_nothing_of_who_they_are(self):
         for words, who in {"Tell every robot to save their work.": "Tell every robot", "Tell all agents that are working to stop.": "Tell all agents that are working"}.items(): self.assertEqual(who_for(words), who)
         for words in ("Tell all of them to stop if they are working.", "Let the agents know that work is over."): self.assertEqual(who_for(words), words)
+
+    def test_whom_a_sentence_says_was_told(self):
+        for words, is_one in {"I've told Mira.": True, "I've told Shop sign and Mira to stop.": True, "I've sent that to Mira.": True, "I've told Shop sign that Mira is done.": False, "I've asked Shop sign to help Mira.": False,
+                              "I've told Shop sign about Mira's task.": False, "I've told Miranda.": False}.items():
+            self.assertEqual(says_told(words, "Mira"), is_one, words)
 
     def test_how_it_went(self):
         a, b, c = map(Agent, "ABC")
@@ -126,6 +131,15 @@ class InAConversation(Conversation):
         self.replies |= {"Tell Paper": send("Paper Mill"), "Result of send": "I've told Paper Mill.", "Nothing has been sent": "I couldn't send it."}
         await self.ask("Tell Paper Mill to stop.")
         self.assertEqual((self.helpers.spoken, self.facts("corrected")), (["I couldn't send it."], [{"why": "claimed"}]))
+
+    async def test_somebody_else_isnt_said_to_know(self):
+        """Dory has sent it to the one that was named, does more, and then speaks of two."""
+        self.answers["create_task"] = {"task": "#3 Fix the footer", "project": "Pear"}
+        self.replies |= {"Which agents": SEARCH, "Result of search": "Paper Mill, Shop sign and Mira.",
+                         "Tell Paper": f"{send('Paper Mill')}\ncreate(\"Fix the footer.\")", "Result of create": "I've told Paper Mill and Shop sign, and created the task."}
+        await self.ask("Which agents are working in Pear?")
+        await self.ask("Tell Paper Mill to stop and create a task to fix the footer.")
+        self.assertEqual((self.told(), self.helpers.spoken[-1]), (["Paper Mill"], "I've sent that to Paper Mill."))
 
     async def test_a_change_that_failed_isnt_claimed(self):
         self.answers["create_task"] = {"error": "failed"}

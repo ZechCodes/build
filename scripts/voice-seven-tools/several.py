@@ -7,7 +7,7 @@ import re
 from typing import NamedTuple
 
 import whom
-from build_side import NOUNS, letters
+from build_side import NOUNS, identity, letters
 from dory_words import claims, counted
 from which import in_speech
 from withdrawal import is_unsure, was_done
@@ -17,6 +17,7 @@ ONLY_ONE = re.compile(r"\b(?:one|any\w*|some\w*|either|whichever|who|whoever)\b"
 EVERYONE = re.compile(r"\b(?:all|every\w*|each|both|them)\b", re.I)
 BUSY, IDLE = re.compile(r"\b(?:working|busy|running|active)\b", re.I), re.compile(r"\b(?:idle|free|inactive|sleeping)\b", re.I)
 DEPENDS = re.compile(r"\b(?:if|when|unless|while|who\w*|that|which|ones?)\b", re.I)
+TOLD = re.compile(r"\b(?:told|asked|informed|notified|messaged|let|(?:sent|passed|forwarded)\b.*? to)\b(.*?)(?=\b(?:that|to|if|about|know|with|for)\b|$)")    # Whom, in "I've told them to stop."
 THE_END = ("declined", "denied", "interrupted", "request_limit")   # After these nobody else is told.
 MOST_NAMES = 5      # More than that are counted.
 SHORTLY = 1.0       # How long to wait for what Build says of the others, once it has answered one.
@@ -42,6 +43,12 @@ def who_for(words):
     """The request without what it is they should do, if that is clear. "Tell every robot to save their work" is not about those at work."""
     who, to, what = words.rpartition(" to ")
     return who if to and not DEPENDS.search(what) else words
+
+
+def says_told(sentence, name):
+    """Is this one of those the sentence says were told? In "I've told Mira that Bob is done" Bob isn't."""
+    name = whom.in_line(in_speech(name)).lower()
+    return bool(name) and any(re.search(rf"\b{re.escape(name)}\b(?!')", who) for who in TOLD.findall(whom.in_line(sentence).lower()))
 
 
 def listed(agents, word="and"):
@@ -139,7 +146,9 @@ class Several:
         """Does it say that somebody was told who wasn't, though others were?"""
         if not claims(sentence) or not self.sends(r): return False
         left, more = self.left(r)
-        return bool((left or more) and EVERYONE.search(sentence)) or any(letters(one.name) in letters(sentence) for one in left)
+        known = [Agent(name) for id_, name in self.side.names.items() if identity(id_) == "agent"]
+        others = without(known, [*self.told(r), *self.unsure(r)])
+        return any(says_told(sentence, one.name) for one in others) or bool((left or more) and EVERYONE.search(sentence)) or any(letters(one.name) in letters(sentence) for one in left)
 
     def sum_up(self, r):
         """What Dory has left out, once it has finished: said if it said nothing after sending, or doesn't name those who are left."""

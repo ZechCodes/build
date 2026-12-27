@@ -43,13 +43,14 @@ STRAY = re.compile(r"\b(task|number|review) (?:to|two|too|2) (\d{3,})\b", re.I)
 # "Two one two" is heard as "two onetwo", and "open task" as "okentask".
 NUMBER_WORD = "|".join(sorted([*W.UNITS, *W.TENS, "hundred", "thousand"], key=len, reverse=True))
 RUN_TOGETHER = re.compile(rf"\b(?:{NUMBER_WORD}){{2,}}\b", re.I)
+NO_TIME = re.compile(rf"\b((?:task|test|issue|number)s? (?:(?:{NUMBER_WORD}) ?)+(?:and )?(?:{NUMBER_WORD}))[ap]m\b", re.I)    # "Task two twelvepm".
 OPEN_TASK = re.compile(r"^oken ?tas[ks]?\b", re.I)
 ASKED = re.compile(r"^\s*asked(?= (?:the|one of the|my|this|that) (?:\w+ )?agents?\b.* to \w)", re.I)      # "Ask the" sounds the same.
 
 
 def heard(words, names=()):
     """What the user said, the way it would have been typed. Nothing is guessed."""
-    words = OPEN_TASK.sub("open task", RUN_TOGETHER.sub(lambda m: " ".join(re.findall(NUMBER_WORD, m[0], re.I)), words))
+    words = OPEN_TASK.sub("open task", RUN_TOGETHER.sub(lambda m: " ".join(re.findall(NUMBER_WORD, m[0], re.I)), NO_TIME.sub(r"\1", words)))
     words = ASKED.sub("ask", words)
     words = W.MISHEARD.sub(lambda m: f"{m[0][0]}ask{m[2] or ''}", W.FILLER.sub("", words)).strip()
     return STRAY.sub(r"\1 \2", APART.sub(r"\1 \2\3", W.tidy(words, names)))

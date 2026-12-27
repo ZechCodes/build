@@ -40,6 +40,8 @@ class Words(unittest.TestCase):
             self.assertIsNone(heard_number(heard(words)), words)
 
     def test_only_words_made_of_numbers_are_taken_apart(self):
+        self.assertEqual(heard("Ask the agent on task two twelvepm to go on"), heard("Ask the agent on task two twelve to go on"))
+        self.assertIn("pm", heard("Tell the agent on task two that lunch is at twelvepm"))
         self.assertEqual(heard("The onetwo and threeforty."), heard("The one two and three forty."))
         for words in ("Someone often weighs a tentone.", "Bone tone."): self.assertEqual(heard(words), words)
 

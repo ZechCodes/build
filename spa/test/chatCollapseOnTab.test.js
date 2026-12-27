@@ -22,6 +22,7 @@ vi.mock("../src/core/taskFeed.js", () => EMPTY_FEED);
 
 const { collapseChatOverPage, standShell, stopShell } = await import("../src/core/shell.js");
 const layout = await import("../src/core/layoutController.js");
+const { wipeUiRecords } = await import("../src/core/localUiStore.js");
 const { adoptDeviceSession, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
 
 const WORKSPACE = { name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId: "w-1" };
@@ -30,6 +31,8 @@ const panelIsOpen = () => document.body.classList.contains("panel-open");
 
 async function standAt(width, route) {
   resetShellPage(width);
+  // The UI store keeps its open database across changes of the fake IDB factory.
+  await wipeUiRecords();
   await layout.initLayout();
   adoptDevice(adoptDeviceSession);
   standShell(route);
@@ -40,10 +43,11 @@ beforeEach(() => {
   mountAgentRail.mockClear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   stopShell();
   layout.disposeLayout();
   resetDeviceContexts();
+  await layout.layoutSettled();
 });
 
 describe("a navigation with the panel open", () => {

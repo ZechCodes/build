@@ -142,7 +142,6 @@
    the native field draws the draft and caret. When following long speech
    the preview scrolls its copy of the draft together with the new words. */
 .composer.is-dictating > textarea { height:100% !important; }
-.composer.is-dictating > textarea:not(:focus), .composer.is-dictating > textarea::placeholder { color:transparent; }
 .composer.is-dictating > textarea:focus + .dictation-preview > :first-child { visibility:hidden; }
 .dictation-preview {
   grid-area:1 / 1 / 2 / -1; min-width:0; min-height:0; align-self:stretch; box-sizing:border-box;

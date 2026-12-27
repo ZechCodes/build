@@ -18,10 +18,15 @@ const { wipeCache } = await import("../src/core/localCache.js");
 const { wipeUiRecords } = await import("../src/core/localUiStore.js");
 
 const greeting = JSON.parse(readFileSync(resolve(process.cwd(), "../fixtures/api/v1/session.hello.json"), "utf8")).result;
-// Earlier bridges really lack the environment capability family. Removing
-// only update_source from today's hello does not describe a legacy bridge.
-const legacyGreeting = { ...greeting, api_version: "3.35.0", capabilities: greeting.capabilities.filter(name =>
-  !name.startsWith("environment") && !name.startsWith("projects.") && name !== "secrets.environmentScope") };
+// Pin the source capabilities of a 3.35 bridge. Filtering today's greeting
+// would let new environment capabilities (e.g. project_only_creation) leak in.
+const legacyGreeting = {
+  api_version: "3.35.0",
+  capabilities: ["bridge.epoch", "project.update_source", "sources.syncBase", "sources.syncBasePath"],
+  bridge_epoch: greeting.bridge_epoch,
+  journal_incarnation: greeting.journal_incarnation,
+  ack_confirm_methods: [],
+};
 const olderGreeting = { ...legacyGreeting, capabilities: legacyGreeting.capabilities.filter(name => name !== "project.update_source") };
 
 const PROJECT = {

@@ -104,6 +104,9 @@ async function checkLongList(page, trigger) {
   const models = page.locator("[data-agent-picker-model]");
   const provider = page.locator("[data-agent-picker-provider]").first();
   const effort = page.locator(".project-agent-picker-effort");
+  const target = await effort.locator("select").boundingBox();
+  expect(target.height).toBeGreaterThanOrEqual(44);
+  expect(target.width).toBeGreaterThanOrEqual(44);
   const positions = async () => [await provider.boundingBox(), await effort.boundingBox()];
   const initial = await positions();
   await models.last().scrollIntoViewIfNeeded();

@@ -62,7 +62,7 @@ async function seed({ hash, layoutMode, theme }) {
   const evidence = { microphone: false, closed: 0 };
   installVoiceSession((options) => {
     evidence.fail = options.onFailure;
-    return { ready: Promise.resolve(), capture(on) { evidence.microphone = on; }, setTalking() {}, hold() {},
+    return { ready: Promise.resolve(), capture(on) { evidence.microphone = on; }, chime() {}, setTalking() {}, hold() {},
       announce: () => true, close() { evidence.closed += 1; } };
   });
   voiceController.configure({ enabled: true, providerDeviceId: deviceId });

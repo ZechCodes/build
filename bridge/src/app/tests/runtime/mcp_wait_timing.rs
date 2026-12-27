@@ -105,10 +105,9 @@ async fn mcp_initial_semaphore_wait_is_reported() {
     assert!(futures_util::poll!(answer.as_mut()).is_pending());
     tokio::time::sleep(WAIT).await;
     drop(permits);
-    assert!(answer.await.unwrap()["error"]
-        .as_str()
-        .unwrap()
-        .contains("unauthorized"));
+    let (reply, excerpts) = answer.await.unwrap();
+    assert!(excerpts.is_empty());
+    assert!(reply["error"].as_str().unwrap().contains("unauthorized"));
     measured_wait_for(&lines, "mcp.control.conversation", "permit_wait=");
 }
 

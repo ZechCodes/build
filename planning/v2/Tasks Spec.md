@@ -88,6 +88,15 @@ in this document, "plan" means the legacy flow and "task" means the tracker's.
 | `refs` | `[ThreadLink]` | Typed references, validated exactly the way a thread message's links are — see [Typed references](#typed-references). |
 | `created_at` | RFC 3339 UTC | |
 | `ask_pending` | `true`, absent otherwise | An agent asked the user with `mention_user` and the ask is awaiting a later user comment or Dismiss. |
+| `readers` | optional array of `{agent_id, name, read_at}` | Since 3.79.0. A null time means the agent has yet to receive the full comment. Omitted when the audience is unknown. |
+
+In task chat and on the task page, one eligible agent gets a quiet “Read”
+after delivery. Several get “Read 0/3”, “Read 1/3” and so on. Hover, focus
+or tap shows who read it and when, and who has yet to read it. Count the
+agents on the task at creation except the author, keep their names after
+they leave and add late readers once. Device reads and notices carrying
+only IDs never count. The first read changes no task activity or unread
+state. A `comment_reads` push updates cached comments in place.
 
 ### Event
 

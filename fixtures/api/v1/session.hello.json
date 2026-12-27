@@ -9,7 +9,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.78.0",
+    "api_version": "3.80.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -230,6 +230,7 @@
       "tasks.close",
       "tasks.columns",
       "tasks.comment",
+      "tasks.commentReads",
       "tasks.commentUserMentions",
       "tasks.commentUserNotifies",
       "tasks.context",
@@ -396,6 +397,7 @@
         "files.hints",
         "terminals",
         "tasks",
+        "comment_reads",
         "compaction.changed",
         "secrets.changed"
       ],
@@ -572,6 +574,12 @@
     "since": "3.52.0",
     "capabilities": [
       "threads.dismissFailed"
+    ]
+  },
+  "comment_reads": {
+    "since": "3.79.0",
+    "capabilities": [
+      "tasks.commentReads"
     ]
   }
 }

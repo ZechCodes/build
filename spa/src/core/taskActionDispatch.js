@@ -3,6 +3,8 @@
 // The task page and task chat share authority checks for read marks,
 // dismissals and comments, even when the task is open in both panes.
 
+import { taskSyncScope } from "./scopedSyncRegistry.js";
+import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { deviceSession } from "./deviceReconnect.js";
 import { awaitingFirstAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged } from "./deviceContexts.js";
 import { advanceTaskReadThrough, taskAddress } from "./trackerCache.js";
@@ -12,6 +14,16 @@ import { captureTaskContentRead } from "./taskContentAuthority.js";
 /** Whether one flush of `tasks` items says anything about this task. */
 export const namesTask = (items, taskId) =>
   (items || []).some((item) => item.tasks && (item.tasks.truncated || (item.tasks.task_ids || []).includes(taskId)));
+
+// An addressed overflow may reach this view alone. Ask the lock holder
+// for a fresh snapshot even if the task cursor has not advanced.
+export function refreshPushedTask({ deviceId, taskId }, items, refresh) {
+  if (items.some((item) => item.tasks?.truncated) && scopedSyncOwns(deviceId, taskSyncScope(taskId))) {
+    return wakeScopedSync(deviceId, (scope) => scope.kind === "task" && scope.task_id === taskId, [taskId]);
+  }
+  return refresh();
+}
+
 export const DISMISS_TASK_ASK = "tasks.dismiss_ask";
 
 function taskOwner(state) {

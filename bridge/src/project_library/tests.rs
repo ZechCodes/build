@@ -55,12 +55,14 @@ fn page(id: &str, text: &str) -> PageBundle {
         title: "Assets".into(),
         icon: "image".into(),
         html: text.into(),
+        files: vec![],
     }
 }
 
 fn by_agent() -> PageSource {
     PageSource::Agent {
         agent_id: "agent-1".into(),
+        location: Default::default(),
     }
 }
 
@@ -490,7 +492,7 @@ mod links {
 
     /// The first two are on the way to everything, the rest to the asset or
     /// to the page.
-    const PARTS: [&str; 8] = [
+    const PARTS: [&str; 9] = [
         "",
         "library.json",
         "assets",
@@ -499,6 +501,7 @@ mod links {
         "pages",
         "pages/plan",
         "pages/plan/PAGE",
+        "pages/plan/SOURCES",
     ];
 
     impl Linked {
@@ -508,7 +511,8 @@ mod links {
             let page = publish(&library, "plan", "one").unwrap();
             let part = part
                 .replace("ASSET", &asset.id)
-                .replace("PAGE", &format!("v{}.html", page.version));
+                .replace("PAGE", &format!("v{}.html", page.version))
+                .replace("SOURCES", &format!("v{}.json", page.version));
             let mut inside = library.project_home(P);
             if !part.is_empty() {
                 inside.push(part);
@@ -622,4 +626,39 @@ mod links {
             assert!(library.read(P).unwrap().pages.is_empty());
         }
     }
+}
+
+#[test]
+fn an_older_catalog_and_document_still_open_without_source_files() {
+    let (_dir, library) = library();
+    let published = publish(&library, "plan", "published copy").unwrap();
+    let html = page_path(&library.project_home(P), "plan", published.version);
+    let _ = std::fs::remove_file(html.with_extension("json"));
+    let document = library.page(P, "plan").unwrap();
+    assert_eq!(document.html, "published copy");
+    let wire = serde_json::to_value(document).unwrap();
+    assert!(wire.get("files").is_none());
+    assert_eq!(
+        wire["source"],
+        serde_json::json!({"kind":"agent","agent_id":"agent-1"})
+    );
+}
+
+#[test]
+fn replacing_and_removing_a_page_cleans_up_the_published_sources() {
+    let (_dir, library) = library();
+    let publish = |script| {
+        let bundle = with(&manifest("plan", "Plan"), "", "", script).unwrap();
+        library
+            .publish_page(P, bundle, by_agent(), "now".into())
+            .unwrap()
+    };
+    let first = publish("one()");
+    let second = publish("two()");
+    let copy =
+        |version| page_path(&library.project_home(P), "plan", version).with_extension("json");
+    assert!(!copy(first.version).exists());
+    assert!(copy(second.version).is_file());
+    library.remove_page(P, "plan").unwrap();
+    assert!(!copy(second.version).exists());
 }

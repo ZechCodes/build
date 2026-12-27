@@ -31,7 +31,46 @@
     line.hidden = false;
   };
   const named = ({ id, version: number }) => `${assets.find((asset) => asset.id === id)?.name}, version ${number}`;
+  // In-memory only. Reloading the preview restores the examples.
+  const files = new Map();
+  let revision = 0;
+  const save = (path, text) => {
+    const saved = { text, revision: String(++revision) };
+    files.set(path, saved);
+    return saved;
+  };
+  save("settings.json", JSON.stringify({
+    siteName: "Northstar", itemsPerPage: 12, showPrices: true,
+    accentColor: "#197462", categories: ["Prints", "Books", "Objects"],
+  }, null, 2) + "\n");
+  save("notes/brief.md", "# Launch brief\n");
+  const list = (folder) => {
+    const prefix = folder ? folder + "/" : "";
+    const entries = new Map();
+    for (const path of files.keys()) {
+      if (!path.startsWith(prefix)) continue;
+      const [name, child] = path.slice(prefix.length).split("/");
+      entries.set(name, { name, kind: child ? "directory" : "file" });
+    }
+    return [...entries.values()];
+  };
+  let watching = false;
   const methods = {
+    "files.watch": ({ enabled }) => { watching = enabled; },
+    "files.list": ({ path }) => list(path),
+    "files.read": ({ path }) => {
+      if (!files.has(path)) throw Object.assign(new Error("File not found"), { code: "NOT_FOUND" });
+      return files.get(path);
+    },
+    "files.write": ({ path, text, revision }, port) => {
+      const current = files.get(path);
+      if ((current?.revision ?? null) !== (revision ?? null)) {
+        throw Object.assign(new Error("The file changed. Reload it before saving."), { code: "CONFLICT", current });
+      }
+      const saved = save(path, text);
+      if (watching) port.postMessage({ event: "file", value: path });
+      return saved;
+    },
     "assets.list": () => assets,
     "assets.preview": ({ id, version: number }) => previewOf(id, number),
     "assets.open": (params) => say(`Build would open ${named(params)}`),
@@ -45,8 +84,12 @@
   addEventListener("message", ({ source, data, ports }) => {
     if (source !== frame.contentWindow || data?.type !== "build.page-hello") return;
     ports[0].onmessage = ({ data: { id, method, params } }) => {
-      const answer = methods[method];
-      ports[0].postMessage(answer ? { id, result: answer(params) } : { id, error: `the page API has no ${method}` });
+      try {
+        if (!Object.hasOwn(methods, method)) throw new Error(`the page API has no ${method}`);
+        ports[0].postMessage({ id, result: methods[method](params, ports[0]) });
+      } catch (error) {
+        ports[0].postMessage({ id, error: error.message, code: error.code, current: error.current });
+      }
     };
   });
   const initial = JSON.stringify({ project: { name: "Sample project" }, theme: { mode: dark ? "dark" : "light", tokens } });

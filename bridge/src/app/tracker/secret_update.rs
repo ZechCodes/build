@@ -59,6 +59,7 @@ impl AppState {
                 |snapshot| {
                     let prepared = self.prepare_secret_update(snapshot, task_id, &params, now)?;
                     let activity = ObservedTaskActivity {
+                        coordinator: None,
                         task: std::borrow::Cow::Owned(prepared.task.clone()),
                         comments: Vec::new().into(),
                         events: prepared.events.clone().into(),

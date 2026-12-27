@@ -253,6 +253,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       pullRequests: names.has("tasks.review.pullRequests"),
     },
     tasks: {
+      commentReads: names.has("tasks.commentReads"),
       timelinePaged: names.has("tasks.timelinePaged"),
       context: names.has("tasks.context"),
       assignProjectAgent: names.has("tasks.assignProjectAgent"),

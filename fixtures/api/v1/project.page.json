@@ -15,5 +15,37 @@
     "invalid_params",
     "unavailable",
     "internal"
+  ],
+  "examples": [
+    {
+      "since": "3.80.0",
+      "params": {
+        "project_id": "proj-1",
+        "page_id": "launch-plan"
+      },
+      "result": {
+        "page_id": "launch-plan",
+        "version": 2,
+        "source": {
+          "kind": "agent",
+          "agent_id": "agent-1",
+          "workspace_id": "ws-3f2a91c4",
+          "source_id": "source-1",
+          "source_path": "/home/me/src/app",
+          "folder": ".build-pages/launch-plan"
+        },
+        "html": "<!doctype html><title>Launch plan</title><body><h1>Launch</h1></body>",
+        "files": [
+          {
+            "path": "page.json",
+            "text": "{\"api\":1,\"id\":\"launch-plan\",\"title\":\"Launch plan\",\"icon\":\"calendar\"}"
+          },
+          {
+            "path": "index.html",
+            "text": "<h1>Launch</h1>"
+          }
+        ]
+      }
+    }
   ]
 }

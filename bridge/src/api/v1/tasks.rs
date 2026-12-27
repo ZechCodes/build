@@ -1441,6 +1441,9 @@ pub struct TaskAskDismissed {
 /// One comment on one task.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskCommentView {
+    /// Since 3.79.0. Absent for comments whose audience was never recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readers: Option<Vec<crate::tracker::CommentReader>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secrets: Option<Vec<crate::thread::MessageSecret>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1566,6 +1569,8 @@ pub enum TaskSecretTimelineEntry {
     Comment {
         #[serde(flatten)]
         comment: Box<crate::tracker::TaskComment>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        readers: Option<Vec<crate::tracker::CommentReader>>,
         secrets: Vec<crate::thread::MessageSecret>,
     },
     Event(crate::tracker::TaskEvent),
@@ -1868,7 +1873,7 @@ fn scoped_waiting_blockers(
 }
 
 fn waiting_task_read(app: &AppState, id: &str) -> Option<TaskView> {
-    let read = app.tasks_get(&serde_json::json!({"task_id":id})).ok()?;
+    let read = app.task_write_detail(id).ok()?;
     serde_json::from_value::<TaskDetail>(read)
         .ok()
         .map(|detail| detail.task)

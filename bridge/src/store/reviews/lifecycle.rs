@@ -112,6 +112,7 @@ impl Store {
             None,
             |_| {
                 Ok(ObservedTaskActivity {
+                    coordinator: None,
                     task: std::borrow::Cow::Borrowed(task),
                     comments: comments.into(),
                     events: events.into(),
@@ -204,15 +205,7 @@ impl Store {
                 }
                 None => None,
             };
-            let (task, additional) = save_activity_in_tx(
-                tx,
-                &write.task,
-                &write.comments,
-                &write.events,
-                write.actor,
-                write.expected_review_version,
-                write.now,
-            )?;
+            let (task, additional) = save_observed_activity(tx, &write)?;
             let acceptance = if request.is_some() {
                 Some(TaskSecretAcceptance {
                     task_id: task.id.clone(),
@@ -223,8 +216,15 @@ impl Store {
             } else {
                 None
             };
-            let observation =
-                crate::store::ReadTransaction::new(tx).tracker_task_publication(task, &[])?;
+            let read = ReadTransaction::new(tx);
+            let mut observation = read.tracker_task_publication(task, &[])?;
+            let ids: Vec<_> = write
+                .comments
+                .iter()
+                .filter(|comment| comment.author == Actor::User)
+                .map(|comment| comment.id.as_str())
+                .collect();
+            observation.current.posted_comment_readers = read.comment_readers(&ids)?;
             Ok(((observation, additional), acceptance))
         })
     }
@@ -300,6 +300,30 @@ pub(in crate::store) fn save_activity_in_tx(
     expected_review_version: Option<u64>,
     now: &str,
 ) -> Result<(Task, Vec<TaskEvent>), StoreError> {
+    save_observed_activity(
+        tx,
+        &ObservedTaskActivity {
+            task: std::borrow::Cow::Borrowed(task),
+            comments: comments.into(),
+            coordinator: None,
+            events: events.into(),
+            actor,
+            expected_review_version,
+            now,
+        },
+    )
+}
+
+fn save_observed_activity(
+    tx: &Transaction,
+    write: &ObservedTaskActivity<'_>,
+) -> Result<(Task, Vec<TaskEvent>), StoreError> {
+    let task = write.task.as_ref();
+    let comments = write.comments.as_ref();
+    let events = write.events.as_ref();
+    let actor = write.actor;
+    let now = write.now;
+    let expected_review_version = write.expected_review_version;
     let before = require_task(tx, &task.id)?;
     guard_terminal_comments(&before, comments)?;
     check_task_row_version(tx, task)?;
@@ -349,8 +373,14 @@ pub(in crate::store) fn save_activity_in_tx(
     // Terminal-to-terminal metadata and history writes can share a timestamp
     // with a queued release. Only this write's readiness change owns a cause.
     let readiness_changed = before.is_finished() != saved.is_finished();
-    append_activity_with_dependency_causes(tx, comments, events, readiness_changed)?;
-    append_activity_with_dependency_causes(tx, &[], &additional, readiness_changed)?;
+    append_activity_with_dependency_causes(
+        tx,
+        comments,
+        events,
+        readiness_changed,
+        write.coordinator.as_ref(),
+    )?;
+    append_activity_with_dependency_causes(tx, &[], &additional, readiness_changed, None)?;
     Ok((require_task(tx, &saved.id)?, additional))
 }
 

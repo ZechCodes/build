@@ -195,24 +195,72 @@ impl Thread {
         items: &[ThreadItem],
         query: &ConversationQuery,
     ) -> Vec<ConversationHit> {
+        self.search_with_excerpts(items, query, None)
+    }
+
+    pub(crate) fn search_with_excerpts(
+        &self,
+        items: &[ThreadItem],
+        query: &ConversationQuery,
+        mut delivered: Option<&mut CommentExcerpts>,
+    ) -> Vec<ConversationHit> {
         items
             .iter()
             .rev()
             .filter(|item| query.matches(item))
             .take(query.effective_limit())
-            .map(|item| ConversationHit {
-                thread_id: self.id.clone(),
-                sequence: item.sequence(),
-                role: item.role_token().to_string(),
-                kind: match item {
-                    ThreadItem::Event(event) => Some(event.event.as_str().to_string()),
-                    ThreadItem::Message(_) => None,
-                },
-                created_at: item.created_at().to_string(),
-                excerpt: excerpt_around(&item.searchable_text(), query.text.as_deref()),
-                metadata: item.metadata().clone(),
+            .map(|item| {
+                let (excerpt, visible) =
+                    excerpt_around(&item.searchable_text(), query.text.as_deref());
+                if let (ThreadItem::Message(message), Some(delivered)) =
+                    (item, delivered.as_deref_mut())
+                {
+                    collect_excerpts(message, visible, delivered);
+                }
+                ConversationHit {
+                    thread_id: self.id.clone(),
+                    sequence: item.sequence(),
+                    role: item.role_token().to_string(),
+                    kind: match item {
+                        ThreadItem::Event(event) => Some(event.event.as_str().to_string()),
+                        ThreadItem::Message(_) => None,
+                    },
+                    created_at: item.created_at().to_string(),
+                    excerpt,
+                    metadata: item.metadata().clone(),
+                }
             })
             .collect()
+    }
+}
+
+/// Quoted passages grouped by task. Never serialized with search hits.
+pub(crate) type CommentExcerpts = std::collections::BTreeMap<String, Vec<(String, String)>>;
+
+fn collect_excerpts(
+    message: &super::ThreadMessage,
+    visible: std::ops::Range<usize>,
+    delivered: &mut CommentExcerpts,
+) {
+    for source in &message.comment_sources {
+        let Some(text) = message.body.get(source.bytes.clone()) else {
+            continue;
+        };
+        // The search window counts Unicode characters after joining words
+        // with one space. Use the saved span, never a substring match.
+        let end = message.body[..source.bytes.end]
+            .split_whitespace()
+            .map(|word| word.chars().count() + 1)
+            .sum::<usize>()
+            .saturating_sub(1);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let start = end.saturating_sub(text.chars().count());
+        if visible.start <= start && end <= visible.end {
+            delivered
+                .entry(source.task_id.clone())
+                .or_default()
+                .push((source.comment_id.clone(), text));
+        }
     }
 }
 

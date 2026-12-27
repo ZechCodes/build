@@ -91,7 +91,7 @@ impl AppState {
     }
 
     pub(super) fn task_dependency_answer(&mut self, id: &str) -> Result<Value, String> {
-        let read = self.tasks_get(&json!({"task_id":id}))?;
+        let read = self.task_write_detail(id)?;
         Ok(json!({"task":read["task"]}))
     }
 

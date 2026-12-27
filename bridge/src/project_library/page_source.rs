@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 
-use super::LibraryError;
+use super::{wire::PageFile, LibraryError};
 
 pub const MANIFEST: &str = "page.json";
 /// The page API this Build offers. A page names the one it was written for.
@@ -51,6 +51,7 @@ pub struct PageBundle {
     pub title: String,
     pub icon: String,
     pub html: String,
+    pub files: Vec<PageFile>,
 }
 
 /// Check a page and make its document. `read` answers one of the page's files
@@ -58,10 +59,27 @@ pub struct PageBundle {
 pub fn bundle(
     read: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<PageBundle, LibraryError> {
-    let manifest: Manifest = serde_json::from_str(&text(read, MANIFEST)?)
+    // Collect the same bytes the document uses. Reopening each path for
+    // View code could show a different script if an agent edits mid-publish.
+    let mut files = Vec::new();
+    let mut capture = |path: &str| {
+        let content = text(read, path)?;
+        if content.len() > PAGE_MAX_BYTES {
+            return Err(refused(format!(
+                "{path} is larger than {} KB",
+                PAGE_MAX_BYTES / 1024
+            )));
+        }
+        files.push(PageFile {
+            path: path.to_owned(),
+            text: content.clone(),
+        });
+        Ok(content)
+    };
+    let manifest: Manifest = serde_json::from_str(&capture(MANIFEST)?)
         .map_err(|error| refused(format!("{MANIFEST}: {error}")))?;
     check(&manifest)?;
-    let markup = text(read, &manifest.html)?;
+    let markup = capture(&manifest.html)?;
     let lower = markup.to_ascii_lowercase();
     if lower.contains("<!doctype") || lower.contains("<html") {
         return Err(refused(format!(
@@ -69,8 +87,8 @@ pub fn bundle(
             manifest.html
         )));
     }
-    let styles = joined(read, &manifest.styles, "</style")?;
-    let scripts = joined(read, &manifest.scripts, "</script")?;
+    let styles = joined(&mut capture, &manifest.styles, "</style")?;
+    let scripts = joined(&mut capture, &manifest.scripts, "</script")?;
     let title = escaped(&manifest.title);
     let html = format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
@@ -90,6 +108,7 @@ pub fn bundle(
         title: manifest.title.trim().to_owned(),
         icon: manifest.icon,
         html,
+        files,
     })
 }
 
@@ -135,13 +154,13 @@ fn is_slug(text: &str) -> bool {
 }
 
 fn joined(
-    read: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+    read: &mut dyn FnMut(&str) -> Result<String, LibraryError>,
     files: &[String],
     closing: &str,
 ) -> Result<String, LibraryError> {
     let mut all = String::new();
     for file in files {
-        let content = text(read, file)?;
+        let content = read(file)?;
         if content.to_ascii_lowercase().contains(closing) {
             return Err(refused(format!(
                 "{file}: it contains {closing}, which would end the block it goes in"

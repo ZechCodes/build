@@ -53,3 +53,16 @@ it("opens a request about a version, or a fresh one, with words of a bounded len
 it.each(["rpc", "constructor", "tasks.create", "", undefined])("has no method %s", async (method) => {
   await expect(answer(method, {})).rejects.toThrow("The page API has no");
 });
+
+it("lets a page edit its own files without a press or any caller-supplied scope", async () => {
+  const files = { read: vi.fn(), write: vi.fn(), list: vi.fn() };
+  const call = pageMethods({ files, actions, pressed: () => false });
+  const params = { path: "values.json", workspace_id: "other", text: "{}", revision: "base" };
+  await call("files.read", params);
+  await call("files.write", params);
+  await call("files.list", params);
+  expect(files.read).toHaveBeenCalledWith("values.json");
+  expect(files.write).toHaveBeenCalledWith("values.json", "{}", "base");
+  expect(files.list).toHaveBeenCalledWith("values.json");
+  await expect(call("fs.write", params)).rejects.toThrow("no fs.write");
+});

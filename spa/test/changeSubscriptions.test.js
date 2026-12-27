@@ -728,3 +728,24 @@ it("only vouches for Git data delivered on the active acknowledged subscription"
   watcher.dispose();
   expect(current()).toBe(false);
 });
+
+it("negotiates receipt patches on a mounted task at greeting and drops them on downgrade", async () => {
+  const { tasksPushKinds } = await import("../src/core/trackerPush.js");
+  const deviceId = "receipt-device";
+  changeEvents.watchChanges({
+    deviceId, refresh: vi.fn(), entity: "proj-1",
+    kinds: () => tasksPushKinds(deviceId, { comments: true }),
+  });
+  for (const supported of [true, false]) {
+    const kinds = supported ? ["tasks", "comment_reads"] : ["tasks"];
+    const bridge = subscribingBridge().mockResolvedValueOnce({
+      ...SUBSCRIBING_GREETING,
+      api_version: supported ? "3.79.0" : "3.75.0",
+      capabilities: supported ? [...SUBSCRIBING_CAPABILITIES, "tasks.commentReads"] : SUBSCRIBING_CAPABILITIES,
+      changes: { ...SUBSCRIBING_GREETING.changes, mode: "subscriptions", kinds },
+    });
+    await changeEvents.greetBridge(bridge, { deviceId });
+    await settle();
+    expect(subscribes().at(-1)?.kinds).toEqual(kinds);
+  }
+});

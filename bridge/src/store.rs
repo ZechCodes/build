@@ -174,6 +174,7 @@ use schema::{
     THREAD_LAST_SEQUENCE_SQL, THREAD_MESSAGE_PAGE_SQL, THREAD_PAGE_SQL,
     THREAD_PRUNED_SENT_MESSAGE_SQL, THREAD_TOOL_CALL_COUNT_SQL,
 };
+pub(crate) use tracker::CommentReaders;
 pub use tracker::{TaskFilter, TaskSeek, TaskStretch};
 
 /// Things that can go wrong reading or writing the store.

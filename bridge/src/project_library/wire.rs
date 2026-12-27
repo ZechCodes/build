@@ -41,12 +41,28 @@ pub struct Page {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PageSource {
     /// Build installed its own copy and keeps it current.
-    Build {
-        sha256: String,
-    },
+    Build { sha256: String },
     Agent {
         agent_id: String,
+        #[serde(flatten)]
+        location: PageLocation,
     },
+}
+
+/// The Files scope captured when publishing, absent from older catalogs.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct PageLocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    /// Original project source for Files' moved-folder check, including when
+    /// a workspace is removed and the project takes over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+    /// Source directory relative to the captured root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -94,6 +110,18 @@ pub struct PageDocument {
     pub page_id: String,
     pub version: u64,
     pub html: String,
+    /// Carry the version's own location even during a concurrent republish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PageSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PageFile>,
+}
+
+/// One of the exact inputs to the published document.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct PageFile {
+    pub path: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -8,10 +8,13 @@ protocol versions; see
 
 ## [Unreleased]
 
-Wire 3.78.0.
+Wire 3.80.0.
 
 ### Added
 
+- Task comments show which agents received the full comment. Hover, focus
+  or tap the read count beside the time to see names and first read times.
+  Older comments have no read count (#713).
 - With Build’s built-in English transcriber, spoken words appear in the
   composer as you talk. Press the waveform to stop, then edit or send the
   draft. You can keep typing while you speak. If the connection drops, Build

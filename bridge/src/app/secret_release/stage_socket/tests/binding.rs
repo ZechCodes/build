@@ -213,6 +213,7 @@ async fn task_secret_mcp_create_comment_replay_uses_original_ids_and_authentic_a
     assert_eq!(posted["body"], "");
     assert_eq!(posted["secrets"][0]["secret_id"], comment["secret_ids"][0]);
     assert_eq!(posted["author"]["agent_id"], agent);
+    assert!(posted.get("readers").is_none());
     let after = counts(&store);
     assert_eq!(&after[..4], &[1, 1, 2, 2]);
     // An agent filed the task, so it starts muted and nobody hears of this.
@@ -220,6 +221,7 @@ async fn task_secret_mcp_create_comment_replay_uses_original_ids_and_authentic_a
     assert_eq!(accepted["already_notified"]["agents"], json!([]));
     // Who the first call notified is not kept, so a repeat names nobody.
     let mut repeated = answer(&state, &request, true).await["result"].take();
+    assert!(repeated["comment"].get("readers").is_none());
     let notified = repeated["already_notified"].take();
     assert_eq!(
         notified,

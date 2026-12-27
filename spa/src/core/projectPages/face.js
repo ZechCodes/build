@@ -3,6 +3,8 @@
 
 import { esc } from "../text.js";
 import { pageActions } from "./actions.js";
+import { pageFiles, pageFolder } from "./files.js";
+import { mountPageToolbar } from "./toolbar.js";
 import { mountPageFrame } from "./frame.js";
 import { PAGE_API, pageMethods, publicAssets } from "./methods.js";
 import { followPageTheme, pageTheme } from "./pageTheme.js";
@@ -17,20 +19,18 @@ const sameAssets = (one, other) => JSON.stringify(one?.assets) === JSON.stringif
 /**
  * Show page `pageId` of `place` in `host`. `name()` is the project's name,
  * `project()` and `feed()` are what a request is filed with, and `go(route)`
- * navigates. Returns `{ dispose }`.
+ * navigates. Returns `{ feedMoved, dispose }`.
  */
-export function mountProjectPage(host, { place, pageId, name, project, feed, go }) {
+export function mountProjectPage(host, { place, pageId, name, project, feed, workspaces, go }) {
   let library = null;
   let held = null;
-  let shown = null; // { version, frame } of the document on screen
-  const answer = pageMethods({
-    library: () => library,
-    actions: pageActions({ place, pageId, project, feed, go, anchor: () => shown?.frame.focusReturn }),
-    pressed: async () => Boolean(await shown?.frame.pressed()),
-  });
+  let shown = null;
+  const actions = pageActions({ place, pageId, project, feed, go, anchor: () => shown?.frame.focusReturn });
   const listed = () => library?.pages.find(({ id }) => id === pageId);
 
   function clear() {
+    shown?.stopFiles();
+    shown?.toolbar.dispose();
     shown?.frame.dispose();
     shown = null;
   }
@@ -41,13 +41,28 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, go 
   }
 
   function show(page) {
-    if (!held || shown?.version === held.version) return;
+    if (!held) return;
+    // A new library entry can arrive before its document. Never hand a
+    // previous version the new one's workspace or source files.
+    const source = held.source ?? (held.version === page.version ? page.source : null);
+    const folder = pageFolder(place, source ?? {}, workspaces?.(), name());
+    const key = JSON.stringify([held.version, folder.scope]);
+    if (shown?.key === key) return shown.toolbar.setName(folder.name);
     clear();
     host.replaceChildren();
-    shown = { version: held.version, frame: mountPageFrame(host, {
-      title: page.title, html: held.html, answer,
+    const files = pageFiles(folder);
+    let stop;
+    const watchFiles = enabled => {
+      stop?.();
+      stop = enabled ? files.onChange(path => frame.send("file", path)) : null;
+    };
+    const frame = mountPageFrame(host, {
+      title: page.title, html: held.html,
+      answer: pageMethods({ library: () => library, actions, files, watchFiles, pressed: () => frame.pressed() }),
       starting: () => ({ theme: pageTheme(host.ownerDocument), project: { name: name() } }),
-    }) };
+    });
+    const toolbar = mountPageToolbar(host, { page, document: held, scopeName: folder.name, files });
+    shown = { key, frame, toolbar, stopFiles: () => watchFiles(false) };
   }
 
   function paint() {
@@ -69,6 +84,7 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, go 
     followPageTheme((theme) => shown?.frame.send("theme", theme), host.ownerDocument),
   ];
   return {
+    feedMoved: paint,
     dispose() {
       stops.forEach((stop) => stop());
       clear();

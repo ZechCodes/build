@@ -16,12 +16,14 @@ const PAGE_BYTES: usize = 256 * 1024;
 const CURSOR_BYTES: usize = 2048;
 const ALERT_FIELD_BYTES: usize = r#","alert":"#.len();
 const SECRETS_FIELD_BYTES: usize = r#","secrets":"#.len();
+const READERS_FIELD_BYTES: usize = r#","readers":"#.len();
 
 #[derive(Debug)]
 pub struct TaskTimelinePage {
     pub timeline: Vec<TimelineEntry>,
     /// The alerts its comments carry, inside the page's byte bound.
     pub(crate) alerts: crate::store::CarriedAlerts,
+    pub(crate) readers: crate::store::CommentReaders,
     pub(crate) secrets: Option<TaskSecretDescriptors>,
     pub has_more: bool,
     pub next_cursor: Option<String>,
@@ -212,17 +214,16 @@ impl ReadTransaction<'_> {
         let mut rows = self.timeline_candidates(task, position.as_ref(), limit)?;
         let available = rows.len();
         rows.truncate(limit);
+        let comments: Vec<_> = rows
+            .iter()
+            .filter(|row| row.2 == "comment")
+            .map(|row| row.1.as_str())
+            .collect();
         let secrets = secret_project
-            .map(|project| {
-                let comments: Vec<_> = rows
-                    .iter()
-                    .filter(|row| row.2 == "comment")
-                    .map(|row| row.1.as_str())
-                    .collect();
-                self.task_secret_descriptors(project, task, true, &comments)
-            })
+            .map(|project| self.task_secret_descriptors(project, task, true, &comments))
             .transpose()?;
-        let mut alerts = self.alerts_of_rows(task, &rows)?;
+        let mut alerts = self.alerts_carried(task, &comments)?;
+        let mut readers = self.comment_readers(&comments)?;
         let mut timeline = Vec::new();
         let mut bytes = 2 + secrets.as_ref().map_or(0, |found| {
             SECRETS_FIELD_BYTES + serialized_bytes(&found.body)
@@ -230,6 +231,9 @@ impl ReadTransaction<'_> {
         let mut last = None;
         for (at, id, kind, row_bytes, raw) in rows {
             let beside_bytes = comment_descriptor_bytes(secrets.as_ref(), &id, kind)
+                + readers
+                    .get(&id)
+                    .map_or(0, |agents| READERS_FIELD_BYTES + serialized_bytes(agents))
                 + alerts
                     .get(&id)
                     .map_or(0, |alert| ALERT_FIELD_BYTES + serialized_bytes(alert));
@@ -265,12 +269,15 @@ impl ReadTransaction<'_> {
         let next_cursor =
             has_more.then(|| encode(&last.expect("a nonempty bounded row fits the page"), &key));
         timeline.reverse();
-        alerts.retain(|id, _| timeline.iter().any(|entry| entry.ordering_key().1 == id));
+        let included = |id: &str| timeline.iter().any(|entry| entry.ordering_key().1 == id);
+        alerts.retain(|id, _| included(id));
+        readers.retain(|id, _| included(id));
         let timeline_read_through = self.timeline_read_watermark(task)?;
         let last_reviewed_snapshot_id = self.last_reviewed_snapshot(task)?;
         Ok(TaskTimelinePage {
             timeline,
             alerts,
+            readers,
             secrets,
             has_more,
             next_cursor,
@@ -278,19 +285,6 @@ impl ReadTransaction<'_> {
             timeline_incarnation: incarnation,
             last_reviewed_snapshot_id,
         })
-    }
-
-    fn alerts_of_rows(
-        &self,
-        task: &str,
-        rows: &[Row],
-    ) -> Result<crate::store::CarriedAlerts, StoreError> {
-        let comments: Vec<_> = rows
-            .iter()
-            .filter(|row| row.2 == "comment")
-            .map(|row| row.1.as_str())
-            .collect();
-        self.alerts_carried(task, &comments)
     }
 
     fn timeline_candidates(

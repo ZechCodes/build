@@ -57,12 +57,17 @@ describe("automated task notices in chat", () => {
     expectLine(message({ operation_id: dependencyOperation, body: wireSubject + change }), words);
   });
 
-  it.each([undefined, sender])("distinguishes the generated assignment from the same delivery with a personal note (%j)", (from_agent) => {
+  it.each([
+    [undefined, "#1693 assigned"],
+    [sender, "Build Bot assigned #1693"],
+    [{ ...sender, name: "Release lead" }, "Release lead assigned #1693"],
+  ])("distinguishes the generated assignment from the same delivery with a personal note (%j)", (from_agent, words) => {
     const generated = message({
       operation_id: "op-a83fbae7-a40c-407d-ae7f-94623833b4ad", body: assignmentBody, from_agent,
     });
     expect(itemsAtDetailLevel([generated], "agent")).toEqual([generated]);
-    expectLine(generated, from_agent ? "Build assigned #1693" : "#1693 assigned");
+    expectLine(generated, words);
+    expectLine(generated, words, { place: { ...place, projectName: "Delivery project" } });
 
     const withNote = { ...generated, data: { ...generated.data, body: `${assignmentBody}\n\nI’ll check the rollout logs with you after lunch.` } };
     const row = paint(withNote);

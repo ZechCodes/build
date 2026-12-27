@@ -2431,7 +2431,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.78.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.80.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.80.0 adds optional publishing folder information to `project.library`
+  and `project.page`, plus source files on `project.page` (#721). Pages
+  use the existing file operations. The operation list is unchanged.
+  3.79.0 adds `tasks.commentReads` (#713) for optional comment readers
+  and the `comment_reads` subscription kind. See [Comment read receipts](#comment-read-receipts).
   3.78.0 adds `voice.clock.v1` to authorized Voice Openings and a verified peer's
   greeting (#2002): the app's and the bridge's `build.clock` frames, `at` on sound
   and on `build.input_gate`, `incomplete` on a call that may come from a half-heard
@@ -4425,19 +4430,45 @@ replace it, and once removed it stays removed. A page's version is the library
 revision that published it, so an id never repeats a version, even after a
 removal; the app knows a cached document by its version alone. `buildctl pages skill|init|preview`
 (`bridge/src/page_kit.rs`) gives agents the guide, a starter and a standalone
-preview.
+preview. The `json-editor` template edits a small JSON object and autosaves.
+Its preview uses in-memory sample files that reset on reload.
+
+**A page has the same trust as the agent that made it for project files**
+(#721). Its code lives alongside the app in `.build-pages/<id>/`, tracked
+in Git like any other source. The page tab names the checkout it edits.
+One press on **View code** opens the files in Build's syntax-highlighted
+source viewer, outside the frame. The reader can compare changed files
+with the exact copy published and see that copy even after the folder is
+gone. An older publication with only bundled HTML shows that HTML as code.
+Editing the source takes effect on republishing.
 
 The app asks through three reads. `project.library` lists pages and assets,
 `project.page` answers one page's HTML and `project.asset_read` answers up to
 1 MiB of one version. `project.library_changed` says to read again.
+New publications keep a copy of the manifest and its local files beside
+the versioned HTML. The publisher records the workspace and source it used,
+the project source path when available, and the relative page folder.
+`project.page` returns the saved files and location with the document so
+a cached version keeps its own location while a newer one loads.
 
 `spa/src/core/projectPages/` is the app's side. `records.js` writes answers to
 the cache, `faces.js` turns pages into tabs, and `face.js` mounts one. A page
 runs in the HTML preview shell: a sandboxed frame with an opaque origin and no
 network, storage or navigation. `frame.js` gives it one message port, and
-`methods.js` is everything it can ask: list and preview assets, and, only just
-after the reader presses something on it, open, download, go to the source task
-or open a request. The browser cannot say which frame was pressed, and a page
+`methods.js` defines what it can ask. The additive `window.build.files` API
+reads, lists and writes text and JSON without a permission prompt, file
+allowlist or press. `files.js` supplies the scope for `fs.read`, `fs.tree`,
+`fs.createFile` and `fs.write`. Paths start at the chosen source root.
+When the cached roster confirms the workspace is gone, the app opens a
+fresh frame on the project source. Revisions never cross between checkouts.
+The runtime remembers the revision a page read or saved, plus the JSON
+indentation and line endings. A stale write rejects with `CONFLICT` and
+the latest readable contents. An exclusive create is followed by a
+revision-checked write against the empty file. Files subscriptions and
+successful saves deliver change hints without advancing the page's revision.
+
+The asset methods still list and preview freely. Opening or downloading an
+asset, going to its task and starting a request require a recent press. The browser cannot say which frame was pressed, and a page
 can take the focus for itself, so `pressReporter.js` runs in the page's window
 before the page does and reports real presses on a port the page never holds.
 `pagePresses.js` counts a click or tap there for five seconds, and a key only
@@ -5734,6 +5765,53 @@ outcomes in both full and compact reads. The board and list use one status
 selector with preserved saved choices. A current bridge's transient attention
 flag includes review notices and applies the reopening cutoff before the SPA
 decides what belongs in Needs you.
+
+### Comment read receipts
+
+Wire 3.79.0 (`tasks.commentReads`, #713) adds optional `readers` to
+device comment projections. Each row holds `agent_id`, the saved display
+`name` and a nullable RFC 3339 `read_at`. A new user or agent comment
+captures its task trackers except the author in the comment transaction.
+`tracker_comment_audiences` distinguishes an empty audience from an old
+comment with no record. The additive migration leaves historical and
+rollback-era comments alone. Reading can add a later agent once. Leaving
+the task or changing a name does not rewrite the snapshot. An unnamed
+coordinator uses the project's bot name at posting or, for a late reader,
+at first read. Device comment replies include the audience. Agent write
+replies and replays omit it.
+
+The bridge counts the first successful handoff of the whole body. The MCP
+socket observes the final result after authorization and pagination. The
+adapter confirms after flushing its answer, dropping evidence on a failed
+write or oversized replacement. Older adapters provide only socket delivery.
+A task read, assignment or retry contributes its returned timeline. A single
+comment read contributes that comment. A reply quote or alert in an agent
+result can contribute its source only if the full text matches. Build marks
+the quoted passage in task replies and alert notices for delivery and for
+bounded conversation search. Native and legacy transports count sent or
+seen messages. A review verdict carries the reason across its message parts.
+The anchor list, bare notices, pending messages and device reads contribute
+nothing.
+
+A per-store worker receives these batches without acquiring the application
+lock. Its last owner drains the queue and joins the worker before the
+store can be reopened. It compares excerpts to stored text, verifies verdict operations and
+upserts first reads in `tracker_comment_readers` with one statement per
+task and agent. Only changed IDs produce a `comment_reads` patch on the
+project subscription, grouped with the reader and task ID. Normal task
+activity, notification, delivery, ordering and unread cursors are untouched.
+The pending buffer falls back to task invalidation above 1,024 IDs.
+
+Task chat and the task page request that kind only when advertised. They
+merge the patch into cached timeline and anchor pages. Overlapping pages
+preserve known first reads. Receipts leave the task revision unchanged,
+so a new session or a truncated task invalidation takes a fresh snapshot
+of affected open task scopes. A follower forwards the affected IDs to the
+lock holder. Ordinary hints continue from the cursor.
+
+Both views reserve room beside the time and
+show a named breakdown on hover, focus or tap. A cached capability
+downgrade hides receipts. Old rows without an audience stay unlabelled.
 
 ### Task reviews
 

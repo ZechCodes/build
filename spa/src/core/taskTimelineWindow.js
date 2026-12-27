@@ -1,5 +1,6 @@
 // Timeline windows retain only history connected to the current head. An
 // explicitly sought comment has its own bounded section until paging joins it.
+import { preserveCommentReads } from "./commentReadCache.js";
 import { cachedTaskComments, copyCommentSecrets } from "./taskSecretCoverage.js";
 import { changedSince } from "./trackerModel.js";
 import { latestTaskMark, taskUnreadKey } from "./trackerUnread.js";
@@ -91,7 +92,8 @@ export function mergeTaskTimeline(held, incoming) {
   const next = { ...incoming, timeline: incoming.timeline || [] };
   if (taskAskCoverage(incoming)) next.timeline_ask_resolution = timelineAskResolution(incoming);
   if (!sameGeneration(held, incoming)) return next;
-  next.timeline = copyCommentSecrets(next.timeline, cachedTaskComments(held));
+  const cached = cachedTaskComments(held);
+  next.timeline = preserveCommentReads(copyCommentSecrets(next.timeline, cached), cached);
   if (incoming.has_more !== true) return next;
   const compatible = askCompatibleHistory(held, incoming);
   const offset = historyOffset(compatible, next.timeline[0]);

@@ -18,10 +18,10 @@ pub(in crate::app) struct McpHistoryWork {
 }
 
 impl McpHistoryWork {
-    pub(in crate::app) fn render(self) -> Value {
+    pub(in crate::app) fn render(self, excerpts: &mut crate::thread::CommentExcerpts) -> Value {
         match self.query {
             McpHistoryQuery::Search(query) => json!({
-                "hits": self.thread.search_items(&self.items, &query),
+                "hits": self.thread.search_with_excerpts(&self.items, &query, Some(excerpts)),
                 "threads_searched": [self.thread.id],
             }),
             McpHistoryQuery::CatchUp(limit) => json!({

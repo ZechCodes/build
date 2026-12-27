@@ -212,7 +212,11 @@ fn invocation(agent: &str, call: &str) -> Value {
         .handle_message(call)
         .action
         .unwrap();
-    frame(agent, json!({ "request": action }))
+    let mut expected = frame(agent, json!({ "request": action }));
+    if call == CALL_SECRET_COMMENT {
+        expected["confirm_output"] = json!(true);
+    }
+    expected
 }
 
 async fn run_against_daemon(

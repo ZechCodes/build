@@ -148,7 +148,7 @@ describe("the markup the browser measurement is taken over", () => {
     const host = document.createElement("div");
     host.innerHTML = rendered();
     for (const [sequence, detail, anchor = ""] of [
-      [41, "Build commented on #41"], [47, "Astra commented on #47", "#comment-tc-47"],
+      [41, "Build Bot commented on #41"], [47, "Astra commented on #47", "#comment-tc-47"],
       [48, "Astra moved #48 to “In review”"], [49, "You assigned #49 to Astra"], [50, "Agent 7 commented on #50"],
     ]) {
       const line = host.querySelector(`[data-task-notice="task-${sequence}"]`);

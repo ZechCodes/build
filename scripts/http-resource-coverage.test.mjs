@@ -13,14 +13,14 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["5914bfe2", "dc5dcd90", "29022464", "373960c2", "364e3cd4", "17900b54", "bf224720", "4b6d495c"].join("");
+const baseCapabilitiesFingerprint = ["c4d54251", "4aea9f2e", "6fe57678", "b2cb6f5b", "6f03c78a", "680008a6", "50bfd87f", "ec6b2cc6"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
 // count, never every same-valued string in a file or namespace. Changed uses
 // must be reviewed, and direct RPC arguments always remain consumers.
-// #410: what a sandboxed page may ask the app, over its own port. None is a bridge method.
-const PAGE_METHODS = ["fa446acc", "da71518e", "c7846c69", "c6d3a10a", "edc611fa", "3d836d5c", "60a2f623", "53cd6d01"].join("");
+// #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
+const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
   // #689: the feature capability beside the four actual RPC methods.
   "core/transcriptionSettings.js": [
@@ -66,8 +66,16 @@ const metadataUses = {
     ["build.results_too_long","const tooLongKind = [\"build.results_too_long\"] ; const invalid","5b84610d5fe4e1b0729074c9cbc0e543ab452278aa4b4515d5375b574e0a992f"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
+  // #721: View code names the HTML file when there is no source list.
+  "core/projectPages/toolbar.js": [
+    ["index.html","{ path : [\"index.html\"] , text :","bdc6bdf7d3ce0aef825f43914129eaf0b0cbc01d776bc1baac5137549bcf5abb"],
+  ],
   "core/projectPages/methods.js": [
-    ["assets.list","( [ [ [\"assets.list\"] , ( )",PAGE_METHODS],
+    ["files.watch","( [ [ [\"files.watch\"] , ( {",PAGE_METHODS],
+    ["files.read","] , [ [\"files.read\"] , ( {",PAGE_METHODS],
+    ["files.write","] , [ [\"files.write\"] , ( {",PAGE_METHODS],
+    ["files.list","] , [ [\"files.list\"] , ( {",PAGE_METHODS],
+    ["assets.list","] , [ [\"assets.list\"] , ( )",PAGE_METHODS],
     ["assets.preview","] , [ [\"assets.preview\"] , onVersion (",PAGE_METHODS],
     ["assets.open","] , [ [\"assets.open\"] , onPress (",PAGE_METHODS],
     ["assets.download","] , [ [\"assets.download\"] , onPress (",PAGE_METHODS],
@@ -161,6 +169,7 @@ const metadataUses = {
     ["tasks.listSummaries",". has ( [\"tasks.listSummaries\"] ) , linkedTaskChoices",baseCapabilitiesFingerprint],
     ["tasks.listLinkedWorkspace",". has ( [\"tasks.listLinkedWorkspace\"] ) , pullRequests",baseCapabilitiesFingerprint],
     ["tasks.review.pullRequests",". has ( [\"tasks.review.pullRequests\"] ) , }",baseCapabilitiesFingerprint],
+    ["tasks.commentReads",". has ( [\"tasks.commentReads\"] ) , timelinePaged",baseCapabilitiesFingerprint],
     ["tasks.timelinePaged",". has ( [\"tasks.timelinePaged\"] ) , context",baseCapabilitiesFingerprint],
     ["tasks.context",". has ( [\"tasks.context\"] ) , assignProjectAgent",baseCapabilitiesFingerprint],
     ["tasks.assignProjectAgent",". has ( [\"tasks.assignProjectAgent\"] ) , attachments",baseCapabilitiesFingerprint],
@@ -424,6 +433,9 @@ const stagedConsumerExclusions = {};
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
+  // #719: tasks.commentReads gates comment_reads on changes.subscribe. Reconnect
+  // and overflow reuse sync.snapshot for open tasks. Timeline pages and write
+  // overlays keep readers locally. No new RPC methods or dispatch targets.
   // #717: cached coordinator labels in the rail and task list. Project rename
   // confirms the roster through the existing fenced agent.list reader.
   // #425: conversation.set_level and tasks.set_level, by their literal names.
@@ -532,7 +544,7 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  "core/bridgeApi/v1/index.js": ["963814fd", "57078534", "50908b77", "7de5d3e2", "fd89755f", "dc7bb23a", "73d59cb6", "e6f150b2"],
+  "core/bridgeApi/v1/index.js": ["3be79a90", "67c9ec16", "ae6de35d", "379747ab", "ea076fb1", "52334ec4", "c2b6694c", "bd35ae30"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -564,7 +576,7 @@ const sourceFingerprintParts = {
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
-  "core/changeEvents.js": ["49e672bd", "ab55e864", "3eb5f12b", "94397ebe", "1870e1b5", "c07bbd30", "9cdbd096", "3e140732"],
+  "core/changeEvents.js": ["5b8db16d", "9375a9d8", "a78eb7b3", "0a9f819c", "a0948924", "9e35dcb2", "a79e3583", "f0d61a05"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -698,11 +710,16 @@ const sourceFingerprintParts = {
   // #410: ask() and its support check moved to core/projectRecords.js unchanged.
   "core/projectDetails/records.js": ["56869ed4", "44f7e932", "1d9bbd11", "8a50415c", "5897d3e5", "53c3bd7d", "82cddd93", "e80bbc9c"],
   "core/projectFilesRpc.js": ["e84ae7b7", "ceffb0cc", "7ff4c6cd", "cfc0c05f", "13a0d831", "079f3b3e", "5dae2e56", "ce4686ac"],
+  // #721: the app selects the folder and calls only fs.read, fs.tree, fs.createFile and fs.write.
+  "core/projectPages/files.js": ["787330cb", "7fa3e846", "456c2876", "8cea969c", "de4e6567", "e9f01cde", "41ccbcb2", "99604329"],
   // #410: a page's own API. These names never reach the bridge.
   // #1957: whether the page was pressed is now a question with a later answer; the methods are unchanged.
-  "core/projectPages/methods.js": ["49ecf0ac", "abdd9fa4", "cf845602", "92978809", "0c14360a", "c30b3ed1", "65b9ec1b", "57f7c890"],
+  // #721: the four files.* names are local to the page port, like assets.* and requests.open.
+  "core/projectPages/methods.js": ["103c9e26", "577f9f74", "9a3198cf", "f66d36fb", "1fe04df8", "0256e834", "cd6b576f", "695a34b8"],
   // #410: reads the library, a page and an asset's bytes through ask(), each method a literal.
   "core/projectPages/records.js": ["2f5a2be8", "51ba75b4", "c4543249", "06049328", "a0506462", "a7e883b6", "3b2feca4", "b7fc07d8"],
+  // #721: the fallback filename is local to View code.
+  "core/projectPages/toolbar.js": ["ee71ded2", "43d1fab2", "ace56f53", "79e9764f", "3b46e3c0", "c9f07fac", "71f6a73a", "e8ba458f"],
   // #410: ask() sends the literal its caller names, once the device is known to have it.
   "core/projectRecords.js": ["0bf30b84", "eb67e94e", "b3d9c716", "719e2c26", "dadbbc6a", "fd16fae0", "8b7db3ce", "a6e04d6b"],
   "core/projectTerminalRpc.js": ["b391c6dc", "aa385e26", "aadfb8b8", "f6ef5cc9", "9a8e7a79", "d9d757bb", "cdd1356c", "867cadea"],
@@ -719,7 +736,7 @@ const sourceFingerprintParts = {
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
   // #1202: device snapshot continuations use the existing sync.snapshot limit parameter.
-  "core/scopedSyncEngine.js": ["f339cba2", "2bb77aeb", "8e0c4a61", "03405f10", "22e40ab1", "bf7f3c63", "1b87ea1c", "523924cd"],
+  "core/scopedSyncEngine.js": ["d269123a", "67ee5fca", "8ac0f05b", "bf887623", "ccd56dd7", "38d3f952", "eddd31e4", "d12907e6"],
   // #1005: staged-secret draft metadata and cache reads use explicit secrets.* methods.
   // #1006 stage/revoke are the two finite methods forwarded by agentRail's
   // reviewed secret draft dispatcher; unavailable live capability rejects.
@@ -785,7 +802,7 @@ const sourceFingerprintParts = {
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
-  "core/taskActionDispatch.js": ["78be13f3", "6d7cb561", "0c2fd44c", "9f780f96", "83e819e4", "046bfe2a", "efce378f", "a2201e8c"],
+  "core/taskActionDispatch.js": ["eb30c0ef", "04f0c1e8", "287d55bb", "8a9daba1", "ee21a785", "5751b2cd", "60c85810", "7c20c33e"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
@@ -796,7 +813,7 @@ const sourceFingerprintParts = {
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   // #538: a press that shares a quiet older read is told if it fails; the call is unchanged.
-  "core/taskChatReads.js": ["9dc2127b", "bb6cfe65", "bc5409c1", "e02b2dea", "5237751f", "bc0cad21", "9f14e041", "48d7e3d6"],
+  "core/taskChatReads.js": ["7131e18e", "c55a2093", "ba365a45", "ed229fa5", "3a06153a", "abd903e8", "b60d5f2e", "2d8ced18"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
@@ -869,7 +886,7 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["c2cad44c", "e03e6aaf", "98a09eaa", "41ada492", "33adbfe0", "a547837e", "1fca4269", "90afca30"],
+  "core/trackerTaskPage.js": ["77f702e0", "ba48d5d1", "74a9e023", "5b99c511", "8dff9305", "4aafcf0b", "94d11197", "4a9ce435"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -967,7 +984,7 @@ const sourceFingerprintParts = {
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
-  "core/writeOperationEffects.js": ["354f7903", "1a4a8057", "94a50e00", "74cd36c5", "8c175106", "1c71960e", "032ddd50", "403e9336"],
+  "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],
   "core/writeOperationIntent.js": ["f91893fa", "a8a72805", "d4edc518", "cf01ddd6", "d1b2fb80", "2db8d877", "af171ff4", "cd082a67"],
   "core/writeOperationRefresh.js": ["cc32ed96", "760bc66e", "7cd0dfca", "6bf091fb", "05de7390", "1290568d", "a497f8b4", "6330376b"],
   // #1201 exposes the existing initialization promise to cache boot.
@@ -1039,7 +1056,8 @@ const sourceFingerprintParts = {
   // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
   // #402: only the header comment changed.
   // #410: mounts a project page beside its other faces; it sends nothing itself.
-  "views/projectView.js": ["4046d7f1", "16259b9b", "0e453892", "224cbed6", "a8b5738c", "51aa98cd", "0fd00b93", "e9663506"],
+  // #721: the page now receives workspace updates from the feed. RPC calls are unchanged.
+  "views/projectView.js": ["64ea2707", "4fcb7dcf", "dc4d022f", "27b729cb", "126aaff7", "86387525", "bb59247e", "c29c8667"],
   // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   // #425: rows show alert bubbles from the cache; no RPC edge changed.
@@ -1055,7 +1073,7 @@ const sourceFingerprintParts = {
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
   // #1950: Voice reads the whole timeline with a plain tasks.get, the only form HTTPS carries; call sites are unchanged.
-  "core/taskTimelinePages.js": ["c150fecd", "4e29697a", "50598925", "dddc95ba", "1b47860c", "d37d1f4e", "0d0c5b8e", "e257814a"],
+  "core/taskTimelinePages.js": ["4b1c5ce2", "cfb4adb7", "ed71a3bc", "25707eb6", "e0fc5791", "54d172e8", "7b1e1236", "897f794d"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
   "core/createWorkspaceProgress.js": ["f479a599", "8282e977", "a341e159", "8bd923f0", "36c03ccb", "0e96d46d", "6d779836", "aeabb40b"],
@@ -1288,6 +1306,12 @@ const dynamicSites = {
     "context . rpc ( method )",
     "context . rpc ( method )",
     "context . rpc ( method )"
+  ],
+  // #721: fileRpc forwards the four literal fs methods above through the folder's device.
+  "core/projectPages/files.js": [
+    "context . rpc ( method )",
+    "fileRpc ( folder . deviceId )",
+    "rpc ( method )"
   ],
   // #410: project.library, project.page and project.asset_read, each named literally.
   "core/projectPages/records.js": [

@@ -161,6 +161,7 @@ async fn an_agent_adds_a_second_page_from_a_folder() {
 
     let published = fx.act(BridgeAction::PublishPage { path }).unwrap();
 
+    assert!(published["page"]["source"].get("folder").is_none());
     let pages = fx.library().pages;
     assert_eq!(
         published["page"]["version"], pages[1].version,
@@ -406,4 +407,155 @@ async fn project_library_wire_probe() {
         "PROJECT_LIBRARY_WIRE={}",
         json!({ "before": before, "after": after, "replaced": replaced })
     );
+}
+
+fn editor(fx: &mut Fixture, root: &Path) -> Value {
+    let path = root.join(".build-pages/editor");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(
+        path.join("page.json"),
+        r#"{"api":1,"id":"editor","title":"Editor","scripts":["app.js"]}"#,
+    )
+    .unwrap();
+    std::fs::write(path.join("index.html"), "<h1>Editor</h1>").unwrap();
+    std::fs::write(path.join("app.js"), "run()").unwrap();
+    fx.act(BridgeAction::PublishPage {
+        path: path.to_str().unwrap().into(),
+    })
+    .unwrap()["page"]
+        .clone()
+}
+
+#[tokio::test]
+async fn editor_remembers_its_project_source_and_published_code() {
+    let mut fx = Fixture::new();
+    let source = fx.state.projects.get(&fx.project_id).unwrap().sources[0].clone();
+    let page = editor(&mut fx, &source.path);
+    assert_eq!(page["source"]["source_id"], source.id);
+    assert_eq!(page["source"]["source_path"], json!(source.path));
+    assert_eq!(page["source"]["folder"], ".build-pages/editor");
+    assert!(page["source"].get("workspace_id").is_none());
+    std::fs::remove_dir_all(source.path.join(".build-pages/editor")).unwrap();
+    let result = fx.state.handle(req(
+        "project.page",
+        json!({"project_id":fx.project_id,"page_id":"editor"}),
+    ));
+    let document = &result["result"];
+    assert_eq!(document["source"], page["source"]);
+    assert_eq!(
+        document["files"][2],
+        json!({"path":"app.js", "text":"run()"})
+    );
+}
+
+#[tokio::test]
+async fn editor_uses_the_publishing_workspace_and_refuses_a_stale_save() {
+    let mut fx = Fixture::new();
+    let id = super::project_agent::workspace(&mut fx.state, &fx.project_id, "config");
+    let dir = fx.state.workspaces.get(&id).unwrap().directories[0].clone();
+    let page = editor(&mut fx, &dir.path);
+    let source = &page["source"];
+    assert_eq!(source["source_id"], dir.source_id);
+    assert_eq!(source["workspace_id"], id);
+    assert_eq!(source["source_path"], json!(dir.source_path));
+    assert_eq!(source["folder"], ".build-pages/editor");
+    let scope = json!({"workspace_id":source["workspace_id"],"source_id":source["source_id"]});
+    let tree = fx.state.handle(req("fs.tree", scope.clone()));
+    assert!(tree["result"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|file| file["name"] == ".build-pages"));
+    let mut code = scope.clone();
+    code["path"] = json!(".build-pages/editor/app.js");
+    let answer = fx.state.handle(req("fs.read", code));
+    assert_eq!(
+        answer["result"]["content_b64"],
+        crate::encoding::b64encode(b"run()")
+    );
+    let mut create = scope.clone();
+    create["name"] = json!("settings.json");
+    create["parent"] = json!("..");
+    assert_eq!(
+        fx.state.handle(req("fs.createFile", create.clone()))["ok"],
+        false
+    );
+    create["parent"] = json!("");
+    let created = fx.state.handle(req("fs.createFile", create));
+    assert_eq!(created["ok"], true, "{created}");
+    let mut scope = scope;
+    scope["path"] = json!("settings.json");
+    let read = fx.state.handle(req("fs.read", scope.clone()));
+    scope["expected_revision"] = read["result"]["revision"].clone();
+    scope["content_b64"] = json!(crate::encoding::b64encode(b"{}"));
+    let saved = fx.state.handle(req("fs.write", scope.clone()));
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert!(!dir.source_path.join("settings.json").exists());
+    scope["expected_revision"] = saved["result"]["revision"].clone();
+    let file = dir.path.join("settings.json");
+    std::fs::write(&file, r#"{"n":1}"#).unwrap();
+    let refused = fx.state.handle(req("fs.write", scope));
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("revision conflict"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), r#"{"n":1}"#);
+}
+
+#[tokio::test]
+async fn editor_outside_a_source_uses_the_callers_workspace_without_a_live_folder() {
+    let mut fx = Fixture::new();
+    let id = super::project_agent::workspace(&mut fx.state, &fx.project_id, "config");
+    let owner = fx.state.handle(req(
+        "workspace.ensure_conversation",
+        json!({"workspace_id": id}),
+    ));
+    fx.owner = owner["result"]["run_id"].as_str().unwrap().to_owned();
+    let worker = fx
+        .state
+        .handle(req("agent.add", json!({"entity_id": fx.owner})));
+    fx.worker = worker["result"]["agent"]["id"].as_str().unwrap().to_owned();
+    let outside = tempfile::tempdir().unwrap();
+    let page = editor(&mut fx, outside.path());
+    let source = &page["source"];
+    assert_eq!(source["workspace_id"], id);
+    assert_eq!(
+        source["source_id"],
+        fx.state.workspaces.get(&id).unwrap().directories[0].source_id
+    );
+    assert!(source.get("folder").is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn editor_uses_the_physical_source_but_remembers_the_configured_path() {
+    let mut fx = Fixture::new();
+    let mut sources = fx
+        .state
+        .projects
+        .get(&fx.project_id)
+        .unwrap()
+        .sources
+        .clone();
+    let docs = fx.files.path().join("docs");
+    let alias = fx.files.path().join("linked-docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::os::unix::fs::symlink(&docs, &alias).unwrap();
+    sources.push(crate::app::projects::ProjectSource::added(
+        "source-2".into(),
+        "Docs".into(),
+        "docs".into(),
+        alias.clone(),
+        false,
+        "main".into(),
+    ));
+    assert!(fx.state.projects.set_sources(&fx.project_id, sources));
+    let page = editor(&mut fx, &alias);
+    let configured = &fx.state.projects.get(&fx.project_id).unwrap().sources[1];
+    assert_eq!(page["source"]["source_id"], "source-2");
+    assert_eq!(page["source"]["source_path"], json!(configured.path));
+    assert_eq!(page["source"]["folder"], ".build-pages/editor");
 }

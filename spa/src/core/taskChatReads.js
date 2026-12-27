@@ -29,7 +29,7 @@ import { subscribeTaskMutations, taskMutationsPendingFor } from "./taskMutationF
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { createTaskBodyWrites } from "./taskBodyWrites.js";
 import { isTaskTimelineCursorFence, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
-import { captureTaskAction, namesTask } from "./taskActionDispatch.js";
+import { captureTaskAction, namesTask, refreshPushedTask } from "./taskActionDispatch.js";
 
 /** A read that lost to a write in flight, taken again once this task has no
  *  write pending. */
@@ -161,9 +161,9 @@ export function createTaskChatReads(state, { host }) {
     refresh: () => void refresh(),
     entity: state.projectId,
     deviceId: state.deviceId,
-    kinds: tasksPushKinds(state.deviceId),
+    kinds: () => tasksPushKinds(state.deviceId, { comments: true }),
     mode: "realtime",
-    onChanges: (items) => { if (namesTask(items, state.taskId)) void refresh(); },
+    onChanges: (items) => { if (namesTask(items, state.taskId)) void refreshPushedTask(state, items, refresh); },
   });
 
   return {

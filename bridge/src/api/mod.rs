@@ -118,7 +118,9 @@ use std::collections::BTreeSet;
 /// 3.76.0 lets durable environment creation complete with a project only (#695).
 /// 3.77.0 adds fresh confirmation for project deletion (#697).
 /// 3.78.0 lets Voice carry on after a network stall, `voice.clock.v1` (#2002).
-pub const API_VERSION: &str = "3.78.0";
+/// 3.79.0 adds task comment readers and batched read updates (#713).
+/// 3.80.0 adds a page’s file location and published source files (#721).
+pub const API_VERSION: &str = "3.80.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -221,6 +223,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "tasks.attachmentChunks",
     "tasks.attachments",
     "tasks.bodyPrecondition", // Since 3.10.0: expected_body_hash on tasks.update (#347).
+    "tasks.commentReads",
     "tasks.commentUserMentions",
     "tasks.commentUserNotifies",
     "tasks.review.commits", // Since 3.28.0: bounded revision commit pages (#968).

@@ -146,7 +146,7 @@ describe("adapter selection", () => {
       agents: { createdBy: false, projectWorkers: false },
       alerts: { v1: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
-      environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
+      environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
       workspaces: { measureSizes: false, setLocked: false },
       webhooks: { v1: false },
       rift: { install: false },

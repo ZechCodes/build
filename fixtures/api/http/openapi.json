@@ -13568,6 +13568,144 @@
         }
       }
     },
+    "/v1/projects/{project_id}/deletion-preview": {
+      "get": {
+        "operationId": "project_delete_preview",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to project.delete_preview. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "project.delete_preview",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/board.rs",
+          "params": "ProjectParams",
+          "result": "ProjectDeletePreview",
+          "fixture": "fixtures/api/v1/project.delete_preview.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "project_id": "proj-1",
+                        "project_name": "Example",
+                        "confirmation": "example",
+                        "workspaces": [
+                          {
+                            "id": "ws-1",
+                            "name": "Navigation",
+                            "unsaved_files": 2,
+                            "unique_commits": 1,
+                            "kept_commits": [],
+                            "stashes": 1,
+                            "ignored_files": true,
+                            "open_reviews": 1,
+                            "unchecked": false,
+                            "locked": false,
+                            "provisioning": false
+                          }
+                        ],
+                        "agents": [
+                          {
+                            "id": "agent-1",
+                            "name": "Navigation"
+                          }
+                        ],
+                        "tasks": 5,
+                        "conversations": 3,
+                        "cancelled_creations": 0,
+                        "kept_paths": [
+                          "/projects/example"
+                        ],
+                        "retryable": false,
+                        "blockers": []
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/projects/{project_id}/unused-discards": {
       "post": {
         "operationId": "project_discard_unused",
@@ -18862,7 +19000,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.76.0",
+                        "api_version": "3.77.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -18999,6 +19137,7 @@
                           "project.asset_read",
                           "project.create",
                           "project.delete",
+                          "project.delete_preview",
                           "project.discard_unused",
                           "project.disk",
                           "project.ensure_conversation",
@@ -19019,6 +19158,7 @@
                           "project_only_creation",
                           "projects.addedSources",
                           "projects.archive",
+                          "projects.deletePreview",
                           "projects.deleteTasks",
                           "projects.rename",
                           "push.registerKey",

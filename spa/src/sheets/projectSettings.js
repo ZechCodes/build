@@ -1,7 +1,7 @@
 import { scopedCompactionEditorHtml, mountScopedCompactionEditor } from "../core/scopedCompactionEditor.js";
 import { $ } from "../dom.js";
 import { notifyError } from "../core/notify.js";
-import { confirmAction } from "../core/confirm.js";
+import { confirmProjectDeletion } from "../core/projectDeletion.js";
 import { esc } from "../core/text.js";
 import { isolationFieldHtml, projectIsolationTarget, startIsolationEditor } from "../core/isolation.js";
 import { retainSettingsMarkup, settingsSheetHtml } from "./settingsSheet.js";
@@ -21,8 +21,7 @@ import { watchSheetLifetime } from "../core/sheetLifetime.js";
 
 import { projectGeneralHtml, projectArchiveHtml, mountProjectGeneral } from "./projectGeneral.js";
 import { openEnvironmentSettings } from "./environmentSettings.js";
-import { deleteFromSettings, settingsDeleteParams } from "../core/settingsDeletion.js";
-import { projectDangerHtml, projectDeleteConfirmation } from "../core/projectDeletionPresentation.js";
+import { legacyWarning, projectDangerHtml } from "../core/projectDeletionPresentation.js";
 import { projectIsArchived } from "../core/environmentWrites.js";
 
 const isolationHtml = () => `<section class="ps-section" aria-labelledby="ps-isolation-h"><h4 id="ps-isolation-h">Isolation</h4>
@@ -124,7 +123,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
   const pending = new Set();
   const locked = new WeakSet();
   const notices = {};
-  let actionSupport = {};
+  let actionSupport = {}, warning = "";
   const archiveAction = { pending: false, message: "" };
   const deleteAction = { pending: false, deleting: false, message: "" };
   const writesLocked = project => projectIsArchived(project) || deleteAction.deleting;
@@ -145,23 +144,27 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
   // Whether this machine edits sources in place is a fact a greeting writes
   // to the cache; the cards repaint when it lands.
   const readSupport = async () => {
-    const [sources, support, rows, actions] = await Promise.all([
+    const [sources, support, rows, actions, list] = await Promise.all([
       readSourceSupport(deviceId), readSourceOwnershipEvidence(deviceId), readCachedEnvironments(deviceId), readEnvironmentSupport(deviceId),
+      readCached({ deviceId, entityId: "", kind: "workspaces" }),
     ]);
     ({ editsSources, syncsBase } = sources);
     environmentSupport = support;
     actionSupport = actions;
+    warning = actions.deletePreview ? "" : legacyWarning(list?.value || [], projectId);
     environments = rows;
     supportReady = true;
     if (painted) paint(painted);
   };
   const unsubscribeSupport = subscribeCache({ deviceId }, (address) => {
+    if (address?.kind === "workspaces" && !actionSupport.deletePreview) void readSupport();
     if ([SOURCE_EDIT_SUPPORT_KIND, environmentSupportAddress(deviceId).kind, environmentsAddress(deviceId).kind].includes(address?.kind)) void readSupport();
     if (address?.kind === "projects" && !address.entityId) void adoptListedSourceSyncs(deviceId, projectId, current);
   });
   let unsubscribeNavigation = () => {};
   const dispose = watchSheetLifetime(current, () => {
     disposed = true;
+    deleteAction.confirmation?.abort();
     unsubscribeNavigation();
     repoAsk.stop();
     unsubscribeSupport();
@@ -213,7 +216,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
       ${isolationHtml()}
       ${scopedCompactionEditorHtml({ scope: "project", prefix: "project-compaction" })}
       ${projectArchiveHtml(project, actionSupport, archiveAction)}
-      ${projectDangerHtml(actionSupport)}
+      ${projectDangerHtml(actionSupport, { warning })}
       <div class="row"><button class="btn" id="pscancel" style="margin-left:auto">Close</button></div>`);
     painted = project;
     disposeRepoPickers(null);
@@ -254,7 +257,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
     if (projectIsArchived(project)) lockArchivedSettings(sheet, locked);
     $("#pscancel").onclick = close;
     mountProjectDeletion(sheet, project, {
-      callRpc, onDeleted, close, deviceId, current, deleteAction, locked, archiveAvailable: actionSupport.archive,
+      callRpc, onDeleted, close, deviceId, current, deleteAction, locked, support: actionSupport,
       settled: () => {
         if (current()) unlockProjectControls(sheet, locked);
         void record.read();
@@ -293,20 +296,22 @@ function mountProjectDeletion(sheet, project, options) {
   button.onclick = () => void deleteProject(project, options);
 }
 
-async function deleteProject(project, { callRpc, onDeleted, close, deviceId, current, deleteAction, archiveAvailable, settled, locked }) {
+async function deleteProject(project, { callRpc, onDeleted, close, deviceId, current, deleteAction, support, settled, locked }) {
   if (deleteAction.pending) return;
   deleteAction.pending = true; deleteAction.message = "";
   const button = $("#psdelete");
   button.disabled = true;
   $("#sheet").querySelector("#pserr").textContent = "";
   try {
-    const params = await settingsDeleteParams(deviceId, "project.delete", { project_id: project.project_id, confirm: true, tasks: "delete" });
-    if (!current()) return;
-    const confirmed = await confirmAction(projectDeleteConfirmation(project, params, archiveAvailable));
-    if (!confirmed || !current()) return;
-    deleteAction.deleting = true;
-    lockProjectControls($("#sheet").querySelectorAll("button, input, select"), locked);
-    await deleteFromSettings({ deviceId, method: "project.delete", params, callRpc });
+    deleteAction.confirmation = new AbortController();
+    const deleted = await confirmProjectDeletion(project, {
+      deviceId, callRpc, current, support, signal: deleteAction.confirmation.signal,
+      onSubmit: () => {
+        deleteAction.deleting = true;
+        lockProjectControls($("#sheet").querySelectorAll("button, input, select"), locked);
+      },
+    });
+    if (!deleted) return;
     if (current()) close();
     try { await onDeleted?.(project); }
     catch (error) { notifyError("Project deleted, but refreshing the project list failed", error.message); }

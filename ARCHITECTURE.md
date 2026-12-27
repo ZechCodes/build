@@ -2309,7 +2309,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.76.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.77.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.77.0 adds the optional `project.delete_preview` read and a `confirmation`
+  on `project.delete` behind `projects.deletePreview` (#697). The opening lists 219 operations.
   3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`
   and requesting a silent coordinator with `project_agent` on both durable
   environment creation methods. The operation list is unchanged.
@@ -2321,7 +2323,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   object as quoted history and the body as the reviewer's new words.
   3.74.0 adds `transcription.live_start`, `.live_append`, `.live_status` and
   `.live_cancel` behind `transcription.live` (#689). All four are optional.
-  The opening lists 218 operations.
+  That opening listed 218 operations.
   3.73.0 adds `transcription.engine_status`, `.engine_install`,
   `.engine_cancel` and `.engine_remove` behind the `transcription.engine`
   capability (#557), each an optional operation. Its opening listed 214.
@@ -3363,8 +3365,54 @@ its own FULL writer transaction before config persistence. A retirement failure
 leaves config, registration and grants intact; retry is safe. The joined store
 uses S2.1's schema 27 without a deletion-owned migration.
 S2.5 owns capability release and the SPA consumer.
-Task-deleting project requests require every workspace to be finished. With a
-task store configured, both project deletion modes write an internal per-project
+
+With `projects.deletePreview`, Project settings reads `project.delete_preview`
+from the device each time the user opens the dialog. The response names the
+workspaces, running agents and original or external paths to keep, and counts
+tasks and distinct conversations. Managed checkouts report changed and
+untracked files and open reviews. The dialog warns once when ignored files
+will also be removed, without enumerating them in the file count. A failed
+check or a plain copy without a baseline is marked unchecked. A blocker
+withholds the confirmation. Archive remains available to preserve history.
+
+Pruning a linked worktree leaves its branch and shared stashes in the source.
+The preview reports commits staying on the named branch separately. Only a
+detached HEAD can lose commits unreachable from the remaining refs. In a Rift
+checkout the private Git directory goes too. Count the union of commits
+reachable from its local branches and HEAD, excluding remote-tracking history
+and commits reachable in the source repository. A source branch may have
+advanced beyond the checkout's last fetch, so check the source graph directly.
+Count lost stash entries separately, including older entries. Commits only
+reachable through a stash contribute nothing to the commit count.
+
+The user's single `project.delete` request includes `confirm:true`,
+`tasks:"delete"` and the returned `confirmation`. The bridge compares a fresh
+digest under the project removal claim before recording any deletion. The
+digest binds the exact plan and inventory, workspace manifests and Build locks,
+Git status, HEAD, index, private refs and stash history, live sessions,
+conversation identities, history
+and interrupted creation revisions. A change requires another preview and
+explicit confirmation. Each named Build lock may be removed only as part of
+this deletion. Independent Git locks, unverified ownership, active writers
+and pending review recovery still prevent admission. Source folders, external
+checkouts and sibling projects remain outside the cleanup plan.
+
+A live workspace creation holds a filesystem claim. The dialog checks again
+automatically while it runs. A stale provisioning label alone cannot hold the
+project indefinitely. After restart the workspace registry marks interrupted
+provisioning failed. Confirmed deletion can cancel an abandoned reservation
+when its effects are accounted for or its published workspace is independently
+covered by the plan. The writer checks the exact pending set and scoped history
+and settles cancellations atomically with the journal entry. Unverified private
+folders or unresolved Git effects require recovery before deletion.
+
+During deletion the same read reports the live phase, then the last recorded
+phase on interruption. Retry resumes the immutable plan. No agent permission
+changes. Without a preview confirmation task deletion still requires finished,
+unlocked workspaces. An older bridge gets a fresh `workspace.list` check in
+settings before the app offers deletion.
+
+With a task store configured, both project deletion modes write an internal per-project
 plan into the existing `mutation_commands` JSON storage before removing config
 or touching files. Plain legacy deletion also retains its file-only lifecycle
 with persisted config and no task store; `tasks:"delete"` requires the store.

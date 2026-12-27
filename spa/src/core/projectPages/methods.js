@@ -42,13 +42,14 @@ const words = (value, name) => {
  * the title and body the page suggested. `pressed()` resolves to whether the
  * reader has just pressed something on this page.
  */
-export function pageMethods({ library, actions, pressed, files }) {
+export function pageMethods({ library, actions, pressed, files, watchFiles }) {
   const onVersion = (act) => ({ id, version }) => act(listedVersion(library(), id, version));
   const onPress = (act) => async (params) => {
     if (!(await pressed())) throw new Error("Build does this only when the reader presses something on the page.");
     return act(params);
   };
   const methods = new Map([
+    ["files.watch", ({ enabled }) => watchFiles(enabled === true)],
     ["files.read", ({ path }) => files.read(path)],
     ["files.write", ({ path, text, revision }) => files.write(path, text, revision)],
     ["files.list", ({ path }) => files.list(path)],

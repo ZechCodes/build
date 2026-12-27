@@ -78,6 +78,16 @@
     return remember(path, await call("files.write", { path, text, revision: base?.revision ?? null }));
   };
 
+  const watchFile = (path, listener) => {
+    if (!listeners.file.size) void call("files.watch", { enabled: true });
+    const stop = listen("file", (changed) => {
+      if (changed === null || path === changed || path.startsWith(changed + "/")) listener(path);
+    });
+    return () => {
+      if (stop() && !listeners.file.size) void call("files.watch", { enabled: false });
+    };
+  };
+
   paint(initial.theme);
   Object.defineProperty(window, "build", {
     value: Object.freeze({
@@ -91,9 +101,7 @@
         write: (path, text) => write(path, text, false),
         writeJson: (path, value) => write(path, value, true),
         list: (path = "") => call("files.list", { path }),
-        onChange: (path, listener) => listen("file", (changed) => {
-          if (changed === null || path === changed || path.startsWith(changed + "/")) listener(path);
-        }),
+        onChange: watchFile,
       }),
       assets: Object.freeze({
         list: () => call("assets.list"),

@@ -51,14 +51,18 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
     clear();
     host.replaceChildren();
     const files = pageFiles(folder);
+    let stop;
+    const watchFiles = enabled => {
+      stop?.();
+      stop = enabled ? files.onChange(path => frame.send("file", path)) : null;
+    };
     const frame = mountPageFrame(host, {
       title: page.title, html: held.html,
-      answer: pageMethods({ library: () => library, actions, files, pressed: () => frame.pressed() }),
+      answer: pageMethods({ library: () => library, actions, files, watchFiles, pressed: () => frame.pressed() }),
       starting: () => ({ theme: pageTheme(host.ownerDocument), project: { name: name() } }),
     });
     const toolbar = mountPageToolbar(host, { page, document: held, scopeName: folder.name, files });
-    const stopFiles = files.onChange(path => frame.send("file", path));
-    shown = { key, frame, toolbar, stopFiles };
+    shown = { key, frame, toolbar, stopFiles: () => watchFiles(false) };
   }
 
   function paint() {

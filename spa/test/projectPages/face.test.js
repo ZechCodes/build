@@ -98,3 +98,26 @@ it("keeps a draft on rename but opens a fresh project frame when the workspace g
   expect(frames).toHaveLength(2);
   expect(location()).toBe("Bookshop");
 });
+
+it("subscribes to file hints only while the page listens", async () => {
+  const { armChangeEvents, dispatchChangeEvent, disarmChangeEvents } = await import("../../src/core/changeEvents.js");
+  const hint = () => dispatchChangeEvent({ type: "changes", items: [
+    { entity_id: "p", files: { paths: ["app/settings.json"] } },
+  ] }, "d");
+  open();
+  await vi.waitFor(() => expect(frames).toHaveLength(1));
+  const frame = frames[0];
+  armChangeEvents({ push_events: true }, "d");
+  try {
+    hint();
+    expect(frame.send).not.toHaveBeenCalled();
+    await frame.answer("files.watch", { enabled: true });
+    hint();
+    expect(frame.send).toHaveBeenCalledWith("file", "app/settings.json");
+    await frame.answer("files.watch", { enabled: false });
+    hint();
+    expect(frame.send).toHaveBeenCalledOnce();
+  } finally {
+    disarmChangeEvents("d");
+  }
+});

@@ -54,7 +54,9 @@
     }
     return [...entries.values()];
   };
+  let watching = false;
   const methods = {
+    "files.watch": ({ enabled }) => { watching = enabled; },
     "files.list": ({ path }) => list(path),
     "files.read": ({ path }) => {
       if (!files.has(path)) throw Object.assign(new Error("File not found"), { code: "NOT_FOUND" });
@@ -66,7 +68,7 @@
         throw Object.assign(new Error("The file changed. Reload it before saving."), { code: "CONFLICT", current });
       }
       const saved = save(path, text);
-      port.postMessage({ event: "file", value: path });
+      if (watching) port.postMessage({ event: "file", value: path });
       return saved;
     },
     "assets.list": () => assets,

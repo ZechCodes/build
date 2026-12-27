@@ -48,7 +48,7 @@ WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is
 
 WORKING = "[The user has been waiting for {seconds} seconds. Tell them in one short sentence what you are doing right now.{more}]"
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a tool nor say that something is done.
-MOMENT = "One moment."    # Said instead, if Dory names something from its examples.
+MOMENT = "One moment."    # Said instead, if Dory names something from its examples or says again what it said last time.
 APPROVAL = " It may be waiting for the user to approve it on the screen."
 # What Dory is told when its reply can't be right.
 WRONG = {
@@ -147,6 +147,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.known = Known(self.line.call, self.note)
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
+        self.last_aside = None   # What was said last while the user waited.
         self.prefix, self.held, self.talking = "", "", False
         self.unclear = Unclear()
         self.echo = Echo()
@@ -658,8 +659,8 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
         if not used: return
-        if D.is_pretend(text, " ".join(message["content"] for message in self.memory.messages)): text = MOMENT
-        self.memory.aside = text
+        if text == self.last_aside or D.is_pretend(text, " ".join(message["content"] for message in self.memory.messages)): text = MOMENT
+        self.memory.aside = self.last_aside = text
         self.say(r, text)
 
     # Dory

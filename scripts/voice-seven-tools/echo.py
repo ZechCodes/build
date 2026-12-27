@@ -12,6 +12,7 @@ FEW = 2          # So few words may be an answer that repeats the question.
 LATEST = 2.0     # An echo doesn't come later than this, in seconds after the voice has ended.
 PLAYS = .3       # How long the voice takes for a word.
 WHOLE = 4        # At least this many words of ours may be cut off from the user's.
+LATE = 1.2       # The last words that were played come back within this. The user can't say them again so soon.
 AT_ONCE, A_WORD = .3, .25   # Nobody answers a question sooner than this, and each word takes them this long.
 
 
@@ -91,8 +92,13 @@ class Echo:
         for n in range(WHOLE, len(heard)):
             for ours, rest, after in ((heard[:n], heard[n:], len(heard) - n), (heard[-n:], heard[:-n], 0)):
                 sure = self.sureness(words_of(" ".join(ours)), said, begins, (since or 0) - PLAYS * after)
+                if not after and self.are_the_last(words_of(" ".join(ours)), said, since): sure = max(sure, n)
                 if sure > best: best, own = sure, " ".join(rest)
         return own
+
+    def are_the_last(self, words, said, since):
+        """The user talked over the beginning of a sentence, and only its last words were heard."""
+        return since is not None and since <= LATE and len(words) >= WHOLE and any(words == said[-len(words) - more:len(said) - more] for more in range(3))
 
     def sureness(self, words, said, begins, late):
         """How many more words are ours than would be by chance. It has to be as one hears it: from the beginning of a sentence, or where the last echo ended."""

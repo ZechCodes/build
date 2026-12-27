@@ -472,6 +472,13 @@ class DoryModeTest(Conversation):
         await self.ask("What about paper boat?")
         self.assertEqual(self.helpers.spoken, ["I'm looking up Paper Boat.", "A lot."])
 
+    async def test_the_same_announcement_is_not_made_for_the_next_request(self):
+        self.replies |= {"What can you do": "A lot.", "Who are you": "I'm voice."}
+        self.helpers.thinks = .8
+        await self.ask("What can you do?")
+        await self.ask("Who are you?")
+        self.assertEqual(self.helpers.spoken, ["I'm looking that up.", "A lot.", "One moment.", "I'm voice."])
+
     async def test_the_announcement_is_dropped_when_the_answer_is_first(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
         self.takes, self.helpers.aside_thinks, self.helpers.lasts = .5, 1, 2

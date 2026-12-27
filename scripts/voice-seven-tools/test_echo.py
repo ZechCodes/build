@@ -77,6 +77,16 @@ class Around(unittest.TestCase):
         text = "tell it that you have seventeen projects"
         self.assertEqual(self.own(text, self.LIST, 3.0), text)
 
+    def test_the_user_talked_over_the_beginning_of_ours(self):
+        goblin = "You have 17 projects. On Goblin, you have Kettle Recipes, Kettle Timer, Saffron Search,"  # Up to two words more than were heard, as when it stops isn't exact.
+        self.assertEqual(self.own("tell bill's agent to run the tests kettle recipes kettle timer saffron", goblin, .8), "tell bill's agent to run the tests")
+        self.assertEqual(self.own("the beast sending a message to bill's agent", "I'm sending a message to Bill's agent.", 1.0), "the beast")
+
+    def test_the_user_ends_with_words_of_ours(self):
+        asked = "Should I tell the Build agent to run the tests?"
+        for text, since in (("no only tell the build agent to run the tests", 3.0), ("yes the build agent to lint the tests", .8), ("yes run the tests", .5)):
+            self.assertEqual(self.own(text, asked, since), text)
+
     def test_nothing_was_said(self): self.assertEqual(self.own("tell builds agent to run the tests", ""), "tell builds agent to run the tests")
 
 

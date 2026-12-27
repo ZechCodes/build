@@ -97,7 +97,7 @@ class Chosen(Conversation):
 
     async def test_naming_the_same_one_again_changes_nothing(self):
         await self.choose()
-        await asyncio.sleep(.8)  # Longer than an echo takes.
+        await asyncio.sleep(1.3)  # Longer than an echo takes. Nobody can say all of that sooner.
         await self.ask("I mean the project agent for Quince on Attic.")
         self.assertEqual((self.helpers.spoken[-1], len(self.told())), ("Yes, it went to the project agent for Quince on Attic.", 2))
 

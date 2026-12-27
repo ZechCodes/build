@@ -1,5 +1,6 @@
 import { VOICE_PROTOCOL } from "./descriptor.js";
 import { createAnnouncement } from "./announcement.js";
+import { createPageTimer } from "./pageTimer.js";
 import { createToolFrames, toolFrame } from "./toolFrames.js";
 
 const FRAME_BYTES = 16 * 1024;
@@ -13,6 +14,9 @@ const WORKLET_BLOCKS = 11;
 const PLAYBACK_STALL_MS = 1000;
 // A bridge that measures how late sound comes waits as long for this end (`LONGEST_STALL`).
 const SEND_STALL_MS = { untimed: 1000, timed: 8000 };
+// Without a clock the page can't tell the bridge that sound is missing, so the
+// model would take two halves for one sentence.
+const LONGEST_UNTOLD_GAP_MS = 1500;
 const DROPPED_MEDIA = Symbol("dropped voice input");
 // Two seconds more, because the last greeting may have come just before a stall.
 const LEASE_MS = { untimed: 6000, timed: 10_000 };
@@ -61,6 +65,8 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
   let inputNext = 0;
   // The end of the last sound sent since the microphone opened, by the audio clock.
   let inputEnd = null;
+  // The end of the last sound taken, or when the microphone opened, by the page's clock.
+  let inputAt = null;
   let clockId = 0;
   let rendered = { turn: 0, end: 0 };
   let serverRetiredTurn = 0;
@@ -90,6 +96,19 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     const samples = Math.round((end - inputEnd) * SAMPLE_RATE) - BLOCK_SAMPLES;
     // Blocks end on the audio graph's own steps, up to 6 ms apart.
     return samples < BLOCK_SAMPLES / 2 ? 0 : samples;
+  }
+
+  function followsLongUntoldGap(recorded) {
+    if (clock || !recorded) return false;
+    const since = recorded.at - (inputAt ?? recorded.at);
+    inputAt = recorded.at;
+    return since >= LONGEST_UNTOLD_GAP_MS;
+  }
+
+  function soundFrame(pcm, start, recorded) {
+    const audio = btoa(String.fromCharCode(...pcm));
+    const time = clock ? { at: Math.round(recorded.at) } : {};
+    return { kind: "input_audio_buffer.append", start, audio, ...time };
   }
 
   function interrupt(send) {
@@ -162,10 +181,9 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     sendAudio(pcm, send, current, recorded) {
       if (controls && inputOpen !== true || !current()) return true;
       if (!(pcm instanceof Uint8Array) || pcm.length !== BLOCK_SAMPLES * 2) return finish("protocol");
-      const audio = btoa(String.fromCharCode(...pcm));
+      if (followsLongUntoldGap(recorded)) return false;
       const start = inputNext + (clock ? leftOut(recorded) : 0);
-      const time = clock ? { at: Math.round(recorded.at) } : {};
-      const handedOff = send({ kind: "input_audio_buffer.append", start, audio, ...time }, current);
+      const handedOff = send(soundFrame(pcm, start, recorded), current);
       if (handedOff === true) {
         inputNext = start + BLOCK_SAMPLES;
         if (clock) inputEnd = recorded.end;
@@ -176,6 +194,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       if (!controls || inputOpen === open) return true;
       inputOpen = open;
       inputEnd = null;
+      inputAt = open ? pageTime() : null;
       return send({ kind: "build.input_gate", open, ...(clock && { at: pageTime() }) });
     },
     setHold(next, send) {
@@ -235,7 +254,6 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   let outgoing = 0;
   let heartbeat;
   let watchdog;
-  let playbackWatchdog;
   let sendWatchdog;
   socket.binaryType = "arraybuffer";
 
@@ -245,7 +263,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     toolState.close();
     clearInterval(heartbeat);
     clearTimeout(watchdog);
-    clearTimeout(playbackWatchdog);
+    playbackTimer.stop();
     clearTimeout(sendWatchdog);
     signal?.removeEventListener("abort", abort);
     socket.removeEventListener("open", opened);
@@ -258,9 +276,10 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     return false;
   }
 
+  const playbackTimer = createPageTimer(PLAYBACK_STALL_MS, () => finish("slow_peer"));
   const watchPlayback = (pending) => {
-    clearTimeout(playbackWatchdog);
-    if (pending) playbackWatchdog = setTimeout(() => finish("slow_peer"), PLAYBACK_STALL_MS);
+    if (pending) playbackTimer.restart();
+    else playbackTimer.stop();
   };
   const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, controls, announcements, clock, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();

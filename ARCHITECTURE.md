@@ -2290,8 +2290,26 @@ three are waiting after it ran dry, so blocks that arrive up to about 80 ms late
 heard as gaps. Nothing marks the end of a sound, so one with fewer blocks plays
 160 ms after its first block arrived. Nothing is reported as played while it
 waits. Excess output is dropped and interruption clears pending playback. The rendered prefix
-stops at the first gap. 1.5 seconds without fresh capture or one second without
-playback progress while audio is queued ends voice.
+stops at the first gap. One second without playback progress while audio is
+queued ends voice.
+
+**A busy page (#2027).** A page that redraws a lot can't take the microphone's
+sound for a while. The recorder worklet has three blocks. When the page holds all
+of them it drops sound at the source, for as long as it takes, and starts again
+with the first block that comes back. The page drops blocks older than 120 ms, so
+nothing is sent late. The next block's `start` leaves out what is missing, so the
+bridge treats it like sound lost on the way: a request with a hole in it may
+change nothing (#2002). A bridge without the page's clock can't be told, so there
+voice ends with `audio_stalled` after 1.5 seconds of missing sound.
+
+Voice ends with `mic_silent` when an open microphone has sent no block at all for
+five seconds, or with `mic_lost` as soon as its track ends. A late block also
+shows that the microphone works. When the page comes back, its timers can run
+before the messages that came meanwhile, so the limits for the microphone and for
+playback (`pageTimer.js`) count a stretch in which the page was busy as a fifth
+of the limit at most. When the page is busy for eight seconds, the bridge ends
+voice with `slow_connection`. A reply that arrives while the page is busy has a
+gap: the player runs dry, then goes on with up to eleven blocks.
 
 In the desktop app, main owns the voice connection. `bridge-http-voice.mjs`
 requests the ticket and dials the WSS with the same Origin, certificate and

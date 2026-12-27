@@ -9,6 +9,7 @@ const errors = new Map(Object.entries({
   mic_busy: "The microphone is busy. Finish the recording and try again.",
   mic_missing: "No microphone is available.",
   mic_lost: "The microphone disconnected. Press Start to try again.",
+  mic_silent: "The microphone stopped sending sound. Press Start to try again.",
   audio_stalled: "Audio fell behind. Press Start to try again.",
   busy: "The voice model is already in use. Try again shortly.",
   takeover_available: "Your other device or tab is using this voice model.",

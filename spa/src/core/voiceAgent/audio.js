@@ -1,12 +1,14 @@
 import { acquireMicrophone } from "../microphoneLease.js";
 import { createPlaybackClock } from "./audioClock.js";
 import { createChime } from "./chime.js";
+import { createPageTimer } from "./pageTimer.js";
 
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
-const CAPTURE_STALL_MS = 1500;
+// An open microphone also sends silence. The bridge waits for eight seconds.
+const MIC_SILENT_MS = 5000;
 // Chromium never frees a context that closes while its worklets still run.
 const WORKLET_END_MS = 100;
 const VOICE_BLOCKS = 2;
@@ -103,7 +105,7 @@ export function startVoiceAudio(options = {}) {
   let riseWhenSent = false;
   let lease, context, stream, source, capture, playback;
   let tracks = [];
-  let captureDeadline, captureTimer;
+  const micTimer = createPageTimer(MIC_SILENT_MS, () => fail("mic_silent"));
   const queued = new Set();
   const cancelled = Promise.withResolvers();
 
@@ -123,7 +125,7 @@ export function startVoiceAudio(options = {}) {
     if (stopped) return;
     stopped = true;
     capturing = false;
-    clearTimeout(captureTimer);
+    micTimer.stop();
     clearMeters();
     cancelled.reject(new VoiceAudioError(code));
     for (const [target, event, listener] of lifecycle) target?.removeEventListener(event, listener);
@@ -156,12 +158,6 @@ export function startVoiceAudio(options = {}) {
     if (initialized) onFailure?.(code);
   }
 
-  function checkCaptureProgress() {
-    const remaining = captureDeadline - performance.now();
-    if (remaining <= 0) fail("audio_stalled");
-    else captureTimer = setTimeout(checkCaptureProgress, remaining);
-  }
-
   // Browsers queue microphone audio in the source node. Silencing the tracks
   // leaves only silence queued when the microphone reopens.
   function listen(enabled) {
@@ -172,11 +168,8 @@ export function startVoiceAudio(options = {}) {
     if (stopped || !initialized || enabled === capturing) return;
     capturing = enabled;
     riseWhenSent = false;
-    clearTimeout(captureTimer);
-    if (enabled) {
-      captureDeadline = performance.now() + CAPTURE_STALL_MS;
-      captureTimer = setTimeout(checkCaptureProgress, CAPTURE_STALL_MS);
-    }
+    if (enabled) micTimer.restart();
+    else micTimer.stop();
     voiceFrames = 0;
     voiceCheck.reset();
     captureGeneration += 1;
@@ -205,25 +198,21 @@ export function startVoiceAudio(options = {}) {
   function captureBlock(data) {
     const current = () => capturing && data.generation === captureGeneration;
     if (!current()) return;
+    micTimer.restart();
     const age = context.currentTime - data.capturedAt;
-    const now = performance.now();
-    if (data.kind === "stalled" || age * 1000 >= CAPTURE_STALL_MS || now >= captureDeadline) {
-      fail("audio_stalled");
-      return;
-    }
+    // The page was busy. Voice goes on with what the microphone hears now.
     if (age > CAPTURE_MAX_AGE) {
       voiceFrames = 0;
       voiceCheck.reset();
       return;
     }
-    captureDeadline = now + CAPTURE_STALL_MS;
     onMicLevel?.(data.level);
     const echoLevel = Math.max(playbackLevel, sounds.level());
     voiceCheck.listen(data.level, echoLevel);
     listenForInterruption(data.level, echoLevel);
     // The serialized sender may still own its copy when the worklet reuses
     // the original transfer buffer for a subsequent capture block.
-    const recorded = { at: now - age * 1000, end: data.capturedAt };
+    const recorded = { at: performance.now() - age * 1000, end: data.capturedAt };
     if (current()) send(new Uint8Array(data.buffer.slice(0)), current, recorded);
   }
 

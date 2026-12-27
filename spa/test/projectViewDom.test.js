@@ -31,7 +31,7 @@ vi.mock("../src/core/trackerTasksPane.js", () => ({ mountTasksPane: (...args) =>
 const mountProjectChanges = vi.fn(() => ({ update: vi.fn(), setVisible: vi.fn(), dispose: vi.fn() }));
 vi.mock("../src/views/projectChanges.js", () => ({ mountProjectChanges: (...args) => mountProjectChanges(...args) }));
 
-const mountProjectPage = vi.fn(() => ({ dispose: vi.fn() }));
+const mountProjectPage = vi.fn(() => ({ feedMoved: vi.fn(), dispose: vi.fn() }));
 vi.mock("../src/core/projectPages/face.js", () => ({ mountProjectPage: (...args) => mountProjectPage(...args) }));
 
 let subscribers = [];
@@ -967,8 +967,10 @@ describe("a page the project's agents made (#410)", () => {
     expect(mountProjectPage.mock.calls[0][1].name()).toBe("Build");
     expect(mountProjectPage.mock.calls[0][1].project()).toMatchObject(place);
 
+    pageHandle().feedMoved.mockClear();
     deliver();
     expect(mountProjectPage).toHaveBeenCalledTimes(1);
+    expect(pageHandle().feedMoved).toHaveBeenCalledTimes(1);
 
     pressProjectTab("tasks");
     await flush();

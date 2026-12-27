@@ -54,11 +54,12 @@ class Near:
 
     def was_user(self, loud):
         """A request as loud as that was acted on, so it was the user's."""
-        if loud: self.requests.append(loud)
+        if loud >= SOUND: self.requests.append(loud)
 
     def is_quieter(self, loud, before):
-        """Is it too quiet for the user? `before`: how loud their last words were, as long as nothing has been acted on."""
-        return 0 < loud < QUIETER * (self.usual or before)
+        """Is it too quiet for the user? `before`: how loud their last words were, as long as nothing has been acted on.
+        Words with no loudness came late, after it was given to the request before."""
+        return SOUND <= loud < QUIETER * (self.usual or before)
 
     def hear(self, sound, alone=True):
         """What Parakeet gets of this sound, and how many seconds ago the user may have made the last of it; None if this isn't the user.

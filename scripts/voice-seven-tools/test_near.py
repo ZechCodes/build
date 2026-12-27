@@ -108,4 +108,17 @@ class Quiet(unittest.TestCase):
         self.assertFalse(any(ears.hear.call_args.args[0]))
 
 
+class NotMeasured(unittest.TestCase):
+    """When Parakeet is behind, the words of a request come after its loudness was given to the one before."""
+    def test_words_without_loudness_are_the_users(self):
+        near = N.Near()
+        near.was_user(.1)
+        self.assertEqual((near.is_quieter(.0004, 0), near.is_quieter(.02, 0)), (False, True))
+
+    def test_they_say_nothing_about_how_loud_the_user_is(self):
+        near = N.Near()
+        for loud in (.1, .0004): near.was_user(loud)
+        self.assertEqual(near.usual, .1)
+
+
 if __name__ == "__main__": unittest.main()

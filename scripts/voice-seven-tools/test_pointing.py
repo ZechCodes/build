@@ -335,6 +335,13 @@ class Pointing(Conversation):
         self.assertEqual(self.changes(), [])
         self.assertEqual(self.helpers.read[0][-1]["content"].count("["), 1)
 
+    async def test_the_names_of_places_and_agents_are_favoured_while_listening(self):
+        await self.until(lambda: "Pear" in self.helpers.favoured)  # The places are known at once, the agents once voice may look things up.
+        self.replies["joke"] = "No."
+        await self.ask("Tell me a joke.")
+        await self.until(lambda: AGENT["name"] in self.helpers.favoured)
+        for name in ("Workshop", "Orchard", "Pear", "Plum", "Quince"): self.assertIn(name, self.helpers.favoured)
+
     async def test_talking_over_a_reply_fetches_the_screen_in_a_turn_of_its_own(self):
         self.open(task=TASK)
         self.helpers.lasts = 1.0

@@ -221,6 +221,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             self.side.learn(session["instructions"])
             self.known.places = places(session["instructions"])
             self.names = [place["name"] for place in self.known.places]
+            self.helpers.favour(self.known.names)
             devices = D.tree(session["instructions"])
             if not self.instructed: await self.choose_profile()
             described = D.described(devices) if devices is not None else ""

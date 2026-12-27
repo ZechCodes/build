@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # setup.sh — puts the program, its helpers and their models in one folder, ready for switch-over.sh.
-# Needs uv, curl, unzip, bwrap and about 8 GB. Can be run again; what is already there and right is kept. It doesn't touch the live voice.
+# Needs uv, curl, unzip, bwrap and about 11 GB. Can be run again; what is already there and right is kept. It doesn't touch the live voice.
 # VOICE_PROMPTS is the folder with Dory's prompts, if they are edited somewhere else. It is remembered, and nothing in it is changed here.
 # Dory and its llama.cpp are made beforehand, as the README says, and copied from DORY_FROM.
 set -euo pipefail
@@ -54,6 +54,8 @@ fetch "$into/engine/engine.whl" b4dd0d35c755825046cb35590f340d55acdae2b1521dccc5
   $hub/Cactus-Compute/cactus/resolve/7a7cdaecce37d83bea9060a1b8be81daba02c00c/releases/4.2.2/python/cactus_runtime-4.2.2-py3-none-manylinux2014_x86_64.whl & pids+=($!)
 fetch "$into/ears.nemo" 6603a22a53b7c1a4bac4736cb24628fb568a7102ba931a28c799e2e72f109893 \
   $hub/nvidia/parakeet_realtime_eou_120m-v1/resolve/a7e2b4629593dce0ec19f600e00e9904353fda2d/parakeet_realtime_eou_120m-v1.nemo & pids+=($!)
+fetch "$into/nemotron.nemo" 283638054c44f6794e74fe9af9048d78a6d9d6c058c12131856c7859a62ac9cd \
+  $hub/nvidia/nemotron-speech-streaming-en-0.6b/resolve/ebe59e5a817142986528bbbee5dba8db7b38ed50/nemotron-speech-streaming-en-0.6b.nemo & pids+=($!)
 speech=$hub/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english
 fetch "$into/speech-model/model.safetensors" 4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d $speech/model.safetensors & pids+=($!)
 fetch "$into/speech-model/tokenizer.json" f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687 $speech/tokenizer.json & pids+=($!)
@@ -82,10 +84,11 @@ try=(needle_mode)
 if (( $(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1) > 4500 )); then try+=(dory_helpers)
 else echo "The graphics card is too full to try Dory now. Everything for it is there."; fi
 VOICE_MODELS=$into PYTHONDONTWRITEBYTECODE=1 "$into/needle/bin/python" - "${try[@]}" <<'P'
-import asyncio, importlib, sys, time
+import asyncio, importlib, os, pathlib, sys, time
 sys.path.insert(0, ".")
+state = pathlib.Path(os.environ["VOICE_MODELS"], "state")  # What the user listens with is set there.
 async def main(module):
-    helpers, begun = importlib.import_module(module).Helpers(lambda *a, **k: None), time.monotonic()
+    helpers, begun = importlib.import_module(module).Helpers(lambda *a, **k: None, state), time.monotonic()
     try:
         await helpers.start()
         assert helpers.alive()

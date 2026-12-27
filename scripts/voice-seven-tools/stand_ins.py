@@ -58,6 +58,8 @@ class Helpers:
         self.spoken.append(text)
         return Sound(self.lasts)
 
+    def favour(self, names): self.favoured = names
+
     async def write(self, messages, place=MAIN, longest=300, **more):
         if place == MAIN and longest > 1: self.forms.append(more.get("grammar"))
         if longest == 1: return

@@ -145,6 +145,9 @@ class Known:
     def __init__(self, call, note):
         self.call, self.note, self.places, self.agents, self.fetch_at = call, note, [], [], 0.0
 
+    @property
+    def names(self): return [row["name"] for row in [*self.places, *self.agents]]
+
     def put_right(self, words, asked=""):
         """The words with a misheard name put right, and the agents that it may be if that isn't clear."""
         projects = {place["name"] for place in self.places if place.get("kind") == "project"}

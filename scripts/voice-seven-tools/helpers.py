@@ -2,32 +2,43 @@
 import asyncio, json, os, struct
 from pathlib import Path
 
+from ears import KINDS, NAMES
+
 HERE = Path(__file__).resolve().parent
 MODELS = Path(os.environ.get("VOICE_MODELS") or Path.home() / ".local/share/build-voice-seven-tools")
 RATE = 24_000
 
 
-class Helpers:
-    """Parakeet, which every such mode listens with. A mode's own helpers add their programs and what reads from them."""
+def chosen_ears(state):
+    """What `ears` in the state folder names; Parakeet if it isn't there or names nothing that is known."""
+    try: name = (state / "ears").read_text().strip().lower() if state else ""
+    except (OSError, ValueError): name = ""
+    return name if name in KINDS else "parakeet"
 
-    NEEDS = ("ears", "ears.nemo")
-    MISSING = "Parakeet isn't installed. Run setup.sh first."
+
+class Helpers:
+    """Parakeet or Nemotron, which every such mode listens with. A mode's own helpers add their programs and what reads from them."""
+
+    NEEDS = ("ears",)
+    MISSING = "What voice listens with isn't installed. Run setup.sh first."
 
     def __init__(self, note, state=None):
         """`state`: the folder where the program keeps its settings."""
         self.note, self.programs, self.reading = note, [], []
         self.conversation, self.listener = 0, None
         self.sent = self.heard = 0  # Samples of this conversation: given to Parakeet, and listened to by it.
+        self.kind, self.names = chosen_ears(state), []
 
     async def start(self):
-        if not all((MODELS / part).exists() for part in self.NEEDS): raise LookupError(self.MISSING)
+        if not all((MODELS / part).exists() for part in (*self.NEEDS, KINDS[self.kind].FILE)): raise LookupError(self.MISSING)
         await asyncio.wait_for(self.load(), 120)
 
     async def load(self):
-        self.ears = await self.run("ears")
+        self.ears = await self.run("ears", self.kind)
         ready = asyncio.get_running_loop().create_future()
         self.read(self.read_ears(ready))
         await ready
+        self.note("ears_ready", kind=self.kind)
 
     async def run(self, *command, keep_output=True):
         # What the helpers print about themselves might quote what they heard, so it is not kept.
@@ -75,6 +86,14 @@ class Helpers:
     def hear(self, sound):
         self.sent += len(sound) // 2
         self.ears.stdin.write(struct.pack("<I", len(sound)) + sound)
+
+    def favour(self, names):
+        """Names that the user is likely to say. They count until others are given, also in later conversations."""
+        names = list(dict.fromkeys(names))
+        if not KINDS[self.kind].FAVOURS or set(names) <= set(self.names): return
+        self.names, piece = names, json.dumps(names).encode()
+        self.ears.stdin.write(struct.pack("<I", NAMES | len(piece)) + piece)
+        self.note("names_favoured", names=len(names))
 
     def leave(self):
         self.listener = None

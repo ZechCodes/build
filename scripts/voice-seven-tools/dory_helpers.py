@@ -42,8 +42,8 @@ class Sound:
 
 
 class Helpers(helpers.Helpers):
-    NEEDS = ("ears", "ears.nemo", "speech", "speech-model", "dory/dory.gguf")
-    MISSING = "Dory, Parakeet or the speech model isn't installed. Run setup.sh first."
+    NEEDS = ("ears", "speech", "speech-model", "dory/dory.gguf")
+    MISSING = "Dory, the speech model or what voice listens with isn't installed. Run setup.sh first."
 
     def __init__(self, note, state=None):
         super().__init__(note, state)

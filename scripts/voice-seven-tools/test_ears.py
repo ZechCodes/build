@@ -1,5 +1,6 @@
 """How sound goes through to Parakeet, with a stand-in for it. It needs numpy, which Parakeet's own Python has."""
-import io, struct, unittest
+import io, json, struct, unittest
+from unittest import mock
 
 try: import numpy as np
 except ImportError as e: raise unittest.SkipTest("needs numpy") from e
@@ -11,12 +12,16 @@ LOUD, SILENT = np.full(1920, .1, "float32"), np.zeros(1920, "float32")  # .08 s.
 
 class Model:
     """Hears a word in every piece of sound."""
-    def __init__(self): self.starts, self.pieces = 0, 0
+    kind = ears.Parakeet
+
+    def __init__(self): self.starts, self.pieces, self.sentences, self.new = 0, 0, 0, True
 
     def start(self, _): self.starts += 1
 
+    def next_sentence(self): self.sentences += 1
+
     def hear(self, _):
-        self.pieces += 1
+        self.pieces += self.new
         yield f"word {self.pieces}", False
 
 
@@ -38,14 +43,72 @@ class ListeningTest(unittest.TestCase):
         self.listening.take(LOUD)
         self.assertEqual(self.model.starts, 2)
 
+    def ends_in_noise(self):
+        self.model.new = False   # Noise without words.
+        for _ in range(round(ears.REST / .08) + 5): self.listening.take(LOUD)
+        return [m["words"] for m in self.told if m.get("end")], self.model.sentences
+
+    def test_without_end_marks_the_words_also_end_after_a_long_time_without_new_ones(self):
+        self.model.kind = ears.Nemotron
+        self.listening.take(LOUD)
+        self.assertEqual(self.ends_in_noise(), (["word 1"], 1))
+        self.assertEqual(self.model.starts, 1)  # The sound goes on: a word that has just begun isn't lost.
+
+    def test_parakeet_says_itself_when_they_end(self):
+        self.listening.take(LOUD)
+        self.assertEqual(self.ends_in_noise(), ([], 0))
+
+
+class WordsTest(unittest.TestCase):
+    def test_nemotron_is_read_as_if_parakeet_had_written_it(self):
+        for written, words in (("Tell the agent on Task Two One Two that I'm going out. For lunch.", "tell the agent on task two one two that i'm going out for lunch"),
+                               ("OpenTask 1,993, please!", "open task 1993 please"), ("What's the re-run at 3.5?", "what's the re run at 3.5"),
+                               ("Open task 212.", "open task 212"), ("One, two", "one two"), ("", "")):
+            self.assertEqual(ears.Nemotron.read(written), (words, False))
+
+    def test_parakeets_end_marks(self):
+        self.assertEqual(ears.Parakeet.read("open task two<EOU>"), ("open task two", True))
+        self.assertEqual(ears.Parakeet.read("open  task"), ("open task", False))
+
+
+class NamesTest(unittest.TestCase):
+    def test_a_name_is_favoured_as_written_and_in_small_letters(self):
+        self.assertEqual(ears.as_heard(["Relay fixer", "goblin", "", " ", "🦊", "x" * 61, "Relay fixer"]), ["Relay fixer", "relay fixer", "goblin"])
+        self.assertLessEqual(len(ears.as_heard([f"Agent {n}" for n in range(1000)])), 2 * ears.MOST)
+
+    def made(self, kind):
+        made = ears.Ears.__new__(ears.Ears)
+        made.kind, made.names, made.m, made.text, made.hyp, made.pred, made.sound = kind, None, "model", "", None, None, np.zeros(0, "float32")
+        made.torch, made.frame, made.first, made.hop = None, 0, 0, 160
+        made.cfg = mock.Mock(chunk_size=9, shift_size=16, pre_encode_cache_size=9)
+        return made
+
+    def test_new_names_wait_for_the_next_sentence(self):
+        made = self.made(ears.Nemotron)
+        with mock.patch.object(ears, "favour") as favour:
+            made.text = "open"
+            made.favour(["Goblin"])
+            list(made.hear(np.zeros(1, "float32")))
+            favour.assert_not_called()
+            made.next_sentence()
+            for _ in range(2): list(made.hear(np.zeros(1, "float32")))
+            favour.assert_called_once_with("model", ["Goblin", "goblin"])
+
+    def test_parakeet_hears_as_it_did(self):
+        made = self.made(ears.Parakeet)
+        with mock.patch.object(ears, "favour") as favour:
+            made.favour(["Goblin"])
+            list(made.hear(np.zeros(1, "float32")))
+            favour.assert_not_called()
+
 
 class ReadinessTest(unittest.TestCase):
     def test_only_the_score_of_no_word_is_lowered(self):
         import torch
         layer = torch.nn.Linear(2, 3)
         before = layer.bias.detach().clone()
-        ears.hear_more(torch.nn.Sequential(torch.nn.ReLU(), layer))
-        self.assertEqual([round(x, 4) for x in (layer.bias - before).tolist()], [0, 0, -ears.READY])
+        ears.hear_more(torch.nn.Sequential(torch.nn.ReLU(), layer), 1.5)
+        self.assertEqual([round(x, 4) for x in (layer.bias - before).tolist()], [0, 0, -1.5])
 
 
 class RememberTest(unittest.TestCase):
@@ -115,6 +178,12 @@ class SoundsTest(unittest.TestCase):
         sounds = ears.Sounds(io.BytesIO(self.pieces(b"", b"old", b"old", b"", b"new")))
         while sounds.n < 2: pass
         self.assertEqual(list(sounds), [(2, b""), (2, b"new")])
+
+    def test_names_are_never_left_out(self):
+        names = json.dumps(["Relay fixer"]).encode()
+        sounds = ears.Sounds(io.BytesIO(self.pieces(b"", b"old") + struct.pack("<I", ears.NAMES | len(names)) + names + self.pieces(b"", b"new")))
+        while sounds.n < 2: pass
+        self.assertEqual(list(sounds), [(1, ["Relay fixer"]), (2, b""), (2, b"new")])
 
 
 if __name__ == "__main__": unittest.main()

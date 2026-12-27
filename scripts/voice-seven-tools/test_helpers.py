@@ -1,0 +1,61 @@
+"""Which program hears, and what it is told."""
+import io, json, struct, tempfile, types, unittest
+from pathlib import Path
+from unittest import mock
+
+import helpers
+from ears import NAMES
+
+
+class HelpersTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state, self.notes = Path(folder.name), []
+
+    def made(self, choice=None):
+        if choice is not None: (self.state / "ears").write_text(choice)
+        it = helpers.Helpers(lambda event, **facts: self.notes.append((event, facts)), self.state)
+        it.ears = types.SimpleNamespace(stdin=io.BytesIO())
+        return it
+
+    def test_parakeet_hears_unless_another_is_chosen(self):
+        self.assertEqual(helpers.Helpers(None).kind, "parakeet")
+        for choice, kind in ((None, "parakeet"), ("nemotron\n", "nemotron"), ("Parakeet", "parakeet"), ("../x", "parakeet"), ("", "parakeet")):
+            self.assertEqual(self.made(choice).kind, kind)
+
+    async def test_the_chosen_one_is_started_and_has_to_be_installed(self):
+        for choice, file in (("parakeet", "ears.nemo"), ("nemotron", "nemotron.nemo")):
+            it, ran = self.made(choice), []
+            async def run(*command):
+                ran.append(command)
+                async def lines(): yield b'{"ready": true}'
+                return types.SimpleNamespace(stdout=lines())
+            it.run = run
+            with mock.patch.object(helpers, "MODELS", self.state):
+                (self.state / "ears").unlink()
+                (self.state / "ears").mkdir()
+                with self.assertRaises(LookupError): await it.start()
+                (self.state / file).touch()
+                await it.start()
+                (self.state / "ears").rmdir()
+            self.assertEqual((ran, self.notes[-1]), ([("ears", choice)], ("ears_ready", {"kind": choice})))
+
+    def test_new_names_are_passed_on_once(self):
+        it = self.made("nemotron")
+        for names in (["Goblin", "Relay fixer", "Goblin"], ["Goblin"], ["Relay fixer", "Attic"]): it.favour(names)
+        sent, told = io.BytesIO(it.ears.stdin.getvalue()), []
+        while head := sent.read(4):
+            size, = struct.unpack("<I", head)
+            self.assertTrue(size & NAMES)
+            told.append(json.loads(sent.read(size & ~NAMES)))
+        self.assertEqual(told, [["Goblin", "Relay fixer"], ["Relay fixer", "Attic"]])
+        self.assertEqual(self.notes, [("names_favoured", {"names": 2})] * 2)
+
+    def test_parakeet_gets_no_names(self):
+        it = self.made()
+        it.favour(["Goblin"])
+        self.assertEqual((it.ears.stdin.getvalue(), self.notes), (b"", []))
+
+
+if __name__ == "__main__": unittest.main()

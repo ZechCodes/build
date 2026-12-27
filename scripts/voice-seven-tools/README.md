@@ -19,7 +19,7 @@ work as they do today.
 - `page.html`: the page to choose a mode, on `http://127.0.0.1:18612/`. A change applies the next time voice starts.
 - `seven_tools.py`: the mode in which EdgeIn has the seven tools.
 - `needle_mode.py`: the Needle mode. `needle_words.py` holds what it knows about wording, and what EdgeIn is told.
-- `ears.py` (Parakeet) and `needle.py`: the two helpers of the Needle mode. `sandbox.sh` runs them on the processor, with no
+- `ears.py` (Parakeet or Nemotron) and `needle.py`: the two helpers of the Needle mode. `sandbox.sh` runs them on the processor, with no
   network, no home folder and nothing to write to.
 - `dory_mode.py`: the Dory mode. `profiles/standard.json` holds what Dory is told, `prompts.py` reads such a
   profile, `prompt_folder.py` finds the chosen one, `dory_words.py` holds what the mode knows about wording, `dory_calls.py`
@@ -40,7 +40,7 @@ work as they do today.
   remembers which of several agents with the same name the user meant, and `own_words.py` keeps "I" and "you" in a message as
   they said it, and tells whether what Dory wants to send is theirs at all. An answer must be a choice or their own words; a message
   may say it differently, but nothing goes out that they neither asked for, said nor agreed to.
-- `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox, and Parakeet on one. Both use weights of
+- `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox, Parakeet on one and Nemotron on two. All use weights of
   8 bits, so they keep up while the computer is busy with other things. `helpers.py` starts and watches the helpers.
 - `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
 
@@ -106,7 +106,7 @@ modes have only the log's lines here.
 
 ## Setting up, switching over and going back
 
-    ./setup.sh          # about 8 GB in ~/.local/share/build-voice-seven-tools; about a minute; doesn't touch the live voice
+    ./setup.sh          # about 11 GB in ~/.local/share/build-voice-seven-tools; about a minute; doesn't touch the live voice
     ./switch-over.sh    # EdgeIn restarts, about half a minute; the bridge doesn't
     ./go-back.sh        # as it was before; EdgeIn restarts again
 
@@ -116,6 +116,25 @@ is "EdgeIn today" until another is chosen, and the choice is kept. After a resta
 The voice lab's own files stay as they are. `switch-over.sh` stops `build-voice-lab` and starts `build-voice-model` (the same model in
 the same sandbox, without its port) and `build-voice-modes` (the program, with the port). They run from the copy that `setup.sh` made.
 After a change here, run `setup.sh`, then `systemctl --user restart build-voice-modes` when nobody is talking.
+
+## What voice listens with
+
+The Dory and Needle modes hear with Parakeet unless `ears` in the state folder names the other model:
+
+    echo nemotron > ~/.local/share/build-voice-seven-tools/state/ears    # `parakeet` goes back
+    systemctl --user restart build-voice-modes                           # when nobody is talking
+
+| | Parakeet | Nemotron |
+|---|---|---|
+| Size | 120 million weights | 600 million |
+| Ready after | about 14 s | about 30 s |
+| Memory while running (at most, while it loads) | 0.9 GB (1.6) | 1.5 GB (5.5, and 2.5 on top for the unpacked file) |
+| Processor cores while somebody talks | 0.3 | 1.2, on two threads |
+| End of a sentence | It says so itself, or a short pause | A short pause |
+| The user's own names | Put right afterwards (`by_ear.py`) | Made likelier while it listens, and put right afterwards |
+
+Nemotron hears far better, above all names, numbers and speech in noise. It is given the names of the user's devices, environments, projects and
+agents, at most 400 of them. Where the rest of this page says Parakeet, it means whichever of the two is chosen.
 
 ## Dory's prompt
 
@@ -159,9 +178,15 @@ On 28 requests the 5-bit model chose as well as the 8-bit one (27 right) and was
 |---|---|
 | Dory 2.0 4B | OpenMDW 1.1 (`openmdw.ai/license/1-1`) |
 | llama.cpp | MIT |
+| Parakeet (`nvidia/parakeet_realtime_eou_120m-v1`) | NVIDIA Open Model License Agreement, as below |
+| Nemotron (`nvidia/nemotron-speech-streaming-en-0.6b`, revision `ebe59e5a`) | NVIDIA Open Model License Agreement, 24 October 2025 (`nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license`) |
 | Pocket TTS, the program | MIT |
 | Pocket TTS, the model | CC BY 4.0. Its page forbids some uses, such as imitating a real person without their consent. |
 | The voice "Alba", by Alba MacKenna | CC BY 4.0 |
+
+NVIDIA's model licence allows commercial use ("Models are commercially usable"), and passing a model on, changed or not, with a copy of the licence and
+a "Notice" file that says "Licensed by NVIDIA Corporation under the NVIDIA Open Model License". It ends for whoever sues over the model for breach of
+copyright or patents, or takes out its safety limits without putting in similar ones.
 
 Before any of this goes out with Build, CUDA's libraries need a look too: NVIDIA's own licence covers them.
 

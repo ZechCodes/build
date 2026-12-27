@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# sandbox.sh ears|needle|speech — runs one helper on the processor with no network, no graphics card, no home folder and nothing to write to.
+# sandbox.sh ears parakeet|nemotron, sandbox.sh needle|speech — runs one helper on the processor with no network, no graphics card, no home folder and nothing to write to.
 # sandbox.sh dory FOLDER [option...] — runs Dory's model server, with the graphics card. It is reached only through a socket in FOLDER.
 # VOICE_MODELS is the folder that setup.sh fills.
 set -eu
@@ -23,7 +23,9 @@ fi
 python=$(readlink -f -- "$models/$name/bin/python"); base=$(dirname -- "$(dirname -- "$python")")
 link=$(dirname -- "$(dirname -- "$(readlink -- "$models/$name/bin/python")")")  # uv's own name for the same Python
 case $name in
-  ears) model=(--ro-bind "$models/ears.nemo" "$models/ears.nemo") ;;
+  ears)
+    case ${1:?parakeet or nemotron?} in parakeet) file=ears.nemo ;; nemotron) file=nemotron.nemo ;; *) echo "parakeet or nemotron?" >&2; exit 2 ;; esac
+    model=(--ro-bind "$models/$file" "$models/$file") ;;
   needle) model=(--ro-bind "$models/engine" "$models/engine") ;;
   speech) model=(--ro-bind "$models/speech-model" "$models/speech-model") ;;
   *) echo "ears, needle, speech or dory?" >&2; exit 2 ;;
@@ -36,4 +38,4 @@ exec "${jail[@]}" \
   --setenv CUDA_VISIBLE_DEVICES "" --setenv NUMBA_CACHE_DIR /tmp/numba \
   --ro-bind "$base" "$base" --ro-bind "$link" "$link" --ro-bind "$models/$name" "$models/$name" "${model[@]}" \
   --ro-bind "$here/$name.py" "/app/$name.py" --chdir /app \
-  "$models/$name/bin/python" -I "/app/$name.py" "$models"
+  "$models/$name/bin/python" -I "/app/$name.py" "$models" "$@"

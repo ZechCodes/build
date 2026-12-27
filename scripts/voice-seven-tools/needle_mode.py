@@ -85,7 +85,7 @@ def instructions(theirs):
 class Helpers(helpers.Helpers):
     """Parakeet and Needle."""
 
-    NEEDS = ("ears", "needle", "ears.nemo", "engine")
+    NEEDS = ("ears", "needle", "engine")
     MISSING = "Needle and Parakeet aren't installed. Run setup.sh first."
 
     def __init__(self, note, state=None):

@@ -55,6 +55,7 @@ class Pointing:
 
     async def learn_names(self):
         await self.known.fetch()
+        self.helpers.favour(self.known.names)
         await self.line.release()
 
     async def read_whole(self, question):

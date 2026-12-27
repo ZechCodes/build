@@ -1,24 +1,59 @@
-"""Parakeet, in its sandbox: turns live sound into words.
+"""Parakeet or Nemotron, in its sandbox: turns live sound into words.
 
 Reads 16-bit sound at 24,000 samples a second from standard input, each piece after its length in four bytes. Writes a line of JSON
 whenever something changed: the words since the last end mark, whether an end mark came, and up to which moment of the sound it has
 listened, which it also says every so often without words. `n` counts the conversations: a length of 0 begins a new one, and what
-is left of the one before is dropped. Nothing is kept: sound and words are dropped once they are used.
+is left of the one before is dropped. With NAMES added to its length, a piece is a list of names to hear more readily, as JSON.
+Nothing is kept: sound and words are dropped once they are used.
 """
-import functools, json, logging, os, queue, struct, sys, threading, time, warnings
+import ctypes, functools, gc, json, logging, os, queue, re, struct, sys, threading, time, warnings
 
 RATE_IN, RATE = 24_000, 16_000
 STILL = .003       # Quieter than this is taken as silence.
 REST = 3.0         # After this much silence there is nothing left to hear, so it stops working until there is sound again...
 BEFORE = .5        # ...and then starts with the last half second.
 TELL = .2          # It says how far it is at least this often.
-READY = 1.5        # How much more readily it hears a word than it was trained to. At 0 it misses one in seven lone words such as "yeah".
-THREADS = 1        # More would wait for each other while the computer is busy.
+NAMES = 1 << 31
+LONGEST, MOST = 60, 400  # Characters of a name, and names.
 
 
-def hear_more(joint_net):
+class Parakeet:
+    """Small, and says itself where a sentence ends."""
+    FILE = "ears.nemo"
+    READY = 1.5        # How much more readily it hears a word than it was trained to. At 0 it misses one in seven lone words such as "yeah".
+    CONTEXT = None     # As it comes.
+    THREADS = 1        # More would wait for each other while the computer is busy.
+    MARKS, FAVOURS = True, False
+
+    @staticmethod
+    def read(text):
+        """The words, and whether an end mark came."""
+        words = text.replace("<EOU>", " ").replace("<EOB>", " ")
+        return " ".join(words.split()), "<EOU>" in text or "<EOB>" in text
+
+
+class Nemotron:
+    """Five times the size. It hears far better, also in noise, but doesn't say where a sentence ends."""
+    FILE = "nemotron.nemo"
+    READY = 0
+    CONTEXT = [70, 1]  # Frames of .08 s before and after: like Parakeet, it takes steps of .16 s.
+    THREADS = 2
+    MARKS, FAVOURS = False, True
+    INSIDE = re.compile(r"(?<=[a-z])(?=[A-Z])|[^\w\s'.,]")  # "OpenTask"; hyphens.
+    AROUND = re.compile(r"(?<!\d)[.,]|[.,](?!\d)|(?<=\d),")
+
+    @classmethod
+    def read(cls, text):
+        """Written as Parakeet does, without capitals and punctuation, since all else goes by that."""
+        return " ".join(cls.AROUND.sub("", cls.INSIDE.sub(" ", text)).lower().split()), False
+
+
+KINDS = {"parakeet": Parakeet, "nemotron": Nemotron}
+
+
+def hear_more(joint_net, ready):
     """Lowers the score of "no word", the last one of the last layer. With the scores being logarithms, 1 makes it e times less likely."""
-    joint_net[-1].bias.data[-1] -= READY
+    joint_net[-1].bias.data[-1] -= ready
 
 
 def remember(layer, kept):
@@ -66,31 +101,55 @@ def as_linear(conv):
     return linear
 
 
-def load(path):
+def load(kind, folder):
     import torch
-    torch.set_num_threads(THREADS)
+    torch.set_num_threads(kind.THREADS)
     from nemo.utils import logging as nl
     nl.setLevel(logging.ERROR)
     import nemo.collections.asr as A
     from omegaconf import open_dict
-    m = A.models.ASRModel.restore_from(path, map_location="cpu").eval()
+    m = A.models.ASRModel.restore_from(f"{folder}/{kind.FILE}", map_location="cpu").eval()
     d = m.cfg.decoding
     with open_dict(d):
         d.preserve_alignments = d.compute_timestamps = d.greedy.preserve_alignments = d.greedy.preserve_frame_confidence = False
         d.confidence_cfg = dict(preserve_frame_confidence=False)
     m.change_decoding_strategy(d)
-    hear_more(m.joint.joint_net)
+    hear_more(m.joint.joint_net, kind.READY)
+    if kind.CONTEXT: m.encoder.set_default_att_context_size(kind.CONTEXT)
     lighten(m.encoder)
+    give_back()
     return m
+
+
+def give_back():
+    """The weights of 32 bits aren't needed any more. Without this, Nemotron would hold on to 4 GB."""
+    gc.collect()
+    ctypes.CDLL(None).malloc_trim(0)
+
+
+def favour(model, names):
+    """Makes these names likelier, and with them words that sound alike. It takes less than .1 s."""
+    from omegaconf import open_dict
+    d = model.cfg.decoding
+    with open_dict(d):
+        d.greedy.boosting_tree.key_phrases_list = names
+        d.greedy.boosting_tree_alpha = 1.0  # At 3 it hears names that nobody said.
+    model.change_decoding_strategy(d, verbose=False)
+
+
+def as_heard(names):
+    """Both as Build writes them and in small letters, which the model writes when it doesn't take the words for a name."""
+    names = [name for name in names[:MOST] if len(name) <= LONGEST and re.search(r"\w", name)]
+    return list(dict.fromkeys(form for name in names for form in (name, name.lower())))
 
 
 class Ears:
     """The model's streaming steps on sound that comes in bit by bit."""
 
-    def __init__(self, model):
+    def __init__(self, model, kind):
         import torch
         from nemo.collections.asr.parts.utils.streaming_utils import CacheAwareStreamingAudioBuffer
-        self.torch, self.m = torch, model
+        self.torch, self.m, self.kind, self.names = torch, model, kind, None
         b = CacheAwareStreamingAudioBuffer(model=model, online_normalization=False)
         self.pre, self.cfg, self.sampling = b.preprocessor, b.streaming_cfg, b.sampling_frames
         self.hop = int(round(model.cfg.preprocessor.window_stride * RATE))
@@ -105,8 +164,21 @@ class Ears:
 
     def new_words(self):
         self.cache = list(self.m.encoder.get_initial_cache_state(batch_size=1))
+        self.next_sentence()
+
+    def next_sentence(self):
+        """The words begin again, while the sound goes on."""
         self.hyp = self.pred = None
         self.text = ""
+
+    def favour(self, names):
+        """From the next sentence on, because the words so far go with the old names."""
+        if self.kind.FAVOURS: self.names = as_heard(names)
+
+    def use_names(self):
+        self.hyp = self.pred = None
+        names, self.names = self.names, None
+        favour(self.m, names)
 
     @staticmethod
     def pick(x, first): return x[0 if first else 1] if isinstance(x, (list, tuple)) else x
@@ -117,6 +189,7 @@ class Ears:
         torch = self.torch
         self.sound = np.concatenate([self.sound, new])
         while True:
+            if self.names is not None and not self.text: self.use_names()
             first = self.frame == 0
             size, shift, back = self.pick(self.cfg.chunk_size, first), self.pick(self.cfg.shift_size, first), self.pick(self.cfg.pre_encode_cache_size, first)
             # The last frames depend on sound still to come, so two more than the step needs must be in.
@@ -133,8 +206,7 @@ class Ears:
                     previous_pred_out=self.pred, drop_extra_pre_encoded=0 if first else self.cfg.drop_extra_pre_encoded, return_transcription=True)
             self.frame += shift
             self.text = self.hyp[0].text
-            ended = "<EOU>" in self.text or "<EOB>" in self.text
-            words = " ".join(self.text.replace("<EOU>", " ").replace("<EOB>", " ").split())
+            words, ended = self.kind.read(self.text)
             if ended: self.new_words()
             keep = self.frame - self.pick(self.cfg.pre_encode_cache_size, False) - 8  # A few more, so that cutting doesn't touch the frames in use.
             if keep > self.first + 50:
@@ -149,6 +221,7 @@ class Listening:
         self.ears, self.say = ears, say
         self.taken, self.told, self.still, self.resting = 0, 0, REST, True  # Samples, samples, seconds.
         self.last, self.recent, self.shrink = "", [], None
+        self.new_at = 0  # When the last word came.
 
     def take(self, x):
         import numpy as np
@@ -176,11 +249,20 @@ class Listening:
     def hear(self, x):
         begun = time.monotonic()
         for words, ended in self.ears.hear(self.shrink.resample_chunk(x)):
-            if words != self.last or ended: self.tell(words=words, end=ended, took=round(time.monotonic() - begun, 3))
+            if words != self.last or ended:
+                self.tell(words=words, end=ended, took=round(time.monotonic() - begun, 3))
+                self.new_at = self.taken
             self.last = "" if ended else words
         if self.still >= REST:
-            if self.last: self.tell(words=self.last, end=True)
-            self.resting, self.last = True, ""
+            self.end()
+            self.resting = True
+        elif self.last and not self.ears.kind.MARKS and self.taken - self.new_at >= REST * RATE_IN:  # It is never still where there is noise.
+            self.end()
+            self.ears.next_sentence()
+
+    def end(self):
+        if self.last: self.tell(words=self.last, end=True)
+        self.last = ""
 
 
 class Sounds:
@@ -194,13 +276,14 @@ class Sounds:
         while len(head := self.file.read(4)) == 4:
             size, = struct.unpack("<I", head)
             self.n += not size
-            self.waiting.put((self.n, self.file.read(size)))
+            piece = self.file.read(size & ~NAMES)
+            self.waiting.put((self.n, json.loads(piece) if size & NAMES else piece))
         self.waiting.put(None)
 
     def __iter__(self):
-        """The number of the conversation and a piece of its sound, which is empty when it begins."""
+        """The number of the conversation and a piece of its sound, which is empty when it begins, or a list of names."""
         while piece := self.waiting.get():
-            if piece[0] == self.n: yield piece
+            if piece[0] == self.n or isinstance(piece[1], list): yield piece
 
 
 def main():
@@ -208,13 +291,15 @@ def main():
     os.dup2(2, 1)
     warnings.simplefilter("ignore")
     import numpy as np
-    ears = Ears(load(sys.argv[1] + "/ears.nemo"))
+    kind = KINDS[sys.argv[2]]
+    ears = Ears(load(kind, sys.argv[1]), kind)
     for _ in ears.hear(np.zeros(3 * RATE, "float32")): pass  # The first steps are slow.
     say = lambda **m: out.write(json.dumps(m) + "\n")
     say(ready=True)
     listening = None
     for n, sound in Sounds(sys.stdin.buffer):
-        if sound: listening.take(np.frombuffer(sound, "<i2").astype("float32") / 32768)
+        if isinstance(sound, list): ears.favour(sound)
+        elif sound: listening.take(np.frombuffer(sound, "<i2").astype("float32") / 32768)
         else: listening = Listening(ears, functools.partial(say, n=n))
 
 

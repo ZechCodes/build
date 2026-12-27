@@ -86,6 +86,9 @@ function restoreHeaderFocus(panel) {
   target.focus({ preventScroll: true });
 }
 
+/** On the panel while it shows the grants, which hides the chat behind them. */
+const SHOWN_CLASS = "shows-secret-grants";
+
 function createPanel(panel, onClose) {
   const root = panel.ownerDocument.createElement("section");
   root.className = "chat-secret-grants";
@@ -106,6 +109,7 @@ function createPanel(panel, onClose) {
     clearTimeout(fallback);
     shown = true;
     panel.append(root);
+    panel.classList.add(SHOWN_CLASS);
     heading.focus({ preventScroll: true });
   }
   return {
@@ -120,6 +124,7 @@ function createPanel(panel, onClose) {
     dispose() {
       clearTimeout(fallback);
       root.remove();
+      panel.classList.remove(SHOWN_CLASS);
     },
   };
 }

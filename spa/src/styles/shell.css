@@ -386,8 +386,8 @@
 .inbox-entry:hover .inbox-actions > button,
 .inbox-entry:focus-within .inbox-actions > button,
 .inbox-entry.active .inbox-actions > button,
-.inbox-actions:has(.inbox-menu:not([hidden])) > button,
-.inbox-actions:has(.reroute-menu:not([hidden])) > button { opacity:1; pointer-events:auto; }
+.inbox-actions:has(.inbox-menu:not([hidden])) > :is(.btn, .iconbtn, .chip),
+.inbox-actions:has(.reroute-menu:not([hidden])) > :is(.btn, .iconbtn, .chip) { opacity:1; pointer-events:auto; }
 .inbox-quiet:not(.inbox-quiet-task) .inbox-actions { top:calc(50% + var(--inbox-quiet-project-offset)); transform:translateY(-50%); }
 /* One width for Done and for Done…, so pressing it does not widen it. */
 .inbox-workspace-done { min-width:var(--inbox-done-width); }
@@ -404,8 +404,8 @@
   .inbox-entry .inbox-actions > .inbox-workspace-done,
   .inbox-entry .inbox-actions > .inbox-watch,
   .inbox-entry:hover .inbox-actions > .inbox-watch,
-  .inbox-entry .inbox-actions:has(.inbox-menu:not([hidden])) > button,
-  .inbox-entry .inbox-actions:has(.reroute-menu:not([hidden])) > button { opacity:1; pointer-events:auto; }
+  .inbox-entry .inbox-actions:has(.inbox-menu:not([hidden])) > :is(.btn, .iconbtn, .chip),
+  .inbox-entry .inbox-actions:has(.reroute-menu:not([hidden])) > :is(.btn, .iconbtn, .chip) { opacity:1; pointer-events:auto; }
 }
 @media (pointer:coarse) {
   .inbox-entry:has(.inbox-actions > .inbox-watch) { --inbox-control-width:calc(44px + 4px + var(--inbox-menu-width)); min-height:52px; }

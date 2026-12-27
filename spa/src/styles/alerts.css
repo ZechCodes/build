@@ -119,7 +119,7 @@
 .alert-option:has(input[type="checkbox"]) .alert-option-mark {
   display:grid; place-items:center; width:15px; height:15px; border:1px solid var(--dim); border-radius:4px;
 }
-.alert-option:has(input[type="checkbox"]:not(:checked)) .alert-option-mark svg { visibility:hidden; }
+.alert-option input[type="checkbox"]:not(:checked) ~ .alert-option-mark svg { visibility:hidden; }
 .alert-option:has(:checked) { border-color:var(--accent); background:var(--accent-soft); }
 .alert-option:has(:checked) .alert-option-mark { display:grid; border-color:transparent; color:var(--accent); }
 .alert-option:has(:focus-visible), .alert-panel-fold:focus-visible, .alert-panel-source:focus-visible, .alert-panel-notice:focus-visible {

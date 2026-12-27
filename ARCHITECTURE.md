@@ -8416,7 +8416,7 @@ transport lock; Node resolves the binding's dependencies from `transport/js`.
 | `spa/src/views/` | route surfaces, plus `gate.js` (boot) and `versionGate.js` |
 | `spa/src/sheets/` | modal sheets (add device, repo browser, project/workspace settings, …) |
 | `spa/src/terminal/` | ghostty-web terminal panes; `manager.js` owns the terminal session |
-| `spa/src/styles.css`, `spa/src/styles/*.css` | tokens and styles |
+| `spa/src/styles.css`, `spa/src/styles/*.css` | tokens and styles. Below a `:has()`, a rule names what it styles by class, id or attribute: `.card:has(input) svg` slows every page (`hasSelectorSubject.test.js`) |
 | `spa/public/` | `theme-boot.js`, service worker, manifest, icons |
 
 ### One icon per thing

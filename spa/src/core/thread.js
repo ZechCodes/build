@@ -949,9 +949,9 @@ function replyContext(items, canReply, olderOnBridge) {
   return { canReply, olderOnBridge, firstSequence, replyTargets };
 }
 
-function messageActionsHtml(message, context) {
+function messageActionsHtml(message, context, written) {
   const canReply = context.canReply && message.sequence && !message.provisional && !message.retired_post_thread_id;
-  return messageButtonsHtml(isReaderMessage(message) ? "" : message.body, canReply ? message.id : null);
+  return messageButtonsHtml(isReaderMessage(message) ? "" : written, canReply ? message.id : null);
 }
 
 function messageReplyHtml(message, context) {
@@ -975,7 +975,7 @@ function messageCardHtml(message, agentLabel, context) {
   // The body IS the report: the agent's `done` summary, in markdown, which is
   // why no card of lists sits under it any more.
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  return `${messageActionsHtml(message, context)}
+  return `${messageActionsHtml(message, context, written)}
       ${messageReplyHtml(message, context)}
       ${outcomeMarkerHtml(message.outcome, agentLabel)}
       ${resolvedRevisionHtml(message)}
@@ -1083,7 +1083,7 @@ function sentMessageHtml(message, context) {
       ${timeHtml(message.created_at)}
     </div>
     ${sentPressHtml(key, bodyId, open, firstLine(body).trim())}
-    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageActionsHtml(message, context)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
+    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageActionsHtml(message, context, body)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
       ${attachmentsHtml(message.attachments, threadState)}
     </div>
   </article>`;

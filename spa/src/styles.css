@@ -365,6 +365,8 @@ select, button.select-face {
   transition:border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 :where(.panel .field, .sheet) select { --select-field-bg:var(--bg); }
+/* Match the 44px harness and model touch targets in the picker. */
+.project-agent-picker-effort select { min-height:44px; }
 select.mini {
   height:var(--select-compact-height); font-size:12px; max-width:min(180px, 100%);
 }
@@ -515,6 +517,8 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
   line-height:var(--composer-line);
 }
 .composer.composer-row.is-stacked > textarea { padding:var(--composer-stacked-top) 10px 4px; line-height:var(--composer-stacked-leading); }
+/* The live preview draws the draft until editing resumes. */
+.composer.is-dictating > textarea:not(:focus), .composer.is-dictating > textarea::placeholder { color:transparent; }
 .csbox .csinput { line-height:1.45; }
 .comment-pop.cp-armed .cp-input { box-shadow:0 0 0 2px var(--pop-warn); }
 /* The source editor is a document canvas, with its existing monospace type

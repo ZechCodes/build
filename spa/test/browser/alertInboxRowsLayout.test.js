@@ -115,11 +115,12 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await listed();
     expect(await page.locator("#group-unread .conversation-row").count()).toBe(2);
     await captureLayout(page, `alert-passed-up-inbox-${name}-${theme}.png`);
-    // The Inbox reopens and its cached rows return before any machine answers.
+    // The cache alone brings the rows back, before any machine answers.
     await page.reload();
     await open(page, basePath, theme);
     await start(page);
-    await page.locator("#inbox-rail").waitFor({ state: "visible" });
+    // The open phone panel is restored with its rows, before any interaction.
+    if (mobile) expect(await page.locator("#inbox-open").getAttribute("aria-expanded")).toBe("true");
     await listed();
     await groupInboxBy(page, "projects");
     await listed();

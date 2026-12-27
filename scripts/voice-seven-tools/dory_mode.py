@@ -27,6 +27,7 @@ from echo import Echo, added
 from hearing import Hearing
 from lag import Lag
 from line import Line
+from listing import Listing
 from own_words import speaks_of, theirs
 from pointing import Pointing
 from transcript import words_of
@@ -38,6 +39,7 @@ TICK = .04
 NUDGE = 1.3         # Seconds of silence after the end of a request before Dory is asked to say something, which is heard at about two...
 NUDGE_SENT = .3     # ...or after something was sent, if Build hasn't confirmed it by then (the user may have to approve it)...
 NUDGE_AGAIN = 20.0  # ...and before it is asked again.
+LONG_LIST = 700     # How much Dory may write when it names all of a list.
 RUNS = 8            # How often Dory may go on in one request.
 LOOKUP = 15.0       # Longest wait for a lookup.
 CHANGE = 300.0      # The user may have to approve on screen first.
@@ -124,7 +126,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt):
+class DoryMode(Pointing, Chosen, Doubt, Listing):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -702,7 +704,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         """When the user has said who a message is for, Dory only writes the message: it mixes up names, or says that there is no such agent."""
         names = [] if r.runs > 1 or r.back or r.by_app or self.reconsidered(r) else whom.first_named(r.text, self.side) or self.shown_names(r)
         r.named = bool(names)
-        return {"grammar": whom.form(names)} if names else {}
+        return {"grammar": whom.form(names)} if names else {"longest": LONG_LIST} if self.wants_all_now(r) else {}
 
     def reconsidered(self, r):
         """May the user have changed their mind while they said it? Then what Dory makes of it counts."""
@@ -816,7 +818,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         first = not r.tried
         r.tried, r.sends = r.tried or tool != "say", r.sends or tool == "send_message"
         if arguments and not exactly:
-            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.only_the_message): put_right(r, call)
+            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.as_asked, self.only_the_message): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
             for put_right in (self.by_screen, self.by_question, self.by_words, self.by_loudness): put_right(r, call)   # The IDs aren't for Dory.
@@ -904,6 +906,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         side = self.side.with_use(functools.partial(self.use, call))
         name = str((call.arguments or {}).get(NAMED.get(call.name), ""))
         side.project_alone, side.several = self.may_be_a_project(call, name), lambda name: len(self.known.meant(name)) > 1
+        side.whole = call.whole
         result = self.still_ambiguous(call) or self.fits_several(call, name) or await side.do(call.name, call.arguments)
         if unknown(result): result = await self.by_sound(call, side, name) or self.near(call, name, result)
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))

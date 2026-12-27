@@ -256,6 +256,17 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         result = await self.side.do("search", {"kind": "agent"})
         self.assertEqual((result["note"], result["next_offset"]), ("22 more not shown. Ask again with offset 8.", 8))
 
+    async def test_all_of_a_list_is_fetched_page_by_page_and_not_cut(self):
+        def page(first, last, **more): return {**found(*(row(f"agent-{n:04}", f"Agent {n}", workspace="w", task="t") for n in range(first, last))), "total": 45, **more}
+        self.answers = {"list_agents": [page(0, 20, next_offset=20, note="25 more not shown. Ask again with offset 20."), page(20, 40, next_offset=40), page(40, 45)]}
+        self.side.whole = True
+        result = await self.side.do("search", {"kind": "agent", "place": "Goblin"})
+        self.assertEqual((len(result["rows"]), result["next_offset"], result["whole"]), (40, 40, True))
+        self.assertEqual(result["rows"][39], {"id": "agent-0039", "name": "Agent 39"})
+        self.answers["list_agents"] = [page(20, 40, next_offset=40, note="5 more"), page(40, 45, note="Attic is offline.")]
+        result = await self.side.do("search", {"kind": "agent", "offset": 20})
+        self.assertEqual((len(result["rows"]), "next_offset" in result, result["note"]), (25, False, "Attic is offline."))
+
     async def test_requests_are_never_cut(self):
         self.answers = {"list_requests": [found(*(row(f"request-{n:04}", "A", request="May I?") for n in range(12)))]}
         self.assertEqual(len((await self.side.do("search", {"kind": "request"}))["rows"]), 12)

@@ -150,7 +150,7 @@ class DoryModeTest(Conversation):
             self.assertEqual(self.called()[-1], ("recent_messages", {"agent": f"Project agent for {name}"}), words)
 
     async def test_a_lookup_that_goes_on_after_more_words_still_asks(self):
-        self.answers["recent_messages"], self.takes = self.BUILDS, .15
+        self.answers["recent_messages"], self.takes, M.NUDGE = self.BUILDS, .15, 10   # No "I'm looking that up." on a busy computer.
         self.replies["Pear's agent"] = 'read("Pear", "messages")'
         await self.hear("What did Pear's agent", True)
         await self.until(self.called)
@@ -1203,7 +1203,16 @@ class Sentences(unittest.TestCase):
         for text in ("Do you mean one of these: Pear or Plum", "Two projects: Pear and Plum", "It is at 10:30 on the other", "It works. Two projects: Pear"):
             with self.subTest(text): self.assertNotIn(":", " ".join(self.pieces(text)))
 
+    def test_a_long_list_is_said_in_parts_while_it_is_written(self):
+        names = [f"Project agent for Orchard {n}" for n in range(20)]
+        pieces = self.pieces("They are " + ", ".join(names) + ", and v1.2 of Pear. Anything else?")
+        self.assertEqual(" ".join(pieces), "They are " + ", ".join(names) + ", and v1.2 of Pear.")
+        self.assertGreater(len(pieces), 3)
+        self.assertTrue(all(len(piece) < 200 and piece[-1] in ",." for piece in pieces), pieces)
+        self.assertEqual(self.pieces("The first are " + ", ".join(names[:4]) + ", and"), [])
+
     def test_a_call_stays_whole(self):
+        self.assertEqual(self.pieces('send("Pear tester", "' + "Check this, please. " * 20 + '")'), [])
         self.assertEqual(self.pieces('send("Pear tester", "Please check all of these: a and b.")'), [])
 
 

@@ -18,11 +18,12 @@ class Call:
         self.change, self.sent_at, self.wanted = name in CHANGING, None, True
         self.outcome, self.task, self.instead = None, None, None  # `instead`: the result of a call that was given up.
         self.line = ""                            # What the memory says was called.
+        self.whole = False                        # The user wants all of this list, not only the first few.
         self.passed = False                       # It fitted several things, and the user has gone on to something else since.
         self.started, self.told = None, None      # Where the memory says that the call has begun, and what came of it.
 
     @property
-    def key(self): return self.name, plain(self.arguments)
+    def key(self): return self.name, plain(self.arguments), self.whole
 
     @property
     def done(self): return self.instead is not None or self.task is not None and self.task.done()

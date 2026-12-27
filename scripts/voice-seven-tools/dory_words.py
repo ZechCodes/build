@@ -3,7 +3,7 @@ import json, re
 
 import needle_words as W
 import whom
-from build_side import MORE, identity
+from build_side import MORE, MOST_ROWS, identity
 from which import in_speech, question
 
 def only_stop(words): return bool(STOP.fullmatch(words))
@@ -201,17 +201,33 @@ def without_ids(found):
     return {key: without_ids(value) for key, value in found.items() if not (isinstance(value, str) and identity(value))}
 
 
-def how_many(result):
+ALL_WANTED = "The user asked for all of them"
+
+
+def how_many(result, whole=False):
     """The note of a list that goes on, with every number in it that the user may hear: Dory miscounts."""
     total, following, shown = result["total"], result["next_offset"], len(result["rows"])
+    left = total - following
     which = f"the first {shown}" if following == shown else f"{following - shown + 1} to {following}"
-    return f"There are {total} in total. These are {which}, which leaves {total - following} more. Say that there are {total} and name the first few. To go on, ask again with offset {following}. " + MORE.sub("", result.get("note", ""))
+    say = f"{ALL_WANTED}, so name every one of these, then say that {left} are left." if whole else f"Say that there are {total} and name the first few."
+    return f"There are {total} in total. These are {which}, which leaves {left} more. {say} To go on, ask again with offset {following}. {MORE.sub('', result.get('note', ''))}"
+
+
+def all_of(result):
+    """The note of a list that the user wants all of."""
+    if result.get("next_offset"): return how_many(result, whole=True)
+    total, shown = result["total"], len(result["rows"])
+    which = f"These are the last {shown} of {total}. {ALL_WANTED}, so name every one of these." if shown < total else \
+        f"These are all {total}. {ALL_WANTED}, so say that there are {total} and name every one, not only the first few."
+    return f"{which} {MORE.sub('', result.get('note', ''))}"
 
 
 def for_dory(result):
     """What a tool found, without IDs and without advice to use them."""
     result = without_ids(result)
-    if result.get("rows") and {"next_offset", "total"} <= result.keys(): result["note"] = how_many(result).strip()
+    whole = result.pop("whole", False)
+    if whole and len(result["rows"]) > MOST_ROWS and "total" in result: result["note"] = all_of(result).strip()
+    elif result.get("rows") and {"next_offset", "total"} <= result.keys(): result["note"] = how_many(result).strip()
     if hint := HINTS.get(result.get("error")): result["hint"] = hint
     for key in result.keys() & {"hint", "note"}: result[key] = re.sub(r"\b(its|the|an) ID\b", "its name", str(result[key]))
     return result

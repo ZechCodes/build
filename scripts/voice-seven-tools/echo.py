@@ -9,6 +9,8 @@ NUMBERS = (*UNITS, *TENS, "hundred", "thousand")
 ANSWERS = {"no", "not", "yes", "nope", "yeah", "stop", "wait", "cancel"}  # A user begins with one of these. What is played doesn't change into it.
 WRONG = .2       # This share of the words may be different, when there are at least MANY of them.
 MANY = 5
+OTHERS = 3       # So many different words together at the end are the user's.
+LONG = 8         # So many words of ours are known, even if some are misheard and they stop in the middle of a sentence.
 FEW = 2          # So few words may be an answer that repeats the question.
 LATEST = 2.0     # An echo doesn't come later than this, in seconds after the voice has ended.
 PLAYS = .3       # How long the voice takes for a word.
@@ -30,25 +32,37 @@ def alike(word, other):
 
 
 def compare(words, spoken, row, same):
-    """How many of the words differ from what was spoken up to each of its words. "Tailbills" is "tail bills"."""
+    """After each of the words: how many differ from what was spoken up to each of its words. "Tailbills" is "tail bills"."""
     for n, word in enumerate(words, 1):
         before, row = row, [n]
         for at, other in enumerate(spoken, 1):
             joined = at > 1 and alike(word, spoken[at - 2] + other)
             row.append(min(before[at - 1] + (not same(n, word, other)), before[at] + 1, row[-1] + 1, before[at - 2] if joined else n))
-    return row
+        yield row
+
+
+def anywhere(words, spoken):
+    """The words next to the stretch of `spoken` that is most like them. The last one may only have begun."""
+    return compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or len(words) > 1 and (alike(word, other) or n == len(words) and other.startswith(word)))
 
 
 def where(words, spoken):
-    """How many of the words differ from the stretch of `spoken` that is most like them, and where that ends. The last word may only have begun."""
-    row = compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or len(words) > 1 and (alike(word, other) or n == len(words) and other.startswith(word)))
+    """How many of the words differ from the stretch of `spoken` that is most like them, and where that ends."""
+    *_, row = anywhere(words, spoken)
     wrong = min(row)
     return wrong, max(at for at, one in enumerate(row) if one == wrong)
 
 
+def ends_in_others(words, spoken):
+    """Someone talks over a long reply: few of all the words differ, but they come together at the end."""
+    wrong = [0, *map(min, anywhere(words, spoken))]
+    return any(wrong[-1] - wrong[-1 - last] >= max(OTHERS, last / 2) for last in range(OTHERS, len(words)))
+
+
 def wrong_in(words, others):
     """How many of the words differ, from the first to the last."""
-    return compare(words, others, list(range(len(others) + 1)), lambda n, word, other: alike(word, other))[-1]
+    *_, row = compare(words, others, list(range(len(others) + 1)), lambda n, word, other: alike(word, other))
+    return row[-1]
 
 
 def added(text, before):
@@ -84,7 +98,7 @@ class Echo:
     def matches(self, words, said, spoken, since):
         if not words or not said: return False
         wrong, end = where(words, said)
-        if wrong > (WRONG * len(words) if len(words) >= MANY else 0): return False
+        if wrong > (WRONG * len(words) if len(words) >= MANY else 0) or ends_in_others(words, said): return False
         return since is None or self.may_come(words, said, end, spoken, since)
 
     def may_come(self, words, said, end, spoken, since):
@@ -121,6 +135,7 @@ class Echo:
         starts = [*begins[:-1], *([self.until] if self.spoken == said else [])]
         spans = [(at, end) for at in starts for end in begins if abs(end - at - len(words)) <= WRONG * len(words)]
         if len(words) > WHOLE: spans += [(at, at + len(words)) for at in starts if said[at:at + len(words)] == words]
+        if len(words) >= LONG: spans += [(at, end) for at in starts if said[at:at + 1] == words[:1] for end in range(at + len(words) - 2, min(at + len(words) + 2, len(said)) + 1)]
         in_time = [(at, end) for at, end in spans if late + (len(said) - end) * PLAYS <= LATEST]
         return max((len(words) - wrong_in(words, said[at:end]) / WRONG for at, end in in_time), default=0)
 

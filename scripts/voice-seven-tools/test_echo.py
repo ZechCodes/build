@@ -4,6 +4,7 @@ import unittest
 from echo import Echo
 
 REPLY = "Shop builder is adding gift cards to the shop. Relay fixer has two hundred and twelve tests to run."
+LONG = "There are 20 agents. Here are all of them: Recipe tester, Shop builder, Relay fixer, the project agent for Violet Player, the project agent for Tundra Backup, Notes tidier, Lost otter,"
 QUESTION = "Which logo should it use? Should the site use the blue logo or the green logo?"
 
 
@@ -61,6 +62,13 @@ class Now(unittest.TestCase):
 
     def test_a_word_that_stops_voice_is_never_a_misheard_one_of_ours(self): self.assertFalse(Echo().is_it("Now stop.", "It is on the new step."))
 
+    def test_the_user_talks_over_the_middle_of_a_long_list(self):
+        """Each of the user's words counts for little among so many of ours, but they all come at the end."""
+        heard = "there are twenty agents here are all of them recipe testor shop builder relay fixer the project agent for violet player the project agent for tundra backup"
+        self.assertTrue(Echo().is_it(heard, LONG))
+        for own in ("projects do i have", "what projects do i have", "who is busy", "tell relay fixer to run the tests"):
+            with self.subTest(own): self.assertFalse(Echo().is_it(f"{heard} {own}", LONG))
+
     def test_other_words(self): self.assertFalse(self.is_echo("Tell Shop builder to stop"))
 
     def test_one_odd_word_may_be_a_misheard_one_of_ours(self):
@@ -104,6 +112,11 @@ class Around(unittest.TestCase):
         """The user's question came in on top of the end of it, and voice took all of it for the question."""
         spoken = "One is about picking a new logo for the Harbor Site,… And the other is about deleting old snapshots for the Tundra Backup."
         self.assertEqual(self.own("and the other is about deleting old snapshots which tasks are in review", spoken, 1.0), "which tasks are in review")
+
+    def test_ours_stop_in_the_middle_of_a_long_list(self):
+        heard = "here are all of them recipe testor shop builder relay fixer the project agent for violet player the project agent for tundra backup"
+        for own in ("projects do i have", "who is busy", "tell relay fixer to run the tests"):
+            with self.subTest(own): self.assertEqual(self.own(f"{heard} {own}", LONG, 0), own)
 
     def test_nothing_was_said(self): self.assertEqual(self.own("tell builds agent to run the tests", ""), "tell builds agent to run the tests")
 

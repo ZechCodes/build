@@ -86,6 +86,8 @@ IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request
 NO_DESCRIPTION = "Filed with a title only. It has no description."
 
 MOST_ROWS = 8
+MOST_OF_ALL = 40   # Of a list that the user wants all of. More takes minutes to say.
+NOT_TO_NAME = {"workspace", "task"}   # What a row of such a list can do without.
 MOST_TEXTS = 3
 TITLE_BYTES = 192
 MORE = re.compile(r"\d+ more not shown\. Ask again with offset \d+\. ?")
@@ -189,6 +191,16 @@ def in_own_names(words):
     return OWN_NAME.sub(lambda found: OWN_NAMES[found[0]], words)
 
 
+def slim(row):
+    return {key: value for key, value in row.items() if key not in NOT_TO_NAME and not (key == "environment" and "project" in row)}
+
+
+def whole_list(answer):
+    """All that was found of a list that the user wants all of."""
+    rows = answer["rows"][:MOST_OF_ALL]
+    return {**answer, "rows": [slim(row) for row in rows] if len(rows) > MOST_ROWS else rows, "whole": True}
+
+
 def cut_rows(answer, offset):
     """The first rows of a long list. One with requests stays whole, because Build counts each of those as heard."""
     rows = answer["rows"]
@@ -208,11 +220,11 @@ def shared_places(answer):
     return {**answer, **shared, "rows": [{k: v for k, v in row.items() if k not in shared} for row in rows]}
 
 
-def brief(answer, offset=0):
+def brief(answer, offset=0, whole=False):
     """An answer of Build short enough to talk about."""
     answer = dict(answer)
     if answer.get("rows"):
-        answer = shared_places(cut_rows(answer, offset))
+        answer = shared_places(whole_list(answer) if whole else cut_rows(answer, offset))
     for key in ("comments", "messages"):
         if key in answer:
             answer[key] = answer[key][-MOST_TEXTS:]
@@ -221,6 +233,7 @@ def brief(answer, offset=0):
 
 class Side:
     several = staticmethod(lambda name: False)  # Whether several of the user's agents sound like a name, so that none is picked.
+    whole = False  # Whether the user wants all of a list, not only the first few.
     project_alone = True  # Whether a message to a project's name goes to its agent. Only so if the user called the agent that.
 
     def __init__(self, use):
@@ -257,7 +270,7 @@ class Side:
         key, near = CALLED.get(name, (None, False))
         if key in given:
             given[key] = await self.numbered(given[key], near)
-        return brief(await getattr(self, name)(given, said), given.get("offset", 0))
+        return brief(await getattr(self, name)(given, said), given.get("offset", 0), self.whole)
 
     async def numbered(self, name, near):
         """The ID of a task called "#3 Fix the gate", as Build lists it. Any other name stays as it is, for Build to look up or refuse."""
@@ -413,13 +426,22 @@ class Side:
         if "offset" in given:
             wanted["offset"] = given["offset"]
         where = self.where(place, within)
-        answer = await self.use(called, {**wanted, **where})
+        answer = await self.listed(called, {**wanted, **where})
         if answer.get("error") == "unknown_status" and str(status).lower().startswith("waiting"):  # on the user: a request
             answer = await self.use("list_requests", where)
         if words and not where and not answer.get("rows") and self.is_place(words, within):
             wanted.pop("query", None)
-            return await self.use(called, {**wanted, **self.place(words, within)})
+            return await self.listed(called, {**wanted, **self.place(words, within)})
         return kind == "task" and words and not answer.get("rows") and await self.agent_called(words) or answer
+
+    async def listed(self, called, wanted):
+        """What Build lists, with the pages after the first if the user wants all of it."""
+        answer = await self.use(called, wanted)
+        while self.whole and answer.get("next_offset") and len(answer["rows"]) < MOST_OF_ALL:
+            more = await self.use(called, {**wanted, "offset": answer["next_offset"]})
+            if not more.get("rows"): break
+            answer = {**answer, "rows": [*answer["rows"], *more["rows"]], "next_offset": more.get("next_offset"), "note": more.get("note", "")}
+        return {key: value for key, value in answer.items() if key != "next_offset" or value}
 
     async def agent_called(self, name):
         """What an agent with this name is doing, if there is one: "Has Relay fixer finished?" sounds like a question about a task."""

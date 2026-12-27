@@ -2309,7 +2309,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.77.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.79.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.79.0 adds optional publishing folder information to `project.library`
+  and `project.page`, plus source files on `project.page` (#721). Pages
+  use the existing file operations. The operation list is unchanged.
   3.77.0 adds the optional `project.delete_preview` read and a `confirmation`
   on `project.delete` behind `projects.deletePreview` (#697). The opening lists 219 operations.
   3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`
@@ -4298,19 +4301,45 @@ replace it, and once removed it stays removed. A page's version is the library
 revision that published it, so an id never repeats a version, even after a
 removal; the app knows a cached document by its version alone. `buildctl pages skill|init|preview`
 (`bridge/src/page_kit.rs`) gives agents the guide, a starter and a standalone
-preview.
+preview. The `json-editor` template edits a small JSON object and autosaves.
+Its preview uses in-memory sample files that reset on reload.
+
+**A page has the same trust as the agent that made it for project files**
+(#721). Its code lives alongside the app in `.build-pages/<id>/`, tracked
+in Git like any other source. The page tab names the checkout it edits.
+One press on **View code** opens the files in Build's syntax-highlighted
+source viewer, outside the frame. The reader can compare changed files
+with the exact copy published and see that copy even after the folder is
+gone. An older publication with only bundled HTML shows that HTML as code.
+Editing the source takes effect on republishing.
 
 The app asks through three reads. `project.library` lists pages and assets,
 `project.page` answers one page's HTML and `project.asset_read` answers up to
 1 MiB of one version. `project.library_changed` says to read again.
+New publications keep a copy of the manifest and its local files beside
+the versioned HTML. The publisher records the workspace and source it used,
+the project source path when available, and the relative page folder.
+`project.page` returns the saved files and location with the document so
+a cached version keeps its own location while a newer one loads.
 
 `spa/src/core/projectPages/` is the app's side. `records.js` writes answers to
 the cache, `faces.js` turns pages into tabs, and `face.js` mounts one. A page
 runs in the HTML preview shell: a sandboxed frame with an opaque origin and no
 network, storage or navigation. `frame.js` gives it one message port, and
-`methods.js` is everything it can ask: list and preview assets, and, only just
-after the reader presses something on it, open, download, go to the source task
-or open a request. The browser cannot say which frame was pressed, and a page
+`methods.js` defines what it can ask. The additive `window.build.files` API
+reads, lists and writes text and JSON without a permission prompt, file
+allowlist or press. `files.js` supplies the scope for `fs.read`, `fs.tree`,
+`fs.createFile` and `fs.write`. Paths start at the chosen source root.
+When the cached roster confirms the workspace is gone, the app opens a
+fresh frame on the project source. Revisions never cross between checkouts.
+The runtime remembers the revision a page read or saved, plus the JSON
+indentation and line endings. A stale write rejects with `CONFLICT` and
+the latest readable contents. An exclusive create is followed by a
+revision-checked write against the empty file. Files subscriptions and
+successful saves deliver change hints without advancing the page's revision.
+
+The asset methods still list and preview freely. Opening or downloading an
+asset, going to its task and starting a request require a recent press. The browser cannot say which frame was pressed, and a page
 can take the focus for itself, so `pressReporter.js` runs in the page's window
 before the page does and reports real presses on a port the page never holds.
 `pagePresses.js` counts a click or tap there for five seconds, and a key only

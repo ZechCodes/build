@@ -14,7 +14,10 @@ const { issuer, email, caFile, runDir, bridges, silence } = JSON.parse(process.e
 const appUrl = `${issuer}/app/`;
 const LOADED = 15_000;
 const PRESSED = 3_000;
-const FAILED = '#toolbar [data-voice-action="error"]:visible';
+/** Where a page as wide as this one has its voice controls. */
+const VOICE = "#voice-desktop";
+const START = `${VOICE} [data-voice-action="start"]`;
+const FAILED = `${VOICE} [data-voice-action="error"]:visible`;
 const CHAT = '[data-body^="chat:"][data-conversation]';
 
 const browser = await chromium.launch({
@@ -141,7 +144,7 @@ async function home() {
     await Promise.all([...bridges.map(connected), page.reload()]);
   }
   await page.goto(`${appUrl}#/`);
-  await page.locator('#toolbar [data-voice-action="start"]:not([disabled])').waitFor({ timeout: LOADED });
+  await page.locator(`${START}:not([disabled])`).waitFor({ timeout: LOADED });
 }
 
 /** Turns to a page of the app and waits until it shows the words in `sees`, that `comment` and the chat with `agent`. */
@@ -153,9 +156,9 @@ async function open({ hash, sees, comment, agent }) {
 }
 
 async function start() {
-  await page.click('#toolbar [data-voice-action="start"]');
+  await page.click(START);
   await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
-  await page.locator(`#toolbar .voice-active[data-connection="live"], ${FAILED}`).waitFor({ timeout: LOADED });
+  await page.locator(`${VOICE} .voice-active[data-connection="live"], ${FAILED}`).waitFor({ timeout: LOADED });
   if (await page.locator(FAILED).isVisible()) throw new Error(`voice did not start: ${await failure()}`);
 }
 
@@ -170,12 +173,12 @@ async function failure() {
 /** Ends the conversation. Answers why if voice had already ended by itself. */
 async function stop() {
   // Looked for and pressed in one step, because voice may end by itself in between.
-  const pressed = await page.evaluate(() => {
-    const button = document.querySelector('#toolbar .voice-active:not([hidden]) [data-voice-action="stop"]');
+  const pressed = await page.evaluate((voice) => {
+    const button = document.querySelector(`${voice} .voice-active:not([hidden]) [data-voice-action="stop"]`);
     button?.click();
     return Boolean(button);
-  });
-  await page.locator(`#toolbar [data-voice-action="start"]:not([disabled]):visible, ${FAILED}`).waitFor({ timeout: LOADED });
+  }, VOICE);
+  await page.locator(`${START}:not([disabled]):visible, ${FAILED}`).waitFor({ timeout: LOADED });
   if (pressed) return null;
   return await page.locator(FAILED).isVisible() ? failure() : "Voice was off.";
 }
@@ -187,21 +190,23 @@ async function speak({ file }) {
 }
 
 async function state() {
-  return page.evaluate((chat) => {
+  return page.evaluate(([chat, voice]) => {
     const dialog = document.querySelector(".voice-action-preview");
     return {
       hash: location.hash,
       chat: document.querySelector(chat)?.dataset.conversation ?? null,
-      live: document.querySelector("#toolbar .voice-active")?.dataset.connection === "live",
+      live: document.querySelector(`${voice} .voice-active`)?.dataset.connection === "live",
       speakers: window.__speakers.slice(-1)[0] ?? null,
-      offered: Boolean(document.querySelector("#toolbar .voice-ignored")?.checkVisibility()),
+      offered: Boolean(document.querySelector(`${voice} .voice-ignored`)?.checkVisibility()),
       asking: dialog && {
-        title: dialog.querySelector("h2").innerText, target: dialog.querySelector("p").innerText,
-        text: dialog.querySelector(".voice-action-text")?.innerText ?? "",
+        title: dialog.querySelector("#voice-action-title").innerText, target: dialog.querySelector("#voice-action-title + .sub")?.innerText ?? "",
+        text: [...dialog.querySelectorAll(".voice-question, .voice-answer-label, .voice-outgoing, .voice-action-detail")].map((part) => part.innerText).join("\n\n"),
+        // Only a confirmation has a main button. In a list of places, none is suggested.
+        confirms: Boolean(dialog.querySelector(".btn.primary[data-voice-choice]")),
         choices: [...dialog.querySelectorAll("[data-voice-choice]")].map((button) => button.innerText),
       },
     };
-  }, CHAT);
+  }, [CHAT, VOICE]);
 }
 
 /** Presses one of the buttons of the question voice is asking. */

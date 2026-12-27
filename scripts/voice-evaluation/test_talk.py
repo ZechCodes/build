@@ -4,7 +4,7 @@ from itertools import product
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, call, patch
 
 from cases import PROJECT_AGENT
 import talk
@@ -68,6 +68,21 @@ class Exchange:
 
     def sound_after(self, _moment):
         return None
+
+
+class QuestionTest(unittest.IsolatedAsyncioTestCase):
+    async def answered(self, **question):
+        app = SimpleNamespace(do=AsyncMock())
+        said = await Talk(app, None, None, None, None, None).decide(question)
+        return said["confirmed"], app.do.await_args
+
+    async def test_a_confirmation_is_pressed_whatever_its_button_says(self):
+        for label in ("Send message", "Create task", "Send answer"):
+            with self.subTest(label):
+                self.assertEqual(await self.answered(confirms=True, choices=[label]), (True, call("press", choice=0)))
+
+    async def test_a_list_of_places_is_closed_even_with_one_place_in_it(self):
+        self.assertEqual(await self.answered(confirms=False, choices=["Relay fixer"]), (False, call("dismiss")))
 
 
 class OpenedTest(unittest.IsolatedAsyncioTestCase):

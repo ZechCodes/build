@@ -12,7 +12,6 @@ NO_REPLY_SECONDS = 10
 LONGEST_SECONDS = 75
 # Without speech, voice takes a request to have begun up to 15 seconds ago. A page opened since then leaves "this agent" unclear.
 MOVED_SECONDS = 15.5
-CONFIRM = "Continue"
 
 
 class ModelWanted(Exception):
@@ -184,9 +183,8 @@ class Talk:
 
     async def decide(self, question):
         """A person would confirm here, so a wrong target shown first is still a failure. A list of targets is a question."""
-        confirms = question["choices"] == [CONFIRM]
-        await (self.app.do("press", choice=0) if confirms else self.app.do("dismiss"))
-        return {**question, "confirmed": confirms}
+        await (self.app.do("press", choice=0) if question["confirms"] else self.app.do("dismiss"))
+        return {**question, "confirmed": question["confirms"]}
 
     async def wait_until(self, moment):
         while now() < moment:

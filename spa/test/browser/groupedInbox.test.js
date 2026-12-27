@@ -181,8 +181,10 @@ async function expectHeaderSpacing(head, controlGap) {
   expect(gaps).toEqual({ filterToSearch: controlGap, searchToAdd: controlGap });
 }
 
-/** Icons are 15px and a badge 16px, the smallest its letters stay readable at. */
+/** Icons are 15px and a badge 16px, the smallest its letters stay readable at.
+ *  A row still travelling to its new place measures a hair off. */
 async function expectIconSizes(icons, count) {
+  await icons.page().waitForFunction(() => !document.querySelector(".inbox-travelling"));
   const sizes = await icons.evaluateAll(nodes => nodes.map(node => {
     const { width, height } = node.getBoundingClientRect();
     const due = node.matches(".identity-badge") ? 16 : 15;

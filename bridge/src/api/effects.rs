@@ -125,7 +125,7 @@ const EXTERNAL_READ_METHODS: &[&str] = &[
 
 /// External reads the ordinary route answers: they need the verified caller,
 /// and leave their network work to be done off the app's lock.
-const CALLER_READ_METHODS: &[&str] = &["webhooks.list", "webhooks.calls"];
+const CALLER_READ_METHODS: &[&str] = &["webhooks.list", "webhooks.calls", "project.delete_preview"];
 
 const LEGACY_READ_METHODS: &[&str] = &["archived.list"];
 

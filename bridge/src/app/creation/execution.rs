@@ -43,6 +43,11 @@ fn execute_claimed(
         .creation_record(PRINCIPAL, &record.operation_id)
         .map_err(string)?
         .ok_or("creation disappeared")?;
+    // A sweep can have read an unknown attempt before confirmed deletion
+    // cancelled it. Its project (and therefore its fence) may already be gone.
+    if matches!(record.state.as_str(), "succeeded" | "failed") {
+        return Ok(());
+    }
     let service = {
         let mut app = claims::lock(state, "creation.track", &record.execution);
         app.track_creation_workspace(&record.execution);

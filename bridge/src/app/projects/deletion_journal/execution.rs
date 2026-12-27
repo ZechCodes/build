@@ -29,9 +29,9 @@ impl DeleteRecordedProject {
     ) -> Result<Self, String> {
         Ok(Self {
             store: app.store.clone().ok_or("missing deletion store")?,
+            sources: app.deletion_sources(&deletion.plan),
             deletion,
             operation,
-            sources: app.deletion_sources(),
             storage_roots: app.workspaces.storage_roots(),
             failure: DeletionFailure::capture(app),
             completed: Mutex::new(CompletedDeletion::default()),
@@ -58,12 +58,14 @@ impl DeleteRecordedProject {
             if let Some(gate) = &self.cleanup_gate {
                 gate.arrive();
             }
+            self.operation.report("removing_files");
             self.failure.check("checkout")?;
             remove_files(&self.storage_roots, &deletion.plan)?;
             deletion.phase = "files_removed".into();
             self.checkpoint(&deletion)?;
         }
         if deletion.phase == "files_removed" {
+            self.operation.report("removing_history");
             self.failure.check("history")?;
             deletion.phase = "history_removed".into();
             crate::reviews::service::delete_project_history_checkpoint(
@@ -80,6 +82,7 @@ impl DeleteRecordedProject {
                 .find(|r| r.command_id == deletion.command_id)
                 .ok_or("missing deletion history receipt")?;
         }
+        self.operation.report("finalizing");
         if deletion.phase == "history_removed" || deletion.phase == "pins_pending" {
             self.failure.check("pins")?;
             if crate::reviews::history_pins::release_available(&deletion.pending_pins)? {
@@ -181,7 +184,7 @@ fn remove_files(
     plan: &ProjectDeletionPlan,
 ) -> Result<(), String> {
     for checkout in &plan.checkouts {
-        crate::isolation::location_lock::verify_removable(
+        crate::isolation::location_lock::verify_project_checkout(
             storage_roots,
             &checkout.source,
             &checkout.path,

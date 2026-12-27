@@ -8,7 +8,7 @@ protocol versions; see
 
 ## [Unreleased]
 
-Wire 3.77.0.
+Wire 3.78.0.
 
 ### Added
 

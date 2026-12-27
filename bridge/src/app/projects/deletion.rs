@@ -126,7 +126,7 @@ impl AppState {
         }
         self.workspaces.verify_project_storage(&project_id)?;
         if self.store.is_some() {
-            return self.prepare_recorded_project_delete(&project_id, params["tasks"] == "delete");
+            return self.prepare_recorded_project_delete(&project_id, params);
         }
         let project = self
             .projects
@@ -307,8 +307,8 @@ impl AppState {
     pub(super) fn revoke_project_agents(&mut self, run_ids: &[String]) {
         let agent_ids: Vec<String> = run_ids
             .iter()
-            .filter_map(|id| self.runs.get(id))
-            .flat_map(|run| run.agents.iter().map(|agent| agent.id.clone()))
+            .filter_map(|id| self.entity_agents(id).ok())
+            .flat_map(|roster| roster.iter().map(|agent| agent.id.clone()))
             .collect();
         for agent_id in &agent_ids {
             self.session_registry.revoke_mcp_token(agent_id);

@@ -78,6 +78,7 @@ class Memory:
         if at is None: return []
         gone = {id(m) for m in self.messages[at:]}
         del self.messages[at:]
+        self.requests = [m for m in self.requests if id(m) not in gone]
         since = [call for call in self.calls if id(call.message) in gone]
         self.calls = [call for call in self.calls if call not in since]
         for call in self.calls:

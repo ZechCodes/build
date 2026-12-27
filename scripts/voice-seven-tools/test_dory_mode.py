@@ -1022,6 +1022,18 @@ class DoryModeTest(Conversation):
         await self.ask("The Workshop.")
         self.assertEqual((len(self.sent()), self.helpers.spoken[-1]), (1, "I haven't sent it, because I don't know which agent you mean."))
 
+    async def test_what_was_asked_is_not_forgotten_when_the_answer_comes_in_two_halves(self):
+        self.replies |= {"Tell": 'send("Relay fixture", "Go on.")', "Workshop": 'send("Relay fixer", "Go on.")', "The.": ""}
+        self.answers["send_instruction"] = self.unknown("Relay fixer")
+        await self.ask("Tell Relay fixture to go on.")
+        self.answers["send_instruction"] = self.SENT
+        before = self.count("request")
+        await self.hear("the", True)
+        await self.until(lambda: self.count("request") > before)
+        await self.hear("workshop", True)
+        await self.until(lambda: self.helpers.spoken[-1].startswith("I haven't"), 5)
+        self.assertEqual((len(self.sent()), self.facts("request")[-1]["again"]), (1, True))
+
     async def test_another_name_after_an_unknown_one_gets_the_message(self):
         self.answers["send_instruction"] = self.unknown()
         self.replies["Tell"] = 'send("Raisin", "Go on.")'

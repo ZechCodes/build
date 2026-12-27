@@ -36,6 +36,7 @@ SAID = re.compile(rf"{PLEASE}(?:what(?:'s| has| did) (?P<says>{WHO}) (?:just |la
 
 OF_A_TASK = re.compile(rf"{PLEASE}(?:what(?:'s| is) the (?:status|state) (?:of|on)|how(?:'s| is)|where are we (?:on|with)) (?:the|my) (?P<task>[\w'-]+(?: [\w'-]+)*?) task"
                        rf"(?: (?:going|doing|coming along|getting on))?{JUST_NOW}", re.I)
+OF_A_QUESTION = re.compile(r"what(?:'s| is| was) the question (?:about|on) (?:the |my )?(?P<about>(?:(?!and\b)[\w'-]+ ?){1,4})", re.I)
 
 # Whoever these mean, the words don't name them.
 UNNAMED = re.compile(rf"(?:it|its|he|him|his|she|her|they|them|their|you|your|i|me|we|us|our|this|that|these|those|there|here|nobody|(?:{NOUNS})s|(?:every|any|some)(?:one|body|thing)?)\b.*"
@@ -139,10 +140,11 @@ def asked_about(words, side):
     return {"name": name, "what": what} if name and (side.known(name, "project") or not side.is_place(name, ["device", "environment"])) else None
 
 
-def asked_about_a_task(words):
-    """The words to look for in "What's the status of the voice task?"; None for a number and for "the other task", which name none."""
-    phrase = given(OF_A_TASK.fullmatch(in_line(words)))
-    return None if not phrase or re.search(r"\d", phrase) or UNNAMED.fullmatch(phrase) or NO_NAME.search(phrase) else phrase
+def asked_to_find(words):
+    """What to look for in "What's the status of the voice task?" and "What's the question about the logo?"; None for a number and for "the other task", which name none."""
+    line = in_line(words)
+    kind, phrase = next(((kind, given(found)) for kind, asks in (("task", OF_A_TASK), ("request", OF_A_QUESTION)) if (found := asks.fullmatch(line))), (None, ""))
+    return None if not phrase or re.search(r"\d", phrase) or UNNAMED.fullmatch(phrase) or NO_NAME.search(phrase) else {"kind": kind, "words": phrase}
 
 
 def asked_about_the_agent(words):

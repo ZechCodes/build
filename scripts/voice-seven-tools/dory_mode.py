@@ -519,7 +519,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         if shown := self.about_screen(r) or self.make_sense_of(r): return shown
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
-        if task := whom.asked_about_a_task(r.text): return self.call_for(r, written("search", {"kind": "task", "words": task}))
+        if wanted := whom.asked_to_find(r.text): return self.call_for(r, written("search", wanted))
         return self.open_by_place(r) or self.send_there(r) or self.finish_with(r) or self.find_again(r) or self.same_agent(r)
 
     def take_back(self, r):

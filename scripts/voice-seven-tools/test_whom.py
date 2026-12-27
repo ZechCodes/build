@@ -52,7 +52,13 @@ class WhomTest(unittest.TestCase):
                             "What is the status of the other task?": None, "What's the status of the current task?": None, "How is the first task going?": None,
                             "What's the status of the task?": None, "What is the status of the 2020 task?": None, "How is Mira's task going?": None,
                             "What's the status of the voice task and the rain task?": None}.items():
-            with self.subTest(words): self.assertEqual(whom.asked_about_a_task(words), task)
+            with self.subTest(words): self.assertEqual(whom.asked_to_find(words), task and {"kind": "task", "words": task})
+
+    def test_a_question_that_waits_is_looked_for_by_what_it_is_about(self):
+        for words, about in {"What's the question about the logo?": "logo", "What is the question about paging?": "paging", "What was the question on the old snapshots?": "old snapshots",
+                             "What's the question about?": None, "What's the question about it?": None, "What's the question about the other one?": None,
+                             "What's the question about the logo and what does Mira say?": None, "What's the question here?": None}.items():
+            with self.subTest(words): self.assertEqual(whom.asked_to_find(words), about and {"kind": "request", "words": about})
 
     def test_the_users_name_wins(self):
         for name, words, sent, right in (

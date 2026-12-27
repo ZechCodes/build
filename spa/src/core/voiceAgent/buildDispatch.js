@@ -16,15 +16,24 @@ async function refusalOf(plan, gate, fit = onItsOwn) {
 
 const allowed = (check) => check.choice === "ask" || check.choice === "always";
 
-async function chooseExecution({ plan, permission, asks, preview, owned, commit }) {
+/** A lookup planned again once the user approved it, because what it finds can
+ * change while they decide. It has to be the lookup they approved. */
+async function lookupNow(plan, planNow) {
+  const latest = await planNow();
+  const same = latest?.execute && latest.title === plan.title && latest.target === plan.target;
+  return same ? latest.execute : refusal("stale");
+}
+
+async function chooseExecution({ call, plan, planNow, permission, asks, preview, owned, commit }) {
   if (plan.confirm) return plan.confirm(commit, permission.revision);
   if (!asks) return plan.execute;
   const approved = await preview(plan, { ...owned, policyRevision: permission.revision });
-  return approved === true ? plan.execute : refusal(approved === false ? "declined" : "stale");
+  if (approved !== true) return refusal(approved === false ? "declined" : "stale");
+  return voiceToolOnlyReads(call.name) ? lookupNow(plan, planNow) : plan.execute;
 }
 
 async function selectExecution({ call, gate, permission, asks, owned, ...rest }) {
-  const execute = await chooseExecution({ permission, asks, owned, ...rest });
+  const execute = await chooseExecution({ call, permission, asks, owned, ...rest });
   // A question leaves something to run only when the user pressed to approve it.
   // Approving a lookup says nothing about changes.
   if (asks && !voiceToolOnlyReads(call.name) && typeof execute === "function") owned.approved();
@@ -63,10 +72,11 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const gate = policy(current);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");
-    const plan = await prepare(call.name, args, initial.settings, owned);
+    const planNow = () => prepare(call.name, args, initial.settings, owned);
+    const plan = await planNow();
     if (!current()) return refusal("stale");
     if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate, owned.fit);
-    const execute = () => executePlan({ call, gate, plan, initial, preview, report, reportLate, owned });
+    const execute = () => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned });
     return plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime) : execute();
   };
 }
@@ -81,7 +91,7 @@ function tellPage({ plan, outcome, asked, takeBack, report, owned }) {
   if (outcome.status || (outcome.error && (asked || unheard))) report(plan, outcome);
 }
 
-async function executePlan({ call, gate, plan, initial, preview, report, reportLate, owned }) {
+async function executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned }) {
   const permission = await gate.check(call.name);
   if (!allowed(permission) || permission.revision !== initial.revision) return refusal("stale");
   const approval = permission.choice === "ask" ? permission.revision : undefined;
@@ -91,7 +101,7 @@ async function executePlan({ call, gate, plan, initial, preview, report, reportL
     return decision.status === "ran" ? decision.value : refusal(decision.status);
   };
   const asks = needsScreen(call, permission);
-  const execute = await selectExecution({ call, gate, plan, permission, asks, preview, owned, commit });
+  const execute = await selectExecution({ call, gate, plan, planNow, permission, asks, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
   const stopWatching = watchLateChange(owned, () => reportLate(plan));
   const outcome = await runExecution(execute, commit, owned.fit);

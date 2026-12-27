@@ -93,7 +93,7 @@ function alertRequests(sources, alerts) {
     async newest(wanted, most) {
       const newest = rows.filter(({ target, alert }) => wanted({ deviceId: target.deviceId, alert }))
         .sort((left, right) => newestFirst(left.alert, right.alert));
-      return { rows: await read(newest.slice(0, most)), total: newest.length };
+      return { rows: await read(newest.slice(0, most)), rest: newest.slice(most) };
     },
   };
 }
@@ -107,7 +107,8 @@ export function pendingRequests({ sources, alerts, taskLists, lifetime }) {
   const inComments = commentRequests({ taskRows: sources.tasks.filter(({ target }) => !alerts.keptOn(target.deviceId)), taskLists, lifetime });
   return {
     all: async () => [...await inAlerts.all(), ...await inComments.all()],
-    /** The latest `most` of those kept as alerts that are `wanted`, and how many there are. */
+    /** The latest `most` of those kept as alerts that are `wanted`, and the `rest`
+     * without the messages behind them. */
     newest: inAlerts.newest,
     /** Of the task or agent that a row, or one of its requests, is about: the
      * requests as `rows`, and the task as `unread` when it could not be read. */

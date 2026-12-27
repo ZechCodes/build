@@ -8,6 +8,7 @@ import { inAlertOrder, isDetached, isOpen } from "./alertModel.js";
 import { endedUnseen, kindLabel } from "./alertPanelModel.js";
 import { alertLink } from "./alertSource.js";
 import { attentionAlertsOn, heldAlert, isResolving } from "./alertStore.js";
+import { drawsAlert } from "./alertsDrawn.js";
 import { alertPlain } from "./alertText.js";
 import { bubbleHtml, countAlerts } from "./attentionBubble.js";
 import { KEYED_LIST_ATTRIBUTE } from "./domPatch.js";
@@ -35,10 +36,10 @@ const titleHtml = (deviceId, alert) => {
 
 const linkedRowHtml = (deviceId, alert) => {
   const { href, attributes } = alertLink(deviceId, alert);
-  return `<li class="task-dashboard-row"><a class="task-dashboard-link" href="${esc(href)}"${attributes}>${titleHtml(deviceId, alert)}</a></li>`;
+  return `<li class="task-dashboard-row"${drawsAlert(alert)}><a class="task-dashboard-link" href="${esc(href)}"${attributes}>${titleHtml(deviceId, alert)}</a></li>`;
 };
 
-const detachedRowHtml = (deviceId, alert, expanded) => `<li class="task-dashboard-row is-detached">
+const detachedRowHtml = (deviceId, alert, expanded) => `<li class="task-dashboard-row is-detached"${drawsAlert(alert)}>
     <button type="button" class="task-dashboard-link" data-alert-expand aria-expanded="${expanded}">${titleHtml(deviceId, alert)}</button>
     <div class="alert-card" data-alert-card ${KEYED_LIST_ATTRIBUTE}${expanded ? "" : " hidden"}></div>
   </li>`;

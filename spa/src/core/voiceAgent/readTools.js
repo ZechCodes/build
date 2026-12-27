@@ -11,7 +11,6 @@ import { bytesAsRead, leftOut, mostThatFit, onItsOwn, packedList, withClosest } 
 import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
-import { AT_ONCE } from "./replyRoom.js";
 import { nearNames } from "./resolve.js";
 import { chatRequestReading, taskReading, withComments } from "./taskReading.js";
 import { taskTitle } from "./voiceRows.js";
@@ -87,14 +86,15 @@ function answerWithin(found, limit) {
   return bytesAsRead(answer) <= limit ? answer : NO_ROOM;
 }
 
-/** `load` finds an answer, or a function that makes one within so many bytes.
- * `onShared` in the answer runs once voice is really given the rest of it.
- * One no longer than `atOnce` doesn't wait for other calls of the same reply. */
-const lookedUp = (title, target, load, atOnce) => ({
+/** `load` finds an answer, or a function that makes one within so many bytes. It
+ * makes it anew when the answer is given, as things can change while that waits.
+ * `onShared` in the answer runs once voice is really given the rest of it. */
+const lookedUp = (title, target, load) => ({
   title, target, execute: async (commit, fit = onItsOwn) => {
     const found = await load(commit);
-    const { onShared, ...answer } = await fit((limit) => answerWithin(found, limit), atOnce);
+    const room = bytesAsRead(await fit((limit) => answerWithin(found, limit)));
     return commit(() => {
+      const { onShared, ...answer } = answerWithin(found, room);
       onShared?.();
       return answer;
     });
@@ -232,7 +232,7 @@ const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args,
 export const READ_TOOL_PLANS = {
   // Voice reads this before each request, so the page doesn't say each time that it did.
   get_context: (_, directory) => ({ reportDone: false,
-    ...lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory), AT_ONCE) }),
+    ...lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory)) }),
   list_devices: listOf("List Build devices", "devices"),
   list_environments: listOf("List environments", "environments"),
   list_projects: listOf("List projects", "projects"),

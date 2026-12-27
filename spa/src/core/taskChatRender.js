@@ -14,6 +14,7 @@ import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { taskAnswerHtml } from "./taskAnswerRows.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
+import { drawsAlert } from "./alertsDrawn.js";
 import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
 import { chatAvatarHtml, chatDateLabel, chatDayKey, chatTimeHtml } from "./chatPresentation.js";
@@ -175,7 +176,7 @@ const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).j
 
 const bodyHtml = (row, context) =>
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  `<div class="task-chat-body task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(row.body, {
+  `<div class="task-chat-body task-comment-body markdown"${drawsAlert(row.alert)}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(row.body, {
     place: { deviceId: context.deviceId, projectId: context.projectId }, identities: context.identities,
     taskLabelScope: JSON.stringify([context.deviceId, context.projectId, "chat", row.key]),
   })}</div>${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}${alertOutcomeHtml(context.deviceId, row.alert, (agentId) => context.agentLabels?.[agentId])}`;

@@ -101,6 +101,37 @@ it("returns a decline for a dismissed native verdict with no notice or write", a
   expect(bridge.submitVerdict).not.toHaveBeenCalled();
 });
 
+/** A lookup of what `found` holds, which the user has to allow. */
+function lookup(found) {
+  const opened = Promise.withResolvers();
+  const approved = Promise.withResolvers();
+  const run = createBuildVoiceDispatch({
+    policy: (isCurrent) => createVoicePolicy({ isCurrent, read: () => ({ enabled: true, revision: 1, permissions: { lookup: "ask" } }) }),
+    prepare: async () => { const { target, answer } = found; return { title: "Read Build context", target, execute: async () => answer }; },
+    preview: () => { opened.resolve(); return approved.promise; }, report: vi.fn(), revision: () => 1,
+  });
+  const answer = ownRequests(run)({ name: "get_context", arguments: {} }, steadyCall());
+  return { answer, opened: opened.promise, approve: () => approved.resolve(true) };
+}
+
+it("looks things up as they are once the user allows it", async () => {
+  const found = { target: "All shared devices", answer: { status: "looked_up", asked: 2 } };
+  const { answer, opened, approve } = lookup(found);
+  await opened;
+  found.answer = { status: "looked_up", asked: 1 };
+  approve();
+  await expect(answer).resolves.toEqual({ status: "looked_up", asked: 1 });
+});
+
+it("doesn't look up something else than what the user allowed", async () => {
+  const found = { target: "Relay", answer: { status: "looked_up" } };
+  const { answer, opened, approve } = lookup(found);
+  await opened;
+  found.target = "Harbor";
+  approve();
+  await expect(answer).resolves.toEqual({ error: "stale" });
+});
+
 it("distinguishes a settings change during the preview from an explicit decline", async () => {
   const opened = Promise.withResolvers();
   const dismissed = Promise.withResolvers();

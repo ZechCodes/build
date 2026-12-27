@@ -14,9 +14,6 @@ const SHORT = ANSWER_BYTES / MOST_CALLS - BETWEEN;
 const LAST_CALL_MS = 150;
 
 const taken = (bytes) => bytes + BETWEEN;
-/** An answer that goes with every request of the user's can't wait to see whether
- * more calls come. Up to here it leaves three of them a short answer each. */
-export const AT_ONCE = ROOM - 3 * taken(SHORT) - BETWEEN;
 const sum = (numbers) => numbers.reduce((total, number) => total + number, 0);
 
 /** Short answers are given whole, and long ones share what those leave. */
@@ -66,12 +63,12 @@ function createReply() {
       clearTimeout(timer);
       timer = setTimeout(() => { timer = null; share(); }, LAST_CALL_MS);
       return {
-        /** The answer `packed` makes for the bytes this call may have. One no
-         * longer than `atOnce` waits only for room, never for calls to come. */
-        async fit(packed, atOnce = SHORT) {
+        /** The answer `packed` makes for the bytes this call may have. A short one
+         * waits only for room, never for calls to come. */
+        async fit(packed) {
           const whole = packed(ANSWER_BYTES);
           const size = bytesAsRead(whole);
-          if (size <= atOnce && size <= free() + SHORT) {
+          if (size <= SHORT && size <= free() + SHORT) {
             keep(call, size);
             share();
             return whole;

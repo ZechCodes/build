@@ -38,7 +38,7 @@ export function listedRequest(row) {
 /** A request the user is looking at, `whole` or its first words. Its options are
  * on screen by their labels, so they are always all there. */
 export const shownRequest = (row, whole) => ({
-  ...(whole && !lacksOriginal(row) ? { request: wholeText(row) } : cutTo(row.text, LISTED_BYTES)), ...optionsOf(row) });
+  ...(whole && !lacksOriginal(row) && fitsWhole(row) ? { request: wholeText(row) } : cutTo(row.text, LISTED_BYTES)), ...optionsOf(row) });
 
 /** A request the user asked to hear. */
 export function wholeRequest(row) {

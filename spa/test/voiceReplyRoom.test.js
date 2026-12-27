@@ -1,7 +1,6 @@
 // What the answers of one reply share, so that they fit the model together (#1976).
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bytesAsRead, packedList } from "../src/core/voiceAgent/listAnswers.js";
-import { AT_ONCE } from "../src/core/voiceAgent/replyRoom.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 
 const ROOM = 4096;
@@ -49,35 +48,14 @@ it("answers a short lookup at once", async () => {
   expect(short.answer).toEqual(packedList(rows(3)));
 });
 
-/** What goes with every request the user makes, `rows(count)` long. */
-const urgent = (all) => async ({ fit }) => fit((limit) => packedList(all, { limit }), AT_ONCE);
-
-it("answers what can't wait at once, and leaves three more calls a short answer each", async () => {
-  const first = call(urgent(rows(60)));
+it("leaves room for the most calls a reply can have when the first one is a long lookup", async () => {
+  const context = call(list(rows(60)));
   await pass(1);
-  expect(first.answer).toEqual(packedList(rows(60)));
-  expect(bytesAsRead(first.answer)).toBeGreaterThan(SHORT * 4);
-  const others = Array.from({ length: 3 }, () => call(list(rows(300))));
-  await pass(200);
-  for (const answer of answersOf(others)) expect(bytesAsRead(answer)).toBeGreaterThan(SHORT - 60);
-  expect(together([first.answer, ...answersOf(others)])).toBeLessThanOrEqual(ROOM);
-});
-
-it("lets what can't wait take no room that calls already made need", async () => {
-  const others = Array.from({ length: 7 }, () => call(change({ status: "sent" }, 400)));
-  const last = call(urgent(rows(60)));
-  await pass(100);
-  expect(last.answer).toBeNull();
-  await pass(400);
-  expect(together([last.answer, ...answersOf(others)])).toBeLessThanOrEqual(ROOM);
-});
-
-it("lets even what can't wait wait when it is long", async () => {
-  const lone = call(urgent(rows(400)));
-  await pass(100);
-  expect(lone.answer).toBeNull();
-  await pass(100);
-  expect(lone.answer).toEqual(packedList(rows(400)));
+  const receipts = Array.from({ length: 7 }, (_, at) => call(change({ status: "queued", number: at, note: "x".repeat(280) }, 400)));
+  await pass(600);
+  expect(receipts.every(({ answer }) => bytesAsRead(answer) >= 318)).toBe(true);
+  expect(context.answer.total).toBe(60);
+  expect(together(answersOf([context, ...receipts]))).toBeLessThanOrEqual(ROOM);
 });
 
 it.each(["Harbor", "灯台の修理計画", "מגדלור הנמל", "ท่าเรือประภาคาร", "🗼🚢⚓"])("shares the room between six long lists of names like %s", async (name) => {

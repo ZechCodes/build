@@ -13,7 +13,6 @@ import { readTasksRecord } from "../trackerCache.js";
 import { alertsFor } from "./alertRequests.js";
 import { ANSWER_BYTES, bytesAsRead, mostThatFit } from "./listAnswers.js";
 import { createOpenHistory } from "./openHistory.js";
-import { AT_ONCE } from "./replyRoom.js";
 import { readScreen } from "./screen.js";
 import { questionsOnScreen } from "./screenQuestions.js";
 import { livesIn, placedRows } from "./voiceRows.js";
@@ -203,26 +202,18 @@ const waitingContext = (tasks, agents, shown) => ({
 });
 
 /** What the user is looking at, from what the app holds. Room goes first to the
- * questions on screen, then to what is waiting elsewhere. It is as long as can
- * be given at once, or longer if that holds every question to be told of. */
+ * questions on screen, then to what is waiting elsewhere. */
 export async function currentBuildContext(directory) {
-  const { places, shown: screen } = await readScreen(directory);
-  const questions = await questionsOnScreen(places, directory);
+  const screen = await readScreen(directory);
+  const questions = await questionsOnScreen(directory) ?? (() => ({ rows: [], answer: {} }));
   const context = { status: "looked_up", ...pointedContext(directory), ...screen };
   const [tasks, agents] = [directory.sources.tasks, directory.sources.agents].map((rows) => rows.filter((row) => row.waiting));
   const waiting = [...tasks, ...agents].map(directory.describe);
-  const rows = questions?.rows ?? [];
-
-  function answerIn(room) {
-    const answerWith = (asked, shown) => ({ ...context, ...asked, ...waitingContext(tasks, agents, shown) });
-    const asked = questions?.pack((packed) => bytesAsRead(answerWith(packed, [])) <= room);
-    return mostThatFit(waiting, (shown) => answerWith(asked, shown), room);
-  }
-  const holdsAll = (answer) => bytesAsRead(answer) <= AT_ONCE && (answer.questions_on_screen ?? []).length === rows.length;
+  const answerWith = (asked, shown) => ({ ...context, ...asked, ...waitingContext(tasks, agents, shown) });
 
   return (limit = ANSWER_BYTES) => {
-    const brief = answerIn(Math.min(limit, AT_ONCE));
-    const answer = holdsAll(brief) ? brief : answerIn(limit);
-    return { ...answer, onShared: () => directory.giveRequests(rows, answer.questions_on_screen ?? []) };
+    const { rows, answer: asked } = questions((some) => bytesAsRead(answerWith(some, [])) <= limit);
+    return { ...mostThatFit(waiting, (shown) => answerWith(asked, shown), limit),
+      onShared: () => directory.giveRequests(rows, asked.questions_on_screen ?? []) };
   };
 }

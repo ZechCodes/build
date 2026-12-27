@@ -5,11 +5,15 @@
 import { ask, dialog, olderTaskBridge, openAgentChat, openTaskChat, press, taskBridge, voiceFeed, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
+import { writeAlerts } from "../src/core/alertCache.js";
+import { openAlertsOn } from "../src/core/alertStore.js";
+import { createAlertPanelSlot } from "../src/core/alertPanel.js";
 import { threadCacheAddress } from "../src/core/conversationCache.js";
 import { disposeLayout, initLayout, revealFace, setConversationShown, setPanelOpen } from "../src/core/layoutController.js";
 import { writeCached } from "../src/core/localCache.js";
 import { libraryAddress } from "../src/core/projectPages/records.js";
-import { paintTaskDashboard } from "../src/core/trackerDashboardRender.js";
+import { createNeedsYouRows, needsYouAlerts } from "../src/core/needsYouAlerts.js";
+import { threadHtml } from "../src/core/thread.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
 import { deviceId } from "./voiceBridgeFixture.js";
@@ -52,11 +56,38 @@ function showChat() {
 
 const terminal = (size) => { document.querySelector("#console-region").dataset.size = size; };
 
-/** The project's Tasks page, as its own renderer draws one section of the dashboard. */
-function drawDashboard(dashboardTab) {
-  const body = document.createElement("div");
-  document.querySelector("#view").append(body);
-  paintTaskDashboard(body, { needsYou: [] }, { dashboardTab, href: () => "#", onDashboardTab() {} });
+const PAGE = "#view";
+const PANEL = "#conversation-host";
+const placed = (pane, tag) => {
+  const element = document.createElement(tag);
+  document.querySelector(pane).append(element);
+  return element;
+};
+
+const fold = (panel) => panel.querySelector("[data-alert-fold]").click();
+/** The alert panel of a chat or page in `pane`, unfolded. */
+const slots = [];
+async function alertPanel(pane, place) {
+  const host = placed(pane, "div");
+  host.hidden = true;
+  const slot = createAlertPanelSlot({ deviceId, nameOf: () => "Upload fixer" });
+  slots.push(slot);
+  slot.show(host, place);
+  await vi.waitFor(() => expect(host.hidden).toBe(false));
+  // The panel keeps a place as folded as the user left it, here in an earlier test.
+  if (host.querySelector('[data-alert-fold][aria-expanded="false"]')) fold(host);
+  return host;
+}
+const onTask = ({ task }) => ({ kind: "task", taskId: task.id });
+const onAgent = { kind: "agent", agentId: "agent-1" };
+const nextCard = (panel) => panel.querySelector('[data-alert-step="1"]').click();
+
+/** The rows of Needs you on the project's Tasks page. */
+function needsYou() {
+  App.route = { name: "project", ...PROJECT, tab: "tasks" };
+  const list = placed(PAGE, "ul");
+  createNeedsYouRows({ deviceId, nameOf: () => "Upload fixer" }).paint(list, needsYouAlerts(deviceId, { projectId: "relay" }));
+  return list;
 }
 
 beforeEach(() => {
@@ -65,7 +96,15 @@ beforeEach(() => {
       { id: "agent-8", name: "Docs writer" }] } }));
   screen(DESKTOP);
 });
-afterEach(() => { vi.restoreAllMocks(); setConversationShown(false); disposeLayout(); });
+/** jsdom lays nothing out, so everything stands in the window unless a test says otherwise. */
+const boxOf = (top, height = 40) => ({ top, bottom: top + height, left: 0, right: 300, width: 300, height });
+beforeEach(() => { vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(boxOf(0)); });
+afterEach(() => {
+  slots.splice(0).forEach((slot) => slot.dispose());
+  vi.restoreAllMocks();
+  setConversationShown(false);
+  disposeLayout();
+});
 
 describe("the chat panel", () => {
   it("says that no chat is open", async () => {
@@ -204,12 +243,23 @@ describe("the questions on screen", () => {
     expect(context.requests_waiting_on_user).toBe(1);
   });
 
+  it("lists none that the open task's page doesn't draw", async () => {
+    const task = retry(...questions(7));
+    App.route = pageOf(task);
+    const call = await voiceOn(taskBridge(task));
+    const context = await call("get_context");
+    expect(context.questions_on_screen).toEqual([]);
+    expect(context).not.toHaveProperty("more_questions_on_screen");
+    expect(context.requests_waiting_on_user).toBe(7);
+  });
+
   it("gives the question on the open task's page, with its options, and takes an answer to it", async () => {
     const task = retry("How often should a failed upload be retried?");
     const server = taskBridge(task);
     server.add({ ...server.raisedWith("tc-1"), options: [{ id: "a", label: "Three times" }, { id: "b", label: "Five times" }], selection: "single" });
     App.route = pageOf(task);
     const call = await voiceOn(server);
+    await alertPanel(PAGE, onTask(task));
     const { questions_on_screen: [question] } = await call.thenUserSpeaks("get_context");
     expect(question).toEqual({ id: expect.stringMatching(/^request-/), asked_by: "Upload fixer", about: "#42 Retry uploads",
       request: "How often should a failed upload be retried?", options: ["Three times", "Five times"], choose: "one", shown_in: ["workspace_area"] });
@@ -220,11 +270,47 @@ describe("the questions on screen", () => {
     expect(server.answers).toHaveLength(1);
   });
 
+  it("gives only the card the alert panel shows, and none once it is folded", async () => {
+    const task = retry("Three tries or five?", "Which queue comes first?");
+    App.route = pageOf(task);
+    const server = taskBridge(task);
+    const call = await voiceOn(server);
+    const panel = await alertPanel(PAGE, onTask(task));
+    const first = await call("get_context");
+    expect(requestsOf(first)).toEqual(["Which queue comes first?"]);
+    expect(first).not.toHaveProperty("more_questions_on_screen");
+    expect(first.requests_waiting_on_user).toBe(2);
+
+    nextCard(panel);
+    expect(requestsOf(await call("get_context"))).toEqual(["Three tries or five?"]);
+    fold(panel);
+    const folded = await call("get_context");
+    expect(folded.questions_on_screen).toEqual([]);
+    expect(folded).not.toHaveProperty("more_questions_on_screen");
+    fold(panel);
+    expect(requestsOf(await call("get_context"))).toEqual(["Three tries or five?"]);
+  });
+
+  it("doesn't take the other cards of the panel as heard", async () => {
+    const task = retry("Three tries or five?", "Which queue comes first?");
+    App.route = pageOf(task);
+    const server = taskBridge(task);
+    const call = await voiceOn(server);
+    const panel = await alertPanel(PAGE, onTask(task));
+    const { questions_on_screen: [{ id: heard }] } = await call.thenUserSpeaks("get_context");
+    nextCard(panel);
+    const { questions_on_screen: [{ id: unheard }] } = await call("get_context");
+    expect(unheard).not.toBe(heard);
+    expect(await call("answer_request", { request: unheard, text: "Three" })).toMatchObject({ error: "request_not_heard" });
+    expect(server.answers).toEqual([]);
+  });
+
   it("doesn't take a question as heard that came after the user spoke", async () => {
     const task = retry("Three tries or five?");
     App.route = pageOf(task);
     const server = taskBridge(task);
     const call = await voiceOn(server);
+    await alertPanel(PAGE, onTask(task));
     call.userSpeaks();
     const { questions_on_screen: [{ id }] } = await call("get_context");
     expect(await call("answer_request", { request: id, text: "Three" })).toMatchObject({ error: "request_not_heard" });
@@ -239,9 +325,24 @@ describe("the questions on screen", () => {
     openAgentChat("agent-1");
     showChat();
     const call = await voiceOn(server);
+    await alertPanel(PANEL, onAgent);
     const { questions_on_screen: shown } = await call("get_context");
     expect(shown).toEqual([{ id: expect.stringMatching(/^request-/), asked_by: "Upload fixer",
       request: "May I drop the old index?\n\nNothing has used it for a month.", shown_in: ["chat_panel"] }]);
+  });
+
+  it("gives a question whose message is on screen, and not once that is scrolled away", async () => {
+    const server = taskBridge();
+    server.add(inChat("message-7", { detached: { body: "May I drop the old index?" } }));
+    openAgentChat("agent-1");
+    showChat();
+    const call = await voiceOn(server);
+    const thread = placed(PANEL, "div");
+    thread.innerHTML = threadHtml({ id: "thread-7", items: [{ type: "message", data: { id: "message-7", sequence: 1, role: "agent",
+      body: "May I drop the old index?", created_at: at(30), alert: server.raisedWith("message-7") } }] }, { place: { deviceId } });
+    expect(requestsOf(await call("get_context"))).toEqual(["May I drop the old index?"]);
+    thread.querySelector(".thread-body").getBoundingClientRect = () => boxOf(-90);
+    expect(requestsOf(await call("get_context"))).toEqual([]);
   });
 
   it("lists a question once that shows in the chat and on the page", async () => {
@@ -250,6 +351,8 @@ describe("the questions on screen", () => {
     showChat();
     App.route = pageOf(task);
     const call = await voiceOn(taskBridge(task));
+    await alertPanel(PANEL, onTask(task));
+    await alertPanel(PAGE, onTask(task));
     const { questions_on_screen: shown } = await call("get_context");
     expect(shown.map(({ shown_in: where }) => where)).toEqual([["chat_panel", "workspace_area"]]);
   });
@@ -263,6 +366,8 @@ describe("the questions on screen", () => {
     screen(PHONE);
     showChat();
     const call = await voiceOn(server);
+    await alertPanel(PAGE, onTask(task));
+    placed(PANEL, "p").dataset.drawsAlert = server.raisedWith("message-7").id;
     expect(requestsOf(await call("get_context"))).toEqual(["May I drop the old index?"]);
     setPanelOpen(false);
     expect(requestsOf(await call("get_context"))).toEqual(["Three tries or five?"]);
@@ -271,20 +376,18 @@ describe("the questions on screen", () => {
   });
 
   it("gives those under Needs you, while that list is drawn", async () => {
-    App.route = { name: "project", ...PROJECT, tab: "tasks" };
     const call = await voiceOn(taskBridge(retry("Three tries or five?")));
+    App.route = { name: "project", ...PROJECT, tab: "tasks" };
     expect(requestsOf(await call("get_context"))).toEqual([]);
-    drawDashboard("needsYou");
+    const list = needsYou();
     expect(requestsOf(await call("get_context"))).toEqual(["Three tries or five?"]);
-    document.querySelector("#view").replaceChildren();
-    drawDashboard("active");
+    list.remove();
     expect(requestsOf(await call("get_context"))).toEqual([]);
   });
 
   it("gives the newest five of seven and counts the others", async () => {
-    const task = retry(...questions(7));
-    App.route = pageOf(task);
-    const call = await voiceOn(taskBridge(task));
+    const call = await voiceOn(taskBridge(retry(...questions(7))));
+    needsYou();
     const context = await call("get_context");
     expect(requestsOf(context)).toEqual(["Question 7?", "Question 6?", "Question 5?", "Question 4?", "Question 3?"]);
     expect(context.more_questions_on_screen).toBe(2);
@@ -297,10 +400,25 @@ describe("the questions on screen", () => {
     server.add({ ...server.raisedWith("tc-1"), selection: "multi", options: options.map((label, index) => ({ id: `o-${index}`, label })) });
     App.route = pageOf(task);
     const call = await voiceOn(server);
+    await alertPanel(PAGE, onTask(task));
     const { questions_on_screen: [question] } = await call.thenUserSpeaks("get_context");
     expect(question).toMatchObject({ request_cut: true, options, choose: "any" });
     expect(question.request).toMatch(/^May I delete it\?/);
     expect(await call("answer_request", { request: question.id, text: "Yes, delete it" })).toMatchObject({ error: expect.any(String) });
+    expect(server.answers).toEqual([]);
+  });
+
+  it("holds a short question with long options to the limit of any other request", async () => {
+    const task = retry("Which of these? ".padEnd(136, "?"));
+    const server = taskBridge(task);
+    const options = Array.from({ length: 6 }, (_, index) => ({ id: `o-${index}`, label: `${index}${"<".repeat(79)}` }));
+    server.add({ ...server.raisedWith("tc-1"), selection: "single", options });
+    App.route = pageOf(task);
+    const call = await voiceOn(server);
+    await alertPanel(PAGE, onTask(task));
+    const { questions_on_screen: [question] } = await call.thenUserSpeaks("get_context");
+    expect(question.request_cut).toBe(true);
+    expect(await call("answer_request", { request: question.id, text: "The first" })).toMatchObject({ error: expect.any(String) });
     expect(server.answers).toEqual([]);
   });
 
@@ -310,8 +428,28 @@ describe("the questions on screen", () => {
     openAgentChat("agent-1");
     showChat();
     const call = await voiceOn(server);
+    await alertPanel(PANEL, onAgent);
     const { questions_on_screen: [question] } = await call("get_context");
     expect(question).toMatchObject({ request: "May I drop the old index?", request_cut: true });
+  });
+
+  it("leaves room for seven more calls that the same reply makes later", async () => {
+    const elsewhere = Array.from({ length: 30 }, (_, index) => waitingTask(100 + index, `Waiting task ${index}`, [ask(`tc-e${index}`, "Go on?")]));
+    const call = await voiceOn(taskBridge(...elsewhere));
+    // Voice waits this long for more calls. Here that ends when the test says so, however busy the machine is.
+    const setTimer = globalThis.setTimeout;
+    const waits = [];
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((run, ms, ...rest) => ms === 150 ? waits.push(run) : setTimer(run, ms, ...rest));
+    const reply = call.reply();
+    const first = reply("get_context");
+    await Promise.race([first, new Promise((resolve) => { setTimer(resolve, 1000); })]);
+    // What a call is answered with when it can't be read is never shortened.
+    const later = await Promise.all(Array.from({ length: 7 }, () =>
+      reply("submit_verdict", { decision: "approve", review_task_number: 42, revision_number: 3, comment_for_author: "Fine" })));
+    for (const run of waits.splice(0)) run();
+    const sizes = [await first, ...later].map(bytesAsRead);
+    expect(Math.min(...sizes.slice(1))).toBeGreaterThan(300);
+    expect(sizes.reduce((sum, size) => sum + size + 32, -32)).toBeLessThanOrEqual(ANSWER_BYTES);
   });
 
   it.each([ANSWER_BYTES, 3000])("keeps an answer within %i bytes, whatever the questions hold", async (room) => {
@@ -321,8 +459,9 @@ describe("the questions on screen", () => {
       server.add({ ...server.raisedWith(entry.id), selection: "single",
         options: Array.from({ length: 6 }, (_, index) => ({ id: `o-${index}`, label: `${index}${"<".repeat(79)}` })) });
     }
-    App.route = pageOf(task);
-    const context = await (await voiceOn(server, { room }))("get_context");
+    const call = await voiceOn(server, { room });
+    needsYou();
+    const context = await call("get_context");
     expect(context.status).toBe("looked_up");
     expect(bytesAsRead(context)).toBeLessThanOrEqual(room);
     expect(context.questions_on_screen.length + context.more_questions_on_screen).toBe(6);
@@ -345,42 +484,89 @@ describe("the questions on screen", () => {
     openTaskChat(task, "laptop");
     showChat();
     voiceSettings().shareAcrossDevices = false;
-    const call = await voiceOn(taskBridge(task));
+    const server = taskBridge(task);
+    const call = await voiceOn(server);
     App.devices = [...App.devices, { id: "laptop", name: "Laptop" }];
+    placed(PANEL, "p").dataset.drawsAlert = server.raisedWith("tc-1").id;
     const context = await call("get_context");
     expect(context.chat_panel).toEqual({ hidden: true });
     expect(context.questions_on_screen).toEqual([]);
   });
 });
 
-describe("without waiting for more calls of the same reply", () => {
-  /** The wait for the other calls of a reply never ends here. */
-  function neverWaits() {
-    const setTimer = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation((run, ms, ...rest) => ms === 150 ? -1 : setTimer(run, ms, ...rest));
-  }
-  const elsewhere = (count) => Array.from({ length: count }, (_, index) => waitingTask(100 + index, `Waiting task ${index}`, [ask(`tc-e${index}`, "Go on?")]));
-
-  it("answers with five questions", async () => {
-    const task = retry(...questions(5));
+/** The screen goes on while the user decides, and while an answer waits for its turn. */
+describe("what changed since voice asked for the screen", () => {
+  const twoCards = async () => {
+    voiceSettings().permissions = { ...voiceSettings().permissions, lookup: "ask" };
+    const task = retry("Three tries or five?", "Which queue comes first?");
     App.route = pageOf(task);
-    const call = await voiceOn(taskBridge(task));
-    neverWaits();
-    const [context] = await call.together(["get_context", {}]);
-    expect(context.questions_on_screen).toHaveLength(5);
-    expect(bytesAsRead(context)).toBeGreaterThan(1000);
+    const server = taskBridge(task);
+    const call = await voiceOn(server);
+    return { server, call, panel: await alertPanel(PAGE, onTask(task)) };
+  };
+  const dismissed = (server, commentId) =>
+    writeAlerts(deviceId, [server.end(server.raisedWith(commentId).id, { kind: "user" })]);
+  /** What voice gets when `change` comes before the user's Continue. */
+  async function approvedAfter(call, change) {
+    const answer = call("get_context");
+    await dialog(".voice-action-preview");
+    await change();
+    await press("[data-voice-choice='0']");
+    return answer;
+  }
+
+  it("leaves out a question that was answered elsewhere before the user allowed the lookup", async () => {
+    const { server, call, panel } = await twoCards();
+    const context = await approvedAfter(call, async () => {
+      await dismissed(server, "tc-2");
+      await vi.waitFor(() => expect(panel.textContent).toContain("Three tries or five?"));
+    });
+    expect(requestsOf(context)).toEqual(["Three tries or five?"]);
+    expect(context.requests_waiting_on_user).toBe(1);
   });
 
-  it("cuts a long question and the waiting tasks to answer in time, and counts them all", async () => {
-    const task = retry("Which comes first? ".repeat(100), ...questions(4));
+  it("leaves out a question that was folded away before the user allowed the lookup", async () => {
+    const { call, panel } = await twoCards();
+    expect((await approvedAfter(call, () => fold(panel))).questions_on_screen).toEqual([]);
+  });
+
+  it("gives the card the user went on to, and takes only that one as heard", async () => {
+    const { server, call, panel } = await twoCards();
+    const { questions_on_screen: [first] } = await approvedAfter(call, () => {});
+    const context = await approvedAfter(call, () => nextCard(panel));
+    expect(requestsOf(context)).toEqual(["Three tries or five?"]);
+    expect(context.questions_on_screen[0].id).not.toBe(first.id);
+    expect(server.answers).toEqual([]);
+  });
+
+  it.each([
+    ["folded away", "request_not_heard", async ({ panel }) => fold(panel)],
+    ["answered elsewhere, with its words still there", "request_ended", async ({ server }) => {
+      placed(PAGE, "p").dataset.drawsAlert = server.raisedWith("tc-1").id;
+      await dismissed(server, "tc-1");
+      await vi.waitFor(() => expect(openAlertsOn(deviceId)).toEqual([]));
+    }],
+  ])("leaves out a question that was %s while its answer waited for room", async (_, error, change) => {
+    const task = retry("Three tries or five?");
     App.route = pageOf(task);
-    const call = await voiceOn(taskBridge(task, ...elsewhere(30)));
-    neverWaits();
-    const [context] = await call.together(["get_context", {}]);
-    expect(context.questions_on_screen).toHaveLength(5);
-    expect(context.questions_on_screen.at(-1)).toMatchObject({ request_cut: true });
-    expect(context.tasks_waiting_on_user).toBe(31);
-    expect(context.waiting_tasks.length).toBeGreaterThan(0);
+    const server = taskBridge(task);
+    const call = await voiceOn(server);
+    const panel = await alertPanel(PAGE, onTask(task));
+    const turn = Promise.withResolvers();
+    const measured = Promise.withResolvers();
+    const waiting = call("get_context", {}, { fit: async (packed) => {
+      const answer = packed(ANSWER_BYTES);
+      measured.resolve(answer);
+      await turn.promise;
+      return answer;
+    } });
+    const { questions_on_screen: [{ id }] } = await measured.promise;
+    await change({ server, panel });
+    turn.resolve();
+    expect((await waiting).questions_on_screen).toEqual([]);
+    call.userSpeaks();
+    expect(await call("answer_request", { request: id, text: "Three" })).toMatchObject({ error });
+    expect(server.answers).toEqual([]);
   });
 });
 

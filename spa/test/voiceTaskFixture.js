@@ -194,8 +194,8 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
-  const call = (name, args = {}) => ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() },
-    steadyCall(room && { fit: async (packed) => packed(room) }));
+  const call = (name, args = {}, controls = room && { fit: async (packed) => packed(room) }) =>
+    ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() }, steadyCall(controls));
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };
   call.heard = () => ({ heardAt });
@@ -209,11 +209,16 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   const tools = createToolDispatch({ handler: ownRequests(world.handler), signal: new AbortController().signal,
     isLive: () => true, isHeld: () => false, isRegistered: () => true });
   let replies = 0;
-  /** Calls the model makes in one reply, whose answers share its room. */
-  call.together = (...calls) => {
+  /** Makes calls of one reply of the model's, whose answers share its room. */
+  call.reply = () => {
     const responseId = `resp_${replies += 1}`;
-    return Promise.all(calls.map(([name, args], at) =>
-      tools.dispatch({ id: `${responseId}-${at}`, responseId, name, arguments: args, heardAt, spokenSince: performance.now() })));
+    let made = 0;
+    return (name, args = {}) => tools.dispatch({ id: `${responseId}-${made += 1}`, responseId, name, arguments: args,
+      heardAt, spokenSince: performance.now() });
+  };
+  call.together = (...calls) => {
+    const reply = call.reply();
+    return Promise.all(calls.map(([name, args]) => reply(name, args)));
   };
   return call;
 }

@@ -1,4 +1,5 @@
 import { alertOutcomeHtml } from "./alertOutcome.js";
+import { drawsAlert } from "./alertsDrawn.js";
 import { answerRowHtml, answerRows, interleaveAnswers } from "./alertReplies.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { messageCopyButtonHtml } from "./copyButton.js";
@@ -950,7 +951,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${anchorLabel(message.anchor)}
       ${messageContextHtml(message)}
       ${handedTaskHtml(message, context)}
-      ${body ? `<div class="thread-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
+      ${body ? `<div class="thread-body markdown"${drawsAlert(message.alert)}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
       ${messageAttachmentsHtml(message, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
       ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, live, offer, threadState)}

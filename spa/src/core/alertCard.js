@@ -8,6 +8,7 @@
 import { answerAlert, clearAlert } from "./alertActions.js";
 import { alertDraft, dropAlertDraft, editAlertDraft } from "./alertDrafts.js";
 import { answerOf, draftHasAnswer, endingText, isAsk, isOpen, resolutionWords, toggleOption } from "./alertModel.js";
+import { markDrawn } from "./alertsDrawn.js";
 import { alertWordsHtml } from "./alertText.js";
 import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
 import { fieldTraits } from "./fieldTraits.js";
@@ -139,6 +140,7 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     paintActions(open, problem);
     if (shownId !== alert.id) parts.body.scrollTop = 0;
     shownId = alert.id;
+    markDrawn(host, alert);
   }
 
   const edit = (next) => {

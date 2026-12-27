@@ -2,18 +2,16 @@
 // area, and which of the two is in front. Names, places and paths only. What a
 // file, a diff or a terminal says is never part of it.
 import { App } from "../../appState.js";
-import { showsInPanel } from "../alertModel.js";
+import { isAlertDrawn } from "../alertsDrawn.js";
 import { appSettingsCategory, APP_SETTINGS_CATEGORIES } from "../appSettingsRoute.js";
 import { selectedChatPlace, selectedConversationKey } from "../conversationHost.js";
 import { DEVICE_SETTINGS_CATEGORIES, deviceSettingsCategory, openDeviceProject } from "../deviceSettingsRoute.js";
 import { layoutState, paneShown } from "../layoutController.js";
 import { pageBesidePanel } from "../layoutModel.js";
 import { readCached } from "../localCache.js";
-import { needsYouAlerts } from "../needsYouAlerts.js";
 import { libraryAddress } from "../projectPages/records.js";
 import { PROJECT_SETTINGS_SECTIONS, projectSettingsSection } from "../projectSettingsRoute.js";
 import { consoleSizeShown } from "../shell.js";
-import { needsYouShown } from "../trackerDashboardRender.js";
 import { displayText } from "./displayText.js";
 
 const TEXT_BYTES = 240;
@@ -145,27 +143,24 @@ const behind = (area, seen) => area && !seen ? { ...area, open_behind: true } : 
 
 // ─── Where questions show ────────────────────────────────────────────────────
 
-const inThread = (at, place) => ({ at, deviceId: place.deviceId, shows: (alert) => showsInPanel(alert, place) });
+const openRoute = () => App.route ?? { name: "inbox" };
+const pageShown = () => pageInSight() && consoleSizeShown() !== "full";
 
-/** Where the page itself shows questions: on a task, or listed under Needs you. */
-function pagePlaces({ name, deviceId, projectId, workspaceId, taskId, tab }) {
-  if (taskId) return [inThread("workspace_area", { kind: "task", deviceId, taskId })];
-  if (!["project", "workspace"].includes(name) || tab !== "tasks" || !needsYouShown()) return [];
-  const listed = new Set(needsYouAlerts(deviceId, { projectId, workspaceId }).map(({ id }) => id));
-  return [{ at: "workspace_area", deviceId, shows: ({ id }) => listed.has(id) }];
-}
+const PANES = [
+  { at: "chat_panel", within: "#conversation-host", deviceId: () => paneShown("detail") ? selectedChatPlace()?.deviceId : null },
+  { at: "workspace_area", within: "#view", deviceId: () => pageShown() ? deviceOf(openRoute()) : null },
+];
 
-/** The screen as voice is told of it, and the `places` on it that show
- * questions. A place the user's settings hide from voice is none of them. */
+/** The places in sight that can draw questions, and whether each `shows` one now.
+ * A place the user's settings hide from voice is none of them. */
+export const questionPlaces = (directory) => PANES
+  .map(({ at, within, deviceId }) => ({ at, deviceId: deviceId(), shows: ({ id }) => isAlertDrawn(document.querySelector(within), id) }))
+  .filter(({ deviceId }) => deviceId && allowed(deviceId, directory));
+
+/** The screen as voice is told of it. */
 export async function readScreen(directory) {
-  const route = App.route ?? { name: "inbox" };
   const chat = selectedChatPlace();
-  const size = consoleSizeShown();
   const [chatSeen, pageSeen] = [Boolean(chat) && paneShown("detail"), pageInSight()];
-  const [panel, area] = [chatPanel(chat, directory), await workspaceArea(route, directory, size)];
-  const places = [
-    ...(chatSeen && panel !== HIDDEN ? [inThread("chat_panel", chat)] : []),
-    ...(pageSeen && area && area !== HIDDEN && size !== "full" ? pagePlaces(route) : []),
-  ];
-  return { places, shown: { in_front: inFront(chatSeen, pageSeen), chat_panel: behind(panel, chatSeen), workspace_area: behind(area, pageSeen) } };
+  const [panel, area] = [chatPanel(chat, directory), await workspaceArea(openRoute(), directory, consoleSizeShown())];
+  return { in_front: inFront(chatSeen, pageSeen), chat_panel: behind(panel, chatSeen), workspace_area: behind(area, pageSeen) };
 }

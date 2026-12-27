@@ -78,11 +78,10 @@ impl AppState {
         let observation = snapshot.tracker_task_observation(task)?;
         let task = self.observed_task_json(request.project_id(), &observation);
         let mut reply = json!({"task":task, "comment":comment});
-        if let Some(readers) = snapshot.comment_readers(&[id])?.get(id) {
-            reply["comment"]["readers"] = json!(readers);
-        }
         if comment.author.agent_id().is_some() {
             reply["already_notified"] = CommentAudience::repeated_reply();
+        } else if let Some(readers) = snapshot.comment_readers(&[id])?.get(id) {
+            reply["comment"]["readers"] = json!(readers);
         }
         reply["comment"]["secrets"] = json!(acceptance.secrets);
         Ok(with_opinion_guidance(reply, advisory))

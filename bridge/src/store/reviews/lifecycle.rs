@@ -228,6 +228,7 @@ impl Store {
             let ids: Vec<_> = write
                 .comments
                 .iter()
+                .filter(|comment| comment.author == Actor::User)
                 .map(|comment| comment.id.as_str())
                 .collect();
             observation.current.posted_comment_readers = read.comment_readers(&ids)?;

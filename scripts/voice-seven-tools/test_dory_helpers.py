@@ -1,14 +1,20 @@
 """Starting Dory: `python -m unittest test_dory_helpers`."""
-import asyncio, types, unittest
+import asyncio, json, tempfile, types, unittest
+from pathlib import Path
 
 from aiohttp import web
 
-import dory_words as D
 from dory_helpers import ASIDE, MAIN, Helpers
+from prompts import STANDARD
+
+
+async def template(request): return web.json_response({"prompt": "\n".join(m["content"] for m in (await request.json())["messages"])})
+async def tokenize(request): return web.json_response({"tokens": (await request.json())["content"].split()})
 
 
 class StartTest(unittest.IsolatedAsyncioTestCase):
-    async def test_dory_has_read_its_rules_in_both_places_before_the_mode_is_ready(self):
+    async def start(self, *routes, state=None):
+        """Starts Dory, and tells what it was asked to write."""
         asked = []
 
         async def complete(request):
@@ -17,20 +23,39 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
 
         async def run(name, folder, *settings, keep_output=True):
             app = web.Application()
-            app.add_routes([web.get("/health", lambda request: web.Response()), web.post("/v1/chat/completions", complete)])
-            self.runner = web.AppRunner(app)
-            await self.runner.setup()
-            await web.UnixSite(self.runner, f"{folder}/dory.sock").start()
+            app.add_routes([web.get("/health", lambda request: web.Response()), web.post("/v1/chat/completions", complete), *routes])
+            runner = web.AppRunner(app)
+            await runner.setup()
+            self.addAsyncCleanup(runner.cleanup)
+            await web.UnixSite(runner, f"{folder}/dory.sock").start()
             return types.SimpleNamespace(returncode=None)
 
-        helpers = Helpers(lambda *_, **__: None)
+        helpers = Helpers(lambda *_, **__: None, state)
         helpers.run = run
+        self.addAsyncCleanup(helpers.stop)
         await helpers.load_dory()
+        return helpers, asked
+
+    async def test_dory_has_read_its_rules_in_both_places_before_the_mode_is_ready(self):
+        helpers, asked = await self.start()
         self.assertEqual([(one["id_slot"], one["max_tokens"]) for one in asked], [(MAIN, 1), (ASIDE, 1)])
-        # What a conversation begins with is the same, so only the user's devices are left to read.
-        for one in asked: self.assertTrue(D.told([{"name": "Workshop"}]).startswith(one["messages"][0]["content"]))
-        await helpers.stop()
-        await self.runner.cleanup()
+        for one in asked: self.assertEqual(one["messages"], [{"role": "system", "content": STANDARD.rules}])
+        self.assertEqual(await helpers.profile(), STANDARD)
+
+    async def test_it_begins_with_the_profile_that_is_chosen_in_the_folder_and_counts_its_tokens(self):
+        with tempfile.TemporaryDirectory() as made:
+            state, folder = Path(made) / "state", Path(made) / "voice-dory"
+            state.mkdir()
+            (folder / "profiles").mkdir(parents=True)
+            (state / "prompts").write_text(f"{folder}\n")
+            (folder / "active.json").write_text('{"format": 1, "profile": "mine"}')
+            (folder / "profiles/mine.json").write_text(json.dumps(
+                {"format": 1, "prompt": [{"id": "tools", "title": "", "text": "Be a pirate."}], "tools": [], "examples": [{"user": "ahoy", "agent": "Ahoy, matey."}], "notes": []}))
+            helpers, asked = await self.start(web.post("/apply-template", template), web.post("/tokenize", tokenize), state=state)
+            self.assertTrue(asked[0]["messages"][0]["content"].startswith("Be a pirate."))
+            it = await helpers.profile()
+            self.assertEqual((it.id, it.tokens), ("mine", len(it.rules.split()) + 3))
+            self.assertEqual(json.loads((folder / "status.json").read_text())["tokens"], it.tokens)
 
     async def test_a_request_is_not_lost_when_dory_closes_an_idle_connection(self):
         """Dory's server does so after 5 s, which can be just as the next request is sent."""

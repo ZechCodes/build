@@ -13,7 +13,8 @@ class Helpers:
     NEEDS = ("ears", "ears.nemo")
     MISSING = "Parakeet isn't installed. Run setup.sh first."
 
-    def __init__(self, note):
+    def __init__(self, note, state=None):
+        """`state`: the folder where the program keeps its settings."""
         self.note, self.programs, self.reading = note, [], []
         self.conversation, self.listener = 0, None
         self.sent = self.heard = 0  # Samples of this conversation: given to Parakeet, and listened to by it.

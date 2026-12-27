@@ -46,19 +46,8 @@ LATELY = 30.0       # How long an agent that was spoken of is still the one that
 QUESTION = 20.0     # How long a short answer still belongs to a question.
 WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
 
-WORKING = "[The user has been waiting for {seconds} seconds. Tell them in one short sentence what you are doing right now.{more}]"
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a tool nor say that something is done.
 MOMENT = "One moment."    # Said instead, if Dory names something from its examples or says again what it said last time.
-APPROVAL = " It may be waiting for the user to approve it on the screen."
-# What Dory is told when its reply can't be right.
-WRONG = {
-    "promised": "[You said that you would do it, but called no tool. Call it now.]",
-    "unsent": "[Nothing has been sent yet, and the user wants a message sent. Call send now, or ask the user who it is for.]",
-    "claimed": "[Nothing has been sent or changed for these last words. Call the tool now, or tell the user that it was not done.]",
-    "unopened": "[Nothing was opened. Call open now, or ask the user which one they mean.]",
-    "gave_up": "[You gave up without looking. Call the tool that can find it. If no tool can do what the user wants, say so in one short sentence.]",
-    "asked_for_id": "[Never ask for an ID or speak of one. Call the tool with the name, or ask the user for the name, project or device.]",
-}
 STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
@@ -138,7 +127,7 @@ def in_words(result):
 class DoryMode(Pointing, Chosen, Doubt):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
-        self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers)
+        self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
         self.lag = Lag(helpers)
         self.voice = Voice(self.line, helpers.speak, note)
         self.begin_pointing()
@@ -152,6 +141,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.unclear = Unclear()
         self.echo = Echo()
         self.began_at, self.ready = time.monotonic(), None   # `ready`: when Parakeet first took in sound.
+        self.instructed = False # Dory's profile is chosen, once in a conversation.
         self.greeted = False    # The user knows that they can talk.
         self.came_of = None     # What became of the words before this mute.
         self.update, self.updates, self.spare = "", [], {}
@@ -209,10 +199,17 @@ class DoryMode(Pointing, Chosen, Doubt):
             self.known.places = places(session["instructions"])
             self.names = [place["name"] for place in self.known.places]
             devices = D.tree(session["instructions"])
-            self.memory.always[0]["content"] = D.told(devices) if devices is not None else D.RULES
+            if not self.instructed: await self.choose_profile()
+            self.memory.begin(self.memory.profile, D.described(devices) if devices is not None else "")
             if devices is not None: self.start(self.warm_up())
         self.session = {**self.session, **session}
         await self.line.settings(self.session)
+
+    async def choose_profile(self):
+        """Once in a conversation: a change made meanwhile is for the next one."""
+        self.memory.profile = it = await self.helpers.profile()
+        self.instructed = True
+        self.note("profile", id=it.id, hash=it.hash, tokens=it.tokens)
 
     async def warm_up(self):
         """Dory reads its instructions in both places before anyone has said anything."""
@@ -259,7 +256,7 @@ class DoryMode(Pointing, Chosen, Doubt):
 
     def greet(self):
         """Two rising notes, once, as soon as words are really heard. Someone who is talking already doesn't need them, but noise isn't talking."""
-        if not self.helpers.heard or not self.memory.always[0]["content"]: return
+        if not self.helpers.heard or not self.instructed: return
         now = time.monotonic()
         self.ready = self.ready or now
         talking = bool(self.hearing.text or self.current)
@@ -394,7 +391,7 @@ class DoryMode(Pointing, Chosen, Doubt):
             if self.asked(): return self.begin(held)
             self.ignore("aside", held)
         if self.current and self.current.working: return
-        if self.updates: self.begin_for_app(f"[An update from Build. Tell the user about it in one short sentence, and call nothing: {self.updates.pop(0)}]")
+        if self.updates: self.begin_for_app(self.memory.profile.note("update", update=self.updates.pop(0)))
         elif any(call.change and call.done and call.wanted for call in self.memory.pending()): self.begin_for_app(None)
 
     def interrupt(self, by_app=False, why="user"):
@@ -412,7 +409,7 @@ class DoryMode(Pointing, Chosen, Doubt):
             if not reply.put(" ".join(filter(None, (heard.get(s, s.text) for s in reply.sayings)))): self.memory.remove(reply.message)
         if any(words != saying.text for saying, words in heard.items()):
             last = " ".join(" ".join(heard.values()).split()[-6:])
-            self.prefix = f"[The user interrupted you after “{last}” and did not hear the rest.] " if last else "[The user did not hear your last reply.] "
+            self.prefix = (self.memory.profile.note("interrupted", last=last) if last else self.memory.profile.note("unheard")) + " "
 
     # Requests
     def begin(self, raw):
@@ -647,12 +644,12 @@ class DoryMode(Pointing, Chosen, Doubt):
         if now - silent_since < (NUDGE_AGAIN if r.nudges or r.heard_at else NUDGE): return
         if any(now - call.sent_at < NUDGE_SENT for call in changes): return
         r.nudges += 1
-        r.aside = self.start(self.say_aside(r, APPROVAL if changes else ""))
+        r.aside = self.start(self.say_aside(r, self.memory.profile.added("working-approval") if changes else ""))
 
     async def say_aside(self, r, more):
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
         begun, text = time.monotonic(), ""
-        waiting = {"role": "user", "content": WORKING.format(seconds=max(2, round(begun - r.spoken_at)), more=more)}
+        waiting = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)), more=more)}
         async for kind, what in self.helpers.write([*self.memory.to_send_before(self.writing and self.writing.message), waiting], ASIDE, 30, grammar=ONE_SENTENCE):
             if self.voice.busy: break
             if kind == "text": text += what
@@ -660,9 +657,13 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
         if not used: return
-        if text == self.last_aside or D.is_pretend(text, " ".join(message["content"] for message in self.memory.messages)): text = MOMENT
+        if text == self.last_aside or self.is_pretend(text): text = MOMENT
         self.memory.aside = self.last_aside = text
         self.say(r, text)
+
+    def is_pretend(self, text):
+        """Does it name something from the examples, which neither this conversation nor the user's Build has?"""
+        return self.memory.profile.is_pretend(text, " ".join([*(message["content"] for message in self.memory.messages), *self.names, *self.side.names.values()]))
 
     # Dory
     def new_reply(self, r):
@@ -715,7 +716,7 @@ class DoryMode(Pointing, Chosen, Doubt):
             return False
         self.note("corrected", why=why)
         r.corrected = why
-        self.memory.add("user", WRONG[why])
+        self.memory.add("user", self.memory.profile.note(why.replace("_", "-")))
         return True
 
     def leave(self, r, reply):

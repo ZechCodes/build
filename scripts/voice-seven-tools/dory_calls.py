@@ -1,7 +1,7 @@
 """How Dory calls its tools: one line such as search("task", status="in review").
 
 Dory writes about 37 tokens a second. A call in this form takes a quarter of the tokens of the one it was trained with, and Dory writes it
-as reliably once it has seen a few (`EXAMPLES` in dory_words.py).
+as reliably once it has seen a few (the examples in a profile).
 """
 import ast, json, re
 from typing import NamedTuple

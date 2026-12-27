@@ -5,13 +5,19 @@ from pathlib import Path
 import aiohttp
 
 import helpers
-from dory_words import RULES
 from gaps import Making
+from prompt_folder import Prompts
 
 SETTINGS = ("--ctx-size", "16384", "--parallel", "2", "--kv-unified", "--reasoning", "off", "--checkpoint-min-step", "0",
             "--no-cache-idle-slots", "--cache-ram", "0",  # Else it puts one place's memory away, and takes .1 s for it, whenever the other one is used.
             "--cache-type-k", "f16", "--cache-type-v", "f16", "--override-kv", "dory2.num_loops=int:2,dory2.recurrent_kv_cache_mode=str:last_loop")
 MAIN, ASIDE = 0, 1  # Dory's two places: one for the conversation, one to say something short while it is busy.
+
+
+def chosen_folder(state):
+    """The folder with the profiles, if setup.sh was given one."""
+    try: return (state / "prompts").read_text().strip() or None if state else None
+    except (OSError, ValueError): return None
 
 
 class Sound:
@@ -37,9 +43,10 @@ class Helpers(helpers.Helpers):
     NEEDS = ("ears", "ears.nemo", "speech", "speech-model", "dory/dory.gguf")
     MISSING = "Dory, Parakeet or the speech model isn't installed. Run setup.sh first."
 
-    def __init__(self, note):
-        super().__init__(note)
+    def __init__(self, note, state=None):
+        super().__init__(note, state)
         self.sounds, self.count, self.http, self.folder = {}, 0, None, None
+        self.prompts, self.watching = Prompts(chosen_folder(state), self.tokens, note), None
 
     async def load(self): await asyncio.gather(super().load(), self.load_speech(), self.load_dory())
 
@@ -79,15 +86,33 @@ class Helpers(helpers.Helpers):
         while server.returncode is None:
             try:
                 async with self.http.get("http://dory/health") as r:
-                    if r.status == 200: return await self.read_rules()
+                    if r.status == 200: return await self.begin_with_profile()
             except aiohttp.ClientError: pass
             await asyncio.sleep(.1)
         raise RuntimeError("Dory didn't start")
 
-    async def read_rules(self):
-        """Dory keeps what it has read, so the first conversation begins with only the user's devices to read."""
+    async def begin_with_profile(self):
+        await self.read_rules(await self.profile())
+        self.watching = asyncio.create_task(self.prompts.watch(lambda: self.listener is None, self.read_rules))
+
+    async def profile(self):
+        """What Dory is told in a conversation that begins now."""
+        return await self.prompts.current()
+
+    async def read_rules(self, profile):
+        """Dory keeps what it has read, so the next conversation begins with only the user's devices to read."""
         for place in (MAIN, ASIDE):
-            async for _ in self.write([{"role": "system", "content": RULES}], place, 1): pass
+            async for _ in self.write([{"role": "system", "content": profile.rules}], place, 1): pass
+
+    async def tokens(self, profile):
+        """How much of what Dory can hold is taken by a profile."""
+        prompt = await self.ask("apply-template", messages=[{"role": "system", "content": profile.rules}, *profile.shown])
+        return len((await self.ask("tokenize", content=prompt["prompt"], parse_special=True))["tokens"])
+
+    async def ask(self, what, **about):
+        async with self.http.post(f"http://dory/{what}", json=about) as r:
+            r.raise_for_status()
+            return await r.json()
 
     async def write(self, messages, place=MAIN, longest=300, **more):
         """Dory's next message as it is written: ("text", words) and at last ("done", times)."""
@@ -104,6 +129,7 @@ class Helpers(helpers.Helpers):
         yield "done", times
 
     async def stop(self):
+        if self.watching: self.watching.cancel()
         if self.http: await self.http.close()
         await super().stop()
         if self.folder: shutil.rmtree(self.folder, ignore_errors=True)

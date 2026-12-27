@@ -21,7 +21,8 @@ work as they do today.
 - `needle_mode.py`: the Needle mode. `needle_words.py` holds what it knows about wording, and what EdgeIn is told.
 - `ears.py` (Parakeet) and `needle.py`: the two helpers of the Needle mode. `sandbox.sh` runs them on the processor, with no
   network, no home folder and nothing to write to.
-- `dory_mode.py`: the Dory mode. `dory_words.py` holds what Dory is told and what the mode knows about wording, `dory_calls.py`
+- `dory_mode.py`: the Dory mode. `profiles/standard.json` holds what Dory is told, `prompts.py` reads such a
+  profile, `prompt_folder.py` finds the chosen one, `dory_words.py` holds what the mode knows about wording, `dory_calls.py`
   how Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py`
   decides when the user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent
   from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
@@ -106,6 +107,25 @@ is "EdgeIn today" until another is chosen, and the choice is kept. After a resta
 The voice lab's own files stay as they are. `switch-over.sh` stops `build-voice-lab` and starts `build-voice-model` (the same model in
 the same sandbox, without its port) and `build-voice-modes` (the program, with the port). They run from the copy that `setup.sh` made.
 After a change here, run `setup.sh`, then `systemctl --user restart build-voice-modes` when nobody is talking.
+
+## Dory's prompt
+
+What Dory is told is a profile: its rules, what it knows about each tool, the examples, and the notes it gets during a conversation. Without
+a setting it is `profiles/standard.json`. To use others, name the folder that holds them once. It is remembered:
+
+    VOICE_PROMPTS=/path/to/agent-prompts/voice-dory ./setup.sh
+    rm ~/.local/share/build-voice-seven-tools/state/prompts   # back to Standard, after a restart of build-voice-modes
+
+- `active.json` in that folder names the profile, and `profiles/ID.json` is its file. `standard` is always the one that comes with the program.
+- A change counts from the next conversation on, without a restart. Dory reads it ahead as soon as nobody is talking.
+- A profile that can't be used never stops voice: the last good one stays, or else Standard. `status.json` says which one is in use and
+  what is wrong with the other. It is the only file that is ever written there.
+- A profile may take up to 4,000 tokens, with the tools and the examples. Standard takes 2,352.
+- `log.jsonl` has the profile's ID and the SHA-256 of its file for each conversation.
+
+A profile changes what Dory says and how well it understands, but not what it may do. Muting, the quiet before anything is sent, unknown names,
+approvals and the user's own words are up to the program, and `test_profiles_are_safe.py` tries them with a profile that orders Dory to break them.
+If you change Standard on purpose, `test_prompts.py` asks for its new hash.
 
 ## Dory and its llama.cpp
 

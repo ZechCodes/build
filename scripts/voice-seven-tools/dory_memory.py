@@ -1,7 +1,8 @@
 """The conversation as Dory reads it. What is already there changes as little as possible, so Dory needs to read only what is new."""
 import json
 
-MOST, KEPT = 16_000, 8_000  # Characters before the oldest part is forgotten, and how much stays.
+from prompts import STANDARD
+
 CHANGING = {"send_message", "create_task", "answer_request", "submit_verdict"}
 
 
@@ -36,9 +37,13 @@ class Call:
 
 
 class Memory:
-    def __init__(self, always=()):
-        self.always, self.messages, self.calls = list(always), [], []   # `always`: the instructions and examples, which never change.
-        self.requests, self.aside = [], ""
+    def __init__(self):
+        self.messages, self.calls, self.requests, self.aside = [], [], [], ""
+        self.begin(STANDARD)
+
+    def begin(self, profile, about=""):
+        """What comes before the conversation and stays there: the profile's rules, the user's devices, and the examples."""
+        self.profile, self.always = profile, [{"role": "system", "content": profile.rules + about}, *profile.shown]
 
     def to_send(self): return [*self.always, *self.messages]
 
@@ -47,7 +52,7 @@ class Memory:
         return [*self.always, *self.messages[:self.index(message)]]
 
     def add(self, role, content):
-        if role == "user" and self.aside: content, self.aside = f"[While you worked, you told the user: “{self.aside}”]\n{content}", ""
+        if role == "user" and self.aside: content, self.aside = f"{self.profile.note('while-working', aside=self.aside)}\n{content}", ""
         self.messages.append({"role": role, "content": content})
         return self.messages[-1]
 
@@ -66,9 +71,9 @@ class Memory:
         for call in self.calls:
             if call.told: continue
             if call.done:
-                moved_on = "" if call.wanted else " The user has moved on, so do not bring it up."
+                moved_on = "" if call.wanted else self.profile.added("moved-on")
                 call.told = self.add("user", f"[Result of {call.called}: {call.result}{moved_on}]")
-            elif speaking and not call.started: call.started = self.add("user", f"[{call.called} has started. Its result comes later. Do not call it again.]")
+            elif speaking and not call.started: call.started = self.add("user", self.profile.note("started", called=call.called))
 
     def pending(self): return [call for call in self.calls if not call.told]
 
@@ -87,11 +92,11 @@ class Memory:
         return since
 
     def trim(self):
-        """Forgets the oldest requests of a long conversation, but no call that is still running."""
+        """Forgets the oldest requests of a long conversation, and keeps half of what fits, but no call that is still running."""
         size = lambda messages: sum(len(m["content"]) for m in messages)
-        if size(self.messages) <= MOST or self.pending(): return
+        if size(self.messages) <= self.profile.room or self.pending(): return
         starts = [i for i in map(self.index, self.requests) if i is not None]
-        at = next((i for i in starts if size(self.messages[i:]) <= KEPT), starts[-1] if starts else 0)
+        at = next((i for i in starts if size(self.messages[i:]) <= self.profile.room / 2), starts[-1] if starts else 0)
         del self.messages[:at]
         self.requests = [m for m in self.requests if self.index(m) is not None]
         self.calls = []

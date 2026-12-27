@@ -88,8 +88,8 @@ class Helpers(helpers.Helpers):
     NEEDS = ("ears", "needle", "ears.nemo", "engine")
     MISSING = "Needle and Parakeet aren't installed. Run setup.sh first."
 
-    def __init__(self, note):
-        super().__init__(note)
+    def __init__(self, note, state=None):
+        super().__init__(note, state)
         self.waiting, self.count = {}, 0
 
     async def load(self):

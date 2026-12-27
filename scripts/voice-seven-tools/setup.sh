@@ -1,12 +1,15 @@
 #!/usr/bin/bash
 # setup.sh — puts the program, its helpers and their models in one folder, ready for switch-over.sh.
 # Needs uv, curl, unzip, bwrap and about 8 GB. Can be run again; what is already there and right is kept. It doesn't touch the live voice.
+# VOICE_PROMPTS is the folder with Dory's prompts, if they are edited somewhere else. It is remembered, and nothing in it is changed here.
 # Dory and its llama.cpp are made beforehand, as the README says, and copied from DORY_FROM.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 into=${VOICE_MODELS:-$HOME/.local/share/build-voice-seven-tools}
 dory_from=${DORY_FROM:-$HOME/.cache/build-voice-seven-tools/dory}
-mkdir -p "$into/engine" "$into/speech-model" "$into/program" "$into/state"; into=$(readlink -f -- "$into"); chmod 700 "$into/state"
+prompts=${VOICE_PROMPTS:-}
+[[ -z $prompts || -d $prompts ]] || { echo "VOICE_PROMPTS isn't a folder: $prompts" >&2; exit 1; }
+mkdir -p "$into/engine" "$into/speech-model" "$into/program/profiles" "$into/state"; into=$(readlink -f -- "$into"); chmod 700 "$into/state"
 
 fetch() {  # fetch FILE SHA256 ADDRESS
   if [[ -f $1 ]] && echo "$2  $1" | sha256sum -c --status; then return; fi
@@ -61,9 +64,16 @@ echo "239f2e5d2b7b58c82a6b2a6b2d226847db05b526394b5abe2fa732f798f7f1c9  $into/en
 
 # The live voice runs from this copy, so changing the branch doesn't change it.
 for file in front.py page.html build_side.py seven_tools.py helpers.py ears.py needle_mode.py needle_words.py needle.py \
-    dory_mode.py pointing.py by_ear.py chosen.py doubt.py lost_verb.py own_words.py unclear.py on_screen.py questions.py dory_words.py dory_calls.py dory_memory.py dory_helpers.py which.py whom.py hearing.py near.py echo.py voice.py line.py chime.py cut_off.py gaps.py lag.py speech.py transcript.py conversation sandbox.sh serve-model.sh; do
+    dory_mode.py pointing.py by_ear.py chosen.py doubt.py lost_verb.py own_words.py unclear.py on_screen.py questions.py dory_words.py prompts.py prompt_folder.py profiles/standard.json dory_calls.py dory_memory.py dory_helpers.py which.py whom.py hearing.py near.py echo.py voice.py line.py chime.py cut_off.py gaps.py lag.py speech.py transcript.py conversation sandbox.sh serve-model.sh; do
   install -m "$([[ $file == *.sh || $file == conversation ]] && echo 755 || echo 644)" "$here/$file" "$into/program/$file"
 done
+
+[[ -z $prompts ]] || readlink -f -- "$prompts" > "$into/state/prompts"
+if [[ -s $into/state/prompts ]]; then
+  prompts=$(< "$into/state/prompts")
+  if [[ -d $prompts ]]; then echo "Dory's prompts come from $prompts"
+  else echo "Dory uses its own prompt, because this folder is gone: $prompts"; fi
+fi
 
 echo "Trying the helpers..."
 cd "$into/program"

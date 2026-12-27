@@ -16,8 +16,8 @@ def used_by(file):
     for node in ast.walk(ast.parse((HERE / file).read_text())):
         if isinstance(node, ast.Import): names |= {f"{name.name}.py" for name in node.names}
         elif isinstance(node, ast.ImportFrom): names.add(f"{node.module}.py")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str): names |= {node.value.split("/")[-1], f"{node.value.split('/')[-1]}.py"}
-    return {name for name in names if re.fullmatch(r"[\w.-]+", name) and (HERE / name).is_file()}
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str): names |= {node.value, node.value.split("/")[-1], f"{node.value.split('/')[-1]}.py"}
+    return {name for name in names if re.fullmatch(r"\w[\w./-]*", name) and (HERE / name).is_file()}
 
 
 def needed(start):
@@ -32,7 +32,7 @@ def needed(start):
 class SetupTest(unittest.TestCase):
     def test_everything_that_the_program_uses_is_installed(self):
         files = needed("front.py")
-        self.assertLessEqual({"cut_off.py", "speech.py", "ears.py", "page.html", "sandbox.sh"}, files)
+        self.assertLessEqual({"cut_off.py", "prompt_folder.py", "profiles/standard.json", "speech.py", "ears.py", "page.html", "sandbox.sh"}, files)
         self.assertEqual(files - installed(), set())
 
 

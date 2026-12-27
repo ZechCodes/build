@@ -88,7 +88,7 @@ class Choice:
 
 class Front:
     def __init__(self, upstream, state, page_port, open_mode=None):
-        self.upstream, self.page_port = upstream, page_port
+        self.upstream, self.state, self.page_port = upstream, state, page_port
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.choice, self.note = Choice(state / "mode"), Log(state / "log.jsonl")
         self.transcript = Transcript(state)
@@ -119,7 +119,7 @@ class Front:
             _, helper = self.parts(name)
             if helper and name not in self.helpers:
                 begun = time.monotonic()
-                it = helper(self.note)
+                it = helper(self.note, self.state)
                 try: await it.start()
                 except BaseException:
                     await it.stop()

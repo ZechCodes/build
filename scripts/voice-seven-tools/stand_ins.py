@@ -8,6 +8,7 @@ import hearing as H
 import line as L
 import voice as V
 from dory_helpers import ASIDE, MAIN
+from prompts import STANDARD
 
 MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
                    {"name": "Attic", "environments": [{"name": "Loft", "projects": ["Quince"]}]}]}
@@ -40,10 +41,12 @@ class Helpers:
     """Dory answers with what the test has written down for the last thing it reads."""
     behind, heard, starts = 0, 0, 0
 
-    def __init__(self):
+    def __init__(self, profile=STANDARD):
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
+        self.chosen = profile
         self.lasts, self.thinks, self.aside_thinks, self.says_aside = .1, .01, .01, "I'm looking that up."
 
+    async def profile(self): return self.chosen
     def listen(self, listener): self.listener = listener
     def start_again(self): self.behind, self.heard, self.starts = 0, 0, self.starts + 1
     def leave(self): self.listener = None
@@ -87,7 +90,7 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
             for name, value in values.items(): setattr(module, name, value)
         self.app, self.notes, self.kept, self.answers = [], [], [], {"list_agents": {"rows": [AGENT], "total": 1}, "get_context": NOTHING_OPEN}
         self.open_turn, self.last, self.pending, self.takes, self.stops = None, 0, {}, .01, 0
-        self.helpers = Helpers()
+        self.helpers = Helpers(self.profile)
         self.replies = self.helpers.replies
         self.mode = M.DoryMode(self.to_app, None, Notes(self.notes, self.kept), self.helpers)
         self.running = asyncio.create_task(self.mode.run())
@@ -104,6 +107,7 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         if not self.expect_end: self.assertIsNone(self.mode.failed)
 
     expect_end = False
+    profile = STANDARD
 
     # The bridge: holds the order it insists on, and answers calls.
     async def to_app(self, m):

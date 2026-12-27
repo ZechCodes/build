@@ -10,7 +10,9 @@ import hearing as H
 import lag
 import whom
 from dory_calls import Pieces, parse, refusal
-from stand_ins import AGENT, LOUD, MUTED, SOFT, Conversation, Sound
+from prompts import STANDARD
+from stand_ins import AGENT, LOUD, MAP, MUTED, SOFT, Conversation, Sound
+from test_prompts import changed, read, text_of
 
 
 class DoryModeTest(Conversation):
@@ -450,6 +452,40 @@ class DoryModeTest(Conversation):
         await self.until(lambda: self.count("answered"))
         self.assertEqual((self.changes(), self.helpers.spoken), ([], ["Paper Mill has finished."]))
 
+    # The profile
+    def choose(self, change=lambda file: None, **sections):
+        self.helpers.chosen = it = read(changed(change, **sections))
+        return it
+
+    async def settings_again(self, about="theirs\n" + json.dumps(MAP)):
+        await self.mode.from_app({"type": "session.update", "session": {"instructions": about}})
+
+    async def test_a_profile_chosen_during_a_conversation_waits_for_the_next_one(self):
+        self.replies["projects"] = "Three."
+        self.choose(prompt=[{"id": "tools", "title": "", "text": "Something else."}])
+        await self.settings_again()
+        await self.ask("How many projects do I have?")
+        self.assertTrue(self.helpers.read[0][0]["content"].startswith(STANDARD.rules))
+        self.assertEqual(self.facts("profile"), [{"id": "standard", "hash": STANDARD.hash, "tokens": STANDARD.tokens}])
+
+    async def test_what_dory_reads_comes_from_the_profile(self):
+        def notes(file): text_of(file, "notes", "while-working")["text"] = "You have said: {aside}"
+        self.mode.memory.profile = self.choose(notes, prompt=[{"id": "tools", "title": "", "text": "Something else."}])
+        await self.settings_again()
+        self.mode.memory.aside = "I'm looking."
+        self.replies["projects"] = "Three."
+        await self.ask("How many projects do I have?")
+        first, *_, last = self.helpers.read[0]
+        self.assertTrue(first["content"].startswith("Something else."))
+        self.assertIn("Workshop", first["content"])
+        self.assertEqual(last["content"], "[On screen: nothing is open.]\n[You have said: I'm looking.]\nHow many projects do I have?")
+
+    async def test_a_name_from_the_examples_of_the_profile_is_not_announced(self):
+        self.mode.memory.profile = self.choose(examples=[{"user": "What is Copper Kettle doing?", "agent": 'search("agent", name="Copper Kettle")'}])
+        self.assertTrue(self.mode.is_pretend("I'm looking up Copper Kettle."))
+        self.mode.memory.add("user", "What does Copper Kettle do?")
+        self.assertFalse(self.mode.is_pretend("I'm looking up Copper Kettle."))
+
     # While the user waits
     async def test_a_long_lookup_is_announced_once_from_the_second_place(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
@@ -840,12 +876,11 @@ class DoryModeTest(Conversation):
 
     async def test_taking_it_back_counts_after_a_mute(self):
         self.message()
-        self.replies["No wait"] = "Okay, I won't."
+        self.replies = self.helpers.replies = {"No wait": "Okay, I won't.", **self.replies}  # The first that fits is the answer.
         await self.hear("Tell Paper Mill to run the tests")
         await self.closes_after(0)
         await asyncio.sleep(.1)
         await self.hear("Tell Paper Mill to run the tests. No wait, don't.", True)
-        self.replies = self.helpers.replies = {"No wait": "Okay, I won't."}
         await self.closes_after(0)
         await self.until(lambda: self.count("answered") > 1)
         self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], "Okay, I won't."))

@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::{
-    io::DuplexStream,
+    io::{AsyncWriteExt, DuplexStream},
     net::TcpStream,
     sync::mpsc,
     task::JoinHandle,
@@ -18,7 +18,7 @@ use tokio_tungstenite::{
 };
 
 use super::edgeinstant::tests::{
-    begin_synthetic_call, finish_synthetic_reply, send_synthetic_call, synthetic_provider_offered,
+    begin_synthetic_call, finish_synthetic_reply, send_synthetic_call, synthetic_provider_with,
 };
 use super::{wire::BLOCK_BYTES, ToolDefinitions, VoiceService};
 
@@ -43,8 +43,13 @@ impl Session {
     /// A session whose page has said nothing yet. An earlier page never says that
     /// it takes notices.
     pub(super) async fn connect(tools: Value) -> Self {
+        Self::connect_to(tools, Value::Null).await
+    }
+
+    /// A session with a model that says at the start what it does itself.
+    pub(super) async fn connect_to(tools: Value, abilities: Value) -> Self {
         let tools: ToolDefinitions = serde_json::from_value(tools).unwrap();
-        let (port, model) = synthetic_provider_offered(&tools).await;
+        let (port, model) = synthetic_provider_with(&tools, abilities).await;
         let (bridge, app) = tokio::io::duplex(32 * 1024);
         let service = VoiceService::for_test(port);
         let bridge = tokio::spawn(async move {
@@ -84,7 +89,7 @@ impl Session {
             .await;
     }
 
-    async fn end_turn(&mut self, call: &str) {
+    pub(super) async fn end_turn(&mut self, call: &str) {
         self.send(json!({"kind":"build.end_turn", "call_id":call}))
             .await;
     }
@@ -111,15 +116,32 @@ impl Session {
         serde_json::from_str(event.to_text().unwrap()).unwrap()
     }
 
-    async fn call(&mut self, turn: u64) {
+    pub(super) async fn call(&mut self, turn: u64) {
         send_synthetic_call(&mut self.model, turn, "find_tasks", &json!({"query":"x"})).await;
         self.hear_call(turn).await;
     }
 
-    async fn hear_call(&mut self, turn: u64) {
+    pub(super) async fn hear_call(&mut self, turn: u64) {
         let call = self.heard().await;
         assert_eq!(call["kind"], "response.function_call_arguments.done");
         assert_eq!(call["call_id"], format!("call_{turn}"));
+    }
+
+    pub(super) async fn program_dies(&mut self) {
+        self.model.get_mut().shutdown().await.unwrap();
+    }
+
+    /// The bridge ends the session of its own accord.
+    pub(super) async fn ends(self) {
+        self.bridge.await.unwrap();
+    }
+
+    /// The page goes away, and with it the program's connection.
+    pub(super) async fn page_goes(self) {
+        let mut model = self.model;
+        drop(self.app);
+        self.bridge.await.unwrap();
+        while let Some(Ok(_)) = model.next().await {}
     }
 
     pub(super) async fn close(self) {
@@ -137,7 +159,7 @@ fn cut(turn: u64) -> Value {
         "content_index":0, "audio_end_ms":0})
 }
 
-fn retired(frame: &Value, call: &str) -> bool {
+pub(super) fn retired(frame: &Value, call: &str) -> bool {
     frame["kind"] == "build.call_retired" && frame["call_id"] == call
 }
 

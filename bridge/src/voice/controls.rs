@@ -29,14 +29,15 @@ impl Controls {
         }
     }
 
-    pub(super) fn set_input_gate(&mut self, open: bool) -> bool {
-        let first = self.gate.replace(open).is_none();
-        if first {
+    /// Where the microphone was before; None the first time.
+    pub(super) fn set_input_gate(&mut self, open: bool) -> Option<bool> {
+        let before = self.gate.replace(open);
+        if before.is_none() {
             let now = Instant::now();
             self.next_ping = now + PING_PERIOD;
             self.next_silence = now + BLOCK_PERIOD;
         }
-        first
+        before
     }
 
     pub(super) fn next_hold(&mut self, generation: u64) -> Result<(), Failure> {

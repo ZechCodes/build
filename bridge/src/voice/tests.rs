@@ -334,7 +334,8 @@ async fn voice_passes_marked_audio_while_app_lock_is_held() {
 
 #[test]
 fn voice_tool_contract_binds_result_to_one_live_call() {
-    use super::tools::{PendingCalls, ToolCall, ToolDefinitions};
+    use super::pending_calls::PendingCalls;
+    use super::tools::{ToolCall, ToolDefinitions};
     use std::time::Duration;
     use tokio::time::Instant;
 
@@ -396,13 +397,14 @@ fn voice_tool_contract_binds_result_to_one_live_call() {
     };
     calls.open(&interrupted, now).unwrap();
     result.call_id = "call_3".into();
-    assert_eq!(calls.retire_through(interrupted.turn), vec!["call_3"]);
+    assert_eq!(calls.end_through(interrupted.turn).shown, vec!["call_3"]);
     assert!(calls.accept_result(&result, approved).is_err());
 }
 
 #[test]
 fn provider_cancellation_retires_only_reported_live_tool_calls() {
-    use super::tools::{PendingCalls, ToolCall, ToolResult};
+    use super::pending_calls::PendingCalls;
+    use super::tools::{ToolCall, ToolResult};
 
     let mut calls = PendingCalls::default();
     let now = Instant::now();
@@ -426,9 +428,10 @@ fn provider_cancellation_retires_only_reported_live_tool_calls() {
             .unwrap();
     }
     let reported = ["cancelled".into(), "newer".into()];
-    assert!(calls.retire_cancelled(1, "resp_2", &reported).is_empty());
+    let elsewhere = calls.retire_cancelled(1, "resp_2", &reported);
+    assert!(elsewhere.shown.is_empty());
     assert_eq!(
-        calls.retire_cancelled(1, "resp_1", &reported),
+        calls.retire_cancelled(1, "resp_1", &reported).shown,
         vec!["cancelled"]
     );
     for (id, result_allowed) in [("cancelled", false), ("other", true), ("newer", true)] {

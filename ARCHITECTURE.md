@@ -1937,6 +1937,26 @@ a 300-second provider timeout. The bridge retires its call ID after 295 seconds
 or on cancellation, and forwards at most one final result for each live call.
 The SPA checks saved permissions before dispatch.
 
+A voice program can offer to do some things itself, in `build` of its
+`session.created` (`voice/abilities.rs`). The bridge repeats the ones it knows in
+`build` of its first `session.update`. A program that hears nothing back, or says
+nothing, gets the older behaviour described in this section. EdgeIn says nothing.
+
+- `owns_calls`: the program decides when its calls are no longer wanted. Cutting
+  its words short, by talking over them or because the program itself stops them,
+  leaves the calls open, so a noise can't take an approval off the screen. The
+  program withdraws a call with `edgeinstant.function_calls.cancelled`. Hold, the
+  time limit, `build.end_turn` and the end of the session still cancel open
+  calls, whatever the program said.
+- `input_gate`: the program gets `{"type": "edgeinstant.input.gate", "open": …}`
+  when the user opens or closes the microphone, before the silence that follows.
+
+The SPA answers a withdrawn call that asked for a change once, with how it ended:
+the real result if it was already on its way, `unknown` if nobody can tell, or an
+error if nothing was sent (`toolDispatch.js`). A call that has already answered
+sends nothing more. The bridge passes that answer on to a program that owns its
+calls and ignores it otherwise.
+
 The bridge tells the model what Build is before anyone speaks:
 `voice/edgeinstant/instructions.rs` says what a device, environment, project,
 workspace, task and agent are and how they nest, to act on IDs from results and

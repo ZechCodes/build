@@ -7,6 +7,23 @@ export const LATE_CHANGE = Object.freeze({
   hint: "Build stopped waiting for the result. It may have gone through. Say so, and check before trying again.",
 });
 
+/** How long a model that withdrew a change waits to hear whether it was made. */
+const OUTCOME_MS = 1_500;
+
+const isMade = (result) => Boolean(result?.status) && !result.error && result.status !== "unknown";
+
+/** What to say of a change that was sent before its call was cut short. The
+ * model that withdrew it wants to know whether it was made, so its own result
+ * is worth a short wait. `result` never rejects. */
+export async function howItEnded(reason, result) {
+  if (reason !== "interrupted") return LATE_CHANGE;
+  const { promise: tooLate, resolve: giveUp } = Promise.withResolvers();
+  const timer = setTimeout(giveUp, OUTCOME_MS);
+  const outcome = await Promise.race([result, tooLate]);
+  clearTimeout(timer);
+  return isMade(outcome) ? outcome : LATE_CHANGE;
+}
+
 /** `commit` for the step that sends a change. A step that throws sent nothing. */
 export const sending = (lifetime, commit) => (effect) => commit(() => {
   const result = effect();

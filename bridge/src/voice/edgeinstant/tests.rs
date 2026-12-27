@@ -66,18 +66,20 @@ impl Callback for ProviderUpgrade {
 // A synthetic fixed-address provider with the media sizes and event order seen
 // in the lab's spoken overlap trace. Only generated marker PCM enters the test.
 async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
-    synthetic_with_tools(update, &ToolDefinitions::default()).await
+    synthetic_with_tools(update, &ToolDefinitions::default(), Value::Null).await
 }
 
 async fn synthetic_with_tools(
     update: Value,
     tools: &ToolDefinitions,
+    abilities: Value,
 ) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
     let schema = tools.provider_schema();
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
-    let task =
-        tokio::spawn(async move { accept_synthetic_provider(&listener, update, schema).await });
+    let task = tokio::spawn(async move {
+        accept_synthetic_provider(&listener, update, schema, abilities).await
+    });
     (port, task)
 }
 
@@ -85,6 +87,7 @@ async fn accept_synthetic_provider(
     listener: &TcpListener,
     update: Value,
     schema: Vec<Value>,
+    abilities: Value,
 ) -> WebSocketStream<TcpStream> {
     readiness(listener, "200 OK").await;
     let (stream, _) = listener.accept().await.unwrap();
@@ -93,13 +96,21 @@ async fn accept_synthetic_provider(
     let mut socket = accept_hdr_async(stream, ProviderUpgrade { busy: false })
         .await
         .unwrap();
+    let mut session = settings(24000);
+    if !abilities.is_null() {
+        session["build"] = abilities.clone();
+    }
     send(
         &mut socket,
-        json!({"type":"session.created","session":settings(24000)}),
+        json!({"type":"session.created","session":session}),
     )
     .await;
     let setup = receive(&mut socket).await;
     assert_eq!(setup["type"], "session.update");
+    assert_eq!(
+        setup["session"].get("build").unwrap_or(&Value::Null),
+        &abilities
+    );
     assert_eq!(setup["session"]["tool_choice"], tool_choice(&schema));
     assert_eq!(setup["session"]["tools"], json!(schema));
     assert_eq!(
@@ -141,7 +152,15 @@ pub(crate) async fn synthetic_provider() -> (u16, JoinHandle<WebSocketStream<Tcp
 pub(crate) async fn synthetic_provider_offered(
     tools: &ToolDefinitions,
 ) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
-    synthetic_with_tools(updated_with(tools), tools).await
+    synthetic_provider_with(tools, Value::Null).await
+}
+
+/// A provider that says at the start what it does itself.
+pub(crate) async fn synthetic_provider_with(
+    tools: &ToolDefinitions,
+    abilities: Value,
+) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    synthetic_with_tools(updated_with(tools), tools, abilities).await
 }
 
 /// The provider's word that it took these tools.
@@ -218,7 +237,7 @@ pub(crate) async fn synthetic_provider_sequence(
             let (update, schema) = (updated_with(&tools), tools.provider_schema());
             let socket = tokio::select! {
                 _ = send_socket.closed() => return,
-                socket = accept_synthetic_provider(&listener, update, schema) => socket,
+                socket = accept_synthetic_provider(&listener, update, schema, Value::Null) => socket,
             };
             if send_socket.send(socket).await.is_err() {
                 return;
@@ -290,7 +309,7 @@ fn delta(start: u64, samples: u64, data: &str) -> Value {
     audio_delta(1, start, samples, data)
 }
 
-fn audio_delta(turn: u64, start: u64, samples: u64, data: &str) -> Value {
+pub(crate) fn audio_delta(turn: u64, start: u64, samples: u64, data: &str) -> Value {
     json!({"type":"response.output_audio.delta", "turn":turn,"response_id":format!("resp_{turn}"),"item_id":format!("item_{turn}"),"output_index":0,
         "content_index":0, "rate":24000, "sample_start":start,"sample_end":start+samples,"delta":data})
 }

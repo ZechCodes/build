@@ -18,6 +18,7 @@
 //
 // Pure: no DOM, no app imports.
 
+import { projectAgentName } from "./agentName.js";
 import { FALLBACK_COLUMNS } from "./trackerModel.js";
 import { isProjectActor } from "./projectActor.js";
 
@@ -99,16 +100,18 @@ export const shownName = (name) => {
   return short === "You" ? "you" : short;
 };
 
-/** What Build's own agent for a project is called, when nothing names the
- *  project. It is Build's agent either way; the project's name only makes it
- *  the right one of several. */
-const BUILD = "Build";
+// A role-only assignment can still carry its coordinator's captured identity.
+function coordinatorIdentity(id, identities = {}) {
+  if (id) return identities[id];
+  return Object.values(identities).find(agent => agent?.project_role === "coordinator");
+}
 
-const projectAgentName = (projectName) => String(projectName || "").trim() || BUILD;
+function coordinatorLabel(id, { projectName, agentGroups, agentLabels, identities }) {
+  const group = agentGroups?.find(entry => entry.kind === "project");
+  if (group?.coordinatorName && group.pinnedAgentId && (!id || group.pinnedAgentId === id)) return group.coordinatorName;
+  return agentLabels?.[id] || projectAgentName(projectName, coordinatorIdentity(id, identities));
+}
 
-/** The id a project's own agent is minted under. The wire writes it as its own
- *  actor kind on some paths and as an ordinary agent actor on others, so the
- *  id is asked about as well as the kind: one agent, one name (#63). */
 /** The four characters an agent wears wherever nothing can name it — the same
  *  four a message's sender chip wears (core/thread.js), so one agent reads as
  *  one agent on every surface. */
@@ -165,13 +168,13 @@ const FIXED_ACTOR_NAMES = Object.freeze({ user: "You", build: "Build" });
 
 /** The wire's tagged shape, which every field but a notice's actor uses. */
 function taggedActorName(actor, reading) {
-  const { agentLabels = {}, identities = {}, projectName = "" } = reading;
-  if (actor.kind === "project_agent") return projectAgentName(projectName);
+  const { agentLabels = {}, identities = {} } = reading;
+  if (actor.kind === "project_agent") return coordinatorLabel(actor.agent_id, reading);
   if (Object.hasOwn(FIXED_ACTOR_NAMES, actor.kind)) return FIXED_ACTOR_NAMES[actor.kind];
   if (actor.kind !== "agent") return String(actor.kind || "");
   const id = String(actor.agent_id || "");
   const known = { ...reading, identities: actorIdentities(actor, identities) };
-  return isProjectActor(actor, known) ? projectAgentName(projectName)
+  return isProjectActor(actor, known) ? coordinatorLabel(id, known)
     : agentName(id, agentLabels, known.identities);
 }
 
@@ -179,10 +182,10 @@ function taggedActorName(actor, reading) {
  *  prose. Both reach this, because a notice's actor arrives either way
  *  depending on whether the bridge carries the field yet. */
 function writtenActorName(said, reading) {
-  const { agentLabels = {}, identities = {}, projectName = "" } = reading;
+  const { agentLabels = {}, identities = {} } = reading;
   if (!said) return "";
   if (said.startsWith("project-")) return isProjectActor({ agent_id: said }, reading)
-    ? projectAgentName(projectName) : agentName(said, agentLabels, identities);
+    ? coordinatorLabel(said, reading) : agentName(said, agentLabels, identities);
   if (said.startsWith("agent-")) return agentName(said, agentLabels, identities);
   if (said === "user" || said === "you") return "You";
   return said;

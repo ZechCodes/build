@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { agentDisplayName, agentInitials, agentName } from "../src/core/agentName.js";
+import { agentDisplayName, agentInitials, agentName, projectAgentName } from "../src/core/agentName.js";
 
 describe("what to call an agent", () => {
   it("prefers the name an agent carries", () => {
@@ -118,4 +118,14 @@ describe("the renderers that used to print an ordinal", () => {
     expect(labels).toEqual(["wire-facade · Rail scroll", "wire-facade · Agent 2"]);
   });
 
+});
+
+it("uses the full project name, one Bot suffix, and a role for a blank project", () => {
+  expect(projectAgentName("   ")).toBe("Project agent");
+  expect(projectAgentName("North   Star BOT")).toBe("North Star BOT");
+  expect(projectAgentName("Robot")).toBe("Robot Bot");
+  expect(projectAgentName("Build", { name: "Project agent" })).toBe("Project agent");
+  const prefix = "Release engineering for the northern region";
+  expect(projectAgentName(prefix + " East")).toBe(prefix + " East Bot");
+  expect(projectAgentName(prefix + " West")).toBe(prefix + " West Bot");
 });

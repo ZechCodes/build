@@ -45,12 +45,14 @@ function taskWords(agent, held) {
 
 const agentStatus = ({ done, working }) => done ? "ended" : working ? "working" : "idle";
 
-/** Every project has a project agent, and most have no name of their own. */
-function projectAgentWords(name, { project, device }) {
-  const aliases = [PROJECT_AGENT, `${PROJECT_AGENT} for ${project}`, `${project} ${PROJECT_AGENT}`, `${PROJECT_AGENT} for ${project} on ${device}`];
-  return name.toLowerCase() === PROJECT_AGENT.toLowerCase()
-    ? { name: PROJECT_AGENT, spokenName: `${PROJECT_AGENT} for ${project}`, aliases }
-    : { role: "project agent", aliases };
+/** Preserve role-based addressing even when the coordinator has a chosen name. */
+function projectAgentWords({ project, device, context }) {
+  // The short role forms work as addresses. Including them in fuzzy
+  // suggestions would rank “Kettle Recipes agent” ahead of “Recipe tester”.
+  const exactAliases = [`${project} agent`, `${project}'s project agent`];
+  const aliases = [PROJECT_AGENT,
+    `${PROJECT_AGENT} for ${project}`, `${project} ${PROJECT_AGENT}`, `${PROJECT_AGENT} for ${project} on ${device}`];
+  return { role: "project agent", context: joined(context, PROJECT_AGENT), aliases, exactAliases };
 }
 
 /** Tell apart rows that would otherwise read the same, by what else is known of them. */
@@ -89,11 +91,11 @@ export function placedRows(sources, { devices, projects, environments, taskLists
   }
 
   const agents = toldApart(sources.agents.map(placed).map((row) => {
-    const words = row.target.projectAgent ? projectAgentWords(row.name, row) : {};
+    const words = row.target.projectAgent ? projectAgentWords(row) : {};
     return { ...row, status: agentStatus(row.target), waiting: asking(row.target) ?? false, workspace: row.target.detail, task: taskWords(row, held), ...words,
-      qualified: joined(words.name ?? row.name, row.project, row.device) };
+      qualified: joined(row.name, row.project, row.device) };
   }));
-  const workers = new Map(agents.flatMap((row) => workersOf(row).map((id) => [id, row.spokenName ?? row.name])));
+  const workers = new Map(agents.flatMap((row) => workersOf(row).map((id) => [id, row.name])));
   const rawTasks = new Map(entries.map((entry) =>
     [taskConversationKey({ projectKey: entry.project.projectKey, taskId: entry.task.id }), entry]));
   const tasks = toldApart(sources.tasks.map(placed).map((row) => {
@@ -107,7 +109,10 @@ export function placedRows(sources, { devices, projects, environments, taskLists
 }
 
 const NAME_BYTES = 120;
+// The bridge accepts 200 bytes of project name, plus the generated " Bot".
+const PROJECT_AGENT_BYTES = 204;
 const PLACE_BYTES = 64;
+export const voiceRowName = row => displayText(row.name, (row.chat ?? row.target)?.projectAgent ? PROJECT_AGENT_BYTES : NAME_BYTES);
 
 const text = (key, value, limit = PLACE_BYTES) => value ? { [key]: displayText(value, limit) } : null;
 const PLACES = ["project", "environment", "device"];
@@ -117,8 +122,8 @@ const PLACES = ["project", "environment", "device"];
 export function publicRow(row, ids, requestOf = listedRequest) {
   const where = PLACES.filter((place) => place !== row.kind).map((place) => text(place, row[place]));
   return Object.assign({ id: ids.of(row) },
-    text("name", row.spokenName ?? row.name, NAME_BYTES), text("role", row.role), row.number && { number: row.number },
+    row.name && { name: voiceRowName(row) }, text("role", row.role), row.number && { number: row.number },
     text("status", row.status), row.waiting && { waiting_on_user: true }, row.requestId && row.text && requestOf(row),
-    text("assignee", row.assignee), text("workspace", row.workspace), text("task", row.task, NAME_BYTES),
+    text("assignee", row.assignee, PROJECT_AGENT_BYTES), text("workspace", row.workspace), text("task", row.task, NAME_BYTES),
     ...where, text("last_active", row.lastActive));
 }

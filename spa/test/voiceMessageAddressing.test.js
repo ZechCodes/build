@@ -75,7 +75,7 @@ async function voiceOn(transport) {
   return { call, posts };
 }
 
-const sentTo = (project) => ({ status: "queued", sent_to: { agent: `Project agent for ${project}`, project, device: "Studio" } });
+const sentTo = (project) => ({ status: "queued", sent_to: { agent: `${project} Bot`, project, device: "Studio" } });
 const postedTo = (project) => {
   const { agentId, conversationId, threadId } = agentIn(project);
   return [expect.objectContaining({ body: text, agent_id: agentId, conversation_id: conversationId, thread_id: threadId })];
@@ -105,7 +105,7 @@ it("names the agent, project and device on the card for a name said with its pla
   const { call, posts } = await voiceOn("https");
   const sent = call("send_instruction", { agent: "the project agent in Relay Tools on Studio", text });
   const card = await vi.waitFor(() => document.querySelector("#voice-action-scrim") ?? Promise.reject(new Error("nothing is asked")));
-  expect(card.querySelector("h3").textContent).toContain("Project agent");
+  expect(card.querySelector("h3").textContent).toContain("Relay Tools Bot");
   expect(card.querySelector(".sub").textContent).toBe("Relay Tools · Studio");
   expect(card.querySelector("[data-harness-icon=project]")).not.toBeNull();
   expect(card.querySelector(".voice-action-text").textContent).toBe(text);
@@ -114,4 +114,20 @@ it("names the agent, project and device on the card for a name said with its pla
   card.querySelector("[data-voice-choice]").click();
   await expect(sent).resolves.toEqual(sentTo("Relay Tools"));
   expect(posts).toEqual(postedTo("Relay Tools"));
+});
+
+it.each(["Build Bot", "the Build agent", "Build's project agent"])("addresses just Build by %s", async agent => {
+  world.feed = feedOf(deviceId, ["Build", "Garden"]);
+  const { call, posts } = await voiceOn("https");
+  await expect(call("send_instruction", { agent, text })).resolves.toEqual(sentTo("Build"));
+  expect(posts).toEqual(postedTo("Build"));
+});
+
+it("keeps projects distinct beyond the chosen-name limit", async () => {
+  const prefix = "The same long project title";
+  const project = prefix + " West";
+  world.feed = feedOf(deviceId, [prefix + " East", project]);
+  const { call, posts } = await voiceOn("https");
+  await expect(call("send_instruction", { agent: project + " Bot", text })).resolves.toEqual(sentTo(project));
+  expect(posts).toEqual(postedTo(project));
 });

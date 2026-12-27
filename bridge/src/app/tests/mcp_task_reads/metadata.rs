@@ -8,6 +8,27 @@ fn addresses(app: &AppState) -> Arc<crate::app::read_context::McpAddresses> {
 }
 
 #[test]
+fn mcp_comment_author_follows_project_metadata_without_an_owner_save() {
+    let fixture = Fixture::new();
+    let mut app = fixture.state.lock().unwrap();
+    let before = app.read_service().mcp_history_context();
+    let original = app.agent_name(&fixture.owner, &fixture.agent).unwrap();
+    app.projects
+        .rename_project(&fixture.project, "Changed".into())
+        .unwrap();
+    app.publish_read_metadata_only();
+    let current = app.read_service().mcp_history_context();
+    assert_eq!(
+        current.comment_author_name(&fixture.agent),
+        Some("Changed Bot")
+    );
+    assert_eq!(
+        before.comment_author_name(&fixture.agent),
+        Some(original.as_str())
+    );
+}
+
+#[test]
 fn mcp_saved_address_changes_only_after_successful_owner_save() {
     let (dir, repo) = init_repo();
     let mut app = qa_state(&repo, dir.path());

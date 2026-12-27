@@ -31,7 +31,7 @@ const workspaceHref = (id, context) => {
 
 const isProjectDestination = (actor, id, context) => {
   const group = (context.agentGroups || []).find((candidate) => candidate.kind === "project");
-  if (group && id) return group.pinnedAgentId === id || group.agents.some((agent) => agent.id === id);
+  if (group && !group.legacy && id) return group.pinnedAgentId === id || group.agents.some((agent) => agent.id === id);
   const projectIdentity = String(id).startsWith("project-") && context.identities?.[id]?.available;
   return projectActor(actor, id, context) || projectIdentity;
 };

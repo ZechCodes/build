@@ -74,6 +74,37 @@ class Pointing(Conversation):
         self.assertEqual(self.called(), [])
         self.assertEqual(self.helpers.spoken, ["I see no task open on your screen. Which task do you mean?"])
 
+    async def test_this_agent_is_the_one_that_has_the_open_task(self):
+        self.open(task={**TASK, "device": "Workshop", "assignee": "Paper Mill"})
+        self.answers["status"] = {"status": "looked_up", "rows": [AGENT]}
+        self.replies["Tell this agent"] = 'send("Paper Mill", "Run the tests.")'
+        await self.ask("Tell this agent to run the tests.")
+        self.assertEqual(self.arguments("status"), [{"name": "Paper Mill in Pear on Workshop"}])
+        self.assertEqual([arguments["agent"] for arguments in self.arguments("send_instruction")], [AGENT["id"]])
+
+    async def test_whoever_has_the_task_can_be_asked_about_too(self):
+        self.open(task={**TASK, "assignee": "Paper Mill"})
+        self.answers["status"] = {"status": "looked_up", "rows": [AGENT]}
+        self.replies["[Result"] = "It's working."
+        await self.ask("What's this agent doing?")
+        self.assertEqual(self.arguments("status")[-1], {"name": AGENT["id"]})
+
+    async def test_nobody_is_guessed_for_a_task_that_no_one_agent_has(self):
+        other = {**AGENT, "id": "agent-2"}
+        for task, rows in ((TASK, []), ({**TASK, "assignee": "Paper Mill"}, [AGENT, other]), ({**TASK, "assignee": "Paper Mill"}, [{**TASK, "name": "Paper Mill"}]), ({**TASK, "assignee": "Paper Mill"}, [])):
+            with self.subTest(task=task, rows=rows):
+                self.open(task=task)
+                self.answers["status"] = {"status": "looked_up", "rows": rows}
+                await self.ask("Tell this agent to run the tests.")
+                self.assertEqual(self.changes(), [])
+                self.assertEqual(self.helpers.spoken[-1], "I see no agent open on your screen. Which agent do you mean?")
+
+    async def test_the_open_chat_goes_before_whoever_has_the_task(self):
+        self.open(task={**TASK, "assignee": "Seed Sorter"}, **CHAT)
+        self.replies["Tell this agent"] = 'send("this agent", "Run the tests.")'
+        await self.ask("Tell this agent to run the tests.")
+        self.assertEqual((self.arguments("status"), self.arguments("send_instruction")[0]["agent"]), ([], AGENT["id"]))
+
     async def test_a_screen_that_changed_while_they_spoke_is_asked_about(self):
         self.open(agent=None, agents_open_while_user_spoke=[AGENT, {**AGENT, "id": "agent-2", "name": "Seed Sorter"}])
         await self.ask("Tell this agent to run the tests.")

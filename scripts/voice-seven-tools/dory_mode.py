@@ -528,6 +528,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
                 await self.show(r)
                 await self.settle(r)
                 await self.join_number(r)
+                await self.find_agent(r)
                 self.words("given", text=r.message["content"])
             while r.runs < RUNS:
                 r.runs += 1

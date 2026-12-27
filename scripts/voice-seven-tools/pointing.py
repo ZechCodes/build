@@ -72,6 +72,15 @@ class Pointing:
         r.screen.questions = self.questions.show(r.screen.questions)
         self.screen.add_to(r.message, self.memory.messages)
 
+    async def find_agent(self, r):
+        """With only a task open, "this agent" is the one that has the task."""
+        task = r.screen and self.is_missing(r, "agent") and r.screen.row("task")
+        if not task or r.screen.unsure("agent") or not task.get("assignee"): return
+        place = [f"{word} {task[key]}" for word, key in (("in", "project"), ("on", "device")) if task.get(key)]
+        rows = [row for row in (await self.status_of(" ".join([task["assignee"], *place])) or {}).get("rows") or [] if str(row.get("id")).startswith("agent-")]
+        self.note("agent_of_task", found=len(rows))
+        if len(rows) == 1: r.screen.rows["agent"] = rows[0]
+
     async def status_of(self, name):
         """What Build says of one thing; None if it doesn't answer in time."""
         answer = await self.line.call("status", json.dumps({"name": name}), WAIT) if "status" in self.offered else None
@@ -116,10 +125,13 @@ class Pointing:
     def not_shown(self, r):
         """They point at something that isn't open or that changed as they spoke, and can't mean something that was just spoken of."""
         kind = r.screen.meant(r.text)
-        if not kind or r.screen.row(kind): return None
-        if not r.screen.unsure(kind) and (r.screen.kind_is_shown(kind) or self.just_spoken_of(r, kind)): return None
+        if not self.is_missing(r, kind): return None
         self.note("not_on_screen", unsure=r.screen.unsure(kind))
         return self.say_itself(r, f"{'The screen changed while you were talking.' if r.screen.unsure(kind) else f'I see no {kind} open on your screen.'} {WHO[kind]}")
+
+    def is_missing(self, r, kind):
+        if not kind or r.screen.meant(r.text) != kind or r.screen.row(kind): return False
+        return r.screen.unsure(kind) or not (r.screen.kind_is_shown(kind) or self.just_spoken_of(r, kind))
 
     def just_spoken_of(self, r, kind):
         """Was the request before this one about something of that kind?"""

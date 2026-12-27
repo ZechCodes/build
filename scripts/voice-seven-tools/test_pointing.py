@@ -80,6 +80,12 @@ class Pointing(Conversation):
         self.assertEqual(self.changes(), [])
         self.assertIn("The screen changed", self.helpers.spoken[0])
 
+    async def test_the_only_agent_opened_while_they_spoke_gets_the_message(self):
+        self.open(agent=None, agents_open_while_user_spoke=[AGENT])
+        self.replies["Tell this agent"] = 'send("this agent", "Run the tests.")'
+        await self.ask("Tell this agent to run the tests.")
+        self.assertEqual([arguments["agent"] for name, arguments in self.called() if name == "send_instruction"], [AGENT["id"]])
+
     async def test_what_changed_while_they_spoke_is_asked_about_even_after_a_talk_about_it(self):
         self.open(**CHAT)
         self.replies |= {"What is Paper Mill": 'read("Paper Mill", "status")', "[Result": "It's working."}

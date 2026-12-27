@@ -70,7 +70,8 @@ class Screen:
         self.list_of_chats = context.get("in_front") == "inbox"   # On a phone it covers the rest.
         if self.list_of_chats: context = {**context, **dict.fromkeys(["chat_panel", "workspace_area", *KINDS[:3]])}
         self.context = context
-        self.rows = {kind: context[kind] for kind in KINDS if isinstance(context.get(kind), dict) and context[kind].get("id")}
+        rows = {kind: context.get(kind) or self.only_one(kind) for kind in KINDS}
+        self.rows = {kind: row for kind, row in rows.items() if isinstance(row, dict) and row.get("id")}
         self.chat, self.page = seen(context.get("chat_panel")), seen(context.get("workspace_area"))
         self.hidden = any((context.get(part) or {}).get("hidden") for part in ("chat_panel", "workspace_area"))
         self.front, self.told = context.get("in_front", "both"), "questions_on_screen" in context
@@ -88,8 +89,16 @@ class Screen:
     def names(self): return {row["id"]: row["name"] for row in self.rows.values() if row.get("name")}
 
     def unsure(self, kind):
-        """Has another one been opened since the user began to speak?"""
-        return bool(self.context.get(f"{kind}s_open_while_user_spoke"))
+        """Has more than one been open since the user began to speak?"""
+        return len(self.open_as_they_spoke(kind)) > 1
+
+    def open_as_they_spoke(self, kind):
+        """Build lists them if what is open changed as the user spoke, also if there was nothing open before."""
+        return self.context.get(f"{kind}s_open_while_user_spoke") or []
+
+    def only_one(self, kind):
+        found = self.open_as_they_spoke(kind)
+        return found[0] if len(found) == 1 else None
 
     def row(self, kind): return None if self.unsure(kind) else self.rows.get(kind)
 

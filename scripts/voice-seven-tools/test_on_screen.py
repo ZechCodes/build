@@ -79,6 +79,13 @@ class ScreenTest(unittest.TestCase):
         self.assertIsNone(screen.row("agent"))
         self.assertIn("the agent changed while the user spoke", screen.line())
 
+    def test_the_only_one_that_was_open_while_the_user_spoke_is_the_one_they_mean(self):
+        for kind, row in {"agent": AGENT, "project": {"id": "project-2", "name": "Plum"}}.items():
+            screen = Screen({**OLD, kind: None, f"{kind}s_open_while_user_spoke": [row]})
+            self.assertFalse(screen.unsure(kind))
+            self.assertEqual(screen.row(kind), row)
+            self.assertIn(row["name"], screen.line())
+
     def test_what_is_going_on_here(self):
         self.assertEqual(Screen(NEW).in_front(), "agent")
         self.assertEqual(Screen({**NEW, "in_front": "workspace"}).in_front(), "workspace")

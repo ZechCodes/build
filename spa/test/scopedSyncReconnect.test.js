@@ -9,7 +9,7 @@ vi.mock("../src/core/deviceContexts.js", async () => ({
   captureDeviceGreeting: (context) => {
     if (!fake.greeted || !context.session) return null;
     const opening = fake.opening, session = context.session, epoch = fake.epoch;
-    return { epoch, capabilities: { sync: { device: false, projectTasks: true } },
+    return { epoch, capabilities: { sync: { device: false, projectTasks: true, task: true }, tasks: { commentReads: true } },
       current: () => fake.greeted && fake.opening === opening && context.session === session && fake.epoch === epoch };
   },
 }));
@@ -264,4 +264,49 @@ it.each(["lock", "cache scope", "context", "identity", "reload", "key gap"])("st
   if (kind === "key gap") { fake.scopes = []; fake.changed(); fake.scopes = [entry]; fake.changed(); }
   runtime.reconcileScopedSyncRuntime(); await capture();
   expect(snapshots()).toHaveLength(2);
+});
+
+async function openTaskWithReaders() {
+  const { taskAddress } = await import("../src/core/trackerCache.js");
+  const task = row(1).row;
+  const address = taskAddress(deviceId, projectId, task.id);
+  const taskScope = { kind: "task", task_id: task.id };
+  const respond = fake.respond;
+  let readAt = null;
+  fake.respond = (method, params) => {
+    const reply = respond(method, params);
+    if (method === "sync.snapshot" && params.scope.kind === "task") {
+      const readers = [{ agent_id: "a", name: "Build", read_at: readAt }];
+      const timeline = [{ type: "comment", id: "c", body: "Check", readers }];
+      reply.records = [{ ...row(1), kind: "task_head", row: { task, timeline } }];
+    }
+    return reply;
+  };
+  fake.scopes.push({ ...entry, scope: taskScope, key: JSON.stringify([deviceId, taskScope]), id: "open-task" });
+  fake.changed();
+  await capture();
+  const read = async () => (await local.readCached(address)).value.timeline[0].readers[0].read_at;
+  expect(await read()).toBeNull();
+  const at = "2026-12-26T23:00:00Z";
+  return { read, at, mark: () => { readAt = at; } };
+}
+
+it.each(["reconnect", "overflow"])("recovers a missed comment receipt on %s at an unchanged task revision", async (cause) => {
+  const task = await openTaskWithReaders();
+  fake.request.mockClear();
+  if (cause === "reconnect") {
+    fake.context.session = null;
+    fake.greeted = false;
+    runtime.reconcileScopedSyncRuntime();
+    task.mark();
+    nextOpening({ sameEpoch: true });
+    await capture();
+  } else {
+    task.mark();
+    await runtime.wakeScopedSyncChanges(deviceId, [{ entity_id: projectId, tasks: { task_ids: [], truncated: true } }]);
+  }
+  expect(await task.read()).toBe(task.at);
+  expect(snapshots().map(([, , { scope }]) => scope)).toEqual([{ kind: "task", task_id: "task-1" }]);
+  await runtime.wakeScopedSyncChanges(deviceId, [{ entity_id: projectId, tasks: { task_ids: ["task-1"] } }]);
+  expect(snapshots()).toHaveLength(1);
 });

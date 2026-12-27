@@ -1,19 +1,24 @@
 // The frame never owns its label or the way back to its code. Keep the page
 // mounted while the reader inspects it, so a draft or save in flight survives.
+import { fileTouchedByHint } from "../directoryPages.js";
 import { sourcePreviewHtml } from "../filePreview.js";
 import { ICON_FILE_CODE, ICON_FOLDER, ICON_PAGE } from "../icons.js";
 import { esc } from "../text.js";
 
 function followSources(files, paths, paint) {
   let generation = 0;
-  async function refresh(path) {
-    if (path && !paths.includes(path)) return;
-    const reading = ++generation;
+  async function refresh(reading) {
+    if (reading !== generation) return;
     const results = await Promise.allSettled(paths.map(file => files.read(file)));
     if (reading === generation) paint(results.map(result => result.value?.text));
   }
-  const stop = files.onChange(refresh);
-  void refresh();
+  const stop = files.onChange(path => {
+    if (path && !paths.some(file => fileTouchedByHint(file, { paths: [path] }))) return;
+    // A branch change can report every file in one batch.
+    const reading = ++generation;
+    queueMicrotask(() => void refresh(reading));
+  });
+  void refresh(generation);
   return () => { generation++; stop(); };
 }
 
@@ -82,7 +87,7 @@ function openSource(host, { folder, record, files }) {
 
 /** Show the save location and a one-press source browser alongside a page. */
 export function mountPageToolbar(host, { page, document: record, scopeName, files }) {
-  const folder = (record.source ?? page.source)?.folder;
+  const folder = record.source?.folder ?? (record.version === page.version ? page.source?.folder : null);
   const bar = host.ownerDocument.createElement("div");
   const source = host.ownerDocument.createElement("div");
   source.className = "project-page-source";

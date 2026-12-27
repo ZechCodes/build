@@ -99,3 +99,15 @@ it("ignores late comparisons and unrelated hints", async () => {
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(status()).toContain("Matches published");
 });
+
+it("rechecks a single time when the source directory disappears in a batch of hints", async () => {
+  mount();
+  toggle();
+  await vi.waitFor(() => expect(status()).toContain("Matches published"));
+  disk.clear();
+  read.mockClear();
+  change(source.folder);
+  change(source.folder + "/js");
+  await vi.waitFor(() => expect(status()).toContain("Source unavailable"));
+  expect(read).toHaveBeenCalledTimes(published.length);
+});

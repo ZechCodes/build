@@ -13,9 +13,12 @@ import { readStateRows } from "./readStateRepair.js";
 import { snoozeActive } from "./snooze.js";
 import { createSnoozeClock } from "./snoozeClock.js";
 import { readTaskRecord, readTasksRecord, TRACKER_TASK_KIND, TRACKER_TASKS_KIND } from "./trackerCache.js";
+import { trailingRead } from "./trailingRead.js";
 
 const AGENT_KINDS = new Set(["row", "feed", "projects", "project-agents"]);
 const NOTHING = Object.freeze({ snoozed: Object.freeze(new Set()), muted: Object.freeze(new Set()) });
+
+const NO_AGENTS = Object.freeze({ current: Object.freeze([]), listed: Object.freeze([]) });
 
 const agentsOf = (row) => row?.agents || row?.run?.agents || [];
 const onAgent = ({ source, place }) => source?.kind === "agent" || Boolean(place?.agent_id);
@@ -24,8 +27,7 @@ const onTask = (alert) => alert.source?.kind === "task" || Boolean(placeTask(ale
 
 /** The device's cached agents: from their rows and rosters, which a push keeps
  *  current, and from the board as it was last read whole. */
-async function readAgents(deviceId, alerts) {
-  if (!alerts.some(onAgent)) return { current: [], listed: [] };
+async function readAgents(deviceId) {
   const snapshot = await readFeedCacheRecords(deviceId);
   const { items, projects } = cachedFeedSnapshotView(snapshot);
   return {
@@ -35,27 +37,68 @@ async function readAgents(deviceId, alerts) {
   };
 }
 
+/** The projects whose task lists the alerts ask about. */
+const projectsOf = (alerts) => [...new Set(alerts.filter(onTask).map(({ place }) => place?.project_id).filter(Boolean))];
+
 const saysLevel = (record) => isLevel(record?.level) || typeof record?.watched === "boolean";
+
+/** All that a standing asks of a task: a list's titles and text stay on disk. */
+const standingOf = ({ id, level, watched, snooze }) => ({ id, level, watched, snooze });
+
+async function readList(deviceId, projectId) {
+  return ((await readTasksRecord(deviceId, projectId))?.tasks || []).map(standingOf);
+}
+
+async function readPage(deviceId, projectId, taskId) {
+  const task = (await readTaskRecord(deviceId, projectId, taskId))?.task;
+  return task ? [standingOf(task)] : [];
+}
+
+const AGENTS = "agents";
+const listKey = (projectId) => `list:${projectId}`;
+const pageKey = (taskId) => `page:${taskId}`;
+
+/** What was read from the cache, each part until the records it came from
+ *  change. A part that changes while it is read is read again next time. */
+function createParts() {
+  const parts = new Map(); // part → the promise of its answer
+  return {
+    read(key, read) {
+      if (!parts.has(key)) {
+        const answer = read();
+        parts.set(key, answer);
+        answer.catch(() => { if (parts.get(key) === answer) parts.delete(key); });
+      }
+      return parts.get(key);
+    },
+    forget: (key) => parts.delete(key),
+    clear: () => parts.clear(),
+    keepOnly(keys) { for (const key of [...parts.keys()]) if (!keys.has(key)) parts.delete(key); },
+  };
+}
 
 /** The tasks of the alerts' projects, and the ones no list gives a level for
  *  as their own page was last read. */
-async function readTasks(deviceId, alerts) {
-  const projectIds = [...new Set(alerts.filter(onTask).map(({ place }) => place?.project_id).filter(Boolean))];
-  const current = (await Promise.all(projectIds.map((projectId) => readTasksRecord(deviceId, projectId))))
-    .flatMap((record) => record?.tasks || []);
+async function readTasks(deviceId, alerts, parts) {
+  const current = (await Promise.all(projectsOf(alerts).map((projectId) =>
+    parts.read(listKey(projectId), () => readList(deviceId, projectId))))).flat();
   const known = new Set(current.filter(saysLevel).map(({ id }) => id));
   const missing = new Map(alerts.filter((alert) => placeTask(alert) && !known.has(placeTask(alert)))
     .map((alert) => [placeTask(alert), alert.place.project_id]));
-  const pages = await Promise.all([...missing].map(([taskId, projectId]) => readTaskRecord(deviceId, projectId, taskId)));
-  return { current, listed: pages.map((record) => record?.task).filter(Boolean) };
+  const pages = await Promise.all([...missing].map(([taskId, projectId]) =>
+    parts.read(pageKey(taskId), () => readPage(deviceId, projectId, taskId))));
+  return { current, listed: pages.flat() };
 }
 
 const keyed = (kind, records) => records.map((record) => ({ key: `${kind}:${record.id}`, record }));
 
 /** `{ snoozed: [{ key, snooze }], levels: key → level }`. The first record
  *  that says a level says it. */
-async function readStanding(deviceId, alerts) {
-  const [agents, tasks] = await Promise.all([readAgents(deviceId, alerts), readTasks(deviceId, alerts)]);
+async function readStanding(deviceId, alerts, parts = createParts()) {
+  const [agents, tasks] = await Promise.all([
+    alerts.some(onAgent) ? parts.read(AGENTS, () => readAgents(deviceId)) : NO_AGENTS,
+    readTasks(deviceId, alerts, parts),
+  ]);
   const current = [...keyed("agent", agents.current), ...keyed("task", tasks.current)];
   const levels = new Map();
   for (const { key, record } of [...current, ...keyed("agent", agents.listed), ...keyed("task", tasks.listed)]) {
@@ -80,36 +123,60 @@ export async function placesWithoutLevel(deviceId) {
 const sameKeys = (left, right) => left.size === right.size && [...left].every((key) => right.has(key));
 const sameStanding = (left, right) => sameKeys(left.snoozed, right.snoozed) && sameKeys(left.muted, right.muted);
 
+/** The part of a standing that a change at `address` is about, null when it is
+ *  about none. An address with no kind covers every record under it. */
+function partAt({ kind, entityId, sub }) {
+  if (AGENT_KINDS.has(kind)) return AGENTS;
+  if (kind === TRACKER_TASKS_KIND) return listKey(entityId);
+  return kind === TRACKER_TASK_KIND ? pageKey(sub) : null;
+}
+
+/** The parts a standing of these alerts is made of. */
+const partsOf = (alerts) => new Set([
+  ...(alerts.some(onAgent) ? [AGENTS] : []),
+  ...projectsOf(alerts).map(listKey),
+  ...alerts.map(placeTask).filter(Boolean).map(pageKey),
+]);
+
 function followDevice(deviceId, onChange) {
   let alerts = [];
+  let wanted = new Set();
   let standing = NOTHING;
-  let reads = 0;
   let reading = Promise.resolve();
+  const parts = createParts();
   const clock = createSnoozeClock(() => reread());
 
+  // A load and every busy agent announce changes faster than they can be read,
+  // so changes heard during a read share the one read after it (#2026).
+  const read = trailingRead(async () => {
+    const { snoozed, levels } = await readStanding(deviceId, alerts, parts);
+    clock.follow(snoozed);
+    const next = {
+      snoozed: new Set(snoozed.map(({ key }) => key)),
+      muted: new Set([...levels].filter(([, level]) => level === "muted").map(([key]) => key)),
+    };
+    if (sameStanding(next, standing)) return;
+    standing = next;
+    onChange(deviceId);
+  });
   function reread() {
-    const asked = ++reads;
-    reading = readStanding(deviceId, alerts).then(({ snoozed, levels }) => {
-      if (asked !== reads) return;
-      clock.follow(snoozed);
-      const next = {
-        snoozed: new Set(snoozed.map(({ key }) => key)),
-        muted: new Set([...levels].filter(([, level]) => level === "muted").map(([key]) => key)),
-      };
-      if (sameStanding(next, standing)) return;
-      standing = next;
-      onChange(deviceId);
-    });
+    reading = read();
     return reading;
   }
 
-  const concerns = ({ kind, sub }) => !kind || AGENT_KINDS.has(kind) || kind === TRACKER_TASKS_KIND
-    || (kind === TRACKER_TASK_KIND && alerts.some((alert) => placeTask(alert) === sub));
   subscribeCache({ deviceId }, (address) => {
-    if (alerts.length && concerns(address)) void reread();
+    if (!address.kind) parts.clear();
+    else if (wanted.has(partAt(address))) parts.forget(partAt(address));
+    else return;
+    if (alerts.length) void reread();
   });
   return {
-    follow(next) { alerts = next; void reread(); },
+    follow(next) {
+      alerts = next;
+      wanted = partsOf(alerts);
+      parts.keepOnly(wanted);
+      void reread();
+    },
     standing: () => standing,
     settled: () => reading,
   };

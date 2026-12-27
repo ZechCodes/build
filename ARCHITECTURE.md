@@ -11050,7 +11050,9 @@ the alerts it held for it, since that bridge would never say they ended.
 leaves out an alert an agent holds, so no surface shows it and its message reads
 as plain text. It appears when the holder changes. `alertStanding.js` finds the
 snoozed sources and the muted places from the cached rows, rosters, task lists
-and task details. A snoozed source's alerts leave the bubbles and Needs you; a
+and task details. It keeps what it read of each, so a change re-reads only the
+record that changed, and changes heard during a read share the one read after it.
+A snoozed source's alerts leave the bubbles and Needs you; a
 muted place's leave the bubbles only. Both stay in the panel. `countsInBubbles`
 in `alertModel.js` is the one check of whether an alert counts, and every bubble
 and the app icon go through `bubbleAlertsOn`. It asks the level of the alert's own

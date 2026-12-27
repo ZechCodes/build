@@ -32,7 +32,7 @@ def needed(start):
 class SetupTest(unittest.TestCase):
     def test_everything_that_the_program_uses_is_installed(self):
         files = needed("front.py")
-        self.assertLessEqual({"cut_off.py", "prompt_folder.py", "profiles/standard.json", "speech.py", "ears.py", "page.html", "sandbox.sh"}, files)
+        self.assertLessEqual({"cut_off.py", "prompt_folder.py", "remembered.py", "profiles/standard.json", "speech.py", "ears.py", "page.html", "sandbox.sh"}, files)
         self.assertEqual(files - installed(), set())
 
 

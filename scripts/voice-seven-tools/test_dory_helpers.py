@@ -5,6 +5,7 @@ from pathlib import Path
 from aiohttp import web
 
 from dory_helpers import ASIDE, MAIN, Helpers
+from dory_memory import Memory
 from prompts import STANDARD
 
 
@@ -13,12 +14,13 @@ async def tokenize(request): return web.json_response({"tokens": (await request.
 
 
 class StartTest(unittest.IsolatedAsyncioTestCase):
-    async def start(self, *routes, state=None):
+    async def start(self, *routes, state=None, refuses=None):
         """Starts Dory, and tells what it was asked to write."""
         asked = []
 
         async def complete(request):
             asked.append(await request.json())
+            if refuses and refuses in asked[-1]["messages"][0]["content"]: return web.Response(status=400)
             return web.Response(text='data: {"choices":[{"delta":{"content":"Hi"}}],"timings":{"prompt_n":5}}\n\n')
 
         async def run(name, folder, *settings, keep_output=True):
@@ -41,6 +43,31 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(one["id_slot"], one["max_tokens"]) for one in asked], [(MAIN, 1), (ASIDE, 1)])
         for one in asked: self.assertEqual(one["messages"], [{"role": "system", "content": STANDARD.rules}])
         self.assertEqual(await helpers.profile(), STANDARD)
+
+    async def test_it_has_also_read_the_devices_it_remembers_just_as_the_first_conversation_will_send_them(self):
+        with tempfile.TemporaryDirectory() as state:
+            helpers, _ = await self.start(state=Path(state))
+            await helpers.remember("The user has 1 device: Attic.")
+            _, asked = await self.start(state=Path(state))
+            memory = Memory()
+            memory.begin(STANDARD, "The user has 1 device: Attic.")
+            rules = [{"role": "system", "content": STANDARD.rules}]
+            self.assertEqual([one["messages"] for one in asked[:2]], [rules] * 2)  # The mode is ready as soon as it was before.
+            await self.until(lambda: len(asked) == 4)
+            self.assertEqual([(one["id_slot"], one["messages"]) for one in asked[2:]], [(MAIN, memory.to_warm_up()), (ASIDE, memory.to_warm_up())])
+
+    async def until(self, true):
+        async with asyncio.timeout(2):
+            while not true(): await asyncio.sleep(.01)
+
+    async def test_profiles_are_still_watched_if_what_it_remembers_is_too_much_for_dory(self):
+        with tempfile.TemporaryDirectory() as state:
+            helpers, _ = await self.start(state=Path(state))
+            await helpers.remember("The user has 1 device: Attic.")
+            helpers, asked = await self.start(state=Path(state), refuses="1 device: Attic")
+            await self.until(lambda: len(asked) == 3)
+            await asyncio.sleep(.05)
+            self.assertFalse(helpers.watching.done())
 
     async def test_it_begins_with_the_profile_that_is_chosen_in_the_folder_and_counts_its_tokens(self):
         with tempfile.TemporaryDirectory() as made:

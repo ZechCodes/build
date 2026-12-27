@@ -41,11 +41,15 @@ class Memory:
         self.messages, self.calls, self.requests, self.aside = [], [], [], ""
         self.begin(STANDARD)
 
-    def begin(self, profile, about=""):
+    def begin(self, profile, devices=""):
         """What comes before the conversation and stays there: the profile's rules, the user's devices, and the examples."""
-        self.profile, self.always = profile, [{"role": "system", "content": profile.rules + about}, *profile.shown]
+        self.profile, self.always = profile, [{"role": "system", "content": profile.rules + devices}, *profile.shown]
 
     def to_send(self): return [*self.always, *self.messages]
+
+    def to_warm_up(self):
+        """The same with something short after it: for Dory to read before it is needed."""
+        return [*self.to_send(), {"role": "user", "content": "Hello."}]
 
     def to_send_before(self, message):
         """All of it up to a message that is still being written."""

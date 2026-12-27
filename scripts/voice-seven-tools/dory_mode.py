@@ -200,8 +200,9 @@ class DoryMode(Pointing, Chosen, Doubt):
             self.names = [place["name"] for place in self.known.places]
             devices = D.tree(session["instructions"])
             if not self.instructed: await self.choose_profile()
-            self.memory.begin(self.memory.profile, D.described(devices) if devices is not None else "")
-            if devices is not None: self.start(self.warm_up())
+            described = D.described(devices) if devices is not None else ""
+            self.memory.begin(self.memory.profile, described)
+            if described: self.start(self.warm_up(described))
         self.session = {**self.session, **session}
         await self.line.settings(self.session)
 
@@ -211,14 +212,15 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.instructed = True
         self.note("profile", id=it.id, hash=it.hash, tokens=it.tokens)
 
-    async def warm_up(self):
-        """Dory reads its instructions in both places before anyone has said anything."""
+    async def warm_up(self, devices):
+        """Dory reads its instructions in both places before anyone has said anything. After a restart it can do so before the conversation."""
         await self.read_ahead(MAIN)
         await self.read_ahead(ASIDE)
+        await self.helpers.remember(devices)
 
     async def read_ahead(self, place):
         """Dory reads the conversation so far, so that it has less to read when it is needed."""
-        async for _ in self.helpers.write([*self.memory.to_send(), {"role": "user", "content": "Hello."}], place, 1): pass
+        async for _ in self.helpers.write(self.memory.to_warm_up(), place, 1): pass
 
     def take_item(self, item):
         if item.get("type") == "function_call_output": return self.line.answered(item)

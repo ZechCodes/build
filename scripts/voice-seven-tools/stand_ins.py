@@ -43,10 +43,11 @@ class Helpers:
 
     def __init__(self, profile=STANDARD):
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
-        self.chosen = profile
+        self.chosen, self.kept = profile, []
         self.lasts, self.thinks, self.aside_thinks, self.says_aside = .1, .01, .01, "I'm looking that up."
 
     async def profile(self): return self.chosen
+    async def remember(self, devices): self.kept.append(devices)
     def listen(self, listener): self.listener = listener
     def start_again(self): self.behind, self.heard, self.starts = 0, 0, self.starts + 1
     def leave(self): self.listener = None

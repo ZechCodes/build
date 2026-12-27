@@ -91,7 +91,10 @@ this computer. At 20 MB a new file is begun, and the last three are kept (`trans
     echo off > ~/.local/share/build-voice-seven-tools/state/transcripts # turns it off from the next conversation on; "on" turns it on again
     rm ~/.local/share/build-voice-seven-tools/state/transcripts*.jsonl  # deletes all of it, at any time
 
-Each line is one JSON object with `at` (seconds since 1970), `conversation` (the number in `log.jsonl`) and `event`. For trying another
+`devices.txt` there holds the names of the user's devices, environments and projects from the last conversation, also only for the owner.
+With it Dory has read them before the first conversation after a restart, which answers about 3 s sooner. It may be deleted at any time.
+
+Each line of a transcript is one JSON object with `at` (seconds since 1970), `conversation` (the number in `log.jsonl`) and `event`. For trying another
 model, `given` is what the model was told for each request, `wrote` its own words and calls, and `result` what each call gave. The other
 modes have only the log's lines here.
 

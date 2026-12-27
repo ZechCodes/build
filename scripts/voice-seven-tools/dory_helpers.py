@@ -5,8 +5,10 @@ from pathlib import Path
 import aiohttp
 
 import helpers
+from dory_memory import Memory
 from gaps import Making
 from prompt_folder import Prompts
+from remembered import Remembered
 
 SETTINGS = ("--ctx-size", "16384", "--parallel", "2", "--kv-unified", "--reasoning", "off", "--checkpoint-min-step", "0",
             "--no-cache-idle-slots", "--cache-ram", "0",  # Else it puts one place's memory away, and takes .1 s for it, whenever the other one is used.
@@ -47,6 +49,7 @@ class Helpers(helpers.Helpers):
         super().__init__(note, state)
         self.sounds, self.count, self.http, self.folder = {}, 0, None, None
         self.prompts, self.watching = Prompts(chosen_folder(state), self.tokens, note), None
+        self.devices = Remembered(state, note)
 
     async def load(self): await asyncio.gather(super().load(), self.load_speech(), self.load_dory())
 
@@ -92,17 +95,39 @@ class Helpers(helpers.Helpers):
         raise RuntimeError("Dory didn't start")
 
     async def begin_with_profile(self):
-        await self.read_rules(await self.profile())
-        self.watching = asyncio.create_task(self.prompts.watch(lambda: self.listener is None, self.read_rules))
+        profile = await self.profile()
+        await self.read_rules(profile)
+        self.watching = asyncio.create_task(self.keep_ready(profile))
+
+    async def keep_ready(self, profile):
+        await self.read_devices(profile)
+        await self.prompts.watch(lambda: self.listener is None, self.read_profile)
+
+    async def read_profile(self, profile):
+        await self.read_rules(profile)
+        await self.read_devices(profile)
 
     async def profile(self):
         """What Dory is told in a conversation that begins now."""
         return await self.prompts.current()
 
     async def read_rules(self, profile):
-        """Dory keeps what it has read, so the next conversation begins with only the user's devices to read."""
+        """Dory keeps what it has read, so the next conversation begins with only the user's devices and the examples to read."""
+        await self.read_in_both([{"role": "system", "content": profile.rules}])
+
+    async def read_devices(self, profile):
+        """If they are the same as last time, the next conversation begins with nothing left to read."""
+        if not self.devices.text: return
+        memory = Memory()
+        memory.begin(profile, self.devices.text)
+        try: await self.read_in_both(memory.to_warm_up())
+        except Exception as e: self.note("devices_not_read", kind=type(e).__name__)
+
+    async def read_in_both(self, messages):
         for place in (MAIN, ASIDE):
-            async for _ in self.write([{"role": "system", "content": profile.rules}], place, 1): pass
+            async for _ in self.write(messages, place, 1): pass
+
+    async def remember(self, devices): await asyncio.to_thread(self.devices.keep, devices)
 
     async def tokens(self, profile):
         """How much of what Dory can hold is taken by a profile."""

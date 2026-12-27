@@ -745,7 +745,8 @@ const sourceFingerprintParts = {
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
   // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
-  "core/shell.js": ["c3baece7", "12202f85", "2df83abb", "04f762ac", "bd7e4d3b", "1c7189d9", "b3244c2e", "35716c6e"],
+  // #2023: voice asks how much of the page the console takes, read from the page; no RPC, alias or producer edge changes.
+  "core/shell.js": ["89fe73cd", "24242cb4", "8e2d4088", "8e42e2d5", "16000579", "c90d586b", "6181c3c5", "1bdd3757"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
@@ -769,7 +770,8 @@ const sourceFingerprintParts = {
   // #467: passes the task chat navigate and the device's model catalog reads, as workspaceTasksTab.js does; context.rpc still reaches only the task chat.
   // #448: only the way in from the agents overview is gone; no RPC, alias or producer edge changes.
   // #1994: a file preview closes when another chat opens; no RPC, alias or producer edge changes.
-  "core/conversationHost.js": ["f8a53a11", "929edeec", "87def671", "b520f8d2", "69359c03", "428f6d68", "a6bb93f3", "de003f8a"],
+  // #2023: says which device, task or agent the open chat is, from what it already holds; no RPC, alias or producer edge changes.
+  "core/conversationHost.js": ["e3f4360b", "759c9b5e", "a360d511", "24e3b3ee", "41339d73", "caa7c00a", "ce3dfcc7", "511c1a6e"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
@@ -919,7 +921,8 @@ const sourceFingerprintParts = {
   // #1968: an empty list says what was searched; RPC call sites are unchanged.
   // #1976: fits each lookup to the room there is; RPC call sites are unchanged.
   // #1978: requests come from the alert cache where a device keeps one; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["f5390a56", "30d01c5d", "c1e97e6a", "6b21f693", "3681e3ee", "39b9aeb5", "4a30d494", "a074892b"],
+  // #2023: a lookup names the exact thing it is about, and its answer is made anew when given; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["3f254ca9", "5d700f8f", "d2b81a01", "6f33a64b", "d05b4036", "581b274f", "7d590189", "806668c9"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.

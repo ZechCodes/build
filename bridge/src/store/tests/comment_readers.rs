@@ -47,7 +47,7 @@ fn comment_readers_upgrade_has_no_audience_for_legacy_or_rollback_rows() {
         store
             .record_comment_reads(&task.id, "agent-2", "Reader", NOW, &ids)
             .unwrap(),
-        [latest.id.clone()]
+        std::slice::from_ref(&latest.id)
     );
     let page = store.task_timeline_page(&task.id, None, 50).unwrap();
     assert_eq!(page.readers.len(), 1);
@@ -88,24 +88,7 @@ fn comment_readers_batch_is_scoped_quiet_and_keeps_first_time_and_original_names
         .iter()
         .map(|row| row.id.clone())
         .collect::<Vec<_>>();
-    assert!(store
-        .record_comment_reads(&task.id, "agent-1", "Author", NOW, &ids)
-        .unwrap()
-        .is_empty());
-    assert!(store
-        .record_comment_reads("other-task", "agent-2", "Reader", NOW, &ids)
-        .unwrap()
-        .is_empty());
-    let changes = store
-        .record_comment_reads(&task.id, "agent-2", "Renamed", NOW, &ids)
-        .unwrap();
-    assert_eq!(changes.len(), 200);
-    let writes = store.connection().total_changes();
-    assert!(store
-        .record_comment_reads(&task.id, "agent-2", "Reader", "2026-12-01T01:02:03Z", &ids)
-        .unwrap()
-        .is_empty());
-    assert_eq!(writes, store.connection().total_changes());
+    check_first_reads(&store, &task.id, &ids);
     let page = store.task_timeline_page(&task.id, None, 50).unwrap();
     assert_eq!(page.timeline_read_through, before.timeline_read_through);
     for readers in page.readers.values() {
@@ -120,4 +103,25 @@ fn comment_readers_batch_is_scoped_quiet_and_keeps_first_time_and_original_names
         .delete_tracker_tasks_of_project(PROJECT, |_| Ok(()))
         .unwrap();
     assert!(store.comment_readers(&[&ids[0]]).unwrap().is_empty());
+}
+
+fn check_first_reads(store: &Store, task_id: &str, ids: &[String]) {
+    assert!(store
+        .record_comment_reads(task_id, "agent-1", "Author", NOW, ids)
+        .unwrap()
+        .is_empty());
+    assert!(store
+        .record_comment_reads("other-task", "agent-2", "Reader", NOW, ids)
+        .unwrap()
+        .is_empty());
+    let changes = store
+        .record_comment_reads(task_id, "agent-2", "Renamed", NOW, ids)
+        .unwrap();
+    assert_eq!(changes.len(), 200);
+    let writes = store.connection().total_changes();
+    assert!(store
+        .record_comment_reads(task_id, "agent-2", "Reader", "2026-12-01T01:02:03Z", ids)
+        .unwrap()
+        .is_empty());
+    assert_eq!(writes, store.connection().total_changes());
 }

@@ -222,5 +222,8 @@ fn comment_reads_release_the_store_on_last_owner_drop() {
     control.flush_for_test();
     control.record("project", "task", "agent", "Reader", vec!["comment".into()]);
     drop(control);
-    assert!(worker_bus.upgrade().is_none(), "receipt worker outlived its owners");
+    assert!(
+        worker_bus.upgrade().is_none(),
+        "receipt worker outlived its owners"
+    );
 }

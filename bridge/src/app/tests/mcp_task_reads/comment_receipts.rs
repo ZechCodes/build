@@ -44,7 +44,7 @@ async fn comment_receipts_only_for_successful_full_mcp_answers() {
         comment_id: second.clone(),
     };
     assert_eq!(f.reply(f.frame(single)).await["ok"], true);
-    assert_eq!(receipts(&f), [second.clone()]);
+    assert_eq!(receipts(&f), std::slice::from_ref(&second));
     assert_eq!(f.reply(f.frame(f.get())).await["ok"], true);
     let read = receipts(&f);
     assert_eq!(read.len(), 2);

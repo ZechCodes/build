@@ -96,6 +96,15 @@ class WhomTest(unittest.TestCase):
         self.assertEqual(whom.like("logo", [fixer, logo, contrast]), [logo])
         self.assertEqual(whom.like("the dark mode", [fixer, logo, contrast]), [contrast])
 
+    def test_other_ways_to_ask_for_a_message(self):
+        for words, usual in {"Pass on to Relay fixer that the relay is down.": "Tell Relay fixer that the relay is down.", "Please relay to Mira that I'm out.": "Please tell Mira that I'm out.",
+                             "Can you pass this on to the Shop builder, that it can go on?": "Can you tell the Shop builder that it can go on?", "Message Shop builder.": "Send a message to Shop builder.",
+                             "Okay, message Shop builder": "Okay, send a message to Shop builder", "I want Shop builder to use the test cards.": "Tell Shop builder to use the test cards."}.items():
+            with self.subTest(words): self.assertEqual(whom.in_usual_words(words, self.side), usual)
+        for words in ("I want the footer to be blue.", "I want you to stop.", "I want to stop.", "I want it to run.", "I want Build Relay to look better.", "Message received.", "Message me.", "Text for the footer.",
+                      "Message Mira that I'm out.", "Pass.", "Pass the tests to go on.", "To Relay fixer.", "Relay fixer.", "What did Mira say?"):
+            with self.subTest(words): self.assertEqual(whom.in_usual_words(words, self.side), words)
+
     def test_another_name_after_an_unknown_one(self):
         for words, name in {"No, Relay fixer.": "Relay fixer", "I meant Relay fixer": "Relay fixer", "It's called Relay fixer.": "Relay fixer", "Sorry, the Relay fixer agent.": "Relay fixer",
                             "No.": None, "Never mind.": None, "No, thanks.": None, "What is Mira doing?": None, "No, the other one.": None, "No, what's waiting for me?": None}.items():

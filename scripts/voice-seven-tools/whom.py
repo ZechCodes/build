@@ -47,6 +47,15 @@ DOUBT = re.compile(r"\b(?:no|nope|nah|not|never|don't|do not|\w+n't|wait|hang on
 YES = re.compile(r"(?:(?:yes|yeah|yep|yup|sure|right|correct|exactly|okay|ok|please|do|that one|that's (?:right|it|the one)|i do|i did)[\s,.!]*)+", re.I)
 
 
+# Other ways to ask for a message, which Dory takes for something else. It knows "tell Mira that..." and "send a message to Mira".
+POLITELY = rf"(?P<lead>{LEAD.replace(' )*', r',? )*')})"
+A_NAME = r"(?:the |my )?(?!(?:it|them|him|her|me|us|you|this|that|these|those|all|to|the|every\w+|some\w+|any\w+|received|sent|for|from)\b)[\w'-]+(?: (?!(?:that|to|about|for|from)\b)[\w'-]+){0,3}?"
+PASS_IT_ON = re.compile(rf"{POLITELY}(?:pass|relay|forward)(?: (?:it|this))?(?: (?:on|along))? to (?P<who>{A_NAME}),? (?P<what>(?:that|to) \w.*)", re.I | re.S)
+JUST_MESSAGE = re.compile(rf"{POLITELY}(?:message|text) (?P<who>{A_NAME})(?P<what>[.!]?)", re.I)
+# Only a name has a capital: "I want the footer to be blue" isn't for anyone.
+I_WANT_THEM = re.compile(rf"{POLITELY}(?:I want|I'd like|I need) (?P<who>(?-i:[A-Z])(?<!I)[\w'-]+(?: (?!to\b)[\w'-]+){{0,3}}?) (?P<what>to \w.*)", re.I | re.S)
+
+
 def in_line(words): return " ".join(re.findall(r"[\w#'-]+", words.replace("’", "'")))
 
 
@@ -156,6 +165,16 @@ def bare_name(name, side):
     """Without its device, and only the project if it is a project's agent."""
     name = side.split(side.project_agent(name, by_project=True) or name)[0]
     return name.removeprefix("Project agent for ")
+
+
+def in_usual_words(words, side):
+    """A request for a message in words that Dory knows."""
+    for form, usual in ((PASS_IT_ON, "tell {who} {what}"), (JUST_MESSAGE, "send a message to {who}{what}"), (I_WANT_THEM, "tell {who} {what}")):
+        found = form.fullmatch(words)
+        if not found or form is I_WANT_THEM and any(side.known(found["who"], kind) for kind in ("device", "environment", "project")): continue
+        usual = found["lead"] + usual.format(who=found["who"], what=found["what"])
+        return usual[0].upper() + usual[1:]
+    return words
 
 
 def in_answer(words, name, side):

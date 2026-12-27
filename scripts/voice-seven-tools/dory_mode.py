@@ -368,7 +368,7 @@ class DoryMode(Pointing, Chosen):
 
     # Requests
     def begin(self, raw):
-        r, old = Request(raw, D.heard(raw, self.names)), self.current
+        r, old = Request(raw, whom.in_usual_words(D.heard(raw, self.names), self.side)), self.current
         r.spoken_at, r.prefix = self.hearing.last_sound(), self.prefix
         self.note("request", words=len(raw.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old and old.open), taken_back=r.back)
         self.stop_work()

@@ -343,7 +343,9 @@ impl super::ReadContext {
         let project = self.addresses.owners.get(owner)?.project_id.as_ref()?;
         let name = crate::tracker::CommentReader::display_name(
             agent,
-            self.addresses.display_name(agent),
+            self.addresses
+                .display_name(agent)
+                .or_else(|| self.tasks.coordinator_default(agent)),
             self.tasks.reader_workspace_name(agent),
         );
         Some((project.clone(), name.to_owned()))

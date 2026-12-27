@@ -111,6 +111,7 @@ impl Audience {
         &mut self,
         tx: &Transaction<'_>,
         comment: &TaskComment,
+        coordinator: Option<&(String, String)>,
     ) -> Result<(), StoreError> {
         if matches!(comment.author, Actor::Build) {
             return Ok(());
@@ -129,7 +130,10 @@ impl Audience {
             "INSERT INTO tracker_comment_readers(comment_id,agent_id,name) VALUES(?1,?2,?3)",
         )?;
         for id in task.trackers_to_notify(&comment.author) {
-            add.execute(params![comment.id, id, reader_name(task, &id)])?;
+            let name = coordinator
+                .filter(|(agent, _)| agent == &id)
+                .map_or_else(|| reader_name(task, &id), |(_, name)| name.as_str());
+            add.execute(params![comment.id, id, name])?;
         }
         Ok(())
     }

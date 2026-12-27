@@ -981,7 +981,7 @@ pub(super) fn append_activity(
     comments: &[TaskComment],
     events: &[TaskEvent],
 ) -> Result<(), StoreError> {
-    append_activity_with_dependency_causes(tx, comments, events, true)
+    append_activity_with_dependency_causes(tx, comments, events, true, None)
 }
 
 pub(super) fn append_activity_with_dependency_causes(
@@ -989,6 +989,7 @@ pub(super) fn append_activity_with_dependency_causes(
     comments: &[TaskComment],
     events: &[TaskEvent],
     readiness_changed: bool,
+    coordinator: Option<&(String, String)>,
 ) -> Result<(), StoreError> {
     let mut audience = comment_readers::Audience::default();
     let mut stall_activity = super::task_stalls::TaskStallTouches::default();
@@ -1002,7 +1003,7 @@ pub(super) fn append_activity_with_dependency_causes(
                 serde_json::to_string(comment).expect("a comment always serializes"),
             ])?;
         if inserted != 0 {
-            audience.capture(tx, comment)?;
+            audience.capture(tx, comment, coordinator)?;
             super::alerts::comment_inserted(tx, comment)?;
             if comment.opinion.is_some() {
                 super::waiting_on::note_review_change(tx, &comment.task_id, &comment.created_at)?;

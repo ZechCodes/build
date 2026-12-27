@@ -5619,7 +5619,10 @@ captures its task trackers except the author in the comment transaction.
 `tracker_comment_audiences` distinguishes an empty audience from an old
 comment with no record. The additive migration leaves historical and
 rollback-era comments alone. Reading can add a later agent once. Leaving
-the task or changing a name does not rewrite the snapshot.
+the task or changing a name does not rewrite the snapshot. An unnamed
+coordinator uses the project's bot name at posting or, for a late reader,
+at first read. Device comment replies include the audience. Agent write
+replies and replays omit it.
 
 The bridge counts the first successful handoff of the whole body. The MCP
 socket observes the final result after authorization and pagination. The
@@ -5635,7 +5638,8 @@ The anchor list, bare notices, pending messages and device reads contribute
 nothing.
 
 A per-store worker receives these batches without acquiring the application
-lock. It compares excerpts to stored text, verifies verdict operations and
+lock. Its last owner drains the queue and joins the worker before the
+store can be reopened. It compares excerpts to stored text, verifies verdict operations and
 upserts first reads in `tracker_comment_readers` with one statement per
 task and agent. Only changed IDs produce a `comment_reads` patch on the
 project subscription, grouped with the reader and task ID. Normal task

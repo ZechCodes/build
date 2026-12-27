@@ -87,6 +87,14 @@ impl AppState {
         Ok(with_opinion_guidance(reply, advisory))
     }
 
+    // Freeze the displayed name in this comment's audience only. The task
+    // identity must remain free to follow later project renames.
+    fn comment_coordinator(&self, project: &str) -> Option<(String, String)> {
+        let owner = self.project_snapshot_conversation_run(project)?;
+        let agent = self.project_pin(&owner)?;
+        Some((agent.to_owned(), self.agent_name(&owner, agent)?))
+    }
+
     pub(super) fn commit_comment_write(
         &mut self,
         project_id: &str,
@@ -132,6 +140,7 @@ impl AppState {
                     Ok(ObservedTaskActivity {
                         task: std::borrow::Cow::Borrowed(&write.task),
                         comments,
+                        coordinator: self.comment_coordinator(project_id),
                         events: write.events.as_slice().into(),
                         actor: &write.actor,
                         expected_review_version: write.expected_review_version,

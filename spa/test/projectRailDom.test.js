@@ -99,6 +99,18 @@ describe("the project rail, wired", () => {
     await vi.waitFor(() => expect(count()).toBe(""));
   });
 
+  it("keeps a Tasks pill through repaints and starts a fresh one in another project", () => {
+    const keys = () => [...host().querySelectorAll(".dirtab-count")].map((badge) => badge.dataset.pillKey);
+    rail.paint("tasks");
+    const first = keys();
+    rail.paint("files");
+    expect(keys()).toEqual(first);
+    rail.dispose();
+    rail = mountProjectRail(host(), { route: { ...route, projectId: "other" }, context, onSelect: vi.fn(), navigate });
+    rail.paint("tasks");
+    expect(keys().some((key) => first.includes(key))).toBe(false);
+  });
+
   it("hands a press on a face to the surface", () => {
     rail.paint("tasks");
     host().querySelector("[data-tab=files]").click();

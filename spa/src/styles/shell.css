@@ -132,17 +132,14 @@
   transition:color 180ms ease; }
 .inbox-open-icon, .inbox-open-count { grid-area:1 / 1; }
 .inbox-open-icon { display:grid; place-items:center; transition:opacity 180ms ease, transform 220ms ease; }
-/* The count is drawn where it stands and nothing moves it in. Its rule starts
-   to apply on first paint, when the cache brings the count, and each time a
-   restored layout un-hides the opener; none of those is news to the reader. */
-.inbox-open-count { display:flex; align-items:center; justify-content:center; pointer-events:none;
-  align-self:stretch; justify-self:stretch; border-radius:50%; opacity:0; transform:scale(.55);
-  color:var(--accent-ink); font-size:10px; font-weight:750; letter-spacing:-.03em; }
-#inbox-open.has-attention .inbox-open-count { position:absolute; top:-6px; right:-7px;
-  width:auto; height:16px; min-width:16px; padding:0 3px; align-self:auto; justify-self:auto;
-  border:1px solid var(--panel); border-radius:999px; background:var(--accent-fill, var(--accent));
-  color:var(--accent-ink); opacity:1; transform:none; }
-#inbox-open.has-attention .inbox-open-count.alert-ask { background:var(--ask); color:var(--on-ask); }
+/* Anchor a growing pill at the opener's edge, clear of its neighbour's hit
+   area. The shared pill animates only changes on an already visible button. */
+.inbox-open-count { position:absolute; top:-6px; right:-7px; gap:1px; pointer-events:none;
+  height:16px; min-width:16px; padding:0 3px; align-self:auto; justify-self:auto;
+  border:1px solid var(--panel); border-radius:999px; background:var(--mint); color:var(--on-mint);
+  font-size:10px; font-weight:750; letter-spacing:-.03em; }
+.inbox-open-count:empty { display:none; }
+#inbox-open.has-attention .inbox-open-count { opacity:1; transform:none; }
 @media (prefers-reduced-motion: reduce) {
   #inbox-open, .inbox-open-icon, .inbox-open-count { transition:none; animation:none !important; }
 }
@@ -564,9 +561,14 @@
 .dirtab[hidden] { display:none; }
 /* What waits on a face, as the bubble the inbox rows wear: after the word, or
    on the shoulder of an icon alone. Nothing waiting draws nothing. */
-.dirtab-count { order:1; line-height:14px; }
+.dirtab-count { order:1; gap:1px; line-height:14px; }
 .dirtab-count:empty { display:none; }
 .dirtrigger { display:none; }
+/* The labelled row reserves a slot so a growing count never shifts the tabs. */
+@container view-head (min-width:760px) {
+  .dirtab[data-tab="tasks"] { padding-right:50px; }
+  .dirtab-count { position:absolute; right:8px; }
+}
 @container view-head (max-width:759.98px) {
   .dirtab { padding:0; }
   .dirtab-label { display:none; }
@@ -741,16 +743,12 @@
    pinned, which would be the canvas element's default 300x150. */
 .rail-glyph { position:absolute; inset:0; width:100%; height:100%;
   border-radius:50%; pointer-events:none; }
-/* An unread count is read ON the face rather than in a corner: the painter drops
-   the whole pattern back (setDimmed) and turns it amber, and the number sits
-   centred over what is left. Small and monospaced — a bubble is 32px, and this
-   has to be a number at a glance rather than a badge to decode. */
-.rail-count[hidden] { display:none; }
-.rail-count { position:absolute; inset:0; display:grid; place-items:center;
-  color:var(--amber); font:700 11px/1 var(--mono); letter-spacing:-.02em;
-  pointer-events:none; }
-/* An alert covers the face: its colour is the mark's, not the number's. */
-.rail-count:is(.alert-ask, .alert-update) { inset:4px; border-radius:50%; font-size:14px; }
+/* The pill stays centred inside the 32px face over the dimmed pattern.
+   Compact type leaves room for a mark and 99+ together. */
+.rail-count { position:absolute; inset:0; margin:auto; width:max-content; min-width:20px; height:20px;
+  gap:1px; padding:0 2px; border-radius:999px; background:var(--mint); color:var(--on-mint);
+  font:750 10px/1 var(--sans); pointer-events:none; }
+.rail-count > span:first-child { font-size:12px; }
 /* A bubble that speaks in a glyph rather than a pattern — the project's initial
    — makes the same room: the count sits where the mark does, so the mark drops
    back under it the way a pattern does. */

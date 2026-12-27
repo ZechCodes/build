@@ -391,7 +391,8 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 }
 .task-subtasks-sheet-head { display:flex; justify-content:space-between; align-items:center; gap:10px; }
 .task-subtasks-sheet-head h2 { margin:0; font-size:18px; }
-.task-subtasks-tabs { display:flex; flex:none; gap:6px; margin-top:12px; border-bottom:1px solid var(--line2); }
+/* Each tab can grow a count without moving the next tab. */
+.task-subtasks-tabs { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); flex:none; gap:6px; margin-top:12px; border-bottom:1px solid var(--line2); }
 .task-subtasks-tabs button {
   display:flex; align-items:center; gap:6px; padding:7px 10px; border:0;
   border-bottom:2px solid transparent; background:transparent; color:var(--ink2);
@@ -425,6 +426,8 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 .task-subtask-add input { flex:1; min-width:0; }
 .task-subtasks-error { margin:8px 0 0; color:var(--red); font-size:12px; }
 @media (max-width:640px) {
+  .task-subtasks-tabs { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:2px; }
+  .task-subtasks-tabs button { padding-inline:5px; min-height:40px; }
   #task-subtasks-scrim { align-items:end; padding:0; }
   .task-subtasks-sheet { max-width:none; padding-inline:14px; border-radius:14px 14px 0 0; padding-bottom:max(18px, env(safe-area-inset-bottom)); }
 }

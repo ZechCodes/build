@@ -71,7 +71,7 @@ export function navigationFixtureModules(inboxHeader = false) {
     tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
     layout: "src/core/layoutController.js", shell: "src/core/shell.js", ui: "src/core/localUiStore.js",
     taskRender: "src/core/trackerTaskRender.js", appearance: "src/core/theme.js", reviewSupport: "src/core/taskReviewSupport.js",
-    ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
+    ...(inboxHeader ? { inbox: "src/core/inboxShell.js", attention: "src/core/inboxAttention.js" } : {}),
   };
 }
 

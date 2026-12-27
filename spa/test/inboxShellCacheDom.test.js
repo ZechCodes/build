@@ -161,6 +161,22 @@ describe("what waits behind the opener", () => {
     expect(opener.getAttribute("aria-label")).toBe("Open the inbox");
   });
 
+  it("retains the unread total through a change of alert kind and a read", async () => {
+    window.innerWidth = PHONE;
+    await shell.initInboxRail();
+    const opener = $("#inbox-open");
+    const count = opener.querySelector(".inbox-open-count");
+    attention.publishInboxAttentionCount(137, { asks: 1, updates: 2 });
+    expect(count.textContent).toBe("?99+");
+    expect(opener.getAttribute("aria-label")).toBe("Open the inbox, 1 question, 137 unread notifications");
+    attention.publishInboxAttentionCount(1, { asks: 0, updates: 2 });
+    expect(count.textContent).toBe("!1");
+    expect(opener.title).toBe("Open the inbox, 2 updates, 1 unread notification");
+    attention.publishInboxAttentionCount(0, { asks: 0, updates: 2 });
+    expect(count.textContent).toBe("!");
+    expect(opener.title).toBe("Open the inbox, 2 updates");
+  });
+
   it("stays inside the fixed-width button however large, and the button still opens", async () => {
     window.innerWidth = PHONE;
     await shell.initInboxRail();

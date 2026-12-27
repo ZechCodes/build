@@ -3071,9 +3071,7 @@ describe("the painter behind a bubble", () => {
     expect(livePainters()[0].working).toBe(false);
   });
 
-  // An unread count is drawn ON the face: the pattern drops back, turns amber,
-  // and the number sits centred over it.
-  it("turns the face amber and dim under an unread count, and back again", async () => {
+  it("dims the face behind a count without changing the agent's ink", async () => {
     await mount();
     const painter = livePainters()[0];
     const resting = painter.ink;
@@ -3083,8 +3081,7 @@ describe("the painter behind a bubble", () => {
     payload = branchRow({ agents: [agent({ unread_count: 2 })] });
     await pushRow();
     expect(painter.dimmed).toBe(true);
-    expect(painter.ink).toBeTruthy();
-    expect(painter.ink).not.toBe(resting);
+    expect(painter.ink).toBe(resting);
     expect(countOn(bubbles()[0]).hidden).toBe(false);
     expect(countOn(bubbles()[0]).textContent).toBe("2");
 

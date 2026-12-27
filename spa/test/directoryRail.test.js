@@ -529,6 +529,20 @@ describe("the navigation menu", () => {
     expect([...host.querySelectorAll(".dirtab-count")].map((badge) => badge.textContent)).toEqual(["", ""]);
   });
 
+  it("announces the mark and full count on the Tasks tab and menu button, then restores both names", () => {
+    const { tabs, trigger } = mountMenu();
+    const tab = tabs()[2];
+    const controls = [tab, trigger()];
+    const names = controls.map((control) => control.getAttribute("aria-label"));
+    paintFaceCount(tab, 123, { asks: 0, updates: 1 });
+    controls.forEach((control, index) => {
+      expect(control.querySelector(".dirtab-count").textContent).toBe("!99+");
+      expect(control.getAttribute("aria-label")).toBe(`${names[index]}, 1 update, 123 unread`);
+    });
+    paintFaceCount(tab, 0);
+    expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(names);
+  });
+
   it("counts on a cell the rail has since let go", () => {
     const { host, tabs } = mountMenu();
     const cell = tabs()[2];

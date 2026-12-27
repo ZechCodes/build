@@ -93,6 +93,15 @@ describe("the badge", () => {
     expect(button.title).toBe("2 unread · 2 open tasks in this workspace");
   });
 
+  it("keeps the Tasks pill local to one workspace", () => {
+    mount();
+    const pill = button.querySelector(".dirtab-count");
+    const first = pill.dataset.pillKey;
+    block.dispose();
+    mount({ workspaceId: "ws-2" });
+    expect(pill.dataset.pillKey).not.toBe(first);
+  });
+
   it("says nothing when nothing is unread, but keeps the way in and says what is open", async () => {
     await putTasks([held(ONE, { number: 1, id: "i1", status: "ready", watched: true, unread_count: 0 })]);
     mount();

@@ -15,7 +15,7 @@ export const isDetached = (alert) => Boolean(alert?.detached);
 const raisedAt = (alert) => Date.parse(alert.created_at || "") || 0;
 
 /** Newest first; the revision settles two raised in the same moment. */
-const newestFirst = (left, right) => raisedAt(right) - raisedAt(left) || right.revision - left.revision;
+export const newestFirst = (left, right) => raisedAt(right) - raisedAt(left) || right.revision - left.revision;
 
 /** Asks before updates, newest first within each. */
 export const inAlertOrder = (alerts) => [...alerts]

@@ -16,7 +16,7 @@
 // No DOM, no app imports.
 
 import { isPassedUpOn } from "./alertStore.js";
-import { agentDisplayName, agentName } from "./agentName.js";
+import { agentDisplayName, projectAgentName } from "./agentName.js";
 import { agentIsRunning } from "./agentRunning.js";
 import { projectBadgeIdentity } from "./environmentIdentity.js";
 import { agentStanding } from "./agentStanding.js";
@@ -61,6 +61,7 @@ function projectPlace(project) {
   return {
     projectKey: project.projectKey,
     entityId: conversationIdOf(project),
+    projectName: project.name,
     pinnedAgentId: project.projectRoster?.pinned_agent_id ?? null,
     page: { kind: "project", deviceId: project.deviceId, projectId: projectIdOf(project) },
   };
@@ -102,7 +103,7 @@ function chatRow({ place, agent, isProjectAgent }, projectFacts) {
     isProjectAgent,
     projectKey: place.projectKey,
     ...(projectFacts.get(place.projectKey) || { project: place.page.projectId, projectBadge: null }),
-    name: isProjectAgent && !agentName(agent) ? "Project Agent" : agentDisplayName(agent),
+    name: isProjectAgent ? projectAgentName(place.projectName, agent) : agentDisplayName(agent),
     route: conversationRoute({ ...place.page, agentId: agent.id }),
     unreadCount: conversationUnreadCount(agent),
     working: agentIsRunning(agent),

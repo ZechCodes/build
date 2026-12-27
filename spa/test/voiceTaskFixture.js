@@ -8,6 +8,7 @@ import { App } from "../src/appState.js";
 import { startAlertSync } from "../src/core/alertSync.js";
 import { alertsFor } from "../src/core/voiceAgent/alertRequests.js";
 import { deviceKey } from "../src/core/deviceKey.js";
+import { chatRowKey, taskConversationKey } from "../src/core/inboxConversations.js";
 import { writeCached } from "../src/core/localCache.js";
 import { dismissAllNotices } from "../src/core/notify.js";
 import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
@@ -15,7 +16,7 @@ import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 import { ownRequests, steadyCall } from "./voiceRequest.js";
 
-const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
+const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null, chat: null }));
 
 /** Opening a page changes the route, without drawing the page. */
 vi.mock("../src/app.js", async () => {
@@ -26,7 +27,8 @@ vi.mock("../src/core/taskFeed.js", async (original) => ({
   ...await original(), subscribeFeed: (listener) => { listener(world.feed); return () => {}; },
 }));
 vi.mock("../src/core/conversationHost.js", async (original) => ({
-  ...await original(), selectedConversationKey: () => null, subscribeConversation: () => () => {},
+  ...await original(), selectedConversationKey: () => world.chat?.key ?? null, selectedChatPlace: () => world.chat?.place ?? null,
+  subscribeConversation: () => () => {},
 }));
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({
   ...await original(), readVoiceSettings: async () => world.settings, watchVoiceSettings: () => () => {},
@@ -159,6 +161,7 @@ let unmount;
 let stopAlerts;
 beforeEach(() => {
   App.route = { name: "inbox" };
+  world.chat = null;
   world.feed = { devices: { [deviceId]: { listKnowledge: { projects: { present: true }, workspaces: { present: true } }, resolutionReady: true } },
     items: [], runs: [], workspaces: [], projects: [project] };
   world.settings = { enabled: true, revision: 1, provider: { deviceId }, shareAcrossDevices: false,
@@ -191,8 +194,8 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
-  const call = (name, args = {}) => ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() },
-    steadyCall(room && { fit: async (packed) => packed(room) }));
+  const call = (name, args = {}, controls = room && { fit: async (packed) => packed(room) }) =>
+    ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() }, steadyCall(controls));
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };
   call.heard = () => ({ heardAt });
@@ -206,11 +209,16 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   const tools = createToolDispatch({ handler: ownRequests(world.handler), signal: new AbortController().signal,
     isLive: () => true, isHeld: () => false, isRegistered: () => true });
   let replies = 0;
-  /** Calls the model makes in one reply, whose answers share its room. */
-  call.together = (...calls) => {
+  /** Makes calls of one reply of the model's, whose answers share its room. */
+  call.reply = () => {
     const responseId = `resp_${replies += 1}`;
-    return Promise.all(calls.map(([name, args], at) =>
-      tools.dispatch({ id: `${responseId}-${at}`, responseId, name, arguments: args, heardAt, spokenSince: performance.now() })));
+    let made = 0;
+    return (name, args = {}) => tools.dispatch({ id: `${responseId}-${made += 1}`, responseId, name, arguments: args,
+      heardAt, spokenSince: performance.now() });
+  };
+  call.together = (...calls) => {
+    const reply = call.reply();
+    return Promise.all(calls.map(([name, args]) => reply(name, args)));
   };
   return call;
 }
@@ -228,6 +236,14 @@ export const askedOf = ({ rows }) => rows.map(({ name, request }) => [name, requ
 
 /** The lists the app's pages and voice share. */
 export const voiceFeed = () => world.feed;
+
+/** The chat the user opened: an agent's by its ID, or a task's. */
+export const openAgentChat = (agentId, on = deviceId) => {
+  world.chat = { key: chatRowKey(deviceKey(on, "relay"), agentId), place: { kind: "agent", deviceId: on, agentId } };
+};
+export const openTaskChat = ({ task }, on = deviceId) => {
+  world.chat = { key: taskConversationKey({ projectKey: deviceKey(on, "relay"), taskId: task.id }), place: { kind: "task", deviceId: on, taskId: task.id } };
+};
 
 /** Every setting the user gave voice. */
 export const voiceSettings = () => world.settings;

@@ -271,7 +271,7 @@ it("says who is working, on what and where", async () => {
   const call = await voice();
   const { rows, total } = await call("list_agents", { status: "working" });
   expect(total).toBe(1);
-  expect(rows[0]).toMatchObject({ name: "Project agent for Harbor Site", status: "working", task: "#11 Fix the ferry times",
+  expect(rows[0]).toMatchObject({ name: "Harbor Site Bot", status: "working", task: "#11 Fix the ferry times",
     project: "Harbor Site", environment: "Harbor", device: "The Beast" });
 });
 
@@ -302,7 +302,7 @@ it("tells every project agent apart, and sends to the one that was named", async
   expect(new Set(rows.map(({ project, device }) => `${project} ${device}`)).size).toBe(6);
   expect(new Set(rows.map(({ id }) => id)).size).toBe(6);
   expect(await call("send_instruction", { agent: "Project agent for Relay Tools", text: "Run the tests" }))
-    .toEqual({ status: "delivered", sent_to: { agent: "Project agent for Relay Tools", project: "Relay Tools", device: "Goblin" } });
+    .toEqual({ status: "delivered", sent_to: { agent: "Relay Tools Bot", project: "Relay Tools", device: "Goblin" } });
   expect(world.sent).toEqual([{ agent: "agent-relay", body: "Run the tests" }]);
 });
 
@@ -357,7 +357,7 @@ it("sends to the chat on screen, right after the page changed", async () => {
   const call = await voice();
   openChat("lantern");
   await new Promise((done) => { setTimeout(done, 5); });
-  expect((await call("get_context")).agent).toMatchObject({ name: "Project agent for Lantern Notes" });
+  expect((await call("get_context")).agent).toMatchObject({ name: "Lantern Notes Bot" });
   expect(await call("send_instruction", { agent: "this agent", text: "Run the tests" })).toMatchObject({ sent_to: { project: "Lantern Notes" } });
   expect(world.sent).toEqual([{ agent: "agent-lantern", body: "Run the tests" }]);
 });

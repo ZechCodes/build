@@ -39,7 +39,7 @@ describe("inboxConversations chat rows", () => {
     });
     const coordinator = byKey(rows).get(chatKey("coordinator"));
     expect(coordinator).toMatchObject({
-      kind: "chat", name: "Project Agent", lastMessageMs: ms(T1),
+      kind: "chat", name: "Build Bot", lastMessageMs: ms(T1),
       route: { name: "project", deviceId: "device", projectId: "project-1", agent: "coordinator" },
     });
     expect(coordinator.detail).toBeUndefined();
@@ -191,7 +191,7 @@ it("keeps the same names as topics change across project and workspace chats", (
     const rows = inboxConversations(snapshot({ projectRoster, workspaceAgents: [
       agent("worker", { name: "Tracker", topic }), agent("unnamed", { ordinal: 2, topic }),
     ] }));
-    expect(rows.map(row => row.name)).toEqual(["Tracker", "Agent 2", "Project Agent", "Inbox UX"]);
+    expect(rows.map(row => row.name)).toEqual(["Tracker", "Agent 2", "Build Bot", "Inbox UX"]);
   }
 });
 
@@ -199,7 +199,7 @@ it("respects coordinator roles, explicit names and a missing project pin", () =>
   const projectNames = projectRoster => inboxConversations(snapshot({ workspaceAgents: [], projectRoster }))
     .map(row => row.name);
   const pin = agent("pin", { project_role: "coordinator", topic: "Ship dev changes" });
-  expect(projectNames({ agents: [pin] })).toEqual(["Project Agent"]);
+  expect(projectNames({ agents: [pin] })).toEqual(["Build Bot"]);
   expect(projectNames({ agents: [{ ...pin, name: "Release lead" }] })).toEqual(["Release lead"]);
   const worker = agent("worker", { ordinal: 1, topic: "Ship dev changes" });
   expect(projectNames({ pinned_agent_id: null, agents: [worker] })).toEqual(["Agent 1"]);

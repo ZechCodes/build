@@ -1,10 +1,11 @@
 import { alertOutcomeHtml } from "./alertOutcome.js";
+import { drawsAlert } from "./alertsDrawn.js";
 import { answerRowHtml, answerRows, interleaveAnswers } from "./alertReplies.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { replyExcerpt } from "./replyComposer.js";
 import { messageButtonsHtml } from "./copyButton.js";
-import { agentName } from "./agentName.js";
+import { agentName, projectAgentName } from "./agentName.js";
 import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
@@ -846,8 +847,11 @@ const UNTITLED_CONVERSATION = "Untitled conversation";
 /// its conversation carries. A name tells the reader which agent wrote; a topic
 /// tells them what that agent is on, and the name is the better answer to "who
 /// is this".
-const topicLabel = (reference) =>
-  agentName(reference) || String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
+function topicLabel(reference, agent) {
+  if (agentName(reference)) return agentName(reference);
+  if (agent?.project_role === "coordinator") return projectAgentName(reference.owner?.name, agent);
+  return String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
+}
 
 /// Where the other end of an agent-to-agent message lives: the page its owner
 /// is, and the conversation itself.
@@ -888,7 +892,7 @@ const senderChipHtml = (id, prefix) =>
 function conversationLinksHtml(reference, place, prefix, agentModels = {}) {
   const links = conversationLinks(reference, place);
   if (!links) return senderChipHtml(reference.id, prefix);
-  return `<a class="${prefix}-owner" href="${esc(links.ownerHref)}">${esc(links.name)}</a><span class="${prefix}-sep" aria-hidden="true"> › </span><a class="${prefix}-topic" href="${esc(links.topicHref)}"><span class="thread-agent-name">${esc(topicLabel(reference))}</span>${agentModelBadgeHtml(agentModels[reference.id])}</a>`;
+  return `<a class="${prefix}-owner" href="${esc(links.ownerHref)}">${esc(links.name)}</a><span class="${prefix}-sep" aria-hidden="true"> › </span><a class="${prefix}-topic" href="${esc(links.topicHref)}"><span class="thread-agent-name">${esc(topicLabel(reference, agentModels[reference.id]))}</span>${agentModelBadgeHtml(agentModels[reference.id])}</a>`;
 }
 
 /// Everything inside a message's card. Shared by the reader's own bubble and by
@@ -945,9 +949,9 @@ function replyContext(items, canReply, olderOnBridge) {
   return { canReply, olderOnBridge, firstSequence, replyTargets };
 }
 
-function messageActionsHtml(message, context) {
+function messageActionsHtml(message, context, written) {
   const canReply = context.canReply && message.sequence && !message.provisional && !message.retired_post_thread_id;
-  return messageButtonsHtml(isReaderMessage(message) ? "" : message.body, canReply ? message.id : null);
+  return messageButtonsHtml(isReaderMessage(message) ? "" : written, canReply ? message.id : null);
 }
 
 function messageReplyHtml(message, context) {
@@ -971,14 +975,14 @@ function messageCardHtml(message, agentLabel, context) {
   // The body IS the report: the agent's `done` summary, in markdown, which is
   // why no card of lists sits under it any more.
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  return `${messageActionsHtml(message, context)}
+  return `${messageActionsHtml(message, context, written)}
       ${messageReplyHtml(message, context)}
       ${outcomeMarkerHtml(message.outcome, agentLabel)}
       ${resolvedRevisionHtml(message)}
       ${anchorLabel(message.anchor)}
       ${messageContextHtml(message)}
       ${handedTaskHtml(message, context)}
-      ${body ? `<div class="thread-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
+      ${body ? `<div class="thread-body markdown"${drawsAlert(message.alert)}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
       ${messageAttachmentsHtml(message, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
       ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, live, offer, threadState)}
@@ -1079,7 +1083,7 @@ function sentMessageHtml(message, context) {
       ${timeHtml(message.created_at)}
     </div>
     ${sentPressHtml(key, bodyId, open, firstLine(body).trim())}
-    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageActionsHtml(message, context)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
+    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageActionsHtml(message, context, body)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
       ${attachmentsHtml(message.attachments, threadState)}
     </div>
   </article>`;

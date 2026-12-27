@@ -151,7 +151,7 @@ export function mountTaskChat(host, options) {
       deviceId: state.deviceId, projectId: state.projectId, domId,
       projectName: projectName(feed, state.projectKey), projectBadge: projectBadgeAt(feed, state.projectKey),
       deviceName: projectDeviceName(state, App.devices),
-      agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
+      agentGroups: groups, agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       replyIndex: commentReplyIndex(state.rows), canSeekComment: Boolean(state.cursor),
       taskFinished: isFinished(state.task), readOnly: readOnly(),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
@@ -273,11 +273,25 @@ export function mountTaskChat(host, options) {
     transcript.reachable();
   }
 
+  const historyReady = () => Boolean(state.task && (!state.partial || state.cursor));
+
+  async function waitForHistory() {
+    // Cached answers can be pressed before the task's timeline has painted.
+    await firstCachePaint;
+    if (state.disposed || historyReady()) return;
+    await firstRead;
+    if (!state.disposed && !historyReady()) await repaintTask({ detailChanged: false });
+  }
+
   /** Read earlier messages until the comment is among them. Null when a read
-   *  failed, which says so itself. */
+   *  failed or this visit no longer owns the jump. */
   async function readBackTo(commentId) {
     const held = () => state.rows.some((row) => row.key === commentId);
-    if (!state.cursor) return held();
+    if (!historyReady()) await waitForHistory();
+    if (state.disposed) return null;
+    if (held()) return true;
+    if (!historyReady()) return null;
+    if (!state.cursor) return false;
     const ended = await walkOlderPages({
       async readPage() {
         if (!await reads.readOlder(state.cursor)) return false;
@@ -286,7 +300,8 @@ export function mountTaskChat(host, options) {
       },
       reached: held, floor: () => state.cursor, hasOlder: () => Boolean(state.cursor), limit: Infinity,
     });
-    return ended === WALK.stopped ? null : held();
+    if (ended === WALK.exhausted) return false;
+    return ended === WALK.reached ? true : null;
   }
 
   function toggleRun(key) {
@@ -355,8 +370,8 @@ export function mountTaskChat(host, options) {
   outgoing.observe();
   paint();
   void paintColumnsFromCache();
-  void paintFromCache();
-  void reads.refreshForMount();
+  const firstCachePaint = paintFromCache();
+  const firstRead = reads.refreshForMount();
 
   return {
     /** The shell changed layout: same chat, the other header. */

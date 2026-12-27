@@ -8,6 +8,7 @@ import { inAlertOrder, isDetached, isOpen } from "./alertModel.js";
 import { endedUnseen, kindLabel } from "./alertPanelModel.js";
 import { alertLink } from "./alertSource.js";
 import { attentionAlertsOn, heldAlert, isResolving } from "./alertStore.js";
+import { drawsAlert } from "./alertsDrawn.js";
 import { alertPlain } from "./alertText.js";
 import { bubbleHtml, countAlerts } from "./attentionBubble.js";
 import { KEYED_LIST_ATTRIBUTE } from "./domPatch.js";
@@ -30,7 +31,7 @@ const titleHtml = (deviceId, alert) => {
   const number = alert.source?.kind === "task" && alert.source.number ? `#${alert.source.number} ` : "";
   return `${bubbleHtml(countAlerts([alert]), { className: "alert-mark", describe: () => kindLabel(alert) })}
     <span class="task-dashboard-title">${esc(number + (alert.title || ""))}</span>
-    <span class="task-dashboard-detail">${esc(alertPlain(deviceId, alert))}</span>`;
+    <span class="task-dashboard-detail"${drawsAlert(alert)}>${esc(alertPlain(deviceId, alert))}</span>`;
 };
 
 const linkedRowHtml = (deviceId, alert) => {

@@ -13,6 +13,7 @@
 // No DOM, no app imports — the wiring (core/inboxView.js) renders these, and
 // the row itself is painted by core/inbox.js with the rest.
 
+import { projectAgentName } from "./agentName.js";
 import { entityIdOf } from "./entityId.js";
 import { entryFactsText, GETTING_STARTED, PROJECT_AGENT } from "./inbox.js";
 import { agentsUnreadCount, freshestRosters, runningAgentCount, watchedAgentsRunning, watchedDescendantsUnread } from "./inboxRoster.js";
@@ -90,7 +91,7 @@ function pinnedAgent(project, row, agents) {
 
 function projectAgentIdentity(project, row, agents, projectName) {
   const pin = pinnedAgent(project, row, agents);
-  return { name: pin?.topic?.trim() || projectName, agentId: pin?.id ?? null };
+  return { name: pin?.topic?.trim() || projectName, title: projectAgentName(project.name, pin), agentId: pin?.id ?? null };
 }
 
 function toProjectAgentEntry(project, rows, rosterOf, taskUnreadOf) {
@@ -110,7 +111,6 @@ function toProjectAgentEntry(project, rows, rosterOf, taskUnreadOf) {
     projectKey: project.projectKey,
     project: name,
     ...projectAgentIdentity(project, row, agents, name),
-    title: "Project agent",
     entityId,
     state: agentState(unreadCount > 0 || descendantUnread, working),
     ownUnreadCount: agentUnread,

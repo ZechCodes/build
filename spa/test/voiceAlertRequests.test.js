@@ -6,7 +6,7 @@
 import { ask, askedOf, dialog, everyTransport, openPage, PERMISSIONS, press, taskBridge, voiceFeed, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
 import { expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
-import { readAlertRecord, writeAlerts } from "../src/core/alertCache.js";
+import { readAlertRecord, rememberAlertSupport, writeAlerts } from "../src/core/alertCache.js";
 import { alertDraft, noteOnAlertDraft } from "../src/core/alertDrafts.js";
 import { takeWantedAlert } from "../src/core/alertWanted.js";
 import { threadCacheAddress } from "../src/core/conversationCache.js";
@@ -414,6 +414,32 @@ it("counts what waits on the user the way the list does", async () => {
   await agentsListed();
   const call = await voiceOn(server);
   await expect(call("get_context")).resolves.toMatchObject({ requests_waiting_on_user: 3 });
+});
+
+it("says nothing of an ask on a device the user no longer shares", async () => {
+  const laptop = "laptop";
+  const held = { ...chatAsk(), id: "al-laptop", kind: "ask", state: "open", holder: { kind: "user" }, revision: 1,
+    created_at: "2026-12-24T08:00:00Z" };
+  voiceSettings().shareAcrossDevices = true;
+  const call = await voiceOn(taskBridge(retry(ask("tc-1", TRIES))));
+  App.devices = [...App.devices, { id: laptop, name: "Laptop" }];
+  await rememberAlertSupport(laptop, { alerts: { v1: true } });
+  await writeAlerts(laptop, [held]);
+  const { rows } = await vi.waitFor(async () => {
+    const listed = await call.thenUserSpeaks("list_requests");
+    expect(listed.rows).toHaveLength(2);
+    return listed;
+  });
+  const { id } = rows.find(({ request }) => request === DROP);
+
+  Object.assign(voiceSettings(), { shareAcrossDevices: false, revision: 2 });
+  await writeAlerts(laptop, [{ ...held, state: "answered", revision: 2,
+    resolution: { by: { kind: "user" }, at: "2026-12-24T09:00:00Z", text: "Yes, drop it." } }]);
+  for (const [tool, args] of [["read_task", { task: id }], ["open_request", { request: id }], ["answer_request", { request: id, text: "No." }]]) {
+    const refused = await call(tool, args);
+    expect(refused, tool).toMatchObject({ error: "request_unavailable" });
+    expect(JSON.stringify(refused), tool).not.toMatch(/answered|drop it/iu);
+  }
 });
 
 it("shows the whole instruction behind a selected option before sending its ID", async () => {

@@ -1,13 +1,13 @@
 // What counts as an update worth speaking, which ones have been said, and the
 // words for them. Everything here is read off cached tasks, conversations and
 // alerts.
-import { agentDisplayName } from "../agentName.js";
+import { agentDisplayName, projectAgentName } from "../agentName.js";
 import { isFailedReason } from "../agentRailModel.js";
 import { isAsk } from "../alertModel.js";
 import { bridgeTime } from "../bridgeClock.js";
 import { conversationUnreadCount } from "../conversationUnread.js";
 import { deviceKey } from "../deviceKey.js";
-import { projectRosterRows } from "../projectRosterFeed.js";
+import { cachedProjectPin, projectRosterRows } from "../projectRosterFeed.js";
 import { snoozeActive } from "../snooze.js";
 import { isPullRequestTask, taskStatus } from "../trackerModel.js";
 import { taskIsBlocked } from "../trackerTaskReadiness.js";
@@ -67,12 +67,17 @@ const agentChangedAt = (row, agent, reported) => isFailedReason(agent.unread_rea
 
 /** `view` is the device's own part of the feed. */
 export function agentUpdates(deviceId, view) {
+  const coordinators = new Map();
+  for (const project of view.projects || []) {
+    const pin = cachedProjectPin(project, view.items);
+    if (pin) coordinators.set(pin.id, projectAgentName(project.name, pin));
+  }
   return projectRosterRows(view).flatMap((row) => (row.agents || []).flatMap((agent) => {
     const kind = agentKinds[agent.unread_reason];
     if (!kind || !isCurrentReport(agent)) return [];
     const entity = agentEntity(deviceId, agent.id);
     const version = reportedAt(kind, agent);
-    return [{ entity, deviceId, agent: entity, kind, key: `${kind}:${entity}`, detail: agentDisplayName(agent),
+    return [{ entity, deviceId, agent: entity, kind, key: `${kind}:${entity}`, detail: coordinators.get(agent.id) || agentDisplayName(agent),
       version, changedAt: agentChangedAt(row, agent, version),
       // A failure sends no message, so the last one is not what it is about.
       ...(!isFailedReason(agent.unread_reason) && { item: messageItem(entity, agent.last_message_at) }),

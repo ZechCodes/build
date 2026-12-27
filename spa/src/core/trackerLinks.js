@@ -17,6 +17,8 @@
 //
 // No DOM, no app imports.
 
+import { cachedProjectPin } from "./projectRosterFeed.js";
+import { projectAgentName } from "./agentName.js";
 import { conversationRoute } from "./router.js";
 import { workspaceDisplayName } from "./workspaceModel.js";
 import { taskLinks } from "./trackerModel.js";
@@ -52,9 +54,9 @@ const branchRow = (branch, place) => ({
 /** A commit is shown, not linked: no surface is addressed by a bare hash. */
 const commitRow = (commit) => ({ kind: "commit", label: String(commit).slice(0, SHORT_HASH), title: commit, route: null });
 
-const isProjectConversation = (conversationId, place, feed) => {
+const projectConversation = (conversationId, place, feed) => {
   const project = (feed?.projects || []).find((candidate) => candidate.projectKey === place.projectKey);
-  return (project?.entity_id || project?.run_id) === conversationId;
+  return (project?.entity_id || project?.run_id) === conversationId ? project : null;
 };
 
 /** Which page a conversation owner belongs to. A workspace of this project
@@ -65,6 +67,8 @@ function conversationRow(conversationId, place, feed) {
   const workspace = workspacesOfProject(feed, place.projectKey).find(
     (candidate) => ownerOf(candidate) === conversationId,
   );
+  const project = projectConversation(conversationId, place, feed);
+  const label = workspace ? workspaceDisplayName(workspace) : projectAgentName(project?.name, cachedProjectPin(project, feed?.items));
   const page = {
     kind: workspace ? "workspace" : "project",
     projectId: place.projectId,
@@ -73,8 +77,8 @@ function conversationRow(conversationId, place, feed) {
   };
   return {
     kind: "conversation",
-    label: workspace ? `${workspaceDisplayName(workspace)} · conversation` : "Project agent · conversation",
-    route: workspace || isProjectConversation(conversationId, place, feed) ? conversationRoute(page) : null,
+    label: `${label} · conversation`,
+    route: workspace || project ? conversationRoute(page) : null,
   };
 }
 

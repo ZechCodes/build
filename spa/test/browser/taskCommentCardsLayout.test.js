@@ -23,8 +23,9 @@ function threadRecord() {
   const user = { kind: "user" };
   return { task, timeline: [
     comment("user", user, "Could we give the comments more room on a phone?"),
-    { ...answer.result.timeline[1], at: "2026-12-10T15:00:00Z", payload: { from: "ready", to: "in_progress" } },
     comment("agent", task.assignee, "I’ll put the author icon beside the name so the card can use the full column."),
+    // A reply directly under its parent omits the quote and its jump button.
+    { ...answer.result.timeline[1], at: "2026-12-10T15:00:00Z", payload: { from: "ready", to: "in_progress" } },
     comment("reply", user, "That also leaves more room for replies.", { reply_to: "tc-cards-agent" }),
   ] };
 }

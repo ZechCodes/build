@@ -424,6 +424,8 @@ const stagedConsumerExclusions = {};
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
+  // #717: cached coordinator labels in the rail and task list. Project rename
+  // confirms the roster through the existing fenced agent.list reader.
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
   // #425: alerts.list, by its literal name.
@@ -454,7 +456,7 @@ const sourceFingerprintParts = {
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
-  "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
+  "sheets/projectGeneral.js": ["bfa8e7c9", "7a86f7fb", "fc8f197f", "bb5df30a", "a3add707", "2bfdd2af", "0467e223", "2035393c"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
@@ -512,7 +514,7 @@ const sourceFingerprintParts = {
   // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
   // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
-  "core/agentRail.js": ["fed6fb86", "71f7359e", "1f2786af", "3f2ef1b8", "a3dd0e84", "adfffde2", "7318d129", "bbd58679"],
+  "core/agentRail.js": ["018ec442", "eb01cf09", "ee3ba4ba", "4011539b", "54dd6dc4", "4815ef6e", "958688a4", "8f88ac55"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -753,7 +755,8 @@ const sourceFingerprintParts = {
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
   // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
-  "core/shell.js": ["c3baece7", "12202f85", "2df83abb", "04f762ac", "bd7e4d3b", "1c7189d9", "b3244c2e", "35716c6e"],
+  // #2023: voice asks how much of the page the console takes, read from the page; no RPC, alias or producer edge changes.
+  "core/shell.js": ["89fe73cd", "24242cb4", "8e2d4088", "8e42e2d5", "16000579", "c90d586b", "6181c3c5", "1bdd3757"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
@@ -777,7 +780,8 @@ const sourceFingerprintParts = {
   // #467: passes the task chat navigate and the device's model catalog reads, as workspaceTasksTab.js does; context.rpc still reaches only the task chat.
   // #448: only the way in from the agents overview is gone; no RPC, alias or producer edge changes.
   // #1994: a file preview closes when another chat opens; no RPC, alias or producer edge changes.
-  "core/conversationHost.js": ["f8a53a11", "929edeec", "87def671", "b520f8d2", "69359c03", "428f6d68", "a6bb93f3", "de003f8a"],
+  // #2023: says which device, task or agent the open chat is, from what it already holds; no RPC, alias or producer edge changes.
+  "core/conversationHost.js": ["e3f4360b", "759c9b5e", "a360d511", "24e3b3ee", "41339d73", "caa7c00a", "ce3dfcc7", "511c1a6e"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
@@ -873,7 +877,7 @@ const sourceFingerprintParts = {
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
-  "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
+  "core/trackerTasksPane.js": ["019ca2d4", "096c7c88", "a1e6983c", "e30b7b30", "0a4c7a69", "2507f5f7", "f87ad84d", "23d8457d"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
   // #689: watches the chosen transcriber's settings and supplies its caller for live audio.
@@ -928,7 +932,8 @@ const sourceFingerprintParts = {
   // #1968: an empty list says what was searched; RPC call sites are unchanged.
   // #1976: fits each lookup to the room there is; RPC call sites are unchanged.
   // #1978: requests come from the alert cache where a device keeps one; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["f5390a56", "30d01c5d", "c1e97e6a", "6b21f693", "3681e3ee", "39b9aeb5", "4a30d494", "a074892b"],
+  // #2023: a lookup names the exact thing it is about, and its answer is made anew when given; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["3f254ca9", "5d700f8f", "d2b81a01", "6f33a64b", "d05b4036", "581b274f", "7d590189", "806668c9"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.

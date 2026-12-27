@@ -20,6 +20,7 @@ pub(super) struct TaskIdentityContext {
 struct LiveTaskLocation {
     owner: String,
     project_id: String,
+    coordinator_name: Option<String>,
     workspace_id: Option<String>,
     workspace_name: Option<String>,
     available: bool,
@@ -84,6 +85,7 @@ impl AppState {
         };
         Some(LiveTaskLocation {
             owner: owner.into(),
+            coordinator_name: self.coordinator_default(owner, agent),
             project_id: self
                 .projects
                 .project_id_of(owner)
@@ -97,6 +99,12 @@ impl AppState {
                         workspace.status == crate::workspace::WorkspaceStatus::Ready
                     })),
         })
+    }
+}
+
+impl super::read::TaskReadContext {
+    pub(in crate::app) fn coordinator_default(&self, id: &str) -> Option<&str> {
+        self.identities.live.get(id)?.coordinator_name.as_deref()
     }
 }
 
@@ -150,7 +158,9 @@ impl TaskIdentityContext {
         let rosters = ReadRosters::default();
         AppState::capture_identity_ids_with(task, ids, |id| {
             let known = rosters.known.get_or_init(|| self.stored_identities(source));
-            known.get(id).map(|durable| self.identity(id, durable))
+            known
+                .get(id)
+                .map(|durable| self.capture_identity(id, durable))
         });
     }
 
@@ -245,6 +255,18 @@ impl TaskIdentityContext {
     }
 
     pub(super) fn identity(&self, id: &str, durable: &TaskAgentIdentity) -> TaskAgentIdentity {
+        let mut identity = self.capture_identity(id, durable);
+        if identity.name.is_none() {
+            identity.name = self
+                .live
+                .get(id)
+                .and_then(|live| live.coordinator_name.clone());
+        }
+        identity
+    }
+
+    // Writers retain only the chosen name. Readers apply the current project label.
+    fn capture_identity(&self, id: &str, durable: &TaskAgentIdentity) -> TaskAgentIdentity {
         let mut identity = durable.clone();
         identity.available = self.live.get(id).is_some_and(|live| live.available);
         if let Some(live) = self.live.get(id) {

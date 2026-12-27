@@ -211,8 +211,8 @@ export function mountTasksPane(host, options) {
   const labelsOfAgents = () => agentLabels(groups());
   /** What every row on this tab names an actor from: the project's agents, and
    *  the project itself, whose name and badge its own agent has (#63). */
-  const reading = () => ({
-    agentLabels: labelsOfAgents(),
+  const reading = (agentGroups = groups()) => ({
+    agentGroups, agentLabels: agentLabels(agentGroups),
     projectName: projectName(state.feed(), state.projectKey),
     projectBadge: projectBadgeAt(state.feed(), state.projectKey),
   });
@@ -393,7 +393,6 @@ export function mountTasksPane(host, options) {
     needsYouRows: keepsAlerts(state.deviceId) ? needsYouRows : null,
     deviceId: state.deviceId,
     projectId: state.projectId,
-    agentGroups: groups(),
     agentModels: agentModelsFromFeed(state.feed(), state.projectKey),
     workspaces: (state.feed()?.workspaces || []).filter((workspace) => workspace.projectKey === state.projectKey),
     ...reading(),

@@ -48,6 +48,16 @@ it("answers a short lookup at once", async () => {
   expect(short.answer).toEqual(packedList(rows(3)));
 });
 
+it("leaves room for the most calls a reply can have when the first one is a long lookup", async () => {
+  const context = call(list(rows(60)));
+  await pass(1);
+  const receipts = Array.from({ length: 7 }, (_, at) => call(change({ status: "queued", number: at, note: "x".repeat(280) }, 400)));
+  await pass(600);
+  expect(receipts.every(({ answer }) => bytesAsRead(answer) >= 318)).toBe(true);
+  expect(context.answer.total).toBe(60);
+  expect(together(answersOf([context, ...receipts]))).toBeLessThanOrEqual(ROOM);
+});
+
 it.each(["Harbor", "灯台の修理計画", "מגדלור הנמל", "ท่าเรือประภาคาร", "🗼🚢⚓"])("shares the room between six long lists of names like %s", async (name) => {
   const calls = Array.from({ length: 6 }, () => call(list(rows(300, name))));
   await pass(200);

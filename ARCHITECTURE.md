@@ -2019,7 +2019,36 @@ the user's press, or another call with its ID or exact name. `get_context` count
 the tasks waiting on the user and names as many of them as fit, as
 `waiting_tasks`. Where every device keeps alerts it also counts the requests
 (`requests_waiting_on_user`), and names the agents asking in their own chats, as
-`waiting_agents`. `send_instruction`
+`waiting_agents`.
+
+`get_context` also says what stands on the screen, from what the app holds, with
+no request to a device. `screen.js` gives `chat_panel` (an agent's chat, a task's
+chat or the project thread), `workspace_area` (the page by the name the user sees,
+what it belongs to, and the open file, commit or revision) and `in_front`: a
+phone shows one of the two, and the other is `open_behind`. A new route needs a
+row in its `PAGES` table. `screenQuestions.js` lists the open asks drawn there as
+`questions_on_screen`: at most five, newest first. Only what the user can see
+counts: the card the alert panel shows while it is unfolded, a message or comment
+in view, a row under Needs you, and a sub-task's question in its parent's strip.
+The panel's other cards and a folded panel are only part of
+`requests_waiting_on_user`. Whatever draws an alert's words marks the element
+that holds only them, not the row or card around it, with the alert's ID.
+`alertsDrawn.js` finds every mark in sight in one look at a pane, so a new way
+to show alerts needs only the mark. Voice's
+answer is made from what is asked and drawn when it is given, after any approval
+and any wait for room, and only the questions in it count as told. The questions
+come before the tasks waiting elsewhere, up to 2 KiB together. One over that, or
+too long to be given whole anywhere else, is cut and marked `request_cut`, while
+its options always come whole. A place on a device that `shareAcrossDevices`
+keeps back is only `{ hidden: true }`, and its questions are left out. Where a
+bridge keeps no alerts the field is missing, because knowing would take a
+request. Being told of a question neither answers it nor marks it as read, and
+one the user has not had time to hear is still refused as `request_not_heard`.
+File contents, terminal output and diffs are never part of the answer. The page
+shows no “Looked up” notice for it (`reportDone: false`), because voice reads it
+before each request. Its permission is that of any other lookup.
+
+`send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user
 was speaking. If the open chat changed between then and the call, nothing is sent
 and the model is told to ask which of the two is meant (`open_chat_changed`). The
@@ -8558,6 +8587,21 @@ after a queued greeting. Stale source writes refuse instead of following a move.
 
 ### Project agents and rosters
 
+A project's pinned coordinator uses its chosen name when present. Otherwise
+the bridge derives the full project name plus ` Bot` at read time
+(`project_roster::coordinator_name`). It collapses whitespace, keeps an
+existing final word “Bot” in any case, and uses “Project agent” for an empty
+project name. The 24-character limit applies only to chosen names. The
+roster and durable task identities retain only chosen names, so a project
+rename changes the default and reading a new coordinator leaves it untouched.
+Outgoing messages capture the sender's name at send time.
+
+The SPA uses `projectAgentName` in `agentName.js` for older cached rows.
+The Inbox, rail, task actors, mentions and voice directory identify the pin
+separately from its workers. Voice also accepts “the Build agent” and
+“Build's project agent” for Build Bot. A role shared by multiple agents
+still requires disambiguation.
+
 The Agents menu lists the project's protected agent and its workers, with
 unwatched workers under Show background agents. Choosing an agent that goes with
 the open page only changes the chat: the page is not left, so its scroll, tabs
@@ -10766,9 +10810,8 @@ shape into the other, so a reversal starts from the current shape.
 
 The Inbox (#1610) shows one conversation row per agent chat or task at
 Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
-project and workspace rosters. Chat rows use the saved agent name, with
-`Project Agent` for an unnamed coordinator and the usual agent label for
-other unnamed agents. Topic changes leave the heading stable.
+project and workspace rosters. Chat rows use the agent name, with the project-based
+default for an unnamed coordinator and the usual ordinal for other unnamed agents. Topic changes leave the heading stable.
 `watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest sent message
 (`last_message_at`) or task comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group
@@ -11342,5 +11385,6 @@ in `spa/test/setup/`. `spa/eslint.config.js` has one rule for `src/`,
 | Change transport or ICE | `bridge/src/rtc.rs`, `bridge/src/rtc/policy.rs`, `spa/src/core/peerLink.js`, `spa/src/connection.js` |
 | Trace an upload refused with `overloaded` | the bridge log line `http_admission_refused` from `bridge/src/http/runtime/admission.rs`; the limits and the large-call wait in `bridge/src/http/limits.rs`; the disconnect watch in `bridge/src/http/listener/peer_close.rs`; the SPA order and resend in `spa/src/core/httpLargeCalls.js` |
 | Trace terminal WSS admission or output | `bridge/src/http/runtime/terminal_tickets.rs`, `bridge/src/http/runtime/terminal.rs` and `terminal/`, `bridge/src/http/terminal_upgrade.rs`, `bridge/src/http/listener/write_progress.rs`, `bridge/src/execution/session/snapshots.rs` and the [v1 fixture](fixtures/api/http/terminal-websocket-v1.json) |
+| Measure how useful voice is, or compare two versions of it | `scripts/voice-evaluation/README.md`: requests in `cases/`, asked through the real app and bridge with a made-up account; scored in `scoring.py` |
 | Trace voice in the desktop app | `spa/src/core/httpDesktopVoice.js`, `spa/src/core/voiceAgent/wss.js`, `desktop/src/preload.cjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/bridge-http-voice.mjs`; the real-app run is under Terminal WSS qualification in `scripts/bridge-http-qualification/README.md` |
 | Trace terminal selection, pane recovery or native retirement | `spa/src/core/httpSession.js`, `spa/src/core/terminalPeerLinks.js`, `spa/src/terminal/webSocketSession.js`, `spa/src/terminal/webSocketBinding.js`, `spa/src/core/terminalWebSocket.js`, `desktop/src/bridge-http-terminal.mjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/main.mjs` |

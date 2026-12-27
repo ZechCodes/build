@@ -12,6 +12,7 @@ import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
 import { nearNames } from "./resolve.js";
+import { targetIdentity } from "./targetIds.js";
 import { chatRequestReading, taskReading, withComments } from "./taskReading.js";
 import { taskTitle } from "./voiceRows.js";
 
@@ -86,13 +87,15 @@ function answerWithin(found, limit) {
   return bytesAsRead(answer) <= limit ? answer : NO_ROOM;
 }
 
-/** `load` finds an answer, or a function that makes one within so many bytes.
+/** `load` finds an answer, or a function that makes one within so many bytes. It
+ * makes it anew when the answer is given, as things can change while that waits.
  * `onShared` in the answer runs once voice is really given the rest of it. */
 const lookedUp = (title, target, load) => ({
   title, target, execute: async (commit, fit = onItsOwn) => {
     const found = await load(commit);
-    const { onShared, ...answer } = await fit((limit) => answerWithin(found, limit));
+    const room = bytesAsRead(await fit((limit) => answerWithin(found, limit)));
     return commit(() => {
+      const { onShared, ...answer } = answerWithin(found, room);
       onShared?.();
       return answer;
     });
@@ -165,8 +168,8 @@ function findTasks(args, directory, lifetime) {
   const found = number && args.project ? directory.resolve(args.project, ["projects"], { orOpen: true }) : {};
   if (!found.row) return listPlan("Find tasks", "tasks", args, directory);
   const project = found.row;
-  return { ...lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit)),
-    revalidate: () => directory.currentRow(project) };
+  return planFor(found, directory, () =>
+    lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit)));
 }
 
 const UNREAD_REQUESTS = "Rows without a request are waiting on the user too, but Build could not read what they ask.";
@@ -228,7 +231,9 @@ async function readTask(args, directory, lifetime) {
 const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args, directory);
 
 export const READ_TOOL_PLANS = {
-  get_context: (_, directory) => lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory)),
+  // Voice reads this before each request, so the page doesn't say each time that it did.
+  get_context: (_, directory) => ({ reportDone: false,
+    ...lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory)) }),
   list_devices: listOf("List Build devices", "devices"),
   list_environments: listOf("List environments", "environments"),
   list_projects: listOf("List projects", "projects"),
@@ -247,8 +252,9 @@ export const READ_TOOL_PLANS = {
 
 const withTarget = (value, directory, kinds, plan) => planFor(directory.resolve(value, kinds, { orOpen: true }), directory, plan);
 
-function planFor(found, directory, plan) {
-  return found.row ? { ...plan(found.row), revalidate: () => directory.currentRow(found.row) } : directory.refuse(found);
+/** `identity` is the exact thing it is about, as two can have the same name. */
+function planFor({ row, ...found }, directory, plan) {
+  return row ? { ...plan(row), identity: targetIdentity(row), revalidate: () => directory.currentRow(row) } : directory.refuse(found);
 }
 
 export function sameOpenAsk(detail, request) {

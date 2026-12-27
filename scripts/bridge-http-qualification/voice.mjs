@@ -53,7 +53,7 @@ try {
   assert.deepEqual(pageErrors, [], "no uncaught page errors");
 } catch (error) {
   await page.screenshot({ path: resolve(runDir, "voice-failure.png") }).catch(() => {});
-  console.error(await page.locator("#toolbar").innerText().catch(() => ""));
+  console.error(await page.locator("#voice-desktop").innerText().catch(() => ""));
   console.error("page errors:", JSON.stringify(pageErrors));
   throw error;
 } finally {
@@ -204,11 +204,11 @@ async function chooseDevice() {
 }
 
 async function startVoice() {
-  await page.click('#toolbar [data-voice-action="start"]');
+  await page.click('#voice-desktop [data-voice-action="start"]');
   const dialog = page.getByRole("dialog", { name: "Start voice" });
   assert.equal(await dialog.getByRole("button", { name: "End the other session and start here" }).count(), 0);
   await dialog.getByRole("button", { name: "Start voice" }).click();
-  await page.locator('#toolbar .voice-active[data-connection="live"]').waitFor({ timeout: 15_000 });
+  await page.locator('#voice-desktop .voice-active[data-connection="live"]').waitFor({ timeout: 15_000 });
 }
 
 async function conversation() {
@@ -219,7 +219,7 @@ async function conversation() {
 
   const talkedOver = await providerEvent("speaking", { session: 1, turn: 1 });
   await speakersBecome(true, talkedOver.at);
-  await page.locator('#toolbar .voice-active[data-playing="true"]').waitFor();
+  await page.locator('#voice-desktop .voice-active[data-playing="true"]').waitFor();
   await page.screenshot({ path: resolve(runDir, "voice-live.png") });
   const truncated = await providerEvent("truncated", { session: 1, item: "item-1" });
   await assertCut("talking over the reply", truncated.at, 2);
@@ -252,7 +252,7 @@ async function staysLiveThroughRenewal() {
   await until("a session renewal while voice was live", () => requests.find((request) =>
     request.at > at && request.method === "PATCH" && request.path.startsWith("/v1/sessions/") && request.status === 200), 45_000);
   await page.waitForTimeout(500);
-  assert.equal(await page.locator('#toolbar .voice-active[data-connection="live"]').count(), 1);
+  assert.equal(await page.locator('#voice-desktop .voice-active[data-connection="live"]').count(), 1);
   assert.equal((await providerEvents()).some(({ event }) => event === "closed"), false);
   console.log("PASS voice stayed live through a session renewal");
 }
@@ -261,7 +261,7 @@ async function staysLiveThroughRenewal() {
 async function staysLivePastTheLease() {
   const { at } = await providerEvent("opened", { session: 1 });
   await until("three leases of live voice", () => Date.now() - at > 30_000, 32_000);
-  assert.equal(await page.locator('#toolbar .voice-active[data-connection="live"]').count(), 1);
+  assert.equal(await page.locator('#voice-desktop .voice-active[data-connection="live"]').count(), 1);
   assert.equal((await providerEvents()).some(({ event }) => event === "closed"), false);
   console.log("PASS voice stayed live well past the bridge's lease");
 }
@@ -279,10 +279,10 @@ async function onlyTheVoiceChannelCarriedAudio() {
 }
 
 async function stopFreesTheSession(session) {
-  await page.click('#toolbar [data-voice-action="stop"]');
+  await page.click('#voice-desktop [data-voice-action="stop"]');
   const { frames } = await providerEvent("closed", { session });
   assert.ok(frames > 0);
-  await page.locator('#toolbar [data-voice-action="start"]:not([disabled])').waitFor();
+  await page.locator('#voice-desktop [data-voice-action="start"]:not([disabled])').waitFor();
   assert.equal((await providerEvents()).some(({ event }) => event === "script_failed"), false);
   console.log(`PASS Stop freed voice session ${session}`);
 }

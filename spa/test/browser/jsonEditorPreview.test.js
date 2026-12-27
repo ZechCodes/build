@@ -9,7 +9,7 @@ const source = path => readFileSync(new URL(`../../../bridge/runtime/pages/${pat
 it("edits typed values in the preview's sample file and sees changes from elsewhere", () => withLayoutPage(async ({ page }) => {
   const editor = name => source(`json-editor/${name}`);
   const data = {
-    title: "Settings", runtime: source("runtime.js"), base: source("base.css"),
+    title: "JSON editor", runtime: source("runtime.js"), base: source("base.css"),
     document: `<!doctype html><head><!--build:page-runtime--><style>${editor("style.css")}</style></head>
       <body>${editor("index.html")}<script>${editor("page.js")}</script></body>`,
   };

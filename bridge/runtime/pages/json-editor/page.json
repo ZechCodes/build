@@ -1,7 +1,7 @@
 {
   "api": 1,
   "id": "json-editor",
-  "title": "Settings",
+  "title": "JSON editor",
   "icon": "list",
   "html": "index.html",
   "styles": ["style.css"],

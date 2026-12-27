@@ -117,3 +117,12 @@ it("hears of presses from its page alone, on the first line it is given", async 
   [reporter, ...refused].forEach((port) => port.close());
   delete navigator.userActivation;
 });
+
+it("carries the current contents of a conflicting save across the port", async () => {
+  const port = hello(pageWindow());
+  const current = { text: "agent", revision: "two" };
+  answer.mockRejectedValueOnce(Object.assign(new Error("Changed"), { code: "CONFLICT", current }));
+  const reply = heard(port);
+  port.postMessage({ id: 9, method: "files.write", params: { path: "test", text: "mine", revision: "one" } });
+  expect(await reply).toEqual({ id: 9, error: "Changed", code: "CONFLICT", current });
+});

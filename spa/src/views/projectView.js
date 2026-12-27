@@ -88,13 +88,14 @@ const paneClass = (tab) => ({ files: "project-files-page", changes: "project-cha
 
 /** A project's page follows its own records; a feed repaint leaves it be. */
 function paintPage(state, pane) {
-  if (state.projectPage) return;
+  if (state.projectPage) return state.projectPage.feedMoved();
   pane.className = paneClass(state.tab);
   const { projectId } = state.route;
   const { deviceId } = state.context;
   state.projectPage = mountProjectPage(pane, {
     place: { deviceId, projectId }, pageId: placeOfTab(state.tab).pageId, go,
     name: () => state.page.name,
+    workspaces: () => state.page.workspaceListPresent ? state.feed.workspaces : undefined,
     feed: () => state.feed || {},
     project: () => projectChoices(state.feed?.projects, App.devices)
       .find((choice) => choice.deviceId === deviceId && choice.projectId === projectId),

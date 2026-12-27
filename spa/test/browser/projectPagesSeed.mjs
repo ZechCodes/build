@@ -35,6 +35,25 @@ export async function connectDevice(page, stage) {
       },
       "tasks.create": (params) => ({ task: { ...params, id: "task-new", number: 9 } }),
     };
+    if (stage.textFiles) {
+      const read = ({ path }) => {
+        const text = stage.textFiles[path];
+        if (text == null) throw new Error("No such file or directory");
+        const content_b64 = btoa(Array.from(new TextEncoder().encode(text), byte => String.fromCharCode(byte)).join(""));
+        return { content_b64, revision: content_b64, editable: true };
+      };
+      answers["fs.read"] = read;
+      answers["fs.write"] = (params) => {
+        if (params.expected_revision !== read(params).revision) throw new Error("revision conflict: file changed");
+        stage.textFiles[params.path] = atob(params.content_b64);
+        return read(params);
+      };
+      answers["fs.tree"] = ({ path }) => ({
+        entries: Object.keys(stage.textFiles).filter(name => name.startsWith(path + "/"))
+          .map(name => ({ name: name.slice(path.length + 1), kind: "file" })),
+      });
+      methods.push("fs.read", "fs.write", "fs.tree");
+    }
     const call = async (method, params) => {
       window.__calls.push({ method, params });
       const answer = answers[method]?.(params);
@@ -63,7 +82,7 @@ export const publish = (page, stage) => page.evaluate((stage) => {
 export async function openProject(page, basePath, stage, { theme = "light", hash = PROJECT } = {}) {
   await openProjectDashboard(page, basePath, {
     theme, hash,
-    added: { contexts: "src/core/deviceContexts.js", voice: "src/core/voiceAgent/controls.js", pageEvents: "src/core/projectPages/events.js" },
+    added: { fileEvents: "src/core/changeEvents.js", contexts: "src/core/deviceContexts.js", voice: "src/core/voiceAgent/controls.js", pageEvents: "src/core/projectPages/events.js" },
     beforeApp: async () => {
       await serveHtmlPreviewShell(page);
       await connectDevice(page, stage);

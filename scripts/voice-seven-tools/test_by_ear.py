@@ -149,6 +149,15 @@ class Conversations(Conversation):
         self.assertNotIn("Relay fixer", [arguments["agent"] for _, arguments in self.called()])
         self.assertEqual(self.helpers.spoken[1:], ["Do you mean Relay fixer or Relay faxer?"])
 
+    async def test_a_lookup_does_not_pick_one_either(self):
+        faxer = {**FIXER, "id": "agent-3", "name": "Relay faxer"}
+        self.known([FIXER, faxer])
+        self.answers["status"] = {"error": "no_exact_match", "choices": [FIXER, {**faxer, "name": "Harbor Site"}]}
+        self.replies["What is really"] = 'read("Really fixer")'
+        await self.ask("What is really fixer doing?")
+        self.assertEqual(self.called(), [("status", {"name": "really fixer"})])
+        self.assertEqual(self.helpers.spoken[1:], ["Do you mean Relay fixer or Relay faxer?"])
+
     async def test_build_may_know_an_agent_that_is_new(self):
         self.known([FIXER, {**FIXER, "id": "agent-3", "name": "Relay faxer"}])
         self.replies["Tell Relay mixer"] = 'send("Relay mixer", "The relay is down.")'

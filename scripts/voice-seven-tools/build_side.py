@@ -220,6 +220,7 @@ def brief(answer, offset=0):
 
 
 class Side:
+    several = staticmethod(lambda name: False)  # Whether several of the user's agents sound like a name, so that none is picked.
     project_alone = True  # Whether a message to a project's name goes to its agent. Only so if the user called the agent that.
 
     def __init__(self, use):
@@ -276,11 +277,13 @@ class Side:
         own = name and unknown(answer) and (self.project_agent(name, by_project=key == "agent", near=True) or await self.open_projects_agent(name))
         if own:
             answer = await self.use(called, {key: own, **more})
-        pick = name and (await self.in_open_project(answer) or unknown(answer) and closest(name, answer.get("choices", [])))
+        pick = name and (await self.in_open_project(answer) or unknown(answer) and self.clearly_meant(name, answer.get("choices", [])))
         if not pick:
             return answer
         answer = await self.use(called, {key: pick["id"], **more})
         return answer if "error" in answer else {"name": pick["name"], **({"device": pick["device"]} if "device" in pick else {}), **answer}
+
+    def clearly_meant(self, name, choices): return None if self.several(name) else closest(name, choices)
 
     async def in_open_project(self, answer):
         """The only one of several things with the same name that is in the project open on screen."""
@@ -483,7 +486,7 @@ class Side:
         if own:
             name, answer = own, await self.use("status", {"name": own})
         choices = fitting(answer.get("choices"))
-        pick = closest(name, choices) if unknown(answer) else await self.in_open_project({**answer, "choices": choices})
+        pick = self.clearly_meant(name, choices) if unknown(answer) else await self.in_open_project({**answer, "choices": choices})
         return pick["id"] if pick and (unknown(answer) or identity(pick["id"]) != "project") else name
 
     async def opened(self, name, kind):

@@ -840,7 +840,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         begun = time.monotonic()
         side = self.side.with_use(functools.partial(self.use, call))
         name = str((call.arguments or {}).get(NAMED.get(call.name), ""))
-        side.project_alone = self.may_be_a_project(call, name)
+        side.project_alone, side.several = self.may_be_a_project(call, name), lambda name: len(self.known.meant(name)) > 1
         result = self.still_ambiguous(call) or self.fits_several(call, name) or await side.do(call.name, call.arguments)
         if unknown(result): result = self.near(call, name, result)
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))

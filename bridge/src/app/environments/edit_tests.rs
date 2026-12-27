@@ -537,8 +537,9 @@ fn environment_sync_status_survives_project_configuration() {
 #[test]
 fn project_bot_name_follows_project_until_explicitly_named() {
     let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("state")).unwrap();
     let mut app = fixture(root.path())
-        .with_task_store(root.path().join("store"))
+        .with_task_store(root.path().join("state").join("store"))
         .unwrap();
     let project = json!({"project_id":"proj-1"});
     let conversation = ok(&mut app, "project.ensure_conversation", project);

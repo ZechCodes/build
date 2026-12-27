@@ -51,12 +51,13 @@ In the Dory mode only words start a turn, never noise. Dory begins at the first 
 message or change waits for 1.6 seconds of quiet. Muting, or letting go of a button held to talk, means "I've finished", never
 "cancel": it is quiet like any other, so what was asked is answered and what was to be sent is sent. That also makes it harmless
 when a phone's filter gives pure silence in the middle of a sentence. Only a request that stops in the middle of a phrase ("tell
-Mira to") is dropped, with two soft falling notes. `CUT_OFF` in `chime.py` turns those notes off, for when the app has its own
-sounds for muting. Two rising notes say once, at the start, that the user can talk. If Parakeet falls more than 5 seconds behind,
-what it missed is dropped along with the request it belonged to, and Dory asks for it again; the conversation ends if it hasn't
-caught up 10 seconds later. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been
-heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working, the conversation ends. Choosing the
-mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
+Mira to") is dropped, without a sound, because the app plays its own on every mute. `CUT_OFF` in `chime.py` turns on two soft
+falling notes, for an app that doesn't. Two rising notes say once, at the start, that the user can talk. If Parakeet falls more
+than 5 seconds behind, what it missed is dropped along with the request it belonged to, and Dory asks for it again; the
+conversation ends if it hasn't caught up 10 seconds later. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how
+much was heard. If nothing has been heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working,
+the conversation ends. Choosing the mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one
+frees it.
 
 Parakeet also writes down what a TV says. So sound that goes on for 12 seconds without a real pause, at less than about a third of
 the user's loudness, is held back. What stands by itself between two pauses, such as a whisper, goes through a second late. How loud

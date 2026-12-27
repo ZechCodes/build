@@ -354,6 +354,12 @@ class DoryModeTest(Conversation):
         await self.ask("Is number 212 finished?")
         self.assertNotIn("find_tasks", [name for name, given in self.called() if "status" in given or "device" in given])
 
+    async def test_saying_that_it_searches_is_not_enough(self):
+        self.replies |= {"Santa Relay": "Searching for Santa Relay.", "called no tool": 'search("agent", "Santa Relay")', "Result of search": "Nobody has that name."}
+        await self.ask("Has Santa Relay fix or that the relay is down.")
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual((self.facts("corrected"), self.helpers.spoken), ([{"why": "promised"}], ["Searching for Santa Relay.", "Nobody has that name."]))
+
     async def test_an_unreadable_call_is_handed_back(self):
         self.replies |= {"Who is working": 'search("agent", status="working)', "could not be read": "Sorry, I can't look that up."}
         await self.ask("Who is working?")
@@ -739,7 +745,8 @@ class DoryModeTest(Conversation):
         await self.until(self.changes)
         self.assertEqual((self.chimes(), "Tell Paper Mill to run the tests" in self.remembered()), (0, True))
 
-    async def test_a_request_that_a_mute_cuts_off_is_dropped_with_two_notes(self):
+    @mock.patch.object(chime, "CUT_OFF", True)
+    async def test_a_request_that_a_mute_cuts_off_can_be_dropped_with_two_notes(self):
         self.message()
         self.replies["Result of open"] = "Open what?"
         for words in ("Tell Paper Mill to", "Tell Paper Mill to run the", "Open the"):
@@ -754,13 +761,13 @@ class DoryModeTest(Conversation):
         self.assertEqual(self.sounds(), [chime.FALLING] * 3)  # And no reply.
         self.assertEqual([facts["came_of"] for facts in self.facts("opened")], ["cut_off"] * 3)
 
-    async def test_the_two_notes_can_be_turned_off(self):
+    async def test_a_request_that_a_mute_cuts_off_is_dropped_without_a_sound(self):
+        """The app has played its own."""
         self.message()
-        with mock.patch.object(chime, "CUT_OFF", False):
-            await self.hear("Tell Paper Mill to", True)
-            await self.closes_after(0)
-            await self.until(lambda: self.count("cut_off"))
-            await asyncio.sleep(.2)
+        await self.hear("Tell Paper Mill to", True)
+        await self.closes_after(0)
+        await self.until(lambda: self.count("cut_off"))
+        await asyncio.sleep(.2)
         self.assertEqual((self.sounds(), self.changes()), ([], []))
 
     async def test_silence_from_the_phone_in_the_middle_of_a_sentence_costs_nothing(self):
@@ -790,6 +797,7 @@ class DoryModeTest(Conversation):
             await asyncio.sleep(.05)
         self.assertEqual((self.count("chimed"), self.count("interrupted"), self.playing()), (0, 0, True))
 
+    @mock.patch.object(chime, "CUT_OFF", True)
     async def test_the_notes_are_not_a_reply(self):
         self.replies |= {"garden gnome": "Do you mean Garden Gate?", "Yes": "Fine.", "The other": "Hm."}
         await self.ask("Look at garden gnome.")

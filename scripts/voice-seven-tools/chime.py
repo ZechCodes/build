@@ -3,7 +3,7 @@ import array, math
 
 from line import RATE
 
-CUT_OFF = True         # Play the falling notes. The app is going to play its own whenever the user mutes; then this is False.
+CUT_OFF = False        # Play the falling notes. The app plays its own whenever the user mutes, so this is only for an app without them.
 LOW, HIGH = 494.0, 659.3   # Hertz.
 STEP = .13             # Seconds from one note to the next.
 LASTS = .32   # Whole blocks of 40 ms.

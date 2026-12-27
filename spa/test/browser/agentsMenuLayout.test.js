@@ -245,7 +245,10 @@ for (const { name, ...viewport } of devices) {
     const alerts = [alertOf({ place: { project_id: "build", workspace_id: "current", agent_id: "builder" } }),
       alertOf({ kind: "update", place: { project_id: "build", workspace_id: "busy", agent_id: "tester" } })];
     for (const theme of ["dark", "light"]) await withMenu(async (page, menu, basePath) => {
-      await seedNavigationAgents(page, { fields: { current: { name: "A workspace name that is far too long for this menu" } } });
+      await seedNavigationAgents(page, {
+        fields: { current: { name: "A workspace name that is far too long for this menu" } },
+        rosters: { current: [{ id: "builder", name: "Builder", ageMinutes: 90, working: true, unread_count: 1234 }] },
+      });
       await loadBrowserModules(page, alertModules, basePath);
       await page.evaluate(async (alerts) => {
         const { alertCache } = window.__layoutModules;
@@ -253,7 +256,7 @@ for (const { name, ...viewport } of devices) {
         await alertCache.writeOpenAlerts("nav-device", { alerts, revision: 1 });
       }, alerts);
       const badges = menu.popup.locator(".tbmenu-list .badge");
-      await expect.poll(() => badges.allTextContents()).toEqual(["?", "?", "!", "!"]);
+      await expect.poll(() => badges.allTextContents()).toEqual(["?99+", "?1234", "!", "!"]);
       const row = menu.popup.locator(".tb-workspace-group.current");
       const boxes = await Promise.all([".mt", ".badge", ".tb-current", ".tb-agent-counts", "[data-new-agent]", "[data-workspace]"]
         .map((part) => row.locator(part).boundingBox()));

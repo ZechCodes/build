@@ -67,8 +67,12 @@
 .tb-agent-counts > span + span { padding-left:5px; border-left:1px solid var(--line3); background:var(--hover); color:var(--dim); }
 .tb-workspace-icon { display:flex; flex:none; color:var(--dim); }
 .tb-current { display:flex; flex:none; align-items:center; gap:5px; color:var(--accent); font-size:11px; }
-/* The narrowest phones leave the word to screen readers and the room to the name. */
+/* Keep the name legible beside a full pill and both roster counts, while
+   preserving the action buttons' touch targets. */
 @media (max-width:360px) {
+  .tb-workspace-group, .tb-workspace-group .mi-line { gap:4px; }
+  .tb-workspace-group > .badge { padding-inline:3px; gap:2px; }
+  .tb-agent-counts > span { padding-inline:4px; }
   .tb-current-word { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 }
 .tb-row-icon {

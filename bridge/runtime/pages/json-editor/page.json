@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "json-editor",
+  "title": "Settings",
+  "icon": "list",
+  "html": "index.html",
+  "styles": ["style.css"],
+  "scripts": ["page.js"]
+}

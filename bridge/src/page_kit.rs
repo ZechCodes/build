@@ -40,9 +40,10 @@ macro_rules! template {
 
 const STARTER: Template = template!("starter");
 const ASSETS: Template = template!("assets");
+const JSON_EDITOR: Template = template!("json-editor");
 
 const USAGE: &str = "usage: buildctl --env <channel> pages skill
-       buildctl --env <channel> pages init <folder> [--template starter|assets]
+       buildctl --env <channel> pages init <folder> [--template starter|assets|json-editor]
        buildctl --env <channel> pages preview <folder> [--out <file.html>]";
 
 /// The Assets page this Build ships.
@@ -65,6 +66,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
         ["init", folder] => init(Path::new(folder), &STARTER),
         ["init", folder, "--template", "starter"] => init(Path::new(folder), &STARTER),
         ["init", folder, "--template", "assets"] => init(Path::new(folder), &ASSETS),
+        ["init", folder, "--template", "json-editor"] => init(Path::new(folder), &JSON_EDITOR),
         ["preview", folder] => {
             let folder = PathBuf::from(folder);
             let out = folder.with_extension("preview.html");
@@ -148,7 +150,7 @@ mod tests {
     #[test]
     fn a_new_folder_previews_as_written() {
         let home = tempfile::tempdir().unwrap();
-        for template in ["starter", "assets"] {
+        for template in ["starter", "assets", "json-editor"] {
             let folder = home.path().join(template);
             let folder = folder.to_str().unwrap();
             command(&["init", folder, "--template", template]).unwrap();
@@ -179,6 +181,11 @@ mod tests {
     fn the_skill_covers_the_commands_and_the_api() {
         for words in [
             "pages init",
+            ".build-pages/",
+            "--template json-editor",
+            "files.readJson",
+            "files.writeJson",
+            "files.onChange",
             "pages preview",
             "publish_page",
             "publish_asset",

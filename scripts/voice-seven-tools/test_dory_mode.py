@@ -9,7 +9,7 @@ import echo as E
 import hearing as H
 import lag
 import whom
-from dory_calls import parse, refusal
+from dory_calls import Pieces, parse, refusal
 from stand_ins import AGENT, LOUD, MUTED, SOFT, Conversation, Sound
 
 
@@ -29,7 +29,7 @@ class DoryModeTest(Conversation):
     async def test_words_are_answered(self):
         self.replies["projects"] = "You have three projects: Pear, Plum and Quince."
         await self.ask("What projects do I have?")
-        self.assertEqual(self.helpers.spoken, ["You have three projects: Pear, Plum and Quince."])
+        self.assertEqual(self.helpers.spoken, ["You have three projects:", "Pear, Plum and Quince."])
         self.assertIn("3 projects in all", self.helpers.read[0][0]["content"])
 
     async def test_hums_and_asides_are_not_answered(self):
@@ -1100,6 +1100,23 @@ class Calls(unittest.TestCase):
         }.items():
             self.assertIsNone(parse(line)[2], line)
             self.assertIn(why, refusal(line))
+
+
+class Sentences(unittest.TestCase):
+    """What can be said while Dory is still writing."""
+    def pieces(self, text):
+        pieces = Pieces()
+        return [piece for _, piece in pieces.add(text)]
+
+    def test_what_comes_before_a_list_is_said_while_the_list_is_written(self):
+        self.assertEqual(self.pieces("You have two projects on Goblin: Pear an"), ["You have two projects on Goblin:"])
+
+    def test_a_question_and_a_few_words_stay_whole(self):
+        for text in ("Do you mean one of these: Pear or Plum", "Two projects: Pear and Plum", "It is at 10:30 on the other", "It works. Two projects: Pear"):
+            with self.subTest(text): self.assertNotIn(":", " ".join(self.pieces(text)))
+
+    def test_a_call_stays_whole(self):
+        self.assertEqual(self.pieces('send("Pear tester", "Please check all of these: a and b.")'), [])
 
 
 class Words(unittest.TestCase):

@@ -114,13 +114,13 @@ class KeptTest(Conversation):
 
     async def test_a_reply_that_the_user_cuts_off_says_how_far_it_got(self):
         self.helpers.lasts = 100.0   # Still playing when it is cut off.
-        self.replies |= {"projects": "You have three projects: Pear, Plum and Quince.", "Stop": "Okay."}
+        self.replies |= {"projects": "You have three projects, Pear, Plum and Quince.", "Stop": "Okay."}
         await self.hear("What projects do I have?", True)
         await self.until(lambda: self.playing() and not self.mode.current.open)
         await self.hear("Wait, what about Pear?", True)
         await self.until(lambda: self.words("stopped"))
         cut = self.words("stopped")[0]
-        self.assertEqual((cut["why"], cut["muted"], cut["text"]), ("user", False, "You have three projects: Pear, Plum and Quince."))
+        self.assertEqual((cut["why"], cut["muted"], cut["text"]), ("user", False, "You have three projects, Pear, Plum and Quince."))
         self.assertTrue(cut["text"].startswith(cut["heard"]) and cut["heard"] != cut["text"])
 
     async def test_a_reply_that_the_app_cuts_off_during_a_mute_says_that(self):

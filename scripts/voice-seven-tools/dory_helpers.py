@@ -9,6 +9,7 @@ from dory_words import RULES
 from gaps import Making
 
 SETTINGS = ("--ctx-size", "16384", "--parallel", "2", "--kv-unified", "--reasoning", "off", "--checkpoint-min-step", "0",
+            "--no-cache-idle-slots", "--cache-ram", "0",  # Else it puts one place's memory away, and takes .1 s for it, whenever the other one is used.
             "--cache-type-k", "f16", "--cache-type-v", "f16", "--override-kv", "dory2.num_loops=int:2,dory2.recurrent_kv_cache_mode=str:last_loop")
 MAIN, ASIDE = 0, 1  # Dory's two places: one for the conversation, one to say something short while it is busy.
 

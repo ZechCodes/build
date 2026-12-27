@@ -31,6 +31,8 @@ FORMS = {
 }
 BEGINS = re.compile(rf"({'|'.join(FORMS)})\(")
 SENTENCE = re.compile(r"(?<=[.?!])[\"')]*\s+|\n+")
+# "You have six projects on Goblin:" can be said while Dory still writes the list. A question stays whole.
+BEFORE_A_LIST = re.compile(r"(?!(?:do|did|does|which|what|who|should|would|could|can|is|are|or)\b)((?:[^\s.?!:]+\s+){3,}[^\s.?!:]+:)\s+", re.I)
 UNREADABLE = "Nothing was done, because the call could not be read. Write it again on one line, with double quotes around each argument."
 
 
@@ -104,10 +106,14 @@ class Pieces:
     def next(self):
         self.rest = self.rest.lstrip()
         call = BEGINS.match(self.rest)
-        parts = self.rest.split("\n", 1) if call else SENTENCE.split(self.rest, 1)
+        parts = self.rest.split("\n", 1) if call else self.first_sentence()
         if len(parts) < 2: return None
         self.rest = parts[1]
         return ("call" if call else "sentence"), parts[0]
+
+    def first_sentence(self):
+        begins = BEFORE_A_LIST.match(self.rest)
+        return [begins[1], self.rest[begins.end():]] if begins else SENTENCE.split(self.rest, 1)
 
     def last(self):
         """What is left when the reply has ended."""

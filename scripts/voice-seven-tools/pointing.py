@@ -6,7 +6,7 @@ were just talking about it, and an answer goes to a question only if they named 
 import json, re, time
 
 import whom
-from build_side import letters
+from build_side import letters, unknown
 from dory_calls import written
 from dory_memory import plain
 from dory_words import wants_change
@@ -15,6 +15,7 @@ from own_words import speaks_of, theirs
 from questions import BY_PLACE, Questions, picked
 
 LATELY = 30.0   # Seconds that something which voice has said is still what the user's words are about.
+WAIT = 3.0   # Seconds that Build has to say what a request is about, before it goes on without that.
 NAMES = {"read": "name", "open": "name", "send_message": "agent", "create_task": "project"}
 ABOUT = {("send_message", "agent"), ("create_task", "task"), ("submit_verdict", "task")}   # What a call is about, though its result has no ID.
 WHO = {"agent": "Which agent do you mean?", "task": "Which task do you mean?", "workspace": "Which workspace do you mean?", "project": "Which project do you mean?"}
@@ -70,6 +71,11 @@ class Pointing:
         self.side.names.update(r.screen.names)
         r.screen.questions = self.questions.show(r.screen.questions)
         self.screen.add_to(r.message, self.memory.messages)
+
+    async def status_of(self, name):
+        """What Build says of one thing; None if it doesn't answer in time."""
+        answer = await self.line.call("status", json.dumps({"name": name}), WAIT) if "status" in self.offered else None
+        return None if not answer or unknown(answer) else answer
 
     # Without asking Dory
     def about_screen(self, r):

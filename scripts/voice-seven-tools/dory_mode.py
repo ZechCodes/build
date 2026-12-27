@@ -32,6 +32,7 @@ from listing import Listing
 from own_words import speaks_of, theirs
 from overheard import LeavesAlone
 from pointing import Pointing
+from split_number import JoinsNumbers
 from transcript import words_of
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
@@ -102,6 +103,7 @@ class Request:
         self.withdrawn, self.over = [], False   # What these words took off the screen, and whether they were said over a reply.
         self.news = []               # What has just ended, when that is why voice speaks.
         self.only_waits = False      # All that is left is what waits for the user's approval.
+        self.which = None            # The question to ask about a number that was heard in two halves.
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
@@ -136,7 +138,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -525,6 +527,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             if not r.by_app:
                 await self.show(r)
                 await self.settle(r)
+                await self.join_number(r)
                 self.words("given", text=r.message["content"])
             while r.runs < RUNS:
                 r.runs += 1
@@ -567,6 +570,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def at_once(self, r):
         """One call that is clear from the words."""
+        if asked := self.which_number(r): return asked
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
         if wanted := whom.asked_to_find(r.text): return self.call_for(r, written("search", wanted))

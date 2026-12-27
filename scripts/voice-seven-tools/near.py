@@ -36,6 +36,7 @@ class Near:
         self.requests = collections.deque(maxlen=REQUESTS)  # How loud those were that were acted on.
         self.peak = 0.0                                     # The loudest since the last one began.
         self.latest = collections.deque([0.0] * SMOOTH, SMOOTH)
+        self.now = 0.0                                      # How loud it is.
         self.before = collections.deque(maxlen=WINDOW)      # How loud each block was, while the user may have been silent.
         self.silent = 0
         self.kept = []                                      # What was held back since the last gap.
@@ -66,6 +67,7 @@ class Near:
         `alone`: voice isn't talking, so it isn't an echo either."""
         self.latest.append(loudness(sound))
         now, most = statistics.median_low(self.latest), self.most()
+        self.now = now
         background = now < most
         if alone and (background or not most): self.remember(now)   # Or a user who talks quietly over a television would soon be part of it.
         if not background:

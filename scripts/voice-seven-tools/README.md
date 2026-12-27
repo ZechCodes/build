@@ -28,7 +28,9 @@ work as they do today.
   from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
   what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,
   `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py`
-  is the bridge's side of the conversation. `near.py` holds back a TV or people further off, `echo.py` tells voice's own words
+  is the bridge's side of the conversation. `near.py` holds back a TV or people further off once it
+  knows how loud both are, `far.py` marks words that are too quiet for the user until then, `overheard.py` leaves a request
+  alone that has only such words, `echo.py` tells voice's own words
   from the user's when a loudspeaker plays them late, `unclear.py` stops voice from asking back again and again, and `doubt.py`
   reads back a message that may have come from the TV. `lost_verb.py` finds the message in a request whose first words were misheard,
   and voice asks before it is sent.

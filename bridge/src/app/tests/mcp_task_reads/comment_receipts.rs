@@ -274,3 +274,58 @@ async fn comment_receipts_from_search_only_include_complete_tagged_passages_in_r
     assert!(!answer.to_string().contains(&visible));
     assert_eq!(receipts(&f), [visible]);
 }
+
+fn set_coordinator_tracking(f: &Fixture, tracking: bool, project: &str) {
+    let mut app = f.state.lock().unwrap();
+    app.projects
+        .rename_project(&f.project, project.into())
+        .unwrap();
+    let answer = set_task_tracking(&mut app, &f.task, &f.agent, tracking);
+    assert_eq!(answer["ok"], true, "{answer}");
+    app.publish_read_metadata_only();
+}
+
+fn coordinator_reader(f: &Fixture, id: &str) -> Option<Value> {
+    let mut app = f.state.lock().unwrap();
+    app.comment_reads.flush_for_test();
+    let page = app.handle(req("tasks.get", json!({"task_id":f.task})));
+    page["result"]["timeline"]
+        .as_array()?
+        .iter()
+        .find(|row| row["id"] == id)?["readers"]
+        .as_array()?
+        .iter()
+        .find(|reader| reader["agent_id"] == f.agent)
+        .cloned()
+}
+
+#[test]
+fn comment_receipts_keep_the_coordinator_default_at_post_time() {
+    let f = Fixture::new();
+    set_coordinator_tracking(&f, true, "Garden");
+    let first = history_reviews::comment(&f);
+    set_coordinator_tracking(&f, true, "Orchard");
+    let second = history_reviews::comment(&f);
+    assert_eq!(
+        coordinator_reader(&f, &first).unwrap()["name"],
+        "Garden Bot"
+    );
+    assert_eq!(
+        coordinator_reader(&f, &second).unwrap()["name"],
+        "Orchard Bot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comment_receipts_keep_a_late_coordinators_default_at_first_read() {
+    let f = Fixture::new();
+    set_coordinator_tracking(&f, false, "Garden");
+    let id = history_reviews::comment(&f);
+    assert!(coordinator_reader(&f, &id).is_none());
+    set_coordinator_tracking(&f, true, "Orchard");
+    let answer = f.reply(f.frame(f.get())).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(receipts(&f), std::slice::from_ref(&id));
+    set_coordinator_tracking(&f, false, "Fields");
+    assert_eq!(coordinator_reader(&f, &id).unwrap()["name"], "Orchard Bot");
+}

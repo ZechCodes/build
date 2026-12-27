@@ -460,6 +460,12 @@ async fn editor_uses_the_publishing_workspace_and_refuses_a_stale_save() {
     assert_eq!(source["source_path"], json!(dir.source_path));
     assert_eq!(source["folder"], ".build-pages/editor");
     let scope = json!({"workspace_id":source["workspace_id"],"source_id":source["source_id"]});
+    let tree = fx.state.handle(req("fs.tree", scope.clone()));
+    assert!(tree["result"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|file| file["name"] == ".build-pages"));
     let mut code = scope.clone();
     code["path"] = json!(".build-pages/editor/app.js");
     let answer = fx.state.handle(req("fs.read", code));
@@ -497,4 +503,28 @@ async fn editor_uses_the_publishing_workspace_and_refuses_a_stale_save() {
         "{refused}"
     );
     assert_eq!(std::fs::read_to_string(file).unwrap(), r#"{"n":1}"#);
+}
+
+#[tokio::test]
+async fn editor_outside_a_source_uses_the_callers_workspace_without_a_live_folder() {
+    let mut fx = Fixture::new();
+    let id = super::project_agent::workspace(&mut fx.state, &fx.project_id, "config");
+    let owner = fx.state.handle(req(
+        "workspace.ensure_conversation",
+        json!({"workspace_id": id}),
+    ));
+    fx.owner = owner["result"]["run_id"].as_str().unwrap().to_owned();
+    let worker = fx
+        .state
+        .handle(req("agent.add", json!({"entity_id": fx.owner})));
+    fx.worker = worker["result"]["agent"]["id"].as_str().unwrap().to_owned();
+    let outside = tempfile::tempdir().unwrap();
+    let page = editor(&mut fx, outside.path());
+    let source = &page["source"];
+    assert_eq!(source["workspace_id"], id);
+    assert_eq!(
+        source["source_id"],
+        fx.state.workspaces.get(&id).unwrap().directories[0].source_id
+    );
+    assert!(source.get("folder").is_none());
 }

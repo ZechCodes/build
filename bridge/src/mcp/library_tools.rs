@@ -42,7 +42,7 @@ fn publish_asset_tool() -> Value {
 fn publish_page_tool() -> Value {
     json!({
         "name": PUBLISH_PAGE,
-        "description": "Publish a page of your own HTML, CSS and JavaScript to this project, shown beside Tasks, Changes and Files on desktop and phone. The path is a folder with a page.json manifest. Publishing the same id again replaces the page. The page runs isolated, with no network and no access to the app beyond the page API. Before writing one, read the skill: buildctl --env <channel> pages skill. It has a starter, the API, styling, mobile guidance and how to preview.",
+        "description": "Publish a page of your own HTML, CSS and JavaScript to this project, shown beside Tasks, Changes and Files on desktop and phone. Pages can edit project files, including JSON, through window.build.files. For an editor, try pages init with --template json-editor. Commit the source in .build-pages/<id>/ inside the project or workspace folder to edit. Pass its absolute path with a page.json manifest. Publishing the same id again replaces the page. The page runs isolated, with no network and no access to the app beyond the page API. Before writing one, read the skill: buildctl --env <channel> pages skill. It has a starter, the API, styling, mobile guidance and how to preview.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -55,12 +55,14 @@ fn page(id: &str, text: &str) -> PageBundle {
         title: "Assets".into(),
         icon: "image".into(),
         html: text.into(),
+        files: vec![],
     }
 }
 
 fn by_agent() -> PageSource {
     PageSource::Agent {
         agent_id: "agent-1".into(),
+        location: Default::default(),
     }
 }
 
@@ -490,7 +492,7 @@ mod links {
 
     /// The first two are on the way to everything, the rest to the asset or
     /// to the page.
-    const PARTS: [&str; 8] = [
+    const PARTS: [&str; 9] = [
         "",
         "library.json",
         "assets",
@@ -499,6 +501,7 @@ mod links {
         "pages",
         "pages/plan",
         "pages/plan/PAGE",
+        "pages/plan/SOURCES",
     ];
 
     impl Linked {
@@ -508,7 +511,8 @@ mod links {
             let page = publish(&library, "plan", "one").unwrap();
             let part = part
                 .replace("ASSET", &asset.id)
-                .replace("PAGE", &format!("v{}.html", page.version));
+                .replace("PAGE", &format!("v{}.html", page.version))
+                .replace("SOURCES", &format!("v{}.json", page.version));
             let mut inside = library.project_home(P);
             if !part.is_empty() {
                 inside.push(part);

@@ -8,7 +8,7 @@
 //! ```text
 //! project-library/<project id>/library.json          the catalog
 //!                              assets/<asset id>/v<N>   bytes, never rewritten
-//!                              pages/<page id>/v<N>.html
+//!                              pages/<page id>/v<N>.html, v<N>.json (source files)
 //! ```
 //!
 //! Nothing here reads the app state. Callers check the project under the app
@@ -139,15 +139,25 @@ impl ProjectLibrary {
     fn page_once(&self, home: &Path, page_id: &str) -> Result<PageDocument, LibraryError> {
         let catalog = Catalog::load(&self.files, home)?;
         let page = catalog.page(page_id).ok_or_else(|| no_page(page_id))?;
+        let path = page_path(home, page_id, page.version);
         let html = self
             .files
-            .open(&page_path(home, page_id, page.version))
+            .open(&path)
             .and_then(std::io::read_to_string)
             .map_err(|error| LibraryError::io("read the page", &error))?;
+        let files = match self.files.open(&path.with_extension("json")) {
+            Ok(file) => serde_json::from_reader(file).map_err(|error| {
+                LibraryError::Io(format!("cannot read the page sources: {error}"))
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
+            Err(error) => return Err(LibraryError::io("read the page sources", &error)),
+        };
         Ok(PageDocument {
             page_id: page.id.clone(),
             version: page.version,
             html,
+            source: Some(page.source.clone()),
+            files,
         })
     }
 
@@ -295,10 +305,11 @@ impl ProjectLibrary {
             updated_at,
             source,
         };
-        self.save(
-            &page_path(&home, &page.id, page.version),
-            bundle.html.as_bytes(),
-        )?;
+        let path = page_path(&home, &page.id, page.version);
+        let sources = serde_json::to_vec(&bundle.files)
+            .map_err(|error| LibraryError::Io(format!("cannot save the page sources: {error}")))?;
+        self.save(&path.with_extension("json"), &sources)?;
+        self.save(&path, bundle.html.as_bytes())?;
         match standing {
             Some(index) => catalog.pages[index] = page.clone(),
             None => catalog.pages.push(page.clone()),
@@ -306,7 +317,7 @@ impl ProjectLibrary {
         catalog.removed_pages.retain(|id| *id != page.id);
         self.commit(project_id, &home, catalog)?;
         if let Some(version) = replaced {
-            let _ = self.files.remove(&page_path(&home, &page.id, version));
+            self.discard_page(&page_path(&home, &page.id, version));
         }
         Ok(page)
     }
@@ -324,8 +335,13 @@ impl ProjectLibrary {
         let page = catalog.pages.remove(index);
         catalog.removed_pages.push(page.id.clone());
         self.commit(project_id, &home, &mut catalog)?;
-        let _ = self.files.remove(&page_path(&home, &page.id, page.version));
+        self.discard_page(&page_path(&home, &page.id, page.version));
         Ok(())
+    }
+
+    fn discard_page(&self, path: &Path) {
+        let _ = self.files.remove(path);
+        let _ = self.files.remove(&path.with_extension("json"));
     }
 
     fn commit(

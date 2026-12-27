@@ -31,6 +31,7 @@ class Hearing:
         self.unfinished, self.resumed = ("", 0.0), ""         # A sentence that broke off and when, and the same once more words have come.
         self.heard, self.spent = [], 0                        # Parakeet's words since its last end mark, and how many of them are taken.
         self.silent = MUTED
+        self.shut = None          # Has the user muted? None where the bridge doesn't say, so that only exact silence shows it.
         self.faded = 0            # Samples of exact silence with which the last sound ended. A mute cuts it off between two blocks, so this is 0. A phone's filter doesn't.
         self.closed_at = self.was_closed = None
         self.lost = False         # Parakeet missed some of what the user may be saying, so none of it is used.
@@ -68,15 +69,8 @@ class Hearing:
 
     def on_sound(self, sound, alone=True):
         """Passes the sound on. `alone`: voice isn't talking. True when the user has just muted, or so it seems."""
-        closed = False
         self.bytes += len(sound)
-        if any(sound):
-            self.silent, self.faded = 0, (len(sound) - len(sound.rstrip(b"\0"))) // 2
-            if self.closed_at: self.was_closed, self.closed_at = time.monotonic() - self.closed_at, None
-        elif self.silent < MUTED:
-            self.silent += len(sound)
-            closed = self.closed
-            if closed: self.closed_at = time.monotonic() - MUTED / SECOND
+        closed = self.falls_silent(sound)
         passed, ago = self.near.hear(sound, alone)
         self.far.hear(alone)
         loud = loudness(sound)
@@ -85,13 +79,39 @@ class Hearing:
         self.ears.hear(passed)
         return closed
 
+    def falls_silent(self, sound):
+        """Keeps count of exact silence. True when it has just come to mean that the user has muted."""
+        if any(sound):
+            self.silent, self.faded = 0, (len(sound) - len(sound.rstrip(b"\0"))) // 2
+            self.open_up()
+        elif self.silent < MUTED:
+            self.silent += len(sound)
+            if self.shut is None and self.closed: self.closed_at = time.monotonic() - MUTED / SECOND
+            return self.shut is None and self.closed
+        return False
+
+    def told_of_mutes(self):
+        """The bridge says when the user mutes. So exact silence is only quiet, as a phone's filter gives it."""
+        self.shut = True
+
+    def gate(self, open):
+        """The user has opened or closed the microphone. True when they have just muted."""
+        if open: self.open_up()
+        elif not self.shut: self.shut, self.closed_at = True, time.monotonic()
+        else: return False
+        return not open
+
+    def open_up(self):
+        if self.shut is not None: self.shut = False
+        if self.closed_at: self.was_closed, self.closed_at = time.monotonic() - self.closed_at, None
+
     def is_talking(self, loud, ago):
         """Is somebody talking to voice? Where it is never quiet, only a sound that is loud enough for the user counts."""
         if self.far.goes_on: return self.near.now >= self.far.below
         return bool(ago) or ago == 0 and loud > LOUD
 
     @property
-    def closed(self): return self.silent >= MUTED
+    def closed(self): return self.silent >= MUTED if self.shut is None else self.shut
 
     def opened(self):
         """How long the microphone gave exact silence, once, when it gives sound again."""

@@ -1266,4 +1266,27 @@ class Words(unittest.TestCase):
         for sentence in ("I haven't sent it yet.", "I couldn't approve that.", "Should it be sent?"): self.assertFalse(D.claims(sentence), sentence)
 
 
+class TheBridgeTellsOfMutes(Conversation):
+    owns = True
+
+    async def gate(self, open): await self.mode.from_app({"type": "edgeinstant.input.gate", "open": open})
+
+    async def test_a_phones_silence_is_not_taken_for_a_mute(self):
+        await self.gate(True)
+        await self.mode.from_app(SOFT)
+        await self.mode.from_app(MUTED)
+        await self.mode.from_app(SOFT)
+        self.assertEqual((self.count("muted"), self.count("opened")), (0, 0))
+
+    async def test_a_mute_counts_as_soon_as_the_bridge_tells_of_it(self):
+        await self.gate(True)
+        await self.mode.from_app(SOFT)
+        await self.gate(False)
+        self.assertEqual((self.count("muted"), self.count("opened")), (1, 0))
+        await self.mode.from_app(MUTED)
+        await self.gate(True)
+        await self.mode.from_app(SOFT)
+        self.assertEqual((self.count("muted"), self.count("opened")), (1, 1))
+
+
 if __name__ == "__main__": unittest.main()

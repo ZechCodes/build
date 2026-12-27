@@ -15,7 +15,7 @@ import dory_words as D
 import hearing as H
 import needle_words as W
 import whom
-from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
+from build_side import CHANGES, Side, letters, only_row, places, unknown
 from by_ear import Known
 from carry_on import CarryOn
 from chosen import Chosen
@@ -35,6 +35,7 @@ from pointing import Pointing
 from transcript import words_of
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
+from withdrawal import TakesBack, how_it_ended, is_unsure
 from which import about, called, in_speech, picked, question, undecided
 
 TICK = .04
@@ -98,6 +99,9 @@ class Request:
         self.peak, self.loud_before = 0.0, 0.0   # How loud they were, and those before.
         self.tried = False           # Dory has called something other than `say`, readable or not.
         self.screen, self.said, self.just_said = None, "", ""   # What was on screen, and what voice had just said.
+        self.withdrawn, self.over = [], False   # What these words took off the screen, and whether they were said over a reply.
+        self.news = []               # What has just ended, when that is why voice speaks.
+        self.only_waits = False      # All that is left is what waits for the user's approval.
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
@@ -132,7 +136,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -142,6 +146,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         self.begin_choosing()
         self.begin_doubting()
         self.begin_carrying_on()
+        self.begin_taking_back()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.known = Known(self.line.call, self.note)
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
@@ -191,17 +196,18 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
     async def from_app(self, message):
         kind = message.get("type")
         if kind == "input_audio_buffer.append":
-            if self.hearing.on_sound(base64.b64decode(message["audio"]), alone=not self.voice.playing): self.muted()
-            if seconds := self.hearing.opened(): self.opened(seconds)
+            self.microphone(self.hearing.on_sound(base64.b64decode(message["audio"]), alone=not self.voice.playing))
+        elif kind == "edgeinstant.input.gate": self.microphone(self.hearing.gate(message["open"]))
         elif kind == "session.update": await self.set_up(message["session"])
         elif kind == "conversation.item.create": self.take_item(message["item"])
         elif kind == "response.create":
             if self.update: self.updates.append(self.update)
             self.update = ""
-        elif kind == "response.cancel": self.stop_all()
+        elif kind == "response.cancel": self.stop_all(dropped=True)
         elif kind == "conversation.item.truncate" and self.line.truncated(message): self.stopped_by_app(message["item_id"])
 
     async def set_up(self, session):
+        self.agree(session.pop("build", None) or {})
         if "tools" in session: self.offered = self.screen.offered = {tool["name"] for tool in session["tools"]}
         if "instructions" in session:
             self.side.learn(session["instructions"])
@@ -214,6 +220,15 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
             if described: self.start(self.warm_up(described))
         self.session = {**self.session, **session}
         await self.line.settings(self.session)
+
+    def microphone(self, muted):
+        if muted: self.muted()
+        if seconds := self.hearing.opened(): self.opened(seconds)
+
+    def agree(self, build):
+        """What the bridge knows of what this program offered."""
+        if build: self.line.understood(build)
+        if build.get("input_gate") is True: self.hearing.told_of_mutes()
 
     async def choose_profile(self):
         """Once in a conversation: a change made meanwhile is for the next one."""
@@ -235,7 +250,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         if item.get("type") == "function_call_output": return self.line.answered(item)
         self.update = " ".join(part.get("text", "") for part in item.get("content", []))
 
-    # Exact silence: the user has muted or let go of the button, or the phone filters the sound. All of it is just quiet.
+    # The user has muted or let go of the button. Where the bridge doesn't say so, exact silence means it, which can also be a phone's filter. All of it is just quiet.
     def muted(self):
         self.came_of = "nothing"
         self.note("muted", quiet=round(min(99, self.hearing.quiet()), 2), faded=self.hearing.faded, playing=self.voice.playing)
@@ -299,13 +314,16 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
         noise = self.by_noise()
         self.note("stopped_by_app", noise=noise)
+        if self.line.keeps and not noise: self.line.settle(item)
         if self.line.turn and self.line.turn.item == item: return self.interrupt(by_app=True, noise=noise)
-        self.stop_all()
+        if not self.line.keeps or not noise: return self.stop_all(dropped=not self.line.keeps)
+        if self.voice.busy: self.interrupt(by_app=True, noise=True)
 
-    def stop_all(self):
+    def stop_all(self, dropped):
+        """`dropped`: the bridge has forgotten all calls."""
         if self.voice.busy: self.interrupt(why="app")
         self.stop_work()
-        self.line.drop()
+        if dropped: self.line.drop()
         self.unwanted(None)
         self.give_up_changes()
         self.start(self.line.release())
@@ -351,6 +369,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         text = self.hearing.take() if text is None else text
         if why == "echo": self.echo.came(text, self.voice.maybe_said())
         self.note("not_taken", why=why, words=len(text.split()))
+        self.over = False
         self.throw_away(text, why)
 
     def throw_away(self, text, why):
@@ -389,7 +408,9 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
             return
         # One word may be the beginning of another or a misheard one of ours, so it is given a moment.
         if not paused and self.echo.may_be_one(text, self.voice.maybe_said()): return
-        if len(D.folded(text)) > 1 or paused or self.hearing.no_words() > .3: self.interrupt()
+        if len(D.folded(text)) > 1 or paused or self.hearing.no_words() > .3:
+            self.over = True
+            self.interrupt()
 
     def consider(self, text):
         if self.cutting and not self.cutting.done(): return
@@ -446,6 +467,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         self.words("heard", heard=raw, own=own if own != raw else None, names=words if words != own else None, text=r.text, alike=[row["name"] for row in alike] or None, others=self.hearing.others or None)
         self.stop_work()
         self.give_up_changes()
+        self.take_back_for(r, old)
         if old and old.open:
             r.prefix = old.prefix
             self.forget(old)
@@ -465,7 +487,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
 
     def begin_for_app(self, text):
         r = self.current = Request(by_app=True)
-        self.memory.news(speaking=bool(text))
+        r.news = self.memory.news(speaking=bool(text))
         if text:
             r.message = self.memory.request(text)
             self.words("given", text=text)
@@ -502,6 +524,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         try:
             if not r.by_app:
                 await self.show(r)
+                await self.settle(r)
                 self.words("given", text=r.message["content"])
             while r.runs < RUNS:
                 r.runs += 1
@@ -536,10 +559,14 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         """The user only asked for silence, to open one thing by its name, or said which one they mean, so Dory needn't be asked."""
         if D.only_stop(r.text): return self.go_quiet(r)
         if r.runs > 1: return self.open_as_well(r)
+        if r.by_app: return self.tell_news(r)
         if sent := self.after_reading_back(r): return sent
         if r.back: return self.take_back(r)
         if self.unclear.only_a_rest(r): return self.say_itself(r, BOTH_TALKED)
-        if shown := self.about_screen(r) or self.make_sense_of(r): return shown
+        return self.about_screen(r) or self.make_sense_of(r) or self.at_once(r)
+
+    def at_once(self, r):
+        """One call that is clear from the words."""
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
         if wanted := whom.asked_to_find(r.text): return self.call_for(r, written("search", wanted))
@@ -547,6 +574,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
 
     def take_back(self, r):
         """What they asked for isn't done. What was done just before can't be undone."""
+        if ended := self.okay(r): return self.say_itself(r, ended)
         last = self.last_change(r)
         if last and self.just_before(last): return self.say_itself(r, D.TOO_LATE.get(last.name, "It was already done."))
         return self.say_itself(r, "Okay, I won't." if D.wants_change(r.text) else "Okay.")
@@ -637,7 +665,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
     def go_quiet(self, r):
         """Dory would sooner begin again with what was stopped."""
         self.unwanted(None)
-        return self.say_itself(r, "Okay.")
+        return self.say_itself(r, self.okay(r) or "Okay.")
 
     def wanted(self): return [call for call in self.memory.pending() if call.wanted]
 
@@ -646,6 +674,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         r.now_doing("tool")
         while waiting := self.wanted():
             lookups = [call for call in waiting if not call.done and not call.change]
+            r.only_waits = not lookups
             if not lookups and any(call.done for call in waiting): return
             await asyncio.wait([call.task for call in waiting if not call.done], return_when=asyncio.FIRST_COMPLETED)
 
@@ -654,11 +683,19 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
         if len(calls) != 1 or len(self.wanted()) != 1: return False
         call = calls[0]
         if D.AND_MORE.search(r.text) and call.outcome and "error" not in call.outcome: return False
-        sentence = call.done and call.outcome and D.confirmation(call.name, call.arguments, call.outcome)
+        sentence = self.confirmation(call)
         if not sentence: return False
         self.memory.news()
         self.say_itself(r, sentence)
         return True
+
+    @staticmethod
+    def confirmation(call): return call.done and call.outcome and D.confirmation(call.name, call.arguments, call.outcome)
+
+    def tell_news(self, r):
+        """What was approved a while after voice asked for it."""
+        sentence = len(r.news) == 1 and self.confirmation(r.news[0])
+        return self.say_itself(r, sentence) if sentence else None
 
     # While the user waits
     def nudge(self):
@@ -699,7 +736,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
     async def write(self, r):
         """Dory's next message. Its sentences are said as they are finished, and its calls begin."""
         ask, reply, pieces, calls, wrote = self.memory.to_send(), self.new_reply(r), Pieces(), [], ""
-        self.writing = reply
+        self.writing, r.only_waits = reply, False
         r.now_doing("dory")
         def take(found):
             for kind, piece in found:
@@ -1009,19 +1046,21 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, LeavesAlone):
             r.changed.add((tool, text))
             return {"error": "already_done", "hint": "This was already done before, and the user didn't ask for it a second time. Tell them that it was."}
         if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
-        while not r.not_all_heard and not self.settled(r): await asyncio.sleep(TICK)
+        await self.finished(r)
+        if await self.replace(r, call): await self.finished(r)
         for why, hint in (("not_heard", r.not_all_heard and D.NOT_HEARD), ("cut_off", self.cut_off(r) and CUT_OFF)):
             if not hint: continue
             self.note("not_changed", tool=tool, why=why)
             return {"error": why, "hint": hint}
-        call.sent_at = time.monotonic()
+        call.sent_at, call.sent_as = time.monotonic(), tool
         r.changed.add((tool, text))
         self.close_request(r)
-        answer = await self.line.call(tool, text, CHANGE, change=True)
-        if answer and answer.get("error") != "dropped": return answer
-        self.note("change_dropped", tool=tool)
-        what, where = UNSURE[tool]
-        return {"error": "not_known", "hint": f"It is not known whether {what}. Tell the user that you're not sure, and that {where} will show it. Do not try again unless they ask."}
+        answer = await self.line.call(tool, text, CHANGE, change=True, owner=call)
+        if is_unsure(answer): self.note("change_dropped", tool=tool)
+        return how_it_ended(tool, answer)
+
+    async def finished(self, r):
+        while not r.not_all_heard and not self.settled(r): await asyncio.sleep(TICK)
 
     def repeats(self, call):
         """Exactly what was done last, though the user asked neither for a change nor for it to be done again."""

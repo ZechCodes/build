@@ -35,6 +35,34 @@ class Mutes(unittest.TestCase):
         self.assertAlmostEqual(self.hearing.opened(), 2.0, delta=.05)
         self.assertIsNone(self.hearing.opened())
 
+    def test_silence_is_no_mute_where_the_bridge_tells_of_mutes(self):
+        self.hearing.told_of_mutes()
+        self.hear(b"\1\1" * 960)
+        self.assertFalse(self.hear(*[bytes(BLOCK)] * 50))
+        self.assertFalse(self.hearing.closed)
+
+    def test_a_mute_that_the_bridge_tells_of_counts_at_once(self):
+        self.hearing.told_of_mutes()
+        self.hear(b"\1\1" * 960)
+        self.assertEqual((self.hearing.gate(False), self.hearing.closed), (True, True))
+        self.assertFalse(self.hear(*[bytes(BLOCK)] * 50))
+        self.assertIsNone(self.hearing.opened())
+        self.assertFalse(self.hearing.gate(True))
+        self.assertFalse(self.hearing.closed)
+        self.assertAlmostEqual(self.hearing.opened(), 2.0, delta=.05)
+
+    def test_sound_shows_that_the_microphone_is_open_whatever_was_told(self):
+        self.hearing.told_of_mutes()
+        self.hearing.gate(False)
+        self.hear(b"\1\1" * 960)
+        self.assertFalse(self.hearing.closed)
+
+    def test_the_microphone_opening_at_the_beginning_ends_no_mute(self):
+        self.hearing.told_of_mutes()
+        self.assertTrue(self.hearing.closed)
+        self.hearing.gate(True)
+        self.assertEqual((self.hearing.closed, self.hearing.opened()), (False, None))
+
     def test_a_sentence_that_broke_off_is_whole_again_if_the_rest_comes_soon(self):
         for pause, whole in ((2.5, "tell mira to run the tests"), (6.0, "tests")):
             with self.subTest(pause):

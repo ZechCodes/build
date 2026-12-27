@@ -16,6 +16,7 @@ class Call:
         self.called = called
         self.name, self.arguments, self.request, self.message = name, arguments, request, message
         self.change, self.sent_at, self.wanted = name in CHANGING, None, True
+        self.sent_as, self.withdrawn = None, False   # The tool of Build that made the change, and whether it was taken off the screen.
         self.outcome, self.task, self.instead = None, None, None  # `instead`: the result of a call that was given up.
         self.line = ""                            # What the memory says was called.
         self.whole = False                        # The user wants all of this list, not only the first few.
@@ -72,13 +73,15 @@ class Memory:
         if at is not None: del self.messages[at]
 
     def news(self, speaking=False):
-        """Writes down what became of the calls. If somebody else is about to speak, also which of them have only begun."""
+        """Writes down what became of the calls, and returns those. If somebody else is about to speak, also which of them have only begun."""
+        ended = [call for call in self.pending() if call.done]
         for call in self.calls:
             if call.told: continue
             if call.done:
                 moved_on = "" if call.wanted else self.profile.added("moved-on")
                 call.told = self.add("user", f"[Result of {call.called}: {call.result}{moved_on}]")
             elif speaking and not call.started: call.started = self.add("user", self.profile.note("started", called=call.called))
+        return ended
 
     def pending(self): return [call for call in self.calls if not call.told]
 

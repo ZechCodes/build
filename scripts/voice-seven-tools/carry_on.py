@@ -45,7 +45,7 @@ class CarryOn:
         return True
 
     def goes_on(self, r, heard):
-        if r.finished: return self.say_rest(r, heard)
+        if r.finished or r.only_waits and self.line.keeps: return self.say_rest(r, heard)
         if r.by_app or any(call.change and call.request is r for call in self.memory.calls): return False   # What came of a change is said anyway.
         self.ask_again(r)
         return True
@@ -62,9 +62,9 @@ class CarryOn:
         return bool(left)
 
     def ask_again(self, r):
-        """It was still being worked on, and what was being looked up is lost."""
+        """It was still being worked on. An older bridge has dropped what was being looked up."""
         words = r.message["content"]
         self.forget(r)
-        self.spare = {}
+        if not self.line.keeps: self.spare = {}
         r.message, r.runs = self.memory.request(words), 0
         r.task = self.start(self.work(r))

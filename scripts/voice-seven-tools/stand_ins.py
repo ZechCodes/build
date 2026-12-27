@@ -90,12 +90,14 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         for module, values in QUICK.items():
             for name, value in values.items(): setattr(module, name, value)
         self.app, self.notes, self.kept, self.answers = [], [], [], {"list_agents": {"rows": [AGENT], "total": 1}, "get_context": NOTHING_OPEN}
-        self.open_turn, self.last, self.pending, self.takes, self.stops = None, 0, {}, .01, 0
+        self.open_turn, self.last, self.pending, self.takes, self.stops, self.withdrawn = None, 0, {}, .01, 0, []
         self.helpers = Helpers(self.profile)
         self.replies = self.helpers.replies
         self.mode = M.DoryMode(self.to_app, None, Notes(self.notes, self.kept), self.helpers)
         self.running = asyncio.create_task(self.mode.run())
-        await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "tools": [{"name": n} for n in TOOLS], "tool_choice": "auto"}})
+        await self.until(lambda: self.app)
+        understood = {"build": self.app[0]["session"].get("build")} if self.owns else {}
+        await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "tools": [{"name": n} for n in TOOLS], "tool_choice": "auto", **understood}})
         await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "instructions": "theirs\n" + json.dumps(MAP, separators=(",", ":"))}})
 
     async def asyncTearDown(self):
@@ -108,6 +110,9 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         if not self.expect_end: self.assertIsNone(self.mode.failed)
 
     expect_end = False
+    owns = False           # Does the bridge leave a program's calls to the program? An older one drops them when a reply is stopped.
+    TAKEN_OFF = {"error": "interrupted"}
+    withdrawal = TAKEN_OFF  # How the page says that a withdrawn call ended; None if it never says so.
     profile = STANDARD
 
     # The bridge: holds the order it insists on, and answers calls.
@@ -126,17 +131,27 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
             if answer is not None: asyncio.get_running_loop().call_later(self.takes, lambda: asyncio.ensure_future(self.answer(m["call_id"], answer)))
         elif kind == "edgeinstant.playback.stop_requested":
             self.stops += 1
-            self.drop_calls(m["turn"])
+            self.reply_stopped(m["turn"])
             item = f"dory-says-{m['turn']}"
             asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.mode.from_app(
                 {"type": "conversation.item.truncate", "item_id": item, "content_index": 0, "audio_end_ms": m["played_samples"] // 24})))
         elif kind == "response.done":
             self.check(m["turn"] == self.open_turn, "an end without a beginning")
             self.open_turn = None
-            if m["response"]["status"] == "cancelled": self.drop_calls(m["turn"])
+            if m["response"]["status"] == "cancelled": self.reply_stopped(m["turn"])
+        elif kind == "edgeinstant.function_calls.cancelled": self.withdraw(m["call_ids"])
 
     def check(self, fine, what):
         if not fine: self.mode.failed = AssertionError(what)
+
+    def reply_stopped(self, turn):
+        if not self.owns: self.drop_calls(turn)
+
+    def withdraw(self, calls):
+        """The page takes them off the screen and says once how each of them ended."""
+        self.withdrawn += [call for call in calls if call in self.pending]
+        if not self.withdrawal: return
+        for call in calls: asyncio.get_running_loop().call_soon(lambda call=call: asyncio.ensure_future(self.answer(call, self.withdrawal)))
 
     def drop_calls(self, through): self.pending = {call: turn for call, turn in self.pending.items() if turn > through}
 

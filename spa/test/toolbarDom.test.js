@@ -1366,12 +1366,12 @@ describe("the agents in the menu", () => {
     expect(groupedRows("[data-workspace]").map((link) => [link.textContent.trim(), link.getAttribute("aria-label")]))
       .toEqual([["", "Open workspace payment-work"], ["", "Open workspace busy"], ["", "Open workspace hidden"]]);
     expect(groupedRows(".tb-workspace-group").map((row) => row.textContent.replace(/\s+/g, " ").trim()))
-      .toEqual(["payment-work Current 1", "busy 11", "hidden 01"]);
+      .toEqual(["payment-work 2 Current 1", "busy 11", "hidden 01"]);
     expect(agentRow("Builder").textContent.replace(/\s+/g, " ").trim()).toBe("Builder 2");
     expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
   });
 
-  it("marks an agent and its workspace with the alerts raised there, over the unread number", async () => {
+  it("marks an agent and its workspace with the alerts raised there beside the unread number", async () => {
     const raised = (fields, place) => alertOf({ ...fields, place: { project_id: "p1", ...place } });
     await cacheAlertSupport("dev-1");
     await writeAlerts("dev-1", [
@@ -1381,11 +1381,11 @@ describe("the agents in the menu", () => {
     try {
       await vi.waitFor(() => expect(alertsAt("dev-1", "device")).toEqual({ asks: 1, updates: 1 }));
       openPicker();
-      expect(agentRow("Builder").querySelector(".badge").textContent).toBe("?");
-      expect(agentRow("Builder").getAttribute("aria-label")).toBe("Builder, working, 1 question");
+      expect(agentRow("Builder").querySelector(".badge").textContent).toBe("?2");
+      expect(agentRow("Builder").getAttribute("aria-label")).toBe("Builder, working, 1 question, 2 unread");
       expect(agentRow("Tester").querySelector(".badge")).toBeNull();
       expect(groupedRows(".tb-workspace-group").map((row) => [row.querySelector(".mt").textContent, row.querySelector(".badge")?.textContent]))
-        .toEqual([["payment-work", "?"], ["busy", undefined], ["hidden", "!"]]);
+        .toEqual([["payment-work", "?2"], ["busy", undefined], ["hidden", "!"]]);
     } finally {
       await writeOpenAlerts("dev-1", { alerts: [], revision: 1_000_000 });
       await vi.waitFor(() => expect(alertsAt("dev-1", "device")).toEqual({ asks: 0, updates: 0 }));
@@ -1565,7 +1565,7 @@ describe("the agents in the menu", () => {
       expect(adds.dataset.newAgent).toBe(opens.dataset.workspace);
       expect(opens.querySelector("svg.lucide-chevron-right")).not.toBeNull();
     }
-    expect(groupedRows(".tb-workspace-group")[0].children[1].textContent).toContain("Current");
+    expect(groupedRows(".tb-workspace-group")[0].querySelector(".tb-current").textContent).toContain("Current");
   });
 
   it("branches the agents of a workspace, and no others, off its row", () => {

@@ -61,6 +61,7 @@ for (const width of [1280, 901, 900, 761, 760, 390]) {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountCollapsedShell(page, basePath);
       const beforeBadge = await geometry(page);
+      expect(beforeBadge.badge.width).toBe(0);
       await captureLayout(page, `inbox-toggle-collapsed-${width}.png`);
       expectAligned(beforeBadge);
 

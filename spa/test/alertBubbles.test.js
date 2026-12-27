@@ -17,6 +17,7 @@ import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { unreadBadgeHtml } from "../src/core/toolbarRender.js";
 import { alertsBeneath, subtaskAlertRows } from "../src/core/taskSubtaskAlerts.js";
+import { subtaskRowHtml } from "../src/core/taskSubtaskSectionRender.js";
 import { subtaskAskRowsHtml } from "../src/core/taskSubtaskAskRender.js";
 import { alertOf } from "./alertsFixture.js";
 import { columns, task as wireTask } from "./trackerWireFixture.js";
@@ -50,11 +51,32 @@ const passedUpBy = (agentId) => ({ agent_id: agentId, name: agentId, at: "2026-1
 beforeEach(() => { deviceId = `bubble-device-${++devices}`; });
 
 describe("the bubble", () => {
-  it("puts a question over an update, and an update over the number", () => {
-    expect(bubbleOf({ asks: 2, updates: 1, unread: 5 })).toMatchObject({ mark: "?", label: "2 questions" });
-    expect(bubbleOf({ asks: 0, updates: 1, unread: 5 })).toMatchObject({ mark: "!", label: "1 update" });
+  it("keeps the number beside the highest priority alert", () => {
+    expect(bubbleOf({ asks: 2, updates: 1, unread: 5 })).toMatchObject({ mark: "?", number: "5", label: "2 questions, 5 unread" });
+    expect(bubbleOf({ asks: 0, updates: 1, unread: 5 })).toMatchObject({ mark: "!", number: "5", label: "1 update, 5 unread" });
     expect(bubbleOf({ asks: 0, updates: 0, unread: 5 })).toMatchObject({ mark: "5", label: "5 unread" });
     expect(bubbleOf({})).toBeNull();
+  });
+
+  it.each([
+    [{}, "", null],
+    [{ unread: 3 }, "3", "3 unread"],
+    [{ asks: 1 }, "?", "1 question"],
+    [{ asks: 1, unread: 3 }, "?3", "1 question, 3 unread"],
+    [{ updates: 1 }, "!", "1 update"],
+    [{ updates: 2, unread: 3 }, "!3", "2 updates, 3 unread"],
+    [{ asks: 1, updates: 1, unread: 3 }, "?3", "1 question, 3 unread"],
+  ])("shows %j in one accessible pill", (counts, text, label) => {
+    document.body.innerHTML = bubbleHtml(counts);
+    expect(document.body.textContent).toBe(text);
+    expect(document.body.querySelectorAll("[role=img]")).toHaveLength(label ? 1 : 0);
+    expect(document.body.firstElementChild?.getAttribute("aria-label") ?? null).toBe(label);
+  });
+
+  it("keeps large counts exact in words on compact surfaces", () => {
+    document.body.innerHTML = bubbleHtml({ asks: 1, unread: 1234 }, { compact: true });
+    expect(document.body.textContent).toBe("?99+");
+    expect(document.body.firstElementChild.getAttribute("aria-label")).toBe("1 question, 1234 unread");
   });
 
   it("says itself in words, so its colour is never the only sign", () => {
@@ -193,8 +215,8 @@ describe("the Inbox", () => {
   it("wears each row's own bubble, and lists a row with an alert under Unread", async () => {
     await hold(agentAlert("Asks"), agentAlert("Tells", { kind: "update" }));
     update([agent("Asks", { unread_count: 4 }), agent("Tells", { level: "alerts" }), agent("Talks", { unread_count: 2 }), agent("Quiet")]);
-    expect(bubbleIn("Asks").textContent).toBe("?");
-    expect(bubbleIn("Asks").getAttribute("aria-label")).toBe("1 question");
+    expect(bubbleIn("Asks").textContent).toBe("?4");
+    expect(bubbleIn("Asks").getAttribute("aria-label")).toBe("1 question, 4 unread");
     expect(bubbleIn("Tells").textContent).toBe("!");
     expect(bubbleIn("Talks").textContent).toBe("2");
     expect([...list.querySelectorAll("#group-unread .conversation-name")].map((name) => name.textContent).sort()).toEqual(["Asks", "Talks", "Tells"]);
@@ -228,6 +250,16 @@ describe("the Inbox", () => {
     expect(heard.at(-1)).toEqual([0, { asks: 0, updates: 0 }]);
   });
 
+  it("refreshes a folded heading when only the number changes", async () => {
+    await hold(agentAlert("Asks"));
+    for (const n of [4, 7]) {
+      update([agent("Asks", { unread_count: n })], { face: "projects", folds: new Map([[`${deviceId}/project-1`, true]]) });
+      const heading = list.querySelector(".conversation-heading");
+      expect(heading.querySelector(".conversation-count").textContent).toBe(`?${n}`);
+      expect(heading.getAttribute("aria-label")).toBe(`Build, 1 conversation, 1 question, ${n} unread`);
+    }
+  });
+
   it("shows a project's alerts on its heading, each with its row", async () => {
     await hold(agentAlert("Asks"));
     update([agent("Asks", { level: "alerts" })], { face: "projects", folds: new Map([[`${deviceId}/project-1`, true]]) });
@@ -248,8 +280,16 @@ describe("tasks", () => {
   it.each([["row", taskRowHtml], ["card", taskCardHtml]])("wears an alert raised beneath it on its %s", async (_name, html) => {
     await hold(taskAlert());
     const parent = drawn(html(wireTask({ id: "task-1", number: 1, watched: true }), context()));
-    expect([parent.textContent, parent.getAttribute("aria-label")]).toEqual(["?", "1 question"]);
+    expect([parent.textContent, parent.getAttribute("aria-label")]).toEqual(["?3", "1 question, 3 unread"]);
     expect(drawn(html(wireTask({ id: "task-9", number: 9, watched: true }), context())).textContent).toBe("3");
+  });
+
+  it.each([[false, "?5"], [true, "?2"]])("keeps a child's unread beside its alert (finished %s)", async (finished, text) => {
+    await hold(taskAlert());
+    const child = wireTask({ id: "task-2", number: 2, watched: true });
+    const badge = drawn(subtaskRowHtml(child, { place: { deviceId, projectId: "project-1" }, columns: columns(), list: "required",
+      unread: { total: 5, own: 2, finished } }));
+    expect(badge.textContent).toBe(text);
   });
 
   it("lists each alert beneath a parent once, leading to its own comment", async () => {
@@ -275,7 +315,7 @@ describe("the faces around a page", () => {
     const cell = host.querySelector("[data-tab=tasks]");
     const badge = cell.querySelector(".dirtab-count");
     paintFaceCount(cell, 4, { asks: 0, updates: 2 });
-    expect([badge.textContent, badge.getAttribute("aria-label"), badge.classList.contains("alert-update")]).toEqual(["!", "2 updates", true]);
+    expect([badge.textContent, badge.getAttribute("aria-label"), badge.classList.contains("alert-update")]).toEqual(["!4", "2 updates, 4 unread", true]);
     paintFaceCount(cell, 4);
     expect([badge.textContent, badge.getAttribute("aria-label"), badge.classList.contains("alert-update")]).toEqual(["4", "4 unread", false]);
   });
@@ -283,7 +323,7 @@ describe("the faces around a page", () => {
   it("wears an agent's and a workspace's alerts in the menus and search", async () => {
     await hold(agentAlert("a-1"));
     document.body.innerHTML = unreadBadgeHtml(5, "main", { deviceId, kind: "workspace", id: "workspace-1" });
-    expect(document.body.firstElementChild.getAttribute("aria-label")).toBe("1 question in main");
+    expect(document.body.firstElementChild.getAttribute("aria-label")).toBe("1 question, 5 unread in main");
     document.body.innerHTML = entryHtml({ type: "row", key: "k", row: { kind: "agent", name: "One", context: "", status: "", unreadCount: 0,
       href: "#/a", badge: {}, target: { deviceId, agentId: "a-1" } } });
     expect(document.querySelector(".badge.alert-ask").textContent).toBe("?");

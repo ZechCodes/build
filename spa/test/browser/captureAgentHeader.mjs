@@ -19,8 +19,7 @@ try {
       for (const theme of ["light", "dark"]) {
         await page.evaluate((theme) => {
           document.documentElement.dataset.theme = theme;
-          document.querySelector("#inbox-open").classList.add("has-attention");
-          document.querySelector(".inbox-open-count").textContent = "2";
+          window.__layoutModules.attention.publishInboxAttentionCount(2);
           for (const animation of document.getAnimations()) {
             if (animation instanceof CSSTransition) animation.finish();
           }

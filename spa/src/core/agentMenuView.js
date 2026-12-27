@@ -94,7 +94,7 @@ function workspaceEntry(group) {
   const open = esc(`Open workspace ${group.name}`);
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
       <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${ICON_WORKSPACE}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
-      ${unreadBadgeHtml(0, group.name, { deviceId: group.deviceId, kind: "workspace", id: group.workspaceId })}
+      ${unreadBadgeHtml(group.unreadCount, group.name, { deviceId: group.deviceId, kind: "workspace", id: group.workspaceId, compact: true })}
       ${group.current ? currentMark : ""}
       <span class="tb-workspace-tools">${agentCountsHtml(group.agentCounts)}
         ${group.newAgentRoute ? newAgentLink(group) : ""}

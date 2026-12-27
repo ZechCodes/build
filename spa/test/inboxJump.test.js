@@ -60,6 +60,13 @@ it("shows one button at the edge of the closest entry, wearing its bubble", () =
   expect(list.querySelectorAll(".inbox-jump")).toHaveLength(1);
 });
 
+it("names both parts of a question with unread messages", () => {
+  model.groups["project:b"].at(-1).unreadCount = 3;
+  draw();
+  expect(button().getAttribute("aria-label")).toBe("Jump to next question below, 1 question, 3 unread");
+  expect(button().querySelector(".conversation-count").textContent).toBe("?3");
+});
+
 it("measures nothing again while the list only scrolls", () => {
   draw();
   const measured = Element.prototype.getBoundingClientRect.mock.calls.length;

@@ -148,7 +148,7 @@ for (const kind of ["project", "workspace"]) for (const width of [390, 320]) {
       expect(await page.evaluate(() => window.__selected)).toEqual(["tasks"]);
       expect(await page.locator(".dirmenu").isVisible()).toBe(false);
       expect(await page.evaluate(() => document.activeElement.matches("[data-rail-menu]"))).toBe(true);
-      expect(await page.locator("[data-rail-menu]").getAttribute("aria-label")).toBe("Navigation menu, Tasks");
+      expect(await page.locator("[data-rail-menu]").getAttribute("aria-label")).toBe("Navigation menu, Tasks, 12 unread");
     }, { width, height: 740, hasTouch: true });
   }, 30_000);
 }
@@ -213,7 +213,14 @@ for (const width of [1024, 600, 390, 320]) {
   it(`keeps a count clear of the word and the caret beside it at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountHeader(page, basePath, { kind: "workspace" });
-      await page.evaluate(() => document.querySelectorAll(".dirtab-count").forEach((badge) => { badge.textContent = "99+"; }));
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const labels = () => page.locator(".dirtab-label:visible").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().left));
+      const before = await labels();
+      await page.evaluate(() => {
+        window.__layoutModules.directoryRail.paintFaceCount(document.querySelector("[data-tab=tasks]"), 1250, { asks: 1, updates: 0 });
+      });
+      expect(await labels()).toEqual(before);
+      expect(await page.locator("[data-tab=tasks] .dirtab-count").textContent()).toBe("?99+");
       if (width < 560) await page.locator("[data-rail-menu]").tap();
       const covered = await page.evaluate(() => [...document.querySelectorAll("#dir-rail .dirtab-count")]
         .filter((badge) => badge.getClientRects().length > 0).map((badge) => {

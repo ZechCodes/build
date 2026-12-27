@@ -57,10 +57,10 @@ function placeOf(row, { group, showProject, now }, status) {
   };
 }
 
-function markHtml({ alerts, unread, working }) {
-  const bubble = bubbleHtml({ ...alerts, unread }, { className: "conversation-count" });
-  if (bubble) return bubble;
-  return working ? '<span class="conversation-working" aria-hidden="true"></span>' : "";
+function markHtml({ key, alerts, unread, working, showProject }) {
+  const bubble = bubbleHtml({ ...alerts, unread }, { className: "conversation-count", key: `${showProject ? "status" : "project"}:${key}` });
+  const busy = working && !unread && !hasAlerts(alerts);
+  return bubble + (busy ? '<span class="conversation-working" aria-hidden="true"></span>' : "");
 }
 
 const noOptions = () => [];
@@ -72,6 +72,7 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
   const status = statusOf(row);
   return {
     key: row.key,
+    showProject,
     kind: row.kind,
     provider: row.kind === "task" ? null : row.provider,
     isProjectAgent: Boolean(row.isProjectAgent),
@@ -90,8 +91,8 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
 
 /** The badge or working mark, and no cell at all without one. */
 function metaHtml(row) {
-  const mark = markHtml(row);
-  return mark ? `<span class="conversation-meta">${mark}</span>` : "";
+  const visible = row.unread || hasAlerts(row.alerts) || row.working;
+  return `<span class="${visible ? "conversation-meta" : "conversation-quiet"}">${markHtml(row)}</span>`;
 }
 
 export function inboxRowHtml(row) {

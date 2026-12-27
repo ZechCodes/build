@@ -44,7 +44,7 @@ describe("the first line", () => {
     const row = render({ title: "Kanban drag does not persist", labels: ["bug"], priority: "medium" });
     // Said as class:text, because the gap between the number and the title is
     // the stylesheet's and there is deliberately no whitespace node for it.
-    expect(lineOne(row)).toEqual(["task-number:#12", "task-title:Kanban drag does not persist"]);
+    expect(lineOne(row)).toEqual(["task-number:#12", "task-title:Kanban drag does not persist", "task-row-attention:"]);
   });
 
   // #45: the priority is a mark before the title rather than a chip on line
@@ -52,9 +52,9 @@ describe("the first line", () => {
   // titles meets it on the way in.
   it("puts a pressing priority between the number and the title", () => {
     expect(lineOne(render({ title: "Fix it", priority: "high" })))
-      .toEqual(["task-number:#12", "task-priority-mark:!", "task-title:Fix it"]);
+      .toEqual(["task-number:#12", "task-priority-mark:!", "task-title:Fix it", "task-row-attention:"]);
     expect(lineOne(render({ title: "Fix it", priority: "urgent" })))
-      .toEqual(["task-number:#12", "task-priority-mark:!!", "task-title:Fix it"]);
+      .toEqual(["task-number:#12", "task-priority-mark:!!", "task-title:Fix it", "task-row-attention:"]);
   });
 
   // Shape as well as colour: a mark that is only a colour is not a mark to

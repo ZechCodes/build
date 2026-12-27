@@ -56,7 +56,7 @@ export const taskCardHtml = (task, { columns, href, unreadOf, alertsOf, ...conte
   `<li class="task-card" draggable="true" tabindex="0"
       data-task="${esc(task.id)}" data-status="${esc(taskStatus(task))}"
       aria-label="#${esc(String(task.number ?? ""))} ${esc(task.title)}">
-    <div class="task-card-head">${stateMarkHtml(task)}${numberHtml(task)}${priorityChipHtml(task.priority)}${taskBubbleHtml(task, unreadOf, alertsOf)}</div>
+    <div class="task-card-head">${stateMarkHtml(task)}${numberHtml(task)}${priorityChipHtml(task.priority)}${taskBubbleHtml(task, unreadOf, alertsOf, "board")}</div>
     <a class="task-card-title" href="${esc(href(task))}">${esc(task.title)}</a>
     ${cardStatusHtml(task, columns, reading)}
     ${subtaskCardHtml(task, { columns, href, ...context })}

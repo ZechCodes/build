@@ -165,7 +165,7 @@ describe("the project surface", () => {
     }
   });
 
-  it("uses one name-line status dot for workspace unread and running activity", async () => {
+  it("shows workspace unread as a pill and running activity as a dot", async () => {
     snapshot = {
       ...snapshot,
       workspaces: [workspace("running", { entity_id: "run-1" }), workspace("unread", { entity_id: "run-2" }), workspace("idle")],
@@ -179,14 +179,15 @@ describe("the project surface", () => {
 
     const [running, unread, idle] = rows();
     const runningDot = running.querySelector(".inbox-name > .inbox-status-dot");
-    const unreadDot = unread.querySelector(".inbox-name > .inbox-status-dot");
+    const count = unread.querySelector(".inbox-name > .inbox-unread");
     expect(runningDot?.classList.contains("inbox-status-running")).toBe(true);
-    expect(unreadDot?.classList.contains("inbox-status-unread")).toBe(true);
-    expect(unreadDot.nextElementSibling).toBe(unread.querySelector(".stitle"));
+    expect(count.getAttribute("aria-label")).toBe("7 unread");
+    expect(count.previousElementSibling).toBe(unread.querySelector(".stitle"));
+    expect(unread.querySelector(".inbox-status-dot")).toBeNull();
     expect(unread.querySelector(".project-workspace-actions .inbox-status-dot")).toBeNull();
     expect(idle.querySelector(".project-workspace-actions")).not.toBeNull();
     expect(idle.querySelector(".inbox-status-dot")).toBeNull();
-    expect(document.querySelector(".project-row .sdot, .project-row .inbox-unread")).toBeNull();
+    expect(document.querySelectorAll(".project-row .inbox-unread")).toHaveLength(1);
   });
 
   it("says a workspace in trouble once, with no Done and no Reclaim", async () => {
@@ -198,19 +199,19 @@ describe("the project surface", () => {
     expect(rows()[0].querySelector("[data-workspace-done], [data-workspace-reclaim]")).toBeNull();
   });
 
-  it("repaints a workspace's status dot when unread activity is read", async () => {
+  it("clears the workspace pill and keeps its running dot after reading", async () => {
     const conversation = { kind: "branch", run_id: "run-1", project_id: "proj-1", deviceId: "dev-1", projectKey: "dev-1/proj-1", working: true };
     snapshot = { ...snapshot, workspaces: [workspace("ws-1", { entity_id: "run-1" })],
       items: [{ ...conversation, unread: true, unread_count: 2 }] };
     await openWorkspaces();
     await flush();
-    expect(rows()[0].querySelector(".inbox-status-dot")?.classList.contains("inbox-status-unread")).toBe(true);
+    expect(rows()[0].querySelector(".inbox-unread").textContent).toBe("2");
     expect(rows()[0].querySelector(".inbox-status-dot")?.classList.contains("inbox-status-running")).toBe(true);
 
     snapshot = { ...snapshot, items: [{ ...conversation, unread: false, unread_count: 0 }] };
     deliver();
     expect(rows()[0].querySelector(".inbox-status-dot")?.classList.contains("inbox-status-running")).toBe(true);
-    expect(rows()[0].querySelector(".inbox-status-dot")?.classList.contains("inbox-status-unread")).toBe(false);
+    expect(rows()[0].querySelector(".inbox-unread")).toBeNull();
   });
 
   it("lists the project's workspaces, each opening its own surface", async () => {

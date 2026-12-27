@@ -87,9 +87,9 @@ conversations remain in their project beside active ones and sort by their
 last message, newest first. Each group shows its label then chevron, and a
 fixed count at the far right, visually capped at 99+. The actual count is
 available to screen readers. Mark all read appears immediately before the
-count on Unread. A collapsed project with unread activity after filtering has
-a small dot beside its name. The dot sits in the margin so the name and
-controls stay in place.
+count on Unread. A collapsed project replaces its conversation count with
+a pill for open alerts and unread messages. A folded status heading keeps
+its conversation count beside the pill.
 
 The + menu opens New Agent or New Task. Both flows use the filtered project
 when available and let the reader create a project. Agents default to the
@@ -102,9 +102,21 @@ Short transitions respect reduced motion.
 A section bar highlights edge to edge and folds from a press anywhere on it,
 except on its own Mark all read or project actions button.
 
-A row's unread count sits on its first line, left of the time. An open task
-row has a ⋯ button at the end of its second line; its menu holds a checked
-Watch switch, and turning that off takes the task out of the Inbox.
+The first line ends with one pill. Unread messages alone show a number
+on electric mint. An open question turns the pill orange with “?” on the
+left. An update uses blue with “!” unless a question is also open. The
+unread count stays on the right. Reading leaves the alert mark, and
+clearing the last alert leaves any unread number in mint. A quiet row has
+no pill. A screen reader hears both parts, for example “1 question, 3 unread”.
+
+The same pill appears on tasks, agent and workspace rows, navigation
+controls and Back. Back counts conversations. The folded alerts panel
+counts alerts. Only a change on a visible row animates. The shape and
+colour ease together as a new part slides into place. Reduced motion
+applies the change immediately.
+
+An open task row has a ⋯ button at the end of its second line. Its menu
+holds a checked Watch switch. Turning it off takes the task out of the Inbox.
 
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 

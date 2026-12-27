@@ -41,7 +41,8 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
 
   function sayCount() {
     const cell = host.querySelector("[data-tab=tasks]");
-    if (cell) paintFaceCount(cell, tasks.count(), alertsAt(route.deviceId, "project", route.projectId));
+    if (cell) paintFaceCount(cell, tasks.count(), alertsAt(route.deviceId, "project", route.projectId),
+      `project:${route.deviceId}:${route.projectId}`);
   }
 
   const stopAlerts = onAlertsChanged(sayCount);

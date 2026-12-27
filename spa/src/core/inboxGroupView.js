@@ -2,7 +2,7 @@
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
 import { ICON_AGENT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_PROJECT, ICON_TASK } from "./icons.js";
-import { bubbleHtml, bubbleOf } from "./attentionBubble.js";
+import { paintBubble } from "./attentionBubble.js";
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { GROUP_NAMES } from "./inboxGroups.js";
@@ -91,7 +91,7 @@ const PROJECT_ACTIONS = Object.freeze([
 const projectStrip = (name) => stripHtml(name, PROJECT_ACTIONS.map(({ id, icon, tip, label }) => `<button type="button" class="row-action"
     data-project-action="${id}" aria-label="${esc(label(name))}" title="${tip}">${icon}</button>`).join(""));
 
-const HEADING_BUBBLE = '<span class="conversation-heading-bubble" aria-hidden="true" hidden></span>';
+const HEADING_BUBBLE = '<span class="conversation-heading-bubble" aria-hidden="true" hidden><attention-pill hidden></attention-pill></span>';
 const GROUP_COUNT = '<span class="conversation-group-count" aria-hidden="true"></span>';
 
 const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}"${project ? " data-inbox-project" : ""}>
@@ -205,9 +205,9 @@ function paintGroupCount(section, { length }) {
 /** The heading's own name says the bubble in words. */
 function paintHeadingBubble(heading, alerts) {
   const slot = heading.querySelector(".conversation-heading-bubble");
-  const bubble = alerts && bubbleOf(alerts);
-  slot.hidden = !bubble;
-  if (slot.textContent !== (bubble?.mark || "")) slot.innerHTML = bubble ? bubbleHtml(alerts, { className: "conversation-count" }) : "";
+  const key = `heading:${heading.getAttribute("aria-expanded")}:${heading.closest("[data-inbox-group]").dataset.inboxGroup}`;
+  const bubble = paintBubble(slot.firstElementChild, alerts || {}, { className: "conversation-count", key });
+  if (slot.hidden !== !bubble) slot.hidden = !bubble;
   return bubble ? `, ${bubble.label}` : "";
 }
 

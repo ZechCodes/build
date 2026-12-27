@@ -1,11 +1,10 @@
-import { alertsAtPlaces, bubbleOf } from "./attentionBubble.js";
+import { alertsAtPlaces, paintBubble } from "./attentionBubble.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { openModal } from "./modal.js";
 import { patchList } from "./patchList.js";
 import { askKey, subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
 import { subtaskAsksSheetHtml, subtaskFilterLabel, subtaskHref, subtaskRowHtml, subtaskSheetHtml } from "./taskSubtaskSectionRender.js";
 import { sumUnread } from "./taskSubtaskUnread.js";
-import { unreadBubbleHtml } from "./taskUnread.js";
 
 function tabUnread(rows, nested, unreadByChild) {
   return rows.reduce((total, child) => {
@@ -16,10 +15,10 @@ function tabUnread(rows, nested, unreadByChild) {
 }
 
 function paintTabUnread(tab, rowCount, unread, alerts) {
-  const bubble = bubbleOf({ ...alerts, unread });
   const badge = tab.querySelector("[data-subtasks-filter-unread]");
-  badge.hidden = !bubble;
-  patchInnerHtml(badge, unreadBubbleHtml(unread, { alerts }));
+  const bubble = paintBubble(badge, { ...alerts, unread }, {
+    className: "badge inbox-unread task-unread", key: `subtask-tab:${tab.dataset.subtasksFilter}`, compact: true,
+  });
   if (bubble) tab.setAttribute("aria-label", `${subtaskFilterLabel(tab.dataset.subtasksFilter)} ${rowCount}, ${bubble.label}`);
   else tab.removeAttribute("aria-label");
 }

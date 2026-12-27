@@ -24,7 +24,7 @@ async function switcherGeometry(page) {
   return { ...pixels, glyphX };
 }
 
-for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const directory of [true, false]) {
+for (const width of [320, 390, 901, 1280]) for (const inset of [0, 20]) for (const directory of [true, false]) {
   it(`keeps the unread badge off the switcher hit area at ${width}px, safe-area ${inset}px, rail ${directory}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const cdp = await page.context().newCDPSession(page);
@@ -33,7 +33,7 @@ for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const di
       await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true, layout: "workspace" });
       await page.evaluate((directory) => {
         if (!directory) document.querySelector("#dir-rail").replaceChildren();
-        document.querySelector("#inbox-open").classList.remove("has-attention");
+        window.__layoutModules.attention.publishInboxAttentionCount(0);
       }, directory);
       await settle(page);
       expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")]))
@@ -45,10 +45,10 @@ for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const di
       expect(before.misses).toEqual([]);
 
       await page.evaluate(() => {
-        document.querySelector("#inbox-open").classList.add("has-attention");
-        document.querySelector(".inbox-open-count").textContent = "99+";
+        window.__layoutModules.attention.publishInboxAttentionCount(200, { asks: 1, updates: 0 });
       });
       await settle(page);
+      expect(await page.locator(".inbox-open-count").textContent()).toBe("?99+");
       const after = await switcherGeometry(page);
       expect(after.width).toBe(before.width);
       expect(after.height).toBe(44);

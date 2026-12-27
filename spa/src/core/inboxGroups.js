@@ -77,7 +77,7 @@ const FILTERED_FIELDS = Object.freeze({ deviceId: "deviceIds", projectKey: "proj
 const matchesFilters = (row, filters) =>
   Object.entries(FILTERED_FIELDS).every(([field, list]) => accepts(filters[list], row[field]));
 
-const unreadSum = (rows) => rows.reduce((sum, row) => sum + (countsAsUnread(row) ? row.unreadCount : 0), 0);
+export const unreadSum = (rows) => rows.reduce((sum, row) => sum + (countsAsUnread(row) ? row.unreadCount : 0), 0);
 
 function byLastMessageDescending(left, right) {
   const leftDated = Number.isFinite(left.lastMessageMs);

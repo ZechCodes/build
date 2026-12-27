@@ -153,12 +153,17 @@
 .row-answer { min-width:calc(2 * var(--row-action)); padding:0 8px; font:inherit; font-size:12px; font-weight:600; white-space:nowrap; }
 .row-answer-act { color:var(--accent); }
 .row-actions-reason { min-width:0; font-size:11.5px; line-height:1.25; color:var(--secondary, var(--ink2)); }
+.conversation-quiet { grid-area:1 / 3; display:flex; }
+.conversation-quiet:has(> attention-pill[hidden]:only-child) { display:none; }
+.conversation-row:has(.conversation-quiet > attention-pill[aria-hidden=true]) .conversation-name { grid-column:2; }
 .conversation-meta { grid-area:1 / 3; display:flex; align-items:center; gap:6px; }
 .conversation-count, .conversation-working { box-sizing:border-box; }
 .conversation-count { min-width:17px; height:17px; padding:0 5px; border-radius:9px; font-size:10.5px; font-weight:700;
   line-height:17px; text-align:center; font-variant-numeric:tabular-nums;
   background:var(--mint, var(--accent-fill)); color:var(--on-mint, var(--accent-ink)); }
 .conversation-heading-bubble { flex:none; display:flex; }
+.conversation-heading-bubble[hidden]:has(> attention-pill[aria-hidden=true]) { display:flex; }
+.conversation-heading-label:has(attention-pill[aria-hidden=true]) .conversation-group-count { display:none; }
 .conversation-working { width:12px; height:12px; margin-right:2px; border:1.5px dashed var(--accent); border-radius:50%; }
 
 /* The way to the closest bubble out of view (#541, core/inboxJump.js). It floats

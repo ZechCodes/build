@@ -227,7 +227,7 @@ import { followDeviceLevels } from "./deviceLevels.js";
 import { levelBellHtml, mountLevelBell } from "./levelBell.js";
 import { levelFieldHtml, levelParam, mountLevelField } from "./levelField.js";
 import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
-import { alertsAt, alertsAtPlaces, bubbleOf } from "./attentionBubble.js";
+import { alertsAt, alertsAtPlaces, bubbleHtml as attentionHtml, bubbleOf } from "./attentionBubble.js";
 import { mountComposerClearance } from "./composerClearance.js";
 import { captureOutgoingMessage, createOutgoingSends } from "./outgoingMotion.js";
 import { createChatPanelMotion } from "./chatPanelMotion.js";
@@ -295,11 +295,6 @@ const PATTERN_SEED_SALT = Math.floor(Math.random() * 0x100000000);
 
 /** The seed the painter moves an agent's pattern by. */
 const patternSeed = (agentId) => (hashString(agentId) ^ PATTERN_SEED_SALT) >>> 0;
-
-/** Amber for a dark theme, the value the sheet's `--amber` carries. Read only
- *  where there is no cascade to read the token off — a canvas needs a colour it
- *  can actually paint in, and `var(--amber)` is not one. */
-const UNREAD_INK = "#ffd447";
 
 const operationIsUncertain = (error) =>
   error?.uncertain === true || (error?.timedOut === true && error?.uncertain !== false);
@@ -600,24 +595,8 @@ function addressedCacheIdentity({ cacheScope, context, railEntityId, selectedId,
   return cacheScope.address({ entityId, agentId, conversationId, threadId: identity?.threadId });
 }
 
-const computedStyleOf = (element) =>
-  element && typeof globalThis.getComputedStyle === "function" ? globalThis.getComputedStyle(element) : null;
-
-/** The colour a bubble's pattern paints in while nothing is waiting on it: the
- *  bubble's own ink, so the palette stays stated in the sheet — dim for a ghost,
- *  accent for the conversation that is open. */
-const restingInk = (button) => {
-  const computed = computedStyleOf(button);
-  return (computed && computed.color) || "";
-};
-
-/** The colour of something waiting to be read, the same token the count above
- *  it is drawn in. */
-const unreadInk = () => {
-  const computed = computedStyleOf(document.documentElement);
-  const token = computed ? String(computed.getPropertyValue("--amber") || "").trim() : "";
-  return token || UNREAD_INK;
-};
+/** The canvas follows the button's ink, including its active and ghost states. */
+const patternInk = (button) => button && globalThis.getComputedStyle?.(button).color || "";
 
 /** Which painter belongs to which bubble. An agent's is its id; a ghost has no
  *  id and there is only ever one of it. */
@@ -664,11 +643,9 @@ const stripRunsAcross = () => chatOverlaysPage();
 
 /** The count over a bubble's face, hidden while nothing is waiting. The `+` is
  *  a control rather than a conversation, so nothing is ever waiting on it. */
-const bubbleCountHtml = (bubble) => {
-  const says = bubbleOf(bubble);
-  if (!says) return `<span class="rail-count" hidden></span>`;
-  return `<span class="rail-count${says.className}">${esc(says.mark)}</span>`;
-};
+const bubbleCountHtml = (bubble) => attentionHtml(bubble, {
+  key: `rail:${bubble.type}:${bubble.id}`, className: "rail-count", compact: true, keepClass: true,
+});
 
 /** A pattern IS the bubble's face, so it takes the label's place: a canvas for
  *  core/agentCanvas.js to paint into. The project's own initial keeps a label,
@@ -723,10 +700,9 @@ export function syncStripPainters(bubbles, painted, faces) {
     const face = faces.get(bubbleKey(bubble));
     if (!face) return;
     face.renderer.setWorking(!!bubble.working);
-    // An unread count sits centred on the face, so the face gets out of its
-    // way: dimmed, and in the same amber the number is drawn in.
+    // Keep the face dim behind the pill. Its colour stays the agent's.
     const unread = Boolean(bubbleOf(bubble));
-    const ink = unread ? unreadInk() : restingInk(painted[index]);
+    const ink = patternInk(painted[index]);
     if (face.ink !== ink) {
       face.ink = ink;
       face.renderer.setInk(ink);

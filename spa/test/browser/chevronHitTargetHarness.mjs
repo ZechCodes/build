@@ -32,10 +32,7 @@ export async function mountWorkspaceSwitcher(page, basePath, { panel = "open", b
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountAgentHeader(page, basePath, { kind });
   await standPanel(page, panel);
-  await page.locator("#inbox-open").evaluate((button, badge) => {
-    button.classList.toggle("has-attention", badge);
-    button.querySelector(".inbox-open-count").textContent = badge ? "99+" : "";
-  }, badge);
+  await page.evaluate((show) => window.__layoutModules.attention.publishInboxAttentionCount(show ? 100 : 0), badge);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return page.locator(".tb-sel");
 }

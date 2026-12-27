@@ -48,8 +48,9 @@ function progressHtml(task, progress) {
  *  a watched task's unread bubble at the right (#104). */
 const dashboardRowHtml = (entry, context, section) => {
   const task = entry.task;
-  const unread = entry.unread === undefined ? taskBubbleHtml(task, context.unreadOf, context.alertsOf)
+  const unread = entry.unread === undefined ? taskBubbleHtml(task, context.unreadOf, context.alertsOf, section)
     : unreadBubbleHtml(entry.unread, {
+      key: `${section}:${task.id}`,
       showUnit: section === "needsYou" && entry.childAttention?.length > 0, alerts: context.alertsOf?.(task),
     });
   const detail = secondaryText[section](entry);

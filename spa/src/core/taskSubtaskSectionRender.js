@@ -1,6 +1,6 @@
 import { esc } from "./text.js";
 import { subtaskAskReasonHtml } from "./taskSubtaskAskRender.js";
-import { alertsAt, hasAlerts, NO_ALERTS } from "./attentionBubble.js";
+import { alertsAt, hasAlerts } from "./attentionBubble.js";
 import { unreadBubbleHtml } from "./taskUnread.js";
 import { isReviewChild } from "./taskSubtaskUnread.js";
 import { modalDialogHtml } from "./modal.js";
@@ -42,31 +42,30 @@ const actionHtml = (child, [action, label], pending) =>
   `<button class="btn mini" type="button" data-subtask-place="${action}" data-subtask-id="${esc(child.id)}"
       aria-label="${esc(label)} #${esc(child.number)}"${pending ? " disabled" : ""}>${esc(label)}</button>`;
 
-function subtaskUnreadBadge(count, { personal = false, showUnit = false, description = "", alerts = NO_ALERTS } = {}) {
-  if (!count && !hasAlerts(alerts)) return "";
+function subtaskUnreadBadge(count, { personal, key, ...options }) {
   const attribute = personal ? "data-subtask-own-unread" : "data-subtask-rollup-unread";
-  return `<span ${attribute}>${unreadBubbleHtml(count, { showUnit, description, alerts })}</span>`;
+  const badge = unreadBubbleHtml(count, { ...options, key });
+  return badge ? `<span ${attribute}>${badge}</span>` : "";
 }
 
-/** A child's own bubble, and the one of what is beneath it. An open alert
- *  stands on the child's link, whichever number it wears. */
-function subtaskUnreadHtml(unread, ask, alerts) {
-  if (hasAlerts(alerts)) return { link: subtaskUnreadBadge(0, { alerts }), ask: "" };
-  if (!unread) return { link: "", ask: "" };
-  const { total, own, finished } = unread;
-  const ownHtml = subtaskUnreadBadge(own, {
-    personal: finished, showUnit: Boolean(ask), description: finished ? "on this finished task" : "",
-  });
-  if (ask) {
-    const nested = finished ? 0 : total - own;
-    return { link: subtaskUnreadBadge(nested, { description: "in sub-tasks" }), ask: ownHtml };
+/** A finished child carries only its own unread. The older mention row
+ *  splits its own number from the roll-up beside the link. */
+function subtaskUnreadHtml(child, unread, ask, alerts) {
+  const { total = 0, own = 0, finished = false } = unread || {};
+  const key = `subtask:${child.id}`;
+  const personal = { personal: finished, description: finished ? "on this finished task" : "" };
+  if (ask && !hasAlerts(alerts)) {
+    return {
+      link: subtaskUnreadBadge(finished ? 0 : total - own, { key, description: "in sub-tasks" }),
+      ask: subtaskUnreadBadge(own, { ...personal, showUnit: true, key: `mention:${child.id}` }),
+    };
   }
-  return { link: finished ? ownHtml : subtaskUnreadBadge(total), ask: "" };
+  return { link: subtaskUnreadBadge(finished ? own : total, { ...personal, alerts, key }), ask: "" };
 }
 
 /** One child: its number and title open its page; its column; its actions. */
 export function subtaskRowHtml(child, { place, columns, list, pending = false, ask = null, unread }) {
-  const badges = subtaskUnreadHtml(unread, ask, alertsAt(place.deviceId, "task", child.id));
+  const badges = subtaskUnreadHtml(child, unread, ask, alertsAt(place.deviceId, "task", child.id));
   return `<li class="task-subtask-row" data-subtask-row="${esc(child.id)}">
     <a class="task-subtask-link" href="${esc(subtaskHref(place, child.id))}">${numberHtml(child)}<span class="task-subtask-title" title="${esc(child.title)}">${esc(child.title)}</span>${badges.link}</a>
     ${statusChipHtml(columns, taskStatus(child))}
@@ -90,7 +89,7 @@ export const subtaskStripHtml = () => `<section class="task-subtasks" data-subta
 </section>`;
 
 const filterTab = (filter) => `<button type="button" role="tab" id="task-subtasks-tab-${filter}" data-subtasks-filter="${filter}"
-    aria-controls="task-subtasks-panel" aria-selected="false" tabindex="-1">${subtaskFilterLabel(filter)} <span data-subtasks-filter-count>0</span><span data-subtasks-filter-unread hidden></span></button>`;
+    aria-controls="task-subtasks-panel" aria-selected="false" tabindex="-1">${subtaskFilterLabel(filter)} <span data-subtasks-filter-count>0</span><attention-pill data-subtasks-filter-unread hidden></attention-pill></button>`;
 
 const subtaskDialogHtml = (title, contents) => modalDialogHtml(`<header class="task-subtasks-sheet-head">
   <h2 id="task-subtasks-sheet-title">${title}</h2>

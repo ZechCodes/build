@@ -60,7 +60,7 @@ function paintStripProgress(progress, count, { total, done }) {
   if (count.textContent !== words) count.textContent = words;
 }
 
-function mountStrip(host, place, open, asksOnly) {
+function mountStrip(host, place, open, asksOnly, taskId) {
   host.innerHTML = subtaskStripHtml();
   const strip = host.firstElementChild;
   const progress = strip.querySelector("progress");
@@ -75,8 +75,7 @@ function mountStrip(host, place, open, asksOnly) {
     const waiting = unread > 0 || hasAlerts(alerts);
     strip.hidden = !reading.total && !askCount && !waiting;
     paintStripProgress(progress, count, reading);
-    badge.hidden = !waiting;
-    patchInnerHtml(badge, unreadBubbleHtml(unread, { showUnit: true, description: "in sub-tasks", alerts }));
+    patchInnerHtml(badge, unreadBubbleHtml(unread, { showUnit: true, description: "in sub-tasks", alerts, key: `strip:${place.deviceId}:${taskId}` }));
     show.hidden = asksOnly && asks.length <= MAX_STRIP_ASKS;
     const shown = asks.slice(0, MAX_STRIP_ASKS);
     const extra = askCount - shown.length;
@@ -129,7 +128,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
   };
   let releaseScope = null;
   let sheet = null;
-  const drawStrip = mountStrip(host, place, open, asksOnly);
+  const drawStrip = mountStrip(host, place, open, asksOnly, taskId);
   const asks = createTaskSubtaskAsks({ ...place, taskId, callRpc: call, onChange: paint });
   const details = asksOnly ? null : createTrackerTaskDetailsFeed({ ...place, onChange: paint });
   let branches = new Map();

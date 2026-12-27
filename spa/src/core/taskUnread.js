@@ -70,17 +70,17 @@ export function taskUnreadDisplayCount(task, detail, { unknown = false, previous
 
 /** The bubble a task wears where tasks are listed, and nothing at all for
  *  none. The inbox's own badge, so an unread count reads the same anywhere. */
-export function unreadBubbleHtml(count, { showUnit = false, description = "", alerts = NO_ALERTS } = {}) {
+export function unreadBubbleHtml(count, { showUnit = false, description = "", alerts = NO_ALERTS, key } = {}) {
   return bubbleHtml({ ...alerts, unread: count }, {
-    className: "badge inbox-unread task-unread", showUnit,
+    className: "badge inbox-unread task-unread", showUnit, key,
     describe: (label) => [label, description].filter(Boolean).join(" "),
   });
 }
 
 /** One task's bubble: `unreadOf` is the count the listing surface keeps
  *  (the Tasks pane reads its cached timelines), the list's own otherwise. */
-export const taskBubbleHtml = (task, unreadOf = taskUnreadCount, alertsOf = () => NO_ALERTS) =>
-  unreadBubbleHtml(unreadOf(task), { alerts: alertsOf(task) });
+export const taskBubbleHtml = (task, unreadOf = taskUnreadCount, alertsOf = () => NO_ALERTS, view = "list") =>
+  unreadBubbleHtml(unreadOf(task), { alerts: alertsOf(task), key: `${view}:${task.id}` });
 
 /** Whether a task's unread goes into a total (#183): a Done or closed one
  *  never does, whatever the list says — a 1.29.0 bridge puts `unread_count`

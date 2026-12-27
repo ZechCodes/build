@@ -23,7 +23,7 @@ export const railMenuItems = (host) => [...host.querySelectorAll(ITEMS)];
 export const railMenuHtml = ({ label, icon, items }) => {
   const name = esc(navigationMenuLabel(label));
   return `<button class="dirtab dirtrigger" type="button" data-rail-menu="1" title="${name}" aria-label="${name}" aria-controls="${PANEL_ID}">
-      <span class="dirtab-icon">${icon}<span class="badge dirtab-count"></span></span><span class="dirtab-caret">${ICON_CHEVRON_DOWN}</span></button>
+      <span class="dirtab-icon">${icon}<attention-pill class="badge dirtab-count"></attention-pill></span><span class="dirtab-caret">${ICON_CHEVRON_DOWN}</span></button>
     <div class="dirmenu" id="${PANEL_ID}">${items}</div>`;
 };
 

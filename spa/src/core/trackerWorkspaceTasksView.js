@@ -45,7 +45,8 @@ export function mountWorkspaceTasks(button, { deviceId, projectId, workspaceId, 
     if (state.disposed || !button) return;
     const unread = named ? workspaceTasksUnread(state.tasks, agents()) : 0;
     const open = named ? workspaceOpenTaskCount(state.tasks, agents()) : 0;
-    paintFaceCount(button, unread, named ? alertsAt(deviceId, "workspace", workspaceId) : undefined);
+    paintFaceCount(button, unread, named ? alertsAt(deviceId, "workspace", workspaceId) : undefined,
+      `workspace:${deviceId}:${workspaceId}`);
     // The entry stays whether or not anything is waiting — it is how the view
     // is reached — but its bubble says nothing when nothing is unread.
     button.hidden = !named;

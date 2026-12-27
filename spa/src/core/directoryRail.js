@@ -25,7 +25,7 @@
 // and one rule in styles.css reads that to drop the column. Where the column is
 // a drawer, that rule is not in force and the toggle is not drawn.
 
-import { bubbleOf, NO_ALERTS } from "./attentionBubble.js";
+import { NO_ALERTS, paintBubble } from "./attentionBubble.js";
 import {
   ICON_ELLIPSIS,
   ICON_FOLDER,
@@ -99,7 +99,7 @@ function writeSidebarCollapsed(collapsed, storage) {
  *  and the only value here not escaped — an SVG constant from core/icons.js,
  *  resolved at build time and never user data. */
 const cellFaceHtml = ({ icon, badge }, word) =>
-  `<span class="dirtab-icon">${icon}${badge ? '<span class="badge dirtab-count" role="img"></span>' : ""}</span><span class="dirtab-label">${esc(word)}</span>`;
+  `<span class="dirtab-icon">${icon}${badge ? '<attention-pill class="badge dirtab-count"></attention-pill>' : ""}</span><span class="dirtab-label">${esc(word)}</span>`;
 
 /** Pure: one button per face. */
 export function directoryRailHtml(tabs, active) {
@@ -129,23 +129,23 @@ const settingsHtml = (settings) => {
 const standingFace = (tabs, active, settings) =>
   tabs.find((tab) => tab.id === active) || (settings?.current ? SETTINGS_FACE : { label: "", icon: ICON_ELLIPSIS });
 
-function paintCount(badge, bubble) {
-  badge.textContent = bubble?.mark || "";
-  badge.classList.toggle("alert-ask", bubble?.kind === "ask");
-  badge.classList.toggle("alert-update", bubble?.kind === "update");
-  if (bubble) badge.setAttribute("aria-label", bubble.label);
-  else badge.removeAttribute("aria-label");
+function paintCount(part, counts, key, name) {
+  const badge = part?.querySelector(".dirtab-count");
+  if (!badge) return;
+  const bubble = paintBubble(badge, counts, {
+    className: "badge dirtab-count", keepClass: true, compact: true, key,
+  });
+  // The tab and menu button each override their contents with an explicit name.
+  part.setAttribute("aria-label", bubble ? `${name}, ${bubble.label}` : name);
 }
 
-/** Say a face's count on its cell and on the menu's trigger, which stands for
- *  it while the menu is shut. Nothing waiting says nothing. */
-export function paintFaceCount(cell, unread, alerts = NO_ALERTS) {
-  const bubble = bubbleOf({ ...alerts, unread });
+/** The tab and menu trigger share one count. Keep each pill's identity
+ *  through a redraw, and start fresh when the rail changes owner. */
+export function paintFaceCount(cell, unread, alerts = NO_ALERTS, scope = "") {
   const trigger = cell.closest(".dirmenu")?.parentElement?.querySelector(RAIL_MENU_TRIGGER);
-  for (const part of [cell, trigger]) {
-    const badge = part?.querySelector(".dirtab-count");
-    if (badge) paintCount(badge, bubble);
-  }
+  const counts = { ...alerts, unread };
+  paintCount(cell, counts, `directory:${scope}:tasks`, tasksTabLabel);
+  paintCount(trigger, counts, `directory:${scope}:menu`, trigger?.title);
 }
 
 const TOGGLE_HTML = `<button class="dirtab dirtoggle" type="button" data-sidebar-toggle="1"></button>`;

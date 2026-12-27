@@ -10,7 +10,7 @@ import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from 
 import { restoreInboxPanel } from "./inboxPanelState.js";
 import { prepareStatusGroups } from "./inboxFolds.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
-import { bubbleOf, hasAlerts } from "./attentionBubble.js";
+import { paintBubble } from "./attentionBubble.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
 import { initConversationHost } from "./conversationHost.js";
 import { initLayout, layoutFloats, layoutState, setPanelOpen, subscribeLayout, togglePanel } from "./layoutController.js";
@@ -51,19 +51,13 @@ function syncOpener() {
   open.title = label;
 }
 
-/** "?" or "!" while anything is open for the user on any device, else the number. */
-const attentionOf = (count, alerts) => (hasAlerts(alerts) || !count ? bubbleOf(alerts)
-  : { kind: "unread", mark: count > 99 ? "99+" : String(count), label: unreadWords(count) });
-
 function paintAttentionCount(count, alerts) {
   const open = $("#inbox-open");
   if (!open) return;
-  attention = attentionOf(count, alerts);
+  attention = paintBubble(open.querySelector(".inbox-open-count"), { ...alerts, unread: count }, {
+    className: "inbox-open-count", keepClass: true, compact: true, unreadLabel: unreadWords,
+  });
   open.classList.toggle("has-attention", Boolean(attention));
-  const bubble = open.querySelector(".inbox-open-count");
-  bubble.textContent = attention?.mark || "";
-  bubble.classList.toggle("alert-ask", attention?.kind === "ask");
-  bubble.classList.toggle("alert-update", attention?.kind === "update");
   syncOpener();
 }
 

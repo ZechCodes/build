@@ -63,19 +63,19 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     }, { alerts, PROJECT, mobile });
     if (mobile) await page.locator("#inbox-open").click();
     const bubbles = page.locator("#group-unread .conversation-count");
-    await expect.poll(() => bubbles.allTextContents().then((marks) => marks.sort())).toEqual(["!", "5", "?"]);
+    await expect.poll(() => bubbles.allTextContents().then((marks) => marks.sort())).toEqual(["!1", "5", "?4"]);
 
     const shown = await bubbles.evaluateAll((all) => Object.fromEntries(all.map((bubble) =>
       [bubble.textContent, { colour: getComputedStyle(bubble).backgroundColor, name: bubble.getAttribute("aria-label") }])));
-    expect(shown["?"].name).toMatch(/question/i);
-    expect(shown["!"].name).toMatch(/update/i);
+    expect(shown["?4"].name).toMatch(/question/i);
+    expect(shown["!1"].name).toMatch(/update/i);
     expect(shown["5"].name).toMatch(/5 .*unread/i);
-    expect(shown["!"].colour).toBe(shown["5"].colour);
-    expect(shown["?"].colour).not.toBe(shown["!"].colour);
+    expect(shown["!1"].colour).not.toBe(shown["5"].colour);
+    expect(shown["?4"].colour).not.toBe(shown["!1"].colour);
     // The opener says the same in the same colour, wherever it stands.
     const opener = page.locator(".inbox-open-count");
-    expect(await opener.textContent()).toBe("?");
-    expect(await opener.evaluate((bubble) => getComputedStyle(bubble).backgroundColor)).toBe(shown["?"].colour);
+    expect(await opener.textContent()).toBe("?10");
+    expect(await opener.evaluate((bubble) => getComputedStyle(bubble).backgroundColor)).toBe(shown["?4"].colour);
     expect(await fits(page, "#inbox-list")).toBe(true);
     await settled(page);
     await captureLayout(page, `alert-bubbles-${name}.png`);

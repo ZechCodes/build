@@ -17,7 +17,7 @@ export function subtaskAskRowHtml(ask, href) {
   return `<li class="subtask-ask"><a href="${esc(link?.href ?? href(task))}" data-subtask-ask="${esc(task.id)}"${link?.attributes || ""}>
     <span class="subtask-ask-number">#${esc(task.number)}</span>
     <span class="subtask-ask-title" title="${esc(task.title)}">${esc(task.title || "(untitled)")}</span>
-    ${unreadBubbleHtml(unread, { showUnit: true, alerts })}
+    ${unreadBubbleHtml(unread, { showUnit: true, alerts, key: `reason:${askKey(ask)}` })}
     ${subtaskAskReasonHtml(ask)}
   </a></li>`;
 }

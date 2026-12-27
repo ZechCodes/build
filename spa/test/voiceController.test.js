@@ -13,7 +13,7 @@ function fixture() {
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, answer: () => true };
+    return { ready: ready.promise, capture, chime: vi.fn(), hold, close, announce, setTalking, endTurn, answer: () => true };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
@@ -138,7 +138,7 @@ it("requires deliberate takeover, forwards its opaque choice, and recovers with 
   expect(voice.state()).toMatchObject({ connection: "failed", canTakeOver: true });
   connect.mockImplementationOnce((options) => {
     expect(options.takeover).toBe("opaque-choice");
-    return { ready: Promise.resolve(), capture: vi.fn(), hold: vi.fn(), close: vi.fn() };
+    return { ready: Promise.resolve(), capture: vi.fn(), chime: vi.fn(), hold: vi.fn(), close: vi.fn() };
   });
   await voice.start({ takeover: true });
   expect(attempt().canSend()).toBe(false);

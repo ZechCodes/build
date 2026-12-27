@@ -10,6 +10,7 @@ async function live(mode = "open", run = null) {
   const session = {
     ready: Promise.resolve(), close() {}, hold: (held) => sent.push(["hold", held]), setTalking() {},
     capture: (open) => sent.push(["microphone", open]),
+    chime: (open) => sent.push(["sound", open]),
     announce: () => { sent.push(["announce"]); return true; },
     answer: (id) => { sent.push(["answer", id]); return true; },
   };

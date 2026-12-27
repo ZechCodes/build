@@ -61,19 +61,28 @@ export function createVoiceController({ connect } = {}) {
     attempt?.ignored.talkEnded();
   }
 
-  function retireAttempt() {
+  // Hold to talk opens and closes the microphone for every sentence, so it has no sounds.
+  const openMic = () => snapshot.connection === "live" && snapshot.mode === "open" && snapshot.mic === "ready";
+
+  function endAttempt({ session, ignored, tools, lifetime }, wentOff) {
+    session?.capture(false);
+    if (wentOff) session?.chime(false);
+    ignored.forget();
+    tools.cancelAll("cancelled");
+    lifetime.abort();
+    session?.close();
+  }
+
+  function retireAttempt(failed = false) {
     const ended = attempt;
+    const wentOff = failed && openMic();
     attempt = null;
     clearPress();
-    ended?.session?.capture(false);
-    ended?.ignored.forget();
-    ended?.tools.cancelAll("cancelled");
-    ended?.lifetime.abort();
-    ended?.session?.close();
+    if (ended) endAttempt(ended, wentOff);
   }
 
   function finish(error = null, configuration = {}) {
-    retireAttempt();
+    retireAttempt(Boolean(error));
     const details = failureDetails(error);
     takeover = details.takeover ?? null;
     if (error) requireUnmute = true;
@@ -86,7 +95,9 @@ export function createVoiceController({ connect } = {}) {
     if (!muted) requireUnmute = false;
     clearPress();
     attempt?.ignored.forget();
+    const wasOpen = openMic();
     updateInput({ muted });
+    if (openMic() !== wasOpen) attempt?.session?.chime(!wasOpen);
   }
 
   function setMode(mode) {

@@ -2264,8 +2264,19 @@ then shows "Build may have missed something you said". It is not spoken, because
 the line would talk over the user. Pages without a clock get neither the mark nor
 the frame.
 
+`voiceAgent/chime.js` plays two short falling notes when the microphone goes off
+and two rising ones when it is on again. They go to the speakers beside the
+playback worklet, so they are never part of a reply, its credits or its captions,
+and they don't interrupt one. `controller.js` asks for a sound only when an open
+microphone of a live session really changed: by Mute, or by a fault, which plays
+the falling notes as voice ends. Connecting, Stop, changing the mode and push to
+talk are silent. The rising notes wait until the first block of the microphone's
+sound has been sent. A new sound replaces the one before it. While one sounds,
+the page takes nothing quieter than its echo for the user's voice.
+
 Stop releases the microphone and disconnects both worklets at once, tells them
-to end, and closes the audio context 100 ms later. Chromium never frees a
+to end, and closes the audio context 100 ms later, or when a last sound has
+ended. Chromium never frees a
 context that closes while a worklet is still running.
 
 The bridge paces provider output and holds at most 24 blocks. When more waits,

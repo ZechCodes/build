@@ -122,7 +122,7 @@ export async function voice() {
     startAudio: ({ onHeard, onCapture }) => {
       heard = onHeard;
       microphone = onCapture;
-      return { ready: Promise.resolve(), setCapture() {}, play: () => true, cut() {}, heardPrefix: () => 0, stop() {} };
+      return { ready: Promise.resolve(), setCapture() {}, chime() {}, play: () => true, cut() {}, heardPrefix: () => 0, stop() {} };
     } })), mountBuildVoiceTools({ id: "account", current: () => true }));
   voiceController.configure({ enabled: true, providerDeviceId: "beast" });
   await voiceController.start();

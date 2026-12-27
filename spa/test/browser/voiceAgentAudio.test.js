@@ -381,9 +381,11 @@ it("adds no audio nodes however often the microphone is muted and unmuted", asyn
           for (let i = 0; i < times; i++) {
             for (const enabled of [false, true]) {
               audio.setCapture(enabled);
+              audio.chime(enabled);
               await new Promise((resolve) => setTimeout(resolve, 10));
             }
           }
+          await new Promise((resolve) => setTimeout(resolve, 500));
         };
       }
     });

@@ -51,6 +51,7 @@ export function connectVoiceSession({
 
   return {
     ready: open(), capture,
+    chime: (enabled) => audio.chime(enabled),
     hold: (held) => stream?.setHold(held),
     announce: (text) => current() && canPlay() && stream?.announce(text) === true,
     answer: (id) => current() && stream?.answer(id) === true,

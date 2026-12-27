@@ -22,7 +22,7 @@ NOT_SAID_WHO = plain({"error": "not_asked", "hint": "Nothing was sent, because t
 CUT = plain({"error": "request_cut_short", "hint": "Nothing was answered, because you have only been given a part of that question. Read it first, tell the user what it asks, then wait for their answer."})
 
 # "Get Mira to hurry up" asks for a message as "tell" does.
-PASS_ON = re.compile(r"(?:^|[,.!?;]|\b(?:please|and|then|can you|could you|to|just))\W*(?:get|have|remind|inform|notify|warn|ping|text|write|pass|forward|relay|reply|respond|repeat) \w", re.I)
+PASS_ON = re.compile(r"(?:^|[,.!?;]|\b(?:please|and|then|can you|could you|to|just))\W*(?:get|have|remind|inform|notify|warn|ping|text|write|pass|forward|relay(?= (?:this|that|it|to|my|the)\b)|reply|respond|repeat) \w", re.I)
 NOT_THEIR_WORDS = plain({"error": "not_asked", "hint": "Nothing was sent, because the user did not say that. Never make up a message or an answer for them. Ask what they want, in one short question."})
 
 
@@ -178,10 +178,14 @@ class Pointing:
     def by_words(self, r, call):
         """A message is only sent if the user asked for one, said what is in it, or agreed to what voice offered."""
         text = str(call.arguments.get("message", ""))
-        if call.name != "send_message" or call.instead or wants_change(r.text) or PASS_ON.search(r.text) or self.is_theirs(r, text): return
+        if call.name != "send_message" or call.instead or wants_change(r.text) or PASS_ON.search(r.text) or self.is_theirs(r, text) and self.is_message(r, call): return
         question = next((one for one in self.questions.known.values() if one.was_read(text)), None)
         call.instead, r.to_ask = not_answered(question) if question else NOT_THEIR_WORDS, question
         self.note("not_their_words", question=bool(question))
+
+    def is_message(self, r, call):
+        """Once voice hasn't understood something, what comes from a TV isn't a message unless it says who for, or voice asked for one."""
+        return r.clear or r.answers or not self.unclear.asked or letters(str(call.arguments.get("agent", ""))) in letters(r.text)
 
     def is_theirs(self, r, text):
         """What they asked to be sent before may be sent again. In an answer, "them" and "it" may stand for what the conversation is about."""

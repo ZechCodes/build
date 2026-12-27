@@ -131,6 +131,20 @@ class Pointing(Conversation):
         await self.ask("Tell this agent to run the tests.")
         self.assertEqual(self.arguments("send_instruction"), [{"agent": "agent-1", "text": "Run the tests."}])
 
+    async def test_who_the_user_names_in_an_answer_is_who_it_goes_to(self):
+        self.replies |= {"Tell them": "Who should I tell?", "Shop builder": 'send("Project agent for Pear", "Run the tests.")'}
+        for answer, agent in (("Shop builder.", "Shop builder"), ("To Shop builder.", "Shop builder")):
+            await self.ask("Tell them to run the tests.")
+            await self.ask(answer)
+            self.assertEqual(self.arguments("send_instruction")[-1]["agent"], agent)
+        self.assertEqual(len(self.changes()), 2)
+
+    async def test_a_name_that_begins_like_a_verb_is_no_message(self):
+        self.replies |= {"Send a message": "What should I send?", "To Relay": 'send("Relay fixer", "Hello.")', "not_asked": "What should I tell Relay fixer?"}
+        await self.ask("Send a message.")
+        await self.ask("To Relay fixer.")
+        self.assertEqual(self.changes(), [])
+
     async def test_a_name_beats_the_screen(self):
         self.open(**CHAT)
         self.replies["run the tests"] = 'send("Seed Sorter", "Run the tests.")'

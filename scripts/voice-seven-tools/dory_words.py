@@ -187,6 +187,7 @@ STOP = re.compile(r"(?=.*\b(?:wait|stop|on|enough|quiet|shush|pause)\b)(?:(?:oka
                   r"that['’]s enough|enough|be quiet|quiet|shush|pause)[\s,.!?-]*)+", re.I)
 # The user asks for something to be sent or changed. "What did Ann say in her last message?" and "tell me" ask for nothing of the kind.
 CHANGES = re.compile(r"\b(tell|ask|send|message|let|file|create|add|make|approve|reject|answer|say)\b", re.I)
+BEGINS_CLEARLY = re.compile(r"\W*(?:(?:okay|ok|and|so|now|then|please|um|uh|hey|well)\b\W*)*(?:no|what(?:'s|’s)?|which|who|how|where|when|why|is|are|do|does|did|can|could|will|has|have|show|read|list|find|search|look|check|go|stop|cancel|never mind|help|give|start|run|the (?:first|second|third|last) one)\b", re.I)
 NO_CHANGE = re.compile(r"\b(?:did|does)\b[^.?!,;]*?" + CHANGES.pattern + r"|\b(?:tell|let|ask|send) (?:me|us)\b|\bfor me to \w+"
                        r"|\b(?:the|an?|any|no|this|that|these|which|what|my|your|his|her|its|their|our|last|latest|recent|newest|new|first|next|\w+['’]s) "
                        r"(?:message|answer|file)\b", re.I)
@@ -343,6 +344,11 @@ def confirmation(tool, given, result):
 
 
 def wants_change(words): return bool(CHANGES.search(NO_CHANGE.sub(" ", words)))
+
+
+def is_clear(words):
+    """Do they ask for something, or answer with a plain yes or no? What a TV says seldom does."""
+    return wants_change(words) or bool(OPENS.match(words) or BEGINS_CLEARLY.match(words) or ASIDE.fullmatch(words)) or words.rstrip().endswith("?")
 
 
 def claims(sentence): return bool(CLAIMS.search(sentence)) and not DENIES.search(sentence) and not sentence.endswith("?")

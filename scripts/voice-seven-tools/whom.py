@@ -2,6 +2,7 @@
 import json, re
 
 from build_side import NOUNS, PROJECT_AGENT, WITH_PLACE, closest, folded, letters, likeness
+from own_words import speaks_of
 from which import OF_A_PROJECT, in_speech
 
 # "Tell Mira to go on" says who and what, so it is a message and never something to look up.
@@ -20,6 +21,10 @@ AND_TELL = re.compile(rf"\b(?:and|then|also) (?:(?:then|also|please) )*(?:tell|a
 # A message was asked for, but not what it should say.
 NO_MESSAGE = re.compile(r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:send|write|leave) (?:a |an? new |another )?(?:message|note) to "
                         r"(?!.*\b(?:that|saying|say|about|ask|asking|telling)\b)(?P<to>[\w'-]+(?: [\w'-]+){0,2})\W*", re.I)
+
+# Just a name, as in "To Mira." It can't be told from a message, so it only counts as the answer to a question, once the user has said what to send.
+ONLY_A_NAME = re.compile(r"(?:(?:to|for|it's|it is) )?(?!.*\b(?:yes|yeah|no|not|okay|ok|sure|this|that|these|those|it|them|him|her|me|us|one|ones|first|second|third|last|other|on|both|all"
+                         r"|thanks|right|please|never|stop)\b)(?P<name>[\w'-]+(?: [\w'-]+){0,2})\W*", re.I)
 
 # "What is Mira doing?" and "What did Mira say?", and nothing else.
 PLEASE = r"(?:(?:and|so|now|then|okay|ok|well|hey|please|(?:can you |could you )?tell me) )*"
@@ -151,6 +156,13 @@ def bare_name(name, side):
     """Without its device, and only the project if it is a project's agent."""
     name = side.split(side.project_agent(name, by_project=True) or name)[0]
     return name.removeprefix("Project agent for ")
+
+
+def in_answer(words, name, side):
+    """The answer in the form of a request, if the user only said who the message is for, and it is neither who Dory wrote nor a place."""
+    only = ONLY_A_NAME.fullmatch(in_line(words))
+    if not only or speaks_of(name, words) or any(side.known(only["name"], kind) for kind in ("device", "environment", "project")): return words
+    return f"Send a message to {only['name']}"
 
 
 def right_name(name, words, side, sent):

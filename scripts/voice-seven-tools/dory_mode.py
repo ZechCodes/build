@@ -24,7 +24,9 @@ from dory_memory import Call, Memory, plain
 from hearing import Hearing
 from lag import Lag
 from line import Line
+from own_words import speaks_of, theirs
 from pointing import Pointing
+from unclear import Unclear
 from voice import Voice
 from which import about, called, in_speech, picked, question, undecided
 
@@ -91,6 +93,8 @@ class Request:
         self.named = False           # Dory could write only the message, because the user said who it is for.
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
+        self.clear, self.did = True, False   # The words ask for something, and something was done or looked up for them.
+        self.peak = 0.0             # How loud they were.
         self.tried = False           # Dory has called something other than `say`, readable or not.
         self.screen, self.said, self.just_said = None, "", ""   # What was on screen, and what voice had just said.
         self.to_ask = None           # The question to read out before an answer to it can count.
@@ -136,6 +140,7 @@ class DoryMode(Pointing, Chosen):
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
+        self.unclear = Unclear()
         self.began_at, self.ready = time.monotonic(), None   # `ready`: when Parakeet first took in sound.
         self.greeted = False    # The user knows that they can talk.
         self.came_of = None     # What became of the words before this mute.
@@ -165,7 +170,8 @@ class DoryMode(Pointing, Chosen):
     async def close(self):
         self.helpers.leave()
         if self.hearing.closed_at: self.opened(time.monotonic() - self.hearing.closed_at)
-        self.note("listened", words=self.hearing.words, behind=round(self.lag.worst, 1), losses=self.lag.losses)
+        self.note("listened", words=self.hearing.words, behind=round(self.lag.worst, 1), losses=self.lag.losses,
+                  **self.hearing.near.facts())
         tasks = list(self.tasks)
         for task in tasks: task.cancel()
         await asyncio.gather(*tasks, self.voice.close(), return_exceptions=True)
@@ -174,7 +180,7 @@ class DoryMode(Pointing, Chosen):
     async def from_app(self, message):
         kind = message.get("type")
         if kind == "input_audio_buffer.append":
-            if self.hearing.on_sound(base64.b64decode(message["audio"])): self.muted()
+            if self.hearing.on_sound(base64.b64decode(message["audio"]), alone=not self.voice.playing): self.muted()
             if seconds := self.hearing.opened(): self.opened(seconds)
         elif kind == "session.update": await self.set_up(message["session"])
         elif kind == "conversation.item.create": self.take_item(message["item"])
@@ -380,6 +386,7 @@ class DoryMode(Pointing, Chosen):
         self.memory.news(speaking=True)
         r.message = self.memory.request(r.prefix + r.text)
         r.answers, r.before = self.asked(), old.before if old and old.open else old.text if old else ""
+        self.unclear.begin(r)
         self.prefix, self.held, self.current = "", "", r
         r.task = self.start(self.work(r))
 
@@ -414,6 +421,7 @@ class DoryMode(Pointing, Chosen):
         if r.open:
             r.open, self.came_of = False, "dealt_with"
             self.hearing.take()
+            r.peak = self.hearing.peak
 
     async def work(self, r):
         try:
@@ -635,6 +643,7 @@ class DoryMode(Pointing, Chosen):
         """Dory called nothing, and what it wrote instead can't be right. It gets one more chance."""
         why = not calls and not reply.ours and self.wrong(r, reply)
         if not why: return False
+        if why == "asked_again": return self.leave(r, reply)
         if r.corrected:
             if why in STILL_WRONG and (why in reply.held or not reply.sayings): self.say(r, STILL_WRONG[why])
             return False
@@ -642,6 +651,15 @@ class DoryMode(Pointing, Chosen):
         r.corrected = why
         self.memory.add("user", WRONG[why])
         return True
+
+    def leave(self, r, reply):
+        """Dory would ask again, though it had to ask just before."""
+        aloud = None if reply.sayings else self.unclear.instead(r)
+        self.note("asked_again", quiet=not aloud)
+        if aloud: reply.sayings.append(self.say(r, aloud, reply))
+        else: self.close_request(r)
+        reply.put()
+        return False
 
     def wrong(self, r, reply):
         if reply.held: return reply.held[0]
@@ -656,6 +674,7 @@ class DoryMode(Pointing, Chosen):
         if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
         if not r.changed and not r.by_app and D.claims(sentence) and (
                 D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
+        if self.unclear.one_too_many(r, sentence): return "asked_again"
         if r.tried or r.corrected or r.by_app: return None
         return "gave_up" if D.GAVE_UP.search(sentence) or D.OFFERS.search(sentence) and self.side.other_project(sentence, r.text) else None
 
@@ -704,7 +723,10 @@ class DoryMode(Pointing, Chosen):
         answered = getattr(answer, "begun_at", None)
         self.note("answered", by_app=r.by_app, runs=r.runs, calls=r.calls, says=r.says, nudges=r.nudges, read=r.read, written=r.written, stale=r.stale,
                   first=r.heard_at and r.heard_at - r.spoken_at, answer=answered and answered - r.spoken_at)
-        if not r.calls and not r.by_app and not r.stale: self.note("no_call", **self.without_call(r))
+        if r.by_app or r.stale: return
+        if r.did: self.hearing.near.was_user(r.peak)
+        self.unclear.ended(r, [saying.text for reply in r.replies for saying in reply.sayings])
+        if not r.calls: self.note("no_call", **self.without_call(r))
 
     def without_call(self, r):
         """Why nothing was looked up or done, without any words, so that a run of such replies can be explained later."""
@@ -757,15 +779,17 @@ class DoryMode(Pointing, Chosen):
         name = str(call.arguments.get("agent", ""))
         if call.name != "send_message" or not name: return
         sent = sum(one.name == "send_message" and one.request is r for one in self.memory.calls)
-        right = whom.right_name(name, self.naming(r), self.side, sent)
+        right = whom.right_name(name, self.naming(r, name, str(call.arguments.get("message", ""))), self.side, sent)
         if right != name: self.note("put_right", what="agent", refused=right is None)
         if right is None: call.instead = NOT_THEM
         else: call.arguments = {**call.arguments, "agent": right}
 
-    def naming(self, r):
+    def naming(self, r, name, message=""):
         """The words that say who a message is for: those before, if they only asked for a message and Dory has asked what it should say."""
         asked = r.answers and whom.NO_MESSAGE.fullmatch(whom.in_line(r.before)) and not whom.named(r.text, self.side)
-        return r.before if asked else r.text
+        if asked: return r.before
+        only_who = r.answers and message and theirs(message, r.before) and not speaks_of(message, r.text)
+        return whom.in_answer(r.text, name, self.side) if only_who else r.text
 
     @staticmethod
     def still_ambiguous(call):
@@ -810,7 +834,9 @@ class DoryMode(Pointing, Chosen):
         if unknown(result): result = {**result, "choices": self.near(call, name, result.get("choices") or [])}
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
-        if "error" not in result: self.keep_choice(call)
+        if "error" not in result:
+            call.request.did = True
+            self.keep_choice(call)
         self.questions.learn([result, *(result.get("rows") or []), *(result.get("requests") or [])])
         return in_words(result)
 
@@ -822,7 +848,7 @@ class DoryMode(Pointing, Chosen):
     def may_be_a_project(self, call, name):
         """Is a project's name alone enough for its agent? Only if the user called the agent that, or it is the one they were just talking about."""
         r = call.request
-        if whom.says_project(name, self.naming(r), self.side): return True
+        if whom.says_project(name, self.naming(r, name), self.side): return True
         last = next((one for one in reversed(self.memory.calls) if one.request is not r and one.name in ("read", "send_message")), None)
         about = last and str((last.arguments or {}).get(NAMED[last.name], ""))
         return bool(about) and not whom.named(r.text, self.side) and self.just_before(last) and whom.same(about, name, self.side)

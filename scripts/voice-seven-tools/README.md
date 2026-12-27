@@ -27,7 +27,8 @@ work as they do today.
   from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
   what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,
   `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py`
-  is the bridge's side of the conversation.
+  is the bridge's side of the conversation. `near.py` holds back a TV or people further off, and `unclear.py` stops voice from
+  asking back again and again.
 - `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question
   that is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for. `chosen.py`
   remembers which of several agents with the same name the user meant, and `own_words.py` keeps "I" and "you" in a message as
@@ -53,6 +54,12 @@ what it missed is dropped along with the request it belonged to, and Dory asks f
 caught up 10 seconds later. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been
 heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working, the conversation ends. Choosing the
 mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
+
+Parakeet also writes down what a TV says. So sound that goes on for 12 seconds without a real pause, at less than about a third of
+the user's loudness, is held back. What stands by itself between two pauses, such as a whisper, goes through a second late. How loud
+the user is comes from the quietest of their last three requests that led to something; until there is one, everything is heard. A TV
+about as loud as the user is still heard. When words make no sense, voice asks once, then says "I didn't catch that." once, then
+stays quiet until something is asked for clearly.
 
 With every request Dory is told what is on the user's screen: the chat, the page and the questions there. It is fetched at the
 first words and waited for 0.2 seconds at most. "This task" goes by its ID. If nothing like it is open, or it changed while the user

@@ -1,7 +1,8 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
-import array, time
+import time
 
 from lag import USUAL
+from near import Near, loudness
 
 LOUD = .01          # Sound above this is taken as somebody talking.
 STILL = .3          # It has been quiet this long, because Parakeet's words come a little after the sound...
@@ -17,7 +18,7 @@ MUTED = 19_200      # Bytes of exact silence (.4 s) that mean muted, or a phone 
 
 class Hearing:
     def __init__(self, ears):
-        self.ears = ears
+        self.ears, self.near, self.peak = ears, Near(), 0.0   # `peak`: how loud the last request was.
         self.said, self.partial, self.ended = [], "", False   # Since the last request was taken.
         self.heard, self.spent = "", 0                        # Parakeet's words since its last end mark, and how many of them are taken.
         self.silent = MUTED
@@ -33,21 +34,20 @@ class Hearing:
     @property
     def milliseconds(self): return self.bytes // 48
 
-    def on_sound(self, sound):
-        """Passes the sound on. True when the user has just muted, or so it seems."""
+    def on_sound(self, sound, alone=True):
+        """Passes the sound on. `alone`: voice isn't talking. True when the user has just muted, or so it seems."""
         closed = False
         self.bytes += len(sound)
         if any(sound):
-            samples = array.array("h", sound)[::4]
             self.silent, self.faded = 0, (len(sound) - len(sound.rstrip(b"\0"))) // 2
             if self.closed_at: self.was_closed, self.closed_at = time.monotonic() - self.closed_at, None
-            if (sum(x * x for x in samples) / len(samples)) ** .5 / 32768 > LOUD:
-                self.loud_at = time.monotonic()
         elif self.silent < MUTED:
             self.silent += len(sound)
             closed = self.closed
             if closed: self.closed_at = time.monotonic() - MUTED / SECOND
-        self.ears.hear(sound)
+        passed, ago = self.near.hear(sound, alone)
+        if ago or ago == 0 and loudness(sound) > LOUD: self.loud_at = time.monotonic() - ago
+        self.ears.hear(passed)
         return closed
 
     @property
@@ -74,7 +74,7 @@ class Hearing:
     def take(self):
         """What was said is dealt with. Parakeet says the words since its last end mark again together with the next ones."""
         text = self.text
-        self.said, self.partial, self.ended = [], "", False
+        self.said, self.partial, self.ended, self.peak = [], "", False, self.near.take()
         self.spent = len(self.heard.split())
         return text
 

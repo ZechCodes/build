@@ -2413,8 +2413,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.79.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.79.0 adds optional publishing folder information to `project.library`
+  `3.80.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.80.0 adds optional publishing folder information to `project.library`
   and `project.page`, plus source files on `project.page` (#721). Pages
   use the existing file operations. The operation list is unchanged.
   3.79.0 adds `tasks.commentReads` (#713) for optional comment readers

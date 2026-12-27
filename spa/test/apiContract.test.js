@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.79.0");
+    expect(versions.current).toBe("3.80.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -575,18 +575,23 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const replies = readJson(`${apiDirectory}history/verbs-3.75.json`);
     expect(replies.api_version).toBe("3.75.0");
     expect(replies.capabilities).toEqual([...dictation.capabilities, "thread.replies"].sort());
+    // 3.76.0 adds creating a project without a workspace.
     const projectOnly = readJson(`${apiDirectory}history/verbs-3.76.json`);
     expect(projectOnly.api_version).toBe("3.76.0");
     expect(projectOnly.capabilities).toEqual([...replies.capabilities, "project_only_creation"].sort());
+    // 3.77.0 adds the preview before a project is deleted.
     const preview = readJson(`${apiDirectory}history/verbs-3.77.json`);
     expect(preview.api_version).toBe("3.77.0");
     expect(preview.capabilities).toEqual([...projectOnly.capabilities, "project.delete_preview", "projects.deletePreview"].sort());
     expect(v1.capabilitiesOf(hello.result).environments.projectOnly).toBe(true);
     // 3.78.0 adds only a Voice name.
-    expect(manifest.api_version).toBe("3.78.0");
-    expect(manifest.capabilities).toEqual(preview.capabilities);
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "tasks.commentReads"].sort());
-    expect(v1.capabilitiesOf(hello.result).environments.projectOnly).toBe(true);
+    const clock = readJson(`${apiDirectory}history/verbs-3.78.json`);
+    expect(clock.api_version).toBe("3.78.0");
+    expect(clock.capabilities).toEqual(preview.capabilities);
+    // 3.79.0 adds comment readers. 3.80.0 extends page results only.
+    expect(manifest.api_version).toBe("3.79.0");
+    expect(manifest.capabilities).toEqual([...clock.capabilities, "tasks.commentReads"].sort());
+    expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {
@@ -696,7 +701,7 @@ it("advertises environment scope with the settings and composer consumer", () =>
 it("advertises 3.79 comment readers and carries a matching task subscription patch", () => {
   const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
   const greeting = result("session.hello");
-  expect(greeting.api_version).toBe("3.79.0");
+  expect(greeting.api_version).toBe("3.80.0");
   expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
   const comment = result("tasks.get").timeline.find(row => row.type === "comment");
   const covered = result("tasks.secretDetail").timeline.find(row => row.id === comment.id);

@@ -119,8 +119,8 @@ use std::collections::BTreeSet;
 /// 3.77.0 adds fresh confirmation for project deletion (#697).
 /// 3.78.0 lets Voice carry on after a network stall, `voice.clock.v1` (#2002).
 /// 3.79.0 adds task comment readers and batched read updates (#713).
-/// 3.79.0 adds a page’s file location and published source files (#721).
-pub const API_VERSION: &str = "3.79.0";
+/// 3.80.0 adds a page’s file location and published source files (#721).
+pub const API_VERSION: &str = "3.80.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

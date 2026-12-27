@@ -19,8 +19,8 @@ const baseCapabilitiesFingerprint = ["c4d54251", "4aea9f2e", "6fe57678", "b2cb6f
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
 // count, never every same-valued string in a file or namespace. Changed uses
 // must be reviewed, and direct RPC arguments always remain consumers.
-// #410: what a sandboxed page may ask the app, over its own port. None is a bridge method.
-const PAGE_METHODS = ["fa446acc", "da71518e", "c7846c69", "c6d3a10a", "edc611fa", "3d836d5c", "60a2f623", "53cd6d01"].join("");
+// #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
+const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
   // #689: the feature capability beside the four actual RPC methods.
   "core/transcriptionSettings.js": [
@@ -66,8 +66,16 @@ const metadataUses = {
     ["build.results_too_long","const tooLongKind = [\"build.results_too_long\"] ; const invalid","5b84610d5fe4e1b0729074c9cbc0e543ab452278aa4b4515d5375b574e0a992f"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
+  // #721: View code names the HTML file when there is no source list.
+  "core/projectPages/toolbar.js": [
+    ["index.html","{ path : [\"index.html\"] , text :","bdc6bdf7d3ce0aef825f43914129eaf0b0cbc01d776bc1baac5137549bcf5abb"],
+  ],
   "core/projectPages/methods.js": [
-    ["assets.list","( [ [ [\"assets.list\"] , ( )",PAGE_METHODS],
+    ["files.watch","( [ [ [\"files.watch\"] , ( {",PAGE_METHODS],
+    ["files.read","] , [ [\"files.read\"] , ( {",PAGE_METHODS],
+    ["files.write","] , [ [\"files.write\"] , ( {",PAGE_METHODS],
+    ["files.list","] , [ [\"files.list\"] , ( {",PAGE_METHODS],
+    ["assets.list","] , [ [\"assets.list\"] , ( )",PAGE_METHODS],
     ["assets.preview","] , [ [\"assets.preview\"] , onVersion (",PAGE_METHODS],
     ["assets.open","] , [ [\"assets.open\"] , onPress (",PAGE_METHODS],
     ["assets.download","] , [ [\"assets.download\"] , onPress (",PAGE_METHODS],
@@ -702,11 +710,16 @@ const sourceFingerprintParts = {
   // #410: ask() and its support check moved to core/projectRecords.js unchanged.
   "core/projectDetails/records.js": ["56869ed4", "44f7e932", "1d9bbd11", "8a50415c", "5897d3e5", "53c3bd7d", "82cddd93", "e80bbc9c"],
   "core/projectFilesRpc.js": ["e84ae7b7", "ceffb0cc", "7ff4c6cd", "cfc0c05f", "13a0d831", "079f3b3e", "5dae2e56", "ce4686ac"],
+  // #721: the app selects the folder and calls only fs.read, fs.tree, fs.createFile and fs.write.
+  "core/projectPages/files.js": ["787330cb", "7fa3e846", "456c2876", "8cea969c", "de4e6567", "e9f01cde", "41ccbcb2", "99604329"],
   // #410: a page's own API. These names never reach the bridge.
   // #1957: whether the page was pressed is now a question with a later answer; the methods are unchanged.
-  "core/projectPages/methods.js": ["49ecf0ac", "abdd9fa4", "cf845602", "92978809", "0c14360a", "c30b3ed1", "65b9ec1b", "57f7c890"],
+  // #721: the four files.* names are local to the page port, like assets.* and requests.open.
+  "core/projectPages/methods.js": ["103c9e26", "577f9f74", "9a3198cf", "f66d36fb", "1fe04df8", "0256e834", "cd6b576f", "695a34b8"],
   // #410: reads the library, a page and an asset's bytes through ask(), each method a literal.
   "core/projectPages/records.js": ["2f5a2be8", "51ba75b4", "c4543249", "06049328", "a0506462", "a7e883b6", "3b2feca4", "b7fc07d8"],
+  // #721: the fallback filename is local to View code.
+  "core/projectPages/toolbar.js": ["ee71ded2", "43d1fab2", "ace56f53", "79e9764f", "3b46e3c0", "c9f07fac", "71f6a73a", "e8ba458f"],
   // #410: ask() sends the literal its caller names, once the device is known to have it.
   "core/projectRecords.js": ["0bf30b84", "eb67e94e", "b3d9c716", "719e2c26", "dadbbc6a", "fd16fae0", "8b7db3ce", "a6e04d6b"],
   "core/projectTerminalRpc.js": ["b391c6dc", "aa385e26", "aadfb8b8", "f6ef5cc9", "9a8e7a79", "d9d757bb", "cdd1356c", "867cadea"],
@@ -1043,7 +1056,8 @@ const sourceFingerprintParts = {
   // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
   // #402: only the header comment changed.
   // #410: mounts a project page beside its other faces; it sends nothing itself.
-  "views/projectView.js": ["4046d7f1", "16259b9b", "0e453892", "224cbed6", "a8b5738c", "51aa98cd", "0fd00b93", "e9663506"],
+  // #721: the page now receives workspace updates from the feed. RPC calls are unchanged.
+  "views/projectView.js": ["64ea2707", "4fcb7dcf", "dc4d022f", "27b729cb", "126aaff7", "86387525", "bb59247e", "c29c8667"],
   // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   // #425: rows show alert bubbles from the cache; no RPC edge changed.
@@ -1292,6 +1306,12 @@ const dynamicSites = {
     "context . rpc ( method )",
     "context . rpc ( method )",
     "context . rpc ( method )"
+  ],
+  // #721: fileRpc forwards the four literal fs methods above through the folder's device.
+  "core/projectPages/files.js": [
+    "context . rpc ( method )",
+    "fileRpc ( folder . deviceId )",
+    "rpc ( method )"
   ],
   // #410: project.library, project.page and project.asset_read, each named literally.
   "core/projectPages/records.js": [

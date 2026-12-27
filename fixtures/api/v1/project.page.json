@@ -18,7 +18,7 @@
   ],
   "examples": [
     {
-      "since": "3.79.0",
+      "since": "3.80.0",
       "params": {
         "project_id": "proj-1",
         "page_id": "launch-plan"

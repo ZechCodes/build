@@ -429,3 +429,66 @@ it('leaves arrow keys available to scroll a focused refusal',async()=>{
  const down=new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true});error.dispatchEvent(down);
  expect(down.defaultPrevented).toBe(false);expect(document.activeElement).toBe(error);
 });
+
+describe('New project', () => {
+  it('submits only a project and opens it after caching the result', async () => {
+    mocks.read.mockResolvedValue({...snapshot(),features:{d1:{createProject:true,projectOnly:true,addedSources:true}}});
+    const navigate=vi.fn();
+    await open({projectOnly:true,navigate});
+    clickTarget('environment');
+    name('Release');
+    expect(dialog().querySelector('[data-branch-preview], #create-work-isolation')).toBeNull();
+    expect(dialog().querySelector('#create-advanced-body').textContent).not.toMatch(/workspace/i);
+    expect(dialog().textContent).not.toMatch(/workspace|Creates a new task board/i);
+    expect(dialog().querySelector('[data-create-go]').textContent).toBe('Create project');
+    dialog().querySelector('[data-create-go]').click();
+    await vi.waitFor(()=>expect(mocks.progress).toHaveBeenCalledOnce());
+    expect(mocks.submit.mock.calls[0][0]).toMatchObject({projectName:'Release',withoutWorkspace:true,draft:{withoutWorkspace:true}});
+    const project={project_id:'p2',name:'Release'};
+    await mocks.progress.mock.calls[0][0].onOpenProject({record:{confirmation:{result:{project}}},project});
+    expect(mocks.cache).toHaveBeenCalledWith('d1',{project});
+    expect(mocks.consume).toHaveBeenCalledWith('d1','op-one');
+    expect(navigate).toHaveBeenCalledWith({name:'project',deviceId:'d1',projectId:'p2'},project);
+  });
+  it('announces a first workspace before submitting on an older device', async () => {
+    await open({projectOnly:true});
+    expect(dialog().querySelector('[data-branch-preview]')).toBeNull();
+    clickTarget('environment');
+    expect(dialog().querySelector('[data-create-go]').textContent).toBe('Create project and workspace');
+    expect(dialog().querySelector('#create-work-isolation')).not.toBeNull();
+    dialog().querySelector('[data-create-go]').click();
+    await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+    expect(mocks.submit.mock.calls[0][0].withoutWorkspace).not.toBe(true);
+  });
+});
+
+it('resets the project agent to the chosen device and submits only its override', async () => {
+  const current=snapshot();
+  current.environments.push({id:'e2',name:'Mobile',deviceId:'d2',sources:[{path:'/code/mobile'}]});
+  const features={createProject:true,projectOnly:true};
+  const options=(provider,model,label)=>({
+    settings:{project_agent:{provider,model}},
+    catalog:{default_provider:provider,providers:[{id:provider,installed:true,models:[{id:model,label},{id:'other',label:'Other'}]}]},
+  });
+  const agentOptions={d1:options('codex','astra','Astra'),d2:options('claude_adk','sonnet','Sonnet')};
+  mocks.read.mockResolvedValue({...current,features:{d1:features,d2:features},agentOptions});
+  await open({projectOnly:true});
+  const select=label=>[...dialog().querySelectorAll('[data-kind="environment"]')].find(row=>row.textContent.includes(label)).click();
+  const trigger=()=>dialog().querySelector('[data-project-agent-picker] [aria-expanded]');
+  const override=()=>{
+    trigger().click();
+    dialog().querySelector('[data-agent-picker-model="other"]').click();
+    expect(trigger().textContent).toContain('Other');
+  };
+  select('Platform');
+  expect(trigger().textContent).toContain('Astra');
+  override();
+  select('Mobile');
+  expect(trigger().textContent).toContain('Sonnet');
+  override();
+  name('Mobile release');
+  dialog().querySelector('[data-create-go]').click();
+  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+  expect(mocks.submit.mock.calls[0][0]).toMatchObject({projectAgent:{provider:'claude_adk',model:'other'},withoutWorkspace:true});
+  expect(agentOptions.d2.settings.project_agent.model).toBe('sonnet');
+});

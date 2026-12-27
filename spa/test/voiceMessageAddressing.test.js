@@ -105,7 +105,11 @@ it("names the agent, project and device on the card for a name said with its pla
   const { call, posts } = await voiceOn("https");
   const sent = call("send_instruction", { agent: "the project agent in Relay Tools on Studio", text });
   const card = await vi.waitFor(() => document.querySelector("#voice-action-scrim") ?? Promise.reject(new Error("nothing is asked")));
-  expect(card.textContent).toContain("Project agent · Relay Tools · Studio");
+  expect(card.querySelector("h3").textContent).toContain("Project agent");
+  expect(card.querySelector(".sub").textContent).toBe("Relay Tools · Studio");
+  expect(card.querySelector("[data-harness-icon=project]")).not.toBeNull();
+  expect(card.querySelector(".voice-action-text").textContent).toBe(text);
+  expect(card.querySelector("[data-voice-choice]").textContent).toBe("Send message");
   expect(posts).toEqual([]);
   card.querySelector("[data-voice-choice]").click();
   await expect(sent).resolves.toEqual(sentTo("Relay Tools"));

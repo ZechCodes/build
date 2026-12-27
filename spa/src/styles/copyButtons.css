@@ -8,15 +8,15 @@
    round it (#545). `--copy-button-air` is the button's own room past the icon;
    one that stands at an edge reaches that far into the margin beyond it, so it
    is never more than that margin. */
-.copy-button {
+:is(.copy-button, .message-reply) {
   --copy-button-size:24px; --copy-button-air:5px;
   flex:none; display:grid; align-items:center; justify-items:end; box-sizing:border-box;
   width:var(--copy-button-size); height:var(--copy-button-size); padding:0 var(--copy-button-air) 0 0;
   border:0; border-radius:5px; background:none; color:var(--ink2); cursor:pointer;
   opacity:0;
 }
-.copy-button svg { grid-area:1 / 1; display:block; width:14px; height:14px; }
-.copy-button:hover { color:var(--ink); }
+:is(.copy-button, .message-reply) svg { grid-area:1 / 1; display:block; width:14px; height:14px; }
+:is(.copy-button, .message-reply):hover { color:var(--ink); }
 .copy-button .lucide-check, .copy-button[data-copied] .lucide-copy { visibility:hidden; }
 .copy-button[data-copied] .lucide-check { visibility:visible; color:var(--green); }
 .md-code-wrap[aria-pressed="true"] { background:var(--hover, var(--line2)); color:var(--ink); }
@@ -24,8 +24,9 @@
 /* Seen while the pointer is over what it copies, or the keyboard is on it. */
 .md-code-block:hover > .md-code-bar > .copy-button,
 :is(.md-quote, .md-alert):hover > .copy-button,
-.thread-message:hover .message-copy,
-.task-comment-card:hover > .task-entry-head > .message-copy,
+.thread-message:hover :is(.message-copy, .message-reply),
+.task-comment-card:hover > .task-entry-head > :is(.message-copy, .message-reply),
+.message-reply:focus-visible,
 .copy-button:is(:focus-visible, [data-copied]) { opacity:1; }
 
 [data-code-wrap] .md-code-block > .md-code { white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -52,10 +53,10 @@
 
 /* A finger has no hover to find them with, and needs more to aim at. */
 @media (any-pointer:coarse) {
-  .copy-button { --copy-button-size:44px; --copy-button-air:12px; opacity:.6; }
+  :is(.copy-button, .message-reply) { --copy-button-size:44px; --copy-button-air:12px; opacity:.6; }
   /* A handed-over task's margin is the narrower one. */
-  .thread-task .copy-button { --copy-button-air:10px; }
-  .copy-button svg { width:16px; height:16px; }
+  .thread-task :is(.copy-button, .message-reply) { --copy-button-air:10px; }
+  :is(.copy-button, .message-reply) svg { width:16px; height:16px; }
   /* The block cuts off what passes its edge, so its bar gives up the room. */
   .md-code-bar { padding-inline-end:0; }
   :is(.md-quote, .md-alert) > .copy-button.md-quote-copy { margin-block:-10px 0; }
@@ -65,5 +66,38 @@
   .chat-msg.agent.thread-continues > .thread-comment-card > .message-copy { margin-top:-8px; }
   .chat-msg.agent > .chat-msg-head { padding-inline-end:40px; }
   .chat-msg.from-agent > .thread-comment-card > .message-copy { margin:0; }
-  .task-entry-head > .message-copy { margin-block:-13px; }
+
+}
+
+/* Float the pair as one unit, including where it rises into the speaker's
+   line. Two independently raised floats would overlap. */
+.thread-message .message-actions {
+  --copy-button-size:24px; --copy-button-air:5px;
+  display:flex; float:right; margin:0 calc(-1 * var(--copy-button-air)) 0 6px;
+}
+.thread-message .message-actions > .message-copy { margin:0; }
+.thread-message .message-actions + * { margin-top:0; }
+.chat-msg:not(.from-agent, .thread-continues) > .thread-comment-card > .message-actions {
+  margin-top:calc(0px - var(--copy-button-size));
+}
+.chat-msg:has(.message-actions) > .chat-msg-head { padding-inline-end:52px; }
+.chat-msg.from-agent > .thread-comment-card > .message-actions { margin:6px 6px 0; }
+.task-entry-head > .message-reply:not(.task-comment-reply) { margin-block:-3px; margin-inline-start:auto; }
+.task-entry-head > .message-reply:last-child { margin-inline-end:calc(-1 * var(--copy-button-air)); }
+.task-entry-head > .message-copy + .message-reply:not(.task-comment-reply) { margin-inline-start:-6px; }
+.message-reply:focus-visible { outline:2px solid var(--accent); }
+@media (any-pointer:coarse) {
+  .thread-message .message-actions { --copy-button-size:44px; --copy-button-air:12px; }
+  .chat-msg:not(.from-agent, .thread-continues) > .thread-comment-card > .message-actions > button { padding-top:24px; }
+  .chat-msg.thread-continues > .thread-comment-card > .message-actions { margin-top:-8px; }
+  .chat-msg:has(.message-actions) > .chat-msg-head { padding-inline-end:84px; }
+  .chat-msg.from-agent > .thread-comment-card > .message-actions { margin:0; }
+  /* Use the card's top padding and the gap before the body. Keep both
+     hit areas clear of the first line, including a tappable quote. */
+  .task-entry-head > :is(.message-copy, .message-reply) {
+    margin-block:-9px -4px; width:44px; height:44px;
+  }
+  /* The quote's invisible extension reaches upward. Preserve the full
+     controls above it, including when the same speaker continues. */
+  .thread-message .message-actions:has(+ .reply-quote) { position:relative; z-index:1; }
 }

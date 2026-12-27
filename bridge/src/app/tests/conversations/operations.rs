@@ -2,6 +2,100 @@ use super::*;
 use crate::app::conversations::operation_ledger::PendingOperationAcceptance;
 
 #[test]
+fn thread_reply_preserves_the_quote_in_pages_and_agent_delivery() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let owner = adopted_run(&mut state, &repo, dir.path(), "quoted-chat-reply");
+    let agent = primary_agent_id(&state, &owner);
+    let (target, sequence) = state
+        .edit_agent_conversation(&owner, &agent, |thread, _| {
+            let target = thread.post_agent("Which\nparser?", None, "2026-12-11T23:30:00Z");
+            let sequence = thread.last_message_sequence();
+            for _ in 0..250 {
+                thread.post_agent("later context", None, "2026-12-11T23:31:00Z");
+            }
+            Ok((target, sequence))
+        })
+        .unwrap();
+    drop(state);
+    let mut state = qa_state(&repo, dir.path());
+    assert!(
+        state
+            .agent_conversation(&owner, Some(&agent))
+            .unwrap()
+            .resident_from_sequence()
+            > sequence
+    );
+    let params = json!({
+        "entity_id": owner, "agent_id": agent, "operation_id": "quoted-reply",
+        "body": "The JSON parser", "reply_to": target,
+    });
+    let posted = state.handle(req("thread.post", params.clone()));
+    assert_eq!(posted["ok"], true, "{posted}");
+    let quote = json!({
+        "message_id": target, "sequence": sequence, "author": "Agent", "excerpt": "Which parser?",
+    });
+    let said = queued_operation_turn(&state, "quoted-reply").said();
+    assert!(said.warm.starts_with("The JSON parser\n"), "{}", said.warm);
+    assert!(said.warm.contains("quoted history"), "{}", said.warm);
+    assert!(said.warm.contains("Which parser?"), "{}", said.warm);
+    let mut changed = params.clone();
+    changed["reply_to"] = json!("another-message");
+    let conflicting = state.handle(req("thread.post", changed));
+    assert_eq!(conflicting["ok"], false, "{conflicting}");
+    assert_eq!(
+        conflicting["error"],
+        "thread.post: operation_id already used with different request"
+    );
+
+    drop(state);
+    let mut reloaded = qa_state(&repo, dir.path());
+    let page = reloaded.handle(req(
+        "thread.page",
+        json!({
+            "entity_id": owner, "agent_id": agent, "limit": 1,
+        }),
+    ));
+    let reply = &page["result"]["items"][0]["data"];
+    assert_eq!(reply["body"], "The JSON parser", "{page}");
+    assert_eq!(reply["reply_to"], quote, "{page}");
+    let replay = reloaded.handle(req("thread.post", params));
+    assert_eq!(replay["ok"], true, "{replay}");
+    assert_eq!(
+        replay["result"]["posted_sequence"],
+        posted["result"]["posted_sequence"]
+    );
+}
+
+#[test]
+fn thread_reply_refuses_a_target_in_another_conversation() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let owner = adopted_run(&mut state, &repo, dir.path(), "foreign-chat-reply");
+    let primary = primary_agent_id(&state, &owner);
+    let target = state
+        .edit_agent_conversation(&owner, &primary, |thread, _| {
+            for _ in 0..5 {
+                thread.post_agent("earlier message", None, "2026-12-11T23:20:00Z");
+            }
+            Ok(thread.post_agent("This belongs here", None, "2026-12-11T23:30:00Z"))
+        })
+        .unwrap();
+    let added = state.handle(req("agent.add", json!({ "entity_id": owner })));
+    assert_eq!(added["ok"], true, "{added}");
+    let other = added["result"]["agent"]["id"].as_str().unwrap();
+    let response = state.handle(req(
+        "thread.post",
+        json!({
+            "entity_id": owner, "agent_id": other, "operation_id": "foreign-reply",
+            "body": "Do not append this", "reply_to": target,
+        }),
+    ));
+    assert_eq!(response["error_code"], "not_found", "{response}");
+    assert!(state.operation_receipt("foreign-reply").unwrap().is_none());
+}
+
+#[test]
 fn completion_message_correlation_survives_the_control_socket_round_trip() {
     let report = crate::mcp::DoneReport {
         message_id: Some("message-42".to_string()),

@@ -290,7 +290,15 @@ fn a_reply_to_a_trackers_comment_is_that_trackers_to_answer() {
     let comment = user_comment(&mut held.state, &held.id, Some(&watchers));
 
     let watcher = last_notice(&mut held.state, &held.watcher).unwrap();
-    full(&watcher, &comment);
+    let (line, quote) = watcher
+        .split_once("\n\n")
+        .expect("reply has a quoted comment");
+    full(line, &comment);
+    let author = called(&held.state, &held.watcher);
+    assert_eq!(
+        quote,
+        format!("Quoted task comment {watchers} from {author}\n> The drop handler races the column read.")
+    );
     let holder = last_notice(&mut held.state, &held.holder).unwrap();
     not_for_you(&holder, &comment, "watcher");
     let coordinator = last_notice(&mut held.state, &held.coordinator).unwrap();
@@ -307,7 +315,14 @@ fn a_reply_to_the_users_own_comment_is_still_the_holders() {
     let comment = user_comment(&mut held.state, &held.id, Some(&first));
 
     let holder = last_notice(&mut held.state, &held.holder).unwrap();
-    full(&holder, &comment);
+    let (line, quote) = holder
+        .split_once("\n\n")
+        .expect("reply has a quoted comment");
+    full(line, &comment);
+    assert_eq!(
+        quote,
+        format!("Quoted task comment {first} from the user\n> Which column wins?")
+    );
     let watcher = last_notice(&mut held.state, &held.watcher).unwrap();
     not_for_you(&watcher, &comment, "holder");
 }

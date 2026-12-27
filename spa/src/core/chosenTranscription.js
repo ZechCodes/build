@@ -13,7 +13,7 @@ import { shownDeviceName } from "./devicePolicy.js";
 import { readCached, writeCached } from "./localCache.js";
 import { captureSettingsAccount } from "./settingsAccount.js";
 import { watchTranscriptionChoice } from "./transcriptionChoice.js";
-import { machineCall, modeApplies, servesTranscription, transcriptionAddress, watchTranscription } from "./transcriptionSettings.js";
+import { machineCall, modeApplies, servesLiveTranscription, servesTranscription, transcriptionAddress, watchTranscription } from "./transcriptionSettings.js";
 
 const GONE = "The device chosen for transcription is no longer paired. Choose another in App settings.";
 const OFF = "Transcription is off in this browser.";
@@ -58,10 +58,12 @@ const refusing = (reason) => async () => { throw new Error(reason); };
 const FOLLOWS = {
   unread: () => ({ ...never, decided: false, call: refusing(UNREAD) }),
   none: (_choice, deviceId, onChange) =>
-    ({ ...watchTranscription(deviceId, onChange), decided: true, call: machineCall(deviceId) }),
+    ({ ...watchTranscription(deviceId, onChange), deviceId, decided: true, call: machineCall(deviceId) }),
   off: () => ({ ...never, decided: true, call: refusing(OFF) }),
-  device: ({ mode, deviceId }) =>
-    ({ ...never, decided: true, becomesText: (hears) => modeApplies(mode, hears), call: chosenCall(deviceId) }),
+  device: ({ mode, deviceId }, _chat, onChange) => ({
+    ...watchTranscription(deviceId, onChange, { call: namedCall(deviceId) }),
+    deviceId, decided: true, becomesText: (hears) => modeApplies(mode, hears), call: chosenCall(deviceId),
+  }),
 };
 const kindOf = (choice) => {
   if (!choice) return "unread";
@@ -86,6 +88,11 @@ export function watchChosenTranscription(deviceId, onChange) {
     /** Whether it is known yet what becomes of a recording. */
     decided: () => followed.decided,
     becomesText: (hears) => followed.becomesText(hears),
+    live() {
+      const settings = followed.settings?.();
+      return settings?.transcriber === "built_in" && settings.ready && settings.mode !== "off"
+        && servesLiveTranscription(followed.deviceId);
+    },
     refresh: () => followed.refresh(),
     /** The calls of the device that takes one made now: whoever holds them
      *  finishes there, though the choice moves on. */

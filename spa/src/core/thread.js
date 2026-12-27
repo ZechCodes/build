@@ -2,7 +2,9 @@ import { alertOutcomeHtml } from "./alertOutcome.js";
 import { drawsAlert } from "./alertsDrawn.js";
 import { answerRowHtml, answerRows, interleaveAnswers } from "./alertReplies.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
-import { messageCopyButtonHtml } from "./copyButton.js";
+import { replyQuoteHtml } from "./replyQuote.js";
+import { replyExcerpt } from "./replyComposer.js";
+import { messageButtonsHtml } from "./copyButton.js";
 import { agentName } from "./agentName.js";
 import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
@@ -215,6 +217,7 @@ export const provisionalThreadItem = ({ operationId, message = {}, sequence = nu
     attachments: message.attachments || [],
     ...(Array.isArray(message.secret_ids) ? { secret_ids: [...message.secret_ids] } : {}),
     ...(message.viewing_context ? { viewing_context: message.viewing_context } : {}),
+    ...(message.reply_to ? { reply_to: message.reply_to } : {}),
     created_at: new Date().toISOString(),
     delivery_status: deliveryStatus,
   },
@@ -554,8 +557,8 @@ export function createThreadState({ ownerId = "" } = {}) {
       else openArrivals.delete(key);
     },
     lostPostEdit: (operationId) => lostPostEdits.get(operationId),
-    rememberLostPostEdit(operationId, body) {
-      if (live) lostPostEdits.set(operationId, body);
+    rememberLostPostEdit(operationId, edit) {
+      if (live) lostPostEdits.set(operationId, edit);
     },
     choice: (key) => pendingChoices.get(key) || new Set(),
     choose(key, optionIds) {
@@ -765,7 +768,7 @@ function localPostActionsHtml(message, { threadState, canDismissFailed }) {
   if (!message.operation_id) return "";
   const lostEdit = threadState.lostPostEdit(message.operation_id);
   const actions = message.provisional ? postButtonsHtml(message) : "";
-  const contents = actions + lostPostEditHtml(message, lostEdit);
+  const contents = actions + lostPostEditHtml(message, lostEdit?.body);
   return contents ? `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id)}">${contents}</div>` : "";
 }
 
@@ -934,6 +937,30 @@ function bodyBeyondTask(body, envelope) {
   return body.startsWith(prose) ? body.slice(prose.length).trim() : body;
 }
 
+function replyContext(items, canReply, olderOnBridge) {
+  const replyTargets = new Map();
+  for (const item of items) {
+    if (item.type === "message" && item.data?.sequence && !isDismissedPost(item)) replyTargets.set(item.data.sequence, item.data.id);
+  }
+  const firstSequence = items.find(item => item.data?.sequence)?.data.sequence ?? Infinity;
+  return { canReply, olderOnBridge, firstSequence, replyTargets };
+}
+
+function messageActionsHtml(message, context) {
+  const canReply = context.canReply && message.sequence && !message.provisional && !message.retired_post_thread_id;
+  return messageButtonsHtml(isReaderMessage(message) ? "" : message.body, canReply ? message.id : null);
+}
+
+function messageReplyHtml(message, context) {
+  const quote = message.reply_to;
+  if (!quote) return "";
+  const { message_id, sequence, author, excerpt } = quote;
+  const known = context.replyTargets.get(sequence);
+  const available = known ? known === message_id : context.olderOnBridge && sequence < context.firstSequence;
+  const target = !message.retired_post_thread_id && available ? sequence : null;
+  return replyQuoteHtml({ author, excerpt: replyExcerpt(excerpt, [], context.place), target });
+}
+
 function messageCardHtml(message, agentLabel, context) {
   const { live, offer, threadState } = context;
   const written = String(message.body || "");
@@ -945,7 +972,8 @@ function messageCardHtml(message, agentLabel, context) {
   // The body IS the report: the agent's `done` summary, in markdown, which is
   // why no card of lists sits under it any more.
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  return `${isReaderMessage(message) ? "" : messageCopyButtonHtml(written)}
+  return `${messageActionsHtml(message, context)}
+      ${messageReplyHtml(message, context)}
       ${outcomeMarkerHtml(message.outcome, agentLabel)}
       ${resolvedRevisionHtml(message)}
       ${anchorLabel(message.anchor)}
@@ -1039,7 +1067,8 @@ const sentPressHtml = (key, bodyId, open, preview) =>
 ///
 /// Open, the second line is the press that shuts it again rather than the first
 /// line a second time: the body underneath already starts with those words.
-function sentMessageHtml(message, { place, threadState, agentModels }) {
+function sentMessageHtml(message, context) {
+  const { place, threadState, agentModels } = context;
   const key = messageKey(message);
   const bodyId = `thread-sent-${esc(key)}`;
   const open = threadState.sentIsOpen(key);
@@ -1051,7 +1080,7 @@ function sentMessageHtml(message, { place, threadState, agentModels }) {
       ${timeHtml(message.created_at)}
     </div>
     ${sentPressHtml(key, bodyId, open, firstLine(body).trim())}
-    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageCopyButtonHtml(body)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
+    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageActionsHtml(message, context)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
       ${attachmentsHtml(message.attachments, threadState)}
     </div>
   </article>`;
@@ -2081,6 +2110,7 @@ function messageRow(item, index, agentLabel, { threadId, spoken, continues, view
   const event = view.taskEvents.events.get(item);
   const { notice, aliases, agentSequences } = event || {};
   const context = {
+    ...view.replies,
     live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases,
   };
   const row = withLazyHtml({ key: rowKey(message, index), item, agentSequences }, () => messageHtml(message, agentLabel, context));
@@ -2249,6 +2279,7 @@ export function timelineEntries(
     secretMetadata,
     workspaces,
     canDismissFailed,
+    canReply,
     hiddenByLevel = 0,
     // How much of the conversation to draw (core/timelineSlice.js): none draws
     // all of it, which is what every surface but the agent panel asks for.
@@ -2269,6 +2300,7 @@ export function timelineEntries(
   } = {},
 ) {
   const view = {
+    replies: replyContext(sourceItems, canReply, olderOnBridge),
     taskEvents: threadTaskEvents(sourceItems),
     answers: threadAnswers(sourceItems, place),
     sourceItems,

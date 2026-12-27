@@ -51,10 +51,13 @@ async function findAcceptedReply(row, args, lifetime, commit) {
   return { status: matched ? "answered" : "unknown" };
 }
 
+const earlierRequests = (count) => count > 0
+  ? `Also clears ${count} earlier ${count === 1 ? "request" : "requests"} on this task.` : "";
+
 const commentPlan = (row, args, lifetime, account) => ({
-  title: "Answer an approval request", detail: `${row.text}\n\nReply\n${args.text}`,
+  title: "Answer an approval request", question: row.text, answerLabel: "Your reply", message: args.text,
   change: [row.key, args.text],
-  warning: row.pendingSet.length > 1 ? `This reply also clears ${row.pendingSet.length - 1} earlier pending requests on this task.` : "",
+  warning: earlierRequests(row.pendingSet.length - 1),
   execute: (commit) => replyToRequest(row, args, lifetime, account, commit),
 });
 
@@ -98,10 +101,13 @@ function alertPlan(row, args, lifetime) {
   const said = spokenAnswer(row.alert, args.text);
   const { answer, problem } = answerOf(row.alert, said);
   if (problem) return refused("answer_not_usable");
-  const chosen = row.alert.options?.filter(({ id }) => said.optionIds.includes(id)).map(({ label }) => label) ?? [];
-  const words = chosen.length ? `Chosen\n${chosen.join("\n")}` : `Reply\n${args.text}`;
+  // As in Alert::answer_words, selections are delivered in the original
+  // option order and their instructions can be longer than their labels.
+  const chosen = row.alert.options?.filter(({ id }) => answer.option_ids?.includes(id)) ?? [];
+  const message = chosen.map(({ label, message }) => message ?? label).join("\n\n");
   return {
-    title: "Answer a request", detail: `${wholeText(row)}\n\n${words}`, warning: "",
+    title: "Answer a request", question: wholeText(row), message: answer.text ?? message,
+    answerLabel: chosen.length ? `Selected · ${chosen.map(({ label }) => label).join(", ")}` : "Your reply",
     change: [row.key, JSON.stringify(answer)],
     execute: (commit) => answerAlertRequest(row, said, lifetime, commit),
   };
@@ -112,5 +118,5 @@ const PLANS = Object.freeze({ alert: alertPlan, comment: commentPlan });
 export function requestPlan(row, args, directory, lifetime, account) {
   if (row.author !== "agent") return { error: "open_request_in_build" };
   const plan = PLANS[row.answeredBy](row, args, lifetime, account);
-  return plan.error ? plan : { ...plan, target: row.qualified, revalidate: () => directory.currentRow(row) };
+  return plan.error ? plan : { ...plan, confirmLabel: "Send answer", target: row.qualified, revalidate: () => directory.currentRow(row) };
 }

@@ -1,18 +1,12 @@
 // Reply previews read only the held timeline. Navigation belongs to a press,
 // never to rendering or a cache repaint.
 import { esc } from "./text.js";
-import { markdownHtml } from "./markdown.js";
+import { replyQuoteHtml } from "./replyQuote.js";
+import { replyExcerpt, mountReplyComposer } from "./replyComposer.js";
 import { actorName } from "./trackerLineWords.js";
-import { taskAvatarHtml } from "./taskAvatar.js";
-import { ageText } from "./trackerChips.js";
-import { agentFromGroups, agentModelBadgeHtml } from "./agentModelBadge.js";
 import { wireAnswerJumps } from "./alertReplies.js";
 import { createArrivalMark } from "./arrivalMark.js";
 import { notifyError } from "./notify.js";
-
-const replyModelBadgeHtml = (actor, context) => agentModelBadgeHtml(
-  context.agentModels?.[actor?.agent_id] || agentFromGroups(context.agentGroups, actor?.agent_id),
-);
 
 export function commentReplyIndex(rows) {
   const comments = new Map();
@@ -26,27 +20,37 @@ export function commentReplyIndex(rows) {
   return { comments, replies };
 }
 
-export const commentReplyExcerpt = (parent, context = {}) => markdownHtml(parent.body, {
-  mode: "plain", limit: 120, identities: context.identities,
-  place: { deviceId: context.deviceId, projectId: context.projectId },
-});
+function commentQuote(parent, context) {
+  return {
+    message_id: parent.key, author: actorName(parent.actor, context),
+    excerpt: replyExcerpt(parent.body, parent.attachments, context, context.identities),
+  };
+}
 
-export const commentReplyLabel = (parent, context = {}) => parent
-  ? `Replying to ${actorName(parent.actor, context)} · ${commentReplyExcerpt(parent, context)}`
-  : "Replying to a comment";
+export function mountCommentReply(field, saved) {
+  const composer = mountReplyComposer(field, reply => saved.chooseReply(reply));
+  return {
+    ...composer,
+    select(key, context) {
+      const row = [...context.rows, ...(context.anchorRows || [])].find(item => item.key === key);
+      if (row) composer.choose({ ...commentQuote(row, context), selection: crypto.randomUUID() });
+    },
+  };
+}
 
 export function commentReplyHtml(row, context) {
-  if (!row.replyTo) return '<div class="tracker-task-comment-reply" hidden></div>';
-  const parent = context.replyIndex.comments.get(row.replyTo);
-  if (!parent) return context.canSeekComment
-    ? `<button class="tracker-task-comment-reply" type="button" data-comment-jump="${esc(row.replyTo)}">Reply to an earlier comment</button>`
-    : '<div class="tracker-task-comment-reply">Reply to a comment</div>';
-  const name = actorName(parent.actor, context);
-  const when = parent.at ? `<span class="task-when" title="${esc(parent.at)}">${esc(ageText(parent.at))}</span>` : "";
-  return `<button class="tracker-task-comment-reply" type="button" data-comment-jump="${esc(parent.key)}" aria-label="${esc(`Go to the comment by ${name}`)}">
-    <span class="task-reply-head">${taskAvatarHtml(parent.actor, context)}<strong class="task-reply-author">${esc(name)}</strong>${replyModelBadgeHtml(parent.actor, context)}${when}</span>
-    <span class="task-reply-excerpt">${esc(commentReplyExcerpt(parent, context))}</span>
-  </button>`;
+  if (!row.replyTo) return "";
+  const parent = context.replyIndex?.comments.get(row.replyTo);
+  const target = parent || context.canSeekComment ? row.replyTo : null;
+  const quote = parent ? commentQuote(parent, context) : cachedQuote(row, context, target);
+  const label = quote.author ? `Go to the comment by ${quote.author}` : null;
+  return replyQuoteHtml({ ...quote, target, label });
+}
+
+function cachedQuote(row, context, target) {
+  if (!row.replyQuote) return { excerpt: target ? "Reply to an earlier comment" : "Reply to a comment" };
+  const { author, excerpt } = row.replyQuote;
+  return { author, excerpt: replyExcerpt(excerpt, [], context, context.identities) };
 }
 
 export const commentRepliesHtml = (row, context) => {
@@ -88,8 +92,9 @@ export function createTaskReplyNavigation(host, { reveal = () => false, rowOf = 
     if (requested !== navigation) return null;
     return found ? focus(id) : found;
   };
-  const activate = (event) => void seek(event.currentTarget.dataset.commentJump).catch(() => {});
-  const buttons = () => host.querySelectorAll(".task-comment-card button[data-comment-jump]");
+  const activate = (event) => void seek(event.currentTarget.dataset.commentJump || event.currentTarget.dataset.quoteJump).catch(() => {});
+  const buttons = () => [...host.querySelectorAll(".task-comment-card button[data-comment-jump], .task-comment-card > button[data-quote-jump]")]
+    .filter(button => !button.closest("[data-alert-answer]"));
   // The alert panel and a quoted question both open the original comment,
   // including a comment on an older page.
   async function go(id) {

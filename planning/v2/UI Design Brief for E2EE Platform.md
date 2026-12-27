@@ -44,6 +44,11 @@ registration order. Manage workspaces in Project settings → Workspaces,
 which the Agents menu’s Manage opens.
 
 Task replies are comments on that task. Keep questions and replies visible.
+In agent chat, task chat and the task page, show Reply beside Copy on hover
+or keyboard focus and faintly on touch. Focus the field and keep a one-line
+quote with the draft. Cancel with × or Escape without losing text. A sent
+quote goes to the highlighted original on press, loading history as needed.
+Keep its excerpt readable if the source is gone.
 Fold consecutive actions by the same agent only when they belong to the
 task's own timeline. Split runs at comments, day changes and unread
 boundaries. Full conversations retain agent configuration, option replies

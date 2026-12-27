@@ -2089,6 +2089,15 @@ a.projrow:hover { background:var(--row-hover); }
    the browser's own rule for [hidden] — the state the motion primitive leaves
    them in before they reveal and after they hide. */
 .modal-scrim[hidden], .modal[hidden] { display:none; }
+/* Keep the decision in reach while reading a whole message or review. */
+.modal.confirm-preview:not([hidden]) { display:flex; flex-direction:column; max-height:min(80dvh, 100%); overflow-wrap:anywhere; }
+.confirm-preview-body { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.confirm-preview-body:focus-visible { outline:1px solid var(--accent); outline-offset:-1px; }
+.confirm-preview :is(.sub, .confirm-steps li) { white-space:pre-wrap; }
+.confirm-preview .create-label { display:grid; gap:4px; }
+.confirm-preview textarea { width:100%; min-width:0; resize:vertical; }
+.confirm-preview .row { flex:none; flex-wrap:wrap; }
+.confirm-preview .row .btn:first-child:focus-visible { outline:1px solid var(--ink2); outline-offset:2px; box-shadow:none; }
 .confirm-steps { margin:12px 0; padding-left:20px; font-size:13px; color:var(--ink2); display:flex; flex-direction:column; gap:6px; }
 /* What the verb is about to cost, read before the outline of what it will do:
    the bridge's own preflight, in amber, never a refusal. */

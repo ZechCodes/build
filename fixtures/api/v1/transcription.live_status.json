@@ -1,0 +1,18 @@
+{
+  "method": "transcription.live_status",
+  "since": "3.74.0",
+  "params": {
+    "session_id": "live-1"
+  },
+  "result": {
+    "settled": "The first part. The next part.",
+    "settled_samples": 56000,
+    "partial": "",
+    "done": true
+  },
+  "errors": [
+    "invalid_params",
+    "not_found",
+    "unavailable"
+  ]
+}

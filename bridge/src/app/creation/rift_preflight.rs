@@ -22,10 +22,8 @@ fn inspect(state: &AppMutex, record: &MutationRecord, evidence: &Value) -> Resul
     use crate::isolation::Isolation;
     use std::path::PathBuf;
 
-    let project = if record.method == "environment.create" {
-        &record.params["project"]
-    } else {
-        &record.params
+    let Some(workspace) = super::execution::workspace_params(record) else {
+        return Ok(());
     };
     let requested = |value: &Value| value.as_str().and_then(Isolation::from_wire);
     let (worktrees_root, inherited) = {
@@ -41,7 +39,7 @@ fn inspect(state: &AppMutex, record: &MutationRecord, evidence: &Value) -> Resul
         let environment = evidence["environment_id"]
             .as_str()
             .and_then(|id| app.projects.environment(id));
-        let isolation = requested(&project["workspace"]["isolation"])
+        let isolation = requested(&workspace["isolation"])
             .or_else(|| environment.and_then(|environment| environment.isolation))
             .or_else(|| {
                 (record.method == "environment.create")

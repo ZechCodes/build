@@ -37,6 +37,7 @@ vi.mock("../src/core/composerExpansion.js", () => ({
   composerExpansionOf: () => ({ expand: vi.fn(), hold: () => () => {}, focus: vi.fn() }),
 }));
 const { mountVoiceMessage } = await import("../src/core/voiceMessage.js");
+const { recordingTextFor } = await import("../src/core/recordingText.js");
 
 const CATALOG = { providers: [{ id: "codex", models: [
   { id: "astra", label: "Astra", audio_input: true }, { id: "sol", label: "Sol" },
@@ -182,6 +183,17 @@ describe("a recording that becomes text", () => {
     expect(recorder.start).toHaveBeenCalledWith({ maxMs: 150_000 });
   });
 
+  it("prepares live audio in the microphone press only where the recording is to become text", () => {
+    const listen = vi.spyOn(recordingTextFor(recorder), "listen");
+    settings.transcription(NEEDED);
+    mic().click();
+    expect(listen).not.toHaveBeenCalled();
+    agent = DEAF;
+    mic().click();
+    expect(listen).toHaveBeenCalledOnce();
+    expect(listen.mock.invocationCallOrder[0]).toBeLessThan(recorder.start.mock.invocationCallOrder[1]);
+  });
+
   it("hides the microphone only while a recording could be neither heard nor made into text", () => {
     agent = DEAF;
     settings.paint(CATALOG);
@@ -229,6 +241,20 @@ describe("a recording that becomes text", () => {
     expect(voice.active()).toBe(false);
     expect(field().inert).toBe(false);
     expect([upload.mock.calls, deliver.mock.calls]).toEqual([[], []]);
+  });
+
+  it("waits for a composing keyboard to commit its own words before appending speech", async () => {
+    settings.transcription(ALWAYS);
+    answer(DONE);
+    field().dispatchEvent(new CompositionEvent("compositionstart"));
+    recorder.move(READY);
+    await started();
+    await settled();
+    expect(field().value).toBe("");
+    field().value = "試してください";
+    field().dispatchEvent(new CompositionEvent("compositionend"));
+    await reads("試してください Run the tests again.");
+    expect(deliver).not.toHaveBeenCalled();
   });
 
   it("sends as sound to a model that takes recordings, unless it is always text", async () => {

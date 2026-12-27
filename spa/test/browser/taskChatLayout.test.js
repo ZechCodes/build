@@ -351,3 +351,30 @@ it("opens the mention menu above its button, inside the chat", async () => {
     expect(await menu.isHidden()).toBe(true);
   }, { width: 1280, height: 800 });
 }, 60_000);
+
+for (const width of [560, 320]) for (const theme of ["light", "dark"]) {
+  it(`keeps the task chat reply and draft on one line at ${width} in ${theme}`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      const first = said(2, { author: AGENT, body: "Should we keep the search box visible when you switch projects? It would save a click and make it easier to search again." });
+      const record = { task: task({ title: "Project search", body: "Make search available from the project header." }), timeline: [
+        first, said(4, { body: "Yes, clear the search when the project changes.", reply_to: first.id }),
+        said(6, { author: AGENT, body: "Should the keyboard shortcut work in the file viewer too?" }),
+      ] };
+      await openChat(page, basePath, { record });
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      const field = page.getByPlaceholder(/reply to task/i);
+      await field.fill("Yes, that sounds good.");
+      const reply = page.locator(`[data-reply-to="${id("tc", 6)}"]`);
+      await reply.click();
+      expect(await field.evaluate(el => el === document.activeElement)).toBe(true);
+      await page.locator(".composer-reply .reply-quote").waitFor({ timeout: 3000 });
+      if (width === 560) await reply.hover();
+      expect((await page.evaluate(boxes)).overflowsSideways).toBe(false);
+      await captureLayout(page, `task-chat-reply-${width}-${theme}.png`);
+      await field.press("Escape");
+      expect(await field.inputValue()).toBe("Yes, that sounds good.");
+      await page.locator("[data-quote-jump]").click();
+      await page.locator(".task-comment-target").waitFor({ timeout: 3000 });
+    }, { width, height: 840, hasTouch: width === 320 });
+  }, 40_000);
+}

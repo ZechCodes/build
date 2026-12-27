@@ -107,6 +107,10 @@ pub(crate) const MESSAGE_DELIVERY_VIEWED_TASK: &str = template!("messages/delive
 pub(crate) const MESSAGE_DELIVERY_NATIVE_PAYLOAD: &str =
     template!("messages/delivery_native_payload.md");
 
+/// Explains the historical quote attached to a chat reply.
+pub(crate) const MESSAGE_DELIVERY_REPLY_CONTEXT: &str =
+    template!("messages/delivery_reply_context.md");
+
 /// What a delivery says first when its first message has no words.
 pub(crate) const MESSAGE_DELIVERY_EMPTY_BODY: &str = template!("messages/delivery_empty_body.md");
 
@@ -163,6 +167,9 @@ pub(crate) const MESSAGE_TASK_COMMENT: &str = template!("messages/task_comment.m
 /// A new comment on a task the agent holds, with where to answer.
 pub(crate) const MESSAGE_TASK_COMMENT_ON_YOURS: &str =
     template!("messages/task_comment_on_yours.md");
+
+/// The historical comment a new one answers: `{comment_id}`, `{author}`, `{excerpt}`.
+pub(crate) const MESSAGE_TASK_COMMENT_QUOTE: &str = template!("messages/task_comment_quote.md");
 
 /// To a parent's agent assignee: its last required sub-task reached Done.
 pub(crate) const MESSAGE_SUBTASKS_REQUIRED_DONE: &str =

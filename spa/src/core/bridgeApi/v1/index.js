@@ -290,6 +290,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       attachmentChunks: names.has("thread.attachmentChunks"),
       leanActivity: names.has("threads.leanActivity"),
       dismissFailed: names.has("threads.dismissFailed"),
+      replies: names.has("thread.replies"),
       userMessages: names.has("thread.user_messages"),
     },
     branches: { finishDelete: names.has("branches.finishDelete") },
@@ -299,6 +300,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     environments: {
       list: names.has("environments"),
       createProject: names.has("environments"),
+      projectOnly: names.has("project_only_creation"),
       create: names.has("environments.create"),
       addedSources: names.has("projects.addedSources"),
       archive: names.has("projects.archive"),

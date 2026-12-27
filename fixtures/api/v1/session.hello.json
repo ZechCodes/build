@@ -1,9 +1,15 @@
 {
+  "project_only_creation": {
+    "since": "3.76.0",
+    "capabilities": ["project_only_creation"],
+    "methods": ["environment.create", "environment.create_project"],
+    "optional_project_fields": ["workspace", "project_agent"]
+  },
   "method": "session.hello",
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.73.0",
+    "api_version": "3.76.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -157,6 +163,7 @@
       "project.set_task_stall_thresholds",
       "project.sync_source",
       "project.update_source",
+      "project_only_creation",
       "projects.addedSources",
       "projects.archive",
       "projects.deleteTasks",
@@ -307,6 +314,7 @@
       "thread.operation",
       "thread.page",
       "thread.post",
+      "thread.replies",
       "thread.retention",
       "thread.revision",
       "thread.user_messages",
@@ -322,6 +330,11 @@
       "transcription.engine_install",
       "transcription.engine_remove",
       "transcription.engine_status",
+      "transcription.live",
+      "transcription.live_append",
+      "transcription.live_cancel",
+      "transcription.live_start",
+      "transcription.live_status",
       "transcription.settings",
       "transcription.start",
       "transcription.status",
@@ -411,6 +424,11 @@
     "journal_incarnation": "276cf083-7e02-464e-af91-9ffaf0f3f516"
   },
   "errors": [],
+  "chat_replies": {
+    "since": "3.75.0",
+    "capability": "thread.replies",
+    "method": "thread.post"
+  },
   "client_lan_cache": {
     "since": "3.12.0",
     "capability": "rtc.clientLanCache",

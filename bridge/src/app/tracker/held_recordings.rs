@@ -138,8 +138,14 @@ impl AppState {
     /// Why the agent a user comment is for could not be given a recording.
     /// `None` when it may, or when the comment is for no agent.
     pub(super) fn comment_recording_refusal(&self, write: &super::TaskWrite) -> Option<String> {
+        if write.actor != crate::tracker::Actor::User {
+            return None;
+        }
         let notice = super::notices::notice_of(write, None)?;
-        let addressee = self.comment_addressee(write, &notice)?;
+        let comment = super::comments::noticed_comment(write, &notice)?;
+        let replied = super::comments::reply_source(self, comment);
+        let addressee =
+            self.comment_addressee(write, replied.as_ref().map(|source| &source.author))?;
         let entity_id = self.entity_of_agent(&addressee.agent_id)?;
         let choice = self
             .entity_agents(&entity_id)

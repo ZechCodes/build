@@ -44,6 +44,7 @@ export const provisionalMessageEntry = (messageKey, message, operationId) => ({
     ...(operationId ? { operation_id: operationId } : {}),
     body: message.body || "",
     attachments: message.attachments || [],
+    ...(message.reply_to ? { reply_to: message.reply_to } : {}),
     created_at: new Date().toISOString(),
     delivery_status: "sending",
   },

@@ -357,7 +357,7 @@ it("seeks an unloaded reply parent only when the reader presses its quote", asyn
   call = vi.fn(async (method, params) => method === "tasks.get" ? params.timeline_anchor ? anchor : newest : {});
   await mount();
   expect(listed("tasks.get")).toHaveLength(1);
-  host.querySelector(".tracker-task-comment-reply").click();
+  host.querySelector(".reply-quote").click();
   await vi.waitFor(() => expect(host.querySelector("#comment-tc-1")?.classList.contains("task-comment-target")).toBe(true));
   expect(listed("tasks.get").filter(([, params]) => params.timeline_anchor === "tc-1")).toHaveLength(1);
   expect(host.querySelector("[data-task-history-gap]")).not.toBeNull();
@@ -376,9 +376,9 @@ it("retains the newer reply anchor when two seek responses arrive in reverse ord
     return new Promise((resolve) => releases.set(params.timeline_anchor, resolve));
   });
   await mount();
-  host.querySelectorAll(".tracker-task-comment-reply")[0].click();
+  host.querySelectorAll(".reply-quote")[0].click();
   await vi.waitFor(() => expect(releases.has("tc-old-one")).toBe(true));
-  host.querySelectorAll(".tracker-task-comment-reply")[1].click();
+  host.querySelectorAll(".reply-quote")[1].click();
   await vi.waitFor(() => expect(releases.has("tc-old-two")).toBe(true));
   const anchor = (id) => ({ ...answerFor({}, [comment({ id, body: `Earlier ${id}` })]),
     has_more: false, next_cursor: null, timeline_incarnation: "store-one" });
@@ -525,6 +525,7 @@ describe("comment header reply", () => {
     expect(button.querySelector("svg")).not.toBeNull();
     expect(host.querySelectorAll("[data-review-reply]")).toHaveLength(1);
     expect(host.querySelector("#comment-tc-plain [data-review-reply]")).toBeNull();
+    expect(host.querySelector('#comment-tc-plain [data-reply-to="tc-plain"]')).not.toBeNull();
   });
 
   it("retains review comment forms and replies through task cache refreshes", async () => {

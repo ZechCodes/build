@@ -314,6 +314,7 @@ impl AppState {
             body,
             anchor: metadata.anchor.map(Box::new),
             reply_to: metadata.reply_to,
+            reply_quote: metadata.reply_quote,
             opinion: metadata.opinion.map(Box::new),
             mentions_user: false,
             ask_pending: false,

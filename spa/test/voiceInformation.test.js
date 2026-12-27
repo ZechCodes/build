@@ -599,3 +599,17 @@ it("says nothing about filters beside rows it did find", async () => {
   expect(await call("find_tasks", { query: "ferry" })).not.toHaveProperty("note");
   expect(await call("list_environments", { device: "Goblin" })).not.toHaveProperty("note");
 });
+
+it("shows the exact unformatted message the agent receives, separate from its destination", async () => {
+  world.settings.permissions.message = "ask";
+  const call = await voice();
+  const text = "  Keep <b> & **this** literally.\n\n  Final line  ";
+  const sent = call("send_instruction", { agent: "the project agent for Relay Tools", text });
+  const dialog = await questionOnScreen();
+  expect(dialog.querySelector(".voice-action-text").textContent).toBe(text);
+  expect(dialog.querySelector(".voice-action-text").children).toHaveLength(0);
+  expect(world.sent).toEqual([]);
+  dialog.querySelector("[data-voice-choice]").click();
+  expect(await sent).toMatchObject({ status: "delivered" });
+  expect(world.sent).toEqual([{ agent: "agent-relay", body: text }]);
+});

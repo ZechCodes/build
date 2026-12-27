@@ -385,9 +385,9 @@ describe("active-row hold", () => {
     groups.project([row("a")], at(NOW + 1, "a", { expanded }));
     const promoted = groups.project([row("a", { unreadCount: 1 })], at(NOW + 2, "a", { expanded }));
     expect(keys(promoted)).toEqual({ unread: ["a"], working: [], idle: [], snoozed: [], done: [], closed: [] });
-    expect(promoted.revealUnread).toBe(true);
     const next = groups.project([row("a", { unreadCount: 2 })], at(NOW + 3, "a", { expanded }));
-    expect(next.revealUnread).toBe(false);
+    expect(keys(next).unread).toEqual(["a"]);
+    expect(expanded).toEqual(new Set(["working"]));
   });
 
   it("does not start a hold for an unread promotion", () => {

@@ -30,13 +30,18 @@ pending; implementation completion does not claim their acceptance.
 - **Workspace** = unchanged. A checkout of its project's effective sources
   (environment sources plus the project's added folders), cut as today.
 
-The user creates a **workspace** through one wizard. Its first page lists
-**existing projects first, then environments**. Picking a project adds a
-workspace to that line of work and its board. Picking an environment starts a
-**new project** in it (a fresh board) and its first workspace; the project is
-implicit. "New environment…" adds a page before the naming page. The wizard
-collects drafts only; nothing exists until the final **Create**, which then
-shows its progress step by step. Two projects may list the same folder.
+**Creation amendment (#695, wire 3.76.0).** **New project** chooses an
+environment or drafts a new one, then creates a fresh board and its project
+agent. It opens the project with the conversation ready, or returns the
+chosen project to the Inbox create window. **New workspace** lists existing
+projects first, then environments. Picking a project adds a workspace to it.
+Picking an environment creates a project, its agent and the first workspace.
+Both paths collect drafts until the final Create. Two projects may list the
+same folder.
+
+The cached `project_only_creation` capability enables this distinction.
+On an older environment bridge the button says **Create project and workspace**.
+The live greeting gates dispatch and retries of the saved request.
 
 ## 0. What this revision settles, and what it does not
 
@@ -506,10 +511,10 @@ New family file `bridge/src/api/v1/environment.rs`, registered with
 | cp | verb | params | result | notes |
 | --- | --- | --- | --- | --- |
 | M1 | `environment.list` | `{}` | `{environments: [EnvironmentRow]}` | row: `environment_id, name, home_path, is_git, base_branch, sources[], isolation, isolation_effective, project_ids[], device` |
-| M1 | `environment.create_project` | `{environment_id, name, workspace: {name?, isolation?}, added_sources?: [...] (M2), continues?: <operation_id>}` with frame `write.operation_id` | `{project: ProjectRow, workspace: WorkspaceRow}` | the wizard's Create for an existing environment: mints the project (`project_key = project:<uuid>`, `home_path` = environment home), then cuts the first workspace through `WorkspaceCreateWork` unpublished (2.3). One journaled command |
-| M1 | `project.discard_unused` | `{project_id, creation_operation_id}` | `{}` | removes a project created by that attempt that has no workspace, task or agent session; otherwise refused naming what exists (2.3) |
+| M1 | `environment.create_project` | `{environment_id, name, workspace?: {name?, isolation?}, project_agent?: {provider?, model?, effort?}, added_sources?: [...] (M2), continues?: <operation_id>}` with frame `write.operation_id` | `{project: ProjectRow, conversation?, workspace?: WorkspaceRow}` | the wizard's Create for an existing environment: mints the project (`project_key = project:<uuid>`, `home_path` = environment home), then provisions only the requested agent and workspace (2.3). One journaled command |
+| M1 | `project.discard_unused` | `{project_id, creation_operation_id}` | `{}` | removes a project created by that attempt that has no workspace, task or agent activity beyond its untouched initial pin (2.3) |
 | M2 | `environment.discard_unused` | `{environment_id, creation_operation_id}` | `{}` | the same for an environment created by that attempt that has no projects |
-| M2 | `environment.create` | `{name?, sources: [{path\|remote, name?, base_branch?}], isolation?, project: {name, workspace, added_sources?}, continues?: <operation_id>}` with `write.operation_id` | `{environment, project, workspace}` | the wizard's Create for a new environment: environment, project and first workspace as **one** journaled attempt; never called from page 2 itself. `parent` as `project.create` has it (`board.rs:206`) |
+| M2 | `environment.create` | `{name?, sources: [{path\|remote, name?, base_branch?}], isolation?, project: {name, workspace?, project_agent?, added_sources?}, continues?: <operation_id>}` with `write.operation_id` | `{environment, project, conversation?, workspace?}` | the wizard's Create for a new environment: environment, project and requested agent and workspace as **one** journaled attempt; never called from page 2 itself. `parent` as `project.create` has it (`board.rs:206`) |
 | M3 | `project.archive` / `project.restore` | `{project_id}` | `{project}` | guards in 1.9 |
 | M3 | `project.rename` / `environment.rename` | `{…_id, name}` | row | display only; one bounded line; never a folder |
 | M3 | `environment.add_source` / `remove_source` / `update_source` / `sync_source` / `set_isolation` | as the `project.*` twins (`board.rs:206-240`) with `environment_id` | as today | forward-looking; shared-directory rules of 1.4 |
@@ -557,18 +562,20 @@ fixed-project mode, and nothing else.
 
 **Steps inside one attempt**, in order, each recorded as a sub-outcome on the
 same command so `writes.status` for the one id reports where it stands:
-`environment` (M2 only) → `project` → `workspace` (materialise each source;
+`environment` (new only) → `project` → `agent` (with `project_agent`) →
+`workspace` (only with `workspace`, including `{}`). Omitting the workspace
+skips checkout and branch creation. The agent gets one pinned conversation
+without starting a harness or sending a message. For workspace materialization,
 `Copying <dir>` is one sub-step per directory, reported from
-`materialize_source`). Config steps are the atomic temp-and-rename write
+`materialize_source`. Config steps are the atomic temp-and-rename write
 (`persistence.rs:86-104`); the workspace step is `WorkspaceCreateWork` with
 `unpublished: true`.
 
 **Outcomes** (the progress screen paints these from the write-operation cache,
 3.2):
 
-- *Done*: all steps terminal-ok; the result names environment, project and
-  workspace ids; the SPA upserts them (`cacheCreatedWorkspace`,
-  `createWork.js:47-52`, plus project and environment upserts) and navigates.
+- *Done* returns the resources requested. The SPA caches the project and
+  coordinator together, plus the environment and workspace when created.
 - *Failed at step k*: steps before k **landed and stay**. The workspace step
   cleans up its own candidate as it does today (rollback of the directories
   it made, removal of the private root); config steps are not undone. The
@@ -581,7 +588,7 @@ same command so `writes.status` for the one id reports where it stands:
     **no projects** and is shown as such in settings and page 1 ("no
     projects yet"). Actions: **Resume**, which submits
     `environment.create_project` on that environment with the retained
-    draft (name, workspace, added folders) as a new attempt; **Keep the
+    draft (name, agent, optional workspace, added folders) as a new attempt; **Keep the
     environment**; **Discard the environment**, a narrow
     `environment.discard_unused {environment_id, creation_operation_id}`
     refused unless the environment came from that attempt and has no
@@ -590,13 +597,17 @@ same command so `writes.status` for the one id reports where it stands:
     the durable draft, including across reloads and further failures. A
     project created by Resume has its own creation operation id; each
     resource's discard action uses the operation that created that resource.
-  - *project landed, workspace did not*: "Project P was created. Its
+  - If the agent step fails, **Try project agent again** repeats the idempotent
+    conversation setup on the saved project with the original choice. A
+    requested workspace can then continue on that project.
+  - *project landed, requested workspace did not*: "Project P was created. Its
     workspace was not: <refusal>". Actions: **Try the workspace again**,
     a new attempt bound to the existing project (fixed-project
     `workspace.create`, never a second `create_project`); **Keep it**;
     **Discard this project**, a narrow `project.discard_unused {project_id,
     creation_operation_id}` refused unless the project was created by that
-    attempt and has no workspace, task or agent session. These are the
+    attempt and has no workspace, task or agent session beyond the same
+    attempt's untouched project agent. These are the
     creation flow's narrow removals. Legacy Project settings still offers
     `project.delete {confirm: true}` for any project, with the confirmation,
     refusals and destructive scope described at M1. The new deletion flow
@@ -664,7 +675,7 @@ The change bus (`bridge/src/changes.rs`) gains `Scope::Environment` and
 `BoardLists {projects, workspaces, usage_limits}` (`changes.rs:609-614`) gains
 `environments`, published on the board scope so `writePushedBoard`
 (`spa/src/core/cacheSync.js:2068-2091`) learns a third list with its own
-stamp. A creation attempt publishes project and workspace through the
+stamp. A creation attempt publishes its project and any workspace through the
 existing board pushes as each step lands, so an old SPA tab sees them.
 
 M1.2 implementation note: current `sync.device` bridges bypass the legacy
@@ -892,10 +903,18 @@ supersedes the three-page layout, required name, hidden fixed-project Advanced
 and Next-button descriptions below; the durable creation/progress protocol
 is unchanged.
 
-Replaces today's "New workspace in P" modal (`spa/src/core/createWork.js:54-68`)
+**Project creation (#695)** uses its own draft and optional project name.
+It omits branch preview and workspace isolation. The environment draft
+retains its own isolation. When a project will be created, the **Project
+agent** field starts from the chosen device's setting. Its two-column menu
+offers startable harnesses and their models from the cached catalog, with
+Default available while data is missing and effort for models that support
+it. A selection changes this project only.
+
+The original workspace design replaces the "New workspace in P" modal (`spa/src/core/createWork.js:54-68`)
 as the single creation entry point, opened from: the switcher's "New
-workspace…" (`toolbar.js:853-869`), the inbox's "New project" button
-(`inboxShell.js:358-363`, relabelled "New workspace"), the project view "+"
+workspace…" (`toolbar.js:853-869`), the Inbox's separate New project
+and New workspace actions, the project view "+"
 (`projectView.js:160-180`, fixed-project mode), the inbox block "+", the nav
 footer, settings shortcuts (3.3), and Ctrl/Cmd-N. **Every page writes drafts
 to `build-ui` only** (`uiAddress({view:"create-workspace", kind:"draft"})`);
@@ -957,8 +976,8 @@ label, "E" or "E › P", "(new environment)" when from page 2, then the
 outcome repeated: "Uses P's task board · <count text>" in fixed-project mode,
 "Creates a new task board" otherwise.
 
-- **Name** (required when creating a project, 5B.4; optional in fixed mode):
-  names the line of work and its first workspace; branch preview
+- **Name** is optional. In Create workspace it names the workspace and any
+  new line of work and shows the branch preview
   `build/<slug>` (`branchNamePreview`, `toolbarModel.js`).
 - Isolation select, "Inherit E's setting".
 - **Directories this workspace will contain**: read-only list of effective
@@ -984,13 +1003,12 @@ Opens on Create, painted from the write-operation record for the attempt's
 `operation_id` (`writeOperationCache.js`) and `writes.subscribe` updates;
 survives reload and appears in any tab that reads the same record.
 
-- Steps as rows: "Creating environment" (M2), "Creating project", "Creating
-  workspace" with sub-rows "Copying ‹dir›" per directory; states *waiting*,
-  *running*, *done*, *failed*, *checking* (unknown). The final target summary
-  from page 3 stays on top.
-- *Done*: "Open workspace" (auto-opens after a short pause unless focus is
-  elsewhere); the project appears in the inbox and switcher from the pushed
-  board.
+- Show only the requested steps in order. Creating environment, Creating
+  project, Creating project agent and Creating workspace can each be
+  waiting, running, done, failed or checking. Only the workspace has
+  directory copy progress.
+- *Done* offers **Open project** or **Open workspace** and opens it after a
+  short pause unless focus moved. The silent agent appears in the Inbox.
 - *Failed*: the refusal text verbatim under the failed step; what landed is
   listed; actions per 2.3 (Try the workspace again / Keep it / Discard this
   project when allowed). Config-step failure before anything landed: "Nothing
@@ -1021,8 +1039,8 @@ device from cache; per-device pulls via `pullDeviceProjection` (pattern
   the wizard at page 2 (M2.2). Per environment, **"New project in E…"** opens
   the wizard at page 3 with E preselected, and **"New project with extra
   folders in E…"** opens it at page 3 with Advanced expanded (both M2.2).
-  Both are explicitly *creation* shortcuts and say "Creates a workspace" on
-  the button's secondary line. In M1 the list is read-only: no footer, no
+  Both open New project. Only older devices say "Creates a workspace" on
+  these shortcuts. In M1 the list is read-only: no footer, no
   shortcuts, and the legacy "Add project" sheet stays where it is today.
 - **Environment settings sheet** (`sheets/environmentSettings.js`, modelled on
   `projectSettings.js`; M3): General ("Environment name", "Save name" →
@@ -1664,7 +1682,7 @@ New rows for `Project Sources Security Checklist.md` (Stage 1) and
 | Project Sources | Recovery never registers a project from a persisted record; it resolves by key | `recovery_never_adds_project_from_record` |
 | Project Sources | Names are one bounded line, no control characters, never a path | `rename_is_one_bounded_line` |
 | Durable writes | Creation verbs are admitted by the frame's `operation_id`; a retry returns the recorded outcome; unknown blocks conflicting execution | `create_project_idempotent_by_operation_id`; `unknown_outcome_blocks_conflicting_retry` |
-| Durable writes | `project.discard_unused` / `environment.discard_unused` refuse unless the target came from the named `creation_operation_id` and has no workspace, task or session (no projects, for an environment) | `discard_unused_refused_when_project_used`; `environment_discard_unused_refused_with_projects` |
+| Durable writes | `project.discard_unused` / `environment.discard_unused` refuse unless the target came from the named `creation_operation_id` and has no workspace, task or session beyond its untouched automatic pin (no projects, for an environment) | `discard_unused_refused_when_project_used`; `environment_discard_unused_refused_with_projects` |
 | Durable writes | `writes.progress` and `writes.status.progress` never mark an outcome; confirmation comes only from a terminal record | `writes_progress_never_marks_outcome` |
 | Tasks | Two projects in one environment number and list tasks independently; a task link to a sibling's workspace is refused | `sibling_projects_number_tasks_independently`; `link_workspace_of_sibling_project_refused` |
 | Tasks | Every mutation on an archived project is refused on RPC, MCP and agent paths with one error code, except `project.restore` and (Stage 2) `project.delete` (1.9) | `archived_project_refuses_mutations_on_every_path`; `archived_project_accepts_restore_and_delete` |

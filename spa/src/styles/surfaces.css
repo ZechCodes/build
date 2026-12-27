@@ -253,6 +253,15 @@
 
 /* ---- work surfaces: a project ----------------------------------------------- */
 .project-page { height:100%; overflow:auto; padding:var(--pane-gutter) 0; }
+.project-workspace-empty:not([hidden]) {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px 20px;
+  margin:0 var(--pane-gutter) 4px; padding:12px 14px;
+  color:var(--ink); background:var(--panel2); border:1px solid var(--line2); border-radius:10px;
+}
+.project-workspace-empty > div { flex:1 1 260px; min-width:0; }
+.project-workspace-empty h2 { margin:0 0 4px; font-size:15px; }
+.project-workspace-empty p { margin:0; max-width:52ch; color:var(--dim); font-size:13px; }
+.project-workspace-empty .btn { min-height:36px; }
 /* The workspaces a project holds, in its settings (#403): the rail's row shape
    (styles/shell.css .inbox-entry), so the same workspace reads the same way on
    both. The settings pane pays the gutter, and its width beside the section

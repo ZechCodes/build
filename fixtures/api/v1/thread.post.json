@@ -36,6 +36,33 @@
     "state": "building"
   },
   "errors": ["not_found", "invalid_params", "conflict", "internal"],
+  "examples": [
+    {
+      "name": "reply",
+      "since": "3.75.0",
+      "params": {
+        "entity_id": "run-7",
+        "agent_id": "agent-1",
+        "conversation_id": "conversation-3",
+        "operation_id": "operation-94",
+        "body": "The first route, please",
+        "reply_to": "message-45"
+      },
+      "result": {
+        "operation_id": "operation-94",
+        "operation_status": "queued",
+        "method": "thread.post",
+        "entity_id": "run-7",
+        "agent_id": "agent-1",
+        "conversation_id": "conversation-3",
+        "choice_revision": 4,
+        "posted_sequence": 46,
+        "message_start_sequence": 46,
+        "run_id": "run-7",
+        "state": "building"
+      }
+    }
+  ],
   "operations": {
     "version": 1,
     "post_method": "thread.post",

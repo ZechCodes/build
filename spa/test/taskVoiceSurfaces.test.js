@@ -198,6 +198,25 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     }
   });
 
+  it("sends a recording and its file as a reply, leaving the typed words behind", async () => {
+    const { writeUiRecord } = await import("../src/core/localUiStore.js");
+    const reply = { message_id: "tc-parent", author: "Ada", excerpt: "Say it aloud", selection: "selected" };
+    await writeUiRecord(draftAddress, { body: "Later", reply });
+    await mount();
+    await vi.waitFor(() => expect(find(".composer-reply")?.textContent).toContain("Say it aloud"));
+    drop(FILE.name);
+    await waitForChips(1);
+    recorder.move(READY);
+    await canSend();
+    send().click();
+    await vi.waitFor(() => expect(sent()[0]?.[1]).toEqual({
+      task_id: "task-1", body: "", attachments: [FILE, VOICE], reply_to: "tc-parent",
+    }));
+    await vi.waitFor(() => expect(find(".composer-reply .reply-quote")).toBeNull());
+    expect(field().value).toBe("Later");
+    expect((await storedDraft()).reply).toBeUndefined();
+  });
+
   it("releases a pre-admission recording claim with no row in the write queue", async () => {
     const file = { ...FILE, descriptor: FILE, status: "ready", draftFileId: "saved-file" };
     const { writeUiRecord } = await import("../src/core/localUiStore.js");
@@ -267,6 +286,9 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     const result = Promise.withResolvers();
     const queue = await queueComments(() => ({}));
     const { service } = queue;
+    const { writeUiRecord } = await import("../src/core/localUiStore.js");
+    const reply = { message_id: "tc-parent", author: "Ada", excerpt: "Say it aloud", selection: "voice" };
+    await writeUiRecord(draftAddress, { body: "", reply });
     comments.mockImplementationOnce((params, options) => {
       void queue.submit("tasks.comment", params, options).catch(() => {});
       return result.promise;
@@ -283,6 +305,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       expect.objectContaining({ descriptor: FILE }),
     ]);
 
+    await vi.waitFor(async () => expect((await storedDraft()).reply).toBeUndefined());
     // The new view must settle from the journal while the original caller's
     // reply is still blocked.
     close();
@@ -649,6 +672,21 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     expect(field().value).toBe("A thought for later");
     expect(field().inert).toBe(false);
     await vi.waitFor(() => expect(send().disabled).toBe(false));
+  });
+
+  it("marks a selected reply as a kept draft when the task finishes before recording", async () => {
+    const { writeUiRecord } = await import("../src/core/localUiStore.js");
+    const reply = { message_id: "tc-parent", author: "Ada", excerpt: "Say it aloud", selection: "selected" };
+    await writeUiRecord(draftAddress, { body: "", reply });
+    await mount();
+    await vi.waitFor(() => expect(find(".composer-reply")?.textContent).toContain("Say it aloud"));
+
+    await holdTask({ status: "done" });
+    await vi.waitFor(() => expect(find("[data-draft-kept]")?.hidden).toBe(false));
+    await holdTask();
+    await canListen();
+    expect(find(".composer-reply")?.textContent).toContain("Say it aloud");
+    expect((await storedDraft()).reply).toEqual(reply);
   });
 
   it("stops and keeps an active recording when the task finishes", async () => {

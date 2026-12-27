@@ -396,6 +396,7 @@ it("adds no audio nodes however often the microphone is muted and unmuted", asyn
     expect(before).toBeGreaterThan(0);
     await page.evaluate(() => globalThis.muteAndUnmute(30));
     // Chromium frees a disconnected microphone source only when its context closes.
-    expect(await liveNodes()).toBeLessThanOrEqual(before);
+    // It can free finished sounds a little after the first collection.
+    await expect.poll(liveNodes, { timeout: 5000 }).toBeLessThanOrEqual(before);
   });
 }, 20_000);

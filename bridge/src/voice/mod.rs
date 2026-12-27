@@ -407,15 +407,20 @@ impl Flow {
     async fn input_gate<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
-        input: &ProviderInput,
+        input: &mut ProviderInput,
         provider: &mut ProviderOutput,
         open: bool,
         at: Option<u64>,
     ) -> Result<(), Failure> {
         let missed_ms = self.uplink.gate(open, at, Instant::now())?;
         provider.missed.lost(input.sent_ms(), missed_ms);
-        if self.controls.set_input_gate(open) {
+        let before = self.controls.set_input_gate(open);
+        if before.is_none() {
             self.heartbeat = Instant::now();
+        }
+        if before != Some(open) {
+            peer.check()?;
+            input.gate(open).await?;
         }
         if open {
             provider.input_opened(input.heard_ms());

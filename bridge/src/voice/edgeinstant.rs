@@ -254,6 +254,16 @@ impl ProviderInput {
         self.append(&[0; MAX_INPUT_BYTES]).await
     }
 
+    /// Tells a program that wants to know that the user opened or closed the
+    /// microphone. Silence alone could also be a phone's filter.
+    pub(super) async fn gate(&mut self, open: bool) -> Result<(), ProviderError> {
+        if !self.abilities.input_gate {
+            return Ok(());
+        }
+        self.send(json!({"type":"edgeinstant.input.gate", "open":open}))
+            .await
+    }
+
     async fn append(&mut self, pcm: &[u8]) -> Result<(), ProviderError> {
         require(!pcm.is_empty() && pcm.len().is_multiple_of(2) && pcm.len() <= MAX_INPUT_BYTES)?;
         self.takes_map = false;

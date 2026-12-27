@@ -1,3 +1,5 @@
+use std::ops::Not;
+
 use serde::{Deserialize, Serialize};
 
 /// What a voice program says at the start that it does itself. The bridge
@@ -7,8 +9,11 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Abilities {
     /// It decides when its calls are no longer wanted, and withdraws them.
     /// Cutting off its words leaves them open.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub(super) owns_calls: bool,
+    /// It wants to hear when the user opens and closes the microphone.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(super) input_gate: bool,
 }
 
 impl Abilities {

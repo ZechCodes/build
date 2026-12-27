@@ -281,13 +281,15 @@ async fn the_program_loses_the_session_when_the_page_goes() {
 #[tokio::test]
 async fn a_program_that_says_nothing_about_its_calls_loses_them_with_its_words() {
     in_time(async {
-        let mut session = open(Value::Null).await;
-        call_then_speak(&mut session, 1).await;
-        page_cuts(&mut session, 2).await;
-        assert!(retired(&session.heard().await, "call_1"));
-        session.answer("call_1").await;
-        is_quiet(&mut session).await;
-        session.close().await;
+        for abilities in [Value::Null, json!({"input_gate":true})] {
+            let mut session = open(abilities).await;
+            call_then_speak(&mut session, 1).await;
+            page_cuts(&mut session, 2).await;
+            assert!(retired(&session.heard().await, "call_1"));
+            session.answer("call_1").await;
+            is_quiet(&mut session).await;
+            session.close().await;
+        }
     })
     .await;
 }
@@ -302,6 +304,53 @@ async fn a_withdrawn_call_of_another_program_gets_no_answer() {
         page_answers(&mut session, 1, r#"{"error":"interrupted"}"#).await;
         is_quiet(&mut session).await;
         session.close().await;
+    })
+    .await;
+}
+
+async fn gates(session: &mut Session, open: bool) {
+    session
+        .send(json!({"kind":"build.input_gate", "open":open}))
+        .await;
+}
+
+fn gate_told(open: bool) -> Value {
+    json!({"type":"edgeinstant.input.gate", "open":open})
+}
+
+/// Before any of the silence that stands in for the microphone, and once.
+#[tokio::test]
+async fn a_program_that_asks_for_it_hears_when_the_user_mutes() {
+    in_time(async {
+        let mut session = open(json!({"input_gate":true})).await;
+        for open in [true, true, false, false, true] {
+            gates(&mut session, open).await;
+        }
+        for open in [true, false] {
+            assert_eq!(session.told().await, gate_told(open));
+        }
+        let mut told = session.told().await;
+        while told["type"] == "input_audio_buffer.append" {
+            told = session.told().await;
+        }
+        assert_eq!(told, gate_told(true));
+        session.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_program_does_not_hear_when_the_user_mutes() {
+    in_time(async {
+        for abilities in [Value::Null, json!({"owns_calls":true})] {
+            let mut session = open(abilities).await;
+            gates(&mut session, true).await;
+            gates(&mut session, false).await;
+            for _ in 0..3 {
+                assert_eq!(session.told().await["type"], "input_audio_buffer.append");
+            }
+            session.close().await;
+        }
     })
     .await;
 }

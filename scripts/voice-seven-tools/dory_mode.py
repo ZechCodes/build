@@ -38,6 +38,7 @@ from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
 from withdrawal import TakesBack, how_it_ended, is_unsure
 from which import about, called, in_speech, picked, question, undecided
+from who_has import WhoHas
 
 TICK = .04
 NUDGE = 1.3         # Seconds of silence after the end of a request before Dory is asked to say something, which is heard at about two...
@@ -103,7 +104,8 @@ class Request:
         self.withdrawn, self.over = [], False   # What these words took off the screen, and whether they were said over a reply.
         self.news = []               # What has just ended, when that is why voice speaks.
         self.only_waits = False      # All that is left is what waits for the user's approval.
-        self.which = None            # The question to ask about a number that was heard in two halves.
+        self.which = None            # The question to ask about a number that was heard in two halves, or about who has a task.
+        self.has_task = None         # The agent that was only named by its task.
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
@@ -138,7 +140,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -887,7 +889,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.as_asked, self.only_the_message): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
-            for put_right in (self.by_screen, self.by_question, self.by_words, self.by_loudness): put_right(r, call)   # The IDs aren't for Dory.
+            for put_right in (self.by_task, self.by_screen, self.by_question, self.by_words, self.by_loudness): put_right(r, call)   # The IDs aren't for Dory.
         self.memory.calls.append(call)
         reply.lines.append(call.line)
         if tool == "send_message" and arguments and self.says_nothing(r, call): call.instead = NO_MESSAGE

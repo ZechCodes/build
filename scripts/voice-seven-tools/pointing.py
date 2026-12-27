@@ -72,15 +72,6 @@ class Pointing:
         r.screen.questions = self.questions.show(r.screen.questions)
         self.screen.add_to(r.message, self.memory.messages)
 
-    async def find_agent(self, r):
-        """With only a task open, "this agent" is the one that has the task."""
-        task = r.screen and self.is_missing(r, "agent") and r.screen.row("task")
-        if not task or r.screen.unsure("agent") or not task.get("assignee"): return
-        place = [f"{word} {task[key]}" for word, key in (("in", "project"), ("on", "device")) if task.get(key)]
-        rows = [row for row in (await self.status_of(" ".join([task["assignee"], *place])) or {}).get("rows") or [] if str(row.get("id")).startswith("agent-")]
-        self.note("agent_of_task", found=len(rows))
-        if len(rows) == 1: r.screen.rows["agent"] = rows[0]
-
     async def status_of(self, name):
         """What Build says of one thing; None if it doesn't answer in time."""
         answer = await self.line.call("status", json.dumps({"name": name}), WAIT) if "status" in self.offered else None
@@ -142,6 +133,7 @@ class Pointing:
     # What Dory wrote
     def shown_names(self, r):
         """Who "Tell this agent to run the tests" is for."""
+        if r.has_task: return [r.has_task["name"]]
         told = whom.given(whom.MESSAGE.match(whom.in_line(r.text)))
         row = r.screen and told and THIS.fullmatch(told) and r.screen.meant(told) == "agent" and r.screen.row("agent")
         return [row["name"]] if row else []

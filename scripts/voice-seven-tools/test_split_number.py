@@ -13,6 +13,11 @@ class Words(unittest.TestCase):
             found = halves(words)
             self.assertEqual((found.whole, found.meant), (whole, meant), words)
 
+    def test_three_digits_said_one_by_one_are_one_number(self):
+        for words, whole, meant in (("Open task 2 one 2.", 212, "task 212"), ("Open task 2 2 5.", 225, "task 225"), ("Is number 2 oh 5 done?", 205, "number 205"), ("Open review 3 zero one.", 301, "review 301"), ("Open task one 2 3.", 123, "task 123")):
+            found = halves(words)
+            self.assertEqual((found.whole, found.meant, found.spelled), (whole, meant, True), words)
+
     def test_other_numbers_are_left_alone(self):
         for words in ("Open task 212.", "Open tasks 2 and 12.", "Open task 12 and 2.", "Open task 2 and 120.", "Open task 2 and the chart.", "Open task 2 and 12 and review 3 and 4.", "Paint 2 and 12 gates."):
             self.assertIsNone(halves(words), words)
@@ -36,6 +41,22 @@ class InAConversation(Conversation):
             self.answers["status"] = answer
             await self.ask("Open task two and twelve")
             self.assertEqual((self.opened(), self.helpers.spoken[-1]), ([], "Do you mean task 2 or task 12?"))
+
+    async def test_a_number_said_digit_by_digit_is_opened(self):
+        self.answers["status"] = THERE
+        await self.ask("Open task two one two")
+        self.assertEqual((self.opened(), self.helpers.spoken), (["#212"], ["Task 212 is open."]))
+
+    async def test_without_a_task_with_those_digits_voice_says_so(self):
+        self.answers["status"] = NOT_THERE
+        await self.ask("Open task two one two")
+        self.assertEqual((self.opened(), self.helpers.spoken), ([], ["I can't find task 212. Which task do you mean?"]))
+
+    async def test_a_change_to_a_number_said_digit_by_digit_needs_no_question(self):
+        self.answers["status"] = THERE
+        self.replies |= {"Approve task 212": "Which part?"}
+        await self.ask("Approve task two one two")
+        self.assertNotIn("Do you mean task 212?", self.helpers.spoken)
 
     async def test_a_question_is_about_the_whole_number(self):
         self.answers["status"] = THERE

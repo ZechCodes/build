@@ -16,6 +16,7 @@ import hearing as H
 import needle_words as W
 import whom
 from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
+from by_ear import Known
 from chosen import Chosen
 from cut_off import cut_off
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
@@ -66,6 +67,7 @@ WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, beca
 
 
 # The argument of each tool that says which thing it is for.
+OF_AN_AGENT = ("read", "open", "send_message")   # They may be about an agent.
 NAMED = {"search": "place", "read": "name", "open": "name", "send_message": "agent", "create_task": "project", "answer_request": "name", "submit_verdict": "task"}
 
 
@@ -80,6 +82,7 @@ class Request:
 
     def __init__(self, raw="", text="", by_app=False):
         self.raw, self.text, self.by_app = raw, text, by_app
+        self.alike = []              # The agents that it may be for, if the name was misheard and fits several.
         self.before = ""             # What the user said before that.
         self.answers = False         # The last thing said was a question.
         self.open = not by_app       # More words still belong to it.
@@ -140,6 +143,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.begin_choosing()
         self.begin_doubting()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
+        self.known = Known(self.line.call, self.note)
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
         self.unclear = Unclear()
@@ -196,7 +200,8 @@ class DoryMode(Pointing, Chosen, Doubt):
         if "tools" in session: self.offered = self.screen.offered = {tool["name"] for tool in session["tools"]}
         if "instructions" in session:
             self.side.learn(session["instructions"])
-            self.names = [place["name"] for place in places(session["instructions"])]
+            self.known.places = places(session["instructions"])
+            self.names = [place["name"] for place in self.known.places]
             devices = D.tree(session["instructions"])
             self.memory.always[0]["content"] = D.told(devices) if devices is not None else D.RULES
             if devices is not None: self.start(self.warm_up())
@@ -370,7 +375,9 @@ class DoryMode(Pointing, Chosen, Doubt):
 
     # Requests
     def begin(self, raw):
-        r, old = Request(raw, whom.in_usual_words(D.heard(raw, self.names), self.side)), self.current
+        words, alike = self.known.put_right(D.heard(raw, self.names), self.voice.lately[-1].text if self.asked() else "")
+        r, old = Request(raw, whom.in_usual_words(words, self.side)), self.current
+        r.alike = alike
         r.spoken_at, r.prefix = self.hearing.last_sound(), self.prefix
         self.note("request", words=len(raw.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old and old.open), taken_back=r.back)
         self.stop_work()
@@ -834,8 +841,8 @@ class DoryMode(Pointing, Chosen, Doubt):
         side = self.side.with_use(functools.partial(self.use, call))
         name = str((call.arguments or {}).get(NAMED.get(call.name), ""))
         side.project_alone = self.may_be_a_project(call, name)
-        result = self.still_ambiguous(call) or await side.do(call.name, call.arguments)
-        if unknown(result): result = {**result, "choices": self.near(call, name, result.get("choices") or [])}
+        result = self.still_ambiguous(call) or self.fits_several(call, name) or await side.do(call.name, call.arguments)
+        if unknown(result): result = self.near(call, name, result)
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
         if "error" not in result:
@@ -844,10 +851,19 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.questions.learn([result, *(result.get("rows") or []), *(result.get("requests") or [])])
         return in_words(result)
 
-    @staticmethod
-    def near(call, name, choices):
+    def fits_several(self, call, name):
+        """The user said something that sounds like several agents, so Dory mustn't pick one either."""
+        alike = call.request.alike
+        if call.name not in OF_AN_AGENT or letters(name) not in {letters(row["name"]) for row in alike}: return None
+        return {"error": "ambiguous", "choices": alike} if question(alike) else {"error": "no_exact_match", "choices": []}
+
+    def near(self, call, name, result):
         """What an unknown name may have been meant for. The app adds names that are nothing like it."""
-        return list(filter(None, [whom.offer(name, choices)])) if call.name in D.UNKNOWN else whom.like(name, choices)
+        alike = self.known.meant(name) if call.name in OF_AN_AGENT else []
+        if len(alike) > 1 and question(alike): return {"error": "ambiguous", "choices": alike}
+        if alike: return {**result, "choices": alike[:1]}
+        choices = result.get("choices") or []
+        return {**result, "choices": list(filter(None, [whom.offer(name, choices)])) if call.name in D.UNKNOWN else whom.like(name, choices)}
 
     def may_be_a_project(self, call, name):
         """Is a project's name alone enough for its agent? Only if the user called the agent that, or it is the one they were just talking about."""

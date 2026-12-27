@@ -47,8 +47,13 @@ class Pointing:
 
     async def look_at_it(self):
         await self.screen.fetch()
+        if self.screen.now and "list_agents" in self.offered: self.start(self.learn_names())   # Not before Build lets voice look things up, or it would ask the user.
         for question in self.screen.now.questions if self.screen.now else ():
             if question.id not in self.read_before and self.questions.is_cut(question): await self.read_whole(question)
+        await self.line.release()
+
+    async def learn_names(self):
+        await self.known.fetch()
         await self.line.release()
 
     async def read_whole(self, question):

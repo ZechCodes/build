@@ -30,7 +30,8 @@ work as they do today.
   is the bridge's side of the conversation. `near.py` holds back a TV or people further off, and `unclear.py` stops voice from
   asking back again and again, and `doubt.py` reads back a message that may have come from the TV.
 - `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question
-  that is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for. `chosen.py`
+  that is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for. `by_ear.py`
+  puts a name right that Parakeet misheard, where the user says who or what they mean. `chosen.py`
   remembers which of several agents with the same name the user meant, and `own_words.py` keeps "I" and "you" in a message as
   they said it, and tells whether what Dory wants to send is theirs at all. An answer must be a choice or their own words; a message
   may say it differently, but nothing goes out that they neither asked for, said nor agreed to.

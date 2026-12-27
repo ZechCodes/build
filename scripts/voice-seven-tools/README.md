@@ -120,6 +120,8 @@ a setting it is `profiles/standard.json`. To use others, name the folder that ho
 - A change counts from the next conversation on, without a restart. Dory reads it ahead as soon as nobody is talking.
 - A profile that can't be used never stops voice: the last good one stays, or else Standard. `status.json` says which one is in use and
   what is wrong with the other. It is the only file that is ever written there.
+- Dory copies the examples far more than it follows the rules about style. To change how it talks, change the answers in the examples too:
+  a rule to end every answer with "over" did nothing by itself, and examples that end with it did.
 - A profile may take up to 4,000 tokens, with the tools and the examples. Standard takes 2,352.
 - `log.jsonl` has the profile's ID and the SHA-256 of its file for each conversation.
 

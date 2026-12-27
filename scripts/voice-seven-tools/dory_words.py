@@ -3,7 +3,7 @@ import json, re
 
 import needle_words as W
 import whom
-from build_side import identity
+from build_side import MORE, identity
 from which import in_speech, question
 
 def only_stop(words): return bool(STOP.fullmatch(words))
@@ -201,9 +201,17 @@ def without_ids(found):
     return {key: without_ids(value) for key, value in found.items() if not (isinstance(value, str) and identity(value))}
 
 
+def how_many(result):
+    """The note of a list that goes on, with every number in it that the user may hear: Dory miscounts."""
+    total, following, shown = result["total"], result["next_offset"], len(result["rows"])
+    which = f"the first {shown}" if following == shown else f"{following - shown + 1} to {following}"
+    return f"There are {total} in total. These are {which}, which leaves {total - following} more. Say that there are {total} and name the first few. To go on, ask again with offset {following}. " + MORE.sub("", result.get("note", ""))
+
+
 def for_dory(result):
     """What a tool found, without IDs and without advice to use them."""
     result = without_ids(result)
+    if result.get("rows") and {"next_offset", "total"} <= result.keys(): result["note"] = how_many(result).strip()
     if hint := HINTS.get(result.get("error")): result["hint"] = hint
     for key in result.keys() & {"hint", "note"}: result[key] = re.sub(r"\b(its|the|an) ID\b", "its name", str(result[key]))
     return result

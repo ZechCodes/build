@@ -1176,6 +1176,15 @@ class Sentences(unittest.TestCase):
 
 
 class Words(unittest.TestCase):
+    def test_how_many_of_a_long_list_there_are_is_counted_for_dory(self):
+        def told(offset, shown, note=""):
+            rows = [{"name": f"Agent {n}"} for n in range(offset, offset + shown)]
+            return D.for_dory({"rows": rows, "total": 20, "next_offset": offset + shown, "note": f"{20 - offset - shown} more not shown. Ask again with offset {offset + shown}." + note})["note"]
+        self.assertEqual(told(0, 8), "There are 20 in total. These are the first 8, which leaves 12 more. Say that there are 20 and name the first few. To go on, ask again with offset 8.")
+        self.assertEqual(told(8, 8), "There are 20 in total. These are 9 to 16, which leaves 4 more. Say that there are 20 and name the first few. To go on, ask again with offset 16.")
+        self.assertTrue(told(0, 8, " Attic is offline.").endswith("offset 8. Attic is offline."))
+        self.assertEqual(D.for_dory({"rows": [{"name": "Ann"}], "total": 1, "note": "Attic is offline."})["note"], "Attic is offline.")
+
     def test_what_asks_for_a_change(self):
         for words in ("Tell Paper Mill to run the tests", "Send a message to Ann", "Read the last message and tell Ann to go on", "What did Ann say? Tell her to stop",
                       "File a task about the login", "Let Ann know I'm away", "Answer yes", "Yes, approve it"):

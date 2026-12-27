@@ -70,4 +70,28 @@ class Spoken(unittest.IsolatedAsyncioTestCase):
         await voice.close()
 
 
+class Position(unittest.TestCase):
+    LIST = "On The Beast, you have Build App, Harbor Site, Quarry Maps, Tundra Backup, and Lantern Notes."
+
+    def voice(self, share, left=2.0):
+        """In the middle of a list of ten seconds."""
+        turn = mock.Mock(samples=int((10 * share + left) * RATE))
+        voice = V.Voice.__new__(V.Voice)
+        voice.line, saying = mock.Mock(turn=turn, left=lambda: left), V.Saying(self.LIST, Made(10 * RATE // BLOCK))
+        saying.sound.samples, saying.turn, saying.whole = 10 * RATE, turn, True
+        voice.lately = [saying]
+        return voice
+
+    def test_long_words_take_longer_than_short_ones(self):
+        voice = self.voice(.2)
+        self.assertEqual(voice.lately[0].heard(voice.line.turn, 0), "")
+        self.assertEqual(voice.lately[0].heard(voice.line.turn, 2 * RATE), "On The Beast, you")
+
+    def test_an_echo_may_be_further_than_what_the_user_surely_heard(self):
+        """Where we are in a sentence is only a guess, and in a long one it was a whole name behind."""
+        voice = self.voice(.5)
+        self.assertEqual(voice.said().split()[-1], "Site,")
+        self.assertEqual(voice.maybe_said().split()[-1], "Quarry")
+
+
 if __name__ == "__main__": unittest.main()

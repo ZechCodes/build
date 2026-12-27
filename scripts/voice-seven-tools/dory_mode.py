@@ -316,7 +316,7 @@ class DoryMode(Pointing, Chosen, Doubt):
 
     def is_echo(self, text):
         """Is it our own voice?"""
-        return self.echo.is_it(text, self.voice.said(), self.since_voice())
+        return self.echo.is_it(text, self.voice.maybe_said(), self.since_voice())
 
     def since_voice(self): return None if self.voice.playing else max(0.0, self.hearing.last_sound() - self.voice.ended_at)
 
@@ -335,12 +335,12 @@ class DoryMode(Pointing, Chosen, Doubt):
     def without_echo(self, raw, old):
         """The user's words in this, if some of it is our own voice."""
         more = added(raw, old.raw) if old and old.open else ""
-        own = self.echo.without(more or raw, self.voice.said(), self.since_voice())
+        own = self.echo.without(more or raw, self.voice.maybe_said(), self.since_voice())
         return f"{old.own} {own}" if more else own
 
     def ignore(self, why, text=None):
         text = self.hearing.take() if text is None else text
-        if why == "echo": self.echo.came(text, self.voice.said())
+        if why == "echo": self.echo.came(text, self.voice.maybe_said())
         self.note("not_taken", why=why, words=len(text.split()))
         self.throw_away(text, why)
 

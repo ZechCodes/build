@@ -9,6 +9,7 @@ from transcript import words_of
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
 LEAD = 3   # Blocks of silence before a reply. The app plays the first block as soon as it has it, so what is late falls into these, and the speech model gets ahead.
 SOON = .5  # Seconds by which that guess, and the time at which a word is played, may be out.
+FAR = 1.0  # The same for our own echo. In a list of ten seconds the guess was up to .75 s behind.
 
 
 class Saying:
@@ -24,8 +25,8 @@ class Saying:
         length = self.sound.samples if self.whole else max(self.sound.samples, len(self.text) / PACE * RATE)
         share = (samples - self.at) / length if length else 1
         if share > .97: return self.text
-        words = self.text.split()
-        return " ".join(words[:max(0, int(share * len(words)))])
+        reached = max(0, int(share * len(self.text)))
+        return self.text if reached >= len(self.text) else self.text[:reached + 1].rpartition(" ")[0]
 
 
 class Voice:
@@ -44,17 +45,21 @@ class Voice:
     @property
     def busy(self): return bool(self.line.turn or self.waiting or self.now)
 
-    def said(self, last=False):
+    def maybe_said(self):
+        """What an echo may have of what was said."""
+        return self.said(within=FAR)
+
+    def said(self, last=False, within=SOON):
         """What has been said lately, up to the words that are being played. `last`: only for the last request that got a reply."""
-        turn, played = self.line.turn, self.so_far()
+        turn, played = self.line.turn, self.so_far(within)
         def words(saying):
             if saying.out is not None and not last: return saying.out
             return saying.heard(turn, played) if turn else saying.text
         return " ".join(words(saying) for saying in self.lately if not last or saying.request is self.lately[-1].request)
 
-    def so_far(self):
-        """How many samples of this turn have been played, or will be within the next moment."""
-        return self.line.turn and self.line.turn.samples - max(0.0, self.line.left() - SOON) * RATE
+    def so_far(self, within=SOON):
+        """How many samples of this turn have been played, or will be `within` so many seconds."""
+        return self.line.turn and self.line.turn.samples - max(0.0, self.line.left() - within) * RATE
 
     @property
     def to_say(self): return any(saying.text for saying in (self.now, *self.waiting) if saying)

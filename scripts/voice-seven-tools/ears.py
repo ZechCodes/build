@@ -15,12 +15,13 @@ BEFORE = .5        # ...and then starts with the last half second.
 TELL = .2          # It says how far it is at least this often.
 NAMES = 1 << 31
 LONGEST, MOST = 60, 400  # Characters of a name, and names.
+PAUSE = 3          # After this many steps of .16 s without a new word, the next one may stand alone, such as "no".
 
 
 class Parakeet:
     """Small, and says itself where a sentence ends."""
     FILE = "ears.nemo"
-    READY = 1.5        # How much more readily it hears a word than it was trained to. At 0 it misses one in seven lone words such as "yeah".
+    ALONE = READY = 1.5  # How much more readily it hears a word than it was trained to. At 0 it misses one in seven lone words such as "yeah".
     CONTEXT = None     # As it comes.
     THREADS = 1        # More would wait for each other while the computer is busy.
     MARKS, FAVOURS = True, False
@@ -35,7 +36,8 @@ class Parakeet:
 class Nemotron:
     """Five times the size. It hears far better, also in noise, but doesn't say where a sentence ends."""
     FILE = "nemotron.nemo"
-    READY = 0
+    ALONE = 2          # How much more readily it hears a word that comes after a pause. At 0 it misses every second "no" of real people.
+    READY = 0          # While somebody is speaking, more than this only adds words that nobody said.
     CONTEXT = [70, 1]  # Frames of .08 s before and after: like Parakeet, it takes steps of .16 s.
     THREADS = 2
     MARKS, FAVOURS = False, True
@@ -51,9 +53,14 @@ class Nemotron:
 KINDS = {"parakeet": Parakeet, "nemotron": Nemotron}
 
 
-def hear_more(joint_net, ready):
+class Readiness:
     """Lowers the score of "no word", the last one of the last layer. With the scores being logarithms, 1 makes it e times less likely."""
-    joint_net[-1].bias.data[-1] -= ready
+
+    def __init__(self, joint_net):
+        self.scores = joint_net[-1].bias.data
+        self.trained = float(self.scores[-1])
+
+    def be(self, ready): self.scores[-1] = self.trained - ready
 
 
 def remember(layer, kept):
@@ -114,7 +121,6 @@ def load(kind, folder):
         d.preserve_alignments = d.compute_timestamps = d.greedy.preserve_alignments = d.greedy.preserve_frame_confidence = False
         d.confidence_cfg = dict(preserve_frame_confidence=False)
     m.change_decoding_strategy(d)
-    hear_more(m.joint.joint_net, kind.READY)
     if kind.CONTEXT: m.encoder.set_default_att_context_size(kind.CONTEXT)
     lighten(m.encoder)
     give_back()
@@ -152,6 +158,7 @@ class Ears:
         self.torch, self.m, self.kind, self.names = torch, model, kind, None
         b = CacheAwareStreamingAudioBuffer(model=model, online_normalization=False)
         self.pre, self.cfg, self.sampling = b.preprocessor, b.streaming_cfg, b.sampling_frames
+        self.readiness = Readiness(model.joint.joint_net)
         self.hop = int(round(model.cfg.preprocessor.window_stride * RATE))
         self.start(0)
 
@@ -169,7 +176,7 @@ class Ears:
     def next_sentence(self):
         """The words begin again, while the sound goes on."""
         self.hyp = self.pred = None
-        self.text = ""
+        self.text, self.quiet = "", PAUSE
 
     def favour(self, names):
         """From the next sentence on, because the words so far go with the old names."""
@@ -179,6 +186,12 @@ class Ears:
         self.hyp = self.pred = None
         names, self.names = self.names, None
         favour(self.m, names)
+
+    def get_ready(self): self.readiness.be(self.kind.ALONE if self.quiet >= PAUSE else self.kind.READY)
+
+    def heard(self, text):
+        self.quiet = self.quiet + 1 if text == self.text else 0
+        self.text = text
 
     @staticmethod
     def pick(x, first): return x[0 if first else 1] if isinstance(x, (list, tuple)) else x
@@ -194,6 +207,7 @@ class Ears:
             size, shift, back = self.pick(self.cfg.chunk_size, first), self.pick(self.cfg.shift_size, first), self.pick(self.cfg.pre_encode_cache_size, first)
             # The last frames depend on sound still to come, so two more than the step needs must be in.
             if (self.frame + size + 2 - self.first) * self.hop > len(self.sound): return
+            self.get_ready()
             with torch.inference_mode():
                 x = torch.from_numpy(self.sound[:(self.frame + size + 2 - self.first) * self.hop].copy())[None]
                 frames, _ = self.pre(input_signal=x, length=torch.tensor([x.shape[1]]))
@@ -205,7 +219,7 @@ class Ears:
                     cache_last_time=self.cache[1], cache_last_channel_len=self.cache[2], keep_all_outputs=False, previous_hypotheses=self.hyp,
                     previous_pred_out=self.pred, drop_extra_pre_encoded=0 if first else self.cfg.drop_extra_pre_encoded, return_transcription=True)
             self.frame += shift
-            self.text = self.hyp[0].text
+            self.heard(self.hyp[0].text)
             words, ended = self.kind.read(self.text)
             if ended: self.new_words()
             keep = self.frame - self.pick(self.cfg.pre_encode_cache_size, False) - 8  # A few more, so that cutting doesn't touch the frames in use.

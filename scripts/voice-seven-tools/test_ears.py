@@ -80,6 +80,7 @@ class NamesTest(unittest.TestCase):
         made = ears.Ears.__new__(ears.Ears)
         made.kind, made.names, made.m, made.text, made.hyp, made.pred, made.sound = kind, None, "model", "", None, None, np.zeros(0, "float32")
         made.torch, made.frame, made.first, made.hop = None, 0, 0, 160
+        made.quiet = 0
         made.cfg = mock.Mock(chunk_size=9, shift_size=16, pre_encode_cache_size=9)
         return made
 
@@ -103,12 +104,48 @@ class NamesTest(unittest.TestCase):
 
 
 class ReadinessTest(unittest.TestCase):
-    def test_only_the_score_of_no_word_is_lowered(self):
+    """How readily it hears a word at every step, with a stand-in for the model."""
+    def setUp(self):
         import torch
-        layer = torch.nn.Linear(2, 3)
-        before = layer.bias.detach().clone()
-        ears.hear_more(torch.nn.Sequential(torch.nn.ReLU(), layer), 1.5)
-        self.assertEqual([round(x, 4) for x in (layer.bias - before).tolist()], [0, 0, -1.5])
+        self.torch, self.layer = torch, torch.nn.Linear(2, 3)
+        self.layer.bias.data = torch.tensor([.1, .2, .5])
+
+    def ears(self, kind, texts):
+        """Hears one of `texts` at every step; `ready` gets how much likelier a word was made for it."""
+        made, texts, self.ready = ears.Ears.__new__(ears.Ears), iter(texts), []
+
+        def step(**_):
+            self.ready.append(round(.5 - self.layer.bias[-1].item(), 4))
+            return None, None, 0, 0, 0, [mock.Mock(text=next(texts))]
+        made.m = mock.Mock(conformer_stream_step=step)
+        made.m.encoder.get_initial_cache_state.return_value = (0, 0, 0)
+        made.torch, made.kind, made.names, made.hop = self.torch, kind, None, 160
+        made.readiness = ears.Readiness(self.torch.nn.Sequential(self.torch.nn.ReLU(), self.layer))
+        made.cfg = mock.Mock(chunk_size=16, shift_size=16, pre_encode_cache_size=9, drop_extra_pre_encoded=2)
+        made.pre = lambda input_signal, length: (self.torch.zeros(1, 80, input_signal.shape[1] // 160), None)
+        made.start(0)
+        return made
+
+    def hear(self, kind, texts):
+        list(self.ears(kind, texts).hear(np.zeros((16 * len(texts) + 2) * 160, "float32")))
+        return self.ready
+
+    def test_nemotron_hears_a_word_more_readily_at_the_start_and_after_a_pause(self):
+        texts = ["", "", "Open", "Open task", "Open task", "Open task", "Open task", "Open task", "Open task. No."]
+        self.assertEqual(self.hear(ears.Nemotron, [*texts, texts[-1]]), [2, 2, 2, 0, 0, 0, 0, 2, 2, 0])
+
+    def test_the_next_sentence_is_a_new_start(self):
+        made = self.ears(ears.Nemotron, ["Open", "Open", ""])
+        for sound in ((16 * 2 + 2) * 160, 16 * 160):
+            list(made.hear(np.zeros(sound, "float32")))
+            made.next_sentence()
+        self.assertEqual(self.ready, [2, 0, 2])
+
+    def test_parakeet_is_as_ready_as_ever(self): self.assertEqual(self.hear(ears.Parakeet, ["", "open", "open task", "open task"]), [1.5] * 4)
+
+    def test_only_the_score_of_no_word_is_lowered(self):
+        self.hear(ears.Nemotron, ["", ""])
+        self.assertEqual([round(x, 4) for x in self.layer.bias.tolist()], [.1, .2, -1.5])
 
 
 class RememberTest(unittest.TestCase):

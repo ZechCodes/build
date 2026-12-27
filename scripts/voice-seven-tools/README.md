@@ -134,7 +134,8 @@ The Dory and Needle modes hear with Parakeet unless `ears` in the state folder n
 | The user's own names | Put right afterwards (`by_ear.py`) | Made likelier while it listens, and put right afterwards |
 
 Nemotron hears far better, above all names, numbers and speech in noise. It is given the names of the user's devices, environments, projects and
-agents, at most 400 of them. Where the rest of this page says Parakeet, it means whichever of the two is chosen.
+agents, at most 400 of them. At the start of a sentence and after half a second without a new word it hears a word more readily; otherwise it
+misses many a "no" said on its own. Parakeet still hears those slightly better. Where the rest of this page says Parakeet, it means whichever of the two is chosen.
 
 ## Dory's prompt
 

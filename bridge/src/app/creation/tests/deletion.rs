@@ -15,6 +15,22 @@ fn confirmed(snapshot: &Value) -> Value {
         "confirmation":snapshot["confirmation"]})
 }
 
+fn assert_settlement_blocks_deletion(f: &Fixture, workspace: &str, stale: &Value) {
+    let _lease = f.state.lock().unwrap().claim_project_filesystem("proj-1");
+    let busy = preview(f, "proj-1");
+    assert!(busy["confirmation"].is_null());
+    assert_eq!(busy["workspaces"][0]["provisioning"], true);
+    assert_eq!(busy["workspaces"][0]["id"], workspace);
+    assert!(busy["blockers"][0].as_str().unwrap().contains("settlement"));
+    assert_eq!(busy["cancelled_creations"], 0);
+    assert!(f
+        .state
+        .lock()
+        .unwrap()
+        .dispatch("project.delete", stale)
+        .is_err());
+}
+
 #[test]
 fn deletion_cancels_stuck_creation_only_on_fresh_confirmation() {
     let f = Fixture::new();
@@ -31,20 +47,7 @@ fn deletion_cancels_stuck_creation_only_on_fresh_confirmation() {
         .park_creation(PRINCIPAL, &id, "unknown", record.execution.clone())
         .unwrap();
     let stale = confirmed(&preview(&f, "proj-1"));
-    let lease = f.state.lock().unwrap().claim_project_filesystem("proj-1");
-    let busy = preview(&f, "proj-1");
-    assert!(busy["confirmation"].is_null());
-    assert_eq!(busy["workspaces"][0]["provisioning"], true);
-    assert_eq!(busy["workspaces"][0]["id"], workspace);
-    assert!(busy["blockers"][0].as_str().unwrap().contains("settlement"));
-    assert_eq!(busy["cancelled_creations"], 0);
-    assert!(f
-        .state
-        .lock()
-        .unwrap()
-        .dispatch("project.delete", &stale)
-        .is_err());
-    drop(lease);
+    assert_settlement_blocks_deletion(&f, workspace, &stale);
     let latest = writer
         .park_creation(PRINCIPAL, &id, "unknown", parked.execution)
         .unwrap();

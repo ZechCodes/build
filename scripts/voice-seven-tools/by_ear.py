@@ -5,6 +5,8 @@ none is chosen: the user is asked which one they mean.
 """
 import json, re, time
 
+from lost_verb import THAT, name_starts
+
 SURE, LIKELY = .87, .7   # How well a name has to fit what was heard: to be taken for it, and to be asked about.
 CLEARLY = .1             # The next best has to fit this much worse.
 TELLING = 5              # Consonants in a name. Shorter names sound like too many other words.
@@ -18,7 +20,7 @@ SOUNDS = [(re.compile(letters), sound) for letters, sound in (
 LEAD = r"\W*(?:(?:and|so|now|then|okay|ok|well|yes|no|hey|please|just|can you|could you|would you|will you|i want you to|go ahead and)\W+)*"
 NOTE = r"(?:a |an? new |another )?(?:message|note)"
 # What comes before the one a message is for, and what may follow the name. Everything after that is the user's message.
-TO_WHOM = re.compile(rf"{LEAD}(?:tell|ask|message|text|let|(?:pass|relay|forward)(?: it| this)?(?: along)?(?: on)? ?(?:on)?to|(?:send|write|leave)(?: {NOTE} to)?) "
+TO_WHOM = re.compile(rf"{LEAD}(?:tell|ask|message|text|let|(?:(?:pass|relay|forward)(?: it| this)?(?: along)?(?: on)?|say|mention|report|explain|write) ?(?:on)?to|(?:send|write|leave)(?: {NOTE} to)?) "
                      r"(?:(?:the|my) )?(?:(?:project )?agent (?:(?:for|on|in|of|at|from) (?:the )?)?)?", re.I)
 THEN = re.compile(r"(?:'s)?(?: (?:project )?agent)?(?:\W*$|,? (?:to|that|if|whether|weather|about|know|what|when|why|how|where|who|which|not|saying|asking|and|on|in|a (?:message|note)|the|this|these|it|its|it's|i|i'm|we|he|she|they|there|my|our|your|you)\b)", re.I)
 WEATHER = re.compile(r"^(,?) weather\b", re.I)
@@ -42,12 +44,21 @@ def sound(name):
     return re.sub(r"(.)\1+", r"\1", whole[:1] + re.sub("[hwy]", "", whole[1:]))
 
 
+HISSING = set("sSCJ")   # Parakeet writes "fisher" for "fixer".
+
+
+def unlike(one, other):
+    """How much it counts when one sound is heard for the other."""
+    if one == other: return 0
+    return .5 if {one, other} <= HISSING else 1
+
+
 def apart(one, other):
     """How many letters have to be changed, added or taken out."""
     row = list(range(len(other) + 1))
     for i, letter in enumerate(one, 1):
         last, row[0] = row[0], i
-        for j, theirs in enumerate(other, 1): last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (letter != theirs))
+        for j, theirs in enumerate(other, 1): last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + unlike(letter, theirs))
     return row[-1]
 
 
@@ -105,6 +116,7 @@ def put_right(words, names, asked=""):
     if WHAT_TO_SAY.search(asked): return words, []
     if to := TO_WHOM.match(words): return names.in_place(words, [to.end()], THEN)
     if WHICH_ONE.search(asked): return names.in_place(words, [SAID_FIRST.match(words).end()], ENDS)
+    if start := name_starts(words): return names.in_place(words, [start], THAT)
     if not ASKS_OR_OPENS.match(words) or A_CHANGE.search(words): return words, []
     return names.in_place(words, [found.end() for found in BEFORE_A_NAME.finditer(words)])
 

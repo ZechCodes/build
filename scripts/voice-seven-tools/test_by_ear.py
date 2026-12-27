@@ -23,7 +23,7 @@ class PutRight(unittest.TestCase):
 
     def test_the_one_that_a_message_is_for(self):
         for heard in ("really fix her", "really fixer", "really fix sir", "relay fix her"):
-            for form in ("Tell {} that the relay is down.", "Pass on to {} that the relay is down.", "Can you let {} know that the relay is down?", "Send a message to {}.",
+            for form in ("Tell {} that the relay is down.", "Pass on to {} that the relay is down.", "Say to {} that the relay is down.", "Can you let {} know that the relay is down?", "Send a message to {}.",
                          "Ask {} to run the tests.", "Tell {} the relay is down.", "Tell the agent {} to stop.", "Please tell {}, the relay is down."):
                 self.right(form.format(heard), form.format("Relay fixer"))
 
@@ -157,6 +157,25 @@ class Conversations(Conversation):
         await self.ask("What is really fixer doing?")
         self.assertEqual(self.called(), [("status", {"name": "really fixer"})])
         self.assertEqual(self.helpers.spoken[1:], ["Do you mean Relay fixer or Relay faxer?"])
+
+    async def test_the_only_one_that_sounds_like_it_is_looked_up(self):
+        self.answers["status"] = lambda arguments: {"rows": [FIXER], "total": 1} if arguments["name"] == "agent-2" else {"error": "no_exact_match", "choices": []}
+        self.replies |= {"This is about Relay fixer": "Relay fixer is testing."}
+        await self.ask("What is really fisher doing?")
+        self.assertEqual(self.called(), [("status", {"name": "really fisher"}), ("status", {"name": "agent-2"})])
+        self.assertEqual(self.helpers.spoken[1:], ["Relay fixer is testing."])
+
+    async def test_a_message_for_a_name_that_sounds_like_one_is_asked_about(self):
+        self.answers["send_instruction"] = {"error": "no_exact_match", "choices": []}
+        self.replies["Tell really"] = 'send("Really fisher", "Stop.")'
+        await self.ask("Tell really fisher to stop.")
+        self.assertEqual((len(self.called()), self.helpers.spoken[1:]), (1, ["I can't find an agent called Really fisher. Do you mean Relay fixer?"]))
+
+    async def test_a_name_that_sounds_like_nobody_stays_unknown(self):
+        self.answers["status"] = {"error": "no_exact_match", "choices": []}
+        self.replies["no_exact_match"] = "I can't find Mira."
+        await self.ask("What is Mira doing?")
+        self.assertEqual(self.called(), [("status", {"name": "Mira"})])
 
     async def test_build_may_know_an_agent_that_is_new(self):
         self.known([FIXER, {**FIXER, "id": "agent-3", "name": "Relay faxer"}])

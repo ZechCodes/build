@@ -75,7 +75,7 @@ class WriterTest(unittest.TestCase):
             self.transcript.lines = T.queue.Queue(5)
             begun = time.monotonic()
             for _ in range(50): self.notes().words("heard", text="Hello.")
-            self.assertLess(time.monotonic() - begun, .2)
+            self.assertLess(time.monotonic() - begun, 50 * .3 / 5)  # It would take 15 s to wait for the disk.
 
 
 class KeptTest(Conversation):

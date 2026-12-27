@@ -116,6 +116,7 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         elif kind == "response.function_call_arguments.done":
             self.check(m["turn"] == self.open_turn, "a call outside its turn")
             answer = self.answers.get(m["name"], {"rows": [], "total": 0})
+            if callable(answer): answer = answer(json.loads(m["arguments"]))
             self.pending[m["call_id"]] = m["turn"]
             if answer is not None: asyncio.get_running_loop().call_later(self.takes, lambda: asyncio.ensure_future(self.answer(m["call_id"], answer)))
         elif kind == "edgeinstant.playback.stop_requested":

@@ -307,6 +307,7 @@ CONFIRMED = {
 UNKNOWN = {"send_message": ("agent", "an agent"), "open": ("name", "anything")}
 STUCK = "Sorry, I couldn't work out how to do that. Could you say it another way?"
 MISSED = "Sorry, this computer is busy and I couldn't keep up, so I missed that. Please say it again."
+HEARD_WRONG = "The name was misheard. This is about {name}. Say that name in your answer."
 NOT_HEARD = "I missed some of what you were saying, so I haven't done that."
 
 

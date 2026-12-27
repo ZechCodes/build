@@ -50,7 +50,7 @@ YES = re.compile(r"(?:(?:yes|yeah|yep|yup|sure|right|correct|exactly|okay|ok|ple
 # Other ways to ask for a message, which Dory takes for something else. It knows "tell Mira that..." and "send a message to Mira".
 POLITELY = rf"(?P<lead>{LEAD.replace(' )*', r',? )*')})"
 A_NAME = r"(?:the |my )?(?!(?:it|them|him|her|me|us|you|this|that|these|those|all|to|the|every\w+|some\w+|any\w+|received|sent|for|from)\b)[\w'-]+(?: (?!(?:that|to|about|for|from)\b)[\w'-]+){0,3}?"
-PASS_IT_ON = re.compile(rf"{POLITELY}(?:pass|relay|forward)(?: (?:it|this))?(?: (?:on|along))? to (?P<who>{A_NAME}),? (?P<what>(?:that|to) \w.*)", re.I | re.S)
+PASS_IT_ON = re.compile(rf"{POLITELY}(?:(?:pass|relay|forward)(?: (?:it|this))?(?: (?:on|along))?|say|mention|report|explain|write)(?: this)? to (?P<who>{A_NAME}),? (?P<what>(?:that|to) \w.*)", re.I | re.S)
 JUST_MESSAGE = re.compile(rf"{POLITELY}(?:message|text) (?P<who>{A_NAME})(?P<what>[.!]?)", re.I)
 # Only a name has a capital: "I want the footer to be blue" isn't for anyone.
 I_WANT_THEM = re.compile(rf"{POLITELY}(?:I want|I'd like|I need) (?P<who>(?-i:[A-Z])(?<!I)[\w'-]+(?: (?!to\b)[\w'-]+){{0,3}}?) (?P<what>to \w.*)", re.I | re.S)

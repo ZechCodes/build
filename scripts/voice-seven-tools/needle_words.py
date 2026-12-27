@@ -56,7 +56,7 @@ def figures(text):
     return " ".join(out)
 
 
-ASKS = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|do(?! not)|did|has|have|can|any)\b", re.I)
+ASKS = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|do(?! not)|did|has|can|any|have (?:i|we|you|they|the|all|any\w*|those|these|there|my|our))\b", re.I)   # "Have Mira run the tests" is a request.
 
 
 def tidy(text, names=()):

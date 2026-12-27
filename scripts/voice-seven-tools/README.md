@@ -29,7 +29,8 @@ work as they do today.
   `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py`
   is the bridge's side of the conversation. `near.py` holds back a TV or people further off, `echo.py` tells voice's own words
   from the user's when a loudspeaker plays them late, `unclear.py` stops voice from asking back again and again, and `doubt.py`
-  reads back a message that may have come from the TV.
+  reads back a message that may have come from the TV. `lost_verb.py` finds the message in a request whose first words were misheard,
+  and voice asks before it is sent.
 - `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question
   that is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for. `by_ear.py`
   puts a name right that Parakeet misheard, where the user says who or what they mean. `chosen.py`

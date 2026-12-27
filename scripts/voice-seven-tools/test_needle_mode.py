@@ -731,6 +731,7 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(W.tidy("open task two hundred and twelve"), "Open task 212.")
         self.assertEqual(W.tidy("who is working on pear", ["Pear"]), "Who is working on Pear?")
         self.assertEqual(W.tidy("the one in review"), "The one in review.")
+        self.assertEqual((W.tidy("have mira run the tests"), W.tidy("have the tests passed")), ("Have mira run the tests.", "Have the tests passed?"))
 
     def test_taking_back(self):
         for t in ("never mind", "tell mira to stop no wait", "forget it", "don't send it", "tell mira to stop. no, wait, don't."): self.assertRegex(t, W.TAKEN_BACK)

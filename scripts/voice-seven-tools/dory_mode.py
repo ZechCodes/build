@@ -516,7 +516,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         if r.runs > 1: return self.open_as_well(r)
         if sent := self.after_reading_back(r): return sent
         if r.back: return self.take_back(r)
-        if shown := self.about_screen(r): return shown
+        if shown := self.about_screen(r) or self.make_sense_of(r): return shown
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
         if task := whom.asked_about_a_task(r.text): return self.call_for(r, written("search", {"kind": "task", "words": task}))
@@ -899,7 +899,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         name = str((call.arguments or {}).get(NAMED.get(call.name), ""))
         side.project_alone, side.several = self.may_be_a_project(call, name), lambda name: len(self.known.meant(name)) > 1
         result = self.still_ambiguous(call) or self.fits_several(call, name) or await side.do(call.name, call.arguments)
-        if unknown(result): result = self.near(call, name, result)
+        if unknown(result): result = await self.by_sound(call, side, name) or self.near(call, name, result)
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
         if "error" not in result:
@@ -915,6 +915,17 @@ class DoryMode(Pointing, Chosen, Doubt):
         alike = call.request.alike
         if call.name not in OF_AN_AGENT or letters(name) not in {letters(row["name"]) for row in alike}: return None
         return {"error": "ambiguous", "choices": alike} if question(alike) else {"error": "no_exact_match", "choices": []}
+
+    async def by_sound(self, call, side, name):
+        """What there is to read about the only agent whose name sounds like the one that Build doesn't know. Anything but reading is asked about first."""
+        meant = self.known.meant(name) if call.name == "read" else []
+        if len(meant) != 1: return None
+        arguments = {**call.arguments, "name": meant[0]["id"]}
+        result = await side.do("read", arguments)
+        self.note("found_by_sound", outcome=str(result.get("error", "ok")))
+        if "error" in result: return None
+        call.arguments = arguments
+        return {**result, "note": D.HEARD_WRONG.format(name=meant[0]["name"])}
 
     def near(self, call, name, result):
         """What an unknown name may have been meant for. The app adds names that are nothing like it."""

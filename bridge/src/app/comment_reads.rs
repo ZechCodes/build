@@ -8,10 +8,27 @@ use serde_json::json;
 use std::sync::{mpsc, Arc};
 
 #[derive(Clone, Default)]
-pub(super) struct CommentReads(Option<mpsc::Sender<Job>>);
+pub(super) struct CommentReads(Option<Arc<Worker>>);
+
+struct Worker {
+    sender: mpsc::Sender<Job>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+// Only the final owner waits. Drain accepted reads and release the SQLite
+// connection before the store can be restored or reopened at the same path.
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.sender.send(Job::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 enum Job {
     Read(Batch),
+    Stop,
     #[cfg(test)]
     Flush(mpsc::Sender<()>),
 }
@@ -34,11 +51,12 @@ enum Evidence {
 impl CommentReads {
     pub(super) fn start(store: Store, changes: Arc<ChangeBus>) -> Result<Self, String> {
         let (send, receive) = mpsc::channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("comment-reads".into())
             .spawn(move || {
                 for job in receive {
                     match job {
+                        Job::Stop => break,
                         Job::Read(batch) => {
                             if let Err(error) = batch.save(&store, &changes) {
                                 eprintln!("record comment reads: {error}");
@@ -52,7 +70,10 @@ impl CommentReads {
                 }
             })
             .map_err(|error| format!("start comment reader: {error}"))?;
-        Ok(Self(Some(send)))
+        Ok(Self(Some(Arc::new(Worker {
+            sender: send,
+            thread: Some(thread),
+        }))))
     }
 
     pub(super) fn record(
@@ -82,7 +103,7 @@ impl CommentReads {
     }
 
     fn enqueue(&self, project: &str, task: &str, agent: &str, name: &str, evidence: Evidence) {
-        let Some(sender) = &self.0 else { return };
+        let Some(worker) = &self.0 else { return };
         let batch = Batch {
             project: project.into(),
             task: task.into(),
@@ -91,7 +112,7 @@ impl CommentReads {
             at: now_rfc3339(),
             evidence,
         };
-        if sender.send(Job::Read(batch)).is_err() {
+        if worker.sender.send(Job::Read(batch)).is_err() {
             eprintln!("comment read worker stopped");
         }
     }
@@ -99,7 +120,12 @@ impl CommentReads {
     #[cfg(test)]
     pub(super) fn flush_for_test(&self) {
         let (reply, done) = mpsc::channel();
-        self.0.as_ref().unwrap().send(Job::Flush(reply)).unwrap();
+        self.0
+            .as_ref()
+            .unwrap()
+            .sender
+            .send(Job::Flush(reply))
+            .unwrap();
         done.recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
     }

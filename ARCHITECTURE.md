@@ -2309,7 +2309,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.77.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.78.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.78.0 adds `tasks.commentReads` (#713) for optional comment readers
+  and the `comment_reads` subscription kind. See [Comment read receipts](#comment-read-receipts).
   3.77.0 adds the optional `project.delete_preview` read and a `confirmation`
   on `project.delete` behind `projects.deletePreview` (#697). The opening lists 219 operations.
   3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`

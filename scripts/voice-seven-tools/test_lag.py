@@ -6,6 +6,8 @@ import lag
 
 
 class Helpers:
+    waited = property(lambda self: self.behind)
+
     def __init__(self): self.behind, self.heard, self.starts = .2, 100, 0
 
     def start_again(self): self.behind, self.heard, self.starts = 0, 0, self.starts + 1

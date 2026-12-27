@@ -7,6 +7,8 @@ from ears import KINDS, NAMES
 HERE = Path(__file__).resolve().parent
 MODELS = Path(os.environ.get("VOICE_MODELS") or Path.home() / ".local/share/build-voice-seven-tools")
 RATE = 24_000
+AT_ONCE = .5     # Longer pieces than this were held back for a while (`near.py`).
+CAUGHT_UP = 1.0  # Seconds behind at which Parakeet keeps up again, and none of such a piece is left.
 
 
 def chosen_ears(state):
@@ -27,6 +29,7 @@ class Helpers:
         self.note, self.programs, self.reading = note, [], []
         self.conversation, self.listener = 0, None
         self.sent = self.heard = 0  # Samples of this conversation: given to Parakeet, and listened to by it.
+        self.came_late = 0.0        # Seconds of it that were held back and then given all at once.
         self.kind, self.names = chosen_ears(state), []
 
     async def start(self):
@@ -61,12 +64,18 @@ class Helpers:
 
     def on_line(self, n, until, words=None, end=False, took=0):
         self.heard = until
+        if self.behind <= CAUGHT_UP: self.came_late = 0.0
         if words is not None and self.listener: self.listener(words, end)
 
     @property
     def behind(self):
         """Seconds of sound that Parakeet hasn't listened to yet."""
         return (self.sent - self.heard) / RATE
+
+    @property
+    def waited(self):
+        """How many of those there are because Parakeet is slow, not because they came late."""
+        return max(0.0, self.behind - self.came_late)
 
     def alive(self):
         """A program that runs while nobody reads what it says is as good as gone."""
@@ -81,10 +90,12 @@ class Helpers:
         """Parakeet drops the sound that it hasn't listened to."""
         self.conversation += 1
         self.sent = self.heard = 0
+        self.came_late = 0.0
         self.ears.stdin.write(struct.pack("<I", 0))
 
     def hear(self, sound):
         self.sent += len(sound) // 2
+        if (seconds := len(sound) / 2 / RATE) > AT_ONCE: self.came_late += seconds
         self.ears.stdin.write(struct.pack("<I", len(sound)) + sound)
 
     def favour(self, names):

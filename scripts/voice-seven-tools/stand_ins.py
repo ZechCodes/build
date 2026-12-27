@@ -40,6 +40,7 @@ class Sound:
 class Helpers:
     """Dory answers with what the test has written down for the last thing it reads."""
     behind, heard, starts = 0, 0, 0
+    waited = property(lambda self: self.behind)
 
     def __init__(self, profile=STANDARD):
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True

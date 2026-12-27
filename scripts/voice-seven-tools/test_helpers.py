@@ -5,6 +5,8 @@ from unittest import mock
 
 import helpers
 from ears import NAMES
+from lag import Lag
+from near import BLOCK, LONGEST
 
 
 class HelpersTest(unittest.IsolatedAsyncioTestCase):
@@ -56,6 +58,24 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
         it = self.made()
         it.favour(["Goblin"])
         self.assertEqual((it.ears.stdin.getvalue(), self.notes), (b"", []))
+
+    def test_what_was_held_back_and_comes_at_once_is_not_a_delay(self):
+        it, second = self.made(), 48_000
+        lag, late = Lag(it), LONGEST * BLOCK
+        def heard(seconds): it.on_line(1, int(seconds * helpers.RATE))
+        it.listen(None)
+        it.hear(bytes(late))
+        self.assertEqual((it.behind, it.waited, lag.lost()), (10, 0, 0))
+        for _ in range(100): it.hear(bytes(BLOCK))
+        heard(6)
+        self.assertEqual((it.behind, it.waited, lag.lost(), it.conversation), (8, 0, 0, 1), "It is catching up.")
+        heard(13.5)
+        for _ in range(125): it.hear(bytes(BLOCK))
+        self.assertEqual((it.waited, lag.lost(), it.conversation), (5.5, 5.5, 2), "It had caught up, so this is a delay.")
+        it.hear(bytes(late))
+        it.start_again()
+        for _ in range(3): it.hear(bytes(2 * second // 5))
+        self.assertAlmostEqual(it.waited, 1.2)
 
 
 if __name__ == "__main__": unittest.main()

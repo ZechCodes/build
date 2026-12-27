@@ -45,7 +45,9 @@ NUMBER_WORD = "|".join(sorted([*W.UNITS, *W.TENS, "hundred", "thousand"], key=le
 RUN_TOGETHER = re.compile(rf"\b(?:{NUMBER_WORD}){{2,}}\b", re.I)
 NO_TIME = re.compile(rf"\b((?:task|test|issue|number)s? (?:(?:{NUMBER_WORD}) ?)+(?:and )?(?:{NUMBER_WORD}))[ap]m\b", re.I)    # "Task two twelvepm".
 OPEN_TASK = re.compile(r"^oken ?tas[ks]?\b", re.I)
-ASKED = re.compile(r"^\s*asked(?= (?:the|one of the|my|this|that) (?:\w+ )?agents?\b.* to \w)", re.I)      # "Ask the" sounds the same.
+AN_AGENT = r"(?:the|one of the|my|this|that) (?:\w+ )?agents?\b"
+# "Ask the" sounds like both. But not "As the agent finishes, tell it to stop".
+ASKED = re.compile(rf"^\s*(?:asked(?= {AN_AGENT}.* to \w)|as(?= {AN_AGENT} (?:(?:who's |that's )?(?:working )?on .* )?to \w))", re.I)
 
 
 def heard(words, names=()):
@@ -166,7 +168,8 @@ def sent(given, result):
     if identity(agent): return "I've sent that."
     spoken = in_speech(agent)
     # Projects on two devices may well have the same name, and nobody may have said which one this is.
-    return f"I've sent that to {spoken}{f' on {to['device']}' if spoken != agent and to.get('device') else ''}."
+    place = f" on {to['device']}" if spoken != agent and to.get("device") else ""
+    return f"I've sent that to {spoken}{place}{f', on task {given['for_task']}' if given.get('for_task') else ''}."
 
 
 def judged(given, result): return f"I've submitted your {'approval' if given['verdict'] == 'approve' else 'rejection'}."

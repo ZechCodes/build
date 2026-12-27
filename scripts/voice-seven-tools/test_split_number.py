@@ -1,5 +1,6 @@
 import asyncio, unittest
 
+import hearing as H
 from dory_words import heard
 from split_number import heard_number
 from stand_ins import Conversation
@@ -11,6 +12,9 @@ NOT_THERE = {"error": "no_exact_match", "choices": []}
 class Words(unittest.TestCase):
     def test_ask_heard_as_asked(self):
         self.assertEqual(heard("asked the agent on task five to run the tests"), "Ask the agent on task 5 to run the tests.")
+        self.assertEqual(heard("as the agent working on test two hundred twelve to run the tests"), "Ask the agent working on test 212 to run the tests.")
+        self.assertEqual(heard("as the project agent to stop"), "Ask the project agent to stop.")
+        for words in ("As the agent finishes, tell it to stop.", "As the agent on Workshop is out, ask Paper Mill.", "As I said, ask the agent to stop."): self.assertEqual(heard(words), words)
         for words in ("Asked the agent about it.", "I asked the agent to run the tests."): self.assertEqual(heard(words), words)
 
     def test_two_halves_are_found(self):
@@ -66,6 +70,7 @@ class InAConversation(Conversation):
             self.assertEqual((self.opened(), self.helpers.spoken[-1]), ([], "Do you mean task 2 or task 12?"))
 
     async def test_the_first_half_isnt_opened_while_the_rest_is_on_its_way(self):
+        H.SURE = 1.0   # The rest comes in time, however busy the computer is.
         self.answers["status"] = THERE
         await self.hear("Open task two")
         await self.until(lambda: self.count("request") == 1)

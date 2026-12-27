@@ -108,6 +108,7 @@ class Request:
         self.which = None            # The question to ask about a number that was heard in two halves, or about who has a task.
         self.unchosen = None         # The request that a "yes" couldn't settle, because voice had asked which one.
         self.has_task = None         # The agent that was only named by its task.
+        self.named_task = False      # Voice has said which task it takes that to be.
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
@@ -612,7 +613,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         """ "Tell Mira to stop and open the chart": Dory sends the first half and forgets the other. If it sent both, Mira is to open it."""
         wanted, sent = D.also_to_open(r.text), self.memory.calls and self.memory.calls[-1]
         if not wanted or not sent or sent.request is not r or sent.name != "send_message" or letters(wanted["name"]) in letters(sent.arguments["message"]): return None
-        done = sent.outcome and D.confirmation(sent.name, sent.arguments, sent.outcome)
+        done = self.confirmation(sent)
         if not done or "error" in sent.outcome: return None
         reply, _ = self.say_itself(r, done)
         call = self.call(r, reply, f"open({', '.join(map(json.dumps, wanted.values()))})")
@@ -718,8 +719,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         self.say_itself(r, sentence)
         return True
 
-    @staticmethod
-    def confirmation(call): return call.done and call.outcome and D.confirmation(call.name, call.arguments, call.outcome)
+    def confirmation(self, call): return call.done and call.outcome and D.confirmation(call.name, {**call.arguments, "for_task": self.for_task(call)}, call.outcome)
 
     def tell_news(self, r):
         """What was approved a while after voice asked for it."""
@@ -733,25 +733,31 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         changes = [call for call in self.wanted() if call.change]
         if any(not call.sent_at for call in changes): return  # It is about to be sent, and waits for silence.
         now, silent_since = time.monotonic(), max(r.spoken_at, self.voice.ended_at)
-        if now - silent_since < (NUDGE_AGAIN if r.nudges or r.heard_at else NUDGE): return
+        said = (r.nudges or r.heard_at) and not (changes and r.has_task and not r.named_task)
+        if now - silent_since < (NUDGE_AGAIN if said else NUDGE): return
         if any(now - call.sent_at < NUDGE_SENT for call in changes): return
         r.nudges += 1
         r.aside = self.start(self.say_aside(r, self.memory.profile.added("working-approval") if changes else ""))
 
     async def say_aside(self, r, more):
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
-        begun, text = time.monotonic(), ""
-        waiting = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)), more=more)}
-        async for kind, what in self.helpers.write([*self.memory.to_send_before(self.writing and self.writing.message), waiting], ASIDE, 30, grammar=ONE_SENTENCE):
-            if self.voice.busy: break
-            if kind == "text": text += what
+        begun = time.monotonic()
+        text = self.on_its_way(r) or await self.write_aside(r, more, begun)
         used = text.endswith(".") and not self.voice.busy and self.voice.ended_at < begun  # A short answer may be over by now.
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
         if not used: return
-        if text == self.last_aside or self.is_pretend(text): text = MOMENT
+        if not r.named_task and (text == self.last_aside or self.is_pretend(text)): text = MOMENT
         self.memory.aside = self.last_aside = text
         self.say(r, text)
+
+    async def write_aside(self, r, more, begun):
+        text = ""
+        waiting = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)), more=more)}
+        async for kind, what in self.helpers.write([*self.memory.to_send_before(self.writing and self.writing.message), waiting], ASIDE, 30, grammar=ONE_SENTENCE):
+            if self.voice.busy: break
+            if kind == "text": text += what
+        return text
 
     def is_pretend(self, text):
         """Does it name something from the examples, which neither this conversation nor the user's Build has?"""

@@ -6,14 +6,18 @@ import re
 
 import whom
 from build_side import letters, unknown
+from doubt import I_OR_YOU
+from which import in_speech
 
-NUMBER = r"(?:(?:task|number|issue) )*#?\d+"
+NUMBER = r"(?:(?:task|test|number|issue) )*#?\d+"    # "Test" is how "task" is heard at times.
 HAS = r"(?:(?:that|who)(?:'s| is| has)? |is )?(?:(?:currently|now) )?(?:(?:working |assigned |busy )?(?:on|to|for|with)|has|have|working|doing)"
 WHOEVER = r"(?:(?:the |an? )?(?:agent|one|person)|who(?:ever)?(?:'s| is| has)?)"
 HOLDER = rf"{WHOEVER} (?:{HAS} )?"
 TO = rf"{whom.LEAD}(?:tell|ask|message|let|(?:send|write|leave) {whom.A_NOTE} to) "
 FOR_WHO_HAS = re.compile(rf"{TO}(?P<who>{HOLDER}{NUMBER}|(?:the )?{NUMBER}(?:'s)? agent)"
                          rf" (?:know [\w#]|{whom.WHAT}|{whom.SAYING})", re.I)
+# What voice can say again just as they said it: "to run the tests", but not "to wait for me".
+TO_DO = re.compile(rf"{whom.LEAD}(?P<verb>ask|tell) (?P<what>(?:not )?to (?:(?!{I_OR_YOU.pattern}).)+)", re.I)
 # "Task 212" after "Which agent do you mean?".
 ANSWER = re.compile(rf"\W*(?:(?:yes|no|okay|ok|sorry|i mean|it's|that's)\W+)*(?:to )?(?P<who>{HOLDER}{NUMBER}|(?:the )?(?:(?:task|number|issue) *#?|#)\d+(?:'s)?(?: agent)?|\d{{3,}})(?:,? please)?\W*", re.I)
 WHICH = "Which agent do you mean?"
@@ -23,6 +27,15 @@ NO_TASK = "I can't find task {}. Which task do you mean?"
 def number_of(words):
     """The number of the task, if a message is for whoever has it."""
     return digits(FOR_WHO_HAS.match(whom.in_line(words)))
+
+
+def being_sent(words, agent, number):
+    """What voice says while the message is on its way or waits for approval."""
+    words = whom.in_line(words)
+    found = FOR_WHO_HAS.match(words)
+    doing = found and TO_DO.fullmatch(words[:found.start("who")] + words[found.end("who") + 1:])
+    who = f"{in_speech(agent)}, on task {number}"
+    return f"I'm {doing['verb'].lower()}ing {who}, {doing['what']}." if doing else f"I'm sending that to {who}."
 
 
 def digits(found): return found and re.search(r"\d+", found["who"])[0]
@@ -52,6 +65,7 @@ class WhoHas:
         tasks = [row for row in rows if str(row.get("id")).startswith("task-")]
         if len(tasks) != 1: return
         r.has_task = await self.agent_of(tasks[0])
+        if r.has_task: r.has_task = {**r.has_task, "task_number": number}
         if not r.has_task: r.which = r.which or (WHICH if tasks[0].get("assignee") else f"Nobody has task {number}. {WHICH}")
 
     async def agent_of(self, task):
@@ -64,6 +78,16 @@ class WhoHas:
 
     @staticmethod
     def has_the_task(r, name): return bool(r.has_task) and letters(name) == letters(r.has_task["name"])
+
+    def on_its_way(self, r):
+        r.named_task = bool(r.has_task)
+        return r.has_task and being_sent(self.message_for(r), r.has_task["name"], r.has_task["task_number"])
+
+    @staticmethod
+    def for_task(call):
+        """The number of the task, if that is how they said who the message is for."""
+        agent = call.name == "send_message" and call.request.has_task
+        return agent["task_number"] if agent and call.arguments["agent"] == agent["id"] else None
 
     def by_task(self, r, call):
         """The message goes to that agent by its ID."""

@@ -37,6 +37,14 @@ class InPieces(unittest.TestCase):
         self.same(f"{READ}\n{MADE_UP}\nIt is idle.", [("call", READ), ("raw", ""), ("sentence", "It is idle.")])
         self.same("[The user has moved on.]", [("raw", "")])
 
+    def test_a_made_up_result_in_the_middle_of_a_line(self):
+        self.same(f"Let me see {FACTS}\nIt is idle.", [("sentence", "Let me see"), ("raw", ""), ("sentence", "It is idle.")])
+
+    def test_what_may_be_raw_isnt_yet_a_sentence(self):
+        for text, is_one in {"[Result of send: it": False, '{"status": "queued", "sent': False, "<function=read> <parameter=name> Docs": False, "It is idle": True}.items():
+            taken = Pieces()
+            self.assertEqual((list(taken.add(text)), taken.is_sentence()), ([], is_one), text)
+
     def test_a_call_in_tags_is_raw_as_a_whole(self):
         self.same(IN_TAGS, [("raw", "")])
         self.same(IN_TAGS.replace(" <", "\n<") + "\nOne moment.", [("raw", ""), ("sentence", "One moment.")])

@@ -88,7 +88,7 @@ class InAConversation(Conversation):
         self.fails["Shop sign"] = {"error": "declined"}
         self.replies["Result of search"] = f"{send('Paper Mill')}\n{send('Shop sign')}"
         await self.ask(TELL_ALL)
-        self.assertEqual((self.told(), self.helpers.spoken), (["Paper Mill", "Shop sign"], ["I've sent that to Paper Mill. I haven't told Shop sign or Hourly rain."]))
+        self.assertEqual((sorted(self.told()), self.helpers.spoken), (["Paper Mill", "Shop sign"], ["I've sent that to Paper Mill. I haven't told Shop sign or Hourly rain."]))
 
     async def test_more_agents_than_replies(self):
         rows = [{**ROWS[0], "id": f"agent-{n}", "name": f"Mill {n}"} for n in range(1, 11)]
@@ -126,6 +126,12 @@ class InAConversation(Conversation):
         self.replies |= {"Tell Paper": send("Paper Mill"), "Result of send": "I've told Paper Mill.", "Nothing has been sent": "I couldn't send it."}
         await self.ask("Tell Paper Mill to stop.")
         self.assertEqual((self.helpers.spoken, self.facts("corrected")), (["I couldn't send it."], [{"why": "claimed"}]))
+
+    async def test_a_change_that_failed_isnt_claimed(self):
+        self.answers["create_task"] = {"error": "failed"}
+        self.replies |= {"File a": 'create("Fix the footer.")', "Result of create": "Done, I've created the task.", "Nothing has been": "I couldn't create it."}
+        await self.ask("File a task to fix the footer.")
+        self.assertEqual((self.helpers.spoken, self.facts("corrected")), (["I couldn't create it."], [{"why": "claimed"}]))
 
 
 if __name__ == "__main__": unittest.main()

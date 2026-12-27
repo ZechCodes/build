@@ -113,7 +113,7 @@ class Pieces:
         self.rest = "\n".join([raw_text.unmarked(line), *more]).lstrip()
         if BEGINS.match(self.rest) or not line.startswith(self.rest[:1]): return self.next() if self.rest else None
         at = raw_text.begins(self.rest.split("\n", 1)[0])
-        if at: return self.taken("sentence", self.first_sentence(self.rest[:at] + "\n", self.rest[at:]))
+        if at: return self.taken("sentence", self.first_sentence(self.rest[:at].rstrip() + "\n", self.rest[at:]))
         if at == 0: return self.taken("raw", raw_text.split(self.rest))
         if raw_text.waits(self.rest): return self.taken_line(self.rest.split("\n", 1))
         return self.taken("sentence", self.first_sentence(self.rest))

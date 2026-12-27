@@ -17,7 +17,7 @@ ONLY_ONE = re.compile(r"\b(?:one|any\w*|some\w*|either|whichever|who|whoever)\b"
 EVERYONE = re.compile(r"\b(?:all|every\w*|each|both|them)\b", re.I)
 BUSY, IDLE = re.compile(r"\b(?:working|busy|running|active)\b", re.I), re.compile(r"\b(?:idle|free|inactive|sleeping)\b", re.I)
 DEPENDS = re.compile(r"\b(?:if|when|unless|while|who\w*|that|which|ones?)\b", re.I)
-NO_NOTE = ("declined", "denied", "interrupted", "request_limit")   # After these, sending goes no further by itself.
+THE_END = ("declined", "denied", "interrupted", "request_limit")   # After these nobody else is told.
 MOST_NAMES = 5      # More than that are counted.
 SHORTLY = 1.0       # How long to wait for what Build says of the others, once it has answered one.
 
@@ -115,7 +115,7 @@ class Several:
     def remind(self, r):
         """Dory is told who is left, each time that somebody was told."""
         told = self.told(r)
-        if len(told) <= r.reminded or not self.group(r) or self.wanted() or any(call.outcome.get("error") in NO_NOTE for call in self.sends(r)): return
+        if len(told) <= r.reminded or not self.group(r) or self.wanted(): return
         left, more = self.left(r)
         if not left and not more: return
         r.reminded = len(told)
@@ -127,7 +127,7 @@ class Several:
         if not self.group(r) or self.wanted_still(r) or not self.told(r): return False
         found, _ = self.found(r)
         left, more = self.left(r)
-        ends = any(call.outcome.get("error") in NO_NOTE for call in self.sends(r))
+        ends = any(call.outcome.get("error") in THE_END for call in self.sends(r))
         if not ends and (not found or left or more): return False
         self.memory.news()
         self.say_itself(r, how_it_went(self.told(r), self.unsure(r), left, more))

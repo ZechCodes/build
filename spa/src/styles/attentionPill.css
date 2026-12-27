@@ -1,0 +1,11 @@
+/* The host wears each surface's size and colours. The same two slots always
+   run left to right. A missing half takes no space, including the gap. */
+attention-pill {
+  display:inline-flex; flex:none; box-sizing:border-box; align-items:center; justify-content:center;
+  overflow:hidden; gap:3px; white-space:nowrap; font-variant-numeric:tabular-nums; direction:ltr; vertical-align:middle;
+}
+attention-pill[hidden], attention-pill > span:empty { display:none; }
+attention-pill > span { flex:none; }
+
+/* A quiet anchor shouldn't introduce a flex gap or change a title's wrap. */
+[data-subtasks-unread], [data-subtask-own-unread], [data-subtask-rollup-unread] { display:contents; }

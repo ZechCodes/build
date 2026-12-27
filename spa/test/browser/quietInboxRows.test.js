@@ -123,7 +123,7 @@ describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
     }
     expect([await bubble("Notes").isVisible(), await count("Notes").isVisible()]).toEqual([false, true]);
     expect(await heading(page, "Notes").getAttribute("aria-label")).toBe("Notes, 1 conversation");
-    expect(await heading(page, "Finance").getAttribute("aria-label")).toBe("Finance, 3 conversations, 1 question");
+    expect(await heading(page, "Finance").getAttribute("aria-label")).toBe("Finance, 3 conversations, 1 question, 2 unread");
     expect(await projectNamed(page, "Finance").locator(".inbox-status-dot, .conversation-project-tile").count()).toBe(0);
 
     await reveal(page, heading(page, "Finance"), viewport);

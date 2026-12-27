@@ -126,7 +126,7 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await names(page).toEqual(["Jump to next unread below"]);
     const heading = projectGroup(page, "device/Site").locator(".conversation-heading");
     await heading.click();
-    expect(await heading.locator(".conversation-count").textContent()).toBe("?");
+    expect(await heading.locator(".conversation-count").textContent()).toBe("?4");
     await page.locator(".inbox-scroll").evaluate((scroll) => { scroll.scrollTop = 0; });
     await names(page).toEqual([]);
     await showRow(page, "Notes-4");

@@ -9,7 +9,7 @@ import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxA
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { inboxStatusGroups } from "./inboxFolds.js";
 import { accepts, activeFilterCount, deviceChoices, keptFilters, noFilters, onlyChosen, sameFilters, withFilter } from "./inboxFilters.js";
-import { countsAsUnread, createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
+import { createInboxGroups, projectInboxGroups, unreadSum } from "./inboxGroups.js";
 import { closeInboxRowActions, engagedInboxRow, renderInboxGroups } from "./inboxGroupView.js";
 import { createInboxHeader } from "./inboxHeader.js";
 import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
@@ -195,12 +195,12 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
 
 /** A folded status group shows what its rows would (#422). */
 const foldedAlerts = (groups, expanded) => new Map(Object.entries(groups)
-  .filter(([id]) => !expanded.has(id)).map(([id, rows]) => [id, alertsAtPlaces(rows.map(alertPlace))]));
+  .filter(([id]) => !expanded.has(id)).map(([id, rows]) => [id, { ...alertsAtPlaces(rows.map(alertPlace)), unread: unreadSum(rows) }]));
 
 /** A folded project shows every alert in it, listed here or not, and what its rows have unread. */
 const foldedProjectAlerts = (project, rows) => ({
   ...(project && alertsAt(project.deviceId, "project", project.id)),
-  unread: rows.filter(countsAsUnread).reduce((sum, row) => sum + row.unreadCount, 0),
+  unread: unreadSum(rows),
 });
 
 const projectGroupLabel = (project, rows) => project?.name || rows[0]?.project || "Unassigned";

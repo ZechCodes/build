@@ -12,7 +12,7 @@ import { motionMs } from "./motionTokens.js";
 const LANDING_ROOM = 60; // px: clear of the button at its touch size
 const ARROWS = Object.freeze({ above: ICON_ARROW_UP, below: ICON_ARROW_DOWN });
 const NOUNS = Object.freeze({ ask: "question", update: "update", unread: "unread" });
-const ROW_BUBBLES = ".conversation-rows > .conversation-row .conversation-count";
+const ROW_BUBBLES = ".conversation-rows > .conversation-row .conversation-count[role=img]";
 const CONTROLS = ".conversation-heading, [data-conversation-key]";
 
 function kindOf(bubble) {
@@ -81,7 +81,9 @@ export function createInboxJump(list, frame) {
   }
 
   function show({ entry, edge }) {
-    const label = `Jump to next ${NOUNS[kindOf(entry.bubble)]} ${edge}`;
+    const words = entry.bubble.getAttribute("aria-label");
+    const detail = words?.includes(", ") ? `, ${words}` : "";
+    const label = `Jump to next ${NOUNS[kindOf(entry.bubble)]} ${edge}${detail}`;
     if (button.dataset.edge !== edge) {
       button.dataset.edge = edge;
       arrow.innerHTML = ARROWS[edge];

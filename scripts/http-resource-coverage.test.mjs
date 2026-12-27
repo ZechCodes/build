@@ -526,7 +526,8 @@ const sourceFingerprintParts = {
   // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
   // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
-  "core/agentRail.js": ["018ec442", "eb01cf09", "ee3ba4ba", "4011539b", "54dd6dc4", "4815ef6e", "958688a4", "8f88ac55"],
+  // #724: The shared pill replaces rail count markup and amber canvas ink. No RPC or producer changes.
+  "core/agentRail.js": ["d72f89f3", "3af93585", "4945bacc", "a8ddbff0", "c83348b1", "001c349b", "666bbe01", "a5e0ddbf"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -613,7 +614,8 @@ const sourceFingerprintParts = {
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
-  "core/directoryRail.js": ["5de86136", "89e32ef7", "2356d0b5", "1f528ef3", "7c64d6de", "e610a32b", "7b42c1a0", "cb27e857"],
+  // #724: The Tasks tab and its menu trigger paint the same cached counts. No RPC or producer changes.
+  "core/directoryRail.js": ["bb21a373", "bd93b3a6", "1c6aa6ef", "2cb9d5e6", "1ddb84a6", "cfab000b", "f8b6c21d", "7b8556af"],
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
@@ -1067,7 +1069,8 @@ const sourceFingerprintParts = {
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   // #425: rows show alert bubbles from the cache; no RPC edge changed.
   // #672: only the empty text changed.
-  "views/projectWorkspaces.js": ["2ae564a9", "fb8b9a67", "fd836959", "7cd7eff3", "6b6a4531", "97644984", "ede249f7", "9143b4a3"],
+  // #724: The workspace name line displays the existing cached unread total. No RPC or producer changes.
+  "views/projectWorkspaces.js": ["32309ca4", "22eb676f", "e04254d8", "9e3be26b", "08c15d20", "4479ad6c", "a2ab020d", "e30c1c04"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   "views/taskView.js": ["31c12780", "bacf4a02", "8adcfc78", "d95007fb", "b48ebede", "f1aa2e86", "746456f5", "7396a06d"],

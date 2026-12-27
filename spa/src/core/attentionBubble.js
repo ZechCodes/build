@@ -1,11 +1,11 @@
-// The one bubble a row wears (#422): orange "?" while the user is asked
-// something there, "!" while there is an update to clear, and the unread
-// number otherwise.
-//
-// Reading clears the number. "?" and "!" stay until the alert itself ends.
+// A place has one pill. Reading clears only its number. An ask takes
+// precedence over an update, and each mark stays until its alert ends.
 
+import "./attentionPillMotion.js";
+import "../styles/attentionPill.css";
 import { bubbleAlertsOn } from "./alertStore.js";
 import { isAsk } from "./alertModel.js";
+import { patchElement } from "./domPatch.js";
 import { esc } from "./text.js";
 
 export const NO_ALERTS = Object.freeze({ asks: 0, updates: 0 });
@@ -50,32 +50,56 @@ export const alertsOnDevices = (deviceIds) => addAlertCounts(deviceIds.map((devi
 
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-const FACES = Object.freeze({
-  ask: { mark: () => "?", label: ({ asks }) => plural(asks, "question"), className: " alert-ask" },
-  update: { mark: () => "!", label: ({ updates }) => plural(updates, "update"), className: " alert-update" },
-  unread: { mark: ({ unread }) => String(unread), label: ({ unread }) => `${unread} unread`, className: "" },
-});
+const unreadWords = (count) => `${count} unread`;
 
-function faceOf({ asks = 0, updates = 0, unread = 0 }) {
-  if (asks > 0) return "ask";
-  if (updates > 0) return "update";
-  return unread > 0 ? "unread" : null;
+function numberOf(unread, compact) {
+  if (!(unread > 0)) return "";
+  if (compact && unread > 99) return compact === "99" ? "99" : "99+";
+  return String(unread);
 }
 
-/** What the bubble says, or null for a row with nothing to say. */
-export function bubbleOf(counts) {
-  const kind = faceOf(counts);
-  if (!kind) return null;
-  const { mark, label, className } = FACES[kind];
-  return { kind, mark: mark(counts), label: label(counts), className };
+/** Keep the exact count in words even on a control with a display limit. */
+export function bubbleOf({ asks, updates, unread }, { compact, unreadLabel = unreadWords } = {}) {
+  const number = numberOf(unread, compact);
+  const words = number && unreadLabel(unread);
+  const together = (alert) => [alert, words].filter(Boolean).join(", ");
+  if (asks > 0) return { kind: "ask", mark: "?", number, label: together(plural(asks, "question")), className: " alert-ask" };
+  if (updates > 0) return { kind: "update", mark: "!", number, label: together(plural(updates, "update")), className: " alert-update" };
+  return number ? { kind: "unread", mark: number, number, label: words, className: "" } : null;
 }
 
-/** The bubble as markup, wearing the surface's own badge class. `describe`
- *  adds the surface's words to the accessible name; `showUnit` writes the
- *  number out as "5 unread". */
-export function bubbleHtml(counts, { className = "badge inbox-unread", describe = (label) => label, showUnit = false } = {}) {
-  const bubble = bubbleOf(counts);
-  if (!bubble) return "";
+function pillHtml(bubble, { className = "badge inbox-unread", describe = (label) => label, showUnit, key, keepClass }) {
+  const identity = key ? ` data-pill-key="${esc(key)}"` : "";
+  if (!bubble) {
+    if (!key) return "";
+    return `<attention-pill${identity}${keepClass ? ` class="${esc(className)}"` : ""} hidden data-face=""></attention-pill>`;
+  }
   const label = esc(describe(bubble.label));
-  return `<span class="${className}${bubble.className}" role="img" aria-label="${label}" title="${label}">${showUnit && bubble.kind === "unread" ? bubble.label : bubble.mark}</span>`;
+  const mark = bubble.kind === "unread" ? "" : bubble.mark;
+  const number = esc(showUnit && !mark ? bubble.label : bubble.number);
+  return `<attention-pill${identity} class="${esc(className)}${bubble.className}" role="img" aria-label="${label}" title="${label}" data-face="${mark}${number}"><span>${mark}</span><span>${number}</span></attention-pill>`;
+}
+
+/** A key leaves an invisible anchor on quiet rows, so the first arrival can
+ *  animate on a standing row without animating a newly mounted row. */
+export function bubbleHtml(counts, options = {}) {
+  return pillHtml(bubbleOf(counts, options), options);
+}
+
+/** Standing controls keep their own hooks and the identity set at mount. */
+export function paintBubble(element, counts, options = {}) {
+  const bubble = bubbleOf(counts, options);
+  const key = options.key || element.dataset.pillKey || options.className || "badge";
+  // Each standing control has a fixed format. Skip parsing and patching on
+  // feed redraws with the same place and exact (uncapped) counts.
+  if (element.dataset.pillKey === key && element.hasAttribute("data-face")
+    && element.getAttribute("aria-label") === (bubble?.label ?? null)) return bubble;
+  const template = element.ownerDocument.createElement("template");
+  template.innerHTML = pillHtml(bubble, { ...options, key });
+  const next = template.content.firstElementChild;
+  for (const { name, value } of element.attributes) {
+    if (name.startsWith("data-") && !next.hasAttribute(name)) next.setAttribute(name, value);
+  }
+  patchElement(element, next);
+  return bubble;
 }

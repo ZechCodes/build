@@ -93,7 +93,7 @@ export const taskRowHtml = (task, { columns, href, nowMs = Date.now(), unreadOf,
     : assignButton;
   return (
   `<li class="task-row" data-task="${esc(task.id)}">
-    <a class="task-row-open" href="${esc(href(task))}">${numberHtml(task)}${priorityMarkHtml(task.priority)}<span class="task-title">${esc(task.title)}</span>${taskBubbleHtml(task, unreadOf, alertsOf)}</a>
+    <a class="task-row-open" href="${esc(href(task))}">${numberHtml(task)}${priorityMarkHtml(task.priority)}<span class="task-title">${esc(task.title)}</span><span class="task-row-attention">${taskBubbleHtml(task, unreadOf, alertsOf)}</span></a>
     <span class="task-row-facts">${factsHtml(task, columns, nowMs, reading)}${assignee}</span>
   </li>`);
 };

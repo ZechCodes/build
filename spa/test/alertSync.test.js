@@ -311,9 +311,9 @@ describe("bubbles", () => {
     expect(bubbles.alertsOnDevices([deviceId])).toEqual({ asks: 1, updates: 1 });
   });
 
-  it("shows ? before ! before the number, each with its name", () => {
-    expect(bubbles.bubbleOf({ asks: 2, updates: 1, unread: 5 })).toMatchObject({ mark: "?", label: "2 questions" });
-    expect(bubbles.bubbleOf({ asks: 0, updates: 1, unread: 5 })).toMatchObject({ mark: "!", label: "1 update" });
+  it("names the highest priority alert alongside the unread count", () => {
+    expect(bubbles.bubbleOf({ asks: 2, updates: 1, unread: 5 })).toMatchObject({ mark: "?", number: "5", label: "2 questions, 5 unread" });
+    expect(bubbles.bubbleOf({ asks: 0, updates: 1, unread: 5 })).toMatchObject({ mark: "!", number: "5", label: "1 update, 5 unread" });
     expect(bubbles.bubbleOf({ unread: 5 })).toMatchObject({ mark: "5", label: "5 unread" });
     expect(bubbles.bubbleOf({ unread: 0 })).toBe(null);
   });

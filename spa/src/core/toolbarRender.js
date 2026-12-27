@@ -95,7 +95,7 @@ export function toolbarHtml(shown) {
 
 /** Shared badge vocabulary, quiet when there is nothing unread or open.
  *  `place` is where the row stands, for the alerts it counts (#422). */
-export function unreadBadgeHtml(count, what, { deviceId, kind, id } = {}) {
+export function unreadBadgeHtml(count, what, { deviceId, kind, id, compact } = {}) {
   return bubbleHtml({ ...alertsAt(deviceId, kind, id), unread: count },
-    { className: "badge", describe: (label) => `${label} in ${what}` });
+    { className: "badge", compact, key: `menu:${deviceId}:${kind}:${id}`, describe: (label) => `${label} in ${what}` });
 }

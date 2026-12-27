@@ -99,7 +99,7 @@ function buildSection(doc, section, rows) {
   panel.id = section.key;
   const heading = node("h2", section.title);
   panel.append(heading);
-  if (section.key === "notes") panel.append(node("p", "Voice adds the square brackets when it uses a note.", "section-detail"));
+  if (section.detail) panel.append(node("p", section.detail, "section-detail"));
   if (!rows.length) panel.append(node("p", `No ${section.key} in this profile.`, "section-detail"));
   for (const item of rows) {
     const card = node("div", undefined, "editor-row");

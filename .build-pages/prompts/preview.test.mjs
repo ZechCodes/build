@@ -198,6 +198,9 @@ async function run(browser, width, theme) {
   const editor = frame.getByRole("textbox", { name: "How to talk", exact: true });
   const profile = frame.getByLabel("Profile", { exact: true });
   await editor.waitFor({ timeout: 5000 });
+  await frame.locator("#examples").getByText(
+    "Voice follows the style of these answers. To change how it talks, edit the example answers too.", { exact: true },
+  ).waitFor();
   assert.equal(await editor.getAttribute("readonly"), "");
   await frame.getByText(/Voice last loaded Standard/).waitFor();
   await createClone(frame, { touch: width < 500 });

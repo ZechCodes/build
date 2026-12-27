@@ -6,8 +6,14 @@ const row = (...keys) => value => value && keys.every(key => string(value[key]))
 const sections = [
   { key: "prompt", title: "Prompt", fields: ["title", "text"], identity: "id", check: row("id", "title", "text") },
   { key: "tools", title: "Tools", fields: ["description"], identity: "name", check: row("name", "arguments", "description") },
-  { key: "examples", title: "Examples", fields: ["user", "agent"], check: row("user", "agent") },
-  { key: "notes", title: "Notes", fields: ["title", "text"], identity: "id", check: row("id", "title", "text") },
+  {
+    key: "examples", title: "Examples", fields: ["user", "agent"], check: row("user", "agent"),
+    detail: "Voice follows the style of these answers. To change how it talks, edit the example answers too.",
+  },
+  {
+    key: "notes", title: "Notes", fields: ["title", "text"], identity: "id", check: row("id", "title", "text"),
+    detail: "Voice adds the square brackets when it uses a note.",
+  },
 ];
 
 function formatOne(text) {

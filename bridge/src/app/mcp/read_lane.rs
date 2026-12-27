@@ -116,7 +116,7 @@ pub(super) async fn answer(
     frame: Value,
     action: BridgeAction,
     timer: FrameTimer,
-) -> Value {
+) -> (Value, crate::thread::CommentExcerpts) {
     #[cfg(test)]
     timer.sample_tool(action.tool_name());
     let timer = Arc::new(timer);
@@ -132,7 +132,7 @@ pub(super) async fn answer(
         lease,
     } = match admission {
         Ok(admitted) => admitted,
-        Err(error) => return super::mcp_action_response(Err(error)),
+        Err(error) => return (super::mcp_action_response(Err(error)), Default::default()),
     };
     let PreparedRead { pool, query, scope } = read;
     let mut checkout = match pool {
@@ -143,7 +143,7 @@ pub(super) async fn answer(
     let probe = service.sql_probe.clone();
     #[cfg(test)]
     let tool = action.tool_name();
-    let (outcome, lease) = blocking(Arc::clone(&timer), move || {
+    let (outcome, lease, excerpts) = blocking(Arc::clone(&timer), move || {
         let prepared = {
             #[cfg(test)]
             let _stage = crate::timing::phase_samples::stage("read.query");
@@ -155,24 +155,26 @@ pub(super) async fn answer(
         };
         // Mixed/external reads must never retain SQL capacity during I/O.
         drop(checkout);
+        let mut excerpts = Default::default();
         let outcome = match prepared {
             Ok(work) => {
                 #[cfg(test)]
                 let _stage = crate::timing::phase_samples::stage("read.run");
-                work.run()
+                work.run(&mut excerpts)
             }
             Err(error) => job::Outcome::error(error),
         };
         // A cancelled caller cannot release admission while this blocking
         // closure still runs. Returning the lease covers the next boundary.
-        (outcome, lease)
+        (outcome, lease, excerpts)
     })
     .await;
-    blocking(Arc::clone(&timer), move || {
+    let reply = blocking(Arc::clone(&timer), move || {
         let _lease = lease;
         finish(&service, &frame, &action, session, scope, outcome)
     })
-    .await
+    .await;
+    (reply, excerpts)
 }
 
 fn finish(
@@ -263,7 +265,7 @@ fn probe_guarded_stages(
     let PreparedRead { pool, query, scope } = read;
     assert!(pool.is_none(), "the probe cannot bypass SQL pool ownership");
     let (outcome, work_probes) = probe.measure(false, || match query(None) {
-        Ok(work) => work.run(),
+        Ok(work) => work.run(&mut Default::default()),
         Err(error) => job::Outcome::error(error),
     });
     before_final();

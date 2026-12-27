@@ -151,6 +151,8 @@ it("forwards scope wake hints to another tab without records or rebroadcast loop
   expect(followerNotified).not.toHaveBeenCalled();
   expect(sent.map((item) => item.type)).toEqual(["presence", "wake"]);
   expect(sent[1]).toEqual({ type: "wake", owner: expect.any(String), deviceId: "d", scopes: [taskSyncScope("follower")] });
+  follower.wake("d", [taskSyncScope("follower")], ["follower"]);
+  expect(notified).toHaveBeenLastCalledWith({ deviceId: "d", scopes: [taskSyncScope("follower")], snapshotTasks: ["follower"] });
 });
 it("renews a frozen follower's expired presence before delivering its foreground wake", async () => {
   vi.useFakeTimers();

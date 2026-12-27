@@ -28,7 +28,8 @@ function publishedSnapshot(entry, first, committed) {
   return { cursor: first.cursor };
 }
 
-export function createScopedSyncEngine({ request, storeFor, active = () => true, epoch = () => null, captureRequest, onError = () => {} }) {
+export function createScopedSyncEngine({ request, storeFor, active = () => true, epoch = () => null, captureRequest,
+  snapshotOnOpen = () => false, onError = () => {} }) {
   const scopes = new Map();
   const opening = captureRequest || epochOpenings(epoch);
   let disposed = false;
@@ -51,6 +52,7 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     const token = opening();
     if (!token?.current()) return null;
     if (entry.opening !== token) {
+      if (snapshotOnOpen(entry.scope)) entry.fresh = true;
       entry.validateCursor = !entry.fresh;
       entry.opening = token;
       entry.staged = null;
@@ -207,6 +209,13 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     const token = takeOpening(entry);
     if (!token) return Promise.resolve(false);
     if (entry.running?.token === token) return entry.running.promise;
+    // An invalidation during a snapshot belongs to the trailing read. The
+    // older publication may clear fresh, but cannot consume this request.
+    if (entry.snapshotRequested) {
+      entry.snapshotRequested = false;
+      entry.fresh = true;
+      entry.staged = null;
+    }
     clearTimeout(entry.retry); entry.retry = null;
     const running = { token, promise: Promise.resolve().then(() => perform(entry, token, operation)) };
     entry.running = running;
@@ -245,8 +254,11 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     }
     return entry.trailing.promise;
   }
-  const wake = (predicate = () => true) => Promise.all([...scopes.values()]
-    .filter((entry) => predicate(entry.scope)).map(wakeOne));
+  const wake = (predicate = () => true, snapshot = () => false) => Promise.all([...scopes.values()]
+    .filter((entry) => predicate(entry.scope)).map((entry) => {
+      if (snapshot(entry.scope)) entry.snapshotRequested = true;
+      return wakeOne(entry);
+    }));
   return {
     track, catchUp, checkHeads, wake, foreground: () => wake(),
     untrack: (scope) => { clearTimeout(scopes.get(identity(scope))?.retry); scopes.delete(identity(scope)); },

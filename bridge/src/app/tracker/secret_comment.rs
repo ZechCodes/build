@@ -80,9 +80,19 @@ impl AppState {
         let mut reply = json!({"task":task, "comment":comment});
         if comment.author.agent_id().is_some() {
             reply["already_notified"] = CommentAudience::repeated_reply();
+        } else if let Some(readers) = snapshot.comment_readers(&[id])?.get(id) {
+            reply["comment"]["readers"] = json!(readers);
         }
         reply["comment"]["secrets"] = json!(acceptance.secrets);
         Ok(with_opinion_guidance(reply, advisory))
+    }
+
+    // Freeze the displayed name in this comment's audience only. The task
+    // identity must remain free to follow later project renames.
+    fn comment_coordinator(&self, project: &str) -> Option<(String, String)> {
+        let owner = self.project_snapshot_conversation_run(project)?;
+        let agent = self.project_pin(&owner)?;
+        Some((agent.to_owned(), self.agent_name(&owner, agent)?))
     }
 
     pub(super) fn commit_comment_write(
@@ -130,6 +140,7 @@ impl AppState {
                     Ok(ObservedTaskActivity {
                         task: std::borrow::Cow::Borrowed(&write.task),
                         comments,
+                        coordinator: self.comment_coordinator(project_id),
                         events: write.events.as_slice().into(),
                         actor: &write.actor,
                         expected_review_version: write.expected_review_version,
@@ -178,7 +189,10 @@ impl AppState {
             raises,
             ..saved.clone()
         };
-        let comment = json!(saved);
+        let mut comment = json!(saved);
+        if let Some(readers) = observation.current.posted_comment_readers.get(&saved.id) {
+            comment["readers"] = json!(readers);
+        }
         let (mut reply, audience) =
             self.finish_comment_write(project_id, write, observation, events);
         if let Some(audience) = audience {

@@ -102,7 +102,7 @@ it("uses trailing wake scheduling for notifications during an in-flight catch-up
   runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request: vi.fn() });
   const engine = fake.engines[0], predicate = () => true;
   await runtime.wakeScopedSync("d1", predicate);
-  expect(engine.wake).toHaveBeenCalledWith(predicate);
+  expect(engine.wake).toHaveBeenCalledWith(predicate, expect.any(Function));
   runtime.stopScopedSyncRuntime();
 });
 it("does not infer task capabilities for an unregistered scope kind", () => {
@@ -142,7 +142,7 @@ it("does not subscribe scoped services on the legacy no-Locks path", () => {
 it("broadcasts matching tracked scope hints when this tab is a follower", async () => {
   runtime.startScopedSyncRuntime({ ownsLock: () => false, request: vi.fn() });
   await runtime.wakeScopedSync("d1", (scope) => scope.task_id === "t1");
-  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope]);
+  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope], []);
   expect(fake.engines).toHaveLength(0);
   runtime.stopScopedSyncRuntime();
 });
@@ -161,7 +161,7 @@ it("uses received hints only to wake owned tracked scopes without rebroadcasting
 it("forwards only tracked scopes named by a follower's task push", async () => {
   runtime.startScopedSyncRuntime({ ownsLock: () => false, request: vi.fn() });
   await runtime.wakeScopedSyncChanges("d1", [{ entity_id: "p1", tasks: { task_ids: ["t1"] } }]);
-  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope]);
+  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope], []);
   fake.broadcast.mockClear();
   await runtime.wakeScopedSyncChanges("d1", [{ entity_id: "other", tasks: { task_ids: ["t1"] } }]);
   expect(fake.broadcast).not.toHaveBeenCalled();
@@ -328,5 +328,21 @@ it.each(["3.33.0", "3.34.0"])("changes device ownership when reconnect crosses t
   fake.contexts[0].greeting = { ...fake.contexts[0].greeting, epoch: "version-reconnect" };
   fake.greeted();
   expect(runtime.deviceScopedSyncOwns("d1")).toBe(version !== "3.34.0");
+  runtime.stopScopedSyncRuntime();
+});
+
+it("forwards overflow only for the affected project's open tasks to the lock holder", async () => {
+  fake.contexts[0].greeting.capabilities.tasks = { commentReads: true };
+  const other = { kind: "task", task_id: "t2" };
+  fake.scopes.push({ scope: other, projectId: "p2", key: "t2" });
+  runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request: vi.fn() });
+  await runtime.wakeScopedSyncChanges("d1", [{ entity_id: "p1", tasks: { truncated: true } },
+    { entity_id: "p2", tasks: { task_ids: ["t2"] } }]);
+  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope, other], ["t1"]);
+  fake.lock = true;
+  await fake.woken({ deviceId: "d1", scopes: [scope, other], snapshotTasks: ["t1"] });
+  const snapshot = fake.engines[0].wake.mock.calls[0][1];
+  expect(snapshot(scope)).toBe(true);
+  expect(snapshot(other)).toBe(false);
   runtime.stopScopedSyncRuntime();
 });

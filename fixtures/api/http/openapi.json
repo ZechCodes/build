@@ -19000,7 +19000,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.77.0",
+                        "api_version": "3.78.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -19221,6 +19221,7 @@
                           "tasks.close",
                           "tasks.columns",
                           "tasks.comment",
+                          "tasks.commentReads",
                           "tasks.commentUserMentions",
                           "tasks.commentUserNotifies",
                           "tasks.context",
@@ -19387,6 +19388,7 @@
                             "files.hints",
                             "terminals",
                             "tasks",
+                            "comment_reads",
                             "compaction.changed",
                             "secrets.changed"
                           ],
@@ -22127,7 +22129,19 @@
                             "window": 1000000,
                             "compact_at": 200000,
                             "at": "2026-09-19T10:10:40Z"
-                          }
+                          },
+                          "readers": [
+                            {
+                              "agent_id": "project-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
+                              "name": "build Bot",
+                              "read_at": null
+                            },
+                            {
+                              "agent_id": "agent-2",
+                              "name": "Layout",
+                              "read_at": null
+                            }
+                          ]
                         }
                       }
                     }
@@ -23194,7 +23208,19 @@
                               "window": 1000000,
                               "compact_at": 200000,
                               "at": "2026-09-19T10:10:40Z"
-                            }
+                            },
+                            "readers": [
+                              {
+                                "agent_id": "project-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
+                                "name": "build Bot",
+                                "read_at": "2026-09-19T10:12:00Z"
+                              },
+                              {
+                                "agent_id": "agent-2",
+                                "name": "Layout",
+                                "read_at": null
+                              }
+                            ]
                           },
                           {
                             "type": "event",
@@ -27891,7 +27917,19 @@
                               "compact_at": 200000,
                               "at": "2026-09-19T10:10:40Z"
                             },
-                            "secrets": []
+                            "secrets": [],
+                            "readers": [
+                              {
+                                "agent_id": "project-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
+                                "name": "build Bot",
+                                "read_at": "2026-09-19T10:12:00Z"
+                              },
+                              {
+                                "agent_id": "agent-2",
+                                "name": "Layout",
+                                "read_at": null
+                              }
+                            ]
                           }
                         ],
                         "has_more": false,

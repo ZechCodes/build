@@ -311,6 +311,19 @@ CREATE TABLE IF NOT EXISTS tracker_comments (
     created_at TEXT NOT NULL,
     record     TEXT NOT NULL
 );
+-- Installed additively on open. Only a new writer knows who tracked the task
+-- at insertion. No audience row means unknown, including a rollback's writes.
+CREATE TABLE IF NOT EXISTS tracker_comment_audiences (
+    comment_id TEXT PRIMARY KEY REFERENCES tracker_comments(id) ON DELETE CASCADE,
+    author_id TEXT
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tracker_comment_readers (
+    comment_id TEXT NOT NULL REFERENCES tracker_comment_audiences(comment_id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    read_at TEXT,
+    PRIMARY KEY(comment_id, agent_id)
+) WITHOUT ROWID;
 -- Half of a timeline read, ordered as the timeline is: when it happened, then
 -- the id, which is time-ordered itself.
 CREATE INDEX IF NOT EXISTS tracker_comments_by_task

@@ -203,6 +203,7 @@ fn edit_or_comment(
                 vec![]
             };
             Ok(ObservedTaskActivity {
+                coordinator: None,
                 task: std::borrow::Cow::Owned(task),
                 comments: comments.into(),
                 events: (&[][..]).into(),

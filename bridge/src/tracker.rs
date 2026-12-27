@@ -661,6 +661,31 @@ impl Task {
     }
 }
 
+/// One member of a recorded comment audience. A late reader joins at
+/// first read. A departed agent keeps the name from their audience entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentReader {
+    pub agent_id: String,
+    pub name: String,
+    pub read_at: Option<String>,
+}
+
+impl CommentReader {
+    pub(crate) fn display_name<'a>(
+        id: &'a str,
+        name: Option<&'a str>,
+        workspace: Option<&'a str>,
+    ) -> &'a str {
+        name.or(workspace).unwrap_or_else(|| {
+            if crate::agent::is_project_agent(id) {
+                "Project agent"
+            } else {
+                id
+            }
+        })
+    }
+}
+
 /// One comment on one task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskComment {

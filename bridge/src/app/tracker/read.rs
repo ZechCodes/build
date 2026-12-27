@@ -513,16 +513,35 @@ impl TaskReadContext {
         if super::bounded_detail::requested(params)? {
             return self.tasks_get_paged(source, params, false);
         }
+        self.whole_task(source, params, true)
+    }
+
+    pub(super) fn whole_task(
+        &self,
+        source: &impl TaskReadSource,
+        params: &Value,
+        with_readers: bool,
+    ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project, task) = self.tracker_task(source, &task_id)?;
         let timeline = source.load_tracker_timeline(&task_id).stored()?;
         let task = self.read_task(source, task, &timeline, &Default::default());
-        let alerts = source
-            .alerts_carried(&task.id, &views::comment_ids(&timeline))
-            .stored()?;
+        let ids = views::comment_ids(&timeline);
+        let alerts = source.alerts_carried(&task.id, &ids).stored()?;
+        let readers = if with_readers {
+            source.comment_readers(&ids).stored()?
+        } else {
+            Default::default()
+        };
         let open_alerts = source.users_alerts_on_task(&task.id).stored()?;
-        let mut answer =
-            views::task_with_timeline_json(&project, &task, &timeline, &alerts, open_alerts);
+        let mut answer = views::task_with_timeline_json(
+            &project,
+            &task,
+            &timeline,
+            &alerts,
+            &readers,
+            open_alerts,
+        );
         if let Some(resolution) = source.task_ask_resolution(&task.id).stored()? {
             answer["task"]["ask_resolution"] = json!(resolution);
         }

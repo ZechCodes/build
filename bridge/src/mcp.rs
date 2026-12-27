@@ -55,6 +55,28 @@ mod webhook_tools;
 
 pub use client::request_daemon;
 
+/// The private socket can confirm delivery of these replies. Check the same
+/// serialized action on both ends without decoding a second writer payload.
+pub(crate) fn may_return_comment(request: &Value) -> bool {
+    matches!(
+        request["action"].as_str(),
+        Some(
+            "tracker_get_task"
+                | "search_conversation"
+                | "tracker_read_comment"
+                | "tracker_assign_task"
+                | "tracker_retry_task_delivery"
+                | "tracker_comment_task"
+                | "tracker_review_comment_task"
+                | "tracker_comment_task_with_secrets"
+                | "list_alerts"
+                | "answer_alert"
+                | "clear_alert"
+                | "surface_alert"
+        )
+    )
+}
+
 /// The protocol version this server advertises when a client omits one.
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -2338,9 +2360,15 @@ impl DoneServer {
         input: impl BufRead,
         output: impl Write,
         on_report: impl FnMut(DoneReport),
-        on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
+        mut on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
     ) -> std::io::Result<()> {
-        self.run_stdio_with_discovery(input, output, on_report, on_action, |_| false)
+        self.run_stdio_with_discovery(
+            input,
+            output,
+            on_report,
+            |action| on_action(action).map(Into::into),
+            |_| false,
+        )
     }
 
     /// Serve a launched session, negotiating against its daemon socket when
@@ -2364,7 +2392,7 @@ impl DoneServer {
                     "session_token": session_token,
                     "request": action,
                 });
-                request_daemon(path, &request.to_string())
+                client::forward(path, request)
             },
             |capability| {
                 socket.zip(session_token).is_some_and(|(path, token)| {
@@ -2383,9 +2411,9 @@ impl DoneServer {
     fn forward_action(
         &self,
         action: BridgeAction,
-        forward: impl FnOnce(BridgeAction) -> Result<Value, String>,
+        forward: impl FnOnce(BridgeAction) -> Result<client::Forwarded, String>,
         mut discover: impl FnMut(&str) -> bool,
-    ) -> Result<Value, String> {
+    ) -> Result<client::Forwarded, String> {
         if action.requires_task_approval_edges()
             && !self.task_approval_edges_available(&mut discover)
         {
@@ -2404,7 +2432,7 @@ impl DoneServer {
         input: impl BufRead,
         mut output: impl Write,
         mut on_report: impl FnMut(DoneReport),
-        mut on_action: impl FnMut(BridgeAction) -> Result<Value, String>,
+        mut on_action: impl FnMut(BridgeAction) -> Result<client::Forwarded, String>,
         mut discover: impl FnMut(&str) -> bool,
     ) -> std::io::Result<()> {
         for line in input.lines() {
@@ -2416,8 +2444,10 @@ impl DoneServer {
             let mut action_succeeded = true;
             let mut posted_message_id = None;
             if let (Some(id), Some(action)) = (handled.action_id, handled.action) {
+                let mut confirmation = None;
                 let reply = match self.forward_action(action, &mut on_action, &mut discover) {
-                    Ok(value) => {
+                    Ok(client::Forwarded { value, output }) => {
+                        confirmation = output;
                         posted_message_id = value
                             .get("message_id")
                             .and_then(Value::as_str)
@@ -2432,6 +2462,9 @@ impl DoneServer {
                 output.write_all(reply.as_bytes())?;
                 output.write_all(b"\n")?;
                 output.flush()?;
+                if let Some(confirmation) = confirmation {
+                    confirmation.flushed(reply.len());
+                }
             }
             if let Some(reply) = handled.reply {
                 output.write_all(reply.as_bytes())?;
@@ -3251,7 +3284,7 @@ mod tests {
                     |_| {},
                     |action| {
                         forwarded.push(serde_json::to_value(action).unwrap());
-                        Ok(json!({}))
+                        Ok(json!({}).into())
                     },
                     |capability| capable && capability == TASK_APPROVAL_EDGES,
                 )

@@ -37,7 +37,12 @@ export const carriesTasksPush = (deviceId) =>
  * and hear whatever arrives"). The surface keeps its own reads and the ordered
  * pass keeps its cache warm; what it loses is liveness, not correctness.
  */
-export const tasksPushKinds = (deviceId) => (carriesTasksPush(deviceId) ? [TASKS_KIND] : []);
+export function tasksPushKinds(deviceId, { comments = false } = {}) {
+  if (!carriesTasksPush(deviceId)) return [];
+  const caps = bridgeCapabilities(deviceId);
+  return comments && caps.tasks?.commentReads && caps.changes.kinds.includes("comment_reads")
+    ? [TASKS_KIND, "comment_reads"] : [TASKS_KIND];
+}
 
 /**
  * The inbox subscription's kinds on this device.

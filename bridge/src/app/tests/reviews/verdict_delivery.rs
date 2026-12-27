@@ -741,3 +741,30 @@ fn accepted_receipt_polling_rotates_past_a_page_of_stopped_authors() {
         ReviewVerdictDeliveryState::Delivered
     );
 }
+
+#[test]
+fn comment_reads_require_the_verdict_input_receipt() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut state, project) = tracked(home.path());
+    let (owner, author, review) = author_review(&mut state, &project);
+    let id = verdict(&mut state, &review, "approve");
+    state.drain_review_verdict_deliveries().unwrap();
+    let store = state.store.clone().unwrap();
+    let op = store
+        .load_review_verdict_delivery(&id)
+        .unwrap()
+        .unwrap()
+        .operation_id;
+    let has_read = || {
+        store.comment_readers(&[&id]).unwrap()[&id]
+            .iter()
+            .any(|reader| reader.agent_id == author && reader.read_at.is_some())
+    };
+    state.comment_reads.flush_for_test();
+    assert!(!has_read());
+    state
+        .record_native_operation_seen(&owner, &author, &op)
+        .unwrap();
+    state.comment_reads.flush_for_test();
+    assert!(has_read());
+}

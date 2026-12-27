@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.77.0");
+    expect(versions.current).toBe("3.78.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -574,9 +574,12 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const replies = readJson(`${apiDirectory}history/verbs-3.75.json`);
     expect(replies.api_version).toBe("3.75.0");
     expect(replies.capabilities).toEqual([...dictation.capabilities, "thread.replies"].sort());
-    expect(manifest.api_version).toBe("3.76.0");
-    expect(manifest.capabilities).toEqual([...replies.capabilities, "project_only_creation"].sort());
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "project.delete_preview", "projects.deletePreview"].sort());
+    const projectOnly = readJson(`${apiDirectory}history/verbs-3.76.json`);
+    expect(projectOnly.api_version).toBe("3.76.0");
+    expect(projectOnly.capabilities).toEqual([...replies.capabilities, "project_only_creation"].sort());
+    expect(manifest.api_version).toBe("3.77.0");
+    expect(manifest.capabilities).toEqual([...projectOnly.capabilities, "project.delete_preview", "projects.deletePreview"].sort());
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "tasks.commentReads"].sort());
     expect(v1.capabilitiesOf(hello.result).environments.projectOnly).toBe(true);
   });
 
@@ -682,4 +685,16 @@ it("advertises environment scope with the settings and composer consumer", () =>
   const hello = readJson(fixtureDirectory + "session.hello.json").result;
   expect(hello.capabilities).toContain("secrets.environmentScope");
   expect(v1.capabilitiesOf(hello).environments.secrets).toBe(true);
+});
+
+it("advertises 3.78 comment readers and carries a matching task subscription patch", () => {
+  const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
+  const greeting = result("session.hello");
+  expect(greeting.api_version).toBe("3.78.0");
+  expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
+  const comment = result("tasks.get").timeline.find(row => row.type === "comment");
+  const covered = result("tasks.secretDetail").timeline.find(row => row.id === comment.id);
+  expect(covered.readers).toEqual(comment.readers);
+  const change = eventExamples.flatMap(({ event }) => event.items || []).find(item => item.comment_reads);
+  expect(change.comment_reads).toEqual([{ task_id: comment.task_id, reader: comment.readers[0], comment_ids: [comment.id] }]);
 });

@@ -35,15 +35,16 @@ pub use items::items_serialized;
 use items::{completion_text, count_serialized_items, doc_comment_of, excerpt_around};
 pub use items::{
     git_action_failure, numbered_message_options, AgentIdentity, AgentOwnerKind, AgentOwnerRef,
-    ArtifactKind, CompactionDetail, DiffViewingMode, DocAnchor, DocComment, DocCommentState,
-    EventClass, MessageAnchor, MessageAttachment, MessageDeliveryStatus, MessageOption,
-    MessageOptionDraft, MessageOutcome, MessageRole, MessageSource, NewPost, NoticeActor,
-    NoticeWake, OptionChoice, SelectionSide, SessionLoss, TaskAction, TaskEnvelope, TaskNotice,
-    ThreadDetail, ThreadEvent, ThreadEventDraft, ThreadEventKind, ThreadItem, ThreadLink,
-    ThreadMessage, ToolCallOutcome, ViewingContext, ViewingContextItem, WebhookProvenance,
-    AGENT_MESSAGE_REASON, EVENT_ROLE, MAX_MESSAGE_OPTIONS, MAX_OPTION_LABEL_CHARS,
-    MAX_OPTION_MESSAGE_BYTES,
+    ArtifactKind, CommentSource, CompactionDetail, DiffViewingMode, DocAnchor, DocComment,
+    DocCommentState, EventClass, MessageAnchor, MessageAttachment, MessageDeliveryStatus,
+    MessageOption, MessageOptionDraft, MessageOutcome, MessageRole, MessageSource, NewPost,
+    NoticeActor, NoticeWake, OptionChoice, SelectionSide, SessionLoss, TaskAction, TaskEnvelope,
+    TaskNotice, ThreadDetail, ThreadEvent, ThreadEventDraft, ThreadEventKind, ThreadItem,
+    ThreadLink, ThreadMessage, ToolCallOutcome, ViewingContext, ViewingContextItem,
+    WebhookProvenance, AGENT_MESSAGE_REASON, EVENT_ROLE, MAX_MESSAGE_OPTIONS,
+    MAX_OPTION_LABEL_CHARS, MAX_OPTION_MESSAGE_BYTES,
 };
+pub(crate) use metadata::CommentExcerpts;
 pub use metadata::{ConversationHit, ConversationQuery, ItemMetadata, WorktreeScope};
 use paging::default_query_limit;
 pub use paging::{

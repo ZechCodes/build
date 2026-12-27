@@ -1,9 +1,10 @@
 use super::service::{Inputs, ProjectScope};
 use crate::store::{ReadConnection, ReadPool};
+use crate::thread::CommentExcerpts;
 use serde_json::Value;
 
 type Query = Box<dyn FnOnce(Option<&mut ReadConnection>) -> Result<ReadWork, String> + Send>;
-type Run = Box<dyn FnOnce() -> Result<Value, String> + Send>;
+type Run = Box<dyn FnOnce(&mut CommentExcerpts) -> Result<Value, String> + Send>;
 type Finalize = Box<dyn FnOnce(&Inputs, Value) -> Result<Value, String> + Send>;
 
 pub(super) struct PreparedRead {
@@ -41,6 +42,12 @@ impl ReadWork {
     }
 
     pub(super) fn external(run: impl FnOnce() -> Result<Value, String> + Send + 'static) -> Self {
+        Self::with_excerpts(move |_| run())
+    }
+
+    pub(super) fn with_excerpts(
+        run: impl FnOnce(&mut CommentExcerpts) -> Result<Value, String> + Send + 'static,
+    ) -> Self {
         Self {
             run: Box::new(run),
             finalize: Box::new(|_, value| Ok(value)),
@@ -57,9 +64,9 @@ impl ReadWork {
         self
     }
 
-    pub(super) fn run(self) -> Outcome {
+    pub(super) fn run(self, excerpts: &mut CommentExcerpts) -> Outcome {
         Outcome {
-            result: (self.run)(),
+            result: (self.run)(excerpts),
             finalize: Some(self.finalize),
         }
     }

@@ -130,6 +130,8 @@ pub(crate) struct ObservedTaskCreate<'a> {
 pub(crate) struct ObservedTaskActivity<'a> {
     pub task: Cow<'a, Task>,
     pub comments: Cow<'a, [TaskComment]>,
+    /// Pinned agent ID and display name at the time of a comment.
+    pub coordinator: Option<(String, String)>,
     pub events: Cow<'a, [TaskEvent]>,
     pub actor: &'a Actor,
     pub expected_review_version: Option<u64>,

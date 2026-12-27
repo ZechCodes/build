@@ -11,6 +11,7 @@
    phone the reader would lose the only thing the layout is for. */
 
 @import "./taskCommentReplies.css";
+@import "./taskReadReceipts.css";
 @import "./taskProgress.css";
 
 /* ---- the tab's own header ------------------------------------------------ */

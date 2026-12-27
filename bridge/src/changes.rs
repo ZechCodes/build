@@ -137,6 +137,7 @@ pub const ANNOUNCED_EVENTS: [&str; 13] = [
 pub(crate) fn event_is_advertised(name: &str, capabilities: &[&str]) -> bool {
     let required = match name {
         SECRETS_CHANGED_EVENT => "secrets.metadataEvents",
+        "comment_reads" => "tasks.commentReads",
         WEBHOOKS_CHANGED_EVENT => crate::api::v1::webhooks::WEBHOOKS_CAPABILITY,
         ALERTS_CHANGED_EVENT => crate::api::v1::alerts::ALERTS_CAPABILITY,
         _ => return true,
@@ -221,11 +222,11 @@ pub enum Kind {
     /// One project's task tracker: a create, an update, a comment, a move
     /// (spec: Tasks → Push).
     ///
-    /// The one kind whose entity is a PROJECT rather than a work item, because
-    /// a tracker belongs to a project and not to any one thing inside it. A
-    /// subscription scoped `all` receives it beside everything else; one
-    /// scoped to a project entity receives only it.
+    /// Both task kinds use the project as their entity.
     Tasks,
+    /// Cache patches for comments, independent of task invalidations.
+    #[serde(rename = "comment_reads")]
+    CommentReads,
     #[serde(rename = "compaction.changed")]
     CompactionChanged,
     #[serde(rename = "secrets.changed")]
@@ -234,7 +235,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in wire order.
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 10] = [
         Kind::State,
         Kind::Thread,
         Kind::Git,
@@ -242,6 +243,7 @@ impl Kind {
         Kind::FilesHints,
         Kind::Terminals,
         Kind::Tasks,
+        Kind::CommentReads,
         Kind::CompactionChanged,
         Kind::SecretsChanged,
     ];
@@ -256,6 +258,7 @@ impl Kind {
             Kind::FilesHints => "files.hints",
             Kind::Terminals => "terminals",
             Kind::Tasks => "tasks",
+            Kind::CommentReads => "comment_reads",
             Kind::CompactionChanged => COMPACTION_CHANGED_EVENT,
             Kind::SecretsChanged => SECRETS_CHANGED_EVENT,
         }
@@ -870,6 +873,7 @@ struct PendingItem {
     kinds: KindSet,
     files: NameSet,
     tasks: NameSet,
+    comment_reads: Vec<Value>,
 }
 
 impl PendingItem {
@@ -898,6 +902,30 @@ impl PendingItem {
         }
     }
 
+    // Bound pending receipts even on an off/cooling subscription. An
+    // overflow uses the existing task invalidation recovery path.
+    fn add_reads(&mut self, batches: &[Value], tasks: bool) {
+        if self.tasks.truncated || batches.is_empty() {
+            return;
+        }
+        let count = self
+            .comment_reads
+            .iter()
+            .chain(batches)
+            .filter_map(|batch| batch["comment_ids"].as_array())
+            .map(Vec::len)
+            .sum::<usize>();
+        if count > 1024 {
+            self.comment_reads.clear();
+            if tasks {
+                self.kinds.insert(Kind::Tasks);
+                self.tasks.truncated = true;
+            }
+        } else {
+            self.comment_reads.extend_from_slice(batches);
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.kinds.is_empty()
     }
@@ -907,13 +935,14 @@ impl PendingItem {
     fn split_worktree(self) -> (PendingItem, PendingItem) {
         let mut held = PendingItem {
             files: self.files,
-            tasks: self.tasks,
             ..PendingItem::default()
         };
         let mut due = PendingItem {
             overflow_resync: self.overflow_resync,
             compaction: self.compaction,
             secrets: self.secrets,
+            tasks: self.tasks,
+            comment_reads: self.comment_reads,
             ..PendingItem::default()
         };
         for kind in self.kinds.iter() {
@@ -1038,6 +1067,9 @@ impl Subscription {
             if !kinds.contains(Kind::CompactionChanged) {
                 item.compaction.clear();
             }
+            if !kinds.contains(Kind::CommentReads) {
+                item.comment_reads.clear();
+            }
             if !kinds.contains(Kind::SecretsChanged) {
                 item.secrets = secrets::SecretHints::default();
             }
@@ -1086,6 +1118,9 @@ impl Subscription {
             if let Some(held) = self.pending.get_mut(id) {
                 held.files.truncated |= item.files.truncated;
                 held.tasks.truncated |= item.tasks.truncated;
+                if held.kinds.contains(Kind::CommentReads) {
+                    held.add_reads(&item.comment_reads, self.spec.kinds.contains(Kind::Tasks));
+                }
             }
             if self.accepts_compaction() {
                 self.note_compaction(&item.compaction, now);
@@ -1507,6 +1542,9 @@ fn item_payload(
     }
     if item.kinds.contains(Kind::Terminals) {
         out.insert("terminals".into(), terminals_payload(facts));
+    }
+    if !item.comment_reads.is_empty() {
+        out.insert("comment_reads".into(), json!(item.comment_reads));
     }
     if item.kinds.contains(Kind::Tasks) {
         out.insert(
@@ -2080,6 +2118,27 @@ impl ChangeBus {
     /// feed for something the feed does not show.
     pub fn note_tasks(&self, project_id: &str, task_ids: &[String]) {
         self.note_subscriptions(project_id, Kind::Tasks, task_ids);
+    }
+
+    /// Receipts ride the project subscription, but leave its task list
+    /// alone. One committed read batch becomes one cache patch.
+    pub(crate) fn note_comment_reads(&self, project: &str, batch: Value) {
+        let now = Instant::now();
+        let mut subscriptions = self.subscriptions.lock().unwrap();
+        for sub in subscriptions
+            .iter_mut()
+            .filter(|sub| sub.wants(project, Kind::CommentReads))
+        {
+            sub.note(project, Kind::CommentReads, &[], now);
+            if let Some(item) = sub.pending.get_mut(project) {
+                item.add_reads(
+                    std::slice::from_ref(&batch),
+                    sub.spec.kinds.contains(Kind::Tasks),
+                );
+            }
+        }
+        drop(subscriptions);
+        self.wake.notify_one();
     }
 
     /// The feed is stale: bump the revision a client compares against, and
@@ -2853,6 +2912,59 @@ mod subscriptions {
         let (sender, rx, key) = SessionSender::observable("s-1");
         ChangeBus::spawn_flusher(Arc::clone(&bus));
         (bus, sender, rx, key)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn comment_reads_push_one_patch_only_to_opted_in_subscribers() {
+        let (bus, sender, mut rx, key) = bench();
+        bus.subscribe(
+            &sender,
+            spec(
+                "s-read",
+                Scope::Entity("p".into()),
+                Mode::Realtime,
+                Priority::Foreground,
+            ),
+        );
+        let mut legacy = spec(
+            "old",
+            Scope::Entity("p".into()),
+            Mode::Realtime,
+            Priority::Foreground,
+        );
+        legacy.kinds = [Kind::Tasks].into_iter().collect();
+        bus.subscribe(&sender, legacy);
+        let ids: Vec<_> = (0..200).map(|i| format!("tc-{i}")).collect();
+        let batch = json!({"task_id":"t","reader":{"agent_id":"a","name":"Reader","read_at":"now"},"comment_ids":ids});
+        bus.note_comment_reads("other", batch.clone());
+        bus.note_comment_reads("p", batch.clone());
+        settle(Duration::from_millis(30)).await;
+        let sent = frames(drained(&mut rx, &key));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0]["items"],
+            json!([{"entity_id":"p","comment_reads":[batch]}])
+        );
+        for _ in 0..6 {
+            bus.note_comment_reads("p", batch.clone());
+        }
+        settle(DEFAULT_COALESCE_WINDOW).await;
+        let sent = frames(drained(&mut rx, &key));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["items"][0]["tasks"]["truncated"], true);
+        bus.note_tasks("p", &["new".into()]);
+        bus.note_comment_reads("p", batch.clone());
+        settle(DEFAULT_COALESCE_WINDOW).await;
+        let sent = frames(drained(&mut rx, &key));
+        assert_eq!(sent.len(), 2);
+        for frame in sent {
+            assert_eq!(frame["items"][0]["tasks"]["task_ids"], json!(["new"]));
+            if frame["subscription_id"] == "s-read" {
+                assert_eq!(frame["items"][0]["comment_reads"], json!([batch]));
+            } else {
+                assert!(frame["items"][0].get("comment_reads").is_none());
+            }
+        }
     }
 
     /// The realtime half of the spec's cadence check: a hundred notes are one

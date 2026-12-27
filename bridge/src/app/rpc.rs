@@ -855,6 +855,7 @@ pub(in crate::app) fn allowed_during_project_deletion(method: &str) -> bool {
             | "project.activity"
             | "project.activity_commits"
             | "project.disk"
+            | "project.delete_preview"
             | "project.library"
             | "project.page"
             | "project.asset_read"

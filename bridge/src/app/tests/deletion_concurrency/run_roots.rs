@@ -186,3 +186,71 @@ fn project_deletion_run_roots_on_retry_come_from_the_recorded_plan() {
     call(&mut app, "project.delete", params);
     assert!(!checkout.exists());
 }
+
+#[test]
+fn deletion_preview_includes_legacy_checkout_and_refuses_a_linked_root() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, id) = tracked(root.path());
+    let checkout = run_only_checkout(&mut app, &id);
+    let params = json!({"project_id":id});
+    let first = call(&mut app, "project.delete_preview", params.clone());
+    assert_eq!(first["workspaces"][0]["unchecked"], true, "{first}");
+    let outside = root.path().join("outside");
+    std::fs::rename(&checkout, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &checkout).unwrap();
+    let later = call(&mut app, "project.delete_preview", params);
+    assert!(later["confirmation"].is_null(), "{later}");
+    assert!(outside.exists());
+}
+
+#[tokio::test]
+async fn deletion_preview_after_discovery_counts_the_owned_run_once_and_keeps_original() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, id) = tracked(root.path());
+    let checkout = run_only_checkout(&mut app, &id);
+    let source = app.projects.get(&id).unwrap().repo_path.clone();
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let preview = call(
+        &mut app,
+        "project.delete_preview",
+        json!({"project_id": id}),
+    );
+    assert_eq!(
+        preview["workspaces"].as_array().unwrap().len(),
+        1,
+        "{preview}"
+    );
+    assert_eq!(preview["workspaces"][0]["id"], "run-only-checkout");
+    assert_eq!(preview["workspaces"][0]["unchecked"], true);
+    assert!(preview["confirmation"].is_string(), "{preview}");
+    let kept = preview["kept_paths"].as_array().unwrap();
+    assert!(kept.contains(&json!(source)));
+    assert!(!kept.contains(&json!(checkout)));
+}
+
+#[tokio::test]
+async fn deletion_preview_protects_a_sibling_using_the_same_legacy_root() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, id) = tracked(root.path());
+    let checkout = run_only_checkout(&mut app, &id);
+    let sibling = app.add_environment_sibling_for_test(&id);
+    let other = "sibling-run";
+    let alias = ActiveRun::workspace_conversation(
+        crate::run::RunId::new(other),
+        other.into(),
+        checkout.clone(),
+        crate::models::ModelChoice::default(),
+    );
+    app.projects.bind_entity(other.into(), sibling);
+    app.finish_run_mutation(other.into(), alias).unwrap();
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let preview = call(
+        &mut app,
+        "project.delete_preview",
+        json!({"project_id": id}),
+    );
+    assert!(preview["confirmation"].is_null(), "{preview}");
+    assert!(checkout.is_dir());
+}

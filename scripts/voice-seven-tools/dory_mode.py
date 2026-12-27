@@ -244,7 +244,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.throw_away(r.text, "cut_off")
         self.came_of = "cut_off"
         self.drop(r)
-        self.hearing.take()
+        self.hearing.give_up()
         if chime.CUT_OFF: self.play_notes(chime.FALLING, "chimed")
 
     def drop(self, r):
@@ -422,7 +422,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         r = Request(raw, whom.in_usual_words(words, self.side), own=own)
         r.alike = alike
         r.spoken_at, r.prefix = self.hearing.last_sound(), self.prefix
-        self.note("request", words=len(own.split()), ours=len(raw.split()) - len(own.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old and old.open), taken_back=r.back)
+        self.note("request", words=len(own.split()), ours=len(raw.split()) - len(own.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old and old.open), taken_back=r.back, resumed=self.hearing.goes_on)
         self.words("heard", heard=raw, own=own if own != raw else None, names=words if words != own else None, text=r.text, alike=[row["name"] for row in alike] or None)
         self.stop_work()
         self.give_up_changes()

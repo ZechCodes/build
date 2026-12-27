@@ -17,7 +17,7 @@ TOOLS = ["list_devices", "list_environments", "list_projects", "list_workspaces"
 LOUD = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x20" * 960).decode()}
 SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x00" * 960).decode()}  # .04 s of a quiet room.
 MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
-QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08},
+QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08, "GOES_ON": 5.0},
          M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0}, L: {"AHEAD": .05}, E: {"LATEST": .5, "PLAYS": .1, "AT_ONCE": .1, "A_WORD": .05}, V: {"PACE": 48, "QUICK": 80, "LEAD": 0}}
 NOTHING_OPEN = {"status": "looked_up", "project": None, "workspace": None, "task": None, "agent": None, "in_front": "both", "chat_panel": None, "workspace_area": None, "questions_on_screen": []}
 NAMES = "list_agents", {"offset": 0}   # Fetched to know the names of the agents.

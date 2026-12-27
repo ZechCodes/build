@@ -19,6 +19,16 @@ THEM = {"it", "him", "her", "them"}
 PREPOSITION = re.compile(r"(?P<before>.*) (?:to|with|of|from|for)")
 MAY_END = re.compile(r".*\b(?:what|what's|who|who's|whom|whose|which|where|where's|how|why)\b.*|.*\b(?:one|agent|task|project|page|thing|that) (?:that )?(?:i|we|you|they|he|she)\b.*|.* (?!need)\w+(?:ing|ed)")
 
+# What isn't the rest of any sentence: a question, or a word that drops what was begun.
+ANEW = re.compile(r"(?:(?:what|who|which|where|when|how|why)(?:'s|'re| is| are| do| does| did| was| were| has| have)|(?:is|are|do|does|did|can|could|would) (?:i|you|it|we|they|there|that|this|the|my|any\w*|some\w*)"
+                  r"|(?:never ?mind|cancel|wait|no|nope|sorry|actually|forget)\b|stop$)(?: .*|$)")
+
+
+def begins_anew(before, words):
+    """Do these words start again, rather than finish the sentence that broke off?"""
+    before, words = in_line(before).lower().split(), in_line(words).lower().split()
+    return before[:2] == words[:2] or bool(ANEW.match(" ".join(words)))
+
 
 def cut_off(words, agents=()):
     """`agents`: the names of those that Build has listed. "Tell Mira" lacks its message, but "tell Mira thanks" doesn't."""

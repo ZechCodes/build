@@ -828,6 +828,7 @@ class DoryModeTest(Conversation):
         self.assertEqual((self.sounds(), self.changes()), ([], []))
 
     async def test_silence_from_the_phone_in_the_middle_of_a_sentence_costs_nothing(self):
+        H.QUIET, H.QUIET_WORDS = 1.5, 1.6   # Longer than the pauses, also on a busy computer.
         self.message()
         for words in ("Tell Paper Mill to", "Tell Paper Mill to run the"):
             await self.hear(words)
@@ -837,6 +838,37 @@ class DoryModeTest(Conversation):
         await self.until(self.changes)
         self.assertEqual((self.changes(), self.chimes()), (["send_instruction"], 0))
         self.assertEqual([facts["came_of"] for facts in self.facts("opened")], ["went_on"] * 2)
+
+    async def pause_after(self, words):
+        """The user stops there for so long that voice takes the request for given up, then the microphone opens again."""
+        self.message()
+        await self.hear(words)
+        await self.closes_after(0)
+        await self.until(lambda: self.count("cut_off"))
+        await self.mode.from_app(SOFT)
+
+    async def test_a_sentence_that_goes_on_after_a_long_pause_is_whole_again(self):
+        await self.pause_after("Tell Paper Mill to run the")
+        await self.hear("Tell Paper Mill to run the tests", True)
+        await self.until(self.changes)
+        self.assertIn("Tell Paper Mill to run the tests", self.remembered())
+        self.assertEqual([facts["resumed"] for facts in self.facts("request")], [False, True])
+
+    async def test_a_new_sentence_after_a_mute_doesnt_get_the_words_before_it(self):
+        H.GOES_ON = .3
+        self.replies["ther tests"] = "Which tests?"
+        await self.pause_after("Tell Paper Mill to run the")
+        await asyncio.sleep(.35)
+        await self.hear("Tell Paper Mill to run the the other tests", True)
+        await self.until(lambda: self.helpers.spoken)
+        self.assertNotIn("Tell Paper Mill", self.remembered())
+
+    async def test_a_new_request_right_after_a_mute_stands_alone(self):
+        self.replies["ho is working"] = "Paper Mill is."
+        await self.pause_after("Tell Paper Mill to run the")
+        await self.hear("Tell Paper Mill to run the who is working", True)
+        await self.until(lambda: self.helpers.spoken)
+        self.assertNotIn("Tell Paper Mill", self.remembered())
 
     async def test_words_cut_off_with_the_microphone_open_are_asked_about_and_never_sent(self):
         self.replies |= {"Tell Paper Mill": 'send("Paper Mill", "Run the.")', "Result of send": "What should it run?"}

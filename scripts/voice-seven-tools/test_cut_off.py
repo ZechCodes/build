@@ -1,6 +1,6 @@
 import unittest
 
-from cut_off import cut_off
+from cut_off import begins_anew, cut_off
 
 AGENTS = ["Shop builder", "Mira", "Billing"]
 CUT = """tell Shop builder to|Tell Shop builder|ask Mira|tell them|please tell Mira that|tell Mira to um|Tell Billing to|let Mira know|ask Shop builder if
@@ -18,6 +18,13 @@ class CutOff(unittest.TestCase):
             with self.subTest(words): self.assertEqual(cut_off(words, AGENTS), expected)
 
     def test_words_that_end_in_the_middle_of_a_phrase_or_lack_the_message_are_cut_off(self): self.all_of(CUT, True)
+
+    def test_what_comes_after_a_pause_may_be_the_rest_or_begin_again(self):
+        for before, words, anew in (("Tell Paper Mill to run the", "tests", False), ("Tell Paper Mill to", "open the page", False), ("Ask Ann", "what it is doing", False),
+                                    ("Tell Ann that the", "is down", False), ("Tell Ann to", "stop the build", False), ("Open the", "project page, please", False),
+                                    ("Tell Paper Mill to run the", "Tell Paper Mill to run the tests", True), ("Tell Ann to", "What's waiting on me?", True),
+                                    ("Tell Ann to", "Is it done?", True), ("Tell Ann to", "Never mind.", True), ("Tell Ann to", "Stop.", True), ("Tell Ann to", "No, tell Bob", True)):
+            with self.subTest(words): self.assertEqual(begins_anew(before, words), anew)
 
     def test_anything_else_is_a_request(self): self.all_of(WHOLE, False)
 

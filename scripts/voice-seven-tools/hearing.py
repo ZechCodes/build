@@ -1,6 +1,7 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
 import time
 
+from cut_off import begins_anew
 from lag import USUAL
 from near import Near, loudness
 
@@ -11,6 +12,7 @@ PAUSE = .3          # Seconds without a new word after which a request may be co
 SURE = 1.0          # The same, before anything is said in reply.
 QUIET = 1.6         # Seconds of quiet before anything is sent or changed...
 QUIET_WORDS = 2.2   # ...or without new words, where it is never quiet.
+GOES_ON = 4.0       # Seconds of silence in the middle of a sentence after which more words may still be the rest of it.
 SETTLED = .6        # A word can still come this long after the last one.
 SECOND = 48_000     # Bytes.
 MUTED = 19_200      # Bytes of exact silence (.4 s) that mean muted, or a phone that filters the sound. A microphone can give a little of it between words.
@@ -20,6 +22,7 @@ class Hearing:
     def __init__(self, ears):
         self.ears, self.near, self.peak = ears, Near(), 0.0   # `peak`: how loud the last request was.
         self.said, self.partial, self.ended = [], "", False   # Since the last request was taken.
+        self.unfinished, self.resumed = ("", 0.0), ""         # A sentence that broke off and when, and the same once more words have come.
         self.heard, self.spent = "", 0                        # Parakeet's words since its last end mark, and how many of them are taken.
         self.silent = MUTED
         self.faded = 0            # Samples of exact silence with which the last sound ended. A mute cuts it off between two blocks, so this is 0. A phone's filter doesn't.
@@ -29,7 +32,15 @@ class Hearing:
         self.bytes = self.words = 0
 
     @property
-    def text(self): return " ".join(filter(None, [*self.said, self.partial]))
+    def text(self): return f"{self.resumed} {self.fresh}" if self.goes_on else self.fresh
+
+    @property
+    def fresh(self): return " ".join(filter(None, [*self.said, self.partial]))
+
+    @property
+    def goes_on(self):
+        """Are these the rest of a sentence that broke off?"""
+        return bool(self.fresh and self.resumed) and not begins_anew(self.resumed, self.fresh)
 
     @property
     def milliseconds(self): return self.bytes // 48
@@ -63,7 +74,7 @@ class Hearing:
         now, self.heard = time.monotonic(), words
         if self.lost: self.words_at, self.spent = now, len(words.split())
         fresh = " ".join(words.split()[self.spent:])
-        if fresh and fresh != self.partial: self.words_at, self.said_at, self.ended = now, now - self.late(), False
+        if fresh and fresh != self.partial: self.new_words(now)
         self.partial = fresh
         if ended:
             self.words += len(words.split())
@@ -71,9 +82,20 @@ class Hearing:
             self.partial, self.ended = "", bool(self.text)
             self.heard, self.spent = "", 0
 
+    def new_words(self, now):
+        self.words_at, self.said_at, self.ended = now, now - self.late(), False
+        (words, broke_off), self.unfinished = self.unfinished, ("", 0.0)
+        if words and self.said_at - broke_off < GOES_ON: self.resumed = words
+
+    def give_up(self):
+        """The user broke off in the middle of a sentence. Some phones make a pause look like that, so what comes soon may be the rest."""
+        broke_off = self.text, self.last_sound()
+        self.take()
+        self.unfinished = broke_off
+
     def take(self):
         """What was said is dealt with. Parakeet says the words since its last end mark again together with the next ones."""
-        text = self.text
+        text, self.unfinished, self.resumed = self.text, ("", 0.0), ""
         self.said, self.partial, self.ended, self.peak = [], "", False, self.near.take()
         self.spent = len(self.heard.split())
         return text
@@ -83,6 +105,7 @@ class Hearing:
         self.partial, self.heard, self.spent = "", "", 0
         if self.quiet() > seconds + 1: return False
         self.lost, self.said, self.ended, self.words_at = True, [], False, time.monotonic()
+        self.unfinished, self.resumed = ("", 0.0), ""
         return True
 
     # Timing. Where Parakeet is late, its words are still to come, so it has not been quiet for as long as it seems.

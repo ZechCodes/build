@@ -35,6 +35,18 @@ class Mutes(unittest.TestCase):
         self.assertAlmostEqual(self.hearing.opened(), 2.0, delta=.05)
         self.assertIsNone(self.hearing.opened())
 
+    def test_a_sentence_that_broke_off_is_whole_again_if_the_rest_comes_soon(self):
+        for pause, whole in ((2.5, "tell mira to run the tests"), (6.0, "tests")):
+            with self.subTest(pause):
+                self.hearing = H.Hearing(mock.Mock(behind=0))
+                self.hearing.on_words("tell mira to run the", False)
+                self.now += pause
+                self.hearing.give_up()
+                self.assertEqual(self.hearing.text, "")
+                self.hearing.on_words("tell mira to run the tests", True)
+                self.assertEqual(self.hearing.text, whole)
+                self.assertEqual((self.hearing.take(), self.hearing.text), (whole, ""))
+
     def test_the_silence_before_the_first_sound_is_no_mute(self):
         self.hear(*[bytes(BLOCK)] * 20, b"\1\1" * 960)
         self.assertIsNone(self.hearing.opened())

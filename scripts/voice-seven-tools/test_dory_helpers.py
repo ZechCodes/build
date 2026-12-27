@@ -1,5 +1,5 @@
 """Starting Dory: `python -m unittest test_dory_helpers`."""
-import types, unittest
+import asyncio, types, unittest
 
 from aiohttp import web
 
@@ -31,6 +31,26 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
         for one in asked: self.assertTrue(D.told([{"name": "Workshop"}]).startswith(one["messages"][0]["content"]))
         await helpers.stop()
         await self.runner.cleanup()
+
+    async def test_a_request_is_not_lost_when_dory_closes_an_idle_connection(self):
+        """Dory's server does so after 5 s, which can be just as the next request is sent."""
+        async def answer_once(reader, writer):
+            head = (await reader.readuntil(b"\r\n\r\n")).lower()
+            if b"content-length: " in head: await reader.readexactly(int(head.partition(b"content-length: ")[2].split()[0]))
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            await reader.read(1)
+            writer.close()
+
+        async def run(name, folder, *settings, keep_output=True):
+            self.server = await asyncio.start_unix_server(answer_once, f"{folder}/dory.sock")
+            return types.SimpleNamespace(returncode=None)
+
+        helpers = Helpers(lambda *_, **__: None)
+        helpers.run = run
+        self.addAsyncCleanup(helpers.stop)
+        await asyncio.wait_for(helpers.load_dory(), 2)
+        for _ in range(3): self.assertEqual([part async for part in helpers.write([])], [("done", {})])
+        self.server.close()
 
 
 if __name__ == "__main__": unittest.main()

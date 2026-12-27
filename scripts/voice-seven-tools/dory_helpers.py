@@ -72,7 +72,8 @@ class Helpers(helpers.Helpers):
     # Dory
     async def load_dory(self):
         self.folder = Path(tempfile.mkdtemp(prefix="dory-", dir=os.environ.get("XDG_RUNTIME_DIR")))
-        self.http = aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(self.folder / "dory.sock")))
+        # A new connection each time: Dory closes one that was idle for 5 s, and a request sent just then would be lost.
+        self.http = aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(self.folder / "dory.sock"), force_close=True))
         server = await self.run("dory", str(self.folder), *SETTINGS, keep_output=False)
         while server.returncode is None:
             try:

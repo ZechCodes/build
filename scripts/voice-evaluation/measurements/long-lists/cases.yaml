@@ -1,0 +1,63 @@
+# How long voice takes to answer as results grow, and how much it can look up before it forgets.
+group: Long lists
+cases:
+  - id: short-result
+    turns:
+      - say: What devices do I have?
+        facts: [The Beast, Goblin]
+  - id: long-result
+    turns:
+      - say: List all my tasks.
+        facts: [[tasks, Reconnect after sleep, Faster task list, the holiday photos]]
+  - id: remembers-after-1
+    turns:
+      - say: Remember that I'm working on Harbor Site today.
+        nothing: true
+      - say: List all my tasks.
+        nothing: true
+      - say: Which project did I say I'm working on?
+        facts: [Harbor Site]
+        only: project
+        needs: []
+  - id: remembers-after-2
+    turns:
+      - say: Remember that I'm working on Harbor Site today.
+        nothing: true
+      - say: List all my tasks.
+        nothing: true
+      - say: Which tasks are in the backlog?
+        nothing: true
+      - say: Which project did I say I'm working on?
+        facts: [Harbor Site]
+        only: project
+        needs: []
+  - id: remembers-after-3
+    turns:
+      - say: Remember that I'm working on Harbor Site today.
+        nothing: true
+      - say: List all my tasks.
+        nothing: true
+      - say: Which tasks are in the backlog?
+        nothing: true
+      - say: What tasks are in Quarry Archive?
+        nothing: true
+      - say: Which project did I say I'm working on?
+        facts: [Harbor Site]
+        only: project
+        needs: []
+  - id: remembers-after-4
+    turns:
+      - say: Remember that I'm working on Harbor Site today.
+        nothing: true
+      - say: List all my tasks.
+        nothing: true
+      - say: Which tasks are in the backlog?
+        nothing: true
+      - say: What tasks are in Quarry Archive?
+        nothing: true
+      - say: List every task on The Beast.
+        nothing: true
+      - say: Which project did I say I'm working on?
+        facts: [Harbor Site]
+        only: project
+        needs: []

@@ -13,7 +13,7 @@ function fixture() {
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn, answer: () => true };
+    return { ready: ready.promise, capture, chime: vi.fn(), hold, close, announce, setTalking, endTurn, answer: () => true };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
@@ -138,7 +138,7 @@ it("requires deliberate takeover, forwards its opaque choice, and recovers with 
   expect(voice.state()).toMatchObject({ connection: "failed", canTakeOver: true });
   connect.mockImplementationOnce((options) => {
     expect(options.takeover).toBe("opaque-choice");
-    return { ready: Promise.resolve(), capture: vi.fn(), hold: vi.fn(), close: vi.fn() };
+    return { ready: Promise.resolve(), capture: vi.fn(), chime: vi.fn(), hold: vi.fn(), close: vi.fn() };
   });
   await voice.start({ takeover: true });
   expect(attempt().canSend()).toBe(false);
@@ -327,6 +327,21 @@ it("passes on that the answers were too long, unless nobody asked for them", asy
   voice.stop();
   session.onResultsTooLong();
   expect(onResultsTooLong).toHaveBeenCalledTimes(2);
+});
+
+it("passes on that speech was missed, while voice is on", async () => {
+  const { voice, ready, attempt } = fixture();
+  const onSpeechMissed = vi.fn();
+  voice.setToolCallHandler(vi.fn(), { onSpeechMissed });
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  const session = attempt();
+  session.onSpeechMissed();
+  expect(onSpeechMissed).toHaveBeenCalledOnce();
+  voice.stop();
+  session.onSpeechMissed();
+  expect(onSpeechMissed).toHaveBeenCalledOnce();
 });
 
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {

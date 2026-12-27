@@ -1,11 +1,12 @@
 import { acquireMicrophone } from "../microphoneLease.js";
 import { createPlaybackClock } from "./audioClock.js";
+import { createChime } from "./chime.js";
 
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
-const CAPTURE_STALL_MS = 1000;
+const CAPTURE_STALL_MS = 1500;
 // Chromium never frees a context that closes while its worklets still run.
 const WORKLET_END_MS = 100;
 const VOICE_BLOCKS = 2;
@@ -98,7 +99,8 @@ export function startVoiceAudio(options = {}) {
   const voiceCheck = createVoiceCheck(onHeard);
   let interruptedTurn = null;
   let playbackTurn = null;
-  let clock;
+  let clock, sounds;
+  let riseWhenSent = false;
   let lease, context, stream, source, capture, playback;
   let tracks = [];
   let captureDeadline, captureTimer;
@@ -133,8 +135,14 @@ export function startVoiceAudio(options = {}) {
     releaseNode(capture);
     releaseNode(playback);
     queued.clear();
-    if (capture) setTimeout(closeContext, WORKLET_END_MS, context);
+    if (capture) setTimeout(closeWhenQuiet, WORKLET_END_MS);
     else if (context) closeContext(context);
+  }
+
+  // Voice can end with the sound that says the microphone went off.
+  function closeWhenQuiet() {
+    if (sounds.remaining()) setTimeout(closeWhenQuiet, sounds.remaining());
+    else closeContext(context);
   }
 
   function clearMeters() {
@@ -163,6 +171,7 @@ export function startVoiceAudio(options = {}) {
   function setCapture(enabled) {
     if (stopped || !initialized || enabled === capturing) return;
     capturing = enabled;
+    riseWhenSent = false;
     clearTimeout(captureTimer);
     if (enabled) {
       captureDeadline = performance.now() + CAPTURE_STALL_MS;
@@ -176,12 +185,18 @@ export function startVoiceAudio(options = {}) {
     if (!enabled) onMicLevel?.(0);
   }
 
-  function listenForInterruption(level) {
+  /** Falls at once, also as voice ends. Rises when the microphone's sound is next sent. */
+  function chime(enabled) {
+    riseWhenSent = enabled && capturing;
+    if (!enabled) sounds?.play(false);
+  }
+
+  function listenForInterruption(level, echoLevel) {
     if (playbackLevel <= 0 || interruptedTurn === playbackTurn) {
       voiceFrames = 0;
       return;
     }
-    voiceFrames = louderThanEcho(level, playbackLevel) ? voiceFrames + 1 : 0;
+    voiceFrames = louderThanEcho(level, echoLevel) ? voiceFrames + 1 : 0;
     if (voiceFrames < VOICE_BLOCKS) return;
     interruptedTurn = playbackTurn;
     onBargeIn?.();
@@ -203,11 +218,20 @@ export function startVoiceAudio(options = {}) {
     }
     captureDeadline = now + CAPTURE_STALL_MS;
     onMicLevel?.(data.level);
-    voiceCheck.listen(data.level, playbackLevel);
-    listenForInterruption(data.level);
+    const echoLevel = Math.max(playbackLevel, sounds.level());
+    voiceCheck.listen(data.level, echoLevel);
+    listenForInterruption(data.level, echoLevel);
     // The serialized sender may still own its copy when the worklet reuses
     // the original transfer buffer for a subsequent capture block.
-    if (current() && onCapture?.(new Uint8Array(data.buffer.slice(0)), current) === false) fail("audio_stalled");
+    const recorded = { at: now - age * 1000, end: data.capturedAt };
+    if (current()) send(new Uint8Array(data.buffer.slice(0)), current, recorded);
+  }
+
+  function send(pcm, current, recorded) {
+    if (onCapture?.(pcm, current, recorded) === false) return fail("audio_stalled");
+    if (!riseWhenSent || !current()) return;
+    riseWhenSent = false;
+    sounds.play(true);
   }
 
   function onCaptureMessage({ data }) {
@@ -296,6 +320,7 @@ export function startVoiceAudio(options = {}) {
       throw new VoiceAudioError("audio_unavailable");
     }
     clock = createPlaybackClock(context);
+    sounds = createChime(context);
     context.addEventListener("statechange", contextChanged);
   }
 
@@ -318,6 +343,7 @@ export function startVoiceAudio(options = {}) {
   return {
     ready,
     setCapture,
+    chime,
     startCapture: () => setCapture(true),
     play(pcm, id, metadata) {
       if (stopped || !initialized || queued.size >= PLAYBACK_BLOCKS || queued.has(id)) return false;

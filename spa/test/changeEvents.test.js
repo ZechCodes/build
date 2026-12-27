@@ -467,7 +467,7 @@ describe("several devices", () => {
 });
 
 it("applies comment read batches without waking project watchers and keeps coalesced task updates", async () => {
-  await greetBridge(async () => ({ push_events: true, api_version: "3.78.0", capabilities: ["tasks.commentReads"] }), { deviceId: "dev-a" });
+  await greetBridge(async () => ({ push_events: true, api_version: "3.79.0", capabilities: ["tasks.commentReads"] }), { deviceId: "dev-a" });
   const refresh = vi.fn();
   watchChanges({ refresh, entity: "proj-1", deviceId: "dev-a", kinds: ["tasks"] });
   const patch = { comment_reads: [{ task_id: "t", reader: { agent_id: "a", read_at: "now" }, comment_ids: ["c"] }] };

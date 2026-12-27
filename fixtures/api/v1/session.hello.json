@@ -577,7 +577,7 @@
     ]
   },
   "comment_reads": {
-    "since": "3.78.0",
+    "since": "3.79.0",
     "capabilities": [
       "tasks.commentReads"
     ]

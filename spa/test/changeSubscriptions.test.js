@@ -740,7 +740,7 @@ it("negotiates receipt patches on a mounted task at greeting and drops them on d
     const kinds = supported ? ["tasks", "comment_reads"] : ["tasks"];
     const bridge = subscribingBridge().mockResolvedValueOnce({
       ...SUBSCRIBING_GREETING,
-      api_version: supported ? "3.78.0" : "3.75.0",
+      api_version: supported ? "3.79.0" : "3.75.0",
       capabilities: supported ? [...SUBSCRIBING_CAPABILITIES, "tasks.commentReads"] : SUBSCRIBING_CAPABILITIES,
       changes: { ...SUBSCRIBING_GREETING.changes, mode: "subscriptions", kinds },
     });

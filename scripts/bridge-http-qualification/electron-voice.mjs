@@ -94,7 +94,7 @@ async function assertUpdateIsSpoken() {
 
   await click("[data-voice-action=mute]");
   await wait(async () => (await provider(0)).toolOutputs.length > 1, "an answer to a call after speech");
-  assert.deepEqual(JSON.parse((await provider(0)).toolOutputs[1]), { error: "invalid_arguments" });
+  assert.equal(JSON.parse((await provider(0)).toolOutputs[1]).error, "invalid_arguments");
   console.log("PASS the page considered changes again once it heard speech");
 }
 

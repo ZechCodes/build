@@ -11,15 +11,18 @@ const TOOLS = "voice.tools.v1";
 const ANNOUNCEMENTS = "voice.announcements.v1";
 const CONTEXT = "voice.context.v1";
 const NOTICES = "voice.notices.v1";
+const CLOCK = "voice.clock.v1";
 // The bridge's close code when another device takes the session over.
 const TAKEN_OVER_CLOSE = 4001;
 const FRAME_BYTES = 16 * 1024;
 const REQUEST_BYTES = 12 * 1024;
 const RESPONSE_BYTES = 1024;
 const TICKET_TIMEOUT_MS = 5000;
-const STALL_MS = 1000;
-const MAX_UNREAD_FRAMES = 64;
-const MAX_UNREAD_BYTES = 256 * 1024;
+// The bridge waits as long for this end (`LONGEST_STALL`). What it sent meanwhile
+// can arrive at once.
+const STALL_MS = 8000;
+const MAX_UNREAD_FRAMES = 128;
+const MAX_UNREAD_BYTES = 512 * 1024;
 
 // The page gets one of these codes and nothing else about a failure.
 const TICKET_REFUSALS = new Map([
@@ -49,7 +52,7 @@ function voiceBinding({ transport, greeting }) {
       typeof adapter === "string" && typeof model === "string",
     identity: JSON.stringify([
       greeting.bridge_epoch, version, protocol, adapter, model, controls,
-      ...[VOICE, TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES].map((capability) => capabilities.includes(capability)),
+      ...[VOICE, TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES, CLOCK].map((capability) => capabilities.includes(capability)),
     ]),
   };
 }

@@ -571,6 +571,7 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const dictation = readJson(`${apiDirectory}history/verbs-3.74.json`);
     expect(dictation.api_version).toBe("3.74.0");
     expect(dictation.capabilities).toEqual([...installed.capabilities, ...live].sort());
+    // 3.75.0 adds replies to chat messages.
     const replies = readJson(`${apiDirectory}history/verbs-3.75.json`);
     expect(replies.api_version).toBe("3.75.0");
     expect(replies.capabilities).toEqual([...dictation.capabilities, "thread.replies"].sort());
@@ -580,9 +581,11 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const preview = readJson(`${apiDirectory}history/verbs-3.77.json`);
     expect(preview.api_version).toBe("3.77.0");
     expect(preview.capabilities).toEqual([...projectOnly.capabilities, "project.delete_preview", "projects.deletePreview"].sort());
+    expect(v1.capabilitiesOf(hello.result).environments.projectOnly).toBe(true);
+    // 3.78.0 adds only a Voice name.
     expect(manifest.api_version).toBe("3.78.0");
-    expect(manifest.capabilities).toEqual([...preview.capabilities, "tasks.commentReads"].sort());
-    expect(hello.result.capabilities).toEqual(manifest.capabilities);
+    expect(manifest.capabilities).toEqual(preview.capabilities);
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "tasks.commentReads"].sort());
     expect(v1.capabilitiesOf(hello.result).environments.projectOnly).toBe(true);
   });
 
@@ -690,7 +693,7 @@ it("advertises environment scope with the settings and composer consumer", () =>
   expect(v1.capabilitiesOf(hello).environments.secrets).toBe(true);
 });
 
-it("advertises 3.78 comment readers and carries a matching task subscription patch", () => {
+it("advertises 3.79 comment readers and carries a matching task subscription patch", () => {
   const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
   const greeting = result("session.hello");
   expect(greeting.api_version).toBe("3.79.0");

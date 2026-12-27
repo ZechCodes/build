@@ -2684,12 +2684,11 @@ fn creation_attempt_contracts_are_additive_and_strict() {
 
 #[test]
 fn project_deletion_preview_is_the_3_77_capability_addition() {
-    let before = read_json(&fixtures_root().join("history/verbs-3.76.json"));
-    let previous = string_set(&before, "capabilities");
-    let released = string_set(
-        &read_json(&fixtures_root().join("history/verbs-3.77.json")),
-        "capabilities",
-    );
+    let previous = read_json(&fixtures_root().join("history/verbs-3.76.json"));
+    let previous = string_set(&previous, "capabilities");
+    let released = read_json(&fixtures_root().join("history/verbs-3.77.json"));
+    assert_eq!(released["api_version"], "3.77.0");
+    let released = string_set(&released, "capabilities");
     let added: BTreeSet<_> = released.difference(&previous).map(String::as_str).collect();
     assert_eq!(
         added,
@@ -3544,6 +3543,20 @@ fn chat_replies_are_advertised_and_typed() {
     );
 }
 
+/// 3.78.0 adds only `voice.clock.v1`, which a greeting carries when that bridge
+/// has Voice turned on (#2002).
+#[test]
+fn the_3_78_voice_addition_stays_out_of_the_static_greeting() {
+    let previous = read_json(&fixtures_root().join("history/verbs-3.77.json"));
+    let voice = previous_release_manifest();
+    assert_eq!(voice["api_version"], "3.78.0");
+    assert_eq!(
+        string_set(&voice, "capabilities"),
+        string_set(&previous, "capabilities")
+    );
+    assert!(!capabilities(false).contains(&"voice.clock.v1"));
+}
+
 /// An indefinite snooze is `until: null`, said out loud: leaving `until` out
 /// is refused, so a client's slip cannot silence an item for good.
 #[test]
@@ -3601,9 +3614,9 @@ fn live_transcription_is_the_3_74_capability_addition() {
 }
 
 #[test]
-fn comment_readers_are_the_only_3_78_addition() {
-    let previous = read_json(&fixtures_root().join("history/verbs-3.77.json"));
-    assert_eq!(previous["api_version"], "3.77.0");
+fn comment_readers_are_the_only_3_79_addition() {
+    let previous = previous_release_manifest();
+    assert_eq!(previous["api_version"], "3.78.0");
     let mut expected = string_set(&previous, "capabilities");
     expected.insert("tasks.commentReads".into());
     let hello = read_json(&fixtures_root().join("v1/session.hello.json"));

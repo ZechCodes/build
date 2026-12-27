@@ -263,6 +263,8 @@ describe("tasks", () => {
     expect(links.map((link) => link.dataset.wantsAlert)).toEqual(rows.map(({ key }) => key));
     expect(links[0].getAttribute("href")).toContain("c-1");
     expect(links.map((link) => link.querySelector(".task-unread").textContent)).toEqual(["?", "!"]);
+    const words = [...document.querySelectorAll("[data-draws-alert]")];
+    expect(words.map((part) => [part.dataset.drawsAlert, part.textContent])).toEqual([[rows[0].key, "Which one?"], [rows[1].key, "Done."]]);
   });
 });
 

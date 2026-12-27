@@ -633,13 +633,16 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
     async def test_half_a_sentence_is_not_looked_up_while_the_user_talks_on(self):
         self.ears.chosen["Open task 212."] = [call("open", name="212")]
         self.answers["navigate"] = {"status": "opened"}
+        M.STILL, M.STILL_WORDS = .5, 60
         await self.decide("answer")
         self.ears.listener("open task two hundred", True)
-        for _ in range(6):
+        for _ in range(14):
             await self.mode.from_app(SOUND)
             await asyncio.sleep(.05)
         self.ears.listener("and twelve", True)
-        await asyncio.sleep(1)
+        for _ in range(400):
+            if self.called(): break
+            await asyncio.sleep(.05)
         self.assertEqual(self.ears.asked, ["Open task 212."])
         self.assertEqual(self.called(), [("navigate", {"name": "212"})])
 

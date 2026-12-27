@@ -5,6 +5,7 @@ from unittest import mock
 import chime
 import dory_mode as M
 import dory_words as D
+import echo as E
 import hearing as H
 import lag
 import whom
@@ -459,12 +460,24 @@ class DoryModeTest(Conversation):
         self.assertEqual(self.helpers.spoken, ["I'm looking that up.", "I'm the voice of Build."])
         self.assertTrue(self.facts("first_sound")[0]["nudged"])
 
+    async def test_a_name_from_dorys_examples_is_not_announced(self):
+        self.replies |= {"What can": "A lot."}
+        self.helpers.thinks, self.helpers.says_aside = .8, "I'm sending a message to Paper Boat."
+        await self.ask("What can you do?")
+        self.assertEqual(self.helpers.spoken, ["One moment.", "A lot."])
+
+    async def test_the_same_name_is_announced_when_the_user_said_it(self):
+        self.replies |= {"What about": "A lot."}
+        self.helpers.thinks, self.helpers.says_aside = .8, "I'm looking up Paper Boat."
+        await self.ask("What about paper boat?")
+        self.assertEqual(self.helpers.spoken, ["I'm looking up Paper Boat.", "A lot."])
+
     async def test_the_announcement_is_dropped_when_the_answer_is_first(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
-        self.takes, self.helpers.aside_thinks = .5, .5
+        self.takes, self.helpers.aside_thinks, self.helpers.lasts = .5, 1, 2
         await self.ask("Who is working?")
+        await self.until(lambda: self.count("aside_written"))
         self.assertEqual(self.helpers.spoken, ["Paper Mill is."])
-        self.assertTrue(self.helpers.asides)
 
     async def test_nothing_is_announced_after_an_answer_that_was_over_soon(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
@@ -566,6 +579,7 @@ class DoryModeTest(Conversation):
 
     async def test_the_end_of_what_we_said_is_not_an_answer(self):
         self.replies["Look"] = "Do you mean Pear on the beast or on Goblin?"
+        E.LATEST = E.AT_ONCE = 60
         await self.ask("Look at Pear.")
         await self.hear("beast or on Goblin.", True)
         await self.until(lambda: self.facts("not_taken"))
@@ -584,11 +598,13 @@ class DoryModeTest(Conversation):
 
     async def test_small_talk_does_not_end_a_lookup(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "how are you": "Fine, thanks.", "Result of search": "Paper Mill is."}
-        self.takes = .7
+        found, self.answers["list_agents"], M.LOOKUP = self.answers["list_agents"], None, 60   # It comes when the test says so.
         await self.hear("Who is working?", True)
         await self.until(lambda: self.helpers.spoken)
         await self.until(lambda: not self.mode.voice.busy)
         await self.hear("Hey, how are you?", True)
+        await self.until(lambda: self.helpers.spoken[-1] == "Fine, thanks.")
+        for call_id in list(self.pending): await self.answer(call_id, found)
         await self.until(lambda: self.helpers.spoken[-1] == "Paper Mill is.")
         self.assertEqual(self.helpers.spoken[1:], ["Fine, thanks.", "Paper Mill is."])
 
@@ -889,6 +905,7 @@ class DoryModeTest(Conversation):
         self.answers |= {"send_instruction": self.SENT, "navigate": {"status": "ok"}}
         self.replies |= {"Tell": 'send("Relay fixer", "Stop.")', "Result of open": "Done."}
         changes = lambda: [name for name, _ in self.called() if name != "status"]
+        M.NUDGE = M.NUDGE_SENT = 60
         await self.ask("Tell Relay fixer to stop and open Pear.")
         self.assertEqual(changes(), ["send_instruction", "navigate"])
         self.assertEqual(self.helpers.spoken[0], "I've sent that to Relay fixer.")

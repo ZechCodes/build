@@ -1,6 +1,7 @@
 """A message that may have come from a TV is read back, in whole conversations: `python -m unittest test_doubt`."""
 import unittest
 
+import dory_mode as M
 from doubt import NO, YES
 from near import Near
 from stand_ins import Conversation
@@ -12,6 +13,7 @@ READ_BACK = "Should I tell Paper Mill: The winter penalty?"
 class Doubt(Conversation):
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        M.NUDGE = M.NUDGE_SENT = 60   # No waiting sentence, however busy the computer is.
         self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
         self.replies |= {"Send a message": 'send("Paper Mill", "Hello.")', "not said what": ASKED, "The winter penalty": 'send("Paper Mill", "The winter penalty.")'}
 

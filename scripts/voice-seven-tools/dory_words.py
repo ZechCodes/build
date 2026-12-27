@@ -127,6 +127,13 @@ EXAMPLES = (
      'Okay.'),
 )
 SHOWN = [{"role": role, "content": content} for pair in EXAMPLES for role, content in zip(("user", "assistant"), pair, strict=True)]
+PRETEND = ("paper mill", "paper boat", "garden gnome", "garden gate", "copper kettle", "night owl", "tidepool", "foxglove")   # Names that are only in what Dory is shown.
+
+
+def is_pretend(text, conversation):
+    """Does it name something from the examples, that nobody has mentioned in this conversation?"""
+    text, known = " ".join(folded(text)), " ".join(folded(conversation))
+    return any(name in text and name not in known for name in PRETEND)
 
 
 def only_stop(words): return bool(STOP.fullmatch(words))

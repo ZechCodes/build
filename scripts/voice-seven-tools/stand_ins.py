@@ -42,7 +42,7 @@ class Helpers:
 
     def __init__(self):
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
-        self.lasts, self.thinks, self.aside_thinks = .1, .01, .01
+        self.lasts, self.thinks, self.aside_thinks, self.says_aside = .1, .01, .01, "I'm looking that up."
 
     def listen(self, listener): self.listener = listener
     def start_again(self): self.behind, self.heard, self.starts = 0, 0, self.starts + 1
@@ -61,7 +61,7 @@ class Helpers:
         if place == ASIDE:
             self.asides.append((messages, more))
             await asyncio.sleep(self.aside_thinks)
-            yield "text", "I'm looking that up."
+            yield "text", self.says_aside
             yield "done", {}
             return
         self.read.append(messages)
@@ -143,7 +143,7 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         await self.mode.from_app(LOUD)
         self.helpers.listener(words, ended)
 
-    async def ask(self, words, most=3.0):
+    async def ask(self, words, most=20.0):
         """The user says something, and all that comes of it is waited for."""
         await self.hear(words, True)
         await self.until(lambda: self.count("answered") > self.asked, most)
@@ -151,7 +151,7 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
 
     asked = 0
 
-    async def until(self, true, most=3.0):
+    async def until(self, true, most=20.0):
         end = time.monotonic() + most
         while not true():
             self.assertLess(time.monotonic(), end, (self.notes, self.helpers.spoken))

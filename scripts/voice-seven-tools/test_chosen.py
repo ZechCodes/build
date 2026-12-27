@@ -57,6 +57,21 @@ class Chosen(Conversation):
         await self.ask("Can you ask the project agent what is left to do?")
         self.assertEqual(self.told()[-1]["agent"], "Project agent for Quince on Workshop")
 
+    async def test_the_open_project_settles_which_of_two(self):
+        self.answers |= {"get_context": {**NOTHING_OPEN, "project": QUINCE}, "send_instruction": {**SENT, "sent_to": {**SENT["sent_to"], "device": "Workshop"}}}
+        self.replies["Tell Quince"] = SEND
+        await self.ask("Tell Quince's agent that the tests broke.")
+        self.assertEqual(self.told()[-1]["agent"], "Project agent for Quince on Workshop")
+        self.assertIn("on Workshop", self.helpers.spoken[-1])
+        await self.ask("Tell Quince's agent on Attic that the tests broke.")
+        self.assertEqual(self.told()[-1]["agent"], "Project agent for Quince on Attic")
+
+    async def test_another_open_project_does_not(self):
+        self.answers |= {"get_context": {**NOTHING_OPEN, "project": {**QUINCE, "name": "Pear"}}, "send_instruction": BUILDS}
+        self.replies["Tell Quince"] = SEND
+        await self.ask("Tell Quince's agent that the tests broke.")
+        self.assertEqual((self.told()[-1]["agent"], self.helpers.spoken[-1]), ("Project agent for Quince", WHICH))
+
     async def test_the_message_does_not_repeat_the_request(self):
         self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
         for words, text in (("And let Paper Mill know that the tests broke.", "The tests broke."), ("Tell Paper Mill to run the tests.", "Run the tests."),

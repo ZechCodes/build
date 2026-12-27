@@ -21,15 +21,21 @@ class Chosen:
     def agent_and_device(self, name): return self.side.split(self.side.project_agent(name, by_project=True) or name)
 
     def by_choice(self, r, call):
-        """What the user has chosen before stands in for a device that they don't say now."""
+        """What the user has chosen before, or has open, stands in for a device that they don't say now. The reply says which one it was."""
         key = FOR_AN_AGENT.get(call.name)
         name = str((call.arguments or {}).get(key, ""))
         if not name or r.unsettled: return
         if THE_PROJECT_AGENT.fullmatch(folded(name)): name = self.the_project_agent(r) or name
         agent, device = self.agent_and_device(name)
-        before = self.chosen.get(letters(agent))
+        before = self.chosen.get(letters(agent)) or self.of_the_open_project(r, agent)
         if not device and before and not self.side.devices_in(r.text): name = f"{agent} on {before}"
         call.arguments = {**call.arguments, key: name}
+
+    @staticmethod
+    def of_the_open_project(r, agent):
+        """The device of the project that is open, if this is its agent."""
+        project = r.screen and r.screen.row("project")
+        return project and letters(agent) == letters(f"Project agent for {project['name']}") and project.get("device")
 
     def is_the_one(self, name, sent):
         """Does the name mean the agent that a message went to?"""

@@ -190,7 +190,7 @@ impl AppState {
             for directory in &workspace.directories {
                 let source = project.sources.iter().find(|s| s.id == directory.source_id);
                 roots.push((
-                    directory.path.clone(),
+                    self.cached_snapshot_root(&directory.path),
                     PageLocation {
                         workspace_id: Some(workspace.id.clone()),
                         source_id: Some(directory.source_id.clone()),
@@ -246,6 +246,13 @@ fn locate_page(
     roots
         .into_iter()
         .filter_map(|(root, mut location)| {
+            // A configured project source may be a link. Match its physical
+            // folder as Files does, retaining the configured path for saves.
+            let root = if location.workspace_id.is_none() {
+                root.canonicalize().ok()?
+            } else {
+                root
+            };
             let relative = folder.strip_prefix(&root).ok()?;
             location.folder = Some(relative.to_str()?.to_owned());
             Some((root.components().count(), location))

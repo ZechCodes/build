@@ -528,3 +528,33 @@ async fn editor_outside_a_source_uses_the_callers_workspace_without_a_live_folde
     );
     assert!(source.get("folder").is_none());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn editor_uses_the_physical_source_but_remembers_the_configured_path() {
+    let mut fx = Fixture::new();
+    let mut sources = fx
+        .state
+        .projects
+        .get(&fx.project_id)
+        .unwrap()
+        .sources
+        .clone();
+    let docs = fx.files.path().join("docs");
+    let alias = fx.files.path().join("linked-docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::os::unix::fs::symlink(&docs, &alias).unwrap();
+    sources.push(crate::app::projects::ProjectSource::added(
+        "source-2".into(),
+        "Docs".into(),
+        "docs".into(),
+        alias.clone(),
+        false,
+        "main".into(),
+    ));
+    assert!(fx.state.projects.set_sources(&fx.project_id, sources));
+    let page = editor(&mut fx, &docs);
+    assert_eq!(page["source"]["source_id"], "source-2");
+    assert_eq!(page["source"]["source_path"], json!(alias));
+    assert_eq!(page["source"]["folder"], ".build-pages/editor");
+}

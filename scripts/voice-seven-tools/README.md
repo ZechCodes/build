@@ -61,6 +61,9 @@ much was heard. If nothing has been heard after a while, Dory says what it is do
 the conversation ends. Choosing the mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one
 frees it.
 
+The app stops a reply for any loud sound. If no words follow within a second, as after a cough or "mm-hm", voice says the rest from the
+last comma. A reply stopped on screen or by muting stays stopped.
+
 Parakeet also writes down what a TV says. So sound that goes on for 12 seconds without a real pause, at less than about a third of
 the user's loudness, is held back. What stands by itself between two pauses, such as a whisper, goes through a second late. How loud
 the user is comes from the quietest of their last three requests that led to something; until there is one, everything is heard. A TV

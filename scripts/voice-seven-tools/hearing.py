@@ -6,6 +6,7 @@ from lag import USUAL
 from near import Near, loudness
 
 LOUD = .01          # Sound above this is taken as somebody talking.
+NOISE = .04         # Above this the app may stop a reply. It is measured a little differently there.
 STILL = .3          # It has been quiet this long, because Parakeet's words come a little after the sound...
 STILL_WORDS = 1.4   # ...or without new words this long, where it is never quiet.
 PAUSE = .3          # Seconds without a new word after which a request may be complete, also without Parakeet's end mark.
@@ -28,7 +29,7 @@ class Hearing:
         self.faded = 0            # Samples of exact silence with which the last sound ended. A mute cuts it off between two blocks, so this is 0. A phone's filter doesn't.
         self.closed_at = self.was_closed = None
         self.lost = False         # Parakeet missed some of what the user may be saying, so none of it is used.
-        self.loud_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
+        self.loud_at = self.noise_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
         self.bytes = self.words = 0
 
     @property
@@ -57,7 +58,9 @@ class Hearing:
             closed = self.closed
             if closed: self.closed_at = time.monotonic() - MUTED / SECOND
         passed, ago = self.near.hear(sound, alone)
-        if ago or ago == 0 and loudness(sound) > LOUD: self.loud_at = time.monotonic() - ago
+        loud = loudness(sound)
+        if loud > NOISE: self.noise_at = time.monotonic()
+        if ago or ago == 0 and loud > LOUD: self.loud_at = time.monotonic() - ago
         self.ears.hear(passed)
         return closed
 

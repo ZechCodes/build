@@ -17,6 +17,7 @@ import needle_words as W
 import whom
 from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
 from by_ear import Known
+from carry_on import CarryOn
 from chosen import Chosen
 from cut_off import cut_off
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
@@ -97,6 +98,8 @@ class Request:
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
+        self.finished = False        # Nothing is left to do but to say the rest.
+        self.carried = 0             # How often it went on after a noise.
         self.replies, self.took, self.doing = [], {"dory": 0.0, "tool": 0.0}, None
 
     def now_doing(self, what):
@@ -116,7 +119,7 @@ class Reply:
 
     def put(self, words=None):
         """Writes it down: what was said, or only the words of it that were heard."""
-        said = " ".join(saying.text for saying in self.sayings) if words is None else words
+        said = " ".join(filter(None, (saying.text for saying in self.sayings))) if words is None else words
         self.message["content"] = "\n".join(filter(None, (said, *self.lines)))
         return self.message["content"]
 
@@ -126,7 +129,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -135,6 +138,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
         self.begin_pointing()
         self.begin_choosing()
         self.begin_doubting()
+        self.begin_carrying_on()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.known = Known(self.line.call, self.note)
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
@@ -289,9 +293,10 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
         self.voice.say(D.MISSED)
 
     def stopped_by_app(self, item):
-        """The user stopped the reply on screen, or the app doesn't let this request go on."""
-        self.note("stopped_by_app")
-        if self.line.turn and self.line.turn.item == item: return self.interrupt(by_app=True)
+        """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
+        noise = self.by_noise()
+        self.note("stopped_by_app", noise=noise)
+        if self.line.turn and self.line.turn.item == item: return self.interrupt(by_app=True, noise=noise)
         self.stop_all()
 
     def stop_all(self):
@@ -361,7 +366,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
             self.stop_work()
         if text and self.hearing.paused() and not (r and r.open and not r.stale): return self.consider(text)
         if r and r.open and not r.stale and self.hearing.closed and self.hearing.finished() and self.cut_off(r): return self.drop_cut_off(r)
-        if not text and not self.voice.busy: self.when_quiet()
+        if not self.voice.busy: self.when_silent(text)
         self.nudge()
 
     def tell_talking(self, text):
@@ -390,7 +395,13 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
         if short and not self.asked(): return self.ignore("aside") if self.hearing.sure() else None
         self.begin(text)
 
+    def when_silent(self, text):
+        """Voice says nothing. The words may still be the last ones, if a noise stopped the reply before any of it was heard."""
+        if not text: self.when_quiet()
+        elif self.current and self.current.open and text == self.current.raw: self.carry_on()
+
     def when_quiet(self):
+        if self.carry_on(): return
         if self.held:
             held, self.held = self.held, ""
             if self.asked(): return self.begin(held)
@@ -399,12 +410,13 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
         if self.updates: self.begin_for_app(self.memory.profile.note("update", update=self.updates.pop(0)))
         elif any(call.change and call.done and call.wanted for call in self.memory.pending()): self.begin_for_app(None)
 
-    def interrupt(self, by_app=False, why="user"):
+    def interrupt(self, by_app=False, why="user", noise=False):
         """Stops talking. What was heard of it stays in the memory."""
         told = self.voice.interrupt(by_app)
         self.stop_work()
         self.note("interrupted", by_app=by_app)
-        self.cutting = self.start(self.keep_heard(told, "app" if by_app else why))
+        keeping = self.keep_heard(told, "app" if by_app else why)
+        self.cutting = self.start(self.keep_in_mind(self.current, keeping) if noise and self.current else keeping)
 
     async def keep_heard(self, told, why):
         heard = dict(await told)
@@ -415,6 +427,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
         if any(words != saying.text for saying, words in heard.items()):
             last = " ".join(" ".join(heard.values()).split()[-6:])
             self.prefix = (self.memory.profile.note("interrupted", last=last) if last else self.memory.profile.note("unheard")) + " "
+        return heard
 
     # Requests
     def begin(self, raw):
@@ -442,7 +455,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
         r.answers = self.asked()
         if old: r.before, r.loud_before = old.before if old.open else old.text, self.loud_until(old)
         self.unclear.begin(r)
-        self.prefix, self.held, self.current = "", "", r
+        self.prefix, self.held, self.current, self.left_off = "", "", r, None
         r.task = self.start(self.work(r))
 
     def begin_for_app(self, text):
@@ -496,6 +509,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
                 await self.wait_for_news(r)
                 if self.confirm(r, calls): break
             else: self.say(r, "Sorry, I couldn't finish that.")
+            r.finished = True
             while self.voice.busy: await asyncio.sleep(TICK)
             await self.line.release()
             self.reading = self.start(self.read_ahead(ASIDE))
@@ -787,6 +801,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing):
 
     def sounded(self, r, now):
         self.close_request(r)
+        if r.carried: self.prefix = ""   # They hear the rest after all.
         if not r.heard_at:
             r.now_doing(None)
             r.heard_at = now

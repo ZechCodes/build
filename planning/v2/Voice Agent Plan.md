@@ -77,7 +77,7 @@ are still open. The account-scoped preference in
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0 and the starting map and answers to ignored speech use 3.71.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0, the starting map and answers to ignored speech use 3.71.0 and carrying on after a network stall uses 3.78.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -207,7 +207,7 @@ like `app/rtc.rs::PeersSlot`. Use a short slot reservation and isolated bounded 
 `AppMutex`, Device reservation, SQL credit, dispatch worker, ChangeBus, general carrier queue or
 shared lock across waits. Recheck cancellation before every effect and output. Only ordinary tools
 enter Build execution. Limit provider setup to 5 s from admission. Resolve mic permission before reserving a socket. Use connection liveness independent of mic traffic
-(e.g. WSS protocol ping every 2 s with a 6 s lease, allowing browser-managed pong in hidden tabs).
+(e.g. WSS protocol ping every 2 s with a 10 s lease, allowing browser-managed pong in hidden tabs).
 Release on teardown with generation checks against late cleanup.
 
 V1 reports anonymous busy without a waiting queue. From V2, offer **End the other session and start here**
@@ -231,17 +231,20 @@ IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff
   256 KiB. The capture worklet holds three transferable 40 ms blocks. It drops input when all
   credits are in use, and the renderer discards capture older than 120 ms. Bound browser outbound
   buffering at 12 KiB for media plus 1 KiB for controls. Drop new capture while media cannot fit.
-  The bridge accepts up to 26 input blocks/s with a 12-block burst and forwards up to 25.25 blocks/s
-  with a three-block burst. It consumes sequence and sample positions on valid dropped input without
+  The bridge accepts up to 26 input blocks/s with a 200-block burst and forwards up to 25.25 blocks/s
+  with a 12-block burst. It drops blocks that arrive too long after they were recorded (#2002). It
+  consumes sequence and sample positions on valid dropped input without
   retaining a catch-up queue. The forwarding rate leaves headroom for a capture clock 0.1% fast.
   The browser playback queue holds eleven blocks (440 ms) and renders a 300 ms delivery burst in
   order. Drop playback beyond the cap and clear the queue immediately on interruption. Keep the
   reported rendered prefix before any gap. End voice on oversized messages, arrival floods,
-  one second without fresh capture, one second without playback progress while audio is queued,
-  or a write or media send stalled for one second. Check cancellation before handoff.
+  1.5 seconds without fresh capture, one second without playback progress while audio is queued,
+  or eight seconds in which all speech arrived too late or a write or media send was stalled. Check
+  cancellation before handoff.
   Cap total application-owned voice buffers, including codecs and in-flight copies, at 2 MiB per
   endpoint per session. Track TLS/kernel memory separately. The bridge queues up to twenty-four
-  40 ms blocks (960 ms, 46,080 PCM bytes) before the paced sender. Within a reply, each block is due
+  40 ms blocks (960 ms, 46,080 PCM bytes) before the paced sender. When more waits, it leaves out the
+  oldest and keeps twelve. Within a reply, each block is due
   40 ms after the previous deadline. A new reply or a send that finishes at least 40 ms late starts
   a fresh interval, avoiding a catch-up burst. Across the five #1885 traces, 1,920-sample deltas
   reached up to 457 ms of simulated backlog at real-time drain (add 80 ms at each arrival after
@@ -357,9 +360,10 @@ Reset filter history on each gate change. A single serialized sender checks the 
 encoding and immediately before browser send. Keep final mic handoff in the renderer even for native IPC.
 A mute cannot retract packets already handed off. Cancel unsent native queues too.
 
-Play with a separate worklet and bounded ring, resampling to the actual output rate. Start around 40 ms,
-adapt within 20–80 ms during normal delivery and keep the 440 ms V1 cap for catch-up bursts.
-Underflow renders zeros and freezes the source cursor. Tag each
+Play with a separate worklet and bounded ring, resampling to the actual output rate. Start with
+120 ms (three blocks) waiting, or 160 ms after the first block of a shorter sound, and keep the 440 ms
+V1 cap for catch-up bursts. Underflow renders zeros, freezes the source cursor and fills the reserve
+again before playing on (#2021). Tag each
 render span with context frame interval, source interval, resampling phase, item and playback generation.
 A cut invalidates that generation, silences at the next quantum, clears queued frames and returns the
 last rendered boundary. Do not pre-schedule whole responses.
@@ -600,6 +604,11 @@ whatever the saved permission. A noise can lift that mark, so the app also asks 
 until its own echo-aware microphone check or a press has heard the user since the update, even under
 Always. Approving one of those questions also ends the asking until the next update; declining,
 dismissing or ignoring it does not. Loud background speech is an accepted limit.
+
+A request that the model heard only a part of must not change anything either, whatever the saved
+permission (#2002). The bridge marks its tool calls as `incomplete`, and the app refuses marked calls
+outside Look things up and has the model ask for all of it again. A short complete "yes" after that
+counts as a new request, which is an accepted limit.
 
 ## Shared controls
 

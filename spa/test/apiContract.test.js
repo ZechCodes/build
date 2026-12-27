@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.77.0");
+    expect(versions.current).toBe("3.78.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -571,13 +571,20 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const dictation = readJson(`${apiDirectory}history/verbs-3.74.json`);
     expect(dictation.api_version).toBe("3.74.0");
     expect(dictation.capabilities).toEqual([...installed.capabilities, ...live].sort());
+    // 3.75.0 adds replies to chat messages.
     const replies = readJson(`${apiDirectory}history/verbs-3.75.json`);
     expect(replies.api_version).toBe("3.75.0");
     expect(replies.capabilities).toEqual([...dictation.capabilities, "thread.replies"].sort());
-    expect(manifest.api_version).toBe("3.76.0");
-    expect(manifest.capabilities).toEqual([...replies.capabilities, "project_only_creation"].sort());
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "project.delete_preview", "projects.deletePreview"].sort());
+    // 3.76.0 adds creating a project without a workspace.
+    const projects = readJson(`${apiDirectory}history/verbs-3.76.json`);
+    expect(projects.api_version).toBe("3.76.0");
+    expect(projects.capabilities).toEqual([...replies.capabilities, "project_only_creation"].sort());
+    // 3.77.0 adds the preview before a project is deleted.
+    expect(manifest.api_version).toBe("3.77.0");
+    expect(manifest.capabilities).toEqual([...projects.capabilities, "project.delete_preview", "projects.deletePreview"].sort());
     expect(v1.capabilitiesOf(hello.result).environments.projectOnly).toBe(true);
+    // 3.78.0 adds only a Voice name.
+    expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

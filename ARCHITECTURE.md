@@ -2202,21 +2202,96 @@ the proof is limited to the verified lab runtime.
 
 The capture worklet has three 40 ms transfer buffers. It drops samples when the
 pool is exhausted, and the browser discards capture older than 120 ms. The
-bridge allows 26 arriving blocks/s with a 12-block burst but forwards at most
-25.25 blocks/s with a three-block burst. Dropped input advances validated wire
-positions without adding a provider queue. The forwarding rate accommodates a
-capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
-of control headroom.
+bridge allows 26 arriving blocks/s with a 200-block burst, for what a stalled
+connection delivers at once, but forwards at most 25.25 blocks/s with a 12-block
+burst. Dropped input advances validated wire positions without adding a provider
+queue. The forwarding rate accommodates a capture clock 0.1% fast. Browser WSS
+buffering allows 12 KiB of media and 1 KiB of control headroom.
+
+**Late speech (#2002).** Voice goes on after the connection stalls, and speech
+that was held up is dropped, not heard late. `voice.clock.v1` offers this, and a
+page that takes it sends `build.clock` with ID 0 right after `session.created`.
+From then on it gives each block and each `build.input_gate` an `at`: when the
+sound was recorded, in milliseconds on a clock of its own that never jumps. The
+page may also leave out sound that it couldn't send, by moving `start` on.
+
+The two clocks can't be compared, so `page_clock.rs` works out how old sound can
+be at most. The bridge sends `build.clock` with a new ID after each ping and each
+time the microphone opens, and the page answers with that ID and its time. It
+read its clock after the bridge had asked, so a block is no older than the time
+since that question less the time between the two `at`s. The answer from the last
+minute that proves the most counts, so late answers do no harm. A block is late
+when this age is 400 ms or more above the shortest round trip of that minute, of
+which at most 700 ms count. Nothing older than 1.1 s is ever passed on. The
+bridge reads a clock that goes on while the computer sleeps
+(`CLOCK_BOOTTIME` on Linux). When all sound of an open microphone has been late
+or missing for eight seconds, voice ends with `slow_connection`.
+
+With this clock a blocked send may last eight seconds before voice ends, in the
+page, in the desktop app and in the bridge, and the lease is ten seconds instead
+of six. That is much longer than a stall that voice should survive, because a
+connection tries again less and less often: after 3 s without a network, sound
+stayed away for 6 s from real Chromium over WebRTC and for 5.2 s over TCP, and
+the bridge's own SCTP can wait for 7 s. A known limit: over WebRTC with a slow
+upload (2 Mbit/s), a 1 s cut usually loses about 1.5 s of speech, and sometimes
+about 5 s. Without the clock, the bridge allows 12 arriving blocks at once,
+forwards three, takes no gap in `start` and ends voice after a write has been
+blocked for one second.
+
+**Half-heard requests (#2002).** With "don't" lost, "don't send that" becomes an
+instruction. So a request that misses sound may look things up but changes
+nothing, whatever the permissions say. `missed.rs` counts all sound that a page
+with a clock recorded, or should have, and that the model didn't get: sound the
+page left out, late sound, sound that came too fast to forward and sound from
+just before the microphone closed. It keeps the place of the last loss in the
+sound the model did get. Every call is marked `incomplete` until the model
+replies to speech that began at least a second after that place, by the start its
+server reports. If the model may have heard half a request before that, the user
+must also have been told, because the model could still act on that half at the
+next word. So the first request after such a loss can be refused once although
+it is complete. With no start reported, calls stay marked. Results, a spoken
+line, speech or noise that the model passes over, and `build.answer` don't end
+this. While the microphone is open, a call waits for the next frame from the
+microphone, which shows whether sound was lost before it.
+`buildDispatch.js` refuses a marked call with `part_not_heard`, unless its tool is
+in the Look things up row. The refusal tells the model to ask for all of it again
+and not to offer to carry it out. A complete "yes" after that counts as a new
+request.
+
+The bridge sends `build.speech_missed` once for each loss, when it comes to half
+a second or when the model replies to a request that may lack some of it. The app
+then shows "Build may have missed something you said". It is not spoken, because
+the line would talk over the user. Pages without a clock get neither the mark nor
+the frame.
+
+`voiceAgent/chime.js` plays two short falling notes when the microphone goes off
+and two rising ones when it is on again. They go to the speakers beside the
+playback worklet, so they are never part of a reply, its credits or its captions,
+and they don't interrupt one. `controller.js` asks for a sound only when an open
+microphone of a live session really changed: by Mute, or by a fault, which plays
+the falling notes as voice ends. Connecting, Stop, changing the mode and push to
+talk are silent. The rising notes wait until the first block of the microphone's
+sound has been sent. A new sound replaces the one before it. While one sounds,
+the page takes nothing quieter than its echo for the user's voice.
 
 Stop releases the microphone and disconnects both worklets at once, tells them
-to end, and closes the audio context 100 ms later. Chromium never frees a
+to end, and closes the audio context 100 ms later, or when a last sound has
+ended. Chromium never frees a
 context that closes while a worklet is still running.
 
-The bridge paces provider output, and the browser can retain eleven 40 ms
-playback blocks (440 ms) to play a delayed delivery burst in order. Excess
-output is dropped and interruption clears pending playback. The rendered prefix
-stops at the first gap. One second without fresh capture, playback progress
-while audio is queued, or progress on a blocked send ends voice.
+The bridge paces provider output and holds at most 24 blocks. When more waits,
+it leaves out the oldest and keeps 12, so a stalled reply has a gap instead of a
+delay. Wire positions count only the blocks sent; the bridge maps them back to
+the model's own positions when a reply is cut short. The model may send 128
+events/s on average, and eight seconds' worth at once after a stall. The browser
+can retain eleven 40 ms playback blocks (440 ms) to play a delayed delivery burst
+in order. It starts to play once three blocks (120 ms) are waiting, and again once
+three are waiting after it ran dry, so blocks that arrive up to about 80 ms late are not
+heard as gaps. Nothing marks the end of a sound, so one with fewer blocks plays
+160 ms after its first block arrived. Nothing is reported as played while it
+waits. Excess output is dropped and interruption clears pending playback. The rendered prefix
+stops at the first gap. 1.5 seconds without fresh capture or one second without
+playback progress while audio is queued ends voice.
 
 In the desktop app, main owns the voice connection. `bridge-http-voice.mjs`
 requests the ticket and dials the WSS with the same Origin, certificate and
@@ -2224,8 +2299,8 @@ redirect checks as terminals (`bridge-http-websocket.mjs`). The page picks a
 random request ID and `spa/src/core/httpDesktopVoice.js` presents it to
 `wss.js` as a socket. The page receives audio and control frames, an opaque
 takeover ID and one public error code, never the ticket, the token or an
-address. Main holds at most 64 unread frames or 256 KiB for the page and 16 KiB
-unsent to the bridge, and one second without progress in either direction ends
+address. Main holds at most 128 unread frames or 512 KiB for the page and 16 KiB
+unsent to the bridge, and eight seconds without progress in either direction end
 voice. A frame is at most 16 KiB. Page navigation, exit or loss, a changed
 voice offer and Opening retirement end voice. A device token rotation keeps
 it, and ending voice leaves the Opening, events and terminals alone. A routine
@@ -2240,7 +2315,7 @@ until the user turns voice on in App settings.
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
 `voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`,
-`voice.notices.v1`, the `voice` description and
+`voice.notices.v1`, `voice.clock.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
@@ -2309,7 +2384,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.77.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.78.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.78.0 adds `voice.clock.v1` to authorized Voice Openings and a verified peer's
+  greeting (#2002): the app's and the bridge's `build.clock` frames, `at` on sound
+  and on `build.input_gate`, `incomplete` on a call that may come from a half-heard
+  request, `build.speech_missed`, and the end reason `slow_connection`. All of it
+  is only used with an app that sends `build.clock`.
   3.77.0 adds the optional `project.delete_preview` read and a `confirmation`
   on `project.delete` behind `projects.deletePreview` (#697). The opening lists 219 operations.
   3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`

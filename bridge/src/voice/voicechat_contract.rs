@@ -73,7 +73,7 @@ fn voicechat_replies_and_tool_calls_fit_the_adapter_events() {
     for event in sent_by("server") {
         match reader.read(&event) {
             Some(ProviderEvent::Audio { turn, start, pcm }) => {
-                output.enqueue(turn, start, pcm).ok().unwrap();
+                output.enqueue(turn, start, &pcm);
             }
             Some(ProviderEvent::Tool(call)) => {
                 assert_eq!(call.arguments["title"], "garden");
@@ -87,9 +87,14 @@ fn voicechat_replies_and_tool_calls_fit_the_adapter_events() {
 
     let packet = contract()["output"]["packet_samples"].as_u64().unwrap() as usize;
     assert_eq!(packet % BLOCK_SAMPLES, 0);
-    let blocks: Vec<_> = std::iter::from_fn(|| output.take())
-        .map(|(_, block)| (block.turn, block.start, block.pcm.len()))
-        .collect();
+    let blocks: Vec<_> = std::iter::from_fn(|| {
+        let (_, block) = output.take()?;
+        let (turn, length) = (block.turn, block.pcm.len());
+        let start = output.sent_prefix(turn);
+        output.sent(block);
+        Some((turn, start, length))
+    })
+    .collect();
     assert_eq!(
         blocks,
         [0, 960, 1920, 2880].map(|start| (2, start, BLOCK_BYTES))

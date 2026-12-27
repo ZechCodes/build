@@ -155,7 +155,7 @@ impl OutputAuthority {
             return Box::pin(cut.notified_owned());
         }
         let limit = if self.0.short_write_stall.load(Ordering::Relaxed) {
-            std::time::Duration::from_secs(1)
+            crate::voice::LONGEST_STALL
         } else {
             STALLED_WRITE_TIMEOUT
         };

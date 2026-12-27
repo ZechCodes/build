@@ -1,8 +1,7 @@
-use super::Failure;
+use super::{Failure, BLOCK_PERIOD};
 use std::time::Duration;
 use tokio::time::Instant;
 
-const BLOCK_PERIOD: Duration = Duration::from_millis(40);
 const PING_PERIOD: Duration = Duration::from_secs(2);
 
 pub(super) struct Controls {
@@ -54,6 +53,10 @@ impl Controls {
 
     pub(super) fn input_sent(&mut self) {
         self.next_silence = Instant::now() + BLOCK_PERIOD;
+    }
+
+    pub(super) fn mic_is_open(&self) -> bool {
+        self.gate == Some(true)
     }
 
     pub(super) fn silence_at(&self) -> Option<Instant> {

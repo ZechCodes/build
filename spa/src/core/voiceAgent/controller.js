@@ -61,19 +61,28 @@ export function createVoiceController({ connect } = {}) {
     attempt?.ignored.talkEnded();
   }
 
-  function retireAttempt() {
+  // Hold to talk opens and closes the microphone for every sentence, so it has no sounds.
+  const openMic = () => snapshot.connection === "live" && snapshot.mode === "open" && snapshot.mic === "ready";
+
+  function endAttempt({ session, ignored, tools, lifetime }, wentOff) {
+    session?.capture(false);
+    if (wentOff) session?.chime(false);
+    ignored.forget();
+    tools.cancelAll("cancelled");
+    lifetime.abort();
+    session?.close();
+  }
+
+  function retireAttempt(failed = false) {
     const ended = attempt;
+    const wentOff = failed && openMic();
     attempt = null;
     clearPress();
-    ended?.session?.capture(false);
-    ended?.ignored.forget();
-    ended?.tools.cancelAll("cancelled");
-    ended?.lifetime.abort();
-    ended?.session?.close();
+    if (ended) endAttempt(ended, wentOff);
   }
 
   function finish(error = null, configuration = {}) {
-    retireAttempt();
+    retireAttempt(Boolean(error));
     const details = failureDetails(error);
     takeover = details.takeover ?? null;
     if (error) requireUnmute = true;
@@ -86,7 +95,9 @@ export function createVoiceController({ connect } = {}) {
     if (!muted) requireUnmute = false;
     clearPress();
     attempt?.ignored.forget();
+    const wasOpen = openMic();
     updateInput({ muted });
+    if (openMic() !== wasOpen) attempt?.session?.chime(!wasOpen);
   }
 
   function setMode(mode) {
@@ -230,6 +241,7 @@ export function createVoiceController({ connect } = {}) {
         ignored.ignored(speech, { mode: snapshot.mode, offer });
       },
       onSpeechResumed: () => ignored.withdrawOffer(),
+      onSpeechMissed: () => { if (current()) registration.onSpeechMissed?.(); },
       onToolCall: (call) => {
         const heard = { spokenSince: speech.began(), heardAt: opening.heardAt, ...(opening.unheard && { unheard: true }) };
         speech.replied();
@@ -240,9 +252,10 @@ export function createVoiceController({ connect } = {}) {
   }
 
   /** `onStopped` hears that a request reached a limit, and what it had done.
-   * `onResultsTooLong` hears that the model dropped one for the length of its answers. */
-  function setToolCallHandler(handler, { tools, startingMap, onStopped, onResultsTooLong } = {}) {
-    const registration = { handler, tools, startingMap, onStopped, onResultsTooLong };
+   * `onResultsTooLong` hears that the model dropped one for the length of its answers.
+   * `onSpeechMissed` hears that the model may have missed something the user said. */
+  function setToolCallHandler(handler, { tools, startingMap, onStopped, onResultsTooLong, onSpeechMissed } = {}) {
+    const registration = { handler, tools, startingMap, onStopped, onResultsTooLong, onSpeechMissed };
     attempt?.tools.cancelAll("cancelled");
     toolRegistration = registration;
     return () => {

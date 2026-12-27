@@ -589,6 +589,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         if not last or not r.answers or not last.outcome or last.outcome.get("error") != "no_exact_match" or last.name not in D.UNKNOWN or not self.just_before(last): return None
         wanted, offered = NAMED[last.name], last.outcome.get("choices") or []
         meant = next((row for row in offered if whom.YES.fullmatch(r.text) or letters(row["name"]) == letters(r.text)), None) if len(offered) == 1 else None
+        if last.change and whom.only_a_place(r.text, self.side): return self.say_itself(r, "I haven't sent it, because I don't know which agent you mean.")
         name = meant["name"] if meant else whom.instead(r.text, self.side)
         return self.call_for(r, written(last.name, {**last.arguments, wanted: name}), {**last.arguments, wanted: meant["id"] if meant else name}) if name else None
 

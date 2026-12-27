@@ -1,7 +1,7 @@
 """Misheard names: `python -m unittest test_by_ear`."""
 import unittest
 
-from by_ear import Known, Names, put_right, sound
+from by_ear import Known, Names, owner, put_right, sound
 from stand_ins import Conversation, NAMES
 
 FIXER = {"id": "agent-2", "name": "Relay fixer", "project": "Pear", "device": "Workshop"}
@@ -30,6 +30,16 @@ class PutRight(unittest.TestCase):
     def test_the_project_of_an_agent(self):
         self.right("Tell the project agent for lanterns sink to stop.", "Tell the project agent for Lantern Sync to stop.")
         self.right("Ask the project agent on query maps to stop.", "Ask the project agent on Quarry Maps to stop.")
+
+    def test_the_owner_of_an_agent(self):
+        projects = ["Build", "Build Relay", "Harbor", "Pear"]
+        for heard, meant in {"Tell builds agent to run the tests.": "Tell Build's agent to run the tests.", "Tell bill's agent to stop.": "Tell Build's agent to stop.",
+                             "Ask bills project agent to stop.": "Ask Build's project agent to stop.", "What is builds agent doing?": "What is Build's agent doing?", "Open harbors agent.": "Open Harbor's agent."}.items():
+            self.assertEqual(owner(heard, projects), meant)
+        for heard in ("Tell bells agent to stop.", "Tell Paris agent to stop.", "Tell Mira that bills agent is slow.", "Tell this agent to stop.", "The builds agent.", "Tell bills to stop.", "Create a task for bills agent."):
+            self.assertEqual(owner(heard, projects), heard)
+        self.assertEqual(owner("Tell bills agent to stop.", projects, ["Bill"]), "Tell bills agent to stop.")
+        self.assertEqual(owner("Tell bills agent to stop.", ["Build", "Bild"]), "Tell bills agent to stop.")
 
     def test_names_that_parakeet_writes_in_many_ways(self):
         for heard in ("notes teddyr", "notes tddr", "notes tedier", "notes tied here", "notes tied ear", "notes tightier"):

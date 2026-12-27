@@ -1014,6 +1014,14 @@ class DoryModeTest(Conversation):
         self.assertEqual((self.sent()[-1], self.helpers.spoken[-1]), (("agent-0", "Go on."), "I've sent that to Relay fixer."))
         self.assertNotIn("agent-0", self.remembered())
 
+    async def test_a_device_is_no_yes_to_the_agent_that_was_offered(self):
+        self.replies |= {"Tell": 'send("Relay fixture", "Go on.")', "Workshop": 'send("Relay fixer", "Go on.")'}
+        self.answers["send_instruction"] = self.unknown("Relay fixer")
+        await self.ask("Tell Relay fixture to go on.")
+        self.answers["send_instruction"] = self.SENT
+        await self.ask("The Workshop.")
+        self.assertEqual((len(self.sent()), self.helpers.spoken[-1]), (1, "I haven't sent it, because I don't know which agent you mean."))
+
     async def test_another_name_after_an_unknown_one_gets_the_message(self):
         self.answers["send_instruction"] = self.unknown()
         self.replies["Tell"] = 'send("Raisin", "Go on.")'

@@ -184,6 +184,12 @@ def in_answer(words, name, side):
     return f"Send a message to {only['name']}"
 
 
+def only_a_place(words, side):
+    """ "The Beast." says where, not who."""
+    only = ONLY_A_NAME.fullmatch(in_line(words))
+    return bool(only) and any(side.known(only["name"], kind) for kind in ("device", "environment")) and not side.known(only["name"], "project")
+
+
 def right_name(name, words, side, sent):
     """The name a message goes out under. `sent`: how many have gone out for the same words. None if the user named others, and this isn't one of them."""
     meant = named(words, side)

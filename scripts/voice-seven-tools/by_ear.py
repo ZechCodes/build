@@ -31,6 +31,7 @@ WHICH_ONE = re.compile(r"\b(?:who|whom|which|called|do you mean)\b.*\?$", re.I)
 WHAT_TO_SAY = re.compile(r"\bwhat\b.*\b(?:tell|ask|say|send|message|pass|let)\b.*\?$", re.I)
 SAID_FIRST = re.compile(r"(?:(?:to|for|no|yes|yeah|it's|it is|i mean|i meant|i said)\W+)*", re.I)
 ENDS = re.compile(r"\W*$")
+OWNER = re.compile(r"([\w-]+?)(?:'s|s)(?= (?:project )?agent\b)", re.I)
 
 
 def flat(name): return re.sub(r"[^a-z0-9]", "", name.lower())
@@ -121,6 +122,23 @@ def put_right(words, names, asked=""):
     return names.in_place(words, [found.end() for found in BEFORE_A_NAME.finditer(words)])
 
 
+def owner(words, projects, taken=()):
+    """The words with "bills agent" as "Build's agent", if that is a project's name. `taken`: names that belong to something else."""
+    to = TO_WHOM.match(words)
+    if not to and (not ASKS_OR_OPENS.match(words) or A_CHANGE.search(words)): return words
+    said = OWNER.match(words, to.end()) if to else re.search(rf"\b{OWNER.pattern}", words, re.I)
+    if not said or {flat(said[1]), flat(said[0])} & {flat(name) for name in taken}: return words
+    fits = [name for name in projects if owns(name, said[1])]
+    return words[:said.start()] + fits[0] + "'s" + words[said.end():] if len(fits) == 1 else words
+
+
+def owns(name, word):
+    """Is this the project's name before its "'s"? The last sound of "Build's" is hardly heard."""
+    heard = sound(word)
+    whole = sound(name) in (heard, heard + "t") if len(heard) > 1 else flat(name) == flat(word)
+    return whole and .7 + .3 * alike(flat(word), flat(name)) >= SURE
+
+
 class Known:
     """The names of Build's agents and of the user's places. `call`: calls one of Build's tools; None means no answer."""
 
@@ -129,7 +147,9 @@ class Known:
 
     def put_right(self, words, asked=""):
         """The words with a misheard name put right, and the agents that it may be if that isn't clear."""
-        better, alike = put_right(words, Names([*self.places, *self.agents]), asked)
+        projects = {place["name"] for place in self.places if place.get("kind") == "project"}
+        others = {row["name"] for row in [*self.places, *self.agents]} - projects
+        better, alike = put_right(owner(words, projects, others), Names([*self.places, *self.agents]), asked)
         alike = [row for row in alike if row in self.agents]
         if better != words or alike: self.note("name_put_right", words=len(words.split()), now=len(better.split()), alike=len(alike))
         return better, alike

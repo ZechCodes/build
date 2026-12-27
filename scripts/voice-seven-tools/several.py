@@ -123,11 +123,20 @@ class Several:
         """Dory is told who is left, each time that somebody was told."""
         told = self.told(r)
         if len(told) <= r.reminded or not self.group(r) or self.wanted(): return
-        left, more = self.left(r)
-        if not left and not more: return
+        who = self.not_told_yet(r)
+        if not who: return
         r.reminded = len(told)
-        who = ", ".join(one.name for one in left) + (f" and {more} more, which you can search for" if more else "")
-        self.memory.add("user", f"[The user asked for several. Not told yet: {who}. Call send now for each of them that the user means. If there is none, say in one short sentence who was told.]")
+        self.memory.add("user", f"[{who} If there is none, say in one short sentence who was told.]")
+
+    def nobody_told(self, r):
+        """What Dory hears when it has sent nothing, once it has seen who they are; None before that."""
+        who = self.group(r) and self.not_told_yet(r)
+        return who and f"[Nothing has been sent yet. {who} Don't ask whether to.]"
+
+    def not_told_yet(self, r):
+        left, more = self.left(r)
+        names = ", ".join(one.name for one in left) + (f" and {more} more, which you can search for" if more else "")
+        return names and f"The user asked for several. Not told yet: {names}. Call send now for each of them that the user means."
 
     def told_all(self, r):
         """Everybody in the list was told, or it can't go on. Then that is said, without asking Dory again."""

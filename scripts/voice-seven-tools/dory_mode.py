@@ -835,7 +835,8 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             return False
         self.note("corrected", why=why)
         r.corrected = why
-        self.memory.add("user", NOT_READABLE if why == "raw" else self.memory.profile.note(why.replace("_", "-")))
+        own = NOT_READABLE if why == "raw" else self.nobody_told(r) if why == "unsent" else None     # Not for a profile to change.
+        self.memory.add("user", own or self.memory.profile.note(why.replace("_", "-")))
         return True
 
     def leave(self, r, reply):

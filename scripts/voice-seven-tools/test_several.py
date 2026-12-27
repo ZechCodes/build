@@ -116,6 +116,11 @@ class InAConversation(Conversation):
         await self.ask(TELL_ALL)
         self.assertEqual(len(self.helpers.read), 2)
 
+    async def test_one_that_only_says_it_will_hears_who_they_are(self):
+        self.replies |= {"Result of search": "I'll tell each one to stop.", "yet: Paper Mill, Shop sign, Hourly rain. Call": "\n".join(map(send, ("Paper Mill", "Shop sign", "Hourly rain")))}
+        await self.ask(TELL_ALL)
+        self.assertEqual((sorted(self.told()), self.count("corrected")), (["Hourly rain", "Paper Mill", "Shop sign"], 1))
+
     async def test_nothing_was_sent(self):
         self.replies |= {"Result of search": "I'll tell each one to stop.", "Nothing has been sent": "I'll tell them all."}
         await self.ask(TELL_ALL)

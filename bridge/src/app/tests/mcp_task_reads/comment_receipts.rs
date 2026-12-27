@@ -155,6 +155,7 @@ async fn comment_receipts_from_reply_quotes_exclude_shortened_excerpts() {
             json!({"task_id":f.task,"body":"Long sentence. ".repeat(40)}),
         ));
         assert_eq!(added["ok"], true, "{added}");
+        assert!(added["result"]["comment"]["readers"].is_array());
         added["result"]["comment"]["id"]
             .as_str()
             .unwrap()
@@ -176,6 +177,7 @@ async fn comment_receipts_from_reply_quotes_exclude_shortened_excerpts() {
         let answer = f.reply(f.frame(action)).await;
         assert_eq!(answer["ok"], true, "{answer}");
         assert!(answer["result"]["comment"]["reply_quote"]["excerpt"].is_string());
+        assert!(answer["result"]["comment"].get("readers").is_none());
     }
     assert_eq!(receipts(&f), [short]);
 }

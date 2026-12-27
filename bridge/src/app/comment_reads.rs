@@ -209,3 +209,18 @@ impl AppState {
         );
     }
 }
+
+#[test]
+fn comment_reads_release_the_store_on_last_owner_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let changes = ChangeBus::new(std::time::Duration::from_millis(10));
+    let worker_bus = Arc::downgrade(&changes);
+    let reads = CommentReads::start(store, changes).unwrap();
+    let control = reads.clone();
+    drop(reads);
+    control.flush_for_test();
+    control.record("project", "task", "agent", "Reader", vec!["comment".into()]);
+    drop(control);
+    assert!(worker_bus.upgrade().is_none(), "receipt worker outlived its owners");
+}

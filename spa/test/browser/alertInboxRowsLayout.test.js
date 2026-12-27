@@ -43,7 +43,9 @@ async function mount(page, basePath, { theme, mobile, tasks = TASKS, alerts, age
   }, agents);
   await writeTasks(page, tasks);
   await writeAlerts(page, alerts, 1);
-  await start(page, mobile);
+  await start(page);
+  if (mobile) await page.locator("#inbox-open").click();
+  await page.mouse.move(0, 0);
 }
 
 async function open(page, basePath, theme) {
@@ -57,13 +59,11 @@ async function open(page, basePath, theme) {
 }
 
 /** The Inbox as the cache alone has it. */
-async function start(page, mobile) {
+async function start(page) {
   await page.evaluate(async () => {
     await window.__layoutModules.rail.initInboxRail();
     await window.__layoutModules.feed.startFeed();
   });
-  if (mobile) await page.locator("#inbox-open").click();
-  await page.mouse.move(0, 0);
 }
 
 const taskRow = (page, title) => page.locator(".conversation-row").filter({ hasText: title });
@@ -115,10 +115,11 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     await listed();
     expect(await page.locator("#group-unread .conversation-row").count()).toBe(2);
     await captureLayout(page, `alert-passed-up-inbox-${name}-${theme}.png`);
-    // The cache alone brings the rows back, before any machine answers.
+    // The Inbox reopens and its cached rows return before any machine answers.
     await page.reload();
     await open(page, basePath, theme);
-    await start(page, mobile);
+    await start(page);
+    await page.locator("#inbox-rail").waitFor({ state: "visible" });
     await listed();
     await groupInboxBy(page, "projects");
     await listed();

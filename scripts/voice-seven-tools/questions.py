@@ -13,6 +13,9 @@ BY_PLACE = re.compile(rf"\b(?:the ({ORDINAL})(?: (?:one|option|choice|answer))?|
 # What may stand around the option itself.
 CHOOSING = r"(?:(?:um|uh|oh|okay|ok|well|then|please|yes|yeah|let's|lets|i'd|i would|i'll|i will|i|we'll|should|say|think|want|like|to|it|them|him|her|that|just|answer|reply|tell|with|go|going|use|do|take|pick|choose|for|by|is|the answer|my answer|and|so)\b\W*)*"
 SPEAKS_OF_IT = re.compile(rf"\b(?:answer\w*|questions?|requests?|options?|choices?|choose|pick|reply|(?:{ORDINAL}) one)\b")
+# "What about the second one?" and "The one about the logo", right after several questions were listed.
+ASKS_FOR_ONE = r"(?:(?:tell me|more|read|show me|what about|how about|what's|what is|what does|start|first of all|one|ones|the|about|on|from|say|ask|asking|question|request|me|out)\b\W*)*"
+YES_OR_NO = {"yes": re.compile(r"(?:(?:yes|yeah|yep|yup|sure|okay|ok|please|do|it|go ahead|of course|you may|it may|thanks|thank you)\b\W*)+"), "no": re.compile(r"(?:no|nope|nah)\b\W*(?:(?:thanks|thank you|please|don't|do not|it may not)\b\W*)*")}
 AN_OPTION = re.compile(r"\b(?:option|choice)\b")
 ITS = re.compile(r"\b(?:the|this|that|its|it's|their|his|her) (?:open |current )?(?:question|request)\b(?! (?:about|from|of) )")
 TOPIC = re.compile(r"\b(?:question|request) (?:about|on) (.+?)(?=[,.:;!?]| (?:with|by|and|is|should)\b|$)")
@@ -90,16 +93,32 @@ class Question:
     def option(self, words):
         """The option that the user's words are, as it is written; None if they say anything else."""
         said = folded(words).strip(" .!")
-        if not self.options: return None
-        place = BY_PLACE.search(said)
-        if place and re.fullmatch(rf"{CHOOSING}{re.escape(place[0])}\W*(?:please|then)?", said):
-            at = PLACES.get(place[1] or place[2])
-            if at is None: at = int(place[2]) - 1
-            return self.options[at] if at < len(self.options) else None
+        if not self.options: return next((answer.capitalize() for answer, form in YES_OR_NO.items() if form.fullmatch(said)), None)
+        at = place(said, CHOOSING)
+        if at is not None: return self.options[at] if at < len(self.options) else None
         chosen = telling(re.sub(rf"^{CHOOSING}", "", said)) - {"please", "then"}
         named = [option for option in self.options if re.fullmatch(rf"{CHOOSING}{re.escape(folded(option).strip(' .!'))}\W*(?:please|then)?", said)
                  ] or [option for option in self.options if chosen and chosen <= telling(option)]
         return named[0] if len(named) == 1 else None
+
+
+def place(said, before):
+    """Which one "The second one" is, counted from 0; None if they say anything else. `before`: what may stand before it."""
+    found = BY_PLACE.search(said)
+    if not found or not re.fullmatch(rf"{before}{re.escape(found[0])}\W*(?:please|then|about|say|ask)?", said): return None
+    at = PLACES.get(found[1] or found[2])
+    return int(found[2]) - 1 if at is None else at
+
+
+def picked(words, listed):
+    """The question that the user means of several that voice has just told them of. That is not an answer yet."""
+    said, before = folded(words).strip(" .!"), f"(?:{CHOOSING}{ASKS_FOR_ONE})"
+    if len(listed) < 2: return None
+    at = place(said, before)
+    if at is not None: return listed[at] if at < len(listed) else None
+    rest = telling(re.sub(r"'s\b", "", re.sub(rf"^{before}", "", said))) - {"one", "question", "request", "please", "then"}
+    found = [one for one in listed if rest and rest <= telling(" ".join([one.text, one.about, one.by, *one.options]))]
+    return found[0] if len(found) == 1 else None
 
 
 class Questions:

@@ -174,6 +174,78 @@ class Pointing(Conversation):
         await self.ask("Yes.")
         self.assertEqual([list(arguments.values()) for arguments in self.arguments("answer_request")], [["request-2", "Yes"]])
 
+    async def heard_a_list(self, said="Two things are waiting. One is about the material, and the other is about the seeds."):
+        self.open()
+        self.answers["list_requests"] = {"total": 2, "rows": [QUESTION, OTHER]}
+        self.replies |= {"waiting on me": 'search("request", "")', "[Result": said}
+        await self.ask("What's waiting on me?")
+
+    async def test_the_first_one_of_a_list_is_read_out_and_not_answered(self):
+        for said in ("Two things are waiting. One is about the material, and the other is about the seeds.", "Paper Mill asks which glue should be used, paste or tape, and Seed Sorter wants to know about the seeds."):
+            await self.heard_a_list(said)
+            self.replies["The first one"] = 'send("Paper Mill", "Paste.")'
+            await self.ask("The first one.")
+            self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], f"Paper Mill asks: {QUESTION['request']} The options are: Paste; Tape. What should I answer?"))
+        await self.ask("Tape.")
+        self.assertEqual([list(arguments.values()) for arguments in self.arguments("answer_request")], [["request-1", "Tape"]])
+
+    async def test_yes_answers_the_one_that_was_picked(self):
+        await self.heard_a_list()
+        await self.ask("The second one.")
+        await self.ask("Yes.")
+        self.assertEqual([list(arguments.values()) for arguments in self.arguments("answer_request")], [["request-2", "Yes"]])
+
+    async def test_nothing_is_sent_that_the_user_never_said(self):
+        await self.heard_a_list()
+        self.replies |= {"Hmm": f'send("Seed Sorter", "{OTHER["request"]}")', "I see": 'send("Paper Mill", "Use the tape.")', "Nothing was sent": "What should I tell them?"}
+        await self.ask("Hmm, that thing.")
+        self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], f"Seed Sorter asks: {OTHER['request']} What should I answer?"))
+        del self.replies["[Result"]
+        await self.ask("I see.")
+        self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], "What should I tell them?"))
+
+    async def test_a_made_up_message_is_not_sent_the_second_time_either(self):
+        self.open()
+        self.replies |= {"That is odd": 'send("Paper Mill", "Use the tape.")', "Look at that": 'send("Paper Mill", "Use the tape.")', "Nothing was sent": "What should I tell them?"}
+        for words in ("That is odd.", "Look at that."): await self.ask(words)
+        self.assertEqual(self.changes(), [])
+
+    async def test_the_meaning_counts_and_not_the_words(self):
+        self.open()
+        self.answers["read_task"] = {"status": "looked_up", "agent": "Paper Mill", "name": "Frost guard"}
+        self.replies |= {"How did": "The tests failed.", "Nothing was sent": "What should I tell them?"}
+        for words, text in (("Tell it to run them again.", "Run the tests again."), ("Get Paper Mill to hurry up.", "Please work faster."), ("Could you have it do that once more?", "Run the tests again."),
+                            ("Please remind Paper Mill about Bill.", "Don't forget Build."), ("Ask it whether I can go.", "Can they go?")):
+            self.replies[words] = f'send("Paper Mill", "{text}")'
+            await self.ask("How did the tests go?")
+            before = len(self.changes())
+            await self.ask(words)
+            self.assertEqual(len(self.changes()), before + 1, words)
+
+    async def test_an_answer_may_mean_what_was_talked_about(self):
+        self.open()
+        self.replies |= {"How did": "The tests failed.", "Send a message to": "What should I say?", "run them": 'send("Paper Mill", "Please run the failed tests again.")', "Bill is": 'send("Paper Mill", "Build is ready.")'}
+        for words in ("To run them again.", "That Bill is ready."):
+            await self.ask("How did the tests go?")
+            await self.ask("Send a message to Paper Mill.")
+            before = len(self.changes())
+            await self.ask(words)
+            self.assertEqual(len(self.changes()), before + 1, words)
+
+    async def test_what_voice_offered_to_send_is_sent_after_a_yes(self):
+        self.open()
+        self.replies |= {"glue is dry": "Shall I tell Paper Mill to start?", "Yes": 'send("Paper Mill", "Start.")'}
+        await self.ask("The glue is dry.")
+        await self.ask("Yes.")
+        self.assertEqual([arguments["text"] for arguments in self.arguments("send_instruction")], ["Start."])
+
+    async def test_an_option_that_dory_makes_up_is_not_answered(self):
+        await self.heard_question(QUESTION)
+        self.replies["stickier"] = 'answer("Paper Mill", "Tape")'
+        await self.ask("Whatever is stickier.")
+        self.assertEqual(self.changes(), [])
+        self.assertIn(QUESTION["request"], self.helpers.spoken[-1])
+
     async def test_a_question_they_name_is_answered(self):
         self.open(QUESTION, OTHER, **CHAT)
         self.replies["Answer Seed"] = 'answer("Seed Sorter", "Yes")'

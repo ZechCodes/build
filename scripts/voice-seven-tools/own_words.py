@@ -6,6 +6,10 @@ becomes "you".
 """
 import difflib, re
 
+from build_side import folded
+from needle_words import figures
+from questions import telling
+
 WORD = re.compile(r"[\w#]+(?:['’-]\w+)*")
 USER = ("i", "me", "my", "mine", "myself", "i'm", "i've", "i'll", "i'd", "am", "was")
 READER = ("you", "you", "your", "yours", "yourself", "you're", "you've", "you'll", "you'd", "are", "were")
@@ -45,3 +49,28 @@ def own_words(text, words):
             new = said if plain(said) == new else new
             text = text[:one.start()] + (new[0].upper() + new[1:] if one[0][0].isupper() else new) + text[one.end():]
     return text
+
+
+YES = re.compile(r"\b(?:yes|yeah|yep|yup|sure|okay|ok|go ahead|go for it|do it|do that|please do|right|correct|exactly|fine|of course|absolutely|definitely)\b", re.I)
+NO = re.compile(r"\b(?:no|nope|nah|not|don't|do not|never|stop)\b", re.I)
+RULED_OUT = re.compile(r"\bnot (?:the |a |an )?[\w'-]+", re.I)
+STEM = 5   # Two words are taken for one if they begin with the same letters: "merging" and "merge".
+
+
+def is_same(one, other):
+    size = min(len(one), len(other))
+    return one == other or size > 2 and one[:min(STEM, size)] == other[:min(STEM, size)]
+
+
+def speaks_of(text, words):
+    """Did the user say any of it, or agree to it?"""
+    return bool(YES.search(words)) or any(is_same(one, other) for one in telling(text) for other in telling(words))
+
+
+def theirs(text, words):
+    """Does what is sent for the user consist of their own words? At least half of those that say something must be."""
+    text, words = figures(folded(text)), figures(folded(words))
+    for answer in (YES, NO):
+        if re.fullmatch(rf"\W*(?:{answer.pattern})\W*", text, re.I): return bool(answer.search(words))
+    written, said = telling(text), telling(RULED_OUT.sub(" ", words) if len(text.split()) <= STEM else words)
+    return sum(any(is_same(one, other) for other in said) for one in written) * 2 >= len(written)

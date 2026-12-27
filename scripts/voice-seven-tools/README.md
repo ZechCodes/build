@@ -31,7 +31,8 @@ work as they do today.
 - `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question
   that is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for. `chosen.py`
   remembers which of several agents with the same name the user meant, and `own_words.py` keeps "I" and "you" in a message as
-  they said it.
+  they said it, and tells whether what Dory wants to send is theirs at all. An answer must be a choice or their own words; a message
+  may say it differently, but nothing goes out that they neither asked for, said nor agreed to.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox. `helpers.py` starts and watches the helpers.
 - `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
 

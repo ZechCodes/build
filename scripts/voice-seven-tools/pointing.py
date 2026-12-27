@@ -3,14 +3,16 @@
 The words go to Build with the ID of what was open when they began to speak. A message goes to the open chat only if they said so or
 were just talking about it, and an answer goes to a question only if they named it or have just heard it.
 """
-import json, time
+import json, re, time
 
 import whom
 from build_side import letters
 from dory_calls import written
 from dory_memory import plain
+from dory_words import wants_change
 from on_screen import HERE, THIS, OnScreen, asks_status, asks_what_goes_on, asks_what_this_is
-from questions import Questions
+from own_words import speaks_of, theirs
+from questions import BY_PLACE, Questions, picked
 
 LATELY = 30.0   # Seconds that something which voice has said is still what the user's words are about.
 NAMES = {"read": "name", "open": "name", "send_message": "agent", "create_task": "project"}
@@ -18,6 +20,10 @@ ABOUT = {("send_message", "agent"), ("create_task", "task"), ("submit_verdict", 
 WHO = {"agent": "Which agent do you mean?", "task": "Which task do you mean?", "workspace": "Which workspace do you mean?", "project": "Which project do you mean?"}
 NOT_SAID_WHO = plain({"error": "not_asked", "hint": "Nothing was sent, because the user did not say who it is for. That its chat is open does not mean that. Ask them who they mean."})
 CUT = plain({"error": "request_cut_short", "hint": "Nothing was answered, because you have only been given a part of that question. Read it first, tell the user what it asks, then wait for their answer."})
+
+# "Get Mira to hurry up" asks for a message as "tell" does.
+PASS_ON = re.compile(r"(?:^|[,.!?;]|\b(?:please|and|then|can you|could you|to|just))\W*(?:get|have|remind|inform|notify|warn|ping|text|write|pass|forward|relay|reply|respond|repeat) \w", re.I)
+NOT_THEIR_WORDS = plain({"error": "not_asked", "hint": "Nothing was sent, because the user did not say that. Never make up a message or an answer for them. Ask what they want, in one short question."})
 
 
 def not_answered(question):
@@ -53,7 +59,7 @@ class Pointing:
 
     async def show(self, r):
         """Puts what is on screen before the user's words."""
-        r.said = self.voice.said() if time.monotonic() - self.voice.ended_at < LATELY else ""
+        r.said, r.just_said = (self.voice.said(), self.voice.said(last=True)) if time.monotonic() - self.voice.ended_at < LATELY else ("", "")
         r.screen = await self.screen.ready()
         if not r.screen: return
         self.side.names.update(r.screen.names)
@@ -62,15 +68,26 @@ class Pointing:
 
     # Without asking Dory
     def about_screen(self, r):
-        return self.answer_heard(r) or r.screen and (self.describe(r) or self.read_shown(r) or self.not_shown(r))
+        return self.one_of_the_list(r) or self.answer_heard(r) or r.screen and (self.describe(r) or self.read_shown(r) or self.not_shown(r))
 
     def describe(self, r):
         nothing = asks_what_goes_on(r.text) and not r.screen.in_front()
         return self.say_itself(r, r.screen.described()) if nothing or asks_what_this_is(r.text) else None
 
+    def one_of_the_list(self, r):
+        """ "The first one" after several waiting questions were listed picks a question, not an answer. It is read out, so that they can answer it."""
+        last = [call.outcome for call in self.memory.calls if call.request is not r and call.outcome and self.just_before(call)] if r.said else []
+        listed = [self.questions.known[row["id"]] for found in last for row in found.get("rows") or [] if row.get("id") in self.questions.known]
+        question, meant = picked(r.text, listed), self.meant_question(r)
+        if not question or meant and not BY_PLACE.search(r.text.lower()): return None
+        self.note("one_of_a_list", listed=len(listed))
+        return self.say_itself(r, question.aloud())
+
+    def meant_question(self, r): return self.questions.meant(r.text, r.just_said) or self.questions.meant(r.text, r.said)
+
     def answer_heard(self, r):
         """ "The second one" right after a question was read out, or the question named with its answer."""
-        question = self.questions.meant(r.text, r.said)
+        question = self.meant_question(r)
         option = question and question.may_be_answered(r.said) and question.chosen(r.text)
         if not question and (question := self.questions.may_be_meant(r.text, r.said)): return self.say_itself(r, question.aloud())
         if not option or question.choose != "one": return None
@@ -147,14 +164,31 @@ class Pointing:
         """An answer is the user's only if they clearly mean that question."""
         if call.name != "answer_request" or call.instead: return
         name = str(call.arguments.get("name", ""))
-        written_for, meant = self.questions.called(name), self.questions.meant(r.text, r.said)
+        written_for, meant = self.questions.called(name), self.meant_question(r)
         if not written_for and not meant: return   # Voice wasn't given it, so Build will refuse the answer.
         question = meant if written_for in (None, meant) else None
         asked = meant or written_for
+        answer = str(call.arguments.get("answer", ""))
+        answer = question and (question.chosen(r.text) or theirs(answer, r.text) and (question.option(answer) or answer))
         if asked.cut: call.instead = CUT
-        elif not question or not question.may_be_answered(r.said): call.instead, r.to_ask = not_answered(asked), asked
-        else: call.arguments = {"name": question.id, "answer": question.chosen(r.text) or question.option(str(call.arguments.get("answer", ""))) or call.arguments.get("answer", "")}
+        elif not answer or not question.may_be_answered(r.said): call.instead, r.to_ask = not_answered(asked), asked
+        else: call.arguments = {"name": question.id, "answer": answer}
         self.note("answer", meant=bool(question), cut=bool(question and question.cut))
+
+    def by_words(self, r, call):
+        """A message is only sent if the user asked for one, said what is in it, or agreed to what voice offered."""
+        text = str(call.arguments.get("message", ""))
+        if call.name != "send_message" or call.instead or wants_change(r.text) or PASS_ON.search(r.text) or self.is_theirs(r, text): return
+        question = next((one for one in self.questions.known.values() if one.was_read(text)), None)
+        call.instead, r.to_ask = not_answered(question) if question else NOT_THEIR_WORDS, question
+        self.note("not_their_words", question=bool(question))
+
+    def is_theirs(self, r, text):
+        """What they asked to be sent before may be sent again. In an answer, "them" and "it" may stand for what the conversation is about."""
+        sent = [one for one in self.memory.calls if one.name == "send_message" and one.request is not r and one.outcome and "error" not in one.outcome]
+        if any(one.arguments.get("message") == text for one in sent): return True
+        if not r.answers: return theirs(text, r.text)
+        return theirs(text, f"{r.text} {r.before}") or speaks_of(text, r.text) and theirs(text, f"{r.text} {r.before} {r.said}")
 
     def ask_first(self, r, reply, calls):
         """The user may not mean the question that Dory was going to answer. It is read out, so that their next words can."""

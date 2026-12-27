@@ -92,7 +92,7 @@ class Request:
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
         self.tried = False           # Dory has called something other than `say`, readable or not.
-        self.screen, self.said = None, ""   # What was on screen, and what voice had just said.
+        self.screen, self.said, self.just_said = None, "", ""   # What was on screen, and what voice had just said.
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
@@ -680,7 +680,9 @@ class DoryMode(Pointing, Chosen):
     def say(self, r, text, reply=None):
         async def gate():
             while not self.may_speak(r): await asyncio.sleep(TICK / 2)
-        return self.voice.say(text, reply, gate, lambda heard_at: self.sounded(r, heard_at))
+        saying = self.voice.say(text, reply, gate, lambda heard_at: self.sounded(r, heard_at))
+        saying.request = r
+        return saying
 
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
@@ -722,7 +724,7 @@ class DoryMode(Pointing, Chosen):
             for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.only_the_message): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
-            for put_right in (self.by_screen, self.by_question): put_right(r, call)   # The IDs aren't for Dory.
+            for put_right in (self.by_screen, self.by_question, self.by_words): put_right(r, call)   # The IDs aren't for Dory.
         self.memory.calls.append(call)
         reply.lines.append(call.line)
         if call.instead: pass

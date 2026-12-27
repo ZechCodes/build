@@ -14,6 +14,7 @@ class Saying:
     def __init__(self, text, sound, message=None, gate=None, first=None):
         self.text, self.sound, self.message, self.gate, self.first = text, sound, message, gate, first
         self.turn, self.at, self.whole = None, 0, False
+        self.request = None   # What the user asked that this belongs to.
 
     def heard(self, turn, samples):
         """The words of this sentence that were heard when `samples` of `turn` were."""
@@ -41,11 +42,11 @@ class Voice:
     @property
     def busy(self): return bool(self.line.turn or self.waiting or self.now)
 
-    def said(self):
-        """What has been said lately, up to the words that are being played."""
+    def said(self, last=False):
+        """What has been said lately, up to the words that are being played. `last`: only for the last request that got a reply."""
         turn = self.line.turn
         samples = turn and turn.samples - max(0.0, self.line.left() - SOON) * RATE
-        return " ".join(saying.heard(turn, samples) if turn else saying.text for saying in self.lately)
+        return " ".join(saying.heard(turn, samples) if turn else saying.text for saying in self.lately if not last or saying.request is self.lately[-1].request)
 
     @property
     def to_say(self): return any(saying.text for saying in (self.now, *self.waiting) if saying)

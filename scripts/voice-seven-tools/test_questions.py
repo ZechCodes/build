@@ -1,7 +1,7 @@
 """Whether what the user said answers a question on screen. All names are made up."""
 import unittest
 
-from questions import Question, Questions, short
+from questions import Question, Questions, picked, short
 
 RETRY = {"id": "request-1", "asked_by": "Paper Mill", "about": "#42 Retry uploads", "request": "How often should a failed upload be retried?", "options": ["Three times", "Five times"], "choose": "one"}
 MERGE = {"id": "request-2", "asked_by": "Shop builder", "about": "#7 New basket", "request": "Should I merge the basket change into main now?"}
@@ -99,6 +99,19 @@ class QuestionsTest(unittest.TestCase):
         self.assertFalse(self.questions.called("Shop builder").cut)
         self.questions.show([Question(cut)])
         self.assertFalse(self.questions.called("Shop builder").cut)
+
+    def test_after_a_list_the_user_picks_a_question_by_place_or_by_its_words(self):
+        listed = [Question(RETRY), Question(MERGE)]
+        for words, said in (("The first one.", "request-1"), ("Okay, the second one.", "request-2"), ("What about the last one?", "request-2"), ("The one about the basket.", "request-2"),
+                            ("Shop builder's.", "request-2"), ("Tell me more about the upload.", "request-1"), ("Three times.", "request-1"),
+                            ("Yes.", None), ("The third one.", None), ("Open the first one.", None), ("What's the weather?", None), ("The main question.", "request-2")):
+            found = picked(words, listed)
+            self.assertEqual(found and found.id, said, words)
+        self.assertIsNone(picked("The first one.", listed[:1]))
+
+    def test_yes_and_no_answer_a_question_without_options(self):
+        merge = Question(MERGE)
+        self.assertEqual([merge.chosen(words) for words in ("Yes.", "No, thanks.", "Yes, but wait for the tests.", "Maybe.")], ["Yes", "No", None, None])
 
     def test_rows_of_the_older_app(self):
         question = Question({"id": "request-3", "name": "Retry uploads", "number": 42, "request": "Now?", "options": ["Yes", "No"]})

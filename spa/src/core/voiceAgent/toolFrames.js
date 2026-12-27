@@ -8,8 +8,8 @@ const callKind = "response.function_call_arguments.done";
 const retireKind = "build.call_retired";
 const tooLongKind = "build.results_too_long";
 const invalid = () => { throw new Error("protocol"); };
-/** The bridge cancels a call only when it hears the user speak. The app's own
- * "cancelled" means the session ended, so speech gets its own name here. */
+/** The bridge cancels a call when it hears the user speak or the model withdraws
+ * it. The app's own "cancelled" means the session ended, so this gets its own name. */
 const reasons = new Map([["cancelled", "interrupted"], ["expired", "expired"]]);
 
 export const toolFrame = (frame) => frame.kind === callKind || frame.kind === retireKind || frame.kind === tooLongKind;
@@ -39,23 +39,34 @@ function outputOf(value) {
 }
 
 /** The dispatcher budgets work. The bridge retires calls when their provider
- * lifetime ends. Keep the one wire reply available until the tool finishes. */
+ * lifetime ends. Keep the one wire reply available until the tool finishes: a
+ * withdrawn call still says how it ended, because it may have been too late. */
 export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live }) {
   const offered = new Set((tools ?? []).map(({ name }) => name));
   const seen = new Set();
   const pending = new Set();
+  const withdrawn = new Set();
 
   function retire(callId, reason) {
-    if (pending.delete(callId)) onToolRetired?.(callId, reason);
+    if (!pending.delete(callId)) return;
+    if (reason === "interrupted") withdrawn.add(callId);
+    onToolRetired?.(callId, reason);
   }
+
+  function drop(callId) {
+    withdrawn.delete(callId);
+    retire(callId, "cancelled");
+  }
+
+  const owesAnswer = (callId) => pending.delete(callId) || withdrawn.delete(callId);
 
   /** `onToolCall` returns undefined when it ended the turn instead of answering. */
   async function dispatch(call, send) {
     let value;
     try { value = await onToolCall?.(call); }
     catch { value = { status: "error", code: "tool_failed" }; }
-    if (value === undefined) return retire(call.id, "cancelled");
-    if (!live() || !pending.delete(call.id)) return;
+    if (value === undefined) return drop(call.id);
+    if (!live() || !owesAnswer(call.id)) return;
     send({ kind: "conversation.item.create", item: {
       type: "function_call_output", call_id: call.id, output: outputOf(value),
     } });
@@ -80,7 +91,7 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTo
   }
 
   function close() {
-    for (const callId of pending) retire(callId, "cancelled");
+    for (const callId of [...pending, ...withdrawn]) drop(callId);
   }
 
   return { receive, close };

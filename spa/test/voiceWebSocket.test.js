@@ -547,6 +547,8 @@ describe("Voice announcements", () => {
 });
 
 describe("Voice tool frames", () => {
+  const settled = () => new Promise((resolve) => { setTimeout(resolve); });
+
   it.each(["unprompted", "incomplete"])("tells the dispatcher which calls are marked %s", async (mark) => {
     const onToolCall = vi.fn(async () => ({ ok: true }));
     const f = fixture({ tools: tools.definitions, onToolCall });
@@ -574,21 +576,69 @@ describe("Voice tool frames", () => {
     stream.close();
   });
 
-  it.each([
-    ["cancelled", "interrupted"], ["expired", "expired"],
-  ])("invalidates a pending call the bridge reports as %s before its result returns", async (reason, told) => {
+  it("invalidates a pending call the bridge reports as expired before its result returns", async () => {
     const answer = Promise.withResolvers();
     const onToolRetired = vi.fn();
     const f = fixture({ tools: tools.definitions, onToolCall: () => answer.promise, onToolRetired });
     const stream = await handshake(f);
     f.socket.receive(frame(1, tools.call));
-    f.socket.receive(frame(2, { ...tools.retired, reason }));
+    f.socket.receive(frame(2, { ...tools.retired, reason: "expired" }));
     answer.resolve({ tasks: [] });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", told);
+    await settled();
+    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", "expired");
     expect(f.socket.sent).toEqual([]);
     stream.close();
+  });
+
+  describe("withdrawn by the bridge", () => {
+    async function withdrawable() {
+      const answer = Promise.withResolvers();
+      const onToolRetired = vi.fn();
+      const f = fixture({ tools: tools.definitions, onToolCall: () => answer.promise, onToolRetired });
+      const stream = await handshake(f);
+      f.socket.receive(frame(1, tools.call));
+      return { ...f, answer, onToolRetired, stream };
+    }
+
+    it("says once how the call ended, however often it is withdrawn", async () => {
+      const { answer, onEnd, onToolRetired, socket, stream } = await withdrawable();
+      socket.receive(frame(2, tools.retired));
+      expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", "interrupted");
+      expect(socket.sent).toEqual([]);
+      socket.receive(frame(3, tools.retired));
+      answer.resolve({ tasks: [] });
+      await settled();
+      socket.receive(frame(4, tools.retired));
+      await settled();
+      expect(onToolRetired).toHaveBeenCalledOnce();
+      expect(socket.sent).toEqual([frame(0, tools.result)]);
+      expect(onEnd).not.toHaveBeenCalled();
+      stream.close();
+    });
+
+    it("sends nothing more for a call that was answered already", async () => {
+      const { answer, onToolRetired, socket, stream } = await withdrawable();
+      answer.resolve({ tasks: [] });
+      await settled();
+      socket.receive(frame(2, tools.retired));
+      await settled();
+      expect(onToolRetired).not.toHaveBeenCalled();
+      expect(socket.sent).toEqual([frame(0, tools.result)]);
+      stream.close();
+    });
+
+    it.each([
+      ["its turn was ended", ({ answer }) => answer.resolve(undefined)],
+      ["the session ended", ({ answer, stream }) => { stream.close(); answer.resolve({ tasks: [] }); }],
+    ])("sends nothing once %s", async (_when, end) => {
+      const call = await withdrawable();
+      call.socket.receive(frame(2, tools.retired));
+      end(call);
+      await settled();
+      expect(call.socket.sent).toEqual([]);
+      expect(call.onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", "interrupted");
+      call.stream.close();
+    });
   });
 
   it("never reports the end of the session as an interruption", async () => {

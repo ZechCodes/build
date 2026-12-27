@@ -1,4 +1,4 @@
-import { LATE_CHANGE } from "./lateChange.js";
+import { howItEnded } from "./lateChange.js";
 import { onItsOwn } from "./listAnswers.js";
 import { createReplyRooms } from "./replyRoom.js";
 
@@ -88,9 +88,8 @@ export function createToolDispatch({ handler, tools, startingMap, signal, isLive
     pending.set(call.id, lifetime);
     const room = rooms.open(call.responseId ?? call.id);
     const controls = callControls(lifetime, { isLive, isHeld, onApproved, room }, call.remainingMs ?? 12_000);
-    const cutShort = () => controls.wasSent() ? LATE_CHANGE : { error: lifetime.signal.reason ?? "cancelled" };
     const cancelled = Promise.withResolvers();
-    lifetime.signal.addEventListener("abort", () => cancelled.resolve(cutShort()), { once: true });
+    lifetime.signal.addEventListener("abort", cancelled.resolve, { once: true });
     const work = async () => {
       try {
         return await handler(call, controls);
@@ -98,10 +97,15 @@ export function createToolDispatch({ handler, tools, startingMap, signal, isLive
         return { error: "failed" };
       }
     };
+    const cutShort = (result) => {
+      const reason = lifetime.signal.reason ?? "cancelled";
+      return controls.wasSent() ? howItEnded(reason, result) : { error: reason };
+    };
     let answer;
     try {
-      const result = await Promise.race([work(), cancelled.promise]);
-      answer = controls.isCurrent() ? result : cutShort();
+      const result = work();
+      const finished = await Promise.race([result, cancelled.promise]);
+      answer = controls.isCurrent() ? finished : await cutShort(result);
       return answer;
     } finally {
       room.close(answer);

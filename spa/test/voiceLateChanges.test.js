@@ -102,6 +102,56 @@ it.each(kinds)("tells the model %s may have been made when the user holds voice,
   await vi.waitFor(() => expect(notices()).toEqual([expect.stringMatching(done)]));
 });
 
+/** The model withdraws a call, for one because the user said "never mind". It
+ * hears whether that was in time. */
+it.each(kinds)("tells the model %s was made when it is withdrawn too late", async (kind) => {
+  const { answer, approve, done, made, server, slow, tools } = await started(kind);
+  await approve?.();
+  await slow.asked;
+  tools.retired("interrupted");
+  slow.release();
+  const outcome = await answer;
+  expect(outcome).not.toHaveProperty("error");
+  expect(outcome.status).toMatch(/^(?:answered|filed|sent|verdict_sent)$/u);
+  expect(made(server)).toHaveLength(1);
+  await vi.waitFor(() => expect(notices()).toEqual([expect.stringMatching(done)]));
+});
+
+it.each(kinds)("doesn't keep the model waiting for how %s ended once it is withdrawn", async (kind) => {
+  const { answer, approve, slow, tools } = await started(kind);
+  await approve?.();
+  await slow.asked;
+  const withdrawnAt = performance.now();
+  tools.retired("interrupted");
+  await expect(answer).resolves.toEqual(mayHaveHappened);
+  expect(performance.now() - withdrawnAt).toBeLessThan(2_000);
+  slow.release();
+});
+
+it.each([
+  ["is lost", lostReply],
+  ["is a refusal", Object.assign(new Error("No."), { error_code: "invalid_params" })],
+])("says a withdrawn change may have been made when its reply %s", async (_how, lost) => {
+  const { answer, slow, tools } = await started("an answer to an alert");
+  await slow.asked;
+  tools.retired("interrupted");
+  slow.release({ lost });
+  await expect(answer).resolves.toEqual(mayHaveHappened);
+});
+
+it("never makes a change that was withdrawn while its question was open", async () => {
+  voiceSettings().permissions.answer = "ask";
+  const { answer, server, tools } = await started("an answer to an alert");
+  await dialog("#voice-action-scrim");
+  const button = document.querySelector("#voice-action-scrim [data-voice-choice]");
+  tools.retired("interrupted");
+  button.click();
+  await expect(answer).resolves.toEqual({ error: "interrupted" });
+  await vi.waitFor(() => expect(document.querySelector("#voice-action-scrim")).toBeNull());
+  await settled();
+  expect(server.answers).toEqual([]);
+});
+
 /** Something Build reads before it makes each change. */
 const EARLIER_READ = {
   "an answer on an older bridge": { slowMethod: "tasks.get" },

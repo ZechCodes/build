@@ -195,6 +195,13 @@ def slim(row):
     return {key: value for key, value in row.items() if key not in NOT_TO_NAME and not (key == "environment" and "project" in row)}
 
 
+def at_rest(row):
+    """A row that doesn't make the task of an idle agent look like what it is doing. Dory said both in one breath."""
+    if row.get("status") != "idle" or "task" not in row:
+        return row
+    return {**{key: value for key, value in row.items() if key != "task"}, "status": f"idle and not working on its task, which is {row['task']}"}
+
+
 def whole_list(answer):
     """All that was found of a list that the user wants all of."""
     rows = answer["rows"][:MOST_OF_ALL]
@@ -225,6 +232,7 @@ def brief(answer, offset=0, whole=False):
     answer = dict(answer)
     if answer.get("rows"):
         answer = shared_places(whole_list(answer) if whole else cut_rows(answer, offset))
+        answer["rows"] = [at_rest(row) for row in answer["rows"]]
     for key in ("comments", "messages"):
         if key in answer:
             answer[key] = answer[key][-MOST_TEXTS:]

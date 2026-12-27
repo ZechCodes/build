@@ -267,6 +267,13 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         result = await self.side.do("search", {"kind": "agent", "offset": 20})
         self.assertEqual((len(result["rows"]), "next_offset" in result, result["note"]), (25, False, "Attic is offline."))
 
+    async def test_the_task_of_an_idle_agent_is_not_what_it_is_doing(self):
+        self.answers = {"list_agents": [found(row("agent-1111", "Fixer", status="idle", task="#2 Gate"), row("agent-2222", "Tester", status="working", task="#3 Fence"),
+                                              row("agent-3333", "Helper", status="idle"))]}
+        rows = (await self.side.do("search", {"kind": "agent"}))["rows"]
+        self.assertEqual([(row["status"], row.get("task")) for row in rows],
+                         [("idle and not working on its task, which is #2 Gate", None), ("working", "#3 Fence"), ("idle", None)])
+
     async def test_requests_are_never_cut(self):
         self.answers = {"list_requests": [found(*(row(f"request-{n:04}", "A", request="May I?") for n in range(12)))]}
         self.assertEqual(len((await self.side.do("search", {"kind": "request"}))["rows"]), 12)

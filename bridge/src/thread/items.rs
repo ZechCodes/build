@@ -670,6 +670,10 @@ pub struct ThreadMessage {
     /// about it. Boxed for the reason `from_task` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_notice: Option<Box<TaskNotice>>,
+    /// Exact passages Build included in an alert or a quoted reply. A plain
+    /// task notice has none. Retain them across restart for late delivery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comment_sources: Vec<CommentSource>,
     /// Client mutation whose durable delivery owns this reviewer message.
     /// Managed messages are read through that exact operation and never by
     /// the legacy catch-all unread mailbox.
@@ -791,6 +795,13 @@ pub struct ThreadMessage {
     /// Neither the record nor the wire carries it.
     #[serde(skip)]
     pub wake: Option<NoticeWake>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentSource {
+    pub task_id: String,
+    pub comment_id: String,
+    pub bytes: std::ops::Range<usize>,
 }
 
 /// Whom a notice from Build wakes, and how soon.
@@ -1868,11 +1879,11 @@ pub(super) const EXCERPT_MAX_CHARS: usize = 200;
 
 /// One line of the item, centred on what was asked for when that is somewhere
 /// in the middle of a long body.
-pub(super) fn excerpt_around(text: &str, needle: Option<&str>) -> String {
+pub(super) fn excerpt_around(text: &str, needle: Option<&str>) -> (String, std::ops::Range<usize>) {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let characters: Vec<char> = flat.chars().collect();
     if characters.len() <= EXCERPT_MAX_CHARS {
-        return flat;
+        return (flat, 0..characters.len());
     }
     let lowered = flat.to_lowercase();
     let match_start = needle
@@ -1890,7 +1901,7 @@ pub(super) fn excerpt_around(text: &str, needle: Option<&str>) -> String {
     if end < characters.len() {
         excerpt.push('…');
     }
-    excerpt
+    (excerpt, start..end)
 }
 
 impl Default for AgentIdentity {

@@ -90,14 +90,14 @@ export const settled = (page) => page.evaluate(() => Promise.all(document.getAni
 
 /** The task `name` ("chat" or "page") on `page`, its messages painted and the
  *  reader at the last one. */
-export async function mountPendingTask(page, basePath, name, { cold = false } = {}) {
+export async function mountPendingTask(page, basePath, name, { cold = false, initial = record } = {}) {
   const { html, host, row, styles } = SURFACES[name];
   page.setDefaultTimeout(5000);
   await mountLayout(page, html, { basePath, styles: styles(basePath) });
   await loadBrowserModules(page, { chat: "src/core/taskChat.js", taskPage: "src/core/trackerTaskPage.js", tracker: "src/core/trackerCache.js",
-    devices: "src/core/deviceContexts.js", drafts: "src/core/taskCommentDraft.js", store: "src/core/localUiStore.js" }, basePath);
-  await page.evaluate(stand, { record, name, host, row, cold });
-  await page.locator(row).nth(13).waitFor();
+    receipts: "src/core/commentReadCache.js", devices: "src/core/deviceContexts.js", drafts: "src/core/taskCommentDraft.js", store: "src/core/localUiStore.js" }, basePath);
+  await page.evaluate(stand, { record: initial, name, host, row, cold });
+  await page.locator(row).nth(initial.timeline.length - 1).waitFor();
   if (cold) return;
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(readToEnd);

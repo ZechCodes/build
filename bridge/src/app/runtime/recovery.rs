@@ -353,6 +353,8 @@ impl AppState {
             operations,
         } = stored;
         self.board.attention_mut().replace_entries(attention);
+        self.comment_reads =
+            crate::app::comment_reads::CommentReads::start(store.clone(), self.changes())?;
         self.store = Some(store);
         self.recover_project_deletions()?;
         self.board.replace_archived(

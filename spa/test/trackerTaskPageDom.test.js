@@ -44,6 +44,7 @@ vi.mock("../src/core/changeEvents.js", () => ({
     const named = RETIRED.filter((option) => option in registration);
     if (named.length) throw new TypeError(`watchChanges does not poll: remove ${named.join(", ")}`);
     const watcher = { ...registration, disposed: false };
+    if (typeof watcher.kinds === "function") watcher.kinds = watcher.kinds();
     watchers.push(watcher);
     return { dispose: () => { watcher.disposed = true; } };
   },
@@ -2312,6 +2313,15 @@ describe("work-task review entry", () => {
     expect(request.getAttribute("aria-label")).toBe("Request review from @wire-facade");
     expect(host.querySelector(".task-work-review-hint")).toBeNull();
   });
+});
+
+it("requests a new snapshot for an open task on a truncated push", async () => {
+  durable.owns = true;
+  await mount();
+  durable.wake.mockClear();
+  watchers.at(-1).onChanges([{ entity_id: "proj-1", tasks: { task_ids: [], truncated: true } }]);
+  await vi.waitFor(() => expect(durable.wake).toHaveBeenCalledWith("dev-1", expect.any(Function), ["task-1"]));
+  expect(listed("tasks.get")).toHaveLength(0);
 });
 
 it("durable ownership registers detail and prevents the legacy detail writer", async () => {

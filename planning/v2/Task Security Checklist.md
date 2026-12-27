@@ -3,6 +3,15 @@
 **Status:** 130/130 (13/13 controls verified)
 **Verified:** 2026-07-30; rows 11–13 2026-11-30 (#1218, #1220, #1222)
 
+Comment read receipts (#713) use the authenticated agent identity and
+the final successful result or confirmed message. The worker checks task
+membership of each comment and excludes its author. Only recorded audiences
+can grow. The device receives IDs, display names and times through existing
+task reads and project subscriptions. Patches carry no comment bodies,
+attachments or secrets. The cache checks device, project and task before
+merging. Regression cases cover denied sessions, failed output, incomplete
+quotes, wrong-task IDs, repeated reads and legacy rows.
+
 Task body checklist edits re-verified 2026-10-03 (#347): the SPA uses the existing
 authenticated `tasks.update` body write with optional `expected_body_hash`,
 announced by `tasks.bodyPrecondition` in wire 3.10.0. Every checklist tick sends

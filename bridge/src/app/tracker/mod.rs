@@ -212,6 +212,16 @@ impl AppState {
             .tasks_get(self.tracker_store()?, params)
     }
 
+    /// Mutation replies need the task's facts, but never the app's per-comment
+    /// reader lists. An agent assignment can return the entire timeline.
+    pub(crate) fn task_write_detail(&self, task_id: &str) -> Result<Value, String> {
+        self.task_read_context().whole_task(
+            self.tracker_store()?,
+            &json!({"task_id":task_id}),
+            false,
+        )
+    }
+
     /// Give a task filed before `done_at` existed the one its timeline
     /// says, and keep it, so the next write carries it too.
     fn backfill_done_at(

@@ -9,6 +9,7 @@
 //
 // Pure: HTML in, no DOM.
 
+import { commentStampHtml } from "./taskReadReceipts.js";
 import { commentReplyHtml } from "./taskCommentReplies.js";
 import { commentReplyButtonHtml, commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
@@ -153,7 +154,7 @@ function speakerHeadHtml(actor, context, saidHtml) {
   </div>`;
 }
 const commentHeadHtml = (item, context) => speakerHeadHtml(item.actor, context,
-  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}${commentReplyButtonHtml(item.row, context)}`);
+  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : commentStampHtml(item.row, chatTimeHtml(item.row.at, context.now), context.domId)}${commentCopyButtonHtml(item.row)}${commentReplyButtonHtml(item.row, context)}`);
 
 /** The day as well as the time once it was filed before today: no day line
  *  stands above the task's message to say it. */

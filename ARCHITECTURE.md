@@ -2313,6 +2313,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.79.0 adds optional publishing folder information to `project.library`
   and `project.page`, plus source files on `project.page` (#721). Pages
   use the existing file operations. The operation list is unchanged.
+  3.78.0 adds `tasks.commentReads` (#713) for optional comment readers
+  and the `comment_reads` subscription kind. See [Comment read receipts](#comment-read-receipts).
   3.77.0 adds the optional `project.delete_preview` read and a `confirmation`
   on `project.delete` behind `projects.deletePreview` (#697). The opening lists 219 operations.
   3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`
@@ -5636,6 +5638,53 @@ outcomes in both full and compact reads. The board and list use one status
 selector with preserved saved choices. A current bridge's transient attention
 flag includes review notices and applies the reopening cutoff before the SPA
 decides what belongs in Needs you.
+
+### Comment read receipts
+
+Wire 3.78.0 (`tasks.commentReads`, #713) adds optional `readers` to
+device comment projections. Each row holds `agent_id`, the saved display
+`name` and a nullable RFC 3339 `read_at`. A new user or agent comment
+captures its task trackers except the author in the comment transaction.
+`tracker_comment_audiences` distinguishes an empty audience from an old
+comment with no record. The additive migration leaves historical and
+rollback-era comments alone. Reading can add a later agent once. Leaving
+the task or changing a name does not rewrite the snapshot. An unnamed
+coordinator uses the project's bot name at posting or, for a late reader,
+at first read. Device comment replies include the audience. Agent write
+replies and replays omit it.
+
+The bridge counts the first successful handoff of the whole body. The MCP
+socket observes the final result after authorization and pagination. The
+adapter confirms after flushing its answer, dropping evidence on a failed
+write or oversized replacement. Older adapters provide only socket delivery.
+A task read, assignment or retry contributes its returned timeline. A single
+comment read contributes that comment. A reply quote or alert in an agent
+result can contribute its source only if the full text matches. Build marks
+the quoted passage in task replies and alert notices for delivery and for
+bounded conversation search. Native and legacy transports count sent or
+seen messages. A review verdict carries the reason across its message parts.
+The anchor list, bare notices, pending messages and device reads contribute
+nothing.
+
+A per-store worker receives these batches without acquiring the application
+lock. Its last owner drains the queue and joins the worker before the
+store can be reopened. It compares excerpts to stored text, verifies verdict operations and
+upserts first reads in `tracker_comment_readers` with one statement per
+task and agent. Only changed IDs produce a `comment_reads` patch on the
+project subscription, grouped with the reader and task ID. Normal task
+activity, notification, delivery, ordering and unread cursors are untouched.
+The pending buffer falls back to task invalidation above 1,024 IDs.
+
+Task chat and the task page request that kind only when advertised. They
+merge the patch into cached timeline and anchor pages. Overlapping pages
+preserve known first reads. Receipts leave the task revision unchanged,
+so a new session or a truncated task invalidation takes a fresh snapshot
+of affected open task scopes. A follower forwards the affected IDs to the
+lock holder. Ordinary hints continue from the cursor.
+
+Both views reserve room beside the time and
+show a named breakdown on hover, focus or tap. A cached capability
+downgrade hides receipts. Old rows without an audience stay unlabelled.
 
 ### Task reviews
 

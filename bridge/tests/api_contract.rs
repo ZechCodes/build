@@ -1154,7 +1154,7 @@ fn directly_precedes(previous: (u64, u64, u64), current: (u64, u64, u64)) -> boo
 
 /// Minors given to a change that has not landed. Take one off once it has its
 /// manifest. `apiContract.test.js` has the same list.
-const HELD_MINORS: [(u64, u64); 1] = [(3, 78)];
+const HELD_MINORS: [(u64, u64); 0] = [];
 
 /// Whether `current` may serve less than `previous` did: only the first
 /// release of a new major, which is what makes it one. A later patch of it
@@ -2686,7 +2686,10 @@ fn creation_attempt_contracts_are_additive_and_strict() {
 fn project_deletion_preview_is_the_3_77_capability_addition() {
     let before = read_json(&fixtures_root().join("history/verbs-3.76.json"));
     let previous = string_set(&before, "capabilities");
-    let released = string_set(&previous_release_manifest(), "capabilities");
+    let released = string_set(
+        &read_json(&fixtures_root().join("history/verbs-3.77.json")),
+        "capabilities",
+    );
     let added: BTreeSet<_> = released.difference(&previous).map(String::as_str).collect();
     assert_eq!(
         added,
@@ -3595,4 +3598,18 @@ fn live_transcription_is_the_3_74_capability_addition() {
         assert_eq!(fixture["since"], "3.74.0", "{method}");
         assert!(!journal.contains(method));
     }
+}
+
+#[test]
+fn comment_readers_are_the_only_3_78_addition() {
+    let previous = read_json(&fixtures_root().join("history/verbs-3.77.json"));
+    assert_eq!(previous["api_version"], "3.77.0");
+    let mut expected = string_set(&previous, "capabilities");
+    expected.insert("tasks.commentReads".into());
+    let hello = read_json(&fixtures_root().join("v1/session.hello.json"));
+    assert_eq!(string_set(&hello["result"], "capabilities"), expected);
+    let detail = read_json(&fixtures_root().join("v1/tasks.secretDetail.json"));
+    let readers = &detail["result"]["timeline"][1]["readers"];
+    assert!(readers[0]["read_at"].is_string());
+    assert!(readers[1]["read_at"].is_null());
 }

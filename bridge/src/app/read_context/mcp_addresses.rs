@@ -336,6 +336,22 @@ impl McpAddresses {
     }
 }
 
+impl super::ReadContext {
+    #[cfg(unix)]
+    pub(in crate::app) fn comment_reader(&self, agent: &str) -> Option<(String, String)> {
+        let owner = self.addresses.agents.get(agent)?;
+        let project = self.addresses.owners.get(owner)?.project_id.as_ref()?;
+        let name = crate::tracker::CommentReader::display_name(
+            agent,
+            self.addresses
+                .display_name(agent)
+                .or_else(|| self.tasks.coordinator_default(agent)),
+            self.tasks.reader_workspace_name(agent),
+        );
+        Some((project.clone(), name.to_owned()))
+    }
+}
+
 impl AppState {
     pub(in crate::app) fn live_mcp_issued_address(
         &self,

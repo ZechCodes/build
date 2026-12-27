@@ -61,6 +61,7 @@
 // speaks to installs nothing and arms nothing: that machine answers nothing,
 // and nothing below is asked to guess at a shape.
 
+import { applyCommentReads, rememberCommentReadSupport } from "./commentReadCache.js";
 import { pageVisible } from "./visibility.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { greetingVersion, PRE_ALPHA_API_VERSION, selectAdapter, SPA_API_RANGE } from "./bridgeApi/index.js";
@@ -116,7 +117,7 @@ const NO_CAPABILITIES = Object.freeze({
   bodies: Object.freeze({ pages: false, mediaRawPages: false }),
   reviews: NO_REVIEW_SUPPORT,
   tasks: Object.freeze({
-    timelinePaged: false,
+    timelinePaged: false, commentReads: false,
     attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, asks: false,
     listPaged: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, assignProjectAgent: false,
   }),
@@ -819,7 +820,8 @@ function withDefaults(registration, defaults) {
  * about; leaving it out makes the surface one that spans every device.
  *
  * `kinds` names what the surface reads — any of `state`, `thread`, `git`,
- * `files`, `terminals` — and is what the bridge subscribes it to; a surface
+ * `files`, `terminals`, `tasks` — as an array or a getter when the list
+ * depends on the current session's advertised capabilities. A surface
  * that names none asks for no subscription and hears whatever arrives. `mode`
  * is `"realtime"` for a mounted surface or `{ batch_ms: N }` for a background
  * tier, `priority` orders the flush and the pulls it causes, and `scope: "all"`
@@ -853,6 +855,7 @@ export function watchChanges(registration) {
   const watcher = {
     id: `sub-${++watcherSeq}`,
     ...spec,
+    get kinds() { return typeof spec.kinds === "function" ? spec.kinds() : spec.kinds; },
     // Whose events this surface is about, decided once, here: a surface that
     // named a device hears that device, and one that named none spans them all.
     hears: hearsFor(spec.deviceId),
@@ -1042,10 +1045,25 @@ function captureCoverage(watcher, state, id) {
     && state.live.get(id) === wire && current();
 }
 
+// Receipts update the cached timeline directly. Never let an isolated
+// patch reach a watcher as a bare "something moved" invalidation.
+function consumeCommentReads(items, deviceId) {
+  return items.flatMap((item) => {
+    if (!item.comment_reads) return [item];
+    const { comment_reads: batches, ...rest } = item;
+    if (bridgeCapabilities(deviceId).tasks.commentReads && Array.isArray(batches)) {
+      void applyCommentReads(deviceId, item.entity_id, batches);
+    }
+    return Object.keys(rest).some(key => key !== "entity_id") ? [rest] : [];
+  });
+}
+
 function dispatchItems(payload, deviceId) {
-  const list = (Array.isArray(payload.items) ? payload.items.filter(Boolean) : [])
+  const items = (Array.isArray(payload.items) ? payload.items.filter(Boolean) : [])
     .filter((item) => !item.project_source || bridgeCapabilities(deviceId).changes.projectSources);
-  if (!list.length) return false;
+  if (!items.length) return false;
+  const list = consumeCommentReads(items, deviceId);
+  if (!list.length) return true;
   invalidateReverseTaskPages(list, deviceId);
   const boardIsNews = boardItemIsNews(list, bridgeFor(deviceId));
   for (const watcher of audienceFor(payload.subscription_id, deviceId)) {
@@ -1254,6 +1272,7 @@ function rememberGreetingEvidence(deviceId, greeting, adapter, isCurrent, isHist
   const current = () => isCurrent() && bridgeFor(deviceId)?.adapter === adapter;
   void rememberEnvironmentSupport(deviceId, adapter.capabilities, current, greeting.bridge_epoch ?? null);
   void rememberCompactionSupport(deviceId, adapter.capabilities, current);
+  void rememberCommentReadSupport(deviceId, adapter.capabilities, current);
   void rememberSubtaskSupport(deviceId, adapter.capabilities, current);
   void rememberWebhookSupport(deviceId, adapter.capabilities, current);
   void rememberAlertSupport(deviceId, adapter.capabilities, current);

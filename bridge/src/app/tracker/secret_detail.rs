@@ -32,7 +32,8 @@ impl TaskReadContext {
         project: &str,
         params: &Value,
     ) -> Result<Value, String> {
-        let mut detail = self.tasks_get(source, params)?;
+        // The reader list is app metadata. Keep MCP answers at their original size.
+        let mut detail = self.whole_task(source, params, false)?;
         let task_id = detail["task"]["id"].as_str().expect("task ID").to_owned();
         let timeline = detail["timeline"].as_array_mut().expect("task timeline");
         // MCP get_task retains its complete timeline. Each descriptor query

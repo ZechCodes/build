@@ -877,3 +877,6 @@ fn every_list_page_seeks_straight_to_the_rows_it_may_answer() {
         }
     }
 }
+
+#[path = "comment_readers.rs"]
+mod comment_readers;

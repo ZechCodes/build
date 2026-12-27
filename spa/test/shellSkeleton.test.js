@@ -217,7 +217,8 @@ describe("the shell's grid", () => {
     // `transition:none` and not a zero duration: the app's global reduced
     // motion rule sets a .01ms duration with !important, which would leave an
     // outgoing pane visible for a frame.
-    const still = layoutCss.match(/body\.layout-still :is\(([^)]*)\) \{[^}]*\}/);
+    const still = layoutCss.match(/body:is\(\.layout-still, \.panel-loading\) :is\(([^)]*)\) \{[^}]*\}/);
+    expect(still).not.toBeNull();
     expect(still[0]).toMatch(/transition:none !important/);
     const reduced = layoutCss.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/)[0];
     expect(reduced).toMatch(/transition:none !important/);

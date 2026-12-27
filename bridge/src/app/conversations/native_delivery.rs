@@ -42,7 +42,11 @@ impl AgentWrite<'_> {
                 Some("agent session ended before confirming message receipt"),
             )?;
         }
-        self.update_operation_messages(&receipt, status)
+        self.update_operation_messages(&receipt, status)?;
+        if status == MessageDeliveryStatus::Sent {
+            self.delivered_verdict(entity_id, agent_id, token);
+        }
+        Ok(())
     }
 
     /// The SQL status transaction already committed this exact generation.
@@ -172,6 +176,7 @@ impl AppState {
             }
             Ok(serde_json::Value::Null)
         })?;
+        self.delivered_verdict(entity_id, agent_id, operation_id);
         self.consume_task_completion_operation(entity_id, agent_id, operation_id);
         Ok(())
     }

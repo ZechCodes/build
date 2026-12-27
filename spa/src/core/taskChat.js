@@ -39,6 +39,7 @@
 import "../styles/tasks.css";
 import "../styles/chatHead.css";
 import "../styles/taskChat.css";
+import { mountReadReceipts } from "./taskReadReceipts.js";
 import { App } from "../app.js";
 import { isFinished } from "./trackerModel.js";
 import { onDevicesChanged } from "../devices.js";
@@ -68,6 +69,7 @@ import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
 import { watchTaskCommentOutbox } from "./taskCommentOutbox.js";
 import { createTaskChatMessage } from "./taskChatMessage.js";
 import { createTaskChatControls } from "./taskChatControls.js";
+import { commentReadSupport } from "./commentReadCache.js";
 import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
@@ -134,6 +136,7 @@ export function mountTaskChat(host, options) {
   const view = { header: headerOf(options.header), backLabel: options.backLabel || "Back" };
   const openRuns = new Set();
   const dismissingAsks = new Set();
+  const stopReadReceipts = mountReadReceipts(host);
   const visit = createTaskTimelineVisit();
   const shown = options.shown || (() => true);
   // The shell mounts a new chat each time the reader chooses this task. Where
@@ -338,6 +341,7 @@ export function mountTaskChat(host, options) {
     subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask({ detailChanged: true })),
     // A status, priority or label edit shows before the bridge has taken it.
     subscribeCache(taskMetadataEditsAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask({ detailChanged: false })),
+    subscribeCache(commentReadSupport(state.deviceId), () => void repaintTask({ detailChanged: false })),
     subscribeCache(projectColumnsAddress(state.deviceId, state.projectId), () => void paintColumnsFromCache()),
     // The bar's device chip: the list can arrive, or rename, after the chat opens.
     onDevicesChanged(() => paintIdentity(context())),
@@ -377,6 +381,7 @@ export function mountTaskChat(host, options) {
     dispose() {
       if (state.disposed) return;
       state.disposed = true;
+      stopReadReceipts();
       host.removeEventListener("click", onClick);
       stops.forEach((stop) => stop());
       stopPreview();

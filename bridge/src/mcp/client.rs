@@ -67,6 +67,52 @@ fn discovery_reply(path: &str, request: &str) -> Option<DiscoveryReply> {
     serde_json::from_value(super::daemon_action_result(reply).ok()?).ok()
 }
 
+pub(super) struct Forwarded {
+    pub(super) value: Value,
+    pub(super) output: Option<OutputConfirmation>,
+}
+
+impl From<Value> for Forwarded {
+    fn from(value: Value) -> Self {
+        Self {
+            value,
+            output: None,
+        }
+    }
+}
+
+pub(super) struct OutputConfirmation(UnixStream);
+
+impl OutputConfirmation {
+    pub(super) fn flushed(mut self, bytes: usize) {
+        let pi = std::env::var_os("BUILD_PI_MCP_OWNER").is_some();
+        if can_confirm(pi, bytes) {
+            // An older daemon skips blank lines. A failed receipt after
+            // successful stdout delivery must never cause an action retry.
+            let _ = self.0.write_all(b"\n");
+        }
+    }
+}
+
+fn can_confirm(pi: bool, bytes: usize) -> bool {
+    // build-tools.ts checks the complete JSON-RPC frame including newline.
+    !pi || bytes < 8 * 1024 * 1024
+}
+
+pub(super) fn forward(path: &str, mut frame: Value) -> Result<Forwarded, String> {
+    let confirm = super::may_return_comment(&frame["request"]);
+    if confirm {
+        frame["confirm_output"] = json!(true);
+    }
+    let mut stream = UnixStream::connect(path)
+        .map_err(|error| format!("could not reach Build daemon: {error}"))?;
+    let value = request_on_stream(&mut stream, &frame.to_string(), READ_TIMEOUT, REPLY_TIMEOUT)?;
+    Ok(Forwarded {
+        value,
+        output: confirm.then_some(OutputConfirmation(stream)),
+    })
+}
+
 /// Send one action once and wait on that connection for its tool result.
 /// A read deadline is not a failed action: the daemon may already have applied
 /// it. Keep the connection and partial bytes until a complete reply, a terminal

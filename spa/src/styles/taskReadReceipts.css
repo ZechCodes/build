@@ -1,0 +1,47 @@
+/* Keep a few letters beside the avatar. The rest of a long name gives
+   way before the time. Then let "ago" wrap out of the one-line timestamp.
+   Only the shortest time plus the reserved receipt can force a second line. */
+.task-entry-head:has(.task-comment-stamp) .task-comment-author { flex:1 0 64px; max-width:max-content; }
+.task-comment-stamp {
+  display:flex; flex-wrap:wrap; align-items:center; gap:0 6px;
+  font-size:11px; color:var(--secondary); font-variant-numeric:tabular-nums;
+}
+.task-entry-head .task-comment-stamp > .task-when[data-ago] {
+  flex:1 1 min-content; white-space:normal; max-height:1lh; overflow:hidden;
+}
+/* Size to the widest possible count with tabular digits, including 9/10
+   becoming 10/10. The invisible measurement is never a reader label. */
+.task-receipt-slot { display:grid; flex:none; }
+.task-receipt-slot::before {
+  content:"Read " attr(data-capacity) "/" attr(data-capacity);
+  grid-area:1 / 1; visibility:hidden; white-space:nowrap;
+}
+.task-read-receipt {
+  position:relative; grid-area:1 / 1; justify-self:start; color:inherit; background:none; border-radius:3px;
+  border:0; padding:0; text-align:start; font:inherit; cursor:pointer; white-space:nowrap;
+}
+.task-read-receipt:is(:hover, :focus-visible) { color:var(--text); text-decoration:underline; }
+.task-read-receipt:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media (any-pointer:coarse) {
+  .task-read-receipt::before { content:""; position:absolute; inset:-6px -3px; }
+}
+
+.task-reader-list {
+  box-sizing:border-box; padding:12px 14px; width:min(238px, 100vw - 16px); max-height:min(300px, 44dvh);
+  overflow:auto; overscroll-behavior:contain; border:1px solid var(--line2); border-radius:10px;
+  color:var(--text); background:var(--raised); box-shadow:0 4px 18px var(--shadow);
+  font-size:12px; line-height:18px;
+}
+/* Browsers without anchor positioning center the popover in the viewport. */
+@supports (position-area:block-end span-all) {
+  .task-reader-list {
+    position-area:block-end span-all; position-try-fallbacks:flip-block; inset:auto; margin:0;
+    left:clamp(8px, anchor(center) - 119px, 100vw - 246px);
+  }
+}
+.task-reader-list strong { display:block; color:var(--secondary); font-size:11px; font-weight:600; }
+.task-reader-list ul { list-style:none; margin:3px 0 0; padding:0; }
+.task-reader-list ul + strong { margin-top:9px; padding-top:8px; border-top:1px solid var(--line2); }
+.task-reader-list li { display:flex; justify-content:space-between; gap:8px; overflow-wrap:anywhere; }
+.task-reader-list li + li { margin-top:3px; }
+.task-reader-list time { flex:none; color:var(--secondary); font-size:11px; }

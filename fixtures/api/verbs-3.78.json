@@ -1,6 +1,6 @@
 {
-  "api_version": "3.77.0",
-  "commit": "54a6e85a",
+  "api_version": "3.78.0",
+  "commit": "b463749d",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -437,6 +437,7 @@
     "tasks.close",
     "tasks.columns",
     "tasks.comment",
+    "tasks.commentReads",
     "tasks.commentUserMentions",
     "tasks.commentUserNotifies",
     "tasks.context",

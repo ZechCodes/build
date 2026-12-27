@@ -237,6 +237,22 @@
               }
             ]
           }
+        },
+        {
+          "entity_id": "proj-1",
+          "comment_reads": [
+            {
+              "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+              "reader": {
+                "agent_id": "project-01K5ZQ8M4T0J7WQ2R6X3YB9C4A",
+                "name": "build Bot",
+                "read_at": "2026-09-19T10:12:00Z"
+              },
+              "comment_ids": [
+                "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+              ]
+            }
+          ]
         }
       ],
       "bridge_epoch": "88e0bcde-2db2-4f8c-96dd-d8aca78065b6"

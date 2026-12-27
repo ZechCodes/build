@@ -1,5 +1,6 @@
 // The task page, its timeline and the composer, rendered from cached data.
 
+import { commentStampHtml } from "./taskReadReceipts.js";
 import { commentCopyButtonHtml, commentReplyButtonHtml } from "./copyButton.js";
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
@@ -120,7 +121,13 @@ export const taskBodyHtml = (task, context = {}) =>
 export const taskAttachmentsHtml = (attachments, { stateOf } = {}) =>
   attachmentListHtml(attachments, { stateOf, className: "task-page-attachments" });
 
-const whenHtml = (row) => (row.pending ? "<span class=\"task-when\">Sending…</span>" : row.at ? `<span class="task-when" title="${esc(row.at)}">${esc(ageText(row.at))}</span>` : "");
+function whenHtml(row) {
+  if (row.pending) return '<span class="task-when">Sending…</span>';
+  if (!row.at) return "";
+  const age = ageText(row.at);
+  const suffix = row.readers && age.endsWith(" ago") ? " data-ago" : "";
+  return `<span class="task-when" title="${esc(row.at)}"${suffix}>${esc(age)}</span>`;
+}
 
 const reviewVerdictHtml = (opinion, support) => ({
   approve: '<span class="task-review-verdict" data-verdict="approve">Approved</span>',
@@ -157,7 +164,7 @@ const commentDismissButtonHtml = (row, context) => row.askPending && mentionsSta
 const commentHeaderHtml = (row, context) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
     <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
-    ${whenHtml(row)}${commentCopyButtonHtml(row)}${commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
+    ${commentStampHtml(row, whenHtml(row))}${commentCopyButtonHtml(row)}${commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
   </div>`;
 
 /// The id an action line in a conversation lands on: a comment is linked as

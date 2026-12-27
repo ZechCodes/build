@@ -103,6 +103,11 @@ impl AppState {
 }
 
 impl super::read::TaskReadContext {
+    #[cfg(unix)]
+    pub(in crate::app) fn reader_workspace_name(&self, agent: &str) -> Option<&str> {
+        self.identities.live.get(agent)?.workspace_name.as_deref()
+    }
+
     pub(in crate::app) fn coordinator_default(&self, id: &str) -> Option<&str> {
         self.identities.live.get(id)?.coordinator_name.as_deref()
     }

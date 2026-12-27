@@ -82,6 +82,13 @@ describe("palette contrast", () => {
     expect(ratio(theme, "--selected-text", "--selected")).toBeGreaterThanOrEqual(7);
   });
 
+  it.each(themes)("keeps update ink at AA and the fill distinct even in greyscale in %s", (theme) => {
+    expect(tokens[theme]["--update"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(ratio(theme, "--on-update", "--update")).toBeGreaterThanOrEqual(4.5);
+    for (const fill of ["--mint", "--ask"])
+      expect(ratio(theme, "--update", fill), fill).toBeGreaterThanOrEqual(1.5);
+  });
+
   it.each(themes)("keeps status colours at AA on the grounds they are read on in %s", (theme) => {
     for (const ground of ["--app", "--inbox", "--chat", "--raised", "--input", "--code-bg"])
       for (const status of STATUS)

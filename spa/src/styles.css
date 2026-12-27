@@ -196,8 +196,9 @@
      green here because #5affc2 is 1.2:1 on a light ground. --mint is mint as a
      FILL, the same in both themes, and only ever carries --on-mint. */
   --accent:#00684f; --mint:#5affc2; --on-mint:#131313;
-  /* An open question, the same in both themes. */
+  /* Like mint, both alert fills carry dark ink in either theme. */
   --ask:#ff9f1c; --on-ask:#131313;
+  --update:#558fff; --on-update:#131313;
   --selected:#e0f8ee; --selected-border:#94d7bc; --selected-text:#005940;
   /* The names the rest of the client was written against. Each one is the
      approved token it always meant, so those rules follow the palette without
@@ -554,7 +555,7 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 /* What the user is asked, and what they are told (core/attentionBubble.js).
    Specific enough to stand over each row's own badge colours. */
 .alert-ask.alert-ask.alert-ask { background:var(--ask); color:var(--on-ask); }
-.alert-update.alert-update.alert-update { background:var(--mint); color:var(--on-mint); }
+.alert-update.alert-update.alert-update { background:var(--update); color:var(--on-update); }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--green); display:inline-block; margin-right:5px; }
 .bridge-update-dot { position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--amber); box-shadow:0 0 0 2px var(--panel); }
 .bridge-update-panel .row { max-width:520px; }

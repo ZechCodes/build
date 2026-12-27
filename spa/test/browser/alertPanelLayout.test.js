@@ -395,6 +395,28 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
     }, PHONE);
   }, 60_000);
 
+  it("uses the update blue for the panel tint, mark and folded count", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await open(page, basePath, { alerts: [update], theme });
+      const colours = (part) => page.locator(`[data-alert-${part}]`).evaluate((element) => {
+        const { backgroundColor, color } = getComputedStyle(element);
+        return { backgroundColor, color };
+      });
+      const expected = await page.locator(".alert-panel").evaluate((panel) => {
+        const probe = panel.appendChild(document.createElement("i"));
+        probe.style.cssText = "background:var(--update); color:var(--on-update); border-color:var(--alert-tone)";
+        const { backgroundColor, color, borderTopColor } = getComputedStyle(probe);
+        probe.remove();
+        return { fill: { backgroundColor, color }, tint: borderTopColor };
+      });
+      expect(expected.tint).toBe(expected.fill.backgroundColor);
+      expect(await colours("mark")).toEqual(expected.fill);
+      await page.locator("[data-alert-fold]").click();
+      await page.locator(".alert-panel.is-folded").waitFor();
+      expect(await colours("count")).toEqual(expected.fill);
+    }, PHONE);
+  }, 60_000);
+
   it("stands out from the chat", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await open(page, basePath, { alerts: [choice, update], theme });

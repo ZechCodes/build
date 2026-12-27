@@ -14,7 +14,7 @@
   /* It floats over the conversation: raised, tinted and edged by its kind. */
   background:color-mix(in srgb, var(--alert-tone) var(--alert-tint), var(--raised)); box-shadow:0 6px 20px var(--shadow);
   --alert-pill-height:20px; --alert-pill-gap:4px;
-  --alert-tone:var(--accent); --alert-tint:7%; --alert-edge:color-mix(in srgb, var(--alert-tone) 65%, var(--line));
+  --alert-tone:var(--update); --alert-tint:7%; --alert-edge:color-mix(in srgb, var(--alert-tone) 65%, var(--line));
 }
 .alert-panel.is-ask { --alert-tone:var(--ask); }
 /* The rail's footer is capped at the pane, so there the box's rows come first. */

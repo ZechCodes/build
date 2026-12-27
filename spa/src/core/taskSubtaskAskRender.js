@@ -7,8 +7,9 @@ export const askKey = (ask) => ask.key ?? ask.task.id;
 
 export function subtaskAskReasonHtml({ labels, preview, hasRequest, alert }) {
   const reason = [...labels, preview].filter(Boolean).join(" · ");
-  const words = [...labels.filter(Boolean).map(esc), preview && `<span${drawsAlert(alert)}>${esc(preview)}</span>`].filter(Boolean);
-  return `<span class="subtask-ask-reason${hasRequest ? " has-request" : ""}" title="${esc(reason)}">${words.join(" · ")}</span>`;
+  const question = preview && alert ? `<span${drawsAlert(alert)}>${esc(preview)}</span>` : esc(preview);
+  const words = [...labels.map(esc), question].filter(Boolean).join(" · ");
+  return `<span class="subtask-ask-reason${hasRequest ? " has-request" : ""}" title="${esc(reason)}">${words}</span>`;
 }
 
 export function subtaskAskRowHtml(ask, href) {

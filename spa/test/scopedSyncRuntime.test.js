@@ -330,3 +330,19 @@ it.each(["3.33.0", "3.34.0"])("changes device ownership when reconnect crosses t
   expect(runtime.deviceScopedSyncOwns("d1")).toBe(version !== "3.34.0");
   runtime.stopScopedSyncRuntime();
 });
+
+it("forwards overflow only for the affected project's open tasks to the lock holder", async () => {
+  fake.contexts[0].greeting.capabilities.tasks = { commentReads: true };
+  const other = { kind: "task", task_id: "t2" };
+  fake.scopes.push({ scope: other, projectId: "p2", key: "t2" });
+  runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request: vi.fn() });
+  await runtime.wakeScopedSyncChanges("d1", [{ entity_id: "p1", tasks: { truncated: true } },
+    { entity_id: "p2", tasks: { task_ids: ["t2"] } }]);
+  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope, other], ["t1"]);
+  fake.lock = true;
+  await fake.woken({ deviceId: "d1", scopes: [scope, other], snapshotTasks: ["t1"] });
+  const snapshot = fake.engines[0].wake.mock.calls[0][1];
+  expect(snapshot(scope)).toBe(true);
+  expect(snapshot(other)).toBe(false);
+  runtime.stopScopedSyncRuntime();
+});

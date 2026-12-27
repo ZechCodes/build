@@ -310,3 +310,23 @@ it.each(["reconnect", "overflow"])("recovers a missed comment receipt on %s at a
   await runtime.wakeScopedSyncChanges(deviceId, [{ entity_id: projectId, tasks: { task_ids: ["task-1"] } }]);
   expect(snapshots()).toHaveLength(1);
 });
+
+it("recovers overflow arriving while an older task snapshot is in flight", async () => {
+  const task = await openTaskWithReaders();
+  const held = deferred(), started = deferred();
+  fake.request.mockImplementation(async (_deviceId, method, params) => {
+    const reply = fake.respond(method, params);
+    if (method === "sync.snapshot" && params.scope.kind === "task") {
+      started.resolve();
+      await held.promise;
+    }
+    return reply;
+  });
+  nextOpening();
+  await Promise.race([started.promise, capture().then(() => { throw new Error("missing reconnect snapshot"); })]);
+  task.mark();
+  const wake = runtime.wakeScopedSyncChanges(deviceId, [{ entity_id: projectId, tasks: { truncated: true } }]);
+  held.resolve();
+  await wake;
+  expect(await task.read()).toBe(task.at);
+});

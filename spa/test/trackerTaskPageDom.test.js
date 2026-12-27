@@ -2315,6 +2315,15 @@ describe("work-task review entry", () => {
   });
 });
 
+it("requests a new snapshot for an open task on a truncated push", async () => {
+  durable.owns = true;
+  await mount();
+  durable.wake.mockClear();
+  watchers.at(-1).onChanges([{ entity_id: "proj-1", tasks: { task_ids: [], truncated: true } }]);
+  await vi.waitFor(() => expect(durable.wake).toHaveBeenCalledWith("dev-1", expect.any(Function), ["task-1"]));
+  expect(listed("tasks.get")).toHaveLength(0);
+});
+
 it("durable ownership registers detail and prevents the legacy detail writer", async () => {
   durable.owns = true;
   await mount();

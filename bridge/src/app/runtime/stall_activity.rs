@@ -156,7 +156,7 @@ impl AppState {
             last_activity_ms: live
                 .and_then(|live| live.last_activity_ms)
                 .max(last_recorded_activity(agent)),
-            name: agent.name.clone(),
+            name: self.displayed_agent_name(agent),
             state,
         }
     }

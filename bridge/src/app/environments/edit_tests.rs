@@ -533,3 +533,40 @@ fn environment_sync_status_survives_project_configuration() {
         .sync_status
         .is_none());
 }
+
+#[test]
+fn project_bot_name_follows_project_until_explicitly_named() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path())
+        .with_task_store(root.path().join("store"))
+        .unwrap();
+    let project = json!({"project_id":"proj-1"});
+    let conversation = ok(&mut app, "project.ensure_conversation", project);
+    let owner = conversation["run_id"].as_str().unwrap();
+    let pin = app.project_pin(owner).unwrap().to_owned();
+    let roster = |app: &mut AppState| {
+        app.project_agent_project_agents(owner).unwrap()["agents"][0]["name"].clone()
+    };
+    assert_eq!(roster(&mut app), "First Bot");
+    assert_eq!(
+        app.sender_identity(owner, &pin).name.as_deref(),
+        Some("First Bot")
+    );
+    let rename = |app: &mut AppState, name: &str| {
+        ok(
+            app,
+            "project.rename",
+            json!({"project_id":"proj-1","name":name}),
+        );
+    };
+    rename(&mut app, "Long project name with a distinguishing suffix");
+    assert_eq!(
+        roster(&mut app),
+        "Long project name with a distinguishing suffix Bot"
+    );
+    assert!(app.runs[owner].agents.by_id(&pin).unwrap().name.is_none());
+    app.set_agent_name(owner, &pin, "Chosen").unwrap();
+    rename(&mut app, "Third");
+    assert_eq!(roster(&mut app), "Chosen");
+    assert_eq!(app.agent_name(owner, &pin).as_deref(), Some("Chosen"));
+}

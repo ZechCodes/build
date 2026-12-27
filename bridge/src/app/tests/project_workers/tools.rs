@@ -59,6 +59,14 @@ fn a_worker_reads_and_adds(project: &mut WorkerProject, worker: &str) -> String 
     assert_eq!(listed["pinned_agent_id"], json!(pin));
     assert_eq!(listed_ids(&listed), vec![pin.clone(), worker.to_string()]);
     assert_eq!(listed["agents"][1]["project_role"], "worker");
+    let name = &project
+        .state
+        .projects
+        .get(&project.project_id)
+        .unwrap()
+        .name;
+    assert_eq!(listed["agents"][0]["name"], format!("{name} Bot"));
+    assert_eq!(listed["agents"][1]["name"], "Rail scroll");
 
     let added = project
         .state

@@ -44,6 +44,17 @@ impl ProjectRole {
     }
 }
 
+/// Display only. The character limit on chosen agent names must never
+/// collapse distinct project names into the same coordinator label.
+pub(crate) fn coordinator_name(project: &str) -> String {
+    let name = project.split_whitespace().collect::<Vec<_>>().join(" ");
+    match name.split_whitespace().next_back() {
+        None => "Project agent".into(),
+        Some(last) if last.eq_ignore_ascii_case("bot") => name,
+        _ => format!("{name} Bot"),
+    }
+}
+
 /// One project owner's persisted pin and its roster, settled as one.
 pub struct ProjectRoster<'a> {
     pinned: &'a mut Option<String>,
@@ -131,6 +142,19 @@ mod tests {
     use super::*;
     use crate::agent::AgentOwner;
     use crate::models::ModelChoice;
+
+    #[test]
+    fn coordinator_names_keep_the_whole_project_and_one_bot_suffix() {
+        assert_eq!(coordinator_name("  "), "Project agent");
+        assert_eq!(coordinator_name("Build Bot"), "Build Bot");
+        assert_eq!(coordinator_name("News BOT"), "News BOT");
+        assert_eq!(coordinator_name("Robot"), "Robot Bot");
+        assert_eq!(coordinator_name(" North   Star "), "North Star Bot");
+        for end in ["east", "west"] {
+            let name = format!("International shipping and logistics {end}");
+            assert_eq!(coordinator_name(&name), format!("{name} Bot"));
+        }
+    }
 
     const NOW: &str = "2026-10-12T00:00:00Z";
 

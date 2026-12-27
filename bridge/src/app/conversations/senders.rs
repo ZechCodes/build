@@ -58,14 +58,30 @@ impl AppState {
         })
     }
 
-    /// What this agent is called, when it has been named. `None` rather than
-    /// empty: a topic that has not been set was still read from a conversation
-    /// that exists, but an unnamed agent has no name to report and the reader
-    /// falls back to the ordinal.
+    /// Resolve a display name without changing the roster, the naming
+    /// prompt, or the proof that a newly created coordinator is untouched.
+    pub(in crate::app) fn displayed_agent_name(
+        &self,
+        agent: &crate::agent::Agent,
+    ) -> Option<String> {
+        agent
+            .name
+            .clone()
+            .or_else(|| self.coordinator_default(&agent.owner_id, &agent.id))
+    }
+
+    pub(in crate::app) fn coordinator_default(&self, owner: &str, agent: &str) -> Option<String> {
+        if !self.is_project_coordinator(owner, agent) {
+            return None;
+        }
+        let id = self.projects.project_id_of(owner)?;
+        Some(crate::project_roster::coordinator_name(
+            &self.projects.get(id)?.name,
+        ))
+    }
+
     pub(in crate::app) fn agent_name(&self, entity_id: &str, agent_id: &str) -> Option<String> {
-        self.entity_agents(entity_id)
-            .ok()
-            .and_then(|agents| agents.by_id(agent_id).and_then(|agent| agent.name.clone()))
+        self.displayed_agent_name(self.entity_agents(entity_id).ok()?.by_id(agent_id)?)
     }
 
     /// What the agent last called its conversation, or the empty string for one

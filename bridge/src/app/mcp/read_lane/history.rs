@@ -125,8 +125,11 @@ fn prepare_comment(
             .map_err(|error| error.to_string())??;
         Ok(
             ReadWork::result(Ok(value)).finish_with(move |latest, mut value| {
-                read.validate_mcp_comment(&fence)?;
-                decorate_comment(latest, &reader, &comment, &mut value);
+                let current = read.mcp_history_context();
+                current.validate_mcp_comment(&fence)?;
+                decorate_comment(latest, &reader, &comment, &mut value, |agent| {
+                    current.comment_author_name(agent).map(str::to_owned)
+                });
                 Ok(value)
             }),
         )
@@ -139,6 +142,7 @@ fn decorate_comment(
     reader: &str,
     comment: &crate::tracker::TaskComment,
     value: &mut Value,
+    name: impl FnOnce(&str) -> Option<String>,
 ) {
     if !inputs.addresses.is_pinned_coordinator(reader) {
         return;
@@ -149,8 +153,7 @@ fn decorate_comment(
     let author = comment
         .author
         .agent_id()
-        .and_then(|agent| inputs.addresses.display_name(agent))
-        .map(str::to_owned)
+        .and_then(name)
         .unwrap_or_else(|| format!("Agent {}", comment.author.agent_id().unwrap_or_default()));
     value["author_context_line"] = json!(reading.sentence(&author));
 }

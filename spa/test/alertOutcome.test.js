@@ -102,6 +102,14 @@ describe("where it shows", () => {
     expect(held.querySelector(".is-question, [data-task-chat-dismiss], .alert-outcome")).toBeNull();
   });
 
+  it("marks the words of a message and a comment as those of their alert, and no others", () => {
+    const marks = (root) => [...root.querySelectorAll("[data-draws-alert]")].map((part) => [part.dataset.drawsAlert, part.textContent.trim()]);
+    expect(marks(thread(ask))).toEqual([["shown", "Which one?"]]);
+    expect(marks(thread(null))).toEqual([]);
+    expect(marks(chat(DEVICE, { alert: ask }))).toEqual([["shown", "Which one?"]]);
+    expect(marks(chat(DEVICE, {}))).toEqual([]);
+  });
+
   it("stands under a task comment, without the older question and Dismiss", () => {
     const asked = { mentions_user: true, ask_pending: true };
     const held = chat(DEVICE, { ...asked, alert: answered });

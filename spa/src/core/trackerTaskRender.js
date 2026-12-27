@@ -5,6 +5,7 @@ import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { taskAnswerHtml, withTaskAnswers } from "./taskAnswerRows.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
+import { drawsAlert } from "./alertsDrawn.js";
 import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
@@ -169,7 +170,7 @@ const commentHtml = (row, context) => `<li class="task-entry task-comment${row.r
       ${reviewMetadataHtml(row, context)}
       ${reviewNoticeText(row, context) ? `<p class="task-review-service-notice">${esc(reviewNoticeText(row, context))}</p>` : ""}
       ${row.replyTo && row.replyTo === context.adjacentComment ? "" : commentReplyHtml(row, context)}
-      <div class="task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
+      <div class="task-comment-body markdown"${drawsAlert(row.alert)}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
       ${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
       ${taskCommentSecretsHtml(row, context.taskSecrets)}
       ${alertOutcomeHtml(context.deviceId, row.alert, (agentId) => context.agentLabels?.[agentId])}

@@ -30,6 +30,9 @@ export async function alertsFor(deviceIds) {
   };
 }
 
+/** Whether an ask is one of them still. */
+export const stillAsks = ({ target, alert: { id } }) => openAlertsOn(target.deviceId).some((alert) => alert.id === id && heldByUser(alert));
+
 /** The message behind an alert's one line, where the alert says. Build's own
  * alerts have none, so their line is all of it. */
 const messageOf = ({ detached, raised_by: raiser }) => detached?.body ?? (raiser?.kind === "build" ? "" : undefined);

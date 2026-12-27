@@ -103,6 +103,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
   }
 
   const requests = requestDirectory({ pending: requestsIn(info), resolve, ids, memory, lifetime,
+    isShared: (row) => allowedDevice(row, info),
     isAsking: info.sources.agents.some(({ waiting }) => waiting), scope: JSON.stringify([settings.revision, info.devices.map(({ id }) => id)]) });
 
   async function currentRow(expected) {
@@ -144,7 +145,7 @@ function report(plan, result) {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {
     notifyError(OUTCOME_UNKNOWN, plan.target);
-  } else if (resultText[result.status]) {
+  } else if (resultText[result.status] && plan.reportDone !== false) {
     notifySuccess(`${resultText[result.status]} ${plan.target}`);
   }
 }

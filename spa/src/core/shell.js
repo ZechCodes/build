@@ -197,6 +197,10 @@ export function chosenChat() {
     preservePageRoute: Boolean(chat.preservePageRoute) };
 }
 
+/** How much of the page the console takes: "collapsed", "half", "full", or
+ *  nothing where the page has none. */
+export const consoleSizeShown = () => $("#console-region")?.dataset.size;
+
 /** `listener()` whenever the chosen conversation or its visibility may have changed. */
 export function subscribeChat(listener) {
   chatListeners.add(listener);

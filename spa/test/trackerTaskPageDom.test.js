@@ -893,6 +893,7 @@ describe("the timeline", () => {
       const row = () => host.querySelector("#comment-tc-ask");
       await vi.waitFor(() => expect(row()).not.toBeNull());
       expect(row().querySelector("[data-task-ask-dismiss], .alert-outcome")).toBeNull();
+      expect(row().querySelector(".task-comment-body").dataset.drawsAlert).toBe("al-page");
       expect(row().classList.contains("task-comment-mentioned")).toBe(false);
 
       await writeAlerts("dev-1", [{ ...alert, state: "answered", revision: alert.revision + 1,

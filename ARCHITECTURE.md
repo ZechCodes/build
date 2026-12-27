@@ -2019,7 +2019,36 @@ the user's press, or another call with its ID or exact name. `get_context` count
 the tasks waiting on the user and names as many of them as fit, as
 `waiting_tasks`. Where every device keeps alerts it also counts the requests
 (`requests_waiting_on_user`), and names the agents asking in their own chats, as
-`waiting_agents`. `send_instruction`
+`waiting_agents`.
+
+`get_context` also says what stands on the screen, from what the app holds, with
+no request to a device. `screen.js` gives `chat_panel` (an agent's chat, a task's
+chat or the project thread), `workspace_area` (the page by the name the user sees,
+what it belongs to, and the open file, commit or revision) and `in_front`: a
+phone shows one of the two, and the other is `open_behind`. A new route needs a
+row in its `PAGES` table. `screenQuestions.js` lists the open asks drawn there as
+`questions_on_screen`: at most five, newest first. Only what the user can see
+counts: the card the alert panel shows while it is unfolded, a message or comment
+in view, a row under Needs you, and a sub-task's question in its parent's strip.
+The panel's other cards and a folded panel are only part of
+`requests_waiting_on_user`. Whatever draws an alert's words marks the element
+that holds only them, not the row or card around it, with the alert's ID.
+`alertsDrawn.js` finds every mark in sight in one look at a pane, so a new way
+to show alerts needs only the mark. Voice's
+answer is made from what is asked and drawn when it is given, after any approval
+and any wait for room, and only the questions in it count as told. The questions
+come before the tasks waiting elsewhere, up to 2 KiB together. One over that, or
+too long to be given whole anywhere else, is cut and marked `request_cut`, while
+its options always come whole. A place on a device that `shareAcrossDevices`
+keeps back is only `{ hidden: true }`, and its questions are left out. Where a
+bridge keeps no alerts the field is missing, because knowing would take a
+request. Being told of a question neither answers it nor marks it as read, and
+one the user has not had time to hear is still refused as `request_not_heard`.
+File contents, terminal output and diffs are never part of the answer. The page
+shows no “Looked up” notice for it (`reportDone: false`), because voice reads it
+before each request. Its permission is that of any other lookup.
+
+`send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user
 was speaking. If the open chat changed between then and the call, nothing is sent
 and the model is told to ask which of the two is meant (`open_chat_changed`). The

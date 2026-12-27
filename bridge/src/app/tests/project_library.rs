@@ -553,8 +553,9 @@ async fn editor_uses_the_physical_source_but_remembers_the_configured_path() {
         "main".into(),
     ));
     assert!(fx.state.projects.set_sources(&fx.project_id, sources));
-    let page = editor(&mut fx, &docs);
+    let page = editor(&mut fx, &alias);
+    let configured = &fx.state.projects.get(&fx.project_id).unwrap().sources[1];
     assert_eq!(page["source"]["source_id"], "source-2");
-    assert_eq!(page["source"]["source_path"], json!(alias));
+    assert_eq!(page["source"]["source_path"], json!(configured.path));
     assert_eq!(page["source"]["folder"], ".build-pages/editor");
 }

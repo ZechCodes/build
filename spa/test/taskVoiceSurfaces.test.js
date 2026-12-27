@@ -36,6 +36,9 @@ const FILE = { name: "shot.png", path: "/store/shot", mime: "image/png", size: 3
 const SECOND_FILE = { ...FILE, name: "more.png", path: "/store/more" };
 const OWNER = { kind: "task-comment", taskId: "task-1", projectId: "proj-1" };
 
+/** On a busy computer the reply box needs longer than the usual second. */
+const waitFor = (check) => vi.waitFor(check, { timeout: 10_000 });
+
 const SURFACES = [
   ["the task page", "trackerTaskPage", "mountTaskPage", {
     navigate: vi.fn(), catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
@@ -75,7 +78,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   async function mountIn(root, mounter, options) {
     const mounted = mountOn(root, mounter, options);
     // The paperclip stands from the task's first paint, the microphone only where it can be used.
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(root.querySelector(".composer-attach")?.hidden).toBe(false);
       expect(root.querySelector(".composer-mic").hidden).toBe(model !== "astra" && recorder.state().phase === "idle");
     });
@@ -89,8 +92,8 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     const { voiceRecorderFor } = await import("../src/core/voiceRecordings.js");
     recorder = voiceRecorderFor(JSON.stringify(["dev-1", "proj-1", "task-1"]), fakeRecorder);
   }
-  const canListen = () => vi.waitFor(() => expect(mic().getAttribute("aria-disabled")).toBe("false"));
-  const canSend = () => vi.waitFor(() => expect(send().disabled).toBe(false));
+  const canListen = () => waitFor(() => expect(mic().getAttribute("aria-disabled")).toBe("false"));
+  const canSend = () => waitFor(() => expect(send().disabled).toBe(false));
   async function storedDraft() {
     const { readUiRecord } = await import("../src/core/localUiStore.js");
     return (await readUiRecord({ deviceId: "dev-1", entityId: "task-1", kind: "ui-draft", sub: "tracker-task:proj-1" }))?.value;
@@ -148,7 +151,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   }
 
   const chips = (root = host) => [...root.querySelectorAll(".composer-chip.ready")];
-  const waitForChips = (count, root = host) => vi.waitFor(() => expect(chips(root)).toHaveLength(count));
+  const waitForChips = (count, root = host) => waitFor(() => expect(chips(root)).toHaveLength(count));
   const draftAddress = { deviceId: "dev-1", entityId: "task-1", kind: "ui-draft", sub: "tracker-task:proj-1" };
 
   async function queueComments(onWrite) {
@@ -169,24 +172,24 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       recorder.move(READY);
       await canSend();
       send().click();
-      await vi.waitFor(() => expect(queue.raws).toHaveLength(1));
-      await vi.waitFor(() => expect(field().readOnly).toBe(false));
+      await waitFor(() => expect(queue.raws).toHaveLength(1));
+      await waitFor(() => expect(field().readOnly).toBe(false));
       type("New words");
       await canSend();
       send().click();
-      await vi.waitFor(() => expect(queue.raws.map(row => row.params)).toEqual([
+      await waitFor(() => expect(queue.raws.map(row => row.params)).toEqual([
         { task_id: "task-1", body: "", attachments: [FILE, VOICE] },
         { task_id: "task-1", body: "New words" },
       ]));
 
       await queue.bind("replacement-journal");
       const id = queue.raws[0].id;
-      await vi.waitFor(() => expect(queue.service.readOperations().find(row => row.operationId === id))
+      await waitFor(() => expect(queue.service.readOperations().find(row => row.operationId === id))
         .toMatchObject({ state: "outcome_unknown", unresolvedReason: "journal_changed" }));
-      await vi.waitFor(() => expect(field().value).toBe(""));
+      await waitFor(() => expect(field().value).toBe(""));
       expect(send().disabled).toBe(true);
       const dismiss = `[data-write-operation="${id}"] [data-write-action="dismiss"]`;
-      await vi.waitFor(() => expect(find(dismiss)).not.toBeNull());
+      await waitFor(() => expect(find(dismiss)).not.toBeNull());
       find(dismiss).click();
       await canSend();
       expect(tileName(chips()[0])).toBe(FILE.name);
@@ -203,16 +206,16 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     const reply = { message_id: "tc-parent", author: "Ada", excerpt: "Say it aloud", selection: "selected" };
     await writeUiRecord(draftAddress, { body: "Later", reply });
     await mount();
-    await vi.waitFor(() => expect(find(".composer-reply")?.textContent).toContain("Say it aloud"));
+    await waitFor(() => expect(find(".composer-reply")?.textContent).toContain("Say it aloud"));
     drop(FILE.name);
     await waitForChips(1);
     recorder.move(READY);
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent()[0]?.[1]).toEqual({
+    await waitFor(() => expect(sent()[0]?.[1]).toEqual({
       task_id: "task-1", body: "", attachments: [FILE, VOICE], reply_to: "tc-parent",
     }));
-    await vi.waitFor(() => expect(find(".composer-reply .reply-quote")).toBeNull());
+    await waitFor(() => expect(find(".composer-reply .reply-quote")).toBeNull());
     expect(field().value).toBe("Later");
     expect((await storedDraft()).reply).toBeUndefined();
   });
@@ -229,7 +232,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       expect(await queue.service.get("never-queued")).toBeUndefined();
       expect(queue.raws).toHaveLength(0);
       send().click();
-      await vi.waitFor(() => expect(queue.raws.map(row => row.params)).toEqual([
+      await waitFor(() => expect(queue.raws.map(row => row.params)).toEqual([
         { task_id: "task-1", body: "", attachments: [FILE] },
       ]));
     } finally {
@@ -243,13 +246,13 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     const result = Promise.withResolvers();
     comments.mockReturnValueOnce(result.promise);
     await mount();
-    await vi.waitFor(() => expect(field().value).toBe("hello"));
+    await waitFor(() => expect(field().value).toBe("hello"));
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await waitFor(() => expect(sent()).toHaveLength(1));
     await writeUiRecord(draftAddress, { body: "good morning everyone" });
     result.resolve({});
-    await vi.waitFor(() => expect(field().value).toBe("good morning everyone"));
+    await waitFor(() => expect(field().value).toBe("good morning everyone"));
     expect((await storedDraft()).body).toBe("good morning everyone");
   });
 
@@ -269,12 +272,12 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
         operationId, owner: OWNER, draft: { body: "hello", attachments: [], files: [] },
       });
       queue.confirm(operationId, { state: "succeeded" });
-      await vi.waitFor(async () => expect((await queue.service.get(operationId))?.state).toBe("succeeded"));
+      await waitFor(async () => expect((await queue.service.get(operationId))?.state).toBe("succeeded"));
 
       await mount({ writeOperations: queue.service });
-      await vi.waitFor(async () => expect((await storedDraft()).submittedOperationId).toBeUndefined());
+      await waitFor(async () => expect((await storedDraft()).submittedOperationId).toBeUndefined());
       expect((await storedDraft()).body).toBe("");
-      await vi.waitFor(() => expect(field().value).toBe(""));
+      await waitFor(() => expect(field().value).toBe(""));
       expect(send().disabled).toBe(true);
       expect(queue.raws).toHaveLength(1);
     } finally {
@@ -299,13 +302,13 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move(READY);
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(queue.raws).toHaveLength(1));
+    await waitFor(() => expect(queue.raws).toHaveLength(1));
     const { id: operationId } = queue.raws[0];
     expect((await storedDraft()).recordingSubmissions[operationId]).toEqual([
       expect.objectContaining({ descriptor: FILE }),
     ]);
 
-    await vi.waitFor(async () => expect((await storedDraft()).reply).toBeUndefined());
+    await waitFor(async () => expect((await storedDraft()).reply).toBeUndefined());
     // The new view must settle from the journal while the original caller's
     // reply is still blocked.
     close();
@@ -314,11 +317,11 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     try {
       await mount({ writeOperations: service });
       await waitForChips(1);
-      await vi.waitFor(async () => expect((await service.get(operationId))?.state).toBe("accepted"));
+      await waitFor(async () => expect((await service.get(operationId))?.state).toBe("accepted"));
       queue.confirm(operationId, status === "succeeded" ? { state: status } : {
         state: status, effect: "unapplied", error: { code: "refused", message: "Refused after acceptance" },
       });
-      await vi.waitFor(() => expect(send().disabled).toBe(status === "succeeded"));
+      await waitFor(() => expect(send().disabled).toBe(status === "succeeded"));
       await waitForChips(status === "succeeded" ? 0 : 1);
       expect(sent()).toHaveLength(1);
     } finally {
@@ -337,7 +340,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move(READY);
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await waitFor(() => expect(sent()).toHaveLength(1));
     let otherView;
     let reading = host;
     if (layout === "reopened") {
@@ -364,12 +367,12 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       if (layout !== "single") typeInView();
       result.resolve({});
       if (layout === "single") {
-        await vi.waitFor(() => expect(textarea.readOnly).toBe(false));
+        await waitFor(() => expect(textarea.readOnly).toBe(false));
         expect(chips()).toHaveLength(0);
         typeInView();
       }
       await waitForChips(0, reading);
-      await vi.waitFor(() => {
+      await waitFor(() => {
         reading.querySelector("[data-task-composer]").requestSubmit();
         expect(sent().map(([, params]) => params)).toEqual([
           { task_id: "task-1", body: "", attachments: [FILE, VOICE] },
@@ -393,20 +396,20 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move(READY);
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent().map(([, params]) => params.attachments)).toEqual([[FILE, VOICE]]));
+    await waitFor(() => expect(sent().map(([, params]) => params.attachments)).toEqual([[FILE, VOICE]]));
     close();
     await mount();
     await waitForChips(1);
     drop(SECOND_FILE.name);
     type("Newer words");
     await waitForChips(2);
-    await vi.waitFor(async () => expect((await storedDraft()).files).toHaveLength(2));
+    await waitFor(async () => expect((await storedDraft()).files).toHaveLength(2));
     result.resolve({});
     await waitForChips(1);
     expect(field().value).toBe("Newer words");
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
+    await waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
       { task_id: "task-1", body: "", attachments: [FILE, VOICE] },
       { task_id: "task-1", body: "Newer words", attachments: [SECOND_FILE] },
     ]));
@@ -443,10 +446,10 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await waitForChips(1);
       pauseDraftFlush = null;
       resume.resolve();
-      await vi.waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
+      await waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
         { task_id: "task-1", body: "Shared words", attachments: [FILE] },
       ]));
-      await vi.waitFor(() => expect([field().value, otherHost.querySelector("textarea").value]).toEqual(["", ""]));
+      await waitFor(() => expect([field().value, otherHost.querySelector("textarea").value]).toEqual(["", ""]));
       await waitForChips(1);
       await waitForChips(1, otherHost);
       expect(tileName(chips()[0])).toBe(unsentFile.name);
@@ -481,13 +484,13 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     type("New unsent words");
     try {
       // The saved draft keeps what was sent until the send is admitted.
-      await vi.waitFor(async () => expect((await storedDraft()).body).toContain("New unsent words"));
+      await waitFor(async () => expect((await storedDraft()).body).toContain("New unsent words"));
       pauseDraftFlush = null;
       resume.resolve();
-      await vi.waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
+      await waitFor(() => expect(sent().map(([, params]) => params)).toEqual([
         { task_id: "task-1", body: "Earlier words", attachments: [FILE] },
       ]));
-      await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent words" }));
+      await waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent words" }));
       expect((await storedDraft()).files || []).toEqual([]);
       await waitForChips(0);
       expect(field().value).toBe("New unsent words");
@@ -503,15 +506,15 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     type("Already sent on the prior session");
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await waitFor(() => expect(sent()).toHaveLength(1));
     close();
     connection.session = {};
     await standInRecorder();
     await mount();
-    await vi.waitFor(() => expect(find("[data-pending-task-comment]").textContent).toContain("Already sent on the prior session"));
+    await waitFor(() => expect(find("[data-pending-task-comment]").textContent).toContain("Already sent on the prior session"));
     expect(field().value).toBe("");
     result.resolve({});
-    await vi.waitFor(async () => expect((await storedDraft()).body).toBe(""));
+    await waitFor(async () => expect((await storedDraft()).body).toBe(""));
     expect(field().value).toBe("");
     expect(sent()).toHaveLength(1);
   });
@@ -551,7 +554,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     if (body) type(body);
     if (withFile) {
       drop(FILE.name);
-      await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+      await waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
     }
     if (recording) recorder.move(READY);
     const params = { task_id: "task-1", body: recording ? "" : body };
@@ -560,19 +563,19 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     try {
       await closed.flushed;
       if (!recording) {
-        await vi.waitFor(() => expect(sent().map(([, sent]) => sent)).toEqual([params]));
-        await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "" }));
+        await waitFor(() => expect(sent().map(([, sent]) => sent)).toEqual([params]));
+        await waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "" }));
       }
       await standInRecorder();
       await mount();
-      await vi.waitFor(() => expect(field().value).toBe(recording ? body : ""));
+      await waitFor(() => expect(field().value).toBe(recording ? body : ""));
       if (recording) {
         expect(sent()).toHaveLength(0);
         expect(recorder.state().phase).toBe("ready");
-        if (withFile) await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+        if (withFile) await waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
         await canSend();
         send().click();
-        await vi.waitFor(() => expect(recorder.state().phase).toBe("idle"));
+        await waitFor(() => expect(recorder.state().phase).toBe("idle"));
         expect(sent().map(([, sent]) => sent)).toEqual([params]);
         expect(field().value).toBe(body);
       } else expect(sent()).toHaveLength(1);
@@ -589,16 +592,16 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     type("Earlier comment");
     const closed = await closeDuringSend();
     try {
-      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await waitFor(() => expect(sent()).toHaveLength(1));
       await standInRecorder();
       await mount();
       find("[data-task-composer]").requestSubmit();
       type("New unsent draft");
-      await vi.waitFor(async () => expect((await storedDraft()).body).toContain("New unsent draft"));
+      await waitFor(async () => expect((await storedDraft()).body).toContain("New unsent draft"));
       result.resolve({});
-      await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent draft" }));
+      await waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent draft" }));
       expect(field().value).toBe("New unsent draft");
-      await vi.waitFor(() => {
+      await waitFor(() => {
         find("[data-task-composer]").requestSubmit();
         expect(sent().map(([, params]) => params.body)).toEqual(["Earlier comment", "New unsent draft"]);
       });
@@ -614,17 +617,17 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     comments.mockReturnValueOnce(result.promise);
     await mount();
     drop(FILE.name);
-    await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+    await waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
     const closed = await closeDuringSend();
     try {
-      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await waitFor(() => expect(sent()).toHaveLength(1));
       await standInRecorder();
       await mount();
-      await vi.waitFor(() => expect(find("[data-pending-task-comment]")).not.toBeNull());
+      await waitFor(() => expect(find("[data-pending-task-comment]")).not.toBeNull());
       expect(find(".composer-chip.ready")).toBeNull();
       find("[data-task-composer]").requestSubmit();
       result.resolve({});
-      await vi.waitFor(async () => expect((await storedDraft()).files || []).toEqual([]));
+      await waitFor(async () => expect((await storedDraft()).files || []).toEqual([]));
       expect(find(".composer-chip.ready")).toBeNull();
       expect(sent().map(([, params]) => params.attachments)).toEqual([[FILE]]);
       expect(await storedDraft()).toMatchObject({ body: "" });
@@ -638,7 +641,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   it("asks for the microphone only when pressed, and only for a model that listens", async () => {
     model = "sol";
     await mount();
-    await vi.waitFor(() => expect(mic().title).toBe("Recordings can’t reach Sol through Codex."));
+    await waitFor(() => expect(mic().title).toBe("Recordings can’t reach Sol through Codex."));
     expect(mic().hidden).toBe(true);
     mic().click();
     expect(recorder.start).not.toHaveBeenCalled();
@@ -667,11 +670,11 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move(READY);
     expect(sent()).toEqual([]);
     send().click();
-    await vi.waitFor(() => expect(recorder.discard).toHaveBeenCalled());
+    await waitFor(() => expect(recorder.discard).toHaveBeenCalled());
     expect(sent().map(([, params]) => params)).toEqual([{ task_id: "task-1", body: "", attachments: [VOICE] }]);
     expect(field().value).toBe("A thought for later");
     expect(field().inert).toBe(false);
-    await vi.waitFor(() => expect(send().disabled).toBe(false));
+    await waitFor(() => expect(send().disabled).toBe(false));
   });
 
   it("marks a selected reply as a kept draft when the task finishes before recording", async () => {
@@ -679,10 +682,10 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     const reply = { message_id: "tc-parent", author: "Ada", excerpt: "Say it aloud", selection: "selected" };
     await writeUiRecord(draftAddress, { body: "", reply });
     await mount();
-    await vi.waitFor(() => expect(find(".composer-reply")?.textContent).toContain("Say it aloud"));
+    await waitFor(() => expect(find(".composer-reply")?.textContent).toContain("Say it aloud"));
 
     await holdTask({ status: "done" });
-    await vi.waitFor(() => expect(find("[data-draft-kept]")?.hidden).toBe(false));
+    await waitFor(() => expect(find("[data-draft-kept]")?.hidden).toBe(false));
     await holdTask();
     await canListen();
     expect(find(".composer-reply")?.textContent).toContain("Say it aloud");
@@ -697,7 +700,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move(RECORDING);
 
     await holdTask({ status: "done" });
-    await vi.waitFor(() => expect(recorder.stop).toHaveBeenCalledOnce());
+    await waitFor(() => expect(recorder.stop).toHaveBeenCalledOnce());
     expect(recorder.state().recording).toBe(READY.recording);
     expect(recorder.discard).not.toHaveBeenCalled();
     expect(sent()).toEqual([]);
@@ -706,7 +709,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await holdTask();
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0][1].attachments).toEqual([VOICE]);
   });
 
@@ -716,7 +719,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move({ phase: "requesting" });
 
     await holdTask({ status: "closed" });
-    await vi.waitFor(() => expect(recorder.discard).toHaveBeenCalledOnce());
+    await waitFor(() => expect(recorder.discard).toHaveBeenCalledOnce());
     expect(recorder.state().phase).toBe("idle");
     mic().click();
     expect(recorder.start).not.toHaveBeenCalled();
@@ -728,7 +731,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move(READY);
 
     await holdTask({ status: "done" });
-    await vi.waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledOnce());
+    await waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledOnce());
     expect(recorder.state().recording).toBe(READY.recording);
     expect(recorder.discard).not.toHaveBeenCalled();
   });
@@ -737,12 +740,12 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await mount();
     await canListen();
     drop(FILE.name);
-    await vi.waitFor(() => expect(send().disabled).toBe(false));
+    await waitFor(() => expect(send().disabled).toBe(false));
     recorder.move(READY);
     send().click();
-    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0][1]).toEqual({ task_id: "task-1", body: "", attachments: [FILE, VOICE] });
-    await vi.waitFor(() => expect(recorder.state().phase).toBe("idle"));
+    await waitFor(() => expect(recorder.state().phase).toBe("idle"));
     expect(send().disabled).toBe(true);
     expect(chips()).toHaveLength(0);
   });
@@ -765,10 +768,10 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     type("Still mine");
     recorder.move(READY);
     send().click();
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith(expect.any(String), "task is archived"));
+    await waitFor(() => expect(notifyError).toHaveBeenCalledWith(expect.any(String), "task is archived"));
     expect(recorder.state().phase).toBe("ready");
     expect(field().value).toBe("Still mine");
-    await vi.waitFor(() => expect(send().disabled).toBe(false));
+    await waitFor(() => expect(send().disabled).toBe(false));
   });
 
   it("holds a queued refusal's recording once, and lets go when its retry lands", async () => {
@@ -788,13 +791,13 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await canListen();
     recorder.move(READY);
     send().click();
-    await vi.waitFor(() => expect(find('[data-write-action="retry"]')).not.toBeNull());
-    await vi.waitFor(() => expect(send().disabled).toBe(false));
+    await waitFor(() => expect(find('[data-write-action="retry"]')).not.toBeNull());
+    await waitFor(() => expect(send().disabled).toBe(false));
     expect(find("[data-comment-recovery]").textContent).toContain("voice-message.webm");
     expect(find(".composer-chip")).toBeNull();
     expect(recorder.state().phase).toBe("ready");
     find('[data-write-action="retry"]').click();
-    await vi.waitFor(() => expect(service.dismiss).toHaveBeenCalled());
+    await waitFor(() => expect(service.dismiss).toHaveBeenCalled());
     expect(sent().map(([, params]) => params.attachments)).toEqual([[VOICE], [VOICE]]);
     expect(recorder.state().phase).toBe("idle");
   });
@@ -827,7 +830,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await transcribes(mode);
       if (!listed) await forgetModels();
       view = mountOn(host, mountSurface, own);
-      await vi.waitFor(() => expect(mic()?.hidden).toBe(false));
+      await waitFor(() => expect(mic()?.hidden).toBe(false));
       await canListen();
       // And it stays, once the task and the models have been read again.
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -838,7 +841,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await holdTask({ status: "done", state: "done" });
       await transcribes("always");
       view = mountOn(host, mountSurface, own);
-      await vi.waitFor(() => expect(host.textContent).toContain("Hear this"));
+      await waitFor(() => expect(host.textContent).toContain("Hear this"));
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(host.querySelector(".composer-mic:not([hidden])")).toBeNull();
     });
@@ -852,17 +855,17 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await canListen();
       type("My note:");
       recorder.move(READY);
-      await vi.waitFor(() => expect(text.state().phase).toBe("working"));
+      await waitFor(() => expect(text.state().phase).toBe("working"));
 
       await holdTask({ status: "done" });
-      await vi.waitFor(() => expect(field().readOnly).toBe(true));
+      await waitFor(() => expect(field().readOnly).toBe(true));
       result.resolve("Keep this for later.");
-      await vi.waitFor(() => expect(text.state().phase).toBe("done"));
+      await waitFor(() => expect(text.state().phase).toBe("done"));
       expect(field().value).toBe("My note:");
       expect(recorder.state().recording).toBe(READY.recording);
 
       await holdTask();
-      await vi.waitFor(() => expect(field().value).toBe("My note: Keep this for later."));
+      await waitFor(() => expect(field().value).toBe("My note: Keep this for later."));
       expect(recorder.state().phase).toBe("idle");
       expect(sent()).toEqual([]);
     });

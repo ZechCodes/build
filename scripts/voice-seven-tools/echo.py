@@ -1,11 +1,12 @@
 """Is what was heard our own voice, coming back through a loudspeaker? It arrives late, and Parakeet writes some of its words differently."""
-import re
+import functools, re
 
 from build_side import folded
+from by_ear import sound
 from needle_words import TENS, UNITS, figures
 
 NUMBERS = (*UNITS, *TENS, "hundred", "thousand")
-ANSWERS = {"no", "not", "yes", "nope", "yeah"}  # A user begins with one of these. What is played doesn't change into it.
+ANSWERS = {"no", "not", "yes", "nope", "yeah", "stop", "wait", "cancel"}  # A user begins with one of these. What is played doesn't change into it.
 WRONG = .2       # This share of the words may be different, when there are at least MANY of them.
 MANY = 5
 FEW = 2          # So few words may be an answer that repeats the question.
@@ -19,26 +20,32 @@ AT_ONCE, A_WORD = .3, .25   # Nobody answers a question sooner than this, and ea
 def words_of(text): return figures(folded(text)).split()
 
 
+@functools.lru_cache(4096)
+def alike(word, other):
+    """Parakeet writes "sink" for "Sync" and "corey" for "Quarry"."""
+    return word == other or len(sound(word)) > 1 and sound(word) == sound(other)
+
+
 def compare(words, spoken, row, same):
     """How many of the words differ from what was spoken up to each of its words. "Tailbills" is "tail bills"."""
     for n, word in enumerate(words, 1):
         before, row = row, [n]
         for at, other in enumerate(spoken, 1):
-            joined = at > 1 and word == spoken[at - 2] + other
+            joined = at > 1 and alike(word, spoken[at - 2] + other)
             row.append(min(before[at - 1] + (not same(n, word, other)), before[at] + 1, row[-1] + 1, before[at - 2] if joined else n))
     return row
 
 
 def where(words, spoken):
     """How many of the words differ from the stretch of `spoken` that is most like them, and where that ends. The last word may only have begun."""
-    row = compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or n == len(words) > 1 and other.startswith(word))
+    row = compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or len(words) > 1 and (alike(word, other) or n == len(words) and other.startswith(word)))
     wrong = min(row)
     return wrong, max(at for at, one in enumerate(row) if one == wrong)
 
 
 def wrong_in(words, others):
     """How many of the words differ, from the first to the last."""
-    return compare(words, others, list(range(len(others) + 1)), lambda n, word, other: word == other)[-1]
+    return compare(words, others, list(range(len(others) + 1)), lambda n, word, other: alike(word, other))[-1]
 
 
 def added(text, before):

@@ -53,6 +53,14 @@ class Now(unittest.TestCase):
 
     def test_two_words_written_as_one(self): self.assertTrue(Echo().is_it("i'm looking for the tailbills agent i'm sorry i", "I'm looking for the tail bills agent. I'm sorry, I"))
 
+    def test_words_that_only_sound_like_ours(self):
+        spoken = "You also have Quarry Maps, Lantern Sync, Juniper Blog, Meadow Weather, and Copper Ledger."
+        for heard in ("lantern sink", "corey maps", "juniper blog metaweather and copper"): self.assertTrue(Echo().is_it(heard, spoken), heard)
+
+    def test_one_word_that_only_sounds_like_ours_is_the_users(self): self.assertFalse(Echo().is_it("Stop", "I took the last step."))
+
+    def test_a_word_that_stops_voice_is_never_a_misheard_one_of_ours(self): self.assertFalse(Echo().is_it("Now stop.", "It is on the new step."))
+
     def test_other_words(self): self.assertFalse(self.is_echo("Tell Shop builder to stop"))
 
 

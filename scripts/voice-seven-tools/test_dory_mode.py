@@ -69,17 +69,17 @@ class DoryModeTest(Conversation):
         class Slow(Sound):
             async def __aiter__(self):
                 yield b"\x01\x10" * 700
-                yield b"\x01\x10" * 1000
-                await asyncio.sleep(.2)
+                yield b"\x01\x10" * 3200
+                await asyncio.sleep(.35)
                 yield b"\x01\x10" * 1700
         self.mode.voice.speak = lambda text: Slow(0)
         self.replies["yourself"] = "I open pages."
         await self.ask("Tell me about yourself.")
         await self.until(lambda: self.count("played"))
         sizes = [len(base64.b64decode(m["delta"])) for m in self.app if m["type"] == "response.output_audio.delta"]
-        self.assertEqual((sizes, [size % 1920 for size in sizes]), ([1920, 3840, 1920], [0, 0, 0]))
+        self.assertEqual((sizes, [size % 1920 for size in sizes]), ([3840, 3840, 1920, 1920], [0, 0, 0, 0]))
         facts = next(facts for event, facts in self.notes if event == "played")
-        self.assertEqual((facts["pieces"], facts["late"], facts["by_speech"], facts["within"]), (3, 1, 1, 1))
+        self.assertEqual((facts["pieces"], facts["late"], facts["by_speech"], facts["within"]), (4, 1, 1, 1))
         self.assertGreater(facts["worst"], .1)
 
     # Tools

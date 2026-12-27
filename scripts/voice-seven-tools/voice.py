@@ -7,7 +7,7 @@ from line import BLOCK, RATE
 from transcript import words_of
 
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
-LEAD = 3   # Blocks of silence before a reply. The app plays the first block as soon as it has it, so what is late falls into these, and the speech model gets ahead.
+LEAD = 2   # Blocks of silence before a reply. The app plays the first block as soon as it has it, so what is late falls into these, and the speech model gets ahead.
 SOON = .5  # Seconds by which that guess, and the time at which a word is played, may be out.
 QUICK = 25 # The most. Our own echo is looked for in what this may have reached: one that was looked for too early stopped the reply.
 FAR = 1.0  # The same for our own echo. In a list of ten seconds the guess was up to .75 s behind.

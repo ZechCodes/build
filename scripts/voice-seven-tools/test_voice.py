@@ -23,9 +23,13 @@ class Held(unittest.IsolatedAsyncioTestCase):
         """How many blocks were made by the time each was passed on."""
         return [sound.samples // BLOCK async for _ in reserve.filled(sound, lambda: left)]
 
-    async def test_nothing_is_held_while_the_speech_model_keeps_up(self):
+    async def test_a_reply_begins_with_a_little_in_hand(self):
+        """On a busy computer the speech model is up to .14 s late now and then."""
         reserve = Reserve()
-        for _ in range(3): self.assertEqual(await self.came(reserve, Made(4)), [1, 2, 3, 4])
+        for _ in range(3): self.assertEqual(await self.came(reserve, Made(6)), [4, 4, 4, 4, 5, 6])
+
+    async def test_a_sentence_after_another_is_not_held(self):
+        self.assertEqual(await self.came(Reserve(), Made(3), left=.3), [1, 2, 3])
 
     async def test_after_a_sentence_with_gaps_the_next_ones_begin_with_more_in_hand(self):
         reserve = Reserve()
@@ -51,7 +55,7 @@ class Held(unittest.IsolatedAsyncioTestCase):
         reserve = Reserve()
         await self.came(reserve, Made(4, needed=.2))
         for _ in range(4): await self.came(reserve, Made(4))
-        self.assertEqual(await self.came(reserve, Made(3)), [1, 2, 3])
+        self.assertEqual(await self.came(reserve, Made(5)), [4, 4, 4, 4, 5])
 
 
 class Spoken(unittest.IsolatedAsyncioTestCase):

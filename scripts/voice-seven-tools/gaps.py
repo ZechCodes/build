@@ -6,6 +6,7 @@ from line import BLOCK, PIECE, RATE
 
 LONGEST = 1.5   # Seconds of sound that a sentence waits for at most before it begins.
 MARGIN = .08
+LEAST = .16     # Seconds in hand before a reply begins. On a busy computer the speech model is that late now and then.
 
 
 async def whole(pieces):
@@ -32,14 +33,14 @@ class Making:
 
 
 class Reserve:
-    """When the speech model was too slow for one of the last sentences, the next ones wait until enough of them is made. A pause between
-    sentences sounds better than one within a word. The first slow sentence of a busy time still has its gaps."""
+    """A reply begins with a little sound in hand. When the speech model was too slow for one of the last sentences, the next ones wait
+    until enough of them is made: a pause between sentences sounds better than one within a word."""
 
     def __init__(self): self.lately = deque(maxlen=4)
 
     def enough(self):
         needed = max((sound.needed for sound in self.lately), default=0)
-        return min(LONGEST, needed + MARGIN) if needed else 0
+        return min(LONGEST, max(LEAST, needed + MARGIN))
 
     async def filled(self, sound, left):
         """The pieces of `sound`. `left()`: seconds that are still to be heard of what was said before."""

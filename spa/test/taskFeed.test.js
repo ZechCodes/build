@@ -492,6 +492,116 @@ describe("the feed as a cache view", () => {
   });
 });
 
+describe("writes that repeat what the cache says (#2033)", () => {
+  const agent = (working) => ({ id: "agent-1", watched: true, working, surfaces: { subagents: [] } });
+  const board = (over = {}) => ({ items: [branchRow({ agents: [agent(false)] })], projects: [{ id: "proj-1", project_id: "proj-1" }], ...over });
+  let delivered;
+
+  async function started() {
+    await writeDevice("dev-1", board());
+    device("dev-1");
+    await startFeed();
+    // The first write after the boot paint makes the snapshot a live one.
+    await writeRow("dev-1", board().items[0]);
+    await settle();
+    delivered = [];
+    subscribeFeed((next) => delivered.push(next));
+    delivered = [];
+  }
+
+  /** Everything written is read, whatever the readers' pace. */
+  const readUp = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settle();
+  };
+
+  it("hands on nothing when a pass writes the same board, lists and rows again", async () => {
+    await started();
+    await writeDevice("dev-1", board());
+    await readUp();
+    expect(delivered).toHaveLength(0);
+  });
+
+  it("hands on a change that arrives among writes that repeat", async () => {
+    await started();
+    await writeDevice("dev-1", board());
+    await writeRow("dev-1", branchRow({ agents: [agent(true)] }));
+    await writeDevice("dev-1", board({ items: [branchRow({ agents: [agent(true)] })] }));
+    await readUp();
+    expect(delivered.length).toBeGreaterThan(0);
+    expect(delivered.at(-1).items[0].agents[0].working).toBe(true);
+  });
+
+  it("hands on a row that says the same but is now the newer of two", async () => {
+    const run = branchRow({ run_id: "run-1", agents: [agent(true)] });
+    await writeDevice("dev-1", board({ runs: [run] }));
+    device("dev-1");
+    await writeRow("dev-1", board().items[0]);
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, { ...board({ runs: [run] }), items: [] }, { observedFeedRows: true });
+    await startFeed();
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "workspaces" }, []);
+    await settle();
+    delivered = [];
+    subscribeFeed((next) => delivered.push(next));
+    const { freshestRosters } = await import("../src/core/inboxRoster.js");
+    const running = (feed) => freshestRosters([...feed.items, ...feed.runs])("dev-1/proj-1", "run-1").agents[0].working;
+    expect(running(delivered.at(-1))).toBe(true);
+    await writeRow("dev-1", board().items[0]);
+    await readUp();
+    expect(running(delivered.at(-1))).toBe(false);
+  });
+
+  it("hands on the first read after a restart, and a changed order of devices", async () => {
+    await started();
+    stopFeed();
+    await startFeed();
+    expect(delivered).toHaveLength(1);
+    await writeDevice("dev-1", board()); // now current, and nothing else has changed
+    await readUp();
+    delivered = [];
+    App.devices = [{ id: "dev-0", name: "New", status: "offline" }, ...App.devices];
+    await writeDevice("dev-1", board());
+    await readUp();
+    expect(delivered).toHaveLength(1);
+  });
+
+  it("reads a device's first board at once, however many writes came just before it", async () => {
+    device("dev-1");
+    await startFeed();
+    subscribeFeed((next) => { delivered = next; });
+    delivered = null;
+    const projects = { deviceId: "dev-1", entityId: "", kind: "projects" };
+    for (let write = 0; write < 12; write += 1) {
+      await writeCached(projects, [{ id: `proj-${write}`, project_id: `proj-${write}` }]);
+      await settle();
+    }
+    expect(delivered.projects[0].id).toBe("proj-11");
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, board());
+    await settle();
+    expect(delivered.items).toHaveLength(1);
+  });
+
+  it("reads a stream of writes a few times a second, and never stops handing it on", async () => {
+    await started();
+    const began = performance.now();
+    const seen = [];
+    const stop = subscribeFeed((next) => seen.push({ at: performance.now() - began, state: next.items[0].state }));
+    seen.length = 0;
+    let write = 0;
+    while (performance.now() - began < 1500) {
+      await writeRow("dev-1", branchRow({ state: `step-${++write}` }));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await readUp();
+    stop();
+    expect(write).toBeGreaterThan(20);
+    expect(seen.at(-1).state).toBe(`step-${write}`);
+    // At once, a few quick ones, then four a second.
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    expect(seen.length).toBeLessThanOrEqual(14);
+  });
+});
+
 describe("asking the feed to refresh", () => {
   it("asks the sync layer for a pass rather than reading the board itself", async () => {
     const call = vi.fn(async () => ({}));

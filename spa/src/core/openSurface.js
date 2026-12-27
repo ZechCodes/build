@@ -7,10 +7,12 @@ let held = null;
 
 const TEXT_ENTRY = 'input:not([type="checkbox"], [type="radio"], [type="button"], [type="range"]), textarea, [contenteditable]:not([contenteditable="false"])';
 
+export const isTextEntry = (element) => Boolean(element?.matches?.(TEXT_ENTRY));
+
 /** Whether the reader has the caret in a text field, here or anywhere. */
 export const typingIn = (root) => {
   const active = (root.ownerDocument || root).activeElement;
-  return Boolean(active?.matches?.(TEXT_ENTRY) && root.contains(active));
+  return isTextEntry(active) && root.contains(active);
 };
 
 export function claimSurface(surface) {

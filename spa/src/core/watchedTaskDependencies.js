@@ -9,6 +9,7 @@ import { agentLineage, lineageMembers } from "./agentLineageModel.js";
 import { projectCoordinatorAgent, projectRosterRows } from "./projectRosterFeed.js";
 import { entityIdOf } from "./entityId.js";
 import { trailingRead } from "./trailingRead.js";
+import { createPace } from "./updatePace.js";
 
 const AGENT_KINDS = new Set(["row", "projects", "workspaces", "agent-lineage-support", "project-agents", "project-agents-support"]);
 const sessionOf = (deviceId) => contextFor(deviceId)?.session || null;
@@ -94,11 +95,14 @@ export function createWatchedTaskDependencies(deviceId) {
   const options = { generationOf: () => sessionOf(deviceId) };
   const refreshAgents = trailingRead(readAgents, options);
   const refreshRule = trailingRead(readRule, options);
+  const agentsPace = createPace(() => void refreshAgents());
   const unsubscribeAgents = subscribeCache({ deviceId }, (address) => {
     if (!address.kind) invalidation += 1;
     if (!address.kind || AGENT_KINDS.has(address.kind)) {
       agentsVersion += 1;
-      void refreshAgents();
+      // A project that has shown nothing of its own yet is waiting for this.
+      if ([...listeners].every((listener) => listener.agentsReady)) agentsPace.soon();
+      else agentsPace.now();
     }
   });
   const unsubscribeRule = subscribeCache(needsYouRuleAddress(deviceId), (address) => {
@@ -123,6 +127,7 @@ export function createWatchedTaskDependencies(deviceId) {
     dispose() {
       disposed = true;
       listeners.clear();
+      agentsPace.stop();
       unsubscribeAgents();
       unsubscribeRule();
       unsubscribeReviewSupport();

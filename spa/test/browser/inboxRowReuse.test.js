@@ -61,12 +61,16 @@ it.each(["inbox", "projects"])("only rebuilds changed conversation rows in %s", 
           return parsed - previous;
         };
         try {
-          const identical = await count(deviceId, sample);
+          // A repeated write is handed to nobody: wait twice as long as the feed may.
+          const parsedBefore = parsed;
+          const repeated = await Promise.race([writeBoard(deviceId, sample).then(() => "handed on"),
+            new Promise(resolve => setTimeout(resolve, 500, "kept"))]);
+          const identical = parsed - parsedBefore;
           const changedAgents = [{ ...agents[0], name: "Updated synthetic chat" }, ...agents.slice(1)];
           const changedItems = [{ ...items[0], agents: changedAgents }];
           const visibleChange = await count(deviceId, { ...sample, items: changedItems, runs: changedItems });
           const unrelated = await count(otherDevice, { items: [], runs: [] });
-          return { identical, visibleChange, unrelated, rows: before.length,
+          return { repeated, identical, visibleChange, unrelated, rows: before.length,
             stillSame: rows().every((row, index) => row === before[index]),
             updated: rows().filter(row => row.textContent.includes("Updated synthetic chat")).length,
             focusAndScroll: document.activeElement === focused && scrollTop > 0 && scroller.scrollTop === scrollTop };
@@ -74,7 +78,7 @@ it.each(["inbox", "projects"])("only rebuilds changed conversation rows in %s", 
           Object.defineProperty(Element.prototype, "innerHTML", html);
         }
       });
-      expect(result).toEqual({ identical: 0, visibleChange: 1, unrelated: 0, rows: 252,
+      expect(result).toEqual({ repeated: "kept", identical: 0, visibleChange: 1, unrelated: 0, rows: 252,
         stillSame: true, updated: 1, focusAndScroll: true });
     } finally {
       await disposeInboxLayout(page);

@@ -9712,6 +9712,13 @@ Words written beside a staged secret are never sent without it.
   applying tombstones, so an old delete cannot remove a recreated record.
   On an empty cache, runtime board fields that land during the first snapshot
   do not refuse it; a write of `items`, `projects` or `workspaces` does.
+  A device's cached records are read through one reader, paced by `updatePace.js`,
+  and handed to subscribers only when they say something new (#2033). Compared
+  are the records' contents, whether each list is present, the order of the
+  devices, and which of two rosters is the fresher. When a list or row was last
+  observed is kept for that comparison but is no news by itself. The first read
+  after `startFeed` always delivers. Until a device has listed its board nothing
+  is held back, because a page opened there may be standing empty.
   Until a chosen device's `feed` record holds an `items` list, empty or not,
   empty Inbox groups say "No conversations synced yet". With several devices
   chosen, one list is enough for the ordinary empty wording. This reads the
@@ -10982,15 +10989,34 @@ Project task lists refresh independently of device ownership and Needs-you
 policy (`watchedTaskDependencies.js`). Row hints share a finite device pass
 with at most one trailing pass queued; they do not reread every project's task
 list or policy.
-Unchanged derived state publishes no redraw. A project's first publication
+A follower publishes only what differs from its last publication (#2033):
+`watchedTaskContent.js` gives what rows are made from, without the cache's own
+notes on where a task's parts came from, because every pass moves those. After a
+skipped publication the counts on screen are noted against the rewritten records,
+as a redraw would have done. A project's first publication
 waits for its cached task list, agent ownership and actual policy, including a
 false policy. It also waits for one cache scan of its tasks' details, which some
 unread counts come from. When a connection opens, a follower for the new session
 replaces each project's follower. Until its own first publication it answers
 with what the old one last showed, so no row or count drops out in between
-(#2033). Its first publication replaces that whole answer, so a task read or
+(#2033). Only the task list is taken from the new session as soon as it is read,
+since a change the user makes arrives there: a task that differs shows as it now
+is, and the others keep their counts. Its first publication replaces that whole answer, so a task read or
 finished elsewhere leaves then. Later reads retain per-dependency eviction and session fences;
 user RPCs and cache writes do not acquire these background read slots.
+Updates nobody asked for are taken up together (`updatePace.js`, #2033): the
+feed's reads of the cache, the follower's agent passes, and the Inbox's redraws
+for tasks, devices and environments. A project still waiting for its first
+agent pass isn't held back. The first is taken up at once. While more
+keep coming, the wait between two runs grows from 16 ms to 250 ms and no
+further, counted from the last run, so an endless stream still shows four times
+a second. It starts again after half a second without a run. A run at once
+doesn't make it longer, or mounting the page would hold back the first rows of a
+load. What the user does never waits. For a second after a press, or a key that isn't typing, every
+update is taken up at once, because the user's own change arrives through the
+cache like any other. A redraw for the user takes whatever was waiting with it.
+The wait is a timer, since a hidden tab gets no animation frames and still
+counts its title and badge from the rows.
 Task and agent rows open their exact device's hosted conversation in either
 grouping. Back restores list focus and scroll. A row's first line holds its
 name, unread count and time; its second holds where it lives. Neither

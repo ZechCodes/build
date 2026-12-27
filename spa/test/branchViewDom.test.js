@@ -973,9 +973,10 @@ describe("closing the branch out", () => {
 
 
     await readTheBoard();
-    const { mountInboxList } = await import("../src/core/inboxView.js");
+    const { mountInboxList, unmountInboxList } = await import("../src/core/inboxView.js");
     mountInboxList();
     expect(document.querySelector('#inbox-list .inbox-entry[data-key="run-1"]')).toBeNull();
+    unmountInboxList();
     await stopReaders();
   });
 

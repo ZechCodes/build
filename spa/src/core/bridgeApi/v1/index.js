@@ -309,6 +309,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       secrets: names.has("secrets.environmentScope"),
       deleteEnvironment: names.has("environments.delete"),
       deleteProject: names.has("projects.deleteTasks"),
+      deletePreview: names.has("projects.deletePreview"),
     },
     workspaces: { measureSizes: names.has("workspace.measure_sizes"), setLocked: names.has("workspace.set_locked") },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },

@@ -212,13 +212,12 @@ describe("a press on a machine that is away", () => {
       modules.deviceContexts.setContextOffline(DEVICE, { offline: true });
       call.mockClear();
       $("#psdelete").click();
-      await vi.waitFor(() => expect($("[data-confirm-ok]")).not.toBe(null), WAIT);
-      $("[data-confirm-ok]").click();
+      // Preflight refuses before a destructive action can be confirmed.
       await vi.waitFor(() => expect($("#pserr").textContent).not.toBe(""), WAIT);
       expect($("#pserr").textContent).toBe("Build cannot delete this project because this machine is away.");
       const { readUiRecord } = await import("../src/core/localUiStore.js");
-      expect((await readUiRecord({ deviceId: DEVICE, entityId: PROJECT, kind: "ui-settings-delete", sub: "project.delete" }))?.value)
-        .toMatchObject({ operationId: expect.any(String), params: { project_id: PROJECT, confirm: true, tasks: "delete" } });
+      expect(await readUiRecord({ deviceId: DEVICE, entityId: PROJECT, kind: "ui-settings-delete", sub: "project.delete" })).toBeUndefined();
+      expect($("[data-confirm-ok]")).toBeNull();
       expect(sentVerbs()).toEqual([]);
     });
   });

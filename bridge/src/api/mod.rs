@@ -116,8 +116,9 @@ use std::collections::BTreeSet;
 /// 3.74.0 adds live transcription on the chosen device (#689).
 /// 3.75.0 adds replies to chat messages and quoted task comments (#693).
 /// 3.76.0 lets durable environment creation complete with a project only (#695).
-/// 3.77.0 lets Voice carry on after a network stall, `voice.clock.v1` (#2002).
-pub const API_VERSION: &str = "3.77.0";
+/// 3.77.0 adds fresh confirmation for project deletion (#697).
+/// 3.78.0 lets Voice carry on after a network stall, `voice.clock.v1` (#2002).
+pub const API_VERSION: &str = "3.78.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -177,6 +178,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "term.websocket",
     "environments.delete", // Since 3.41.0: delete empty environments from settings.
     "projects.deleteTasks", // Since 3.41.0: deliberate project and task deletion.
+    "projects.deletePreview", // Since 3.77.0: preview and confirm unfinished work.
     SECRETS_ENVIRONMENT_SCOPE_CAPABILITY, // Since 3.40.0: environment secrets in settings/composer.
     "projects.archive",    // Since 3.39.0: retained archived projects and restore.
     "projects.rename",     // Since 3.39.0: project display-name edits.

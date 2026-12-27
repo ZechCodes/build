@@ -210,6 +210,7 @@ const optionalOperations = new Set([
   "transcription_cancel", "transcription_configure", "transcription_settings", "transcription_start", "transcription_status",
   "transcription_engine_cancel", "transcription_engine_install", "transcription_engine_remove", "transcription_engine_status",
   "transcription_live_append", "transcription_live_cancel", "transcription_live_start", "transcription_live_status",
+  "project_delete_preview",
   "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate",
   "alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level",
 ]);

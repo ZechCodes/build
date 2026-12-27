@@ -1,0 +1,121 @@
+.modal.project-deletion {
+  display: flex;
+  flex-direction: column;
+  max-width: 510px;
+  max-height: calc(100dvh - 32px);
+  overflow-wrap: anywhere;
+  background: var(--raised);
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.project-deletion h3 {
+  margin: 0;
+  padding: 18px 20px 0;
+  font-size: 19px;
+}
+
+.deletion-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 20px 18px;
+}
+
+.deletion-body :is(h4, p, ul) {
+  font-size: inherit;
+  margin-block: 0;
+}
+
+.project-deletion .deletion-body > * + * {
+  margin-block-start: 14px;
+}
+
+.deletion-body code {
+  display: block;
+  color: var(--secondary);
+  font: 13px/1.55 var(--mono);
+}
+
+.deletion-body .deletion-note {
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.deletion-wait {
+  background: var(--input);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.deletion-risk, .deletion-blocked {
+  background: var(--red-bg);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.deletion-risk h4, .deletion-blocked h4 {
+  color: var(--red);
+}
+
+.deletion-lock {
+  margin-inline-start: 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.deletion-risk ul {
+  padding: 0;
+  list-style: none;
+}
+
+.deletion-risk li {
+  margin-top: 6px;
+}
+
+.deletion-actions:not([hidden]) {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding: 14px 20px;
+}
+
+.deletion-actions .btn {
+  white-space: normal;
+  text-wrap: balance;
+  max-width: 100%;
+}
+
+.deletion-actions [data-confirm-cancel] {
+  flex-shrink: 0;
+}
+
+.deletion-actions .btn:disabled {
+  background: var(--input);
+  border-color: var(--line);
+  color: var(--secondary);
+  cursor: default;
+}
+
+@media (max-width: 520px) {
+  .project-deletion h3 {
+    padding: 14px 14px 0;
+  }
+  .deletion-body {
+    padding: 12px 14px 14px;
+  }
+  .deletion-actions:not([hidden]) {
+    flex-direction: column;
+    padding: 12px 14px;
+    gap: 8px;
+  }
+  .deletion-actions .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}

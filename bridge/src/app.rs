@@ -321,7 +321,8 @@ pub struct AppState {
     project_deletion_in_progress: bool,
     project_deletion_fences: Vec<crate::store::ProjectDeletionPlan>,
     project_deletion_cache: Vec<crate::store::ProjectDeletion>,
-    project_deletion_operations: std::collections::HashMap<String, String>,
+    project_deletion_operations:
+        std::collections::HashMap<String, Arc<std::sync::Mutex<&'static str>>>,
     project_deletion_provisional:
         std::collections::HashMap<String, crate::store::ProjectDeletionPlan>,
     project_deletion_retirements: std::collections::HashMap<String, Vec<crate::reaper::Retirement>>,

@@ -1,6 +1,6 @@
 {
-  "api_version": "3.76.0",
-  "commit": "6d10357c",
+  "api_version": "3.77.0",
+  "commit": "b0ea19fc",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -89,6 +89,7 @@
     "project.asset_read",
     "project.create",
     "project.delete",
+    "project.delete_preview",
     "project.discard_unused",
     "project.disk",
     "project.ensure_conversation",
@@ -352,6 +353,7 @@
     "project.asset_read",
     "project.create",
     "project.delete",
+    "project.delete_preview",
     "project.discard_unused",
     "project.disk",
     "project.ensure_conversation",
@@ -372,6 +374,7 @@
     "project_only_creation",
     "projects.addedSources",
     "projects.archive",
+    "projects.deletePreview",
     "projects.deleteTasks",
     "projects.rename",
     "push.registerKey",

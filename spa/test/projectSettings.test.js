@@ -65,7 +65,7 @@ beforeEach(async () => {
   document.body.innerHTML = '<div id="scrim"><div id="sheet"></div></div>';
   await wipeCache();
   await wipeUiRecords();
-  actionCapabilities.deleteProject = true; actionCapabilities.archive = true; actionCapabilities.projectRename = true; actionCapabilities.environmentRename = true;
+  actionCapabilities.deletePreview = false; actionCapabilities.deleteProject = true; actionCapabilities.archive = true; actionCapabilities.projectRename = true; actionCapabilities.environmentRename = true;
   sourceAuthority.epoch = "legacy-epoch";
   sourceAuthority.greetingError = null;
   sourceAuthority.greetingWait = null;
@@ -471,7 +471,7 @@ describe("project deletion", () => {
   beforeEach(async () => {
     for (const deviceId of ["", "dev-1"]) await writeCached(environmentSupportAddress(deviceId), { deleteProject: true });
   });
-  const caller = () => vi.fn(async (method) => method === "project.list" ? { projects: [PROJECT] } : {});
+  const caller = () => vi.fn(async (method) => method === "project.list" ? { projects: [PROJECT] } : { workspaces: [] });
 
   it("requires confirmation and leaves the project untouched on cancel", async () => {
     confirmAction.mockResolvedValue(false);
@@ -504,7 +504,7 @@ describe("project deletion", () => {
     let finishDelete;
     const callRpc = vi.fn((method) => method === "project.list"
       ? Promise.resolve({ projects: [PROJECT] })
-      : new Promise((resolve) => { finishDelete = resolve; }));
+      : method === "workspace.list" ? Promise.resolve({ workspaces: [] }) : new Promise((resolve) => { finishDelete = resolve; }));
     const onDeleted = vi.fn();
     openProjectSettings(PROJECT.project_id, { callRpc, onDeleted });
     await vi.waitFor(() => expect(document.querySelector("#psdelete")).toBeTruthy());
@@ -536,18 +536,19 @@ describe("project deletion", () => {
     await Promise.all(seeded.map(([address, value]) => writeCached(address, value)));
     const callRpc = caller().mockImplementation(async (method) => {
       if (method === "project.list") return { projects: [project] };
-      throw new Error("Finish its workspaces before deleting tasks");
+      if (method === "workspace.list") return { workspaces: [] };
+      throw new Error("Storage unavailable");
     });
     openProjectSettings(PROJECT.project_id, { callRpc, deviceId });
     await vi.waitFor(() => expect(document.querySelector("#psdelete")).toBeTruthy());
     document.querySelector("#psdelete").click();
-    await vi.waitFor(() => expect(document.querySelector("#pserr").textContent).toBe("Finish its workspaces before deleting tasks"));
+    await vi.waitFor(() => expect(document.querySelector("#pserr").textContent).toBe("Storage unavailable"));
     // A refusal must preserve every project, task and workspace projection.
     expect(await Promise.all(seeded.map(async ([address]) => (await readCached(address))?.value)))
       .toEqual(seeded.map(([, value]) => value));
     expect((await readUiRecord({ deviceId, entityId: PROJECT.project_id, kind: "ui-settings-delete", sub: "project.delete" }))?.value)
       .toMatchObject({ operationId: expect.any(String), params: { project_id: PROJECT.project_id, confirm: true, tasks: "delete" } });
-    expect(document.querySelector("#pserr").textContent).toBe("Finish its workspaces before deleting tasks");
+    expect(document.querySelector("#pserr").textContent).toBe("Storage unavailable");
     expect(document.querySelector("#psdelete").disabled).toBe(false);
     expect(document.querySelector("#scrim").classList.contains("show")).toBe(true);
   });
@@ -1375,7 +1376,7 @@ describe("S2.5 deletion", () => {
   it("confirms task and workspace counts with archive recommended before deliberate deletion", async () => {
     await ready({ ...PROJECT, total_tasks: 8, workspaces: 3 });
     confirmAction.mockResolvedValue(false);
-    openProjectSettings("proj-1", { deviceId: "dev-1", callRpc: vi.fn(() => new Promise(() => {})) });
+    openProjectSettings("proj-1", { deviceId: "dev-1", callRpc: vi.fn(method => method === "workspace.list" ? { workspaces: [] } : new Promise(() => {})) });
     await vi.waitFor(() => expect(document.querySelector("#psdelete")).not.toBeNull());
     document.querySelector("#psdelete").click();
     await vi.waitFor(() => expect(confirmAction).toHaveBeenCalled());
@@ -1400,6 +1401,7 @@ describe("S2.5 deletion", () => {
     confirmAction.mockResolvedValue(true);
     let attempts = 0;
     const callRpc = vi.fn(async method => {
+      if (method === "workspace.list") return { workspaces: [] };
       if (method !== "project.delete") return new Promise(() => {});
       if (++attempts === 1) throw new Error("Reply lost");
       // Exact completed-tombstone response on b409dcf40.
@@ -1461,7 +1463,7 @@ it.each([
   await writeCached(environmentSupportAddress("dev-1"), { deleteProject: true, archive });
   await writeCached(projectSettingsAddress("dev-1", PROJECT.project_id), { ...PROJECT, archived_at });
   confirmAction.mockResolvedValue(false);
-  openProjectSettings(PROJECT.project_id, { deviceId: "dev-1", callRpc: vi.fn(() => new Promise(() => {})) });
+  openProjectSettings(PROJECT.project_id, { deviceId: "dev-1", callRpc: vi.fn(method => method === "workspace.list" ? { workspaces: [] } : new Promise(() => {})) });
   await vi.waitFor(() => expect(document.querySelector("#psdelete")?.disabled).toBe(false));
   document.querySelector("#psdelete").click();
   await vi.waitFor(() => expect(confirmAction).toHaveBeenCalled());
@@ -1476,4 +1478,262 @@ it("keeps Danger zone when archive is available but project deletion is not", as
   expect(document.querySelector("#ps-danger-h")?.textContent).toBe("Danger zone");
   expect(document.querySelector("#psarchive").textContent).toBe("Archive project");
   expect(document.querySelector("#psdelete")).toBeNull();
+});
+
+describe("project deletion preview", () => {
+  const clean = { id: "a", name: "Website", unsaved_files: 0, unique_commits: 0, open_reviews: 0, unchecked: false };
+  const initial = {
+    project_id: PROJECT.project_id, confirmation: "first", tasks: 4, conversations: 7,
+    workspaces: [clean], kept_paths: [PROJECT.path], agents: [], blockers: [],
+  };
+  const modal = () => document.querySelector(".project-deletion");
+  const ok = () => modal()?.querySelector("[data-confirm-ok]");
+  const wait = check => vi.waitFor(check, { timeout: 3000 });
+  const clickDelete = async (callRpc, preview = true) => {
+    actionCapabilities.deletePreview = preview;
+    await writeCached(environmentSupportAddress("dev-1"), { deleteProject: true, deletePreview: preview, archive: true });
+    await writeCached(projectSettingsAddress("dev-1", PROJECT.project_id), PROJECT);
+    const onDeleted = vi.fn();
+    openProjectSettings(PROJECT.project_id, { deviceId: "dev-1", callRpc, onDeleted });
+    await wait(() => expect(document.querySelector("#psdelete")).toBeTruthy());
+    document.querySelector("#psdelete").click();
+    return onDeleted;
+  };
+  const writes = rpc => rpc.mock.calls.filter(([method]) => method === "project.delete");
+  const device = (preview, remove) => vi.fn(async (method, params) => {
+    if (method === "project.delete_preview") return preview();
+    if (method === "project.delete") return remove(params);
+    return new Promise(() => {});
+  });
+
+  it("opens without delete authority, rechecks after a file changes and requires a fresh press", async () => {
+    let answer;
+    const blocked = new Promise(resolve => { answer = resolve; });
+    let preview = blocked;
+    const callRpc = device(() => preview, ({ confirmation }) => {
+      if (confirmation === "second") return { deleted: true };
+      preview = { ...initial, confirmation: "second", workspaces: [{ ...clean, unsaved_files: 3 }] };
+      throw new Error("Project changed since preview");
+    });
+    const onDeleted = await clickDelete(callRpc);
+    await wait(() => expect(callRpc).toHaveBeenCalledWith("project.delete_preview", { project_id: "proj-1" }));
+    expect(ok()).toBeFalsy();
+    answer(initial);
+    await wait(() => expect(ok()?.textContent).toBe("Delete project"));
+    expect(modal().textContent).toContain("7 conversations");
+    expect(modal().textContent).toContain("4 tasks");
+    ok().click();
+    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 3 unsaved files"));
+    expect(modal().textContent).toContain("changed");
+    expect(writes(callRpc)).toHaveLength(1);
+    ok().click();
+    await wait(() => expect(onDeleted).toHaveBeenCalledOnce());
+    expect(writes(callRpc).map(([, params]) => params.confirmation)).toEqual(["first", "second"]);
+  });
+
+  it("puts unchecked work ahead of clean work and escapes workspace and agent names", async () => {
+    const workspaces = [clean, { ...clean, id: "b", name: "<script>?", unchecked: true }];
+    await clickDelete(device(() => ({ ...initial, workspaces, agents: [{ id: "a", name: "<input>" }] })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose unchecked work"));
+    expect(modal().textContent).toMatch(/<script>\?[\s\S]*couldn.t check[\s\S]*Website/i);
+    expect(modal().textContent).toContain("<input>");
+    expect(modal().querySelector("input, script")).toBeNull();
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("explains that a locked workspace will be unlocked, even without changes", async () => {
+    const callRpc = device(() => ({ ...initial, workspaces: [{ ...clean, locked: true }] }), () => ({ deleted: true }));
+    const onDeleted = await clickDelete(callRpc);
+    await wait(() => expect(ok()?.textContent).toBe("Delete project"));
+    expect(modal().textContent).toMatch(/Website[\s\S]*Locked[\s\S]*unlock/);
+    ok().click();
+    await wait(() => expect(onDeleted).toHaveBeenCalledOnce());
+  });
+
+  it("names every kind of loss, including commits outside another workspace", async () => {
+    const workspaces = [{ ...clean, unsaved_files: 3 }, { ...clean, id: "b", unique_commits: 2 }];
+    await clickDelete(device(() => ({ ...initial, workspaces })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 3 files, 2 commits"));
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("shows kept branches beside the workspace without adding them to losses", async () => {
+    const workspaces = [
+      { ...clean, kept_commits: [{ branch: "build/<input>", count: 2 }] },
+      { ...clean, id: "b", name: "Icons", unsaved_files: 1, kept_commits: [{ branch: "icons", count: 1 }] },
+    ];
+    await clickDelete(device(() => ({ ...initial, workspaces })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 1 unsaved file"));
+    expect(modal().textContent).toMatch(/Website[\s\S]*2 commits stay on branch build\/<input> in the original repository\./);
+    expect(modal().textContent).toMatch(/Icons[\s\S]*1 commit stays on branch icons in the original repository\./);
+    expect(modal().querySelector("input")).toBeNull();
+    expect(modal().querySelector(".deletion-risk").textContent).not.toContain("Website");
+    expect(modal().textContent).not.toContain("Ignored files");
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("warns once for ignored files without calling those workspaces safe or counting the files", async () => {
+    const workspaces = [{ ...clean, ignored_files: true }, { ...clean, id: "b", name: "Icons", ignored_files: true }];
+    await clickDelete(device(() => ({ ...initial, workspaces })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project"));
+    const warning = "Ignored files, such as .env and build output, will also be deleted.";
+    expect(modal().textContent.split(warning)).toHaveLength(2);
+    expect(modal().textContent).not.toContain("no work to lose");
+    expect(modal().textContent).toContain("Website");
+    expect(modal().textContent).toContain("Icons");
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("describes commits lost with the checkout even when other local branches contain them", async () => {
+    await clickDelete(device(() => ({ ...initial, workspaces: [{ ...clean, unique_commits: 3 }] })));
+    await wait(() => expect(ok()?.textContent).toBe("Delete project and lose 3 commits"));
+    expect(modal().textContent).toContain("3 commits only in this workspace");
+    expect(modal().textContent).not.toContain("no other branch");
+    expect(modal().textContent).not.toContain("stash");
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it.each([
+    [[{ stashes: 1 }], "1 stash"],
+    [[{ stashes: 2 }], "2 stashes"],
+    [[{ unsaved_files: 3 }, { unique_commits: 2, stashes: 1 }], "3 files, 2 commits, 1 stash"],
+    [[{ stashes: 1 }, { stashes: 2, open_reviews: 1 }], "3 stashes, 1 open review"],
+  ])("counts stashes separately from commits for %j", async (losses, label) => {
+    const workspaces = losses.map((row, i) => ({ ...clean, id: String(i), name: "Workspace " + i, ...row }));
+    await clickDelete(device(() => ({ ...initial, workspaces })));
+    await wait(() => expect(ok()).toBeTruthy());
+    expect(ok().textContent).toBe("Delete project and lose " + label);
+    expect(modal().querySelector(".deletion-risk").textContent).toMatch(/1 stash|2 stashes/);
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("warns about an interrupted creation without blocking deletion", async () => {
+    await clickDelete(device(() => ({ ...initial, cancelled_creations: 1 })));
+    await wait(() => expect(ok()?.disabled).toBe(false));
+    expect(modal().textContent).toContain("Build will cancel 1 interrupted creation.");
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("keeps checking provisioning past three attempts, then enables a fresh press", async () => {
+    let reads = 0;
+    const message = "Docs is still being created. You can delete the project when it’s ready.";
+    const callRpc = device(() => ++reads > 4 ? initial : {
+      ...initial, workspaces: [{ ...clean, name: "Docs", provisioning: true, unchecked: true }],
+      blockers: [message], confirmation: null, retryable: true,
+    });
+    await clickDelete(callRpc);
+    await wait(() => expect(modal()?.textContent).toContain(message));
+    expect(ok()?.disabled).toBe(true);
+    expect(modal().querySelector("[data-recheck], .deletion-risk, .deletion-blocked")).toBeNull();
+    await vi.waitFor(() => expect(ok()?.disabled).toBe(false), { timeout: 6500 });
+    expect(writes(callRpc)).toHaveLength(0);
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  }, 10000);
+
+  it.each(["Wait for the file operation", "Finish the pending merge"])(
+    "offers a recheck, never deletion, for %s", async blocker => {
+      let preview = { ...initial, blockers: [blocker], confirmation: null };
+      const callRpc = device(() => preview);
+      await clickDelete(callRpc);
+      await wait(() => expect(modal()?.textContent).toContain(blocker));
+      expect(ok()).toBeFalsy();
+      preview = initial;
+      modal().querySelector("[data-recheck]").click();
+      await wait(() => expect(ok()).toBeTruthy());
+      expect(writes(callRpc)).toHaveLength(0);
+      modal().querySelector("[data-confirm-cancel]").click();
+      await wait(() => expect(modal()).toBeNull());
+    });
+
+  it("rechecks temporary blockers without submitting when they clear", async () => {
+    let reads = 0;
+    const callRpc = device(() => reads++ ? initial : {
+      ...initial, blockers: ["Wait for the file operation"], confirmation: null, retryable: true,
+    });
+    await clickDelete(callRpc);
+    await wait(() => expect(modal()?.textContent).toContain("Wait for the file operation"));
+    expect(ok()).toBeFalsy();
+    await wait(() => expect(ok()).toBeTruthy());
+    expect(writes(callRpc)).toHaveLength(0);
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("explains progress after a partial failure, then retries the exact saved attempt", async () => {
+    let preview = initial, rejectDelete;
+    const callRpc = device(() => preview, () => {
+      if (rejectDelete) return { deleted: true };
+      preview = { project_id: "proj-1", phase: "removing_files", active: true };
+      return new Promise((resolve, reject) => { rejectDelete = reject; });
+    });
+    const onDeleted = await clickDelete(callRpc);
+    await wait(() => expect(ok()).toBeTruthy());
+    ok().click();
+    await wait(() => expect(modal()?.textContent).toMatch(/Removing workspace/i));
+    preview = { ...preview, phase: "removing_history", active: false };
+    rejectDelete(new Error("Storage unavailable"));
+    await wait(() => expect(ok()?.textContent).toMatch(/Retry/));
+    expect(modal().textContent).toMatch(/workspace files.*removed/i);
+    expect(modal().textContent).toContain("Storage unavailable");
+    ok().click();
+    await wait(() => expect(onDeleted).toHaveBeenCalledOnce());
+    expect(writes(callRpc)).toEqual([writes(callRpc)[0], writes(callRpc)[0]]);
+  });
+
+  it("resumes the recorded deletion on reopening after the project was removed", async () => {
+    const params = { project_id: PROJECT.project_id, tasks: "delete", confirm: true, confirmation: "first" };
+    const operationId = crypto.randomUUID();
+    await writeUiRecord({ deviceId: "dev-1", entityId: PROJECT.project_id, kind: "ui-settings-delete", sub: "project.delete" },
+      { params, operationId });
+    const callRpc = device(() => ({ project_id: PROJECT.project_id, phase: "removing_files", active: false }), () => ({ deleted: true }));
+    const onDeleted = await clickDelete(callRpc);
+    await wait(() => expect(ok()?.textContent).toMatch(/Retry/));
+    expect(modal().textContent).toMatch(/removed from Build/);
+    ok().click();
+    await wait(() => expect(onDeleted).toHaveBeenCalledOnce());
+    expect(writes(callRpc)).toEqual([["project.delete", params, { operationId }]]);
+  });
+
+  it("does not send the confirmation to a bridge downgraded since preview", async () => {
+    const callRpc = device(() => initial);
+    await clickDelete(callRpc);
+    await wait(() => expect(ok()).toBeTruthy());
+    actionCapabilities.deletePreview = false;
+    ok().click();
+    await wait(() => expect(modal()?.textContent).toMatch(/Update Build/));
+    expect(writes(callRpc)).toHaveLength(0);
+    modal().querySelector("[data-confirm-cancel]").click();
+    await wait(() => expect(modal()).toBeNull());
+  });
+
+  it("names already-known legacy blockers in the danger zone before the first press", async () => {
+    await writeCached({ deviceId: "dev-1", kind: "workspaces", entityId: "" }, [
+      { project_id: PROJECT.project_id, name: "Website", status: "ready" },
+      { project_id: "other", name: "Docs", status: "ready" },
+    ]);
+    await writeCached(environmentSupportAddress("dev-1"), { deleteProject: true });
+    await writeCached(projectSettingsAddress("dev-1", PROJECT.project_id), PROJECT);
+    openProjectSettings(PROJECT.project_id, { deviceId: "dev-1", callRpc: vi.fn(() => new Promise(() => {})) });
+    await wait(() => expect(document.querySelector(".ps-danger")?.textContent).toContain("Website"));
+    expect(document.querySelector(".ps-danger").textContent).not.toContain("Docs");
+    expect(document.querySelector("#psdelete").textContent).toBe("Check workspaces…");
+  });
+
+  it("names unfinished workspaces before offering any confirmation on an older bridge", async () => {
+    const callRpc = vi.fn(async method => method === "workspace.list"
+      ? { workspaces: [{ name: "Website", status: "ready" }, { name: "Docs", status: "finished" }] } : new Promise(() => {}));
+    await clickDelete(callRpc, false);
+    await wait(() => expect(document.querySelector("#pserr")?.textContent).toContain("Website"));
+    expect(document.querySelector("#pserr").textContent).not.toContain("Docs");
+    expect(confirmAction).not.toHaveBeenCalled();
+    expect(writes(callRpc)).toHaveLength(0);
+  });
 });

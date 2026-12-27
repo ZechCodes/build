@@ -91,11 +91,36 @@ impl StoreWriter {
         load(&self.connection(), principal, id)
     }
     pub fn pending_creations(&self) -> Result<Vec<MutationRecord>, StoreError> {
-        let connection = self.connection();
-        let mut statement = connection.prepare("SELECT record FROM mutation_commands WHERE state IN ('accepted','executing','unknown','reconciling','committed') AND json_extract(record,'$.method') IN ('environment.create','environment.create_project','workspace.create') ORDER BY command_id")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|row| decode(row?)).collect()
+        pending_creations(&self.connection())
     }
+
+    /// Runs only inside the checked deletion transaction. Any intervening
+    /// claim, checkpoint or new reservation invalidates the whole confirmation.
+    pub(super) fn cancel_creations_for_deletion(
+        tx: &Transaction<'_>,
+        key: &str,
+        expected: &[MutationRecord],
+    ) -> Result<(), StoreError> {
+        let mut current = pending_creations(tx)?;
+        current.retain(|record| record.execution["project_key"] == key);
+        if current != expected {
+            return Err(invalid(
+                "Creation changed since preview. Check the updated details.",
+            ));
+        }
+        for record in current {
+            let landed = record.method != "workspace.create"
+                || record.execution["effect_state"] == "started";
+            let outcome = json!({
+                "state":"failed",
+                "effect": if landed {"partial"} else {"unapplied"},
+                "error": {"code":"creation_failed","message":"Creation cancelled by confirmed project deletion.","retryable":false},
+            });
+            finish(tx, record, "failed", outcome)?;
+        }
+        Ok(())
+    }
+
     pub fn checkpoint_creation(
         &self,
         principal: &str,
@@ -137,7 +162,7 @@ impl StoreWriter {
         &self,
         principal: &str,
         id: &str,
-        mut outcome: Value,
+        outcome: Value,
     ) -> Result<MutationRecord, StoreError> {
         let state = outcome["state"].as_str().unwrap_or("").to_string();
         if state != "succeeded"
@@ -146,27 +171,42 @@ impl StoreWriter {
         {
             return Err(invalid("creation outcome must be proven"));
         }
-        let record = self.transaction(|tx| {
-            let mut record = require(tx, principal, id)?;
-            if !is_creation(&record.method) || !nonterminal(&record) {
-                return Err(invalid("creation is already terminal"));
-            }
-            if record
-                .execution
-                .get("residue")
-                .is_some_and(|value| !value.is_null())
-            {
-                return Err(invalid("creation cleanup residue is not settled"));
-            }
-            outcome["creation"] = record.execution.clone();
-            terminal(tx, &mut record, &state, outcome.clone())?;
-            tx.execute(
-                "UPDATE mutation_owner_order SET active=0 WHERE command_id=?1",
-                [record.command_id],
-            )?;
-            Ok(record)
-        })?;
+        let record =
+            self.transaction(|tx| finish(tx, require(tx, principal, id)?, &state, outcome))?;
         self.wakeup.notify_waiters();
         Ok(record)
     }
+}
+
+pub(super) fn pending_creations(
+    connection: &Connection,
+) -> Result<Vec<MutationRecord>, StoreError> {
+    let mut statement = connection.prepare("SELECT record FROM mutation_commands WHERE state IN ('accepted','executing','unknown','reconciling','committed') AND json_extract(record,'$.method') IN ('environment.create','environment.create_project','workspace.create') ORDER BY command_id")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    rows.map(|row| decode(row?)).collect()
+}
+
+fn finish(
+    tx: &Transaction<'_>,
+    mut record: MutationRecord,
+    state: &str,
+    mut outcome: Value,
+) -> Result<MutationRecord, StoreError> {
+    if !is_creation(&record.method) || !nonterminal(&record) {
+        return Err(invalid("creation is already terminal"));
+    }
+    if record
+        .execution
+        .get("residue")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(invalid("creation cleanup residue is not settled"));
+    }
+    outcome["creation"] = record.execution.clone();
+    terminal(tx, &mut record, state, outcome)?;
+    tx.execute(
+        "UPDATE mutation_owner_order SET active=0 WHERE command_id=?1",
+        [record.command_id],
+    )?;
+    Ok(record)
 }

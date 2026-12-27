@@ -371,10 +371,12 @@ mod secret_session_authority;
 mod workspace_location;
 mod workspace_names;
 
+mod deletion_agents;
 mod deletion_authority;
 mod deletion_concurrency;
 mod deletion_membership_recovery;
 mod deletion_phases;
+mod deletion_preview;
 mod deletion_receipts;
 mod deletion_recovery;
 mod environment_deletion;

@@ -7,6 +7,7 @@ use tempfile::TempDir;
 mod admission_recovery;
 mod archive_integration;
 mod continuation_identity;
+mod deletion;
 mod discard_identity;
 mod environment_create;
 mod failure_finalization;

@@ -43,8 +43,11 @@ fn visit(path: &Path, files: &mut BTreeMap<PathBuf, String>) -> Result<(), Strin
         )
     } else if meta.is_dir() {
         format!("directory:{}", identity(&meta))
-    } else {
+    } else if meta.is_file() {
         format!("file:{}:{:x}", identity(&meta), file_digest(path)?)
+    } else {
+        // Never read sockets, devices or named pipes left by running agents.
+        format!("special:{}", identity(&meta))
     };
     files.insert(path.into(), proof);
     if meta.is_dir() {

@@ -97,6 +97,36 @@ pub(super) fn verify_still_removable(
     verify_lock(placement, source, path, name)
 }
 
+/// A project confirmation overrides the Build workspace setting only.
+/// Check independent Git locks even on the primary drive, before the
+/// journal removes the registration or any of the checkout's files.
+pub(crate) fn verify_project_checkout(
+    roots: &StorageRoots,
+    source: &Path,
+    path: &Path,
+    name: &str,
+) -> Result<(), WorktreeError> {
+    let placement = roots
+        .placement(path)
+        .map_err(|error| unverified(path, error))?;
+    match lock_owner(source, path, name)? {
+        LockOwner::Other => Err(external_lock(path)),
+        LockOwner::Build if !matches!(placement, Placement::Location) => Err(unverified(
+            path,
+            "its workspace location is unavailable. Reconnect its drive",
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn external_lock(path: &Path) -> WorktreeError {
+    WorktreeError::Refused(format!(
+        "{path} has a Git lock Build did not make, so nothing was removed. \
+         To release it, run: git worktree unlock {path}",
+        path = path.display()
+    ))
+}
+
 fn verify_lock(
     placement: Placement,
     source: &Path,
@@ -111,11 +141,7 @@ fn verify_lock(
             "its workspace location is unavailable. Reconnect its drive",
         )),
         (Placement::Elsewhere, _) | (_, Ok(LockOwner::Nobody)) => Ok(()),
-        (_, Ok(LockOwner::Other)) => Err(WorktreeError::Refused(format!(
-            "{path} has a Git lock Build did not make, so nothing was removed. \
-             To release it, run: git worktree unlock {path}",
-            path = path.display()
-        ))),
+        (_, Ok(LockOwner::Other)) => Err(external_lock(path)),
         (_, Err(error)) => Err(error),
     }
 }

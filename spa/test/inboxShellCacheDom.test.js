@@ -34,6 +34,7 @@ const widthIs = (px) => {
 
 beforeEach(async () => {
   vi.resetModules();
+  sessionStorage.clear();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
@@ -54,6 +55,38 @@ beforeEach(async () => {
 afterEach(() => layout.disposeLayout());
 
 describe("what the cache remembers", () => {
+  it("mounts the list and saves the next choice after a malformed conversation", async () => {
+    const panel = ui.uiAddress({ view: "inbox", kind: "layout", sub: "panel" });
+    await uiStore.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: "two" });
+    await uiStore.writeUiRecord(panel, {
+      face: "detail", visible: true, selection: { deviceId: "dev-1", projectId: { toString: null }, agentId: "agent" },
+    });
+    await shell.initInboxRail();
+    expect(mountInboxList).toHaveBeenCalledOnce();
+    expect(body().dataset).toMatchObject({ layout: "one", panelFace: "list" });
+    expect(body().classList.contains("panel-loading")).toBe(false);
+    layout.setLayoutPreference("workspace");
+    await vi.waitFor(async () => {
+      expect((await uiStore.readUiRecord(panel)).value).toMatchObject({ face: "list", visible: false, selection: null });
+    });
+  });
+
+  it("keeps the list usable when layout, grouping and status reads reject", async () => {
+    const read = vi.spyOn(uiStore, "readUiRecord").mockRejectedValue(new Error("unavailable"));
+    try {
+      await shell.initInboxRail();
+    } finally {
+      read.mockRestore();
+    }
+    expect(mountInboxList).toHaveBeenCalledOnce();
+    expect(body().dataset).toMatchObject({ layout: "one", panelFace: "list" });
+    const { inboxStatusGroups } = await import("../src/core/inboxFolds.js");
+    expect([...inboxStatusGroups().expanded]).toEqual(["unread"]);
+    inboxStatusGroups().toggle("done");
+    const status = ui.uiAddress({ view: "inbox", kind: "fold", sub: "status:done" });
+    await vi.waitFor(async () => expect((await uiStore.readUiRecord(status)).value).toBe(true));
+  });
+
   it("mounts a cached layout and face without a click", async () => {
     await uiStore.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: "two" });
     await uiStore.writeUiRecord(FACE(), { view: "projects" });
@@ -62,14 +95,15 @@ describe("what the cache remembers", () => {
     expect(setInboxView).toHaveBeenLastCalledWith("projects");
   });
 
-  it("repaints a mounted panel after an external cache write", async () => {
+  it("keeps this tab’s panel when another tab changes the default layout", async () => {
     await shell.initInboxRail();
     expect(body().dataset.layout).toBe("one");
     await uiStore.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: "workspace" });
-    await vi.waitFor(() => expect(body().dataset.layout).toBe("workspace"));
-    expect($("#inbox-open").hidden).toBe(false);
+
     await uiStore.writeUiRecord(FACE(), { view: "projects" });
     await vi.waitFor(() => expect(setInboxView).toHaveBeenLastCalledWith("projects"));
+    expect(body().dataset.layout).toBe("one");
+    expect($("#inbox-open").hidden).toBe(true);
     expect((await uiStore.readUiRecord(layout.LAYOUT_ADDRESS)).value.mode).toBe("workspace");
   });
 

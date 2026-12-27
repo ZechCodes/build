@@ -27,6 +27,16 @@ const workspaceHeaderControls = [
   "[data-workspace-lock]", '[data-select="workspace-actions"]',
 ];
 
+async function expectVoiceBubble(start, size, width, height) {
+  expect(await start.getAttribute("aria-label")).toBe("Start voice");
+  expect(await start.boundingBox()).toMatchObject({ width, height });
+  const icon = start.locator("svg");
+  expect(await icon.boundingBox()).toMatchObject({ width: size, height: size });
+  expect(await icon.locator("path").count()).toBe(2); // Bubble outline and sound bars.
+  expect(await icon.getAttribute("aria-hidden")).toBe("true");
+  expect(await icon.getAttribute("stroke")).toBe("currentColor");
+}
+
 it("keeps desktop voice in the bottom bar and keeps a held press while the page changes", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
@@ -34,6 +44,10 @@ it("keeps desktop voice in the bottom bar and keeps a held press while the page 
     const controls = page.locator("#voice-desktop");
     const start = action(controls, "start");
     await start.waitFor();
+    await expectVoiceBubble(start, 18, 36, 34);
+    await update(page, { canStart: false });
+    expect(await controls.getByRole("button", { name: "Voice provider unavailable" }).isDisabled()).toBe(true);
+    await update(page, { canStart: true });
     expect(await header.locator(".chat-head-device").textContent()).toBe("Fixture computer");
     expect(await controls.getByRole("button").count()).toBe(1);
     await captureLayout(page, "voice-desktop-stopped.png");
@@ -233,6 +247,7 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     await swipe(page, ".voice-strip", -44);
     await tray.waitFor();
     await captureLayout(page, "voice-phone-workspace-stopped-tray.png");
+    await expectVoiceBubble(action(controls, "start"), 22, 44, 44);
     await action(controls, "start").tap();
     await captureLayout(page, "voice-phone-workspace-listening.png");
     await update(page, { playback: "playing", outputLevel: 0.75, inputLevel: 0.5 });

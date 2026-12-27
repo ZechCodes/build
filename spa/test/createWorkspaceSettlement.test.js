@@ -49,7 +49,7 @@ const fail=operationId=>settle(operationId,{state:'failed',effect:'unapplied',er
 async function keep(name,confirm=async()=>{},extra={}){
  const operationId=`kept-${name}`;
  const draft={target,name,page:1,projectOnly:true,...extra};
- void mocks.services.d1.submit({method:'environment.create_project',params:{environment_id:'e1',name},operationId,draft}).catch(()=>{});
+ void mocks.services.d1.submit({method:'environment.create_project',params:{environment_id:'e1',name,workspace:{}},operationId,draft}).catch(()=>{});
  await vi.waitFor(()=>expect(sent().some(call=>call[2].write.operation_id===operationId)).toBe(true));
  await confirm(operationId);
  return {operationId,draft:{...draft,operationId}};

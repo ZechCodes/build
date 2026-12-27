@@ -1,0 +1,126 @@
+import { expect, it } from "vitest";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+
+const modules = {
+  app: "src/appState.js", cache: "src/core/localCache.js", support: "src/core/environmentSupport.js",
+  runtime: "src/core/writeOperationRuntime.js", wizard: "src/core/createWorkspaceWizard.js", theme: "src/core/theme.js",
+};
+const layout = await useLayoutSession([navigationAppShim], [Object.values(modules)]);
+
+// Only the device is simulated. Drive the wizard, durable write cache,
+// progress frames, and Open action the same way as an actual creation.
+async function startProject(theme) {
+  const { app, cache, support, runtime, wizard, theme: appearance } = window.__layoutModules;
+  appearance.applyTheme(theme);
+  const deviceId = "laptop";
+  document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="9c5061cc-0adc-45d5-8277-931d89531c01">');
+  app.App.devices = [{ id: deviceId, name: "Laptop" }];
+  const seed = (kind, value) => cache.writeCached({ kind, entityId: "", deviceId }, value);
+  await support.rememberEnvironmentSupport(deviceId, {
+    environments: { list: true, create: true, createProject: true, projectOnly: true, addedSources: true },
+  });
+  await seed("environments", ["Web app", "Design system", "Mobile app"].map((name, index) => ({
+    name, environment_id: "env-" + index, sources: [{ path: "/code/" + name.toLowerCase().replace(" ", "-") }],
+    project_ids: index ? [] : ["release"],
+  })));
+  const provider = "codex_app_server";
+  const efforts = ["low", "medium", "high"];
+  await seed("models", { default_provider: provider, providers: [
+    { id: provider, installed: true, efforts, models: ["Astra", "Sol", "Terra", "Luna", ...Array.from({ length: 25 }, (_, i) => "Model " + (i + 1))].map(name => ({
+      id: "gpt-6-" + name.toLowerCase(), label: "GPT-6 " + name, supports_effort: true, efforts,
+    })) },
+    { id: "claude_adk", installed: true, models: [{ id: "sonnet", label: "Sonnet" }] },
+    { id: "pi", installed: true, models: [] },
+  ] });
+  await seed("settings", { project_agent: { provider, model: "gpt-6-astra", effort: "high" } });
+  const greeting = { bridge_epoch: "epoch", journal_incarnation: "journal",
+    capabilities: ["bridge.epoch", "environments", "project_only_creation"], ack_confirm_methods: ["environment.create_project"] };
+  const service = runtime.deviceWriteOperations(deviceId);
+  const callRaw = async (method, params, options) => {
+    if (method.startsWith("writes.")) return { journal_incarnation: "journal", operations: [] };
+    const operation_id = options.write.operation_id;
+    window.creationRequest = { method, params, operation_id };
+    return { ok: true, bridge_epoch: "epoch", write: { phase: "ack", revision: 1, state: "accepted", operation_id } };
+  };
+  await service.bind({ session: { callRaw }, greeting, active: () => true });
+  window.publishCreation = frame => service.handleFrame({ bridge_epoch: "epoch", operation_id: window.creationRequest.operation_id, ...frame });
+  await wizard.openCreateWorkspaceWizard({ projectOnly: true, navigate: route => { window.opened = route; } }).ready;
+}
+
+for (const width of [1280, 320]) for (const theme of ["light", "dark"]) {
+  it(`creates and opens a project with a silent coordinator at ${width}px in ${theme}`, async () => {
+    await layout.withPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(5000);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await mountLayout(page, '<main id="root"></main>', { basePath });
+      await loadBrowserModules(page, modules, basePath);
+      await page.evaluate(startProject, theme);
+      await page.getByRole("button", { name: /Web app/ }).click();
+      await page.locator("#create-work-input").fill("Spring release");
+      const trigger = page.locator("[data-project-agent-picker] [aria-expanded]");
+      expect(await trigger.textContent()).toContain("GPT-6 Astra · high");
+      expect(await page.getByRole("dialog").textContent()).not.toMatch(/workspace|Creates a new task board/i);
+      await trigger.focus();
+      await captureLayout(page, `project-form-${width}-${theme}.png`);
+      await trigger.click();
+      const rows = page.locator("[data-agent-picker-model], [data-agent-picker-provider]");
+      await rows.first().waitFor();
+      expect(await rows.evaluateAll(buttons => buttons.every(button => {
+        const r = button.getBoundingClientRect();
+        return r.height >= 44 && r.width >= 44 && r.left >= 0 && r.right <= innerWidth;
+      }))).toBe(true);
+      await captureLayout(page, `project-picker-${width}-${theme}.png`);
+      await page.keyboard.press("Escape");
+      expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+      await checkLongList(page, trigger);
+      await page.getByRole("button", { name: "Create project", exact: true }).click();
+      await page.locator('[data-progress-step="agent"]').waitFor();
+      await page.waitForFunction(() => window.creationRequest);
+      expect(await page.evaluate(() => window.creationRequest.params)).toEqual({
+        environment_id: "env-0", name: "Spring release",
+        project_agent: { provider: "codex_app_server", model: "gpt-6-astra", effort: "high" },
+      });
+      await page.evaluate(() => window.publishCreation({ type: "writes.progress", progress: [
+        { step: "project", state: "done" }, { step: "agent", state: "running" },
+      ] }));
+      await page.locator('[data-progress-step="agent"][data-state="running"]').waitFor();
+      expect(await page.getByRole("dialog").textContent()).not.toMatch(/workspace|Creates a new task board/i);
+      await captureLayout(page, `project-progress-${width}-${theme}.png`);
+      await page.evaluate(() => window.publishCreation({ type: "writes.confirmed", revision: 2, state: "succeeded",
+        result: { project: { project_id: "spring", name: "Spring release", environment_id: "env-0" },
+          conversation: { project_id: "spring", entity_id: "owner", run_id: "owner", pinned_agent_id: "pin",
+            agents: [{ id: "pin", conversation_id: "chat", project_role: "coordinator", provider: "codex_app_server" }] } },
+      }));
+      await page.waitForFunction(() => window.opened);
+      expect(await page.evaluate(() => window.opened)).toEqual({ name: "project", projectId: "spring", deviceId: "laptop", agent: "pin" });
+      await page.evaluate(() => window.__layoutModules.runtime.resetWriteOperationRuntime());
+    }, { width, height: width === 320 ? 680 : 800, hasTouch: width === 320 });
+  }, 30000);
+}
+
+async function checkLongList(page, trigger) {
+  await trigger.click();
+  const models = page.locator("[data-agent-picker-model]");
+  const provider = page.locator("[data-agent-picker-provider]").first();
+  const effort = page.locator(".project-agent-picker-effort");
+  const positions = async () => [await provider.boundingBox(), await effort.boundingBox()];
+  const initial = await positions();
+  await models.last().scrollIntoViewIfNeeded();
+  expect(await positions()).toEqual(initial);
+  await models.last().click();
+  expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+  await page.keyboard.press("Escape");
+  expect(await trigger.textContent()).toContain("Model 25");
+  await trigger.click();
+  expect(await models.last().evaluate(button => {
+    const row = button.getBoundingClientRect();
+    const column = button.parentElement.getBoundingClientRect();
+    return row.top >= column.top - 1 && row.bottom <= column.bottom + 1;
+  })).toBe(true);
+  await page.locator('[data-agent-picker-model="gpt-6-astra"]').click();
+  await effort.locator("select").selectOption("high");
+  await page.locator("#create-workspace-search").click();
+  expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(await trigger.textContent()).toContain("GPT-6 Astra · high");
+}

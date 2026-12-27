@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe("#103 inbox rows, from the cache", () => {
-  it("renders each watched agent once and clears both filters to reveal hidden unread", async () => {
+  it("clears filters without reopening Unread and shows each watched agent when expanded", async () => {
     await seed();
     mountInboxList();
     await startFeed();
@@ -78,9 +78,13 @@ describe("#103 inbox rows, from the cache", () => {
     filter.dispatchEvent(new Event("change"));
     expect(chats()).toHaveLength(0);
     expect(document.querySelector(".conversation-banner").textContent).toContain("7 unread messages are not shown");
-    document.querySelector("[data-inbox-group=unread] button").click();
+    const heading = document.querySelector("[data-inbox-group=unread] button");
+    heading.click();
     document.querySelector("[data-inbox-clear]").click();
     expect(filter.value).toBe("");
+    expect(heading.getAttribute("aria-expanded")).toBe("false");
+    expect(chats()).toHaveLength(0);
+    heading.click();
     expect(chats()).toHaveLength(3);
   });
 

@@ -1,6 +1,7 @@
 // M1 settings observes environments and their project boards on every device.
 // Cache records own paint; pulls merely refresh those records.
 import { openCreateWorkspaceWizard } from "../core/createWorkspaceWizard.js";
+import { openCreatedProject } from "../core/inboxView.js";
 import { openNewRepo } from "../sheets/newRepo.js";
 import { App } from "../app.js";
 import { onDevicesChanged, readCachedDevices } from "../devices.js";
@@ -101,15 +102,17 @@ function archivedProjectsHtml(members = [], device, support) {
     <span class="dim">Archived</span>${projectSettingsLink(project.project_id, device.id)}<button class="btn mini" data-restore-project="${esc(project.project_id)}">Restore</button><span class="adderr" role="alert"></span></div>`).join("")}</details>`;
 }
 
-function creationButton(action, label, environmentId = '') {
-  return `<button class="btn" type="button" data-environment-create="${action}" data-environment-id="${esc(environmentId)}">${esc(label)}<br><span class="sub">Creates a workspace</span></button>`;
+const newProjectShortcut = action => action==='project' || action==='advanced';
+function creationButton(action, label, environmentId = '', support) {
+  const note=newProjectShortcut(action) && support?.projectOnly ? '' : '<br><span class="sub">Creates a workspace</span>';
+  return `<button class="btn" type="button" data-environment-create="${action}" data-environment-id="${esc(environmentId)}">${esc(label)}${note}</button>`;
 }
 function environmentShortcuts(environment,members,listing,support) {
   if (!support?.create || !support.createProject) return '';
   const id=environment.environment_id, name=environment.name;
   const resume=listing.countsKnown && !members.length ? creationButton('resume','Resume…',id) : '';
-  const advanced=support.addedSources ? creationButton('advanced',`New project with extra folders in ${name}…`,id) : '';
-  return `<div class="row create-row">${creationButton('project',`New project in ${name}…`,id)}${advanced}${resume}</div>`;
+  const advanced=support.addedSources ? creationButton('advanced',`New project with extra folders in ${name}…`,id,support) : '';
+  return `<div class="row create-row">${creationButton('project',`New project in ${name}…`,id,support)}${advanced}${resume}</div>`;
 }
 function deviceCreationHtml(support) {
   return environmentWizardSupported(support) && support.create ? creationButton('new','New environment…') : '<button class="btn" type="button" data-legacy-add-project>Add project…</button>';
@@ -157,6 +160,7 @@ async function mountDeviceEnvironments(host, device, active) {
     host.querySelectorAll('[data-environment-create]').forEach(button => { button.onclick=()=> {
       const action=button.dataset.environmentCreate;
       openCreateWorkspaceWizard({deviceId:device.id,fixedProject:false,
+        ...(newProjectShortcut(action) ? {projectOnly:true,navigate:openCreatedProject} : {}),
         ...(action==='new' ? {newEnvironment:true}:{environmentId:button.dataset.environmentId}),advancedExpanded:action==='advanced'});
     }; });
     const legacy=host.querySelector('[data-legacy-add-project]');

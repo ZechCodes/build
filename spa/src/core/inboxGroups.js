@@ -163,10 +163,6 @@ export function createInboxGroups() {
       matchedRows.push(row);
     }
     for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);
-    // Reveal Unread once when promotion would hide a
-    // selected row or one still within its navigation grace period.
-    const revealUnread = !options.expanded.has("unread") && groups.unread.some(row =>
-      wasRead(row.key, options) && options.expanded.has(shownIn.get(row.key)));
     shownIn = placed;
     for (const name of GROUP_NAMES) groups[name].sort(byLastMessageDescending);
     const finishExpiries = visible.filter(finished).map(finishExpiry).filter((at) => at > options.now);
@@ -176,7 +172,6 @@ export function createInboxGroups() {
       groups,
       matchedRows,
       matchCount: matchedRows.length,
-      revealUnread,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
       unreadConversations: all.filter(countsAsUnread).length,

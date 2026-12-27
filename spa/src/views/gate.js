@@ -169,9 +169,10 @@ async function paintFromCache() {
   // The rail's rows, read off disk for every machine the list names — awaited,
   // so the shell and what is in it land in the same frame.
   await startCacheReaders();
-  initInboxRail();
+  const panelReady = initInboxRail();
   initToolbar();
   renderUnlessStanding(); // the hash route survives a reload, so deep links paint from disk too
+  await panelReady;
   return true;
 }
 

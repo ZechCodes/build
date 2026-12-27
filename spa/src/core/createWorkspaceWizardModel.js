@@ -88,9 +88,10 @@ function environmentTarget(environment, context, projectTargets) {
   const childTargets = projectTargets.filter((row) => childKeys.has(row.key));
   const childWorkspaces = workspaces.filter((row) => childKeys.has(deviceKey(deviceOf(row), row.project_id)));
   const count = environment.project_ids?.length ?? children.length;
+  const summary = count ? countText(count, "project") : "no projects yet";
   return {
     ...targetBase(environment, "environment", devices), empty: count === 0, sources: environment.sources || [],
-    description: count ? `${countText(count,"project")} · ${countText(childWorkspaces.length,"workspace")}` : `no projects yet · ${countText(childWorkspaces.length,"workspace")}`,
+    description: context.projectOnly ? summary : `${summary} · ${countText(childWorkspaces.length,"workspace")}`,
     at: Math.max(rowTime(environment), visitTime("environment", keyOf(environment), visits), latest(childTargets, (row) => row.at)),
   };
 }
@@ -130,6 +131,7 @@ function emptyText(sections, query, canCreate, projectOnly) {
 
 function modelContext(options) {
   return {
+    projectOnly: options.projectOnly === true,
     projects: (options.projects || []).filter((row) => row.archived_at == null),
     environments: options.environments || [], workspaces: options.workspaces || [],
     devices: options.devices || [], visits: options.visits || [], support: options.support || {}, features:options.features || {},

@@ -955,7 +955,8 @@ const sourceFingerprintParts = {
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.
-  "core/voiceAgent/toolFrames.js": ["ef3b0be2", "e7987ee9", "7a4e885d", "d06da5b2", "9562ffaa", "a38b31d5", "6cd4bde2", "bc22d1b2"],
+  // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
+  "core/voiceAgent/toolFrames.js": ["888c5525", "18407414", "ee14f30b", "57d1bb3d", "72d89943", "0b4b2352", "60f1eb94", "93cd3675"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
   // #1941: sends the starting map before the first audio; the ticket resource is unchanged.

@@ -30,6 +30,9 @@ def digits(words): return [int(word) if word.isdigit() else MEANS.get(word, 2) f
 def whole(parts): return parts[0] * 100 + parts[1] if len(parts) == 2 else int("".join(map(str, parts)))
 
 
+def which_half(first, last): return "Which task number do you mean?" if first == last else f"Do you mean task {first} or task {last}?"
+
+
 def heard_number(words):
     """The number they may mean, if the words have only one that isn't whole."""
     exact, found = True, list(EXACT.finditer(words))
@@ -40,7 +43,7 @@ def heard_number(words):
     parts, sure = digits(number), bool(said["sure"])
     meant = whole(parts)
     kind = kind if kind.lower() in ("number", "review") else kind[0] + "ask"
-    missing = NO_TASK.format(meant) if sure else f"Do you mean task {parts[0]} or task {parts[-1]}?"
+    missing = NO_TASK.format(meant) if sure else which_half(parts[0], parts[-1])
     return Found(said[0], f"{kind} {'#' if '#' in said[0] else ''}{meant}", meant, sure, exact, missing)
 
 

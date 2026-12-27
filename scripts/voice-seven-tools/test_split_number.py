@@ -71,6 +71,11 @@ class InAConversation(Conversation):
             await self.ask("Open task two and twelve")
             self.assertEqual((self.opened(), self.helpers.spoken[-1]), ([], "Do you mean task 2 or task 12?"))
 
+    async def test_two_halves_that_are_the_same_are_no_choice(self):
+        self.answers["status"] = NOT_THERE
+        await self.ask("Open task two and two")
+        self.assertEqual((self.opened(), self.helpers.spoken[-1]), ([], "Which task number do you mean?"))
+
     async def test_the_first_half_isnt_opened_while_the_rest_is_on_its_way(self):
         H.SURE = 1.0   # The rest comes in time, however busy the computer is.
         self.answers["status"] = THERE

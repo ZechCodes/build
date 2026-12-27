@@ -610,6 +610,27 @@ class DoryModeTest(Conversation):
         await self.until(lambda: self.helpers.spoken[-1] == "Green it is.")
         self.assertEqual(self.facts("not_taken"), [])
 
+    async def test_one_misheard_word_of_its_own_does_not_stop_it(self):
+        self.helpers.lasts, H.PAUSE = 2.0, .5
+        self.replies["agents"] = "There are 20 agents total. I can see 8 so far."
+        await self.hear("How many agents are there?", True)
+        await self.until(self.playing)
+        await asyncio.sleep(1.3)
+        await self.hear("There are twenty eight's")
+        await asyncio.sleep(.1)
+        await self.hear("total", True)
+        await asyncio.sleep(.3)
+        self.assertEqual((self.stops, {facts["why"] for facts in self.facts("not_taken")}), (0, {"echo"}))
+
+    async def test_one_word_after_its_own_is_heard_when_nothing_follows(self):
+        self.helpers.lasts = 2.0
+        self.replies["agents"] = "There are 20 agents total. I can see 8 so far."
+        await self.hear("How many agents are there?", True)
+        await self.until(self.playing)
+        await asyncio.sleep(.8)
+        await self.hear("There are twenty Quince", True)
+        await self.until(lambda: self.stops)
+
     async def test_an_answer_before_its_word_is_played_is_no_echo(self):
         self.helpers.lasts = 2.0
         self.replies |= {"Look": "Do you mean the one that is on the beast or on Goblin?", "Goblin": "Goblin it is."}

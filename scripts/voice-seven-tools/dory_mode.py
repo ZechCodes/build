@@ -377,7 +377,8 @@ class DoryMode(Pointing, Chosen, Doubt):
         if D.ASIDE.fullmatch(text):
             if paused: self.held = self.hearing.take()
             return
-        # One word may be the beginning of another, so it is given a moment.
+        # One word may be the beginning of another or a misheard one of ours, so it is given a moment.
+        if not paused and self.echo.may_be_one(text, self.voice.maybe_said()): return
         if len(D.folded(text)) > 1 or paused or self.hearing.no_words() > .3: self.interrupt()
 
     def consider(self, text):

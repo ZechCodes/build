@@ -76,6 +76,11 @@ class Echo:
         begun = len(words) > FEW and said and said[where(words, said)[1] - 1].startswith(words[-1])
         return any(word in ANSWERS and word not in said for word in (words[:-1] if begun else words))
 
+    def may_be_one(self, text, spoken):
+        """While the voice is playing: is only the last word odd? What comes next will tell. "Eight's total" is how "agents total" came in."""
+        words, before = words_of(text), text.rpartition(" ")[0]
+        return len(words_of(before)) > FEW and words[-1] not in ANSWERS and self.is_it(before, spoken)
+
     def matches(self, words, said, spoken, since):
         if not words or not said: return False
         wrong, end = where(words, said)

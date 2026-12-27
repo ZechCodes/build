@@ -63,6 +63,11 @@ class Now(unittest.TestCase):
 
     def test_other_words(self): self.assertFalse(self.is_echo("Tell Shop builder to stop"))
 
+    def test_one_odd_word_may_be_a_misheard_one_of_ours(self):
+        spoken = "There are 20 agents total. I can see 8 so far."
+        for heard, may in (("there are twenty eight's", True), ("there are twenty stop", False), ("there are twenty tell relay", False), ("there relay", False)):
+            with self.subTest(heard): self.assertEqual((Echo().is_it(heard, spoken), Echo().may_be_one(heard, spoken)), (False, may))
+
 
 class Around(unittest.TestCase):
     """The user's words with ours right before or after them."""

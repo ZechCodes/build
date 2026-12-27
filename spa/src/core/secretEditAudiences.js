@@ -1,3 +1,5 @@
+import { projectAgentName } from "./agentName.js";
+import { projectPin } from "./projectPin.js";
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { readProjectAgents } from "./projectAgentsCache.js";
@@ -35,7 +37,10 @@ async function projectAgentChoices(deviceId, project, workspaces) {
   const [roster, cached] = await Promise.all([
     readProjectAgents(deviceId, ownerId), readCachedMany(children.map(row => address(deviceId, "row", ownerOf(row)))),
   ]);
-  const projectAgents = agentChoices(project, ownerId, roster?.agents || project.agents || []);
+  const agents = roster?.agents || project.agents || [];
+  const pin = projectPin(agents, roster?.pinned_agent_id);
+  const projectAgents = agentChoices(project, ownerId, agents).map(choice => choice.agent === pin
+    ? { ...choice, label: projectAgentName(project.name, pin) } : choice);
   return projectAgents.concat(children.flatMap((row, index) =>
     agentChoices(project, ownerOf(row), cached[index]?.value?.agents || row.agents || [])));
 }
@@ -47,11 +52,11 @@ function currentGeneration(saved = {}, canonical = {}) {
   return generation;
 }
 
-function agentAudience({ agent, ownerId, project, canonical }, saved) {
+function agentAudience({ agent, ownerId, project, canonical, label }, saved) {
   const generation = currentGeneration(saved, canonical);
   const grant = editSelectorOf({ scope: "agent", project_id: projectIdOf(project), owner_id: ownerId,
     agent_id: agent.id, conversation_id: conversationOf(agent), generation });
-  return grant && { grant, label: `Agent · ${agent.name || agent.id} (${nameOf(project)})` };
+  return grant && { grant, label: `Agent · ${label || agent.name || agent.id} (${nameOf(project)})` };
 }
 
 function environmentAudience(row, project, environments, environmentName) {

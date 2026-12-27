@@ -16,6 +16,7 @@
 //
 // Pure: no DOM, no cache, no router.
 
+import { projectAgentName } from "./agentName.js";
 import { workspaceDisplayName } from "./workspaceModel.js";
 import { workspaceAgents, assignableAgents } from "./trackerAssignee.js";
 import { deviceKey } from "./deviceKey.js";
@@ -82,6 +83,11 @@ function projectAgentsOf(feed) {
   const agents = new Map();
   for (const project of feed?.projects || []) {
     for (const group of assignableAgents(feed, project.projectKey).filter((group) => group.kind === "project")) {
+      if (group.pinnedAgentId) {
+        agents.set(JSON.stringify([project.projectKey, group.pinnedAgentId]), {
+          ...placeOfKey(project.projectKey), agentId: group.pinnedAgentId, name: group.coordinatorName,
+        });
+      }
       for (const agent of group.agents) {
         agents.set(JSON.stringify([project.projectKey, agent.id]), { ...placeOfKey(project.projectKey), agentId: agent.id, name: agent.label });
       }
@@ -160,12 +166,13 @@ function projectAgent(tables, id, { place, identities }) {
   if (!place) return undefined;
   if (identities[id]?.available === false) return null;
   const project = tables.projects.find((row) => row.projectKey === place.projectKey);
-  return { deviceId: place.deviceId, projectId: place.projectId, agentId: id, name: project ? `${project.name} agent` : "" };
+  const name = projectAgentName(project?.name, identities[id]);
+  return { deviceId: place.deviceId, projectId: place.projectId, agentId: id, name };
 }
 
 function projectAgentTarget(tables, id, here, identities) {
-  const worker = here && tables.projectAgents.get(JSON.stringify([here.projectKey, id]));
-  if (worker) return worker;
+  const member = here && tables.projectAgents.get(JSON.stringify([here.projectKey, id]));
+  if (member) return member;
   if (!String(id || "").startsWith(PROJECT_AGENT_PREFIX)) return undefined;
   const roster = here && tables.projectRosters.get(here.projectKey);
   if (roster && roster.pinned_agent_id !== id) return null;

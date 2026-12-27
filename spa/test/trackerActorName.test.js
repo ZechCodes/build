@@ -37,8 +37,8 @@ const text = (html) => {
 
 describe("who an actor is", () => {
   const KINDS = [
-    { name: "the project's own agent, written as its own kind", actor: { kind: "project_agent" }, reads: "Build" },
-    { name: "the project's own agent, written as an agent id", actor: PROJECT, reads: "Build" },
+    { name: "the project's own agent, written as its own kind", actor: { kind: "project_agent" }, reads: "Build Bot" },
+    { name: "the project's own agent, written as an agent id", actor: PROJECT, reads: "Build Bot" },
     { name: "an agent of a workspace", actor: { kind: "agent", agent_id: "agent-01M2A" }, reads: "tasks-spa · Agent 1" },
     { name: "the reader", actor: { kind: "user" }, reads: "You" },
     { name: "an agent nothing can name", actor: { kind: "agent", agent_id: "agent-01K5ZABC" }, reads: "Agent 01K5" },
@@ -54,10 +54,8 @@ describe("who an actor is", () => {
     expect(actorName(null, reading)).toBe("");
   });
 
-  // Without a project to name it after there is still a project agent, and
-  // "Build" is this product's own name for it.
-  it("names the project's agent after Build when the project has no name here", () => {
-    expect(actorName(PROJECT, { agentLabels: {} })).toBe("Build");
+  it("names the project's agent by role when the project has no name here", () => {
+    expect(actorName(PROJECT, { agentLabels: {} })).toBe("Project agent");
   });
 });
 
@@ -89,7 +87,7 @@ describe("the surfaces that print it", () => {
   });
 
   it("names the assignee on the task's own rail", () => {
-    expect(text(assigneeHtml(PROJECT, reading))).toBe("Build");
+    expect(text(assigneeHtml(PROJECT, reading))).toBe("Build Bot");
     expect(assigneeHtml(PROJECT, reading)).toContain('data-harness-icon="project"');
   });
 
@@ -97,6 +95,6 @@ describe("the surfaces that print it", () => {
   // surfaces now read the same actor through the same function.
   it("says the same as the notice line in the conversation", () => {
     const notice = { number: 63, title: "A task", action: "commented", actor: PROJECT };
-    expect(noticeLineText(notice, reading)).toBe("Build commented on #63");
+    expect(noticeLineText(notice, reading)).toBe("Build Bot commented on #63");
   });
 });

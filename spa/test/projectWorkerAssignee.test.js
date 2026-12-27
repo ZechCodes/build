@@ -26,6 +26,7 @@ describe("cached project worker assignees", () => {
     expect(groups[0].kind).toBe("project");
     expect(groups[0].agents.map((agent) => agent.id)).toEqual([worker.id]);
     const options = assigneeOptions(groups);
+    expect(options.find((one) => one.id === "project_agent").label).toBe("Coordinator");
     expect(options.find((one) => one.id === `agent:${worker.id}`).label).toBe("Rail builder");
     expect(options.filter((one) => one.kind === "new_agent")).toEqual([]);
     expect(options.find((one) => one.kind === "new_project_agent")).toBeTruthy();
@@ -143,7 +144,7 @@ describe("project worker identities", () => {
   it("renders the worker's own name and harness while preserving coordinator fallback", () => {
     expect(actorName(actor, context)).toBe("Rail builder");
     expect(actorName(worker.id, context)).toBe("Rail builder");
-    expect(actorName({ kind: "agent", agent_id: pin.id }, context)).toBe("Build");
+    expect(actorName({ kind: "agent", agent_id: pin.id }, context)).toBe("Build Bot");
     expect(taskAvatarHtml(actor, context)).toContain("is-harness");
     expect(actorHref(actor, context)).toContain("agent=project-worker");
   });
@@ -166,6 +167,7 @@ describe("project worker identities", () => {
   });
   it("resolves exact workers without a workspace and rejects foreign IDs in a complete roster", () => {
     const resolve = resolverFor(referenceTables({ feed }), { place: { deviceId: "dev", projectId: "proj-1" } });
+    expect(resolve.agent(pin.id)).toMatchObject({ agentId: pin.id, name: "Coordinator" });
     expect(resolve.agent(worker.id)).toMatchObject({ agentId: worker.id, name: "Rail builder", deviceId: "dev", projectId: "proj-1" });
     expect(resolve.agent("project-foreign")).toBeNull();
   });

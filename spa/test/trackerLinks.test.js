@@ -8,7 +8,7 @@ const PROJECT_KEY = "dev-1|proj-1";
 const HERE = { projectId: "proj-1", deviceId: "dev-1", projectKey: PROJECT_KEY };
 
 const feed = {
-  projects: [{ projectKey: PROJECT_KEY, entity_id: "run-9" }],
+  projects: [{ name: "Build", projectKey: PROJECT_KEY, entity_id: "run-9" }],
   workspaces: [
     { id: "ws-1", workspace_id: "ws-1", name: "wire-facade", projectKey: PROJECT_KEY, entity_id: "run-1" },
     { id: "ws-2", workspace_id: "ws-2", name: "tasks-board", projectKey: PROJECT_KEY, entity_id: "run-2" },
@@ -50,7 +50,7 @@ describe("what a task links", () => {
   // project page.
   it("opens the project's own conversation on the project page", () => {
     const [row] = linksOf({ conversation_ids: ["run-9"] });
-    expect([row.label, row.route.name]).toEqual(["Project agent · conversation", "project"]);
+    expect([row.label, row.route.name]).toEqual(["Build Bot · conversation", "project"]);
   });
 
   // No surface is addressed by a bare hash, and a dead link is worse than a

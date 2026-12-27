@@ -127,7 +127,12 @@ impl AppState {
                 } else {
                     "worker"
                 };
-                format!("stop {role} {}", agent.name.as_deref().unwrap_or(&agent.id))
+                format!(
+                    "stop {role} {}",
+                    self.displayed_agent_name(agent)
+                        .as_deref()
+                        .unwrap_or(&agent.id)
+                )
             })
             .collect()
     }

@@ -93,10 +93,19 @@ export function mountPageToolbar(host, { page, document: record, scopeName, file
   source.className = "project-page-source";
   source.hidden = true;
   bar.className = "project-page-toolbar";
-  bar.innerHTML = `${ICON_FOLDER}<span title="${esc(scopeName)}">${esc(scopeName)}</span>
+  bar.innerHTML = `${ICON_FOLDER}<span></span>
     <button type="button" class="project-page-view-code" aria-expanded="false">${ICON_FILE_CODE}View code</button>`;
   host.prepend(bar, source);
   const toggle = bar.querySelector("button");
+  const location = bar.querySelector("span");
+  const setName = name => {
+    scopeName = name;
+    const label = !source.hidden && folder ? name + " / " + folder : name;
+    if (location.textContent === label) return;
+    location.textContent = label;
+    location.title = label;
+  };
+  setName(scopeName);
   let close;
   toggle.onclick = () => {
     if (source.hidden) {
@@ -109,10 +118,8 @@ export function mountPageToolbar(host, { page, document: record, scopeName, file
       toggle.innerHTML = ICON_FILE_CODE + "View code";
     }
     source.hidden = !source.hidden;
-    const location = bar.querySelector("span");
-    location.textContent = !source.hidden && folder ? scopeName + " / " + folder : scopeName;
-    location.title = location.textContent;
+    setName(scopeName);
     toggle.setAttribute("aria-expanded", String(!source.hidden));
   };
-  return () => { close?.(); bar.remove(); source.remove(); };
+  return { setName, dispose() { close?.(); bar.remove(); source.remove(); } };
 }

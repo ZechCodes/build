@@ -30,7 +30,7 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
 
   function clear() {
     shown?.stopFiles();
-    shown?.closeToolbar();
+    shown?.toolbar.dispose();
     shown?.frame.dispose();
     shown = null;
   }
@@ -46,8 +46,8 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
     // previous version the new one's workspace or source files.
     const source = held.source ?? (held.version === page.version ? page.source : null);
     const folder = pageFolder(place, source ?? {}, workspaces?.(), name());
-    const key = JSON.stringify([held.version, folder]);
-    if (shown?.key === key) return;
+    const key = JSON.stringify([held.version, folder.scope]);
+    if (shown?.key === key) return shown.toolbar.setName(folder.name);
     clear();
     host.replaceChildren();
     const files = pageFiles(folder);
@@ -56,9 +56,9 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
       answer: pageMethods({ library: () => library, actions, files, pressed: () => frame.pressed() }),
       starting: () => ({ theme: pageTheme(host.ownerDocument), project: { name: name() } }),
     });
-    const closeToolbar = mountPageToolbar(host, { page, document: held, scopeName: folder.name, files });
+    const toolbar = mountPageToolbar(host, { page, document: held, scopeName: folder.name, files });
     const stopFiles = files.onChange(path => frame.send("file", path));
-    shown = { key, frame, closeToolbar, stopFiles };
+    shown = { key, frame, toolbar, stopFiles };
   }
 
   function paint() {

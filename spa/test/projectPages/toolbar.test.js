@@ -19,7 +19,7 @@ function mount(record = { source, files: published }) {
   dispose = mountPageToolbar(find("main"), {
     page, document: record, scopeName: "Shop <beta>",
     files: { read, onChange: (listener) => { change = listener; return stop; } },
-  });
+  }).dispose;
 }
 beforeEach(() => {
   document.body.innerHTML = '<main><iframe class="project-page-frame"></iframe></main>';

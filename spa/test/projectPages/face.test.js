@@ -24,10 +24,10 @@ const [assetsPage] = libraryOf().pages;
 const holdLibrary = (fields) => writeCached(libraryAddress(place), libraryOf(fields));
 const holdPage = (version) => writeCached(pageAddress(place, "assets"), { page_id: "assets", version, html: `<p>${version}` });
 let face;
-const open = () => {
+const open = (workspaces) => {
   document.body.innerHTML = "<main></main>";
   face = mountProjectPage(document.querySelector("main"), {
-    place, pageId: "assets", name: () => "Bookshop", project: () => null, feed: () => ({}), go: vi.fn(),
+    place, pageId: "assets", workspaces, name: () => "Bookshop", project: () => null, feed: () => ({}), go: vi.fn(),
   });
 };
 
@@ -79,4 +79,22 @@ it.each([
   open();
   await vi.waitFor(() => expect(document.querySelector("main").textContent).toContain(words));
   expect(frames).toHaveLength(0);
+});
+
+it("keeps a draft on rename but opens a fresh project frame when the workspace goes away", async () => {
+  const source = { kind: "agent", workspace_id: "w", source_id: "s", source_path: "/shop" };
+  const rows = [{ id: "w", name: "Book list", deviceId: "d", project_id: "p" }];
+  await holdLibrary({ pages: [{ ...assetsPage, source }] });
+  open(() => rows);
+  const location = () => document.querySelector(".project-page-toolbar span")?.textContent;
+  await vi.waitFor(() => expect(location()).toBe("Book list"));
+  rows[0].name = "Inventory";
+  face.feedMoved();
+  expect(location()).toBe("Inventory");
+  expect(frames).toHaveLength(1);
+  rows.pop();
+  face.feedMoved();
+  expect(frames[0].dispose).toHaveBeenCalledOnce();
+  expect(frames).toHaveLength(2);
+  expect(location()).toBe("Bookshop");
 });

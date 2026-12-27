@@ -23,6 +23,7 @@ from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts th
 from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
+from echo import Echo
 from hearing import Hearing
 from lag import Lag
 from line import Line
@@ -41,7 +42,6 @@ RUNS = 8            # How often Dory may go on in one request.
 LOOKUP = 15.0       # Longest wait for a lookup.
 CHANGE = 300.0      # The user may have to approve on screen first.
 TRIES = 3           # How often a lookup is tried when the user talks over it.
-ECHO = .6           # Our own voice can still come in this long after it has ended.
 LATELY = 30.0       # How long an agent that was spoken of is still the one that is meant.
 QUESTION = 20.0     # How long a short answer still belongs to a question.
 WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
@@ -148,6 +148,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
         self.unclear = Unclear()
+        self.echo = Echo()
         self.began_at, self.ready = time.monotonic(), None   # `ready`: when Parakeet first took in sound.
         self.greeted = False    # The user knows that they can talk.
         self.came_of = None     # What became of the words before this mute.
@@ -312,12 +313,13 @@ class DoryMode(Pointing, Chosen, Doubt):
     def asking(self): return bool(self.voice.lately) and self.voice.lately[-1].text.endswith("?")
 
     def is_echo(self, text):
-        """Is it our own voice? A user who says the same words, as in an answer to a question, is still talking when an echo has long ended."""
-        if self.voice.playing: return D.echoes(text, self.voice.said())
-        return len(D.folded(text)) > 2 and self.hearing.last_sound() - self.voice.ended_at < ECHO and D.echoes(text, self.voice.said(), ended=True)
+        """Is it our own voice?"""
+        since = None if self.voice.playing else max(0.0, self.hearing.last_sound() - self.voice.ended_at)
+        return self.echo.is_it(text, self.voice.said(), since)
 
     def ignore(self, why, text=None):
         text = self.hearing.take() if text is None else text
+        if why == "echo": self.echo.came(text, self.voice.said())
         self.note("not_taken", why=why, words=len(text.split()))
         self.throw_away(text, why)
 

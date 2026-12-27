@@ -1,0 +1,71 @@
+"""Is what was heard our own voice, coming back through a loudspeaker? It arrives late, and Parakeet writes some of its words differently."""
+import re
+
+from build_side import folded
+from needle_words import TENS, UNITS, figures
+
+NUMBERS = (*UNITS, *TENS, "hundred", "thousand")
+ANSWERS = {"no", "not", "yes", "nope", "yeah"}  # A user begins with one of these. What is played doesn't change into it.
+WRONG = .2       # This share of the words may be different, when there are at least MANY of them.
+MANY = 5
+FEW = 2          # So few words may be an answer that repeats the question.
+LATEST = 2.0     # An echo doesn't come later than this, in seconds after the voice has ended.
+PLAYS = .3       # How long the voice takes for a word.
+AT_ONCE, A_WORD = .3, .25   # Nobody answers a question sooner than this, and each word takes them this long.
+
+
+def words_of(text): return figures(folded(text)).split()
+
+
+def where(words, spoken):
+    """How many of the words differ from the stretch of `spoken` that is most like them, and where that ends. The last word may only have begun."""
+    row = [0] * (len(spoken) + 1)
+    for n, word in enumerate(words, 1):
+        before, row = row, [n]
+        for at, other in enumerate(spoken, 1):
+            same = word == other or n == len(words) > 1 and other.startswith(word)
+            row.append(min(before[at - 1] + (not same), before[at] + 1, row[-1] + 1))
+    wrong = min(row)
+    return wrong, max(at for at, one in enumerate(row) if one == wrong)
+
+
+def without_a_number(words):
+    """Without the number at the end, which may only have begun: "two hundred and tw" is how "212" comes in."""
+    while words and (words[-1].isdigit() or words[-1] == "and" or len(words[-1]) > 1 and any(name.startswith(words[-1]) for name in NUMBERS)): words = words[:-1]
+    return words
+
+
+class Echo:
+    def __init__(self): self.spoken, self.until = [], 0   # What the last echo was of, and how far it got.
+
+    def is_it(self, text, spoken, since=None):
+        """`since`: how long ago the voice ended; None while it is playing."""
+        words, said = words_of(text), words_of(spoken)
+        if self.has_an_answer(words, said): return False
+        return self.matches(words, said, spoken, since) or since is None and len(words) > FEW and self.matches(without_a_number(words), said, spoken, since)
+
+    def has_an_answer(self, words, said):
+        """Words that only a user says. "Lantern no" may be the beginning of "Lantern Notes", though."""
+        begun = len(words) > FEW and said and said[where(words, said)[1] - 1].startswith(words[-1])
+        return any(word in ANSWERS and word not in said for word in (words[:-1] if begun else words))
+
+    def matches(self, words, said, spoken, since):
+        if not words or not said: return False
+        wrong, end = where(words, said)
+        if wrong > (WRONG * len(words) if len(words) >= MANY else 0): return False
+        return since is None or self.may_come(words, said, end, spoken, since)
+
+    def may_come(self, words, said, end, spoken, since):
+        """After the voice has ended, only its last words can still come in, and what repeats a question may be the answer."""
+        last = re.split(r"(?<=[.!?:])\s+", spoken.strip())[-1]
+        if last.endswith("?") and end > len(said) - len(words_of(last)): in_time = end >= len(said) - 1 and since <= AT_ONCE + A_WORD * len(words)
+        else: in_time = True
+        if not in_time or since + (len(said) - end) * PLAYS > LATEST: return False
+        if len(words) > FEW: return True
+        follows = self.spoken == said and self.until == end - len(words)
+        return follows or end == len(said) and not last.endswith("?")
+
+    def came(self, text, spoken):
+        """It was one, and its words are gone. The rest of it may follow."""
+        self.spoken = words_of(spoken)
+        self.until = where(words_of(text), self.spoken)[1]

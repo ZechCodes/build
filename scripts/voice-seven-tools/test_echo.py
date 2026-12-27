@@ -1,0 +1,57 @@
+"""Our own voice through a loudspeaker: `python -m unittest test_echo`."""
+import unittest
+
+from echo import Echo
+
+REPLY = "Shop builder is adding gift cards to the shop. Relay fixer has two hundred and twelve tests to run."
+QUESTION = "Which logo should it use? Should the site use the blue logo or the green logo?"
+
+
+class Late(unittest.TestCase):
+    """What comes in after the voice has ended."""
+    def is_echo(self, text, spoken, since): return Echo().is_it(text, spoken, since)
+
+    def test_the_last_words_a_second_late(self):
+        for since in (0, .5, 1.0): self.assertTrue(self.is_echo("has 212 tests to run", REPLY, since), since)
+
+    def test_the_same_words_later_are_the_users(self): self.assertFalse(self.is_echo("tests to run", REPLY, 3.0))
+
+    def test_what_was_said_long_before_the_end_is_the_users(self): self.assertFalse(self.is_echo("adding gift cards", REPLY, .5))
+
+    def test_an_answer_in_the_words_of_the_question(self):
+        for answer, since in (("Green.", .9), ("The green logo.", 1.8), ("The blue logo.", 1.4)): self.assertFalse(self.is_echo(answer, QUESTION, since), answer)
+
+    def test_the_end_of_the_question_sooner_than_anyone_answers(self): self.assertTrue(self.is_echo("logo or the green logo", QUESTION, .4))
+
+    def test_the_rest_of_an_echo_belongs_to_it(self):
+        echo = Echo()
+        self.assertFalse(echo.is_it("tests to", REPLY, .3))
+        echo.came("Relay fixer has 212", REPLY)
+        self.assertTrue(echo.is_it("tests to", REPLY, .3))
+
+
+class Now(unittest.TestCase):
+    """What comes in while the voice plays."""
+    def is_echo(self, text): return Echo().is_it(text, REPLY)
+
+    def test_one_word_in_five_may_be_misheard(self): self.assertTrue(self.is_echo("Shop builder is adding gift carts to the shop"))
+
+    def test_a_word_that_has_only_begun(self): self.assertTrue(self.is_echo("adding gift ca"))
+
+    def test_a_number_in_other_words(self): self.assertTrue(self.is_echo("Relay fixer has 212 tests"))
+
+    def test_the_beginning_of_a_name_is_not_an_answer(self): self.assertTrue(Echo().is_it("quarry maps lantern no", "You have Quarry Maps, Lantern Notes and Copper Ledger."))
+
+    def test_an_answer_in_the_place_of_another_word(self): self.assertFalse(Echo().is_it("quarry maps lantern no", "You have Quarry Maps, Lantern Sync and Copper Ledger."))
+
+    def test_each_letter_that_comes_in(self):
+        spoken = "On Goblin, you have Kettle Recipes, Kettle Timer, Saffron Search, Tundra Backup, and Violet Player."
+        heard = "on goblin you have kettle recipes kettle timer saffron search thunderbackup and violet player"
+        self.assertEqual([heard[:n] for n in range(3, len(heard) + 1) if not Echo().is_it(heard[:n], spoken)], [])
+
+    def test_an_answer_that_voice_did_not_say(self): self.assertFalse(self.is_echo("No, adding gift cards"))
+
+    def test_other_words(self): self.assertFalse(self.is_echo("Tell Shop builder to stop"))
+
+
+if __name__ == "__main__": unittest.main()

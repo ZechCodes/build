@@ -355,16 +355,3 @@ def claims(sentence): return bool(CLAIMS.search(sentence)) and not DENIES.search
 
 
 def folded(words): return re.findall(r"[\w']+", words.lower())
-
-
-ANSWERS = {"no", "not", "yes", "nope", "yeah"}  # A user begins with one of these. What is played doesn't change into it.
-
-
-def echoes(words, spoken, ended=False):
-    """Are these words what the speaker has just been playing? Once it has ended, only its last words can still come in."""
-    words, spoken = folded(words), folded(spoken)
-    if words and words[0] in ANSWERS and words[0] not in spoken: return False
-    if ended: spoken = spoken[-len(words) - 1:]
-    if not words or len(words) > len(spoken): return False
-    needed = len(words) if len(words) < 4 else .75 * len(words)
-    return any(sum(a == b for a, b in zip(words, spoken[at:])) >= needed for at in range(len(spoken) - len(words) + 1))

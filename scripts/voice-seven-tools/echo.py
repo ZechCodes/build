@@ -11,22 +11,38 @@ MANY = 5
 FEW = 2          # So few words may be an answer that repeats the question.
 LATEST = 2.0     # An echo doesn't come later than this, in seconds after the voice has ended.
 PLAYS = .3       # How long the voice takes for a word.
+WHOLE = 4        # At least this many words of ours may be cut off from the user's.
 AT_ONCE, A_WORD = .3, .25   # Nobody answers a question sooner than this, and each word takes them this long.
 
 
 def words_of(text): return figures(folded(text)).split()
 
 
-def where(words, spoken):
-    """How many of the words differ from the stretch of `spoken` that is most like them, and where that ends. The last word may only have begun."""
-    row = [0] * (len(spoken) + 1)
+def compare(words, spoken, row, same):
+    """How many of the words differ from what was spoken up to each of its words. "Tailbills" is "tail bills"."""
     for n, word in enumerate(words, 1):
         before, row = row, [n]
         for at, other in enumerate(spoken, 1):
-            same = word == other or n == len(words) > 1 and other.startswith(word)
-            row.append(min(before[at - 1] + (not same), before[at] + 1, row[-1] + 1))
+            joined = at > 1 and word == spoken[at - 2] + other
+            row.append(min(before[at - 1] + (not same(n, word, other)), before[at] + 1, row[-1] + 1, before[at - 2] if joined else n))
+    return row
+
+
+def where(words, spoken):
+    """How many of the words differ from the stretch of `spoken` that is most like them, and where that ends. The last word may only have begun."""
+    row = compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or n == len(words) > 1 and other.startswith(word))
     wrong = min(row)
     return wrong, max(at for at, one in enumerate(row) if one == wrong)
+
+
+def wrong_in(words, others):
+    """How many of the words differ, from the first to the last."""
+    return compare(words, others, list(range(len(others) + 1)), lambda n, word, other: word == other)[-1]
+
+
+def added(text, before):
+    """The words that have come after these, if they are still the same."""
+    return text[len(before) + 1:] if text.startswith(before + " ") else ""
 
 
 def without_a_number(words):
@@ -64,6 +80,28 @@ class Echo:
         if len(words) > FEW: return True
         follows = self.spoken == said and self.until == end - len(words)
         return follows or end == len(said) and not last.endswith("?")
+
+    def without(self, text, spoken, since=None):
+        """The user's own words. Whole sentences of ours that came in right before or after them are cut off, and so is the beginning of one."""
+        heard, said = text.split(), words_of(spoken)
+        if len(heard) <= WHOLE or not said: return text
+        begins = [0]
+        for sentence in re.split(r"(?<=[.!?:])\s+", spoken.strip()): begins.append(begins[-1] + len(words_of(sentence)))
+        best, own = 0, text
+        for n in range(WHOLE, len(heard)):
+            for ours, rest, after in ((heard[:n], heard[n:], len(heard) - n), (heard[-n:], heard[:-n], 0)):
+                sure = self.sureness(words_of(" ".join(ours)), said, begins, (since or 0) - PLAYS * after)
+                if sure > best: best, own = sure, " ".join(rest)
+        return own
+
+    def sureness(self, words, said, begins, late):
+        """How many more words are ours than would be by chance. It has to be as one hears it: from the beginning of a sentence, or where the last echo ended."""
+        if len(words) < WHOLE: return 0
+        starts = [*begins[:-1], *([self.until] if self.spoken == said else [])]
+        spans = [(at, end) for at in starts for end in begins if abs(end - at - len(words)) <= WRONG * len(words)]
+        if len(words) > WHOLE: spans += [(at, at + len(words)) for at in starts if said[at:at + len(words)] == words]
+        in_time = [(at, end) for at, end in spans if late + (len(said) - end) * PLAYS <= LATEST]
+        return max((len(words) - wrong_in(words, said[at:end]) / WRONG for at, end in in_time), default=0)
 
     def came(self, text, spoken):
         """It was one, and its words are gone. The rest of it may follow."""

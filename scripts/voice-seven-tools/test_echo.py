@@ -51,7 +51,33 @@ class Now(unittest.TestCase):
 
     def test_an_answer_that_voice_did_not_say(self): self.assertFalse(self.is_echo("No, adding gift cards"))
 
+    def test_two_words_written_as_one(self): self.assertTrue(Echo().is_it("i'm looking for the tailbills agent i'm sorry i", "I'm looking for the tail bills agent. I'm sorry, I"))
+
     def test_other_words(self): self.assertFalse(self.is_echo("Tell Shop builder to stop"))
+
+
+class Around(unittest.TestCase):
+    """The user's words with ours right before or after them."""
+    LIST = "You have 17 projects."
+    TOLD = "I'm telling the Build agent to run the tests. I'm telling the Build agent to run the tests."
+
+    def own(self, text, spoken, since=1.5): return Echo().without(text, spoken, since)
+
+    def test_ours_come_first(self):
+        self.assertEqual(self.own("you have seventeen projects tell builds agent to run the tests", self.LIST, 3.5), "tell builds agent to run the tests")
+        self.assertEqual(self.own("i'm telling the build agent to run the tests i'm telling the build agent to run the tests the beast", self.TOLD), "the beast")
+
+    def test_ours_come_last(self): self.assertEqual(self.own("the beast i'm sorry i didn't get", "I'm sorry, I didn't get to list them.", 1.0), "the beast")
+
+    def test_the_user_repeats_a_part_of_ours(self):
+        for text in ("tell the build agent to run the tests on the beast", "you have seventeen pears", "no tell the build agent to run the lint"):
+            self.assertEqual(self.own(text, "Should I tell the Build agent to run the tests? You have 17 projects."), text)
+
+    def test_a_whole_sentence_later_is_the_users(self):
+        text = "tell it that you have seventeen projects"
+        self.assertEqual(self.own(text, self.LIST, 3.0), text)
+
+    def test_nothing_was_said(self): self.assertEqual(self.own("tell builds agent to run the tests", ""), "tell builds agent to run the tests")
 
 
 if __name__ == "__main__": unittest.main()

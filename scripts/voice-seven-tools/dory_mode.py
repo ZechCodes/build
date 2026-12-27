@@ -23,7 +23,7 @@ from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts th
 from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
-from echo import Echo
+from echo import Echo, added
 from hearing import Hearing
 from lag import Lag
 from line import Line
@@ -82,15 +82,15 @@ def about_an_agent(call):
 class Request:
     """What the user said, and how it is being dealt with."""
 
-    def __init__(self, raw="", text="", by_app=False):
-        self.raw, self.text, self.by_app = raw, text, by_app
+    def __init__(self, raw="", text="", by_app=False, own=""):
+        self.raw, self.text, self.by_app, self.own = raw, text, by_app, own   # `own`: `raw` without our own voice.
         self.alike = []              # The agents that it may be for, if the name was misheard and fits several.
         self.before = ""             # What the user said before that.
         self.answers = False         # The last thing said was a question.
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
         self.not_all_heard = False   # Parakeet missed some of it, so nothing is sent or changed for it.
-        self.back = bool(W.TAKEN_BACK.search(raw))
+        self.back = bool(W.TAKEN_BACK.search(own))
         self.message, self.prefix, self.task, self.aside = None, "", None, None
         self.spoken_at = time.monotonic()
         self.heard_at, self.nudges = None, 0
@@ -315,8 +315,27 @@ class DoryMode(Pointing, Chosen, Doubt):
 
     def is_echo(self, text):
         """Is it our own voice?"""
-        since = None if self.voice.playing else max(0.0, self.hearing.last_sound() - self.voice.ended_at)
-        return self.echo.is_it(text, self.voice.said(), since)
+        return self.echo.is_it(text, self.voice.said(), self.since_voice())
+
+    def since_voice(self): return None if self.voice.playing else max(0.0, self.hearing.last_sound() - self.voice.ended_at)
+
+    def may_answer(self, text): return self.asking() and len(D.folded(text)) < 3   # "Green" is in the question too.
+
+    def new_words(self):
+        """What was heard. Our own words after a request that is being dealt with don't count as more of it."""
+        text, r = self.hearing.text, self.current
+        more = added(text, r.raw) if r and r.open and not r.stale else ""
+        if not more or self.may_answer(more) or not self.is_echo(more): return text
+        if self.hearing.paused():
+            r.raw = text
+            self.ignore("echo", more)
+        return r.raw
+
+    def without_echo(self, raw, old):
+        """The user's words in this, if some of it is our own voice."""
+        more = added(raw, old.raw) if old and old.open else ""
+        own = self.echo.without(more or raw, self.voice.said(), self.since_voice())
+        return f"{old.own} {own}" if more else own
 
     def ignore(self, why, text=None):
         text = self.hearing.take() if text is None else text
@@ -332,7 +351,7 @@ class DoryMode(Pointing, Chosen, Doubt):
         if seconds := self.lag.lost(): self.missed(seconds)
         if self.hearing.lost: self.say_missed()
         if not self.greeted: self.greet()
-        text, r = self.hearing.text, self.current
+        text, r = self.new_words(), self.current
         self.tell_talking(text)
         if text and self.voice.playing and not (r and r.open and text == r.raw): return self.talked_over(text)
         if r and r.open and not r.stale and text != r.raw:
@@ -354,7 +373,7 @@ class DoryMode(Pointing, Chosen, Doubt):
 
     def talked_over(self, text):
         paused = self.hearing.paused()
-        if self.is_echo(text): return self.ignore("echo") if paused and not (self.asking() and len(D.folded(text)) < 3) else None  # "Green" may be the answer.
+        if self.is_echo(text): return self.ignore("echo") if paused and not self.may_answer(text) else None
         if D.ASIDE.fullmatch(text):
             if paused: self.held = self.hearing.take()
             return
@@ -396,12 +415,14 @@ class DoryMode(Pointing, Chosen, Doubt):
 
     # Requests
     def begin(self, raw):
-        words, alike = self.known.put_right(D.heard(raw, self.names), self.voice.lately[-1].text if self.asked() else "")
-        r, old = Request(raw, whom.in_usual_words(words, self.side)), self.current
+        old = self.current
+        own = self.without_echo(raw, old)
+        words, alike = self.known.put_right(D.heard(own, self.names), self.voice.lately[-1].text if self.asked() else "")
+        r = Request(raw, whom.in_usual_words(words, self.side), own=own)
         r.alike = alike
         r.spoken_at, r.prefix = self.hearing.last_sound(), self.prefix
-        self.note("request", words=len(raw.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old and old.open), taken_back=r.back)
-        self.words("heard", heard=raw, names=words if words != raw else None, text=r.text, alike=[row["name"] for row in alike] or None)
+        self.note("request", words=len(own.split()), ours=len(raw.split()) - len(own.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old and old.open), taken_back=r.back)
+        self.words("heard", heard=raw, own=own if own != raw else None, names=words if words != own else None, text=r.text, alike=[row["name"] for row in alike] or None)
         self.stop_work()
         self.give_up_changes()
         if old and old.open:

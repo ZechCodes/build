@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 # What each event is called here, and which of its facts are its words.
 WORDS = {
-    "heard": ("HEARD", ("heard", "names", "text")), "thrown_away": ("THROWN AWAY", ("text",)), "given": ("DORY WAS GIVEN", ("text",)),
+    "heard": ("HEARD", ("heard", "own", "names", "text")), "thrown_away": ("THROWN AWAY", ("text",)), "given": ("DORY WAS GIVEN", ("text",)),
     "wrote": ("DORY WROTE", ("text",)), "wrote_aside": ("DORY WROTE, WAITING", ("text",)), "by_code": ("WRITTEN BY CODE", ("text",)),
     "held_back": ("HELD BACK", ("text",)), "called": ("CALL", ("line", "arguments", "refused")), "result": ("RESULT", ("line", "result")),
     "build": ("BUILD'S OWN TOOL", ("arguments", "answer")), "said": ("VOICE SAID", ("text",)), "stopped": ("VOICE WAS CUT OFF", ("text", "heard")),

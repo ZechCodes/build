@@ -104,6 +104,14 @@ class KeptTest(Conversation):
         await self.mode.close()
         self.assertEqual(self.words("thrown_away"), [{"why": "aside", "text": "Mm-hm."}, {"why": "conversation_ended", "text": "And then"}])
 
+    async def test_our_own_words_that_are_taken_out_of_a_request_are_there(self):
+        self.replies |= {"How many": "You have three of them now.", "Who is working": "Nobody."}
+        await self.ask("How many?")
+        await self.hear("you have three of them now who is working", True)
+        await self.until(lambda: len(self.words("heard")) > 1)
+        heard = self.words("heard")[-1]
+        self.assertEqual((heard["heard"], heard["own"], heard["text"]), ("you have three of them now who is working", "who is working", "Who is working?"))
+
     async def test_a_reply_that_the_user_cuts_off_says_how_far_it_got(self):
         self.helpers.lasts = 100.0   # Still playing when it is cut off.
         self.replies |= {"projects": "You have three projects: Pear, Plum and Quince.", "Stop": "Okay."}

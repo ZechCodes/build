@@ -25,7 +25,7 @@ class Hearing:
         self.faded = 0            # Samples of exact silence with which the last sound ended. A mute cuts it off between two blocks, so this is 0. A phone's filter doesn't.
         self.closed_at = self.was_closed = None
         self.lost = False         # Parakeet missed some of what the user may be saying, so none of it is used.
-        self.loud_at = self.words_at = 0.0
+        self.loud_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
         self.bytes = self.words = 0
 
     @property
@@ -63,7 +63,7 @@ class Hearing:
         now, self.heard = time.monotonic(), words
         if self.lost: self.words_at, self.spent = now, len(words.split())
         fresh = " ".join(words.split()[self.spent:])
-        if fresh and fresh != self.partial: self.words_at, self.ended = now, False
+        if fresh and fresh != self.partial: self.words_at, self.said_at, self.ended = now, now - self.late(), False
         self.partial = fresh
         if ended:
             self.words += len(words.split())
@@ -104,4 +104,4 @@ class Hearing:
 
     def last_sound(self):
         """When the user stopped talking, as well as it is known."""
-        return min(self.loud_at or self.words_at, self.words_at)
+        return min(self.loud_at or self.said_at, self.said_at)

@@ -16,6 +16,7 @@ class Saying:
         self.text, self.sound, self.message, self.gate, self.first = text, sound, message, gate, first
         self.turn, self.at, self.whole = None, 0, False
         self.request = None   # What the user asked that this belongs to.
+        self.out = None       # What was played of it before it was cut off.
 
     def heard(self, turn, samples):
         """The words of this sentence that were heard when `samples` of `turn` were."""
@@ -45,9 +46,15 @@ class Voice:
 
     def said(self, last=False):
         """What has been said lately, up to the words that are being played. `last`: only for the last request that got a reply."""
-        turn = self.line.turn
-        samples = turn and turn.samples - max(0.0, self.line.left() - SOON) * RATE
-        return " ".join(saying.heard(turn, samples) if turn else saying.text for saying in self.lately if not last or saying.request is self.lately[-1].request)
+        turn, played = self.line.turn, self.so_far()
+        def words(saying):
+            if saying.out is not None and not last: return saying.out
+            return saying.heard(turn, played) if turn else saying.text
+        return " ".join(words(saying) for saying in self.lately if not last or saying.request is self.lately[-1].request)
+
+    def so_far(self):
+        """How many samples of this turn have been played, or will be within the next moment."""
+        return self.line.turn and self.line.turn.samples - max(0.0, self.line.left() - SOON) * RATE
 
     @property
     def to_say(self): return any(saying.text for saying in (self.now, *self.waiting) if saying)
@@ -108,7 +115,9 @@ class Voice:
         cut = [s for s in self.lately if s.turn is turn and turn and s not in cut] + cut
         self.talking.cancel()
         self.played()
-        for saying in cut: saying.sound.stop()
+        for saying in cut:
+            saying.sound.stop()
+            saying.out = saying.heard(turn, self.so_far()) if turn else ""
         self.waiting, self.now, self.ended_at, self.chiming = [], None, time.monotonic(), False
         stopped = self.line.stop(by_app)
         self.talking = asyncio.create_task(self.talk())

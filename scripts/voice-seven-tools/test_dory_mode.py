@@ -585,6 +585,35 @@ class DoryModeTest(Conversation):
         await self.until(lambda: self.facts("not_taken"))
         self.assertEqual((self.facts("not_taken")[0]["why"], len(self.helpers.read)), ("echo", 1))
 
+    async def test_our_waiting_sentence_does_not_belong_to_the_request(self):
+        self.replies |= {"Who is working": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
+        self.helpers.says_aside, found, self.answers["list_agents"], M.LOOKUP = "I'm looking up who is working.", self.answers["list_agents"], None, 60
+        E.LATEST = 60
+        await self.hear("Who is working?", True)
+        await self.until(lambda: self.helpers.spoken and not self.mode.voice.busy)
+        await self.hear("I'm looking up who is working.", True)
+        await self.until(lambda: self.facts("not_taken"))
+        for call_id in list(self.pending): await self.answer(call_id, found)
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual((self.helpers.spoken[1:], len(self.facts("request")), self.facts("not_taken")[0]["words"]), (["Paper Mill is."], 1, 6))
+
+    async def test_our_words_before_the_users_are_not_part_of_the_request(self):
+        self.replies |= {"How many": "You have three of them now.", "Who is working": "Nobody."}
+        E.LATEST = 60
+        await self.ask("How many?")
+        await self.hear("you have three of them now who is working", True)
+        await self.until(lambda: self.count("answered") > 1)
+        self.assertEqual(self.helpers.spoken[-1], "Nobody.")
+        self.assertEqual(self.facts("request")[-1]["ours"], 6)
+
+    async def test_what_was_never_played_has_no_echo(self):
+        await self.begin_reply()
+        self.replies["Wait"] = "Okay."
+        await self.hear("Wait", True)
+        await self.until(lambda: self.stops)
+        said = self.mode.voice.said()
+        self.assertTrue(said.startswith("One") and "ten" not in said, said)
+
     async def test_a_late_result_is_not_said_after_the_user_moved_on(self):
         self.replies |= {"Who is working": 'search("agent", status="working")', "What projects": 'search("project")', "Result of search": "Here they are."}
         self.takes = .7

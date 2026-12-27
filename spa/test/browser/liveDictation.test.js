@@ -105,7 +105,15 @@ it.each([320, 1280])("hears speech after the draft without submitting it at %i p
     expect(await page.evaluate(() => window.__draft)).toBe("Please review this.");
     expect(await preview.textContent()).toBe(`Please review this. ${first.settled} ${first.partial}`);
     await capture(page, "listening");
+    // Only one copy of the draft should be visible as editing takes over.
+    await field.blur();
+    const transparent = "rgba(0, 0, 0, 0)";
+    expect(await field.evaluate(input => getComputedStyle(input).color)).toBe(transparent);
+    expect(await field.evaluate(input => getComputedStyle(input, "::placeholder").color)).toBe(transparent);
+    expect(await preview.locator("span").first().isVisible()).toBe(true);
     await field.focus();
+    expect(await field.evaluate(input => getComputedStyle(input).color)).not.toBe(transparent);
+    expect(await preview.locator("span").first().isVisible()).toBe(false);
     await field.evaluate((input) => input.setSelectionRange(7, 13));
     await page.keyboard.insertText("check");
     await page.keyboard.press("Control+Enter");

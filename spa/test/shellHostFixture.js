@@ -19,6 +19,7 @@ export function resetShellPage(width = DESKTOP) {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   localStorage.clear();
+  sessionStorage.clear();
   document.body.innerHTML = SHELL_PAGE;
   document.body.className = "";
   for (const key of Object.keys(document.body.dataset)) delete document.body.dataset[key];

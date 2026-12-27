@@ -1292,15 +1292,14 @@ it("fences an outstanding unread page when navigation leaves the task", async ()
 describe("going to the comment behind an alert (#538)", () => {
   const over = { watched: true, unread_count: 0, read_through: comment(5).id };
   const page = (number, next) => ({ ...record(over, [comment(number, { body: `Note ${number}` })]), has_more: Boolean(next), next_cursor: next });
+  const address = () => trackerCache.taskAddress("dev-1", "proj-1", "task-1");
   const target = (number) => [...host.querySelectorAll(".task-comment-target")].some((row) => row.id.endsWith(id("tc", number)));
   const go = () => host.querySelector("[data-alert-go]");
+  const quote = () => host.querySelector("[data-alert-answer] [data-quote-jump]");
   beforeEach(() => { HTMLElement.prototype.scrollTo = vi.fn(); });
   afterEach(() => { delete HTMLElement.prototype.scrollTo; });
 
-  async function openWith(number, earlier, answered = false) {
-    carriesTimelinePaging = true;
-    const { writeCached } = await import("../src/core/localCache.js");
-    await writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), page(5, "before-5"));
+  async function cacheAlert(number, answered = false) {
     const { rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
     await rememberAlertSupport("dev-1", { alerts: { v1: true } });
     const alert = alertOf({ source: { kind: "task", task_id: "task-1", number: 1639, comment_id: id("tc", number) },
@@ -1310,25 +1309,87 @@ describe("going to the comment behind an alert (#538)", () => {
       alert.resolution = { by: { kind: "user" }, text: "Today", at: comment(6).created_at };
     }
     await writeAlerts("dev-1", [alert]);
+  }
+
+  function mockPages(earlier, first = new Promise(() => {})) {
+    carriesTimelinePaging = true;
     call = vi.fn((method, params) => {
       if (method !== "tasks.get") return Promise.resolve({});
-      return params.before ? earlier(params.before) : new Promise(() => {});
+      return params.before ? earlier(params.before) : first;
     });
+  }
+
+  async function openWith(number, earlier) {
+    const { writeCached } = await import("../src/core/localCache.js");
+    await writeCached(address(), page(5, "before-5"));
+    await cacheAlert(number);
+    mockPages(earlier);
     await mounted();
-    if (answered) await vi.waitFor(() => expect(host.querySelector("[data-alert-answer]")).not.toBeNull());
-    else await vi.waitFor(() => expect(go()?.hidden).toBe(false));
+    await vi.waitFor(() => expect(go()?.hidden).toBe(false));
   }
 
   it("quotes a cached answer before its question loads and pages back on demand", async () => {
+    const { writeCached } = await import("../src/core/localCache.js");
+    await writeCached(address(), page(5, "before-5"));
+    await cacheAlert(1, true);
     const earlier = vi.fn(async () => page(1, null));
-    await openWith(1, earlier, true);
-    const quote = host.querySelector("[data-alert-answer] [data-quote-jump]");
-    expect(quote.textContent).toContain("Which one?");
+    mockPages(earlier);
+    const cached = await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1");
+    const firstCacheRead = Promise.withResolvers();
+    vi.spyOn(trackerCache, "readTaskRecord").mockReturnValueOnce(firstCacheRead.promise);
+    mount();
+    await vi.waitFor(() => expect(quote()?.textContent).toContain("Which one?"));
+    expect(messages()).toEqual([]);
+    quote().click();
     expect(earlier).not.toHaveBeenCalled();
-    quote.click();
+    firstCacheRead.resolve(cached);
     await vi.waitFor(() => expect(target(1)).toBe(true));
     expect(earlier).toHaveBeenCalledExactlyOnceWith("before-5");
     expect(host.querySelectorAll("[data-alert-answer]")).toHaveLength(1);
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  async function openWithoutHistory(earlier, first) {
+    const { deleteCached } = await import("../src/core/localCache.js");
+    await deleteCached([address()]);
+    await cacheAlert(1, true);
+    mockPages(earlier, first.promise);
+    mount();
+    await vi.waitFor(() => expect(quote()).not.toBeNull());
+    await vi.waitFor(() => expect(listed("tasks.get")).toHaveLength(1));
+    quote().click();
+  }
+
+  it("waits for the first history page when only the answer is cached", async () => {
+    const first = Promise.withResolvers();
+    const earlier = vi.fn(async () => page(1, null));
+    await openWithoutHistory(earlier, first);
+    expect(earlier).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
+    first.resolve(page(5, "before-5"));
+    await vi.waitFor(() => expect(target(1)).toBe(true));
+    expect(earlier).toHaveBeenCalledExactlyOnceWith("before-5");
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed first history read without saying the question is missing", async () => {
+    const first = Promise.withResolvers();
+    const earlier = vi.fn();
+    await openWithoutHistory(earlier, first);
+    first.reject(new Error("History unavailable"));
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledExactlyOnceWith("Could not read this task", "History unavailable"));
+    expect(earlier).not.toHaveBeenCalled();
+  });
+
+  it("drops a quote jump when the chat closes during the first history read", async () => {
+    const first = Promise.withResolvers();
+    const earlier = vi.fn();
+    await openWithoutHistory(earlier, first);
+    chat.dispose();
+    first.resolve(page(5, "before-5"));
+    expect(await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1")).toBeNull();
+    expect(earlier).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
   });
 
   it("reads earlier pages until it is there", async () => {

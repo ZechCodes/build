@@ -226,6 +226,7 @@ const USER_MESSAGE_HTML = `<section class="review-thread pane-col">
     <span class="thread-avatar chat-avatar is-user" aria-hidden="true">${ICON_USER}</span>
     <header class="chat-msg-head"><span class="chat-author">You</span></header>
     <div class="thread-comment-card">
+      ${""}
       
       
       

@@ -418,6 +418,8 @@ const stagedConsumerExclusions = {};
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
+  // #717: cached coordinator labels in the rail and task list. Project rename
+  // confirms the roster through the existing fenced agent.list reader.
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
   // #425: alerts.list, by its literal name.
@@ -448,7 +450,7 @@ const sourceFingerprintParts = {
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
-  "sheets/projectGeneral.js": ["5671150f", "5f75094d", "5a588139", "b8302eac", "293c778e", "c1dae8ec", "a2f3fdd0", "ec2d0d40"],
+  "sheets/projectGeneral.js": ["bfa8e7c9", "7a86f7fb", "fc8f197f", "bb5df30a", "a3add707", "2bfdd2af", "0467e223", "2035393c"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
@@ -506,7 +508,7 @@ const sourceFingerprintParts = {
   // #575: the notification level moved from the … menu to the header's shared bell; RPC calls are unchanged.
   // #582: an attachment can be read past the cache or only its start; thread.attachment keeps its method and arguments.
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
-  "core/agentRail.js": ["fed6fb86", "71f7359e", "1f2786af", "3f2ef1b8", "a3dd0e84", "adfffde2", "7318d129", "bbd58679"],
+  "core/agentRail.js": ["018ec442", "eb01cf09", "ee3ba4ba", "4011539b", "54dd6dc4", "4815ef6e", "958688a4", "8f88ac55"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -865,7 +867,7 @@ const sourceFingerprintParts = {
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
-  "core/trackerTasksPane.js": ["b28489aa", "4c9dd623", "56e81df2", "4e328932", "1943b19c", "98cb3032", "507fbdc1", "9ed3f231"],
+  "core/trackerTasksPane.js": ["019ca2d4", "096c7c88", "a1e6983c", "e30b7b30", "0a4c7a69", "2507f5f7", "f87ad84d", "23d8457d"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
   // #689: watches the chosen transcriber's settings and supplies its caller for live audio.

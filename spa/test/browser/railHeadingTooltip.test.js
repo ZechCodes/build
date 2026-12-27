@@ -38,7 +38,7 @@ async function mountRail(page, basePath, { agent = {}, projectPin = false, theme
     }
     window.__layoutRail = mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "project", deviceId: "layout-device", projectId: "layout-project", entityId: "layout-run",
-      openAgentId: "layout-agent", panelOpen: true, hosted,
+      projectName: projectPin ? "Build" : "", openAgentId: "layout-agent", panelOpen: true, hosted,
       ...(hosted ? { headerLayout: () => "single" } : {}),
       call: async (method) => method === "models.list"
         ? { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] }
@@ -183,22 +183,22 @@ for (const state of ["starting", "live"]) it(`shimmers Starting on the work line
   }, { width: 390, height: 840 });
 }, 30_000);
 
-it("names an unnamed project pin Project agent in its header and tooltip", async () => {
+it("names an unnamed project pin Build Bot in its header and tooltip", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountRail(page, basePath, { projectPin: true, agent: {
       name: null, project_role: "coordinator", topic: "Coordinate the project",
       provider: "pi", model: "gemini-2.5-pro",
     } });
     await page.waitForSelector('[data-bubble="agent"][data-agent="layout-agent"]');
-    assert.equal(await page.locator(".rail-who-name").textContent(), "Project agent");
+    assert.equal(await page.locator(".rail-who-name").textContent(), "Build Bot");
     const button = page.locator('[data-bubble="agent"][data-agent="layout-agent"]');
-    assert.equal(await button.getAttribute("aria-label"), "Project agent");
+    assert.equal(await button.getAttribute("aria-label"), "Build Bot");
     const facts = JSON.parse(await button.getAttribute("data-rail-tooltip"));
-    assert.equal(facts.name, "Project agent");
+    assert.equal(facts.name, "Build Bot");
     assert.equal(facts.purpose, "Project agent");
     assert.match(facts.model, /gemini-2\.5-pro/i, "the pin retains an unfamiliar model in its tooltip");
     await button.hover();
-    assert.equal(await page.locator(".rail-bubble-tooltip-name").textContent(), "Project agent");
+    assert.equal(await page.locator(".rail-bubble-tooltip-name").textContent(), "Build Bot");
     await captureLayout(page, "rail-project-agent-pin-390.png");
   }, { width: 390, height: 840 });
 }, 30_000);

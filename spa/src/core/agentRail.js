@@ -696,7 +696,7 @@ const bubbleClasses = (bubble) => {
 // Keep the tooltip while announcing every unread badge in the accessible name,
 // which an aria-label would otherwise override.
 const bubbleAccessibleName = (bubble) =>
-  [bubble.title, bubble.type === "project" || bubble.title === "Project agent"
+  [bubble.title, bubble.type === "project" || bubble.project
     ? bubble.tooltip?.workMode && agentWorkLabel(bubble.tooltip.workMode) : "",
     bubbleOf(bubble)?.label].filter(Boolean).join(", ");
 
@@ -2549,7 +2549,7 @@ function mountRailOnContext(host, context, swap) {
   /** Whose conversation the panel says it is: "New agent" only where one would
    *  be made, never over an agent the rail has yet to read. */
   const headWho = (agent) => {
-    if (agent) return railHeaderName(agent, isProjectPin(agent));
+    if (agent) return railHeaderName(agent, isProjectPin(agent), projectName);
     if (entity.kind === "task") return "Task agent";
     return rememberedConversationIsLoading() ? "Agent" : "New agent";
   };
@@ -3482,7 +3482,7 @@ function mountRailOnContext(host, context, swap) {
     deviceId: context.deviceId ?? null,
     projectId: entity.projectId || context.projectId,
     // What this project is called, for the one row that names Build's own
-    // agent for it: "Build agent" rather than four characters of an id (#40).
+    // agent for it: "Build Bot" rather than four characters of an id (#40).
     projectName: projectName || knownProjectName(context),
     projectBadge: standingProjectBadge(),
   });

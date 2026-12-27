@@ -250,7 +250,7 @@ describe("the row, in the timeline", () => {
   it.each([
     ["agent-01M2XXGQ", { "agent-01M2XXGQ": "tasks-spa · Agent 1" }, "Agent 1"],
     ["agent-01M2XXGQ", {}, "Agent 01M2"],
-    ["project-01M2SCB", {}, "Build"],
+    ["project-01M2SCB", {}, "Build Bot"],
   ])("shows the actor name on the comment line (%s, %j)", (actor, agentLabels, name) => {
     document.body.innerHTML = threadHtml(
       { id: "conversation-3", items: [item({ task_notice: { actor, action: "commented" } })] },
@@ -383,7 +383,7 @@ describe("project workers on task notices", () => {
     const line = html(stated("project-pin"), { place: PLACE, projectName: "Build",
       projectBadge: { key: "d/env-1", name: "Build" },
       agentModels: { "project-pin": { project_role: "coordinator", provider: "codex_app_server" } } });
-    expect(line.querySelector(".thread-task-by").textContent).toBe("Build");
+    expect(line.querySelector(".thread-task-by").textContent).toBe("Build Bot");
     expect(line.querySelector("[data-harness-icon], .identity-badge")).toBeNull();
   });
 });

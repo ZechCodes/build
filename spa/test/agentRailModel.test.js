@@ -141,14 +141,14 @@ describe("who an agent is", () => {
     expect(project.tooltip.model).toContain("Astra");
     const unnamedPin = railBubbles({ kind: "project", projectName: "Build", pinnedAgentId: "pin",
       agents: [worker, { ...pin, name: "" }], selectedId: "pin" })[0];
-    expect(unnamedPin.tooltip.name).toBe("Project agent");
+    expect(unnamedPin.tooltip.name).toBe("Build Bot");
     const unknownModel = railBubbles({ agents: [agent({ provider: "pi", model: "gemini-2.5-pro" })],
       selectedId: "ag-1" })[0];
     expect(unknownModel.tooltip.model).toContain("gemini-2.5-pro");
     const legacyWorkers = railBubbles({ kind: "project", projectName: "Build",
       agents: [agent({ id: "pin", ordinal: 1, project_role: "coordinator" }),
         agent({ id: "worker", ordinal: 2, project_role: "worker" })], selectedId: "worker" });
-    expect(legacyWorkers[0].tooltip.name).toBe("Project agent");
+    expect(legacyWorkers[0].tooltip.name).toBe("Build Bot");
     expect(legacyWorkers[1].tooltip.name).toBe("Agent 2");
     expect(projectPin([worker], "missing-pin")).toBeUndefined();
     const noOwnStamp = railBubbles({ agents: [agent({ working: true, working_time: null,
@@ -365,7 +365,7 @@ describe("the strip's watched agents (#105)", () => {
     expect(types(project(true, false))).toEqual([["project", false], ["separator", false], ["agent", false], ["add", false]]);
     expect(types(project(false, false))).toEqual([["agent", false], ["add", false]]);
     expect(types(project(false, true))).toEqual([["project", true], ["separator", false], ["agent", false], ["add", false]]);
-    expect(railBubbles({ agents: [], kind: "workspace", projectAgent: project(false, true) })[0].title).toBe("Project agent");
+    expect(railBubbles({ agents: [], kind: "workspace", projectAgent: project(false, true) })[0].title).toBe("build Bot");
     expect(types({ name: "build", entityId: null, agents: [], active: false })[0]).toEqual(["project", false]);
   });
 
@@ -374,7 +374,7 @@ describe("the strip's watched agents (#105)", () => {
       agents: [agent({ id: "ag-lead", watched: true }), agent({ id: "ag-helper", ordinal: 2, watched: false })] });
     const [openHelper] = railBubbles({ agents: [agent()], kind: "workspace", projectAgent: project("ag-helper") });
     expect(openHelper.unwatched).toBe(true);
-    expect(openHelper.title).toBe("Project agent");
+    expect(openHelper.title).toBe("build Bot");
     expect(railBubbles({ agents: [agent()], kind: "workspace", projectAgent: project("ag-lead") })[0].unwatched).toBe(false);
     expect(railBubbles({ agents: [agent()], kind: "workspace", projectAgent: project(null, false) })[0].unwatched).toBe(false);
   });
@@ -462,7 +462,7 @@ describe("the project's agent on a workspace's strip", () => {
   // it rather than reading as an empty ghost.
   it("names the project agent before anyone has talked to it", () => {
     const [bubble] = railBubbles({ agents: [agent()], kind: "workspace", projectAgent: projectAgent() });
-    expect(bubble.title).toBe("Project agent");
+    expect(bubble.title).toBe("build Bot");
     expect(bubble.unread).toBe(0);
     expect(bubble.working).toBe(false);
   });
@@ -478,7 +478,7 @@ describe("the project's agent on a workspace's strip", () => {
     });
     expect(bubble.unread).toBe(2);
     expect(bubble.working).toBe(true);
-    expect(bubble.title).toBe("Project agent");
+    expect(bubble.title).toBe("build Bot");
   });
 
   it("is the open conversation while the panel is on it, and nothing else is", () => {

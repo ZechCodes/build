@@ -3,7 +3,7 @@
 // proof that a task was completed or that a comment was read.
 
 import { attentionGroups, attentionReasonLabel } from "./trackerAttentionModel.js";
-import { agentLabels, projectName, workspaceAgents } from "./trackerAssignee.js";
+import { agentLabels, assignableAgents, projectName } from "./trackerAssignee.js";
 import { actorName } from "./trackerLineWords.js";
 import { firstLine } from "./activityDigest.js";
 import { taskStatus, columnName } from "./trackerModel.js";
@@ -376,8 +376,9 @@ export function dashboardSections(tasks, options = {}) {
     feed = null, projectKey = "", detailById = new Map(), nowMs = Date.now(),
     activityByAgent = new Map(), doneCutoffMs = null, sessionStartedMs = null, columns,
   } = options;
+  const agentGroups = assignableAgents(feed, projectKey);
   const reading = {
-    agentLabels: agentLabels(workspaceAgents(feed, projectKey)),
+    agentGroups, agentLabels: agentLabels(agentGroups),
     projectName: projectName(feed, projectKey),
   };
   const { rows, attentionById } = dashboardRows(tasks, { ...options, feed, projectKey, detailById, reading });

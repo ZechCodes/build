@@ -76,6 +76,7 @@ it.each(views)("opens the silent coordinator and offers the first workspace at $
 
     const composer = page.locator("#agent-rail #railinput");
     await composer.waitFor();
+    expect(await page.locator("#agent-rail .rail-who-name").textContent()).toBe("Spring release Bot");
     expect(await composer.inputValue()).toBe("");
     expect(await composer.isEditable()).toBe(true);
     if (width === 1280) {
@@ -87,7 +88,7 @@ it.each(views)("opens the silent coordinator and offers the first workspace at $
     if (width === 320) await page.locator("#side-panel [data-chat-back]:visible").click();
     const row = page.locator('[data-inbox-group="idle"] [data-conversation-key]').filter({ hasText: "Spring release" });
     await row.waitFor();
-    expect(await row.textContent()).toContain("Project Agent");
+    expect(await row.textContent()).toContain("Spring release Bot");
     if (width === 320) await captureLayout(page, `new-project-inbox-${width}-${theme}.png`);
 
     await clearFlowPage(page);

@@ -38,6 +38,7 @@ const metadataUses = {
   ],
   // #1888, #1891, #1893, #1941, #1968, #1969 and #2002: Media, control, clock, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
+    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start ,","f9a9234c83e7bdcd5799ac959cb57ef98c4d0f791c6289b341c4854829c1e0e0"],
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
     ["output_audio_buffer.cleared","; } , [\"output_audio_buffer.cleared\"] ( frame ,","d0389bd3030fdac17e593d9fd894b372f95fa49088998ad2addbd9b2346cfc3b"],
@@ -48,7 +49,6 @@ const metadataUses = {
     ["build.speech_missed","; } , [\"build.speech_missed\"] ( frame )","1650cd186e721635530d00ada4507c728de0db8ca5d2d5ce1c2530766d99577d"],
     ["build.clock","; } , [\"build.clock\"] ( frame ,","d9bb6dd2157b65fc6f38a8e84203f1163be018213e7f40b6e86def2a18841993"],
     ["build.clock","{ kind : [\"build.clock\"] , id :","553a19e91e3a92e2c33560f97e4eaaa380e288cb4df6be194778451eb99c315f"],
-    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start ,","6eb312ac076f1642a0cf5d19575199e841d94054922d31a0cad345291c88aa5e"],
     ["build.input_gate","{ kind : [\"build.input_gate\"] , open ,","3f14d03d1a92ed0a0c7fc18bdd74f2663f9f02ee78166a62383de809e1786eee"],
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
@@ -962,7 +962,8 @@ const sourceFingerprintParts = {
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
   // #1976: passes that on; the ticket resource is unchanged.
   // #2002: says when sound was recorded; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["0e9fa930", "1471ed28", "c21c9449", "d97ec170", "d6e0bd30", "90a73f62", "8576ddba", "fefd2048"],
+  // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
+  "core/voiceAgent/wss.js": ["e4570444", "3159a04b", "b0248793", "908ee291", "225d8fc5", "0fb12858", "8d68fdfa", "eff0ace9"],
   "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.

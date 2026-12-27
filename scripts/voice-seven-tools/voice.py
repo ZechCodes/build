@@ -4,6 +4,7 @@ import asyncio, time
 from chime import Chime
 from gaps import Gaps, Reserve, waits, whole
 from line import BLOCK, RATE
+from transcript import words_of
 
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
 LEAD = 3   # Blocks of silence before a reply. The app plays the first block as soon as it has it, so what is late falls into these, and the speech model gets ahead.
@@ -28,7 +29,7 @@ class Saying:
 
 class Voice:
     def __init__(self, line, speak, note=lambda event, **facts: None):
-        self.line, self.speak, self.note = line, speak, note
+        self.line, self.speak, self.note, self.words = line, speak, note, words_of(note)
         self.gaps = Gaps()     # In this turn's sound.
         self.reserve = Reserve()
         self.waiting, self.now, self.lately = [], None, []   # `lately`: what this turn has said, newest last.
@@ -80,7 +81,9 @@ class Voice:
             if saying.text and not self.line.turn: await self.line.play(bytes(LEAD * BLOCK * 2))
             self.chiming = not saying.text and (self.chiming or not self.line.turn)
             begins = saying.text and saying not in self.lately
-            if begins: self.lately = [*self.lately[-8:], saying]
+            if begins:
+                self.lately = [*self.lately[-8:], saying]
+                self.words("said", text=saying.text)
             self.gaps.piece(self.line.until - time.monotonic(), waited, not begins)
             await self.line.play(piece)
             if begins:

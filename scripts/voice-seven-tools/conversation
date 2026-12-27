@@ -1,0 +1,71 @@
+#!/usr/bin/python3 -I
+"""conversation [N] [--state FOLDER] — prints the text of conversation N, or of the latest one, with times.
+
+The numbers are those in log.jsonl. They begin again when the program is restarted; the latest conversation with that number is shown.
+"""
+import argparse, json, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# What each event is called here, and which of its facts are its words.
+WORDS = {
+    "heard": ("HEARD", ("heard", "names", "text")), "thrown_away": ("THROWN AWAY", ("text",)), "given": ("DORY WAS GIVEN", ("text",)),
+    "wrote": ("DORY WROTE", ("text",)), "wrote_aside": ("DORY WROTE, WAITING", ("text",)), "by_code": ("WRITTEN BY CODE", ("text",)),
+    "held_back": ("HELD BACK", ("text",)), "called": ("CALL", ("line", "arguments", "refused")), "result": ("RESULT", ("line", "result")),
+    "build": ("BUILD'S OWN TOOL", ("arguments", "answer")), "said": ("VOICE SAID", ("text",)), "stopped": ("VOICE WAS CUT OFF", ("text", "heard")),
+    "given_up": ("NOT DONE", ("line",)), "failed": ("FAILED", ("error",)),
+}
+
+
+def entries(folder):
+    """All that is kept, oldest first. A line that was only half written is left out."""
+    for path in (*(folder / f"transcripts.{n}.jsonl" for n in (2, 1)), folder / "transcripts.jsonl"):
+        if not path.exists(): continue
+        for line in path.read_text(errors="replace").splitlines():
+            try: yield json.loads(line)
+            except ValueError: continue
+
+
+def conversations(found):
+    """Each one's entries. A number that begins again is another conversation."""
+    all_of_them, by_number = [], {}
+    for entry in found:
+        number = entry["conversation"]
+        if entry["event"] == "began" or number not in by_number:
+            by_number[number] = []
+            all_of_them.append((number, by_number[number]))
+        by_number[number].append(entry)
+    return all_of_them
+
+
+def shown(value):
+    if isinstance(value, float): value = round(value, 2)
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return (text or "(nothing)").replace("\n", "\n" + " " * 14)
+
+
+def printed(entry):
+    clock = time.strftime("%H:%M:%S", time.localtime(entry["at"])) + f".{int(entry['at'] * 10) % 10}"
+    title, words = WORDS.get(entry["event"], (entry["event"], ()))
+    facts = ", ".join(f"{key}: {shown(value)}" for key, value in entry.items() if key not in ("at", "conversation", "event", *words))
+    lines = [f"{clock}  {title}" + (f"  ({facts})" if facts else "")]
+    return "\n".join([*lines, *(f"            {'' if key == 'text' else key + ': '}{shown(entry[key])}" for key in words if entry.get(key) is not None)])
+
+
+def main():
+    p = argparse.ArgumentParser(description="Prints the text of one conversation with voice.")
+    p.add_argument("number", type=int, nargs="?", help="as in log.jsonl; the latest if left out")
+    p.add_argument("--state", type=Path, help="the folder with transcripts.jsonl")
+    o = p.parse_args()
+    beside = HERE.parent / "state"
+    folder = o.state or (beside if beside.is_dir() else Path.home() / ".local/share/build-voice-seven-tools/state")
+    kept = conversations(entries(folder))
+    found = next((one for number, one in reversed(kept) if o.number in (None, number)), None)
+    if not found: sys.exit(f"No such conversation in {folder}. Kept: {', '.join(str(number) for number, _ in kept[-20:]) or 'none'}")
+    print(f"Conversation {found[0]['conversation']}, {time.strftime('%d %B %Y', time.localtime(found[0]['at']))}\n")
+    for entry in found: print(printed(entry))
+
+
+if __name__ == "__main__":
+    try: main()
+    except BrokenPipeError: sys.exit(0)

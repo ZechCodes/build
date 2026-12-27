@@ -71,6 +71,12 @@ class Helpers:
         yield "done", {"prompt_n": 5, "predicted_n": 5}
 
 
+class Notes:
+    def __init__(self, notes, kept): self.notes, self.kept = notes, kept
+    def __call__(self, event, **facts): self.notes.append((event, facts))
+    def words(self, event, **facts): self.kept.append((event, facts))
+
+
 class Conversation(unittest.IsolatedAsyncioTestCase):
     """The user talks to the Dory mode. A test that fails to notice a broken rule of the bridge fails at its end."""
 
@@ -78,11 +84,11 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         self.before = [(module, name, getattr(module, name)) for module, values in QUICK.items() for name in values]
         for module, values in QUICK.items():
             for name, value in values.items(): setattr(module, name, value)
-        self.app, self.notes, self.answers = [], [], {"list_agents": {"rows": [AGENT], "total": 1}, "get_context": NOTHING_OPEN}
+        self.app, self.notes, self.kept, self.answers = [], [], [], {"list_agents": {"rows": [AGENT], "total": 1}, "get_context": NOTHING_OPEN}
         self.open_turn, self.last, self.pending, self.takes, self.stops = None, 0, {}, .01, 0
         self.helpers = Helpers()
         self.replies = self.helpers.replies
-        self.mode = M.DoryMode(self.to_app, None, lambda event, **facts: self.notes.append((event, facts)), self.helpers)
+        self.mode = M.DoryMode(self.to_app, None, Notes(self.notes, self.kept), self.helpers)
         self.running = asyncio.create_task(self.mode.run())
         await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "tools": [{"name": n} for n in TOOLS], "tool_choice": "auto"}})
         await self.mode.from_app({"type": "session.update", "session": {"type": "realtime", "instructions": "theirs\n" + json.dumps(MAP, separators=(",", ":"))}})

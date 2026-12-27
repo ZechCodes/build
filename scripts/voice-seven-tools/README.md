@@ -72,7 +72,24 @@ was speaking, voice asks. The questions are other people's text, so they never t
 question that the user names or has just heard; otherwise it is read out first. Fetching stops for the rest of the conversation once
 lookups went unanswered twice, as they do when "Look things up" is set to Ask.
 
-Neither sound nor words are kept. `log.jsonl` in the state folder holds times, tool names and outcomes.
+## What is kept
+
+Sound is never kept. `log.jsonl` in the state folder (`~/.local/share/build-voice-seven-tools/state`) holds times, tool names and
+outcomes, without any words.
+
+**The text of conversations with Dory is kept**, for this trial, in `transcripts.jsonl` next to it: what Parakeet heard, before and after
+corrections; what was thrown away and why; what Dory was given, the screen included, and what it wrote; each call with its result; what
+voice said and where it was cut off; and each reply that code held back or had written again. A text longer than 4,000 characters is cut
+and says so. What is said while muted never gets here, so it isn't in the file either. Only the file's owner can read it, and it stays on
+this computer. At 20 MB a new file is begun, and the last three are kept (`transcripts.1.jsonl` is older, `transcripts.2.jsonl` the oldest).
+
+    ~/.local/share/build-voice-seven-tools/program/conversation [N]     # prints the latest conversation, or N as in log.jsonl
+    echo off > ~/.local/share/build-voice-seven-tools/state/transcripts # turns it off from the next conversation on; "on" turns it on again
+    rm ~/.local/share/build-voice-seven-tools/state/transcripts*.jsonl  # deletes all of it, at any time
+
+Each line is one JSON object with `at` (seconds since 1970), `conversation` (the number in `log.jsonl`) and `event`. For trying another
+model, `given` is what the model was told for each request, `wrote` its own words and calls, and `result` what each call gave. The other
+modes have only the log's lines here.
 
 ## Setting up, switching over and going back
 

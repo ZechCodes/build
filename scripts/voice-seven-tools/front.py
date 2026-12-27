@@ -12,7 +12,8 @@ mode object, chosen when it starts:
         async def close(self): ...                       # either side has gone
 
 The mode sends everything itself. Each side's messages are handed over one at a time and in order. A mode that raises ends the
-conversation. The log holds times, tool names and outcomes; never sound, words, names or arguments.
+conversation. The log holds times, tool names and outcomes; never sound, words, names or arguments. Words go to `note.words(event, **facts)`,
+which keeps them in a file of their own (`transcript.py`).
 
 A mode that works alone talks to the bridge itself, without EdgeIn. In place of `from_model` it has `run()`, which lasts as long as the
 conversation, and only one conversation is held at a time.
@@ -23,6 +24,10 @@ from typing import NamedTuple
 
 import aiohttp
 from aiohttp import web
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))   # `python -I` leaves it out.
+from transcript import Notes, Transcript  # noqa: E402
 
 
 class Kind(NamedTuple):
@@ -42,7 +47,6 @@ MODES = {
                  "dory_mode", "DoryMode", "Helpers", alone=True),
 }
 LARGEST = 1 << 20  # The bridge itself allows 256 KB.
-HERE = Path(__file__).resolve().parent
 
 
 class Log:
@@ -87,6 +91,7 @@ class Front:
         self.upstream, self.page_port = upstream, page_port
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.choice, self.note = Choice(state / "mode"), Log(state / "log.jsonl")
+        self.transcript = Transcript(state)
         self.open_mode = open_mode or self.load
         self.helpers, self.starting, self.trouble = {}, {}, {}
         self.talking = set()  # The sockets of open conversations.
@@ -180,17 +185,18 @@ class Front:
         down = web.WebSocketResponse(max_msg_size=LARGEST, compress=False, timeout=2)
         self.count += 1
         number, begun = self.count, time.monotonic()
+        note = Notes(self.note, self.transcript, number)
         self.talking.add(down)
-        self.note("began", conversation=number, mode=name)
+        note("began", mode=name)
         why = "error"
         try:
             await down.prepare(request)
-            why = await self.converse(name, number, up, down)
+            why = await self.converse(name, note, up, down)
         finally:
             self.talking.discard(down)
             if up: await up.close()
             await asyncio.gather(down.close(code=self.code(up, why)), return_exceptions=True)
-            self.note("ended", conversation=number, mode=name, why=why, seconds=time.monotonic() - begun)
+            note("ended", mode=name, why=why, seconds=time.monotonic() - begun)
             await self.tidy()
         return down
 
@@ -200,7 +206,7 @@ class Front:
         if up is None: return 1011 if why in ("mode_failed", "error") else 1000
         return up.close_code if up.close_code in (1000, 1001, 1008, 1009, 1011, 1012, 1013) else 1000
 
-    async def converse(self, name, number, up, down):
+    async def converse(self, name, note, up, down):
         if name == "today":
             async def pass_on(source, target):
                 async for m in source:
@@ -211,7 +217,7 @@ class Front:
             def sender(socket):
                 async def send(message): await socket.send_str(json.dumps(message, separators=(",", ":")))
                 return send
-            mode = self.open_mode(name, sender(down), sender(up) if up else None, lambda event, **facts: self.note(event, conversation=number, **facts))
+            mode = self.open_mode(name, sender(down), sender(up) if up else None, note)
             async def hand_over(source, take):
                 async for m in source:
                     if m.type is not aiohttp.WSMsgType.TEXT: raise ValueError("not a text message")
@@ -227,7 +233,8 @@ class Front:
             # The traceback names code, not data: an exception's text may quote what was said.
             at = e.__traceback__
             while at.tb_next: at = at.tb_next
-            self.note("mode_failed", conversation=number, kind=type(e).__name__, file=Path(at.tb_frame.f_code.co_filename).name, line=at.tb_lineno)
+            note("mode_failed", kind=type(e).__name__, file=Path(at.tb_frame.f_code.co_filename).name, line=at.tb_lineno)
+            note.words("failed", error=str(e))
             return "mode_failed"
         finally:
             for t in tasks: t.cancel()
@@ -290,6 +297,7 @@ class Front:
         for helper in self.helpers.values(): await helper.stop()
         await self.http.close()
         self.note.close()
+        self.transcript.close()
 
 
 async def main(o):
@@ -309,5 +317,4 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, default=18611)
     p.add_argument("--page-port", type=int, default=18612)
     os.umask(0o077)
-    sys.path.insert(0, str(HERE))
     asyncio.run(main(p.parse_args()))

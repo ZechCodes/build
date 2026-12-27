@@ -177,6 +177,20 @@ class FrontTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.log()[3]["kind"], "ValueError")
         self.assertEqual((self.root / "state/log.jsonl").stat().st_mode & 0o777, 0o600)
 
+    async def test_the_words_are_kept_beside_the_log_under_the_same_number(self):
+        await self.choose("seven")
+        await self.front.starting["seven"]
+        async with self.talk() as ws:
+            await ws.receive()
+            await ws.send_str('{"type":"break"}')
+            await ws.receive()
+        await asyncio.sleep(.1)
+        kept = [json.loads(line) for line in (self.root / "state/transcripts.jsonl").read_text().splitlines()]
+        self.assertEqual([(e["conversation"], e["event"]) for e in kept], [(1, "began"), (1, "passed"), (1, "mode_failed"), (1, "failed"), (1, "ended")])
+        self.assertEqual(kept[3]["error"], "the user's words")
+        self.assertEqual([e["conversation"] for e in self.log()[1:]], [1] * 4)
+        self.assertNotIn("the user's words", (self.root / "state/log.jsonl").read_text())
+
     async def test_a_mode_that_is_not_there_says_so(self):
         def missing(name): raise LookupError("This mode isn't installed.")
         self.front.parts = missing

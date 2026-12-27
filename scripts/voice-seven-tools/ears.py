@@ -13,6 +13,7 @@ REST = 3.0         # After this much silence there is nothing left to hear, so i
 BEFORE = .5        # ...and then starts with the last half second.
 TELL = .2          # It says how far it is at least this often.
 READY = 1.5        # How much more readily it hears a word than it was trained to. At 0 it misses one in seven lone words such as "yeah".
+THREADS = 1        # More would wait for each other while the computer is busy.
 
 
 def hear_more(joint_net):
@@ -20,9 +21,54 @@ def hear_more(joint_net):
     joint_net[-1].bias.data[-1] -= READY
 
 
+def remember(layer, kept):
+    """A layer whose input is mostly what it was the last time: the same rows again, or the last `kept` rows and then new ones.
+    It works out each row on its own, so what is known of the old rows is used again."""
+    import torch
+    x = y = None
+
+    def forward(new):
+        nonlocal x, y
+        if x is not None and x.shape == new.shape and x.equal(new): return y
+        if x is not None and min(x.shape[1], new.shape[1] - 1) >= kept and x[:, -kept:].equal(new[:, :kept]):
+            y = torch.cat([y[:, -kept:], layer(new[:, kept:])], 1)
+        else: y = layer(new)
+        x = new
+        return y
+    return forward
+
+
+def lighten(encoder):
+    """Makes a step take a sixth of the work, which is what lets it keep up while the computer is busy with other things.
+
+    With weights of 8 bits instead of 32, far less has to be fetched from memory, which all programs share. And NeMo works out the
+    keys and values of the last 70 frames, and all their positions, again at every step, although only two or three frames are new."""
+    import torch
+    for layer in encoder.layers:
+        conv = layer.conv
+        for name in ("pointwise_conv1", "pointwise_conv2"): setattr(conv, name, as_linear(getattr(conv, name)))
+        conv._apply_pointwise = lambda x, linear: linear(x)
+    one_scale_a_row = torch.ao.quantization.per_channel_dynamic_qconfig       # Hears as well as 32 bits; one for a whole layer was a little worse.
+    torch.ao.quantization.quantize_dynamic(encoder, {torch.nn.Linear: one_scale_a_row}, inplace=True)
+    kept = encoder.streaming_cfg.last_channel_cache_size
+    for layer in encoder.layers:
+        for name in ("linear_k", "linear_v", "linear_pos"):
+            linear = getattr(layer.self_attn, name)
+            linear.forward = remember(linear.forward, kept)
+
+
+def as_linear(conv):
+    """A convolution over one frame is a linear layer, which is how NeMo uses it too."""
+    import torch
+    linear = torch.nn.Linear(conv.in_channels, conv.out_channels, bias=conv.bias is not None)
+    linear.weight.data = conv.weight.data.squeeze(-1)
+    if conv.bias is not None: linear.bias.data = conv.bias.data
+    return linear
+
+
 def load(path):
     import torch
-    torch.set_num_threads(4)
+    torch.set_num_threads(THREADS)
     from nemo.utils import logging as nl
     nl.setLevel(logging.ERROR)
     import nemo.collections.asr as A
@@ -34,6 +80,7 @@ def load(path):
         d.confidence_cfg = dict(preserve_frame_confidence=False)
     m.change_decoding_strategy(d)
     hear_more(m.joint.joint_net)
+    lighten(m.encoder)
     return m
 
 

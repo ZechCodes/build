@@ -36,7 +36,8 @@ def load(folder):
     settings["flow_lm"]["lookup_table"]["tokenizer_path"] = str(folder / "tokenizer.json")
     here = Path("/tmp/english.yaml")
     here.write_text(yaml.safe_dump(settings))
-    model = pocket_tts.TTSModel.load_model(config=here)
+    # Weights of 8 bits: they are read from memory for every bit of sound, and memory is what a busy computer has too little of.
+    model = pocket_tts.TTSModel.load_model(config=here, quantize=True)
     return model, model.get_state_for_audio_prompt(folder / "alba.safetensors")
 
 

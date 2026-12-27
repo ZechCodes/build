@@ -48,6 +48,66 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual([round(x, 4) for x in (layer.bias - before).tolist()], [0, 0, -ears.READY])
 
 
+class RememberTest(unittest.TestCase):
+    """Rows that slide through a layer are worked out once."""
+    def setUp(self):
+        import torch
+        self.torch, self.worked_out = torch, []
+        self.rows = torch.arange(40.).reshape(1, 20, 2)
+
+    def doubled(self, x):
+        self.worked_out.append(x.shape[1])
+        return x * 2
+
+    def test_only_new_rows_are_worked_out(self):
+        layer = ears.remember(self.doubled, kept=6)
+        for a, b in ((0, 8), (2, 10), (4, 11), (5, 11)):
+            self.assertTrue(self.torch.equal(layer(self.rows[:, a:b]), self.rows[:, a:b] * 2))
+        self.assertEqual(self.worked_out, [8, 2, 1, 6])  # The last began elsewhere.
+
+    def test_the_same_rows_again_are_not_worked_out(self):
+        layer = ears.remember(self.doubled, kept=6)
+        for _ in range(3): self.assertTrue(self.torch.equal(layer(self.rows[:, :9]), self.rows[:, :9] * 2))
+        self.assertEqual(self.worked_out, [9])
+
+    def test_other_rows_are_never_taken_for_the_old_ones(self):
+        layer = ears.remember(self.doubled, kept=6)
+        layer(self.rows[:, :8])
+        fresh = self.rows[:, 2:10].clone()
+        fresh[0, 3, 1] += .5
+        self.assertTrue(self.torch.equal(layer(fresh), fresh * 2))
+        self.assertEqual(self.worked_out, [8, 8])
+
+
+class LightTest(unittest.TestCase):
+    """The same layers with weights a quarter of the size."""
+    def test_every_layer_is_small_and_gives_nearly_the_same(self):
+        import torch
+        from types import SimpleNamespace as Part
+        torch.manual_seed(1)
+
+        class Layer(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.conv, self.self_attn = torch.nn.Module(), torch.nn.Module()
+                for name in ("pointwise_conv1", "pointwise_conv2"): setattr(self.conv, name, torch.nn.Conv1d(8, 8, 1))
+                for name in ("linear_k", "linear_v", "linear_pos"): setattr(self.self_attn, name, torch.nn.Linear(8, 8))
+
+        layer, x = Layer(), torch.randn(1, 12, 8)
+        convs = [layer.conv.pointwise_conv1, layer.conv.pointwise_conv2]
+        linears = [getattr(layer.self_attn, "linear_" + name) for name in ("k", "v", "pos")]
+        before = [conv(x.transpose(1, 2)).transpose(1, 2) for conv in convs] + [linear(x) for linear in linears]
+        encoder = torch.nn.Module()
+        encoder.layers = torch.nn.ModuleList([layer])
+        encoder.streaming_cfg = Part(last_channel_cache_size=10)
+        ears.lighten(encoder)
+        conv, attention = encoder.layers[0].conv, encoder.layers[0].self_attn
+        small = [conv.pointwise_conv1, conv.pointwise_conv2, attention.linear_k, attention.linear_v, attention.linear_pos]
+        after = [conv._apply_pointwise(x, layer) for layer in small[:2]] + [layer(x) for layer in small[2:]]
+        self.assertTrue(all("quantized" in type(layer).__module__ for layer in small))
+        for old, new in zip(before, after): self.assertLess((old - new).abs().max(), .1)
+
+
 class SoundsTest(unittest.TestCase):
     def pieces(self, *sounds): return b"".join(struct.pack("<I", len(sound)) + sound for sound in sounds)
 

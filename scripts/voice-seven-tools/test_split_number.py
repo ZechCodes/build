@@ -48,6 +48,13 @@ class InAConversation(Conversation):
         self.answers["status"] = THERE
         await self.ask("Approve task two and twelve")
         self.assertEqual((self.changes(), self.helpers.spoken), ([], ["Do you mean task 212?"]))
+        self.assertIn("Approve task 212.", self.remembered())  # So "yes" is about that one.
+
+    async def test_the_agent_on_such_a_task_is_asked_about_too(self):
+        self.answers["status"] = THERE
+        await self.ask("Tell the agent on task two and twelve to add a test")
+        self.assertEqual((self.changes(), self.helpers.spoken), ([], ["Do you mean task 212?"]))
+        self.assertIn("Tell the agent on task 212 to add a test.", self.remembered())
 
     async def test_the_words_of_a_message_stay_as_they_are(self):
         self.answers |= {"status": THERE, "send_instruction": {"status": "queued", "sent_to": {"agent": "Paper Mill"}}}

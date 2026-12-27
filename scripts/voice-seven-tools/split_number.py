@@ -7,6 +7,7 @@ import collections, re
 import dory_words as D
 
 HALVES = re.compile(r"\b(task|number|review)(\s+#?)([1-9])\s+(?:and\s+)?([1-9]\d?|one)\b", re.I)
+ITS_AGENT = re.compile(r"\bagent (?:that's |who's )?(?:working )?(?:on|for|of|with) $", re.I)  # "Tell the agent on task two and twelve to stop".
 Halves = collections.namedtuple("Halves", "said meant whole first second")
 
 
@@ -22,15 +23,15 @@ def halves(words):
 
 class JoinsNumbers:
     async def join_number(self, r):
-        """Puts the whole number in the request. In what sends or changes something the user has to say so."""
-        pair = None if self.wants_message(r) else halves(r.text)
-        if not pair: return
+        """Puts the whole number in the request. Before anything is sent or changed the user is asked, and a "yes" is then about that number."""
+        pair, sends = halves(r.text), self.wants_message(r)
+        if not pair or sends and not ITS_AGENT.search(r.text.partition(pair.said)[0]): return  # The words of a message stay as they are.
         there = await self.is_task(pair.whole)
         self.note("split_number", there=there)
-        if there and not D.wants_change(r.text):
+        if there:
+            if sends or D.wants_change(r.text): r.which = f"Do you mean task {pair.whole}?"
             r.text = r.text.replace(pair.said, pair.meant)
             r.message["content"] = r.message["content"].replace(pair.said, pair.meant)
-        elif there: r.which = f"Do you mean task {pair.whole}?"
         elif D.OPENS.match(r.text): r.which = f"Do you mean task {pair.first} or task {pair.second}?"
 
     async def is_task(self, number):

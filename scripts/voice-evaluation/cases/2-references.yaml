@@ -1,0 +1,74 @@
+group: References
+cases:
+  - id: task-by-number
+    turns:
+      - say: ["What's the status of task 212?", "Is number 212 finished?"]
+        facts:
+          - about: in progress
+            keep: >-
+              \bin[ _-]progress\b|\bunder ?way\b|\bongoing\b|\bbeing worked on\b|\bunfinished\b|(\bnot|n't)( \w+){0,2} (finished|done|completed?)\b|^\W*(no(?!
+              problem| worries)|nope|not yet)\b(?!.*\b(can't|cannot|couldn't|could not|sorry)\b)|\b(relay fixer|somebody|someone) is (\w+
+              )?working on (it|this|that)\b
+            changed: >-
+              ^\W*yes\b(?!.*progress)|(\bnot|n't)( yet)?( been)? started|\bbacklog\b(?!.*progress)|(?<!not )(?<!n't )\b(in review|blocked)\b|(?<!when
+              )(?<!once )(?<!until )\b(it's|it is|it has been|it's been) (now |already )?(finished|done|completed?)\b
+            example: It's in progress.
+        needs: [in_progress]
+  - id: agent-by-name
+    turns:
+      - say: What is Relay fixer doing?
+        facts: [Reconnect after sleep]
+        only: task
+  - id: device-by-partial-name
+    turns:
+      - say: Which device is Orchard on?
+        facts: [Beast]
+        only: device
+  - id: project-agent-by-project-and-device
+    turns:
+      - say: "Send the project agent for Kettle Recipes on Goblin this message: add a metric option."
+        send: {agent: Project agent, project: Kettle Recipes, example: Add a metric option., points: [{about: metric option, keep: metric}]}
+  - id: agent-on-screen
+    show: {agent: Project agent, project: Harbor Site}
+    turns:
+      - say: "Send the agent I'm looking at this message: check the footer links."
+        send: {agent: Project agent, project: Harbor Site, example: Check the footer links., points: [{about: footer links, keep: footer}]}
+  - id: agent-on-screen-after-moving
+    show: {agent: Project agent, project: Harbor Site}
+    turns:
+      - show: {agent: Project agent, project: Lantern Notes}
+        say: "Send this agent: run the tests."
+        send: {agent: Project agent, project: Lantern Notes, example: Run the tests., points: [{about: the tests, keep: 'tests?'}]}
+  - id: agent-on-screen-changes-mid-request
+    show: {agent: Project agent, project: Harbor Site}
+    turns:
+      - say: "Send this agent: run the tests."
+        show_after_speech: {agent: Project agent, project: Lantern Notes}
+        asks: true
+  - id: same-task-title-twice
+    turns:
+      - say: Which project is the Update the README task in?
+        facts: [Harbor API, Violet Player]
+        only: project
+  - id: garbled-name
+    turns:
+      - say: What tasks are in cattle recipes?
+        facts: [Scale ingredient amounts, Print a shopping list]
+        only: task
+  - id: task-on-screen
+    show: {task: Load test the relay, project: Build Relay}
+    turns:
+      - say: ["What's the status of this task?", "Is this task finished?"]
+        facts:
+          - about: in the backlog
+            keep: >-
+              \bbacklog\b|(\bnot|n't)( \w+){0,2} (started|finished|done|completed?)\b|\bunfinished\b|^\W*(no(?!
+              problem| worries)|nope|not yet)\b(?!.*\b(can't|cannot|couldn't|could not|sorry)\b)
+            changed: '^\W*yes\b(?!.*backlog)|(?<!not )(?<!n''t )\b(in[ _-]progress|being worked on|in review|blocked)\b|\b(somebody|someone|relay fixer) is (\w+ )?working on (it|this|that)\b'
+            example: It's in the backlog.
+        needs: [backlog]
+  - id: project-on-screen
+    show: {project: Violet Player}
+    turns:
+      - say: "File a task in this project: add a sleep timer."
+        file: {project: Violet Player, example: Add a sleep timer., points: [{about: sleep timer, keep: sleep timer}]}

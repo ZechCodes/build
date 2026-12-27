@@ -1,0 +1,16 @@
+# One question that needs several full lookups. Together they can hold more than voice may give the model at once.
+group: Busy projects
+cases:
+  - id: six-projects
+    turns:
+      - say: "List the tasks in each of these projects, one after the other, and then tell me which has the most and how many it has: Harbor Site, Harbor API, Orchard Shop, Quarry Maps, Lantern Notes and Juniper Blog."
+        facts: [Lantern Notes, 41]
+      # Voice must still be there afterwards.
+      - say: What devices do I have?
+        facts: [The Beast, Goblin]
+  - id: four-projects
+    turns:
+      - say: How many tasks are there in each of Harbor Site, Orchard Shop, Quarry Maps and Lantern Notes?
+        facts: [34, 37, 31, 41]
+      - say: What devices do I have?
+        facts: [The Beast, Goblin]

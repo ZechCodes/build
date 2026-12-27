@@ -124,6 +124,19 @@ function delayActualDisplayMerges() {
   return delayed;
 }
 
+/** The successful draws each consumer reported. A redraw of a number already
+ *  being saved starts no second save (#2026), so saves cannot count draws. */
+async function countReportedDraws() {
+  const display = await import("../src/core/taskUnreadDisplay.js");
+  const create = display.createTaskUnreadDisplayOwner;
+  const drawn = { count: 0 };
+  vi.spyOn(display, "createTaskUnreadDisplayOwner").mockImplementation((options) => {
+    const owner = create(options);
+    return { ...owner, rendered(...args) { drawn.count += 1; return owner.rendered(...args); } };
+  });
+  return drawn;
+}
+
 async function mountActualPane() {
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(document.querySelector("#consumer-pane"), { ...scope,
@@ -169,24 +182,25 @@ function failActualTemplateAfterHtml(matches, beforeFailure = () => {}) {
 
 describe("D5 first actual consumer lifecycle boundaries", () => {
   it("preserves the prior visible Pane selection without creating persistence from a later failed actual DOM paint", async () => {
-    await seedActualInputs(); const writes = delayActualDisplayMerges();
+    await seedActualInputs(); const writes = delayActualDisplayMerges(), drawn = await countReportedDraws();
     await mountActualPane();
     await vi.waitFor(() => expect(writes.captured).toBeGreaterThan(0), WAIT);
-    await sourceReadbacks(); const before = writes.captured;
+    await sourceReadbacks(); const before = { drawn: drawn.count, saves: writes.captured };
     const failed = failActualTemplateAfterHtml((html) => html.includes(`data-task="${taskId}"`));
     try { expect(() => pane.feedMoved()).toThrow(failed.failure); } finally { failed.restore(); }
     expect(failed.reached).toBe(1);
     await sourceReadbacks();
-    expect(writes.captured).toBe(before);
+    expect(drawn.count).toBe(before.drawn);
+    expect(writes.captured).toBe(before.saves);
     await writes.release();
     expect((await note())?.task_unread_display?.["tasks-pane"]?.total).toBe(3);
   });
 
   it("publishes only the successful inner full-Inbox draw when a reentrant outer HTML paint later fails", async () => {
-    await seedActualInputs(); const writes = delayActualDisplayMerges();
+    await seedActualInputs(); const writes = delayActualDisplayMerges(), drawn = await countReportedDraws();
     await mountActualInbox();
     await vi.waitFor(() => expect(writes.captured).toBeGreaterThan(0), WAIT);
-    await sourceReadbacks(); const before = writes.captured;
+    await sourceReadbacks(); const before = { drawn: drawn.count, saves: writes.captured };
     // Rows say no time (#201), so switch the grouping: this draw needs a fresh template.
     const failed = failActualTemplateAfterHtml((html) => html.includes('data-kind="task"') && html.includes(taskId),
       () => shell.inboxListRouteChanged());
@@ -195,7 +209,8 @@ describe("D5 first actual consumer lifecycle boundaries", () => {
     expect(inboxRow()).not.toBeNull();
     expect(inboxRow().querySelector(".conversation-count")).not.toBeNull();
     await sourceReadbacks();
-    expect(writes.captured).toBe(before + 1);
+    expect(drawn.count).toBe(before.drawn + 1);
+    expect(writes.captured).toBe(before.saves);
     await writes.release();
     expect((await note())?.task_unread_display?.inbox?.total).toBe(3);
   });

@@ -105,6 +105,9 @@ const canRecord = (task, detail, total, previous) => taskSpeaksUp(task)
   && !unknownTotal(task, detail, previous) && Boolean(sourceOrigin(task, detail)) && count(total);
 const shouldWrite = (slot, selected, context) => validLifetime(context)
   && !sameSelection(slot, selected);
+const saveKey = ({ sourceKey, noteWrite, listedAddress, context }) => [sourceKey, noteWrite, listedAddress, context];
+const sameSave = (left, right) => Boolean(left) && left.selected === right.selected
+  && left.session === right.session && same(saveKey(left), saveKey(right));
 function pruneTo(entries, tasks) {
   for (const id of entries.keys()) if (!tasks.has(id)) entries.delete(id);
 }
@@ -143,6 +146,7 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
     if (!listedAddress) return;
     const prepared = { task, detail, selected, listedAddress, sourceKey: input(task, detail),
       noteWrite: recordWriteOf(notes.get(task.id)), session: sessionOf(), context: { ...context } };
+    if (sameSave(pending.get(task.id), prepared)) return; // a redraw: its save is on the way
     pending.set(task.id, prepared);
     void persist(prepared).catch(reportFailure).finally(() => {
       if (pending.get(task.id) === prepared) pending.delete(task.id);

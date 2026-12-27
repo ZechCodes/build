@@ -139,3 +139,54 @@ it("does not replace a retained display with a premature render while its note i
   expect(owner.preview(incomplete, null)).toBe(3);
   expect((await cache.readCached(noteAddress)).value.task_unread_display["tasks-pane"].total).toBe(3);
 });
+
+// An Inbox draws every row again for each thing it hears. Each draw used to
+// start a save of its own, which read the whole task list and then gave way to
+// the next draw's: 2,700 reads to save 36 rows (#2026).
+it("starts one save for a row however often it is drawn, and another when its number changes", async () => {
+  const tracker = await import("../src/core/trackerCache.js");
+  const { captureTaskContentRead } = await import("../src/core/taskContentAuthority.js");
+  const { taskWatchIntentAddress } = await import("../src/core/taskReadOrder.js");
+  const address = tracker.tasksAddress(scope.deviceId, scope.projectId);
+  const listed = async (unread_count) => {
+    const contentRead = await captureTaskContentRead(address, { revalidate: "full" });
+    await tracker.writeTasksRecord(scope.deviceId, scope.projectId,
+      tracker.tasksRecord([wireTask({ ...task, unread_count })], [], contentRead.readOrder), { contentRead });
+    return (await tracker.readTasksRecord(scope.deviceId, scope.projectId)).tasks[0];
+  };
+  const saved = async () => (await cache.readCached(taskWatchIntentAddress(scope, task.id)))?.value
+    ?.task_unread_display?.inbox?.total;
+  owner = createOwner({ scope, consumer: "inbox" });
+  let row = await listed(3);
+  await owner.updateTasks([row]);
+  const read = vi.spyOn(cache, "readCachedMany");
+  const saves = () => read.mock.calls.filter(([addresses]) => addresses[0].kind === address.kind).length;
+
+  for (let draw = 0; draw < 20; draw += 1) owner.rendered(row, null, 3, address);
+  await vi.waitFor(async () => expect(await saved()).toBe(3));
+  expect(saves()).toBe(1);
+
+  row = await listed(4);
+  await owner.updateTasks([row]);
+  read.mockClear();
+  for (let draw = 0; draw < 20; draw += 1) owner.rendered(row, null, 4, address);
+  await vi.waitFor(async () => expect(await saved()).toBe(4));
+  expect(saves()).toBe(1);
+});
+
+it("saves the newest number when it changes while the last one is being saved", async () => {
+  const tracker = await import("../src/core/trackerCache.js");
+  const { captureTaskContentRead } = await import("../src/core/taskContentAuthority.js");
+  const { taskWatchIntentAddress } = await import("../src/core/taskReadOrder.js");
+  const address = tracker.tasksAddress(scope.deviceId, scope.projectId);
+  const contentRead = await captureTaskContentRead(address, { revalidate: "full" });
+  await tracker.writeTasksRecord(scope.deviceId, scope.projectId,
+    tracker.tasksRecord([wireTask(task)], [], contentRead.readOrder), { contentRead });
+  const row = (await tracker.readTasksRecord(scope.deviceId, scope.projectId)).tasks[0];
+  owner = createOwner({ scope, consumer: "inbox" });
+  await owner.updateTasks([row]);
+  owner.rendered({ ...row, unread_count: 9 }, null, 9, address);
+  owner.rendered(row, null, 3, address);
+  await vi.waitFor(async () => expect((await cache.readCached(taskWatchIntentAddress(scope, task.id)))?.value
+    ?.task_unread_display?.inbox?.total).toBe(3));
+});

@@ -2115,6 +2115,7 @@ fn a_message_from_an_agent_names_the_conversation_it_came_from() {
         inbound["data"]["from_agent"],
         json!({
             "id": handed.agent_id,
+            "name": format!("{name} Bot"),
             "owner": { "kind": "project", "id": project_id, "name": name },
             "topic": "Staffing the rail",
         }),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { nearNames, resolveVoiceTarget } from "../src/core/voiceAgent/resolve.js";
 import { voiceTargetIds } from "../src/core/voiceAgent/targetIds.js";
+import { placedRows, publicRow } from "../src/core/voiceAgent/voiceRows.js";
 
 const row = (kind, name, rest = {}) => ({ kind, name, key: `${kind}:${name}`, target: { deviceId: "goblin", key: name }, ...rest });
 const tasks = ["Faster task list", "Add a second timer", "Index PDF files", "Print a shopping list"].map((name) => row("task", name));
@@ -46,4 +47,16 @@ it("offers only the few closest, the closest first, and live ones before finishe
 
 it.each(["Boat Shed", "x", "#", "🚲", "zzzz"])("offers nothing for a name like none of them: %s", (said) => {
   expect(nearNames(projects, said)).toEqual([]);
+});
+
+it("retains the full name in voice lists, including the end of a 200-byte project name", () => {
+  const prefix = "Å".repeat(98);
+  const agents = ["East", "West"].map((end) => row("agent", prefix + end + " Bot", {
+    projectName: prefix + end, target: { kind: "agent", deviceId: "goblin", projectId: end, agentId: end, projectAgent: true },
+  }));
+  const sources = { agents, tasks: [], projects: [], workspaces: [] };
+  const { agents: listed } = placedRows(sources, { devices: [], projects: [], environments: [], taskLists: [] });
+  const ids = voiceTargetIds();
+  expect(listed.map(entry => publicRow(entry, ids).name)).toEqual(names(agents));
+  expect(resolve(agents[1].name, listed, ["agents"]).row).toBe(listed[1]);
 });

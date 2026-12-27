@@ -5,7 +5,7 @@ import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { replyExcerpt } from "./replyComposer.js";
 import { messageButtonsHtml } from "./copyButton.js";
-import { agentName } from "./agentName.js";
+import { agentName, projectAgentName } from "./agentName.js";
 import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
@@ -847,8 +847,11 @@ const UNTITLED_CONVERSATION = "Untitled conversation";
 /// its conversation carries. A name tells the reader which agent wrote; a topic
 /// tells them what that agent is on, and the name is the better answer to "who
 /// is this".
-const topicLabel = (reference) =>
-  agentName(reference) || String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
+function topicLabel(reference, agent) {
+  if (agentName(reference)) return agentName(reference);
+  if (agent?.project_role === "coordinator") return projectAgentName(reference.owner?.name, agent);
+  return String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
+}
 
 /// Where the other end of an agent-to-agent message lives: the page its owner
 /// is, and the conversation itself.
@@ -889,7 +892,7 @@ const senderChipHtml = (id, prefix) =>
 function conversationLinksHtml(reference, place, prefix, agentModels = {}) {
   const links = conversationLinks(reference, place);
   if (!links) return senderChipHtml(reference.id, prefix);
-  return `<a class="${prefix}-owner" href="${esc(links.ownerHref)}">${esc(links.name)}</a><span class="${prefix}-sep" aria-hidden="true"> › </span><a class="${prefix}-topic" href="${esc(links.topicHref)}"><span class="thread-agent-name">${esc(topicLabel(reference))}</span>${agentModelBadgeHtml(agentModels[reference.id])}</a>`;
+  return `<a class="${prefix}-owner" href="${esc(links.ownerHref)}">${esc(links.name)}</a><span class="${prefix}-sep" aria-hidden="true"> › </span><a class="${prefix}-topic" href="${esc(links.topicHref)}"><span class="thread-agent-name">${esc(topicLabel(reference, agentModels[reference.id]))}</span>${agentModelBadgeHtml(agentModels[reference.id])}</a>`;
 }
 
 /// Everything inside a message's card. Shared by the reader's own bubble and by

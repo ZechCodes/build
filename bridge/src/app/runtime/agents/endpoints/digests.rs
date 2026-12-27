@@ -299,7 +299,7 @@ impl AppState {
             start_error: agent.start_error.clone(),
             created_at: agent.created_at.clone(),
             topic: agent.topic.clone(),
-            name: agent.name.clone(),
+            name: self.displayed_agent_name(agent),
             created_by: agent.created_by.clone(),
             last_context_tokens: agent.last_context_tokens,
             last_context_at: agent.last_context_at.clone(),

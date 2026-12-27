@@ -1,3 +1,5 @@
+import { bridgeCapabilities } from "../core/changeEvents.js";
+import { syncProjectAgents } from "../core/projectAgentsCache.js";
 import { App } from "../app.js";
 import { esc } from "../core/text.js";
 import { fieldTraits } from "../core/fieldTraits.js";
@@ -27,7 +29,16 @@ export function renameProject(project, name, { deviceId, callRpc, current = () =
   return environmentAction(deviceId, "projectRename", () => {
     if (!current()) throw new Error("Project settings changed. Try again.");
     return callRpc("project.rename", { project_id: project.project_id, name });
-  }).then(reply => writeEnvironmentProject(deviceId, reply));
+  }).then(async reply => {
+    const written = await writeEnvironmentProject(deviceId, reply);
+    // A bridge may supply either a chosen name or the automatic one. A
+    // rename cannot tell them apart by comparing strings in the cache.
+    const changed = reply.project || reply;
+    const entityId = changed.entity_id || changed.run_id || project.entity_id || project.run_id;
+    void syncProjectAgents({ deviceId, entityId, call: callRpc, background: true,
+      capabilities: () => bridgeCapabilities(deviceId) }).catch(() => null);
+    return written;
+  });
 }
 
 export function projectArchiveHtml(project, support, action, routed = false) {

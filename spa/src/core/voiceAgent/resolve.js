@@ -26,7 +26,7 @@ function spokenForms(value, kind) {
   return new Set(forms.map((form) => joined(form, value)));
 }
 
-const ownNames = ({ name, number, aliases = [] }) => [name, number, ...aliases].filter(Boolean);
+const ownNames = ({ name, number, aliases = [], exactAliases = [] }) => [name, number, ...aliases, ...exactAliases].filter(Boolean);
 
 /** Whether `value` is a name of the row. */
 function sameName(row, value) {

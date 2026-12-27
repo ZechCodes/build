@@ -1,0 +1,19 @@
+// @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import { expect, it } from "vitest";
+import { writeCached } from "../src/core/localCache.js";
+import { watchSecretEditAudiences } from "../src/core/secretEditAudiences.js";
+
+it("names the project agent in the audience picker without changing the recipient", async () => {
+  const deviceId = "audience";
+  const agent = { id: "project-pin", thread_id: "first", project_role: "coordinator" };
+  const project = { project_id: "p", entity_id: "owner", name: "Build", agents: [agent] };
+  await writeCached({ deviceId, entityId: "", kind: "projects" }, [project]);
+  const row = { source: { kind: "project", project_id: "p" } };
+  const choices = await new Promise(resolve => {
+    const stop = watchSecretEditAudiences(deviceId, row, {}, rows => { stop(); resolve(rows); });
+  });
+  expect(choices.find(item => item.grant.scope === "agent")).toMatchObject({
+    label: "Agent · Build Bot (Build)", grant: { agent_id: agent.id, owner_id: "owner" },
+  });
+});

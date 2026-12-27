@@ -16,7 +16,7 @@ import { agentModelBadge } from "./agentModelBadge.js";
 // stand against upstream" actually live — the per-agent payload only carries
 // a working boolean, with no stamp to clock it by.
 
-import { agentDisplayName, agentInitials, agentName } from "./agentName.js";
+import { agentDisplayName, agentInitials, agentName, projectAgentName } from "./agentName.js";
 import { projectPin } from "./projectPin.js";
 import { entityIdOf } from "./entityId.js";
 import { gitStatusCells } from "./gitStatusCells.js";
@@ -51,10 +51,9 @@ export function agentHeading(agent) {
   return topic ? { text: topic, starting: false } : { text: STARTING_HEADING, starting: true };
 }
 
-/** The stable identity above the moving work line. The unnamed project pin
- * keeps the same label its bubble and accessible name have always used. */
-export function railHeaderName(agent, projectPin = false) {
-  return projectPin && !agentName(agent) ? "Project agent" : agentDisplayName(agent);
+/** The same identity above the work line and on the agent's bubble. */
+export function railHeaderName(agent, projectPin = false, projectName = "") {
+  return projectPin ? projectAgentName(projectName, agent) : agentDisplayName(agent);
 }
 
 /** Whether this agent has a terminal to drop into.
@@ -202,11 +201,11 @@ const descendantTooltipStatus = (agent) => {
 
 const tooltipModel = (agent, badge) => String(badge?.title || agent?.model_label || agent?.active_model || agent?.model || "").trim();
 
-const agentBubbleTooltip = (agent, purpose = "") => {
+const agentBubbleTooltip = (agent, purpose = "", projectName = "") => {
   const details = agent || {};
   const badge = agentModelBadge(agent);
   return {
-    name: railHeaderName(agent, purpose === "Project agent"),
+    name: railHeaderName(agent, purpose === "Project agent", projectName),
     work: String(details.topic || details.title || "").trim(),
     purpose,
     provider: providerLabel(details.provider),
@@ -249,9 +248,9 @@ export const RAIL_SEPARATOR_ENTRY = Object.freeze({
  *  work item. */
 export const projectInitial = (name) => (String(name || "").trim().slice(0, 1) || "?").toUpperCase();
 
-const projectBubbleTooltip = (pin, unwatched) => {
-  const facts = pin ? agentBubbleTooltip(pin, "Project agent") : {
-    name: "Project agent", work: "", purpose: "Project agent", provider: "", model: "", status: "idle",
+const projectBubbleTooltip = (pin, unwatched, name) => {
+  const facts = pin ? agentBubbleTooltip(pin, "Project agent", name) : {
+    name: projectAgentName(name), work: "", purpose: "Project agent", provider: "", model: "", status: "idle",
     workingTime: null, news: "",
   };
   return { ...facts, watch: unwatched ? quietWord(pin) : "" };
@@ -272,13 +271,14 @@ const projectBubbleTooltip = (pin, unwatched) => {
  */
 export function projectAgentBubble({ name = "", entityId = null, agents = [], active = false, openAgentId = null, pinnedAgentId } = {}) {
   const unwatched = projectAgentMarked(agents, active, openAgentId);
+  const tooltip = projectBubbleTooltip(projectPin(agents, pinnedAgentId), unwatched, name);
   return {
     type: "project",
     id: entityId || "",
     label: projectInitial(name),
     pattern: null,
-    title: "Project agent",
-    tooltip: projectBubbleTooltip(projectPin(agents, pinnedAgentId), unwatched),
+    title: tooltip.name,
+    tooltip,
     unwatched,
     active,
     unread: rosterUnreadCount(agents),
@@ -392,7 +392,7 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
   const projectPinId = projectPin(agents, pinnedAgentId)?.id;
   const face = (pattern) => (onProjectPage ? projectFace(projectName) : { label: "", pattern });
   if (!agents.length) {
-    const description = onProjectPage ? "Project agent" : chatCapable
+    const description = onProjectPage ? projectAgentName(projectName) : chatCapable
       ? "Send a message to start an agent here" : "No agent conversation is attached to this workspace";
     return [
       {
@@ -400,7 +400,7 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
         id: "",
         ...face(agentPattern(1)),
         title: description,
-        tooltip: { name: onProjectPage ? "Project agent" : "New agent", work: "", purpose: onProjectPage ? "Project agent" : "",
+        tooltip: { name: onProjectPage ? description : "New agent", work: "", purpose: onProjectPage ? "Project agent" : "",
           description, provider: "", model: "", status: "idle", workingTime: null, news: "" },
         active: selectedKind === "agent",
         unread: 0,
@@ -415,8 +415,8 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
     // A named agent wears its initials; an unnamed one keeps the painted
     // pattern, which says as much as a letter cut from an ordinal would.
     initials: agentInitials(agent),
-    title: onProjectPage ? "Project agent" : agentIsWatched(agent) ? bubbleTip(agent) : `${bubbleTip(agent)} · ${quietWord(agent)}`,
-    tooltip: agentBubbleTooltip(agent, onProjectPage && agent.id === projectPinId ? "Project agent" : ""),
+    title: onProjectPage ? railHeaderName(agent, agent.id === projectPinId, projectName) : agentIsWatched(agent) ? bubbleTip(agent) : `${bubbleTip(agent)} · ${quietWord(agent)}`,
+    tooltip: agentBubbleTooltip(agent, onProjectPage && agent.id === projectPinId ? "Project agent" : "", projectName),
     unwatched: !agentIsWatched(agent),
     active: selectedKind === "agent" && agent.id === selectedId,
     unread: conversationUnreadCount(agent),

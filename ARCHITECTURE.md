@@ -8569,6 +8569,21 @@ after a queued greeting. Stale source writes refuse instead of following a move.
 
 ### Project agents and rosters
 
+A project's pinned coordinator uses its chosen name when present. Otherwise
+the bridge derives the full project name plus ` Bot` at read time
+(`project_roster::coordinator_name`). It collapses whitespace, keeps an
+existing final word “Bot” in any case, and uses “Project agent” for an empty
+project name. The 24-character limit applies only to chosen names. The
+roster and durable task identities retain only chosen names, so a project
+rename changes the default and reading a new coordinator leaves it untouched.
+Outgoing messages capture the sender's name at send time.
+
+The SPA uses `projectAgentName` in `agentName.js` for older cached rows.
+The Inbox, rail, task actors, mentions and voice directory identify the pin
+separately from its workers. Voice also accepts “the Build agent” and
+“Build's project agent” for Build Bot. A role shared by multiple agents
+still requires disambiguation.
+
 The Agents menu lists the project's protected agent and its workers, with
 unwatched workers under Show background agents. Choosing an agent that goes with
 the open page only changes the chat: the page is not left, so its scroll, tabs
@@ -10777,9 +10792,8 @@ shape into the other, so a reversal starts from the current shape.
 
 The Inbox (#1610) shows one conversation row per agent chat or task at
 Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
-project and workspace rosters. Chat rows use the saved agent name, with
-`Project Agent` for an unnamed coordinator and the usual agent label for
-other unnamed agents. Topic changes leave the heading stable.
+project and workspace rosters. Chat rows use the agent name, with the project-based
+default for an unnamed coordinator and the usual ordinal for other unnamed agents. Topic changes leave the heading stable.
 `watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest sent message
 (`last_message_at`) or task comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group

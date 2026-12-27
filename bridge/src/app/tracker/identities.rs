@@ -486,6 +486,11 @@ impl AppState {
             }
         }
         for identity in task.identities.values_mut() {
+            if identity.name.is_none() && crate::agent::is_project_agent(&identity.agent_id) {
+                identity.name = self
+                    .entity_of_agent(&identity.agent_id)
+                    .and_then(|owner| self.coordinator_default(&owner, &identity.agent_id));
+            }
             identity.available = self
                 .live_task_identity(&identity.agent_id)
                 .is_some_and(|live| live.available);

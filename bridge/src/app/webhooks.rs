@@ -194,7 +194,7 @@ impl AppState {
             .chain(self.runs.values().map(|run| &run.agents));
         rosters
             .flat_map(|roster| roster.iter())
-            .filter_map(|agent| Some((agent.id.clone(), agent.name.clone()?)))
+            .filter_map(|agent| Some((agent.id.clone(), self.displayed_agent_name(agent)?)))
             .collect()
     }
 }

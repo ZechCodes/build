@@ -36,6 +36,10 @@ impl AppState {
             return;
         };
         if crate::agent::is_project_agent(&identity.agent_id) {
+            identity.name = identity
+                .name
+                .take()
+                .or_else(|| self.coordinator_default(&owner, &identity.agent_id));
             identity.workspace_id = None;
             identity.workspace_name = None;
             identity.available = true;

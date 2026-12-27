@@ -14,7 +14,8 @@
 //
 // No DOM, no app imports.
 
-import { agentDisplayName, normalizedAgentName } from "./agentName.js";
+import { cachedProjectPin } from "./projectRosterFeed.js";
+import { agentDisplayName, normalizedAgentName, projectAgentName } from "./agentName.js";
 import { entityIdOf } from "./entityId.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { assigneeKey } from "./trackerModel.js";
@@ -75,18 +76,26 @@ export function workspaceAgents(feed, projectKey) {
 
 /** Project workers stand on the project's owner, without a workspace. The
  * cached complete roster is present only on worker-capable devices. */
+function projectGroup(project, feed) {
+  const roster = project.projectRoster;
+  const pin = cachedProjectPin(project, feed?.items);
+  return {
+    kind: "project",
+    pinnedAgentId: roster?.pinned_agent_id ?? pin?.id,
+    legacy: !roster,
+    coordinatorName: projectAgentName(project.name, pin),
+    name: "Project workers",
+    assignProjectAgent: Boolean(roster) && project.assignProjectAgent === true,
+    agents: (roster?.agents || []).filter((agent) => agent.id !== pin?.id && agent.project_role === "worker")
+      .map((agent, index) => ({ ...agent, label: agentDisplayName(agent, index + 1) })),
+  };
+}
+
 export function assignableAgents(feed, projectKey) {
   const project = (feed?.projects || []).find((row) => row.projectKey === projectKey);
-  const roster = project?.projectRoster;
-  const projectGroups = roster ? [{
-    kind: "project",
-    pinnedAgentId: roster.pinned_agent_id,
-    name: "Project workers",
-    assignProjectAgent: project.assignProjectAgent === true,
-    agents: (roster.agents || []).filter((agent) => agent.id !== roster.pinned_agent_id && agent.project_role === "worker")
-      .map((agent, index) => ({ ...agent, label: agentDisplayName(agent, index + 1) })),
-  }] : [];
-  return [...projectGroups, ...workspaceAgents(feed, projectKey)];
+  const groups = workspaceAgents(feed, projectKey);
+  if (project) groups.unshift(projectGroup(project, feed));
+  return groups;
 }
 
 /** Every agent of the project by id, named. What `actorName`
@@ -95,6 +104,7 @@ export function assignableAgents(feed, projectKey) {
 export function agentLabels(groups) {
   const labels = {};
   for (const group of groups || []) {
+    if (group.pinnedAgentId && group.coordinatorName) labels[group.pinnedAgentId] = group.coordinatorName;
     for (const agent of group.agents) labels[agent.id] = agent.label;
   }
   return labels;
@@ -128,13 +138,13 @@ export function agentProviders(groups) {
 export const WORKSPACE_FORM = "workspace";
 export const AGENT_FORM = "agent";
 
-const standingOptions = () => [
+const standingOptions = (name) => [
   { id: "none", kind: "unassign", label: "Unassigned", hint: "Nobody holds it. Nothing running is stopped.", group: "" },
   { id: "user", kind: "user", label: "You", hint: "Nothing is dispatched.", group: "" },
   {
     id: "project_agent",
     kind: "project_agent",
-    label: "Project agent",
+    label: name || "Project agent",
     hint: "Hands it to this project's own agent and starts it.",
     group: "",
   },
@@ -198,7 +208,7 @@ const newWorkspaceOption = () => ({
  */
 export function assigneeOptions(groups) {
   return [
-    ...standingOptions(),
+    ...standingOptions(groups?.find(group => group.kind === "project")?.coordinatorName),
     ...(groups || []).flatMap(groupOptions),
     newWorkspaceOption(),
   ];

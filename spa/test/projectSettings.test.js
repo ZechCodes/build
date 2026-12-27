@@ -16,7 +16,7 @@ import { environmentsAddress } from "../src/core/environmentCache.js";
 import { taskAddress, tasksAddress } from "../src/core/trackerCache.js";
 
 const actionCapabilities = vi.hoisted(() => ({ archive: true, projectRename: true, environmentRename: true, deleteProject: true }));
-vi.mock("../src/core/changeEvents.js", async original => ({ ...await original(), bridgeCapabilities: () => ({ environments: actionCapabilities }) }));
+vi.mock("../src/core/changeEvents.js", async original => ({ ...await original(), bridgeCapabilities: () => ({ environments: actionCapabilities, agents: { projectWorkers: true } }) }));
 const sourceAuthority = vi.hoisted(() => ({ epoch: "legacy-epoch", greetingError: null, greetingWait: null, waiting: 0 }));
 vi.mock("../src/core/deviceContexts.js", async importOriginal => ({
   ...await importOriginal(),
@@ -1293,6 +1293,21 @@ describe("M3 settings", () => {
     expect(document.querySelector("#psarchive").disabled).toBe(false);
     document.querySelector("#psarchive").click();
     await vi.waitFor(() => expect(callRpc.mock.calls.filter(([method]) => method === "project.archive")).toHaveLength(2));
+  });
+  it("refreshes an already named coordinator from the bridge after a project rename", async () => {
+    const address = { deviceId: "dev-1", entityId: "home", kind: "project-agents" };
+    const roster = name => ({ entity_id: "home", pinned_agent_id: "pin", agents: [{ id: "pin", name }] });
+    await writeCached(address, roster("build Bot"));
+    const callRpc = vi.fn(async method => {
+      if (method === "project.rename") return { ...row, entity_id: "home", name: "Release" };
+      if (method === "agent.list") return roster("Release Bot");
+      return new Promise(() => {});
+    });
+    await mountM3(callRpc);
+    document.querySelector("#psproject").value = "Release";
+    document.querySelector("#psrename").click();
+    await vi.waitFor(async () => expect((await readCached(address)).value).toEqual(roster("Release Bot")));
+    expect(callRpc).toHaveBeenCalledWith("agent.list", { entity_id: "home", include_project_workers: true });
   });
   it("rename writes the cache then redraws", async () => {
     const callRpc = vi.fn(async (method, params) => method === "project.rename" ? { ...row, name: params.name } : new Promise(() => {}));

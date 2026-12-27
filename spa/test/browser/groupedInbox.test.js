@@ -304,7 +304,7 @@ for (const width of [1280, 390]) {
       await mount(page, basePath, mobile);
       const list = page.locator("#inbox-list");
       const names = list.locator(".conversation-name");
-      expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Project Agent", "Designer"]);
+      expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Build Bot", "Designer"]);
       expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const background = el => getComputedStyle(el).backgroundColor;
       expect(await list.locator(".inbox-anchored").evaluate(background))
@@ -521,7 +521,7 @@ it("holds a read chat while open and for five seconds after another is chosen", 
     await page.getByRole("menuitemradio", { name: /^Two columns/ }).click();
     await page.locator('body[data-layout="two"]').waitFor({ state: "attached", timeout: 4000 });
     await page.clock.install();
-    const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Project Agent" });
+    const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Build Bot" });
     await unread.locator("button").first().click();
     await page.locator('#conversation-host[data-conversation="agent"]').waitFor({ state: "attached", timeout: 4000 });
     await page.evaluate(async () => {
@@ -542,7 +542,7 @@ it("holds a read chat while open and for five seconds after another is chosen", 
     await page.clock.fastForward(600);
     expect(await unread.count()).toBe(0);
     await page.locator("[data-inbox-group=idle] .conversation-heading").click();
-    expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Project Agent" }).count()).toBe(1);
+    expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Build Bot" }).count()).toBe(1);
   }, { width: 1280, height: 800 });
 });
 

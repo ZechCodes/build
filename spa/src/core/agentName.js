@@ -10,7 +10,7 @@
 // One module, because a name that reads differently in the rail, in a message
 // and on the board is three agents to the reader.
 
-/** How long a name may be, in the Unicode code points the bridge counts. */
+/** How long a chosen name may be, in the Unicode code points the bridge counts. */
 export const AGENT_NAME_LIMITS = Object.freeze({ min: 2, max: 24 });
 
 /** A typed name as the bridge keeps it: trimmed, with each run of whitespace
@@ -33,6 +33,16 @@ export function agentNameRefusal(typed) {
 /** The name an agent carries, trimmed, or "" for one that carries none. */
 export function agentName(agent) {
   return String(agent?.name || "").trim();
+}
+
+/** The bridge supplies the name on current rosters. Older cached pins
+ * have only their project. Never apply the typed-name limit to this label. */
+export function projectAgentName(projectName, pin) {
+  const chosen = agentName(pin);
+  if (chosen) return chosen;
+  const project = normalizedAgentName(projectName);
+  if (!project) return "Project agent";
+  return /(?:^| )bot$/i.test(project) ? project : `${project} Bot`;
 }
 
 /**

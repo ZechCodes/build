@@ -6,6 +6,7 @@ import {
   AGENT_FORM,
   WORKSPACE_FORM,
   agentLabels,
+  assignableAgents,
   assignParams,
   assigneeFor,
   assigneeOptions,
@@ -203,4 +204,17 @@ describe("one press, as tasks.assign params", () => {
       task_id: "task-1", assignee: null,
     });
   });
+});
+
+it("names the coordinator from the cached project and preserves a chosen name on a legacy row", () => {
+  const project = { projectKey: PROJECT_KEY, name: "Build", entity_id: "run-p" };
+  const pin = { id: "project-1" };
+  const feed = { projects: [project], items: [conversation("p", [pin])] };
+  const label = () => assigneeOptions(assignableAgents(feed, PROJECT_KEY)).find(row => row.kind === "project_agent").label;
+  expect(label()).toBe("Build Bot");
+  project.name = "North Bot";
+  expect(label()).toBe("North Bot");
+  pin.name = "Scout";
+  expect(label()).toBe("Scout");
+  expect(agentLabels(assignableAgents(feed, PROJECT_KEY))[pin.id]).toBe("Scout");
 });

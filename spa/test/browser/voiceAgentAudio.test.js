@@ -223,11 +223,7 @@ it.each([24_000, 44_100, 48_000])("sends nothing from before the microphone reop
   });
 }, 20_000);
 
-it.each([
-  { pauseMs: 300, expected: "recovered" },
-  { pauseMs: 1150, expected: "recovered" },
-  { pauseMs: 1900, expected: "audio_stalled" },
-])("handles a $pauseMs ms pause on Chromium's main thread", async ({ pauseMs, expected }) => {
+it.each([300, 1500, 6000])("goes on after a %i ms pause on Chromium's main thread", async (pauseMs) => {
   await browser.withPage(async ({ page, basePath }) => {
     await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
     await page.evaluate((pauseMs) => {
@@ -304,13 +300,10 @@ it.each([
     await page.getByRole("button", { name: "Start" }).click();
     const result = await page.evaluate(() => globalThis.voiceTest);
     expect(result).toMatchObject({
-      outcome: expected, forwardedFromPause: 0,
-      trackStateBeforeStop: expected === "recovered" ? "live" : "ended", trackState: "ended",
+      outcome: "recovered", forwardedFromPause: 0, trackStateBeforeStop: "live", trackState: "ended",
     });
-    if (expected === "recovered") {
-      expect(result.pendingFromPause).toBeGreaterThan(0);
-      expect(result.pendingFromPause).toBeLessThanOrEqual(3);
-    }
+    expect(result.pendingFromPause).toBeGreaterThan(0);
+    expect(result.pendingFromPause).toBeLessThanOrEqual(3);
   });
 }, 20_000);
 
@@ -403,6 +396,7 @@ it("adds no audio nodes however often the microphone is muted and unmuted", asyn
     expect(before).toBeGreaterThan(0);
     await page.evaluate(() => globalThis.muteAndUnmute(30));
     // Chromium frees a disconnected microphone source only when its context closes.
-    expect(await liveNodes()).toBeLessThanOrEqual(before);
+    // It can free finished sounds a little after the first collection.
+    await expect.poll(liveNodes, { timeout: 5000 }).toBeLessThanOrEqual(before);
   });
 }, 20_000);

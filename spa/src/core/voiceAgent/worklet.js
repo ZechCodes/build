@@ -8,7 +8,6 @@ const RESERVE_BLOCKS = 3;
 // Nothing says that a sound is over, so one too short to fill the reserve
 // plays after this long.
 const RESERVE_WAIT_FRAMES = Math.round(0.16 * sampleRate);
-const CAPTURE_STALL_SECONDS = 1.5;
 // A microphone delivers sound a little late, so what arrives first after an
 // unmute can still be from the mute.
 const CAPTURE_SETTLE_SECONDS = 0.05;
@@ -80,7 +79,6 @@ class VoiceCapture extends AudioWorkletProcessor {
   cursor = 0;
   energy = 0;
   block = null;
-  lastPostedAt = 0;
   opensAt = 0;
   resampler = new CaptureResampler();
   free = Array.from({ length: CAPTURE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
@@ -98,7 +96,6 @@ class VoiceCapture extends AudioWorkletProcessor {
     if (generation <= this.generation) return;
     this.generation = generation;
     this.active = enabled;
-    this.lastPostedAt = currentTime;
     this.opensAt = currentTime + CAPTURE_SETTLE_SECONDS;
     this.resampler.reset();
     if (this.block) this.free.push(this.block.buffer);
@@ -124,7 +121,6 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.block = null;
     this.cursor = 0;
     this.energy = 0;
-    this.lastPostedAt = currentTime;
     this.port.postMessage({
       kind: "capture", buffer, level, capturedAt: currentTime, generation: this.generation,
     }, [buffer]);
@@ -132,13 +128,9 @@ class VoiceCapture extends AudioWorkletProcessor {
 
   captureHasCredit() {
     if (this.block || this.free.length) return true;
-    // The renderer can briefly fall behind during a repaint. Drop this quantum
-    // at the source and resume when a buffer returns, without a catch-up burst.
+    // The page is busy. Drop this quantum at the source and resume when a
+    // buffer returns, without a catch-up burst.
     this.resampler.reset();
-    if (currentTime - this.lastPostedAt >= CAPTURE_STALL_SECONDS) {
-      this.active = false;
-      this.port.postMessage({ kind: "stalled", generation: this.generation });
-    }
     return false;
   }
 

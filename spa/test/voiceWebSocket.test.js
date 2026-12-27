@@ -320,6 +320,56 @@ describe("Voice WSS", () => {
     stream.close();
   });
 
+  describe("on a page that was busy", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const sound = (stream, at, end) => stream.sendAudio(new Uint8Array(1920), () => true, { at, end });
+
+    it.each([1.5, 3, 6])("tells the bridge that %d s of sound are missing", async (seconds) => {
+      const f = fixture({ clock: true, controls: true });
+      const stream = await handshake(f);
+      stream.setInputGate(true);
+      expect(sound(stream, 1000, 7)).toBe(true);
+      expect(sound(stream, 1040 + seconds * 1000, 7.04 + seconds)).toBe(true);
+      expect(f.socket.sent.at(-1).start).toBe(960 + seconds * 24_000);
+      stream.close();
+    });
+
+    // It would take the two halves for one sentence.
+    it.each(["during a sentence", "as the microphone opened"])("ends voice on an earlier bridge after 1.5 s without sound %s", async (when) => {
+      const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+      const f = fixture({ controls: true });
+      const stream = await handshake(f);
+      stream.setInputGate(true);
+      expect(sound(stream, 2499, 8.5)).toBe(true);
+      if (when === "as the microphone opened") {
+        stream.setInputGate(false);
+        now.mockReturnValue(2499);
+        stream.setInputGate(true);
+      }
+      f.socket.sent.length = 0;
+      expect(sound(stream, 3999, 10)).toBe(false);
+      expect(f.socket.sent).toEqual([]);
+      now.mockRestore();
+      stream.close();
+    });
+
+    it("plays on when the timers come before what was played meanwhile", async () => {
+      const f = fixture();
+      const stream = await handshake(f);
+      f.socket.receive(outputFrame(0));
+      await vi.advanceTimersToNextTimerAsync();
+      expect(f.onEnd).not.toHaveBeenCalled();
+      expect(stream.consumed(0, true)).toBe(true);
+      f.socket.receive(outputFrame(1));
+      await vi.advanceTimersByTimeAsync(999);
+      expect(f.onEnd).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("slow_peer");
+    });
+  });
+
   it("closes when queued playback never reports progress", async () => {
     const f = fixture();
     const stream = await handshake(f);

@@ -11,7 +11,7 @@ const DEFAULT_INTENT = Object.freeze({
   enabled: false, canStart: false, mode: "open", muted: false, shortcut: null, destination: null,
 });
 const PRESS_TIMEOUT = 60_000;
-const micErrors = { mic_denied: "denied", mic_lost: "lost" };
+const micErrors = { mic_denied: "denied", mic_lost: "lost", mic_silent: "lost" };
 /** The user made a sound voice listens to. An answer from them can only be to
  * something voice was given before then. */
 const heardUser = (opening) => Object.assign(opening, { unheard: false, heardAt: performance.now() });

@@ -238,7 +238,7 @@ IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff
   The browser playback queue holds eleven blocks (440 ms) and renders a 300 ms delivery burst in
   order. Drop playback beyond the cap and clear the queue immediately on interruption. Keep the
   reported rendered prefix before any gap. End voice on oversized messages, arrival floods,
-  1.5 seconds without fresh capture, one second without playback progress while audio is queued,
+  five seconds in which the microphone sent nothing, one second without playback progress while audio is queued,
   or eight seconds in which all speech arrived too late or a write or media send was stalled. Check
   cancellation before handoff.
   Cap total application-owned voice buffers, including codecs and in-flight copies, at 2 MiB per

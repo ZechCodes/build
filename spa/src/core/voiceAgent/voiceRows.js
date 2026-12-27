@@ -46,10 +46,13 @@ function taskWords(agent, held) {
 const agentStatus = ({ done, working }) => done ? "ended" : working ? "working" : "idle";
 
 /** Preserve role-based addressing even when the coordinator has a chosen name. */
-function projectAgentWords({ project, device }) {
-  const aliases = [PROJECT_AGENT, `${project} agent`, `${project}'s project agent`,
+function projectAgentWords({ project, device, context }) {
+  // The short role forms work as addresses. Including them in fuzzy
+  // suggestions would rank “Kettle Recipes agent” ahead of “Recipe tester”.
+  const exactAliases = [`${project} agent`, `${project}'s project agent`];
+  const aliases = [PROJECT_AGENT,
     `${PROJECT_AGENT} for ${project}`, `${project} ${PROJECT_AGENT}`, `${PROJECT_AGENT} for ${project} on ${device}`];
-  return { role: "project agent", aliases };
+  return { role: "project agent", context: joined(context, PROJECT_AGENT), aliases, exactAliases };
 }
 
 /** Tell apart rows that would otherwise read the same, by what else is known of them. */

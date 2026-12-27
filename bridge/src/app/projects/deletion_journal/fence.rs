@@ -77,7 +77,9 @@ impl AppState {
         method: &str,
         params: &Value,
     ) -> Result<(), ApiError> {
-        if self.project_deletion_fences.is_empty() || method == "project.delete" {
+        if self.project_deletion_fences.is_empty()
+            || matches!(method, "project.delete" | "project.delete_preview")
+        {
             return Ok(());
         }
         for field in [

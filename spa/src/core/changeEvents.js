@@ -131,7 +131,7 @@ const NO_CAPABILITIES = Object.freeze({
   inbox: Object.freeze({ messageFacts: false }),
   agents: Object.freeze({ createdBy: false, projectWorkers: false }),
   projects: Object.freeze({ updateSource: false, syncBase: false, syncBasePath: false }),
-  environments: Object.freeze({ list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false }),
+  environments: Object.freeze({ list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false }),
   workspaces: Object.freeze({ measureSizes: false, setLocked: false }),
   webhooks: Object.freeze({ v1: false }),
   alerts: Object.freeze({ v1: false }),

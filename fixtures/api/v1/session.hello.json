@@ -9,7 +9,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.76.0",
+    "api_version": "3.77.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -146,6 +146,7 @@
       "project.asset_read",
       "project.create",
       "project.delete",
+      "project.delete_preview",
       "project.discard_unused",
       "project.disk",
       "project.ensure_conversation",
@@ -166,6 +167,7 @@
       "project_only_creation",
       "projects.addedSources",
       "projects.archive",
+      "projects.deletePreview",
       "projects.deleteTasks",
       "projects.rename",
       "push.registerKey",
@@ -504,6 +506,10 @@
       "environments.delete",
       "projects.deleteTasks"
     ]
+  },
+  "project_delete_preview": {
+    "since": "3.77.0",
+    "capabilities": ["projects.deletePreview"]
   },
   "terminal_websocket": {
     "since": "3.42.0",

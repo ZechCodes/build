@@ -105,6 +105,7 @@
       "project_asset_read",
       "project_create",
       "project_delete",
+      "project_delete_preview",
       "project_discard_unused",
       "project_disk",
       "project_ensure_conversation",
@@ -1948,6 +1949,26 @@
         "source": "bridge/src/api/v1/board.rs",
         "params": "ProjectDeleteParams",
         "result": "ProjectDeleteResult"
+      }
+    },
+    {
+      "method": "project.delete_preview",
+      "operationId": "project_delete_preview",
+      "verb": "GET",
+      "path": "/v1/projects/{project_id}/deletion-preview",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/board.rs",
+        "params": "ProjectParams",
+        "result": "ProjectDeletePreview"
       }
     },
     {

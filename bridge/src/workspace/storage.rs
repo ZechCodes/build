@@ -365,7 +365,7 @@ impl StorageRoots {
     }
 
     /// Whether every place this project's workspaces may be can be read.
-    pub(super) fn verify_project(&self, project_id: &str) -> Result<(), String> {
+    pub(crate) fn verify_project(&self, project_id: &str) -> Result<(), String> {
         if let Some(error) = &self.unreadable {
             return Err(format!("Workspace locations cannot be read: {error}"));
         }

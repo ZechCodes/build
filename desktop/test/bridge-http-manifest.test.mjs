@@ -31,7 +31,7 @@ const engineOperations = ["transcription_engine_cancel", "transcription_engine_i
 // Since 3.74.0: live dictation on this opening.
 const liveOperations = ["transcription_live_append", "transcription_live_cancel", "transcription_live_start", "transcription_live_status"];
 const expectedHash =
-  "f08c8d54800f71d062a0b463d67285a43b9cfdd310f0b773c455529b55fd017a";
+  "1bf05c30000ec916c3d847e31f97c3564ed498112977e7eb577af022c053b764";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -47,20 +47,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 557,
-    sourceCommit: "b7659e81062d7c5a9e9b029392dfec2383b98b6c",
-    sha256: "600888def959d314ebe684423a95dbfd04257970a30936d2edec352ccf3bd077",
+    sourceTask: 689,
+    sourceCommit: "256f72722d5de6a48461a800f537d64fb3f2a2a6",
+    sha256: "f08c8d54800f71d062a0b463d67285a43b9cfdd310f0b773c455529b55fd017a",
   });
-  assert.equal(provenance.sourceTask, 689);
-  assert.equal(provenance.sourceCommit, "256f72722d5de6a48461a800f537d64fb3f2a2a6");
+  assert.equal(provenance.sourceTask, 697);
+  assert.equal(provenance.sourceCommit, "1da34a29d3ccb4ecb5d9fd3ab930190b1419ebc3");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 218 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 219 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 218);
+  assert.equal(m.operations.length, 219);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -116,7 +116,7 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
   const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
@@ -144,7 +144,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 46);
+  assert.equal(accepted.length, 47);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -173,10 +173,13 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 218);
+  assert.equal(current.transport.operation_ids.length, 219);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const withoutLive = current.transport.operation_ids.filter((id) => !liveOperations.includes(id));
+  const withoutPreview = current.transport.operation_ids.filter((id) => id !== "project_delete_preview");
+  assert.equal(withoutPreview.length, 218);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutPreview }));
+  const withoutLive = withoutPreview.filter((id) => !liveOperations.includes(id));
   assert.equal(withoutLive.length, 214);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutLive }));
   const withoutEngine = withoutLive.filter((id) => !engineOperations.includes(id));
@@ -275,6 +278,7 @@ test("live transcription takes audio in a request body and stays optional", () =
   assert.equal(route.maxBody, 65536);
   assert.deepEqual(JSON.parse(networkOptions(route).body), { sequence: 0, audio_b64: "AAA=", finish: false });
   const operation_ids = current.transport.operation_ids.filter((id) => !id.startsWith("transcription_live_"));
-  assert.equal(operation_ids.length, 214);
+  assert.equal(operation_ids.length, current.transport.operation_ids.length - liveOperations.length);
+  assert.ok(operation_ids.includes("project_delete_preview"));
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });

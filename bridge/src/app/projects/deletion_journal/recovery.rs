@@ -64,7 +64,7 @@ impl AppState {
             .find(|p| p["id"] == plan.project_id || p["project_key"] == plan.project_key);
         let readded =
             configured && (deletion.phase != "prepared" || matching != Some(&plan.project_config));
-        if readded || validate_plan(&store, &deletion, &self.deletion_sources()).is_err() {
+        if readded || validate_plan(&store, &deletion, &self.deletion_sources(plan)).is_err() {
             if !configured {
                 self.restore_abandoned_registration(plan)?;
             }

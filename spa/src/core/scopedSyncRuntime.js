@@ -45,6 +45,9 @@ function retire(deviceId) {
   engines.delete(deviceId);
 }
 
+// Receipts can change without advancing a task cursor.
+const carriesReceipts = (held, scope) => scope.kind === "task" && held.greeting.capabilities.tasks?.commentReads === true;
+
 function createOwner(context, greeting) {
   const owner = runtime, cacheScope = context.cacheScope, bridgeIdentity = context.deviceId;
   let state, requestOpening;
@@ -61,6 +64,7 @@ function createOwner(context, greeting) {
   const entries = new Map();
   const engine = createScopedSyncEngine({ active, captureRequest, onError: (error) => owner.onError?.(error),
     request: (method, params) => owner.request(context.deviceId, method, params, params.scope),
+    snapshotOnOpen: (scope) => carriesReceipts(state, scope),
     storeFor: (scope) => scopeStore(context, entries, scope, active),
   });
   state = { context, cacheScope, greeting, engine, entries, active, captureRequest, opening: null, columns: new Map(), bodies: new Map() };
@@ -235,41 +239,46 @@ function prepareTaskBody(held, entry) {
   if (held.entries.get(JSON.stringify(entry.scope)) === entry) return refreshBody(held, entry);
 }
 
-function wakeOwned(held, predicate) {
+function wakeOwned(held, predicate, snapshotTasks = []) {
   const entries = [...held.entries.values()].filter(({ scope }) => predicate(scope));
-  const recovery = held.engine.wake(predicate).then(async (result) => {
+  const snapshot = (scope) => snapshotTasks.includes(scope.task_id) && carriesReceipts(held, scope);
+  const recovery = held.engine.wake(predicate, snapshot).then(async (result) => {
     await Promise.all(entries.filter(({ scope }) => scope.kind === "task").map((entry) => prepareTaskBody(held, entry)));
     return result;
   });
   return Promise.all([recovery, refreshProjectColumns(held, entries, true)]).then(([result]) => result);
 }
 
-function receiveWake({ deviceId, scopes }) {
+function receiveWake({ deviceId, scopes, snapshotTasks }) {
   reconcileScopedSyncRuntime();
   const held = engines.get(deviceId);
   if (!held) return;
   const keys = new Set(scopes.map((scope) => JSON.stringify(scope)).filter((key) => held.entries.has(key)));
   if (!keys.size) return;
-  return wakeOwned(held, (scope) => keys.has(JSON.stringify(scope))).catch(() => {});
+  return wakeOwned(held, (scope) => keys.has(JSON.stringify(scope)), snapshotTasks).catch(() => {});
 }
 
-export function wakeScopedSync(deviceId, predicate = () => true) {
+export function wakeScopedSync(deviceId, predicate = () => true, snapshotTasks = []) {
   reconcileScopedSyncRuntime();
   const held = engines.get(deviceId);
-  if (held) return wakeOwned(held, predicate);
+  if (held) return wakeOwned(held, predicate, snapshotTasks);
   if (runtime && browserLockAvailable()) {
     const scopes = trackedSyncScopes(deviceId).map((entry) => entry.scope)
       .filter((scope) => supported(bridgeCapabilities(deviceId), scope, deviceId) && predicate(scope));
-    if (scopes.length) broadcastScopedSyncWake(deviceId, scopes);
+    if (scopes.length) broadcastScopedSyncWake(deviceId, scopes, snapshotTasks);
   }
   return Promise.resolve([]);
 }
 
 export function wakeScopedSyncChanges(deviceId, items) {
-  const keys = new Set(trackedSyncScopes(deviceId).filter((entry) =>
-    items.some((item) => scopeDefinitions[entry.scope.kind]?.namedBy(entry, item))).map((entry) => JSON.stringify(entry.scope)));
-  if (!keys.size) return Promise.resolve([]);
-  return wakeScopedSync(deviceId, (scope) => keys.has(JSON.stringify(scope)));
+  const entries = trackedSyncScopes(deviceId).filter((entry) =>
+    items.some((item) => scopeDefinitions[entry.scope.kind]?.namedBy(entry, item)));
+  if (!entries.length) return Promise.resolve([]);
+  const keys = new Set(entries.map((entry) => JSON.stringify(entry.scope)));
+  const truncated = new Set(items.filter((item) => item.tasks?.truncated).map((item) => item.entity_id));
+  const snapshotTasks = entries.filter(({ scope, projectId }) => scope.kind === "task" && truncated.has(projectId))
+    .map(({ scope }) => scope.task_id);
+  return wakeScopedSync(deviceId, (scope) => keys.has(JSON.stringify(scope)), snapshotTasks);
 }
 
 export function startScopedSyncRuntime(options) {

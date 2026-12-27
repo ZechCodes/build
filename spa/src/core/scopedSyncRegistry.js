@@ -54,6 +54,7 @@ export function createScopedSyncRegistry({ channel: providedChannel, createChann
   function receiveWake(data) {
     if (typeof data.deviceId !== "string" || !Array.isArray(data.scopes)) return;
     const hint = { deviceId: data.deviceId, scopes: data.scopes.slice(0, MAX_TRACKED_SYNC_SCOPES) };
+    if (Array.isArray(data.snapshotTasks)) hint.snapshotTasks = data.snapshotTasks.slice(0, MAX_TRACKED_SYNC_SCOPES);
     wakeListeners.forEach((listener) => listener(hint));
   }
   function openChannel() {
@@ -114,10 +115,12 @@ export function createScopedSyncRegistry({ channel: providedChannel, createChann
     },
     tracked: (deviceId) => selected().filter((entry) => entry.deviceId === deviceId),
     subscribe: (listener) => observe(listeners, listener),
-    wake(deviceId, scopes) {
+    wake(deviceId, scopes, snapshotTasks) {
       if (disposed || !scopes.length) return;
       publish();
-      channel?.postMessage({ type: "wake", owner, deviceId, scopes: scopes.slice(0, MAX_TRACKED_SYNC_SCOPES) });
+      const hint = { type: "wake", owner, deviceId, scopes: scopes.slice(0, MAX_TRACKED_SYNC_SCOPES) };
+      if (snapshotTasks?.length) hint.snapshotTasks = snapshotTasks.slice(0, MAX_TRACKED_SYNC_SCOPES);
+      channel?.postMessage(hint);
     },
     subscribeWake: (listener) => observe(wakeListeners, listener),
     dispose() {
@@ -151,5 +154,5 @@ export const trackedSyncScopes = (deviceId) => shared.tracked(deviceId);
 export const subscribeScopedSyncScopes = (listener) => shared.subscribe(listener);
 export const scopeIsTracked = (deviceId, scope) => shared.tracked(deviceId).some((entry) => JSON.stringify(entry.scope) === JSON.stringify(scope));
 
-export const broadcastScopedSyncWake = (deviceId, scopes) => shared.wake(deviceId, scopes);
+export const broadcastScopedSyncWake = (deviceId, scopes, snapshotTasks) => shared.wake(deviceId, scopes, snapshotTasks);
 export const subscribeScopedSyncWakes = (listener) => shared.subscribeWake(listener);

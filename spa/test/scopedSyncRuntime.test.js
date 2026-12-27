@@ -102,7 +102,7 @@ it("uses trailing wake scheduling for notifications during an in-flight catch-up
   runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request: vi.fn() });
   const engine = fake.engines[0], predicate = () => true;
   await runtime.wakeScopedSync("d1", predicate);
-  expect(engine.wake).toHaveBeenCalledWith(predicate);
+  expect(engine.wake).toHaveBeenCalledWith(predicate, expect.any(Function));
   runtime.stopScopedSyncRuntime();
 });
 it("does not infer task capabilities for an unregistered scope kind", () => {
@@ -142,7 +142,7 @@ it("does not subscribe scoped services on the legacy no-Locks path", () => {
 it("broadcasts matching tracked scope hints when this tab is a follower", async () => {
   runtime.startScopedSyncRuntime({ ownsLock: () => false, request: vi.fn() });
   await runtime.wakeScopedSync("d1", (scope) => scope.task_id === "t1");
-  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope]);
+  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope], []);
   expect(fake.engines).toHaveLength(0);
   runtime.stopScopedSyncRuntime();
 });
@@ -161,7 +161,7 @@ it("uses received hints only to wake owned tracked scopes without rebroadcasting
 it("forwards only tracked scopes named by a follower's task push", async () => {
   runtime.startScopedSyncRuntime({ ownsLock: () => false, request: vi.fn() });
   await runtime.wakeScopedSyncChanges("d1", [{ entity_id: "p1", tasks: { task_ids: ["t1"] } }]);
-  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope]);
+  expect(fake.broadcast).toHaveBeenCalledExactlyOnceWith("d1", [scope], []);
   fake.broadcast.mockClear();
   await runtime.wakeScopedSyncChanges("d1", [{ entity_id: "other", tasks: { task_ids: ["t1"] } }]);
   expect(fake.broadcast).not.toHaveBeenCalled();

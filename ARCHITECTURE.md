@@ -5644,7 +5644,12 @@ The pending buffer falls back to task invalidation above 1,024 IDs.
 
 Task chat and the task page request that kind only when advertised. They
 merge the patch into cached timeline and anchor pages. Overlapping pages
-preserve known first reads. Both views reserve room beside the time and
+preserve known first reads. Receipts leave the task revision unchanged,
+so a new session or a truncated task invalidation takes a fresh snapshot
+of affected open task scopes. A follower forwards the affected IDs to the
+lock holder. Ordinary hints continue from the cursor.
+
+Both views reserve room beside the time and
 show a named breakdown on hover, focus or tap. A cached capability
 downgrade hides receipts. Old rows without an audience stay unlabelled.
 

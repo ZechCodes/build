@@ -112,7 +112,7 @@ import { provenExpiredFailure } from "./writeOperationIntent.js";
 import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
 import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
 import { timelineAskResolution } from "./taskTimelineWindow.js";
-import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK, matchingTaskAction, namesTask } from "./taskActionDispatch.js";
+import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK, matchingTaskAction, namesTask, refreshPushedTask } from "./taskActionDispatch.js";
 
 const isComment = (row) => row.type === "comment";
 
@@ -1702,7 +1702,10 @@ export function mountTaskPage(host, options) {
     mode: "realtime",
     onChanges: (items) => {
       void referenceLookups.refresh();
-      if (namesTask(items, state.taskId)) { void refresh(); reviewPage?.refresh(); }
+      if (namesTask(items, state.taskId)) {
+        void refreshPushedTask(state, items, refresh);
+        reviewPage?.refresh();
+      }
     },
   });
 

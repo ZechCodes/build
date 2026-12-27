@@ -86,14 +86,18 @@ export function bubbleHtml(counts, options = {}) {
   return pillHtml(bubbleOf(counts, options), options);
 }
 
+// Each standing control has a fixed format. Skip parsing and patching on
+// feed redraws with the same place and exact (uncapped) counts.
+function alreadyPainted(element, key, bubble) {
+  return element.dataset.pillKey === key && element.hasAttribute("data-face")
+    && element.getAttribute("aria-label") === (bubble?.label ?? null);
+}
+
 /** Standing controls keep their own hooks and the identity set at mount. */
 export function paintBubble(element, counts, options = {}) {
   const bubble = bubbleOf(counts, options);
   const key = options.key || element.dataset.pillKey || options.className || "badge";
-  // Each standing control has a fixed format. Skip parsing and patching on
-  // feed redraws with the same place and exact (uncapped) counts.
-  if (element.dataset.pillKey === key && element.hasAttribute("data-face")
-    && element.getAttribute("aria-label") === (bubble?.label ?? null)) return bubble;
+  if (alreadyPainted(element, key, bubble)) return bubble;
   const template = element.ownerDocument.createElement("template");
   template.innerHTML = pillHtml(bubble, { ...options, key });
   const next = template.content.firstElementChild;

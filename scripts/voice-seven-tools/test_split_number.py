@@ -1,8 +1,10 @@
 import asyncio, unittest
+from types import SimpleNamespace
 
 import hearing as H
+from dory_mode import Request
 from dory_words import heard
-from split_number import heard_number
+from split_number import JoinsNumbers, heard_number
 from stand_ins import Conversation
 
 THERE = {"status": "looked_up", "rows": [{"id": "task-9", "name": "Fix the gate", "number": 212}], "total": 1}
@@ -78,6 +80,14 @@ class InAConversation(Conversation):
         await self.hear("Open task two and twelve", True)
         await self.until(lambda: self.helpers.spoken)
         self.assertEqual((self.opened(), self.helpers.spoken), (["#212"], ["Task 212 is open."]))
+
+    async def test_the_first_half_isnt_opened_in_the_moment_when_the_rest_comes(self):
+        """The rest may bring its end mark with it, before the request with the first half is given up."""
+        numbers, r = JoinsNumbers(), Request("open task two", "Open task 2.")
+        numbers.hearing = SimpleNamespace(text="open task two and twelve", sure=lambda: True)
+        with self.assertRaises(TimeoutError): await asyncio.wait_for(numbers.whole_number(r), .2)
+        numbers.hearing.text = r.raw
+        await asyncio.wait_for(numbers.whole_number(r), .2)
 
     async def test_a_task_with_one_digit_is_opened_once_nothing_follows(self):
         await self.hear("Open task two")

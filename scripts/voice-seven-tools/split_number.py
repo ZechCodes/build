@@ -61,7 +61,7 @@ class JoinsNumbers:
     async def whole_number(self, r):
         """ "Open task two" may be the beginning of "task two and twelve", so nothing is opened before it is sure that nothing follows."""
         if D.OPENS.match(r.text) and FIRST_HALF.fullmatch(r.text):
-            while r.open and not self.hearing.sure(): await asyncio.sleep(WAIT)
+            while r.open and not (self.hearing.text == r.raw and self.hearing.sure()): await asyncio.sleep(WAIT)
 
     async def is_task(self, number):
         """False also when Build doesn't answer: then the user is asked."""

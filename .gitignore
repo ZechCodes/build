@@ -236,3 +236,6 @@ vendor/
 !bridge/src/secrets/*.rs
 !bridge/src/store/secrets/
 !bridge/src/store/secrets/*.rs
+
+# Local voice prompt loader status
+/agent-prompts/*/status.json

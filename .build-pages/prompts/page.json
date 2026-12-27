@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "prompts",
+  "title": "Prompts",
+  "icon": "book",
+  "html": "index.html",
+  "styles": ["style.css"],
+  "scripts": ["profiles.js", "editor.js", "page.js"]
+}

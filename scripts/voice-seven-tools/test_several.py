@@ -1,0 +1,131 @@
+import unittest
+
+from build_side import Side
+from several import Agent, group, how_it_went, who_for
+from stand_ins import Conversation
+
+ROWS = [{"id": f"agent-{n}", "name": name, "project": "Pear", "device": "Workshop", "status": status}
+        for n, (name, status) in enumerate({"Paper Mill": "working", "Shop sign": "working", "Hourly rain": "working", "Old well": "idle"}.items(), 1)]
+TELL_ALL = "Tell every working agent in Pear to stop."
+SEARCH = 'search("agent", status="working", place="Pear")'
+SENT_TO_ALL = "I've sent that to Paper Mill, Shop sign and Hourly rain."
+
+
+def send(name): return f'send("{name}", "Stop.")'
+
+
+class Words(unittest.TestCase):
+    def test_several(self):
+        for words, which in {TELL_ALL: "every working agent in Pear", "Tell the idle agents in Pear to help.": "the idle agents in Pear", "Tell both of them to stop.": "both of them",
+                             "Let everyone know that lunch is ready.": "everyone", "Find the tasks waiting on me and tell each agent to go ahead.": "each agent"}.items():
+            self.assertEqual(group(words, Side(None)), which, words)
+
+    def test_one(self):
+        for words in ("Ask Mira to run all the tests.", "Tell one of the agents to stop.", "Ask any of the agents to help.", "Ask who has the payment page and ask them when it works.", "What are all the agents doing?",
+                      "Ask the project's agent to stop.", "Tell the agent to stop everything."):
+            self.assertIsNone(group(words, Side(None)), words)
+
+    def test_what_they_should_do_says_nothing_of_who_they_are(self):
+        for words, who in {"Tell every robot to save their work.": "Tell every robot", "Tell all agents that are working to stop.": "Tell all agents that are working"}.items(): self.assertEqual(who_for(words), who)
+        for words in ("Tell all of them to stop if they are working.", "Let the agents know that work is over."): self.assertEqual(who_for(words), words)
+
+    def test_how_it_went(self):
+        a, b, c = map(Agent, "ABC")
+        self.assertEqual(how_it_went([a], [], [b, c]), "I've sent that to A. I haven't told B and C.".replace("B and C", "B or C"))
+        self.assertEqual(how_it_went([a, b], [c], []), "I've sent that to A and B. I'm not sure whether it reached C.")
+        self.assertEqual(how_it_went([Agent(str(n)) for n in range(7)], [], [a], 8), "I've sent that to 7 agents. I haven't told 9 others.")
+        self.assertEqual(how_it_went([], [], [a]), "I haven't sent that to anyone yet.")
+
+
+class InAConversation(Conversation):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.answers["list_agents"] = lambda given: {"rows": [row for row in ROWS if given.get("status", row["status"]) == row["status"]], "total": len([row for row in ROWS if given.get("status", row["status"]) == row["status"]])}
+        self.answers["send_instruction"] = self.sent
+        self.replies |= {"Tell every": SEARCH, "Result of search": send("Paper Mill")}
+        self.fails = {}
+
+    def sent(self, given):
+        name = given["agent"]
+        return self.fails.get(name) or {"status": "queued", "sent_to": {"agent": name, "project": "Pear", "device": "Workshop"}}
+
+    def told(self): return [given["agent"] for name, given in self.called() if name == "send_instruction"]
+
+    async def test_it_goes_on_after_the_first(self):
+        self.replies["Not told yet: Shop sign, Hourly rain."] = f"{send('Shop sign')}\n{send('Hourly rain')}"
+        await self.ask(TELL_ALL)
+        self.assertEqual((self.told(), self.helpers.spoken), (["Paper Mill", "Shop sign", "Hourly rain"], [SENT_TO_ALL]))
+
+    async def test_one_at_a_time_too(self):
+        self.replies |= {"Not told yet: Shop sign, Hourly rain.": send("Shop sign"), "Not told yet: Hourly rain.": send("Hourly rain")}
+        await self.ask(TELL_ALL)
+        self.assertEqual((self.told(), self.helpers.spoken), (["Paper Mill", "Shop sign", "Hourly rain"], [SENT_TO_ALL]))
+
+    async def test_all_at_once(self):
+        self.replies["Result of search"] = "\n".join(map(send, ("Paper Mill", "Shop sign", "Hourly rain")))
+        await self.ask(TELL_ALL)
+        self.assertEqual((len(self.helpers.read), self.helpers.spoken), (2, [SENT_TO_ALL]))
+
+    async def test_it_says_who_is_left_when_dory_stops(self):
+        self.replies["Not told yet"] = "I've told Paper Mill."
+        await self.ask(TELL_ALL)
+        self.assertEqual(self.told(), ["Paper Mill"])
+        self.assertEqual(self.helpers.spoken[-1], "I've sent that to Paper Mill. I haven't told Shop sign or Hourly rain.")
+
+    async def test_nobody_is_told_that_all_of_them_know(self):
+        self.replies["Not told yet"] = "All three agents have been told to stop."
+        await self.ask(TELL_ALL)
+        self.assertEqual(self.helpers.spoken, ["I've sent that to Paper Mill. I haven't told Shop sign or Hourly rain."])
+
+    async def test_one_that_failed(self):
+        self.fails["Shop sign"] = {"error": "stale"}
+        self.replies["Result of search"] = "\n".join(map(send, ("Paper Mill", "Shop sign", "Hourly rain")))
+        self.replies["Not told yet: Shop sign."] = "I've told Paper Mill, Shop sign and Hourly rain."
+        await self.ask(TELL_ALL)
+        self.assertEqual(self.helpers.spoken, ["I've sent that to Paper Mill and Hourly rain. I haven't told Shop sign."])
+
+    async def test_a_no_on_the_screen_ends_it(self):
+        self.fails["Shop sign"] = {"error": "declined"}
+        self.replies["Result of search"] = f"{send('Paper Mill')}\n{send('Shop sign')}"
+        await self.ask(TELL_ALL)
+        self.assertEqual((self.told(), self.helpers.spoken), (["Paper Mill", "Shop sign"], ["I've sent that to Paper Mill. I haven't told Shop sign or Hourly rain."]))
+
+    async def test_more_agents_than_replies(self):
+        rows = [{**ROWS[0], "id": f"agent-{n}", "name": f"Mill {n}"} for n in range(1, 11)]
+        self.answers["list_agents"] = {"rows": rows, "total": 10}
+        self.answers["send_instruction"] = lambda given: {"status": "queued", "sent_to": {"agent": given["agent"], "project": "Pear"}}
+        self.replies["Result of search"] = send("Mill 1")
+        for n in range(2, 11): self.replies[f"Not told yet: Mill {n}{',' if n < 10 else '.'}"] = send(f"Mill {n}")
+        await self.ask(TELL_ALL)
+        self.assertEqual((self.changes().count("send_instruction"), self.helpers.spoken[-1]), (10, "I've sent that to 10 agents."))
+
+    async def test_a_status_that_only_the_message_has(self):
+        self.replies |= {"Tell every": 'search("agent", status="working")', "Result of search": send("Old well"), "Not told yet": "I've told Old well."}
+        await self.ask("Tell every agent to save their work.")
+        self.assertEqual(self.called()[0], ("list_agents", {}))
+
+    async def test_a_result_that_is_still_on_its_way_isnt_made_up(self):
+        """The first is there soon and the second a little later: Dory isn't asked in between."""
+        self.takes = .1
+        self.replies["Result of search"] = "\n".join(map(send, ("Paper Mill", "Shop sign", "Hourly rain")))
+        await self.ask(TELL_ALL)
+        self.assertEqual(len(self.helpers.read), 2)
+
+    async def test_nothing_was_sent(self):
+        self.replies |= {"Result of search": "I'll tell each one to stop.", "Nothing has been sent": "I'll tell them all."}
+        await self.ask(TELL_ALL)
+        self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], "I haven't sent that to anyone yet. Who should I tell first?"))
+
+    async def test_one_agent_is_as_before(self):
+        self.replies["Tell Paper"] = send("Paper Mill")
+        await self.ask("Tell Paper Mill to stop.")
+        self.assertEqual((self.helpers.spoken, len(self.helpers.read)), (["I've sent that to Paper Mill."], 1))
+
+    async def test_a_send_that_failed_isnt_claimed(self):
+        self.fails["Paper Mill"] = {"error": "stale"}
+        self.replies |= {"Tell Paper": send("Paper Mill"), "Result of send": "I've told Paper Mill.", "Nothing has been sent": "I couldn't send it."}
+        await self.ask("Tell Paper Mill to stop.")
+        self.assertEqual((self.helpers.spoken, self.facts("corrected")), (["I couldn't send it."], [{"why": "claimed"}]))
+
+
+if __name__ == "__main__": unittest.main()

@@ -1,0 +1,150 @@
+"""A message for several agents: "Tell every working agent in Nightjar to stop."
+
+Dory sends them one at a time and likes to stop after the first, or to say that it told them all. So it is told who is left, and at the
+end voice says who was told and who wasn't, by what Build answered. Nobody is added: Dory still picks each one from what it looked up.
+"""
+import re
+from typing import NamedTuple
+
+import whom
+from build_side import NOUNS, letters
+from dory_words import claims, counted
+from which import in_speech
+from withdrawal import is_unsure, was_done
+
+GROUP = re.compile(rf"\b(?:all|every\w*|each|both|others|rest|robots|(?:{NOUNS})s)\b(?!')", re.I)
+ONLY_ONE = re.compile(r"\b(?:one|any\w*|some\w*|either|whichever|who|whoever)\b", re.I)
+EVERYONE = re.compile(r"\b(?:all|every\w*|each|both|them)\b", re.I)
+BUSY, IDLE = re.compile(r"\b(?:working|busy|running|active)\b", re.I), re.compile(r"\b(?:idle|free|inactive|sleeping)\b", re.I)
+DEPENDS = re.compile(r"\b(?:if|when|unless|while|who\w*|that|which|ones?)\b", re.I)
+NO_NOTE = ("declined", "denied", "interrupted", "request_limit")   # After these, sending goes no further by itself.
+MOST_NAMES = 5      # More than that are counted.
+SHORTLY = 1.0       # How long to wait for what Build says of the others, once it has answered one.
+
+
+class Agent(NamedTuple):
+    name: str
+    project: str = ""
+
+    def is_one(self, other): return letters(self.name) == letters(other.name) and (not self.project or not other.project or self.project == other.project)
+
+
+def group(words, side):
+    """The words that say which agents a message is for, if they are several and none has been named; None otherwise."""
+    line = whom.in_line(words)
+    first = whom.MESSAGE.match(line)
+    phrases = [whom.given(first), *(whom.given(also) for also in whom.AND_TELL.finditer(line, first.end() if first else 0))]
+    several = next((phrase for phrase in phrases if GROUP.search(phrase) and not ONLY_ONE.search(phrase)), None)
+    return None if whom.named(words, side) else several
+
+
+def who_for(words):
+    """The request without what it is they should do, if that is clear. "Tell every robot to save their work" is not about those at work."""
+    who, to, what = words.rpartition(" to ")
+    return who if to and not DEPENDS.search(what) else words
+
+
+def listed(agents, word="and"):
+    names = [in_speech(agent.name) for agent in agents]
+    return f" {word} ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+
+def unique(agents):
+    kept = []
+    for agent in agents:
+        if not any(agent.is_one(one) for one in kept): kept.append(agent)
+    return kept
+
+
+def without(agents, others): return [agent for agent in agents if not any(agent.is_one(one) for one in others)]
+
+
+def how_it_went(told, unsure, left, more=0):
+    """`more`: how many others there are that Dory hasn't seen."""
+    if not told and not unsure: return "I haven't sent that to anyone yet."
+    parts = [f"I've sent that to {listed(told) if len(told) <= MOST_NAMES else counted(len(told), 'agent')}."] if told else []
+    if unsure: parts.append(f"I'm not sure whether it reached {listed(unsure, 'or')}.")
+    if left: parts.append(f"I haven't told {listed(left, 'or') if len(left) + more <= MOST_NAMES else counted(len(left) + more, 'other')}.")
+    return " ".join(parts)
+
+
+class Several:
+    """The part of a conversation that keeps count of who was told."""
+
+    def group(self, r): return None if r.by_app else group(r.text, self.side)
+
+    def who_for(self, r): return who_for(r.text) if self.group(r) else r.text
+
+    def sends(self, r): return [call for call in self.memory.calls if call.request is r and call.name == "send_message" and call.done and call.outcome]
+
+    @staticmethod
+    def sent_to(call):
+        to = call.outcome.get("sent_to") or {}
+        return Agent(to.get("agent") or str(call.arguments.get("agent", "")), to.get("project") or "")
+
+    def told(self, r): return unique(self.sent_to(call) for call in self.sends(r) if was_done(call))
+
+    def unsure(self, r): return without(unique(self.sent_to(call) for call in self.sends(r) if is_unsure(call.outcome) or call.outcome.get("error") == "not_known"), self.told(r))
+
+    def not_sent(self, r): return without(unique(self.sent_to(call) for call in self.sends(r) if not was_done(call)), [*self.told(r), *self.unsure(r)])
+
+    def did_change(self, r):
+        """Has Build done something for this request, or had it been done before?"""
+        return any(call.request is r and call.change and call.outcome and (was_done(call) or call.outcome.get("error") == "already_done") for call in self.memory.calls)
+
+    def found(self, r):
+        """The agents in the last list that Dory looked up for this request, and how many more there are."""
+        lists = [call for call in self.memory.calls if call.request is r and call.name == "search" and call.outcome and call.arguments.get("kind") == "agent" and "rows" in call.outcome]
+        asked = lambda call: {key: value for key, value in call.arguments.items() if key != "offset"}
+        parts = [call.outcome for call in lists if asked(call) == asked(lists[-1])]
+        rows = [(row, Agent(row["name"], row.get("project") or part.get("project") or "")) for part in parts for row in part["rows"]]
+        more = max((part.get("total") or 0 for part in parts), default=0) - len(unique(agent for _, agent in rows))
+        return unique(agent for row, agent in rows if self.is_meant(r, row)), max(0, more)
+
+    def is_meant(self, r, row):
+        which, status = self.who_for(r), str(row.get("status", "")).lower()
+        if not status: return True
+        return not (BUSY.search(which) and status == "idle" or IDLE.search(which) and status == "working")
+
+    def left(self, r):
+        """Those of the list that nothing was sent to. Only for a message to several."""
+        if not self.group(r): return self.not_sent(r), 0
+        found, more = self.found(r)
+        return without(unique([*found, *self.not_sent(r)]), [*self.told(r), *self.unsure(r)]), more
+
+    def remind(self, r):
+        """Dory is told who is left, each time that somebody was told."""
+        told = self.told(r)
+        if len(told) <= r.reminded or not self.group(r) or self.wanted() or any(call.outcome.get("error") in NO_NOTE for call in self.sends(r)): return
+        left, more = self.left(r)
+        if not left and not more: return
+        r.reminded = len(told)
+        who = ", ".join(one.name for one in left) + (f" and {more} more, which you can search for" if more else "")
+        self.memory.add("user", f"[The user asked for several. Not told yet: {who}. Call send now for each of them that the user means. If there is none, say in one short sentence who was told.]")
+
+    def told_all(self, r):
+        """Everybody in the list was told, or it can't go on. Then that is said, without asking Dory again."""
+        if not self.group(r) or self.wanted_still(r) or not self.told(r): return False
+        found, _ = self.found(r)
+        left, more = self.left(r)
+        ends = any(call.outcome.get("error") in NO_NOTE for call in self.sends(r))
+        if not ends and (not found or left or more): return False
+        self.memory.news()
+        self.say_itself(r, how_it_went(self.told(r), self.unsure(r), left, more))
+        return True
+
+    def wanted_still(self, r): return [call for call in self.wanted() if call.request is r and not call.done]
+
+    def more_than_true(self, r, sentence):
+        """Does it say that somebody was told who wasn't, though others were?"""
+        if not claims(sentence) or not self.sends(r): return False
+        left, more = self.left(r)
+        return bool((left or more) and EVERYONE.search(sentence)) or any(letters(one.name) in letters(sentence) for one in left)
+
+    def sum_up(self, r):
+        """What Dory has left out, once it has finished: said if it said nothing after sending, or doesn't name those who are left."""
+        told, (left, more) = self.told(r), self.left(r)
+        said = " ".join(saying.text for saying in r.replies[-1].sayings) if r.replies else ""
+        if said.endswith("?") or not told and not self.unsure(r): return
+        if said and not (self.group(r) and (left or more)) or said and left and not more and all(letters(one.name) in letters(said) for one in left): return
+        self.say_itself(r, how_it_went(told, self.unsure(r), left, more))

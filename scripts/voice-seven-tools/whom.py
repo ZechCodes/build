@@ -42,6 +42,7 @@ OF_A_QUESTION = re.compile(r"what(?:'s| is| was) the question (?:about|on) (?:th
 # Whoever these mean, the words don't name them.
 UNNAMED = re.compile(rf"(?:it|its|he|him|his|she|her|they|them|their|you|your|i|me|we|us|our|this|that|these|those|there|here|nobody|(?:{NOUNS})s|(?:every|any|some)(?:one|body|thing)?)\b.*"
                      rf"|.*\b(?:one|ones|same|other|others|both|all|each|who|whoever|which|whichever|whose|working|called|named)\b.*|(?:{NOUNS}|user|first|second|third|last)", re.I)
+SOME_OF_THEM = re.compile(rf"(?:.* )?(?:{NOUNS})s (?:on|in|at|from|for|with|that) .*|(?:idle|busy|running|active|free|sleeping|waiting)(?: (?:{NOUNS})s)?", re.I)  # Which agents, not a name.
 # "The current task" and "the task Mira has" need Dory.
 NO_NAME = re.compile(r"\b(?:current|open|new|newest|next|latest|previous|only|top|task|'s)\b|'s\b", re.I)
 # After the name of the one a message is for, any of these may take back or change what was asked. Dory sorts that out better than a rule.
@@ -92,7 +93,7 @@ def name_in(phrase, side):
     if phrase.lower() == "project agent": return "the project agent"
     if side.known(phrase, "project"): return phrase
     if phrase.lower().startswith("agent ") or re.search(r"'s (?:project )?agent\b|\bproject agent\b", phrase, re.I): return None
-    if re.fullmatch(rf"(?:project )?(?:{NOUNS}) (?:on|in|at|from|for) .*", phrase, re.I): return None
+    if SOME_OF_THEM.fullmatch(phrase) or re.fullmatch(rf"(?:project )?(?:{NOUNS}) (?:on|in|at|from|for) .*", phrase, re.I): return None
     return re.sub(r" agents?$", "", phrase, flags=re.I)
 
 

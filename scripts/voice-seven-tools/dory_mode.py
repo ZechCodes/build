@@ -14,6 +14,7 @@ import chime
 import dory_words as D
 import hearing as H
 import needle_words as W
+import raw_text
 import whom
 from build_side import CHANGES, Side, letters, only_row, places, unknown
 from by_ear import Known
@@ -33,6 +34,7 @@ from no_choice import NoChoice, question_in
 from own_words import speaks_of, theirs
 from overheard import LeavesAlone
 from pointing import Pointing
+from several import SHORTLY, Several
 from split_number import JoinsNumbers
 from transcript import words_of
 from unclear import BOTH_TALKED, Unclear
@@ -56,12 +58,14 @@ WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is
 
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a tool nor say that something is done.
 MOMENT = "One moment."    # Said instead, if Dory names something from its examples or says again what it said last time.
-STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
+STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "raw": D.STUCK, "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
+NOBODY_YET = "I haven't sent that to anyone yet. Who should I tell first?"
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
 NOT_THEM = plain({"error": "not_asked", "hint": "Nothing was sent, because the user named someone else. Never pick another agent for them."})
 CUT_OFF = "Nothing was sent or changed, because the user's words stop in the middle. Ask them for the rest."
 SAID = "Said."
+NOT_READABLE = "[Your last reply could not be read, and the user heard nothing. Write it again: plain words for the user, or a call on one line.]"
 WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, because the user went on talking. Call it again if they still want it."})
 
 
@@ -92,7 +96,7 @@ class Request:
         self.spoken_at = time.monotonic()
         self.heard_at, self.nudges = None, 0
         self.answering = False       # Dory is writing a sentence that will be said.
-        self.changed, self.corrected = set(), None   # What was wrong with Dory's reply, if it had to write another.
+        self.changed, self.corrected = set(), None   # `changed`: the changes that were asked of Build. `corrected`: What was wrong with Dory's reply, if it had to write another.
         self.named = False           # Dory could write only the message, because the user said who it is for.
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
@@ -111,6 +115,7 @@ class Request:
         self.named_task = False      # Voice has said which task it takes that to be.
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
+        self.reminded = 0            # How many had been told when Dory was last reminded of the others.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.finished = False        # Nothing is left to do but to say the rest.
         self.carried = 0             # How often it went on after a noise.
@@ -127,9 +132,9 @@ class Request:
 
 
 class Reply:
-    """What Dory wrote: sentences and calls. `held`: what is wrong with each sentence that isn't said. `ours`: Dory didn't write it."""
+    """What Dory wrote: sentences and calls. `held`: what is wrong with each sentence that isn't said. `ours`: Dory didn't write it. `raw`: how often it wrote what is for no one's ears."""
 
-    def __init__(self, message): self.message, self.sayings, self.lines, self.held, self.ours = message, [], [], [], False
+    def __init__(self, message): self.message, self.sayings, self.lines, self.held, self.ours, self.raw = message, [], [], [], False, 0
 
     def put(self, words=None):
         """Writes it down: what was said, or only the words of it that were heard."""
@@ -143,7 +148,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -556,18 +561,20 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
                 await self.join_number(r)
                 await self.find_agent(r)
                 self.words("given", text=r.message["content"])
-            while r.runs < RUNS:
+            while r.runs < RUNS + len(self.told(r)):
                 r.runs += 1
                 self.memory.news()
+                self.remind(r)
                 reply, calls = self.by_itself(r) or await self.write(r)
                 if self.stuck(r, calls) or self.ask_first(r, reply, calls): break
                 if self.correct(r, reply, calls) or calls and all(call.name == "say" for call in calls): continue
                 if calls: self.unwanted(r)
                 if not calls and not self.wanted(): break
                 await self.wait_for_news(r)
-                if self.confirm(r, calls): break
+                if self.told_all(r) or self.confirm(r, calls): break
             else: self.say(r, "Sorry, I couldn't finish that.")
             if self.is_left_alone(r): return self.leave_alone(r)
+            self.sum_up(r)
             r.finished = True
             while self.voice.busy: await asyncio.sleep(TICK)
             await self.line.release()
@@ -706,13 +713,20 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         while waiting := self.wanted():
             lookups = [call for call in waiting if not call.done and not call.change]
             r.only_waits = not lookups
-            if not lookups and any(call.done for call in waiting): return
-            await asyncio.wait([call.task for call in waiting if not call.done], return_when=asyncio.FIRST_COMPLETED)
+            working = [call.task for call in waiting if not call.done]
+            if not lookups and len(working) < len(waiting): return await self.wait_shortly(working)
+            await asyncio.wait(working, return_when=asyncio.FIRST_COMPLETED)
+
+    @staticmethod
+    async def wait_shortly(working):
+        """For the rest of several changes. Without what came of them Dory makes it up, but the user may have to approve one first."""
+        if working: await asyncio.wait(working, timeout=SHORTLY)
 
     def confirm(self, r, calls):
         """If the request was one thing and Build says that it is done, that is said at once."""
         if len(calls) != 1 or len(self.wanted()) != 1: return False
         call = calls[0]
+        if self.group(r) and self.told(r): return False
         if D.AND_MORE.search(r.text) and call.outcome and "error" not in call.outcome: return False
         sentence = self.confirmation(call)
         if not sentence: return False
@@ -744,6 +758,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
         begun = time.monotonic()
         text = self.on_its_way(r) or await self.write_aside(r, more, begun)
+        if text != raw_text.readable(text): text = MOMENT
         used = text.endswith(".") and not self.voice.busy and self.voice.ended_at < begun  # A short answer may be over by now.
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
@@ -777,6 +792,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         def take(found):
             for kind, piece in found:
                 if kind == "call": calls.append(self.call(r, reply, piece))
+                elif kind == "raw": reply.raw += 1
                 else: self.say_reply(r, reply, piece)
         try:
             async for kind, what in self.helpers.write(ask, **self.form(r)):
@@ -790,6 +806,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         finally: self.words("wrote", text=wrote)
         take(pieces.last())
         self.writing, r.answering = None, False
+        if reply.raw: self.note("raw_text", times=reply.raw)
         if not reply.put(): self.memory.remove(reply.message)
         return reply, calls
 
@@ -810,12 +827,15 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         why = not calls and not reply.ours and not self.is_left_alone(r) and self.wrong(r, reply)
         if not why: return False
         if why == "asked_again": return self.leave(r, reply)
+        if why in ("raw", "claimed") and self.wanted() or why == "claimed" and self.told(r): return False   # What Build says decides.
         if r.corrected:
-            if why in STILL_WRONG and (why in reply.held or not reply.sayings): self.say(r, STILL_WRONG[why])
+            if why == "raw" and self.told(r): return False
+            if why == "unsent" and self.group(r): self.say(r, NOBODY_YET)
+            elif why in STILL_WRONG and (why in reply.held or not reply.sayings): self.say(r, STILL_WRONG[why])
             return False
         self.note("corrected", why=why)
         r.corrected = why
-        self.memory.add("user", self.memory.profile.note(why.replace("_", "-")))
+        self.memory.add("user", NOT_READABLE if why == "raw" else self.memory.profile.note(why.replace("_", "-")))
         return True
 
     def leave(self, r, reply):
@@ -829,6 +849,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def wrong(self, r, reply):
         if reply.held: return reply.held[0]
+        if reply.raw and not reply.sayings: return "raw"
         text = reply.message["content"]
         asks = text.endswith("?") or bool(question_in(reply.sayings))   # Another reply would only ask again.
         if self.wants_message(r) and not r.sends and not r.back and not asks: return "unsent"
@@ -839,7 +860,8 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def not_to_say(self, r, sentence):
         """Why a sentence is kept back: it says that something was done that wasn't, or gives up too early."""
         if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
-        if not r.changed and not r.by_app and D.claims(sentence) and (
+        if self.more_than_true(r, sentence): return "claimed"
+        if not self.did_change(r) and not r.by_app and D.claims(sentence) and (
                 D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         if self.unclear.one_too_many(r, sentence): return "asked_again"
         if r.tried or r.corrected or r.by_app: return None
@@ -945,7 +967,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def say_now(self, r, call):
         call.instead = SAID
-        if text := D.aloud(str(call.arguments.get("text", ""))):
+        if text := D.aloud(raw_text.readable(str(call.arguments.get("text", "")))):
             r.says += 1
             self.say(r, text)
 

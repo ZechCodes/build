@@ -2,13 +2,15 @@
 import types, unittest
 
 import dory_words as D
+from build_side import Side
 from dory_memory import Call
 from listing import Listing, means_a_status, wants_all
+from several import Several
 from stand_ins import Conversation
 
 
 def request(text, before="", answers=False, just_said=""):
-    return types.SimpleNamespace(text=text, before=before, answers=answers, just_said=just_said)
+    return types.SimpleNamespace(text=text, before=before, answers=answers, just_said=just_said, by_app=False)
 
 
 class WordsTest(unittest.TestCase):
@@ -28,9 +30,12 @@ class WordsTest(unittest.TestCase):
             self.assertFalse(wants_all(words), words)
 
 
+class OneMode(Listing, Several): side = Side(None)
+
+
 class AsAskedTest(unittest.TestCase):
     def given(self, r, arguments, *earlier):
-        mode = Listing()
+        mode = OneMode()
         mode.memory = types.SimpleNamespace(calls=[Call("search", "search", one, None, None) for one in earlier])
         call = Call("search", "search", arguments, r, None)
         mode.as_asked(r, call)
@@ -53,6 +58,14 @@ class AsAskedTest(unittest.TestCase):
 
     def test_a_list_that_is_asked_for_anew_doesnt_keep_the_status_of_the_last_one(self):
         self.assertEqual(self.given(request("What agents do I have?", before="Who is working?"), {"kind": "agent", "status": "working"}, {"kind": "agent", "status": "working"}).arguments, {"kind": "agent"})
+
+    def test_everyone_that_a_message_is_for_is_listed(self):
+        """Whoever isn't in the list isn't told."""
+        saves = self.given(request("Tell every robot in Tin Whistle to save their work."), {"kind": "agent", "status": "working", "place": "Tin Whistle"})
+        self.assertEqual((saves.arguments, saves.whole), ({"kind": "agent", "place": "Tin Whistle"}, True))
+        for words in ("Tell every working agent to stop.", "Tell all agents that are working to stop.", "Find the busy agents and tell each of them to stop."):
+            self.assertEqual(self.given(request(words), {"kind": "agent", "status": "working"}).arguments, {"kind": "agent", "status": "working"}, words)
+        self.assertFalse(self.given(request("Tell Mira to stop."), {"kind": "agent"}).whole)
 
     def test_what_isnt_a_status_of_the_list_is_left_to_build(self):
         for arguments in ({"kind": "task", "status": "waiting"}, {"kind": "request", "status": "working"}, {"kind": "agent", "offset": "8"}):

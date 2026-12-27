@@ -25,7 +25,8 @@ work as they do today.
   profile, `prompt_folder.py` finds the chosen one, `dory_words.py` holds what the mode knows about wording, `dory_calls.py`
   how Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py`
   decides when the user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent
-  from the user's own words, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
+  from the user's own words, `raw_text.py` finds what Dory wrote that no user should hear, such as marks of its own or a result it made
+  up, `several.py` keeps count of who was told when a message is for several agents, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
   what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,
   `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py`
   is the bridge's side of the conversation. `near.py` holds back a TV or people further off once it
@@ -39,7 +40,8 @@ work as they do today.
   puts a name right that Parakeet misheard, where the user says who or what they mean. `chosen.py`
   remembers which of several agents with the same name the user meant, and `own_words.py` keeps "I" and "you" in a message as
   they said it, and tells whether what Dory wants to send is theirs at all. An answer must be a choice or their own words; a message
-  may say it differently, but nothing goes out that they neither asked for, said nor agreed to.
+  may say it differently, but nothing goes out that they neither asked for, said nor agreed to. Who was told, and who wasn't, voice
+  takes from what Build answered and never from what Dory writes.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox, Parakeet on one and Nemotron on two. All use weights of
   8 bits, so they keep up while the computer is busy with other things. `helpers.py` starts and watches the helpers.
 - `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.

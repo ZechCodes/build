@@ -39,7 +39,7 @@ class Listing:
     def as_asked(self, r, call):
         kind = call.arguments.get("kind") if call.name == "search" else None
         if kind in (None, "request"): return
-        call.whole = self.wants_all_now(r)
+        call.whole = self.wants_all_now(r) or kind == "agent" and bool(self.group(r))   # Whoever isn't in the list isn't told.
         if self.added_status(r, call): leave_out(call, "status", "offset")   # The offset was one in a shorter list.
         elif call.whole and names_kind(kind, r.text) and not THE_REST.search(r.text): leave_out(call, "offset")   # All of them: also those named before.
 
@@ -49,7 +49,7 @@ class Listing:
 
     def meant_status(self, r, kind, status):
         """They said one, said yes to one, or go on about a list that had one."""
-        if means_a_status(r.text) or r.answers and means_a_status(r.just_said): return True
+        if means_a_status(self.who_for(r) if kind == "agent" else r.text) or r.answers and means_a_status(r.just_said): return True
         return not names_kind(kind, r.text) and (means_a_status(r.before) or self.last_list(r) == (kind, status))
 
     def last_list(self, r):

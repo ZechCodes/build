@@ -6,6 +6,8 @@ as reliably once it has seen a few (the examples in a profile).
 import ast, json, re
 from typing import NamedTuple
 
+import raw_text
+
 
 class Form(NamedTuple):
     """What a call stands for: one of the seven tools, the names of its arguments in order, what else Dory calls them, and those that never change."""
@@ -92,7 +94,7 @@ def written(tool, arguments):
 
 
 class Pieces:
-    """Takes a reply apart while it is written: ("sentence", words) and ("call", line)."""
+    """Takes a reply apart while it is written: ("sentence", words), ("call", line), and ("raw", text) for what is neither."""
 
     def __init__(self): self.rest = ""
 
@@ -102,22 +104,38 @@ class Pieces:
 
     def is_sentence(self):
         """Is this the beginning of something to be said?"""
-        return len(self.rest.split()) > 1 and not BEGINS.match(self.rest.lstrip())
+        return len(self.rest.split()) > 1 and not BEGINS.match(self.rest.lstrip()) and not raw_text.waits(self.rest.lstrip())
 
     def next(self):
         self.rest = self.rest.lstrip()
-        call = BEGINS.match(self.rest)
-        parts = self.rest.split("\n", 1) if call else self.first_sentence()
-        if len(parts) < 2: return None
-        self.rest = parts[1]
-        return ("call" if call else "sentence"), parts[0]
+        if BEGINS.match(self.rest): return self.taken("call", self.rest.split("\n", 1))
+        line, *more = self.rest.split("\n", 1)
+        self.rest = "\n".join([raw_text.unmarked(line), *more]).lstrip()
+        if BEGINS.match(self.rest) or not line.startswith(self.rest[:1]): return self.next() if self.rest else None
+        at = raw_text.begins(self.rest.split("\n", 1)[0])
+        if at: return self.taken("sentence", self.first_sentence(self.rest[:at] + "\n", self.rest[at:]))
+        if at == 0: return self.taken("raw", raw_text.split(self.rest))
+        if raw_text.waits(self.rest): return self.taken_line(self.rest.split("\n", 1))
+        return self.taken("sentence", self.first_sentence(self.rest))
 
-    def first_sentence(self):
-        begins = BEFORE_A_LIST.match(self.rest)
-        if begins: return [begins[1], self.rest[begins.end():]]
-        part = LONG_PART.match(self.rest)
-        return [part[0], self.rest[part.end():]] if part else SENTENCE.split(self.rest, 1)
+    def taken(self, kind, parts):
+        if not parts or len(parts) < 2: return None
+        self.rest = parts[1]
+        return kind, raw_text.unmarked_at_end(parts[0]) if kind == "call" else parts[0]
+
+    def taken_line(self, parts): return self.taken("raw" if raw_text.is_raw(parts[0]) else "sentence", parts)
+
+    @staticmethod
+    def first_sentence(text, after=""):
+        """`after`: what follows the text, and isn't looked at."""
+        part = BEFORE_A_LIST.match(text)
+        found = [part[1], text[part.end():]] if part else None
+        if not found and (part := LONG_PART.match(text)): found = [part[0], text[part.end():]]
+        found = found or SENTENCE.split(text, 1)
+        return [*found[:1], *(rest + after for rest in found[1:])]
 
     def last(self):
         """What is left when the reply has ended."""
         yield from self.add("\n")
+        if self.rest.strip(): yield "raw", self.rest
+        self.rest = ""

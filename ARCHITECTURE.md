@@ -10984,7 +10984,12 @@ with at most one trailing pass queued; they do not reread every project's task
 list or policy.
 Unchanged derived state publishes no redraw. A project's first publication
 waits for its cached task list, agent ownership and actual policy, including a
-false policy. Later reads retain per-dependency eviction and session fences;
+false policy. It also waits for one cache scan of its tasks' details, which some
+unread counts come from. When a connection opens, a follower for the new session
+replaces each project's follower. Until its own first publication it answers
+with what the old one last showed, so no row or count drops out in between
+(#2033). Its first publication replaces that whole answer, so a task read or
+finished elsewhere leaves then. Later reads retain per-dependency eviction and session fences;
 user RPCs and cache writes do not acquire these background read slots.
 Task and agent rows open their exact device's hosted conversation in either
 grouping. Back restores list focus and scroll. A row's first line holds its

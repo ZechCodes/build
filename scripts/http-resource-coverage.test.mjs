@@ -964,7 +964,8 @@ const sourceFingerprintParts = {
   // #2002: says when sound was recorded; the ticket resource is unchanged.
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
   "core/voiceAgent/wss.js": ["e4570444", "3159a04b", "b0248793", "908ee291", "225d8fc5", "0fb12858", "8d68fdfa", "eff0ace9"],
-  "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
+  // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
+  "core/watchedTaskFollower.js": ["a32752be", "511d3dd4", "3fe5a783", "e1817d9c", "be0afaad", "15cb4eb8", "da60949f", "535e7aac"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.
   // #647 watchSetting.js: the levels note uses the shared level names; no RPC or mutation dispatch.

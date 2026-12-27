@@ -38,15 +38,19 @@ const callOn = (deviceId) => (method, params) => {
 };
 
 /** One project's list and the details of its open watched tasks, and the
- *  Needs you rule its machine's tasks are read by (core/needsYouRule.js). */
-function followProject(project, onChange, dependencies) {
+ *  Needs you rule its machine's tasks are read by (core/needsYouRule.js).
+ *
+ *  `standIn` is what the follower before it last showed, when a new session
+ *  replaces one. It is what this one answers until its own records are read,
+ *  so a connection that opens never empties the list or its counts (#2033). */
+function followProject(project, onChange, dependencies, standIn = null) {
   const { deviceId, id: projectId } = project;
   let tasks = [];
   // The project's cached board columns name each row's status (#201).
   let columns = null;
   let askedOnly = false;
   let reviewSupport = {};
-  let reviewFacts = new Map();
+  let reviewFacts = standIn?.reviewFacts || new Map();
   let runningAgentIds = new Set();
   let projectAgentId = null;
   let workspaces = [];
@@ -56,7 +60,11 @@ function followProject(project, onChange, dependencies) {
   let tasksReady = false;
   let dependenciesReady = false;
   const ready = () => tasksReady && dependenciesReady;
-  const notify = () => { if (!disposed && ready()) onChange(); };
+  const notify = () => {
+    if (disposed || !ready()) return;
+    standIn = null;
+    onChange();
+  };
   const display = createTaskUnreadDisplayOwner({ scope: { deviceId, projectId }, consumer: "inbox",
     active: () => !disposed, sessionOf: () => sessionOf(deviceId), onChange: notify });
   const details = createTrackerTaskDetailsFeed({ deviceId, projectId, callRpc: callOn(deviceId), onChange: notify });
@@ -78,9 +86,18 @@ function followProject(project, onChange, dependencies) {
     taskSignature = signature;
     tasks = next;
     columns = nextColumns;
+    notify();
+    try {
+      await details.updateTasks(tasks.filter(followsDetail));
+    } finally {
+      if (!tasksReady) firstShown();
+    }
+  }
+
+  /** The first list shows with its details, which some counts come from. */
+  function firstShown() {
     tasksReady = true;
     notify();
-    await details.updateTasks(tasks.filter(followsDetail));
   }
 
   const reread = trailingRead(readTasks, { generationOf: () => sessionOf(deviceId) });
@@ -111,13 +128,24 @@ function followProject(project, onChange, dependencies) {
     notify();
   });
   void reread();
+  const own = () => ({ project, tasks: ready() ? tasks : [], columns, details: details.read(), askedOnly, reviewSupport, reviewFacts, runningAgentIds, projectAgentId, workspaces,
+    unreadOf: display.preview });
+
+  /** What it shows, holding still: later writes and its disposal leave it be. */
+  function lastShown() {
+    if (!ready()) return standIn;
+    const source = own();
+    const unread = new Map(tasks.map((task) => [task.id, display.preview(task, source.details.get(task.id) || null)]));
+    return { ...source, unreadOf: ({ id }) => unread.get(id) };
+  }
+
   return {
     // A reconnect is a new session: reads the old one refused are asked again.
     session: sessionOf(deviceId),
-    source: () => ({ project, tasks: ready() ? tasks : [], columns, details: details.read(), askedOnly, reviewSupport, reviewFacts, runningAgentIds, projectAgentId, workspaces,
-      unreadOf: display.preview }),
+    source: () => standIn || own(),
+    lastShown,
     rendered(entry) {
-      const task = tasks.find((one) => one.id === entry.taskId);
+      const task = ready() && tasks.find((one) => one.id === entry.taskId);
       if (!task) return;
       display.rendered(task, details.read().get(task.id) || null, entry.unreadCount, tasksAddress(deviceId, projectId));
     },
@@ -156,9 +184,10 @@ export function followWatchedTasks({ onChange = () => {} } = {}) {
     for (const [key, project] of wanted) {
       const standing = followed.get(key);
       if (standing && standing.session === sessionOf(project.deviceId)) continue;
+      const shown = standing?.lastShown();
       drop(key);
       if (!devices.has(project.deviceId)) devices.set(project.deviceId, createWatchedTaskDependencies(project.deviceId));
-      followed.set(key, followProject(project, onChange, devices.get(project.deviceId)));
+      followed.set(key, followProject(project, onChange, devices.get(project.deviceId), shown));
     }
     retireUnusedDevices(projects);
   }

@@ -2,7 +2,7 @@
 //! publish, to which project and for which task is settled here, and every
 //! file is opened once the app mutex is released.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -16,7 +16,7 @@ use crate::api::ApiError;
 use crate::mcp::BridgeAction;
 use crate::project_library::page_source::{self, PageBundle};
 use crate::project_library::wire::{
-    Asset, AssetParams, AssetVersion, PageParams, PageSource, SourceTask,
+    Asset, AssetParams, AssetVersion, PageLocation, PageParams, PageSource, SourceTask,
 };
 use crate::project_library::{LibraryError, NewVersion, ProjectLibrary};
 use crate::store::now_rfc3339;
@@ -143,17 +143,26 @@ impl AppState {
                     publish_asset(&library, &project_id, new)
                 })
             }
-            BridgeAction::PublishPage { path } => Box::new(move || {
-                let page = library
-                    .publish_page(
-                        &project_id,
-                        read_bundle(Path::new(&path))?,
-                        PageSource::Agent { agent_id },
-                        now_rfc3339(),
-                    )
-                    .map_err(|error| error.to_string())?;
-                Ok(json!({ "page": page }))
-            }),
+            BridgeAction::PublishPage { path } => {
+                let roots = self.page_roots(&project_id);
+                let workspace = self
+                    .workspace_snapshot_for_conversation(entity_id, Some(&project_id))
+                    .map(|w| w.id.clone());
+                Box::new(move || {
+                    let folder = Path::new(&path);
+                    let bundle = read_bundle(folder)?;
+                    let location = locate_page(roots, folder, workspace.as_deref());
+                    let page = library
+                        .publish_page(
+                            &project_id,
+                            bundle,
+                            PageSource::Agent { agent_id, location },
+                            now_rfc3339(),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    Ok(json!({ "page": page }))
+                })
+            }
             BridgeAction::RemovePage { page_id } => Box::new(move || {
                 library
                     .remove_page(&project_id, &page_id)
@@ -164,6 +173,44 @@ impl AppState {
                 library_answer(&library, &project_id).map_err(|error| error.message().to_owned())
             }),
         })
+    }
+
+    /// Snapshot only sources that Files can reach in the publishing project.
+    /// The page manifest does not get to choose a project or a checkout.
+    fn page_roots(&self, project_id: &str) -> Vec<(PathBuf, PageLocation)> {
+        let Some(project) = self.projects.get(project_id) else {
+            return vec![];
+        };
+        let mut roots = Vec::new();
+        for workspace in self
+            .workspaces
+            .iter()
+            .filter(|w| w.project_id == project_id)
+        {
+            for directory in &workspace.directories {
+                let source = project.sources.iter().find(|s| s.id == directory.source_id);
+                roots.push((
+                    self.cached_snapshot_root(&directory.path),
+                    PageLocation {
+                        workspace_id: Some(workspace.id.clone()),
+                        source_id: Some(directory.source_id.clone()),
+                        source_path: source.map(|s| s.path.display().to_string()),
+                        folder: None,
+                    },
+                ));
+            }
+        }
+        for source in &project.sources {
+            roots.push((
+                source.path.clone(),
+                PageLocation {
+                    source_id: Some(source.id.clone()),
+                    source_path: Some(source.path.display().to_string()),
+                    ..PageLocation::default()
+                },
+            ));
+        }
+        roots
     }
 
     /// The task a file was made for, only when it is the project's own.
@@ -178,6 +225,41 @@ impl AppState {
             title: task.title,
         })
     }
+}
+
+/// Prefer the innermost checkout if one root contains another. A page
+/// published from a temporary folder edits the publisher's first source,
+/// with no live code directory. View code has its published copy.
+fn locate_page(
+    roots: Vec<(PathBuf, PageLocation)>,
+    folder: &Path,
+    workspace: Option<&str>,
+) -> PageLocation {
+    let fallback = roots
+        .iter()
+        .find(|(_, location)| location.workspace_id.as_deref() == workspace)
+        .map(|(_, location)| location.clone())
+        .unwrap_or_default();
+    let Ok(folder) = folder.canonicalize() else {
+        return fallback;
+    };
+    roots
+        .into_iter()
+        .filter_map(|(root, mut location)| {
+            // A configured project source may be a link. Match its physical
+            // folder as Files does, retaining the configured path for saves.
+            let root = if location.workspace_id.is_none() {
+                root.canonicalize().ok()?
+            } else {
+                root
+            };
+            let relative = folder.strip_prefix(&root).ok()?;
+            location.folder = Some(relative.to_str()?.to_owned());
+            Some((root.components().count(), location))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, location)| location)
+        .unwrap_or(fallback)
 }
 
 /// What an agent reads back: the asset, and which version its file became.

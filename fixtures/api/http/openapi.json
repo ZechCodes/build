@@ -14393,7 +14393,11 @@
                             "updated_at": "2026-12-22T09:00:00Z",
                             "source": {
                               "kind": "agent",
-                              "agent_id": "agent-1"
+                              "agent_id": "agent-1",
+                              "workspace_id": "ws-3f2a91c4",
+                              "source_id": "source-1",
+                              "source_path": "/home/me/src/app",
+                              "folder": ".build-pages/launch-plan"
                             }
                           }
                         ],
@@ -19000,7 +19004,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.78.0",
+                        "api_version": "3.80.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",

@@ -19,6 +19,7 @@ const errors = new Map(Object.entries({
   provider_unavailable: "The voice model is unavailable on the selected device.",
   model_not_ready: "The voice model is still starting. Try again when it’s ready.",
   slow_peer: "The voice connection fell behind. Press Start to try again.",
+  slow_connection: "This connection is too slow for voice right now. Try again when it’s less busy, or on a faster one.",
   protocol: "The voice provider returned an invalid response.",
   authentication: "The selected device could not authorize voice.",
   voice_forbidden: "The selected device refused voice access.",

@@ -8,6 +8,7 @@
 import { answerAlert, clearAlert } from "./alertActions.js";
 import { alertDraft, dropAlertDraft, editAlertDraft } from "./alertDrafts.js";
 import { answerOf, draftHasAnswer, endingText, isAsk, isOpen, resolutionWords, toggleOption } from "./alertModel.js";
+import { markDrawn } from "./alertsDrawn.js";
 import { alertWordsHtml } from "./alertText.js";
 import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
 import { fieldTraits } from "./fieldTraits.js";
@@ -129,6 +130,7 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     const written = draft();
     const { problem, answer } = answerOf(alert, written);
     patchInnerHtml(parts.text, alertWordsHtml(deviceId, alert));
+    markDrawn(parts.text, alert);
     paintNotes();
     paintOptions(open, written.optionIds || []);
     paintWords(open, written.text || "", Boolean(written.text?.trim() && answer && !answer.text));

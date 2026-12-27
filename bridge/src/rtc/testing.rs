@@ -55,6 +55,8 @@ pub struct BrowserIce {
     pub servers: Vec<Value>,
     /// Gather and pair on relay candidates alone.
     pub relay_only: bool,
+    /// Those servers run on this computer, so loopback alone reaches them.
+    pub servers_are_local: bool,
 }
 
 /// The browser's end of the upgrade, whole job in one call: build the peer
@@ -80,7 +82,7 @@ pub async fn browser_peer_with(
     ice: BrowserIce,
 ) -> BrowserPeer {
     let (gathered, mut candidates) = mpsc::unbounded_channel();
-    let gather_from = if ice.servers.is_empty() {
+    let gather_from = if ice.servers.is_empty() || ice.servers_are_local {
         LOOPBACK_ONLY
     } else {
         EVERY_INTERFACE

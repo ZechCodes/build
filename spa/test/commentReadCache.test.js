@@ -15,8 +15,8 @@ beforeEach(() => {
 });
 
 it("accepts comment receipts only on a capable opening", () => {
-  expect(capabilitiesOf({ api_version: "3.78.0", capabilities: [] }).tasks.commentReads).toBe(false);
-  expect(capabilitiesOf({ api_version: "3.78.0", capabilities: ["tasks.commentReads"] }).tasks.commentReads).toBe(true);
+  expect(capabilitiesOf({ api_version: "3.79.0", capabilities: [] }).tasks.commentReads).toBe(false);
+  expect(capabilitiesOf({ api_version: "3.79.0", capabilities: ["tasks.commentReads"] }).tasks.commentReads).toBe(true);
 });
 
 it("updates the cached head and anchors once without touching task facts or legacy rows", async () => {

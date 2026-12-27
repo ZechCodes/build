@@ -2,12 +2,16 @@
 //! drops one `response.create` for each reply that called functions, as the
 //! real one does.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::{io::DuplexStream, net::TcpStream, time::timeout};
+use tokio::{
+    io::DuplexStream,
+    net::TcpStream,
+    time::{timeout, Instant},
+};
 use tokio_tungstenite::{
     tungstenite::{protocol::Role, Message},
     WebSocketStream,
@@ -16,7 +20,10 @@ use tokio_tungstenite::{
 use super::edgeinstant::tests::{
     begin_assistant, send, send_synthetic_call, synthetic_provider_offered,
 };
-use super::{wire::BLOCK_BYTES, ToolDefinitions, VoiceService, BLOCK_SAMPLES};
+use super::{
+    page_clock::now_ms, stalls::in_own_time, wire::BLOCK_BYTES, ToolDefinitions, VoiceService,
+    BLOCK_SAMPLES,
+};
 
 const SPOKEN: &str = "speech_started speech_stopped ignore";
 const NOISE: &str = "ignore";
@@ -28,13 +35,17 @@ const WORD_OVER_A_REPLY: &str = "yield speech_started speech_stopped speech_star
 const FRAME_MS: u64 = 160;
 
 /// Both ends of one voice session, with the bridge between them.
-struct Session {
-    page: WebSocketStream<DuplexStream>,
-    model: WebSocketStream<TcpStream>,
+pub(super) struct Session {
+    pub(super) page: WebSocketStream<DuplexStream>,
+    pub(super) model: WebSocketStream<TcpStream>,
     stream: Value,
     sent: u64,
     opened: Instant,
     blocks: u64,
+    left_out: u64,
+    /// Whether the page says when its sound was recorded.
+    has_clock: bool,
+    microphone_is_open: bool,
     turn: u64,
     dropped_requests: u64,
     waiting: bool,
@@ -42,15 +53,22 @@ struct Session {
 }
 
 impl Session {
-    async fn open() -> Self {
+    pub(super) async fn open() -> Self {
         let mut session = Self::open_earlier_page().await;
+        session.has_clock = true;
+        session.gives_its_time(0).await;
         session.tell(json!({"kind":"build.notices"})).await;
         session.opens_microphone(true).await;
         session
     }
 
+    async fn gives_its_time(&mut self, id: u64) {
+        self.tell(json!({"kind":"build.clock", "id":id, "at":now_ms()}))
+            .await;
+    }
+
     /// A page from before there were notices ends voice on a frame it doesn't know.
-    async fn open_earlier_page() -> Self {
+    pub(super) async fn open_earlier_page() -> Self {
         let fixture: Value =
             serde_json::from_str(include_str!("../../../fixtures/api/voice/tools.json")).unwrap();
         let tools: ToolDefinitions =
@@ -74,6 +92,9 @@ impl Session {
             sent: 0,
             opened: Instant::now(),
             blocks: 0,
+            left_out: 0,
+            has_clock: false,
+            microphone_is_open: false,
             turn: 0,
             dropped_requests: 0,
             waiting: false,
@@ -81,12 +102,21 @@ impl Session {
         }
     }
 
-    async fn opens_microphone(&mut self, open: bool) {
-        self.tell(json!({"kind":"build.input_gate", "open":open}))
+    pub(super) async fn opens_microphone(&mut self, open: bool) {
+        self.microphone_is_open = open;
+        self.tell_from(json!({"kind":"build.input_gate", "open":open}), 0)
             .await;
     }
 
-    async fn tell(&mut self, mut frame: Value) {
+    /// Tell the bridge what happened this many milliseconds ago.
+    async fn tell_from(&mut self, mut frame: Value, ago: i64) {
+        if self.has_clock {
+            frame["at"] = json!(now_ms() - ago);
+        }
+        self.tell(frame).await;
+    }
+
+    pub(super) async fn tell(&mut self, mut frame: Value) {
         frame["v"] = json!(1);
         frame["stream"] = self.stream.clone();
         frame["seq"] = json!(self.sent);
@@ -95,7 +125,7 @@ impl Session {
         self.page.send(frame).await.unwrap();
     }
 
-    async fn answer(&mut self, id: u64) {
+    pub(super) async fn answer(&mut self, id: u64) {
         self.tell(json!({"kind":"build.answer", "id":id})).await;
     }
 
@@ -106,32 +136,47 @@ impl Session {
         .await;
     }
 
-    async fn announce(&mut self, text: &str) {
+    pub(super) async fn announce(&mut self, text: &str) {
         self.tell(json!({"kind":"conversation.item.create", "item":{
             "type":"message", "role":"user", "content":[{"type":"input_text", "text":text}]
         }}))
         .await;
     }
 
-    async fn result(&mut self) {
+    pub(super) async fn result(&mut self) {
         self.tell(json!({"kind":"conversation.item.create", "item":{
             "type":"function_call_output", "call_id":format!("call_{}", self.turn), "output":"{}"
         }}))
         .await;
     }
 
-    /// The next frame that the page is sent.
-    async fn next_frame(&mut self) -> Value {
+    /// The next frame that the page is sent, but for the ones that ask its time.
+    pub(super) async fn next_frame(&mut self) -> Value {
         loop {
             let message = self.page.next().await.expect("the session ended").unwrap();
-            if let Message::Binary(frame) = message {
-                return serde_json::from_slice(&frame).unwrap();
+            let Message::Binary(frame) = message else {
+                continue;
+            };
+            let frame: Value = serde_json::from_slice(&frame).unwrap();
+            if frame["kind"] != "build.clock" {
+                return frame;
+            }
+            self.gives_its_time(frame["id"].as_u64().unwrap()).await;
+        }
+    }
+
+    /// Why voice ended.
+    pub(super) async fn ending(&mut self) -> Value {
+        loop {
+            let mut frame = self.next_frame().await;
+            if frame["kind"] == "error" {
+                return frame["code"].take();
             }
         }
     }
 
     /// The next frame of this kind that the page is sent.
-    async fn shown(&mut self, kind: &str) -> Value {
+    pub(super) async fn shown(&mut self, kind: &str) -> Value {
         loop {
             let frame = self.next_frame().await;
             assert_ne!(frame["kind"], "error", "{frame}");
@@ -153,7 +198,7 @@ impl Session {
 
     /// The server names the frame that each event is about. It is the latest
     /// unless the event names one, as in `speech_started@2`.
-    async fn hears(&mut self, events: &str) {
+    pub(super) async fn hears(&mut self, events: &str) {
         let latest = self.opened.elapsed().as_millis() as u64 / FRAME_MS + 1;
         for event in events.split(' ') {
             let (event, frame) = event
@@ -183,7 +228,7 @@ impl Session {
         send(&mut self.model, busy).await;
     }
 
-    async fn ignores(&mut self, events: &str) -> u64 {
+    pub(super) async fn ignores(&mut self, events: &str) -> u64 {
         self.hears(events).await;
         self.ignored().await.0
     }
@@ -192,13 +237,35 @@ impl Session {
         self.calls_a_function_and_shows().await;
     }
 
-    async fn calls_a_function_and_shows(&mut self) -> Value {
+    pub(super) async fn calls_a_function_and_shows(&mut self) -> Value {
+        self.model_calls_a_function().await;
+        self.gets_the_call().await
+    }
+
+    /// While the page listens, its next sound decides what becomes of a call.
+    async fn gets_the_call(&mut self) -> Value {
+        if !(self.has_clock && self.microphone_is_open) {
+            return self.shown_call().await;
+        }
+        loop {
+            self.sends_a_block(1, 0).await;
+            let block = Duration::from_millis(40);
+            if let Ok(call) = timeout(block, self.shown_call()).await {
+                return call;
+            }
+        }
+    }
+
+    pub(super) async fn model_calls_a_function(&mut self) {
         self.turn += 1;
         let arguments = json!({"query":"Layout"});
         send_synthetic_call(&mut self.model, self.turn, "find_tasks", &arguments).await;
         self.dropped_requests += 1;
         self.waiting = true;
         self.replying = false;
+    }
+
+    pub(super) async fn shown_call(&mut self) -> Value {
         self.shown("response.function_call_arguments.done").await
     }
 
@@ -227,6 +294,7 @@ impl Session {
         self.dropped_requests += 1;
         self.waiting = true;
         self.shown("response.output_audio.delta").await;
+        self.gets_the_call().await;
     }
 
     /// The model calls a function in the reply it was last asked for. Returns
@@ -235,21 +303,21 @@ impl Session {
         self.calls_a_function_and_shows().await.get("unprompted") == Some(&json!(true))
     }
 
-    async fn begins(&mut self) {
+    pub(super) async fn begins(&mut self) {
         self.turn += 1;
         self.waiting = false;
         self.replying = true;
         begin_assistant(&mut self.model, self.turn).await;
     }
 
-    async fn ends(&mut self, status: &str) {
+    pub(super) async fn ends(&mut self, status: &str) {
         self.replying = false;
         let done = json!({"type":"response.done", "turn":self.turn,
             "response":{"id":format!("resp_{}", self.turn), "status":status}});
         send(&mut self.model, done).await;
     }
 
-    async fn drops_the_calls(&mut self) {
+    pub(super) async fn drops_the_calls(&mut self) {
         self.cancels_the_calls("yield").await;
     }
 
@@ -272,7 +340,7 @@ impl Session {
     }
 
     /// Requests the model would act on, out of everything it has been sent.
-    async fn answers(&mut self) -> usize {
+    pub(super) async fn answers(&mut self) -> usize {
         // The bridge has read everything before this, and has asked by the
         // time it reads the second.
         self.speak(90).await;
@@ -311,20 +379,34 @@ impl Session {
         assert_eq!(self.answers().await, 0);
     }
 
-    async fn speak(&mut self, mark: u8) {
-        self.tell(json!({
-            "kind":"input_audio_buffer.append", "start":self.blocks * BLOCK_SAMPLES as u64,
-            "audio":STANDARD.encode([mark; BLOCK_BYTES]),
-        }))
-        .await;
-        self.blocks += 1;
+    pub(super) async fn speak(&mut self, mark: u8) {
+        self.sends_a_block(mark, 0).await;
         // More than the bridge forwards at once is thrown away.
         tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+
+    /// A block of sound that was recorded this many milliseconds ago.
+    pub(super) async fn sends_a_block(&mut self, mark: u8, age: i64) {
+        let block = json!({
+            "kind":"input_audio_buffer.append", "start":self.blocks * BLOCK_SAMPLES as u64,
+            "audio":STANDARD.encode([mark; BLOCK_BYTES]),
+        });
+        self.tell_from(block, age).await;
+        self.blocks += 1;
+    }
+
+    pub(super) fn leaves_out(&mut self, blocks: u64) {
+        self.blocks += blocks;
+        self.left_out += blocks;
+    }
+
+    pub(super) fn sent_blocks(&self) -> u64 {
+        self.blocks - self.left_out
     }
 }
 
 async fn within<T>(test: impl std::future::Future<Output = T>) -> T {
-    timeout(Duration::from_secs(10), test).await.unwrap()
+    in_own_time(10, test).await
 }
 
 #[tokio::test]

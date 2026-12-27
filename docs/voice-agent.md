@@ -159,8 +159,9 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
 
 ## Use it
 
-Press **Start voice** and allow the microphone. The voice controls are in the toolbar, or in a strip at
-the bottom of the screen on a phone. Use headphones if you can, so the model does not hear itself.
+Press **Start voice** and allow the microphone. The voice controls are in the bottom bar, just left of
+the connection indicator, or in a strip at the bottom of the screen on a phone. Use headphones if you
+can, so the model does not hear itself.
 
 - **Ask about one place**: "Which environments are on Goblin?", "Which agents are working in Kettle
   Recipes?" Names that repeat are told apart by project and device.

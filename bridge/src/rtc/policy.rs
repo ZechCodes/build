@@ -139,6 +139,19 @@ impl IcePolicy {
         })
     }
 
+    /// The default for a test on this computer: one of its networks is enough.
+    /// A computer can have dozens, and trying each with each takes a busy one
+    /// longer than a test waits.
+    #[cfg(test)]
+    pub(crate) fn on_one_network() -> Self {
+        let mut reported = reported_interfaces().unwrap_or_default().into_iter();
+        let one = reported.find(|(_, addr)| addr.is_ipv4() && is_reachable(&addr.ip()));
+        IcePolicy {
+            interfaces: one.map(|(name, _)| vec![name]),
+            ..IcePolicy::default()
+        }
+    }
+
     /// The ICE servers a peer built under this policy may be configured with,
     /// out of the list the browser fetched from the api and offered.
     ///

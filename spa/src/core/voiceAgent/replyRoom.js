@@ -63,7 +63,8 @@ function createReply() {
       clearTimeout(timer);
       timer = setTimeout(() => { timer = null; share(); }, LAST_CALL_MS);
       return {
-        /** The answer `packed` makes for the bytes this call may have. */
+        /** The answer `packed` makes for the bytes this call may have. A short one
+         * waits only for room, never for calls to come. */
         async fit(packed) {
           const whole = packed(ANSWER_BYTES);
           const size = bytesAsRead(whole);

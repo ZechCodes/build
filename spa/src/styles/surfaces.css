@@ -311,9 +311,37 @@
 .project-files-body { flex:1; min-height:0; }
 .project-files-support { margin:0; padding:8px var(--pane-gutter); }
 
-/* A page an agent made (#410): its frame is the whole face. */
-.project-page-container { height:100%; min-height:0; overflow:hidden; }
-.project-page-frame { display:block; width:100%; height:100%; border:0; background:transparent; }
+/* A project page and its source share a tab. Swapping them keeps the frame
+   alive and the way back in the same place on a phone. */
+.project-page-container { display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden; }
+.project-page-frame { display:block; width:100%; flex:1; min-height:0; border:0; background:transparent; }
+.project-page-toolbar, .project-page-source-info {
+  display:flex; flex:none; align-items:center; gap:7px; padding:4px var(--pane-gutter);
+  color:var(--secondary); font-size:12px; border-bottom:1px solid var(--line);
+}
+.project-page-toolbar svg { flex:none; width:15px; height:15px; }
+.project-page-toolbar span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.project-page-view-code {
+  display:flex; align-items:center; flex:none; gap:6px; margin-left:auto; min-height:30px;
+  padding:0 9px; border:0; border-radius:7px; color:inherit; background:none; font:inherit; cursor:pointer;
+}
+.project-page-view-code:hover { background:var(--row-hover); color:var(--text); }
+.project-page-view-code:focus-visible { outline:2px solid var(--accent); }
+.project-page-source:not([hidden]) { display:flex; flex-direction:column; min-height:0; flex:1; background:var(--panel); }
+.project-page-source:not([hidden]) ~ .project-page-frame { display:none; }
+.project-page-source .ftab-name { padding-inline:12px; min-height:36px; }
+.project-page-source .changed .ftab-name::after { content:" •"; color:var(--amber); }
+.project-page-source-info { min-height:34px; justify-content:space-between; }
+.project-page-source-version { flex:none; }
+.project-page-source-body { display:flex; flex:1; min-height:0; }
+.project-page-source .fsrc { padding:14px; flex:1; }
+.project-page-source .fsrc table { line-height:1.55; }
+[data-code-wrap] .project-page-source :is(.fsrc-code, .fsrc-code code) { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width:720px) {
+  .project-page-view-code, .project-page-source-version, .project-page-source .ftab-name { min-height:44px; }
+  .project-page-source .fsrc { padding:10px; }
+  .project-page-source .fsrc :is(.fsrc-code, .fsrc-code code) { white-space:pre-wrap; overflow-wrap:anywhere; }
+}
 
 /* Original source context stays above the source tabs on every screen size. */
 .project-changes-container { height:100%; min-height:0; }

@@ -1,7 +1,5 @@
-// The page API, version 1, from the app's side (#410). A page is an agent's
-// code: it sees names, versions, dates and previews, and nothing here answers
-// an id it was not listed. What reaches outside the page's own frame needs the
-// reader's press, and the app does it, not the page.
+// The page API, version 1 (#410, #721). A page can edit files in its
+// publishing folder. Asset actions and requests still need a reader's press.
 
 export const PAGE_API = 1;
 
@@ -44,13 +42,17 @@ const words = (value, name) => {
  * the title and body the page suggested. `pressed()` resolves to whether the
  * reader has just pressed something on this page.
  */
-export function pageMethods({ library, actions, pressed }) {
+export function pageMethods({ library, actions, pressed, files, watchFiles }) {
   const onVersion = (act) => ({ id, version }) => act(listedVersion(library(), id, version));
   const onPress = (act) => async (params) => {
     if (!(await pressed())) throw new Error("Build does this only when the reader presses something on the page.");
     return act(params);
   };
   const methods = new Map([
+    ["files.watch", ({ enabled }) => watchFiles(enabled === true)],
+    ["files.read", ({ path }) => files.read(path)],
+    ["files.write", ({ path, text, revision }) => files.write(path, text, revision)],
+    ["files.list", ({ path }) => files.list(path)],
     ["assets.list", () => publicAssets(library())],
     ["assets.preview", onVersion(actions.preview)],
     ["assets.open", onPress(onVersion(actions.open))],

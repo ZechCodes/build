@@ -1,0 +1,217 @@
+# The everyday account with six busy projects: each one's tasks fill a whole lookup, or nearly.
+like: ../../account.yaml
+devices:
+  - name: The Beast
+    environments:
+      - name: Harbor
+        projects:
+          - name: Harbor Site
+            tasks:
+              - {title: Make the header on small screens faster to load, status: backlog}
+              - {title: Make the contact form faster to load, status: backlog}
+              - {title: Make the ferry timetable page faster to load, status: backlog}
+              - {title: Make the photo gallery faster to load, status: backlog}
+              - {title: Make the cookie notice faster to load, status: backlog}
+              - {title: Make the search box faster to load, status: backlog}
+              - {title: Write tests for the header on small screens, status: backlog}
+              - {title: Write tests for the contact form, status: backlog}
+              - {title: Write tests for the ferry timetable page, status: backlog}
+              - {title: Write tests for the photo gallery, status: backlog}
+              - {title: Write tests for the cookie notice, status: backlog}
+              - {title: Write tests for the search box, status: backlog}
+              - {title: Fix the header on small screens on older phones, status: backlog}
+              - {title: Fix the contact form on older phones, status: backlog}
+              - {title: Fix the ferry timetable page on older phones, status: backlog}
+              - {title: Fix the photo gallery on older phones, status: backlog}
+              - {title: Fix the cookie notice on older phones, status: backlog}
+              - {title: Fix the search box on older phones, status: backlog}
+              - {title: Let people hide the header on small screens, status: backlog}
+              - {title: Let people hide the contact form, status: backlog}
+              - {title: Let people hide the ferry timetable page, status: backlog}
+              - {title: Let people hide the photo gallery, status: backlog}
+              - {title: Let people hide the cookie notice, status: backlog}
+              - {title: Let people hide the search box, status: backlog}
+              - {title: Translate the header on small screens into French, status: backlog}
+              - {title: Translate the contact form into French, status: backlog}
+              - {title: Translate the ferry timetable page into French, status: backlog}
+              - {title: Translate the photo gallery into French, status: backlog}
+              - {title: Translate the cookie notice into French, status: backlog}
+              - {title: Translate the search box into French, status: backlog}
+              - {title: Tidy up the code for the header on small screens, status: backlog}
+              - {title: Tidy up the code for the contact form, status: backlog}
+              - {title: Tidy up the code for the ferry timetable page, status: backlog}
+          - name: Harbor API
+            tasks:
+              - {title: Make the ferry timetable endpoint faster to load, status: backlog}
+              - {title: Make the login tokens faster to load, status: backlog}
+              - {title: Make the weather lookup faster to load, status: backlog}
+              - {title: Make the booking webhook faster to load, status: backlog}
+              - {title: Make the error messages faster to load, status: backlog}
+              - {title: Make the request log faster to load, status: backlog}
+              - {title: Write tests for the ferry timetable endpoint, status: backlog}
+              - {title: Write tests for the login tokens, status: backlog}
+              - {title: Write tests for the weather lookup, status: backlog}
+              - {title: Write tests for the booking webhook, status: backlog}
+              - {title: Write tests for the error messages, status: backlog}
+              - {title: Write tests for the request log, status: backlog}
+              - {title: Fix the ferry timetable endpoint on older phones, status: backlog}
+              - {title: Fix the login tokens on older phones, status: backlog}
+              - {title: Fix the weather lookup on older phones, status: backlog}
+              - {title: Fix the booking webhook on older phones, status: backlog}
+              - {title: Fix the error messages on older phones, status: backlog}
+              - {title: Fix the request log on older phones, status: backlog}
+              - {title: Let people hide the ferry timetable endpoint, status: backlog}
+              - {title: Let people hide the login tokens, status: backlog}
+              - {title: Let people hide the weather lookup, status: backlog}
+              - {title: Let people hide the booking webhook, status: backlog}
+              - {title: Let people hide the error messages, status: backlog}
+              - {title: Let people hide the request log, status: backlog}
+              - {title: Translate the ferry timetable endpoint into French, status: backlog}
+              - {title: Translate the login tokens into French, status: backlog}
+              - {title: Translate the weather lookup into French, status: backlog}
+      - name: Orchard
+        projects:
+          - name: Orchard Shop
+            tasks:
+              - {title: Make the delivery costs faster to load, status: backlog}
+              - {title: Make the product photos faster to load, status: backlog}
+              - {title: Make the discount codes faster to load, status: backlog}
+              - {title: Make the order emails faster to load, status: backlog}
+              - {title: Make the stock counts faster to load, status: backlog}
+              - {title: Make the returns page faster to load, status: backlog}
+              - {title: Write tests for the delivery costs, status: backlog}
+              - {title: Write tests for the product photos, status: backlog}
+              - {title: Write tests for the discount codes, status: backlog}
+              - {title: Write tests for the order emails, status: backlog}
+              - {title: Write tests for the stock counts, status: backlog}
+              - {title: Write tests for the returns page, status: backlog}
+              - {title: Fix the delivery costs on older phones, status: backlog}
+              - {title: Fix the product photos on older phones, status: backlog}
+              - {title: Fix the discount codes on older phones, status: backlog}
+              - {title: Fix the order emails on older phones, status: backlog}
+              - {title: Fix the stock counts on older phones, status: backlog}
+              - {title: Fix the returns page on older phones, status: backlog}
+              - {title: Let people hide the delivery costs, status: backlog}
+              - {title: Let people hide the product photos, status: backlog}
+              - {title: Let people hide the discount codes, status: backlog}
+              - {title: Let people hide the order emails, status: backlog}
+              - {title: Let people hide the stock counts, status: backlog}
+              - {title: Let people hide the returns page, status: backlog}
+              - {title: Translate the delivery costs into French, status: backlog}
+              - {title: Translate the product photos into French, status: backlog}
+              - {title: Translate the discount codes into French, status: backlog}
+              - {title: Translate the order emails into French, status: backlog}
+              - {title: Translate the stock counts into French, status: backlog}
+              - {title: Translate the returns page into French, status: backlog}
+              - {title: Tidy up the code for the delivery costs, status: backlog}
+              - {title: Tidy up the code for the product photos, status: backlog}
+              - {title: Tidy up the code for the discount codes, status: backlog}
+              - {title: Tidy up the code for the order emails, status: backlog}
+              - {title: Tidy up the code for the stock counts, status: backlog}
+      - name: Quarry
+        projects:
+          - name: Quarry Maps
+            tasks:
+              - {title: Make the trail colours faster to load, status: backlog}
+              - {title: Make the map legend faster to load, status: backlog}
+              - {title: Make the elevation lines faster to load, status: backlog}
+              - {title: Make the location search faster to load, status: backlog}
+              - {title: Make the saved places faster to load, status: backlog}
+              - {title: Make the route sharing faster to load, status: backlog}
+              - {title: Write tests for the trail colours, status: backlog}
+              - {title: Write tests for the map legend, status: backlog}
+              - {title: Write tests for the elevation lines, status: backlog}
+              - {title: Write tests for the location search, status: backlog}
+              - {title: Write tests for the saved places, status: backlog}
+              - {title: Write tests for the route sharing, status: backlog}
+              - {title: Fix the trail colours on older phones, status: backlog}
+              - {title: Fix the map legend on older phones, status: backlog}
+              - {title: Fix the elevation lines on older phones, status: backlog}
+              - {title: Fix the location search on older phones, status: backlog}
+              - {title: Fix the saved places on older phones, status: backlog}
+              - {title: Fix the route sharing on older phones, status: backlog}
+              - {title: Let people hide the trail colours, status: backlog}
+              - {title: Let people hide the map legend, status: backlog}
+              - {title: Let people hide the elevation lines, status: backlog}
+              - {title: Let people hide the location search, status: backlog}
+              - {title: Let people hide the saved places, status: backlog}
+              - {title: Let people hide the route sharing, status: backlog}
+              - {title: Translate the trail colours into French, status: backlog}
+              - {title: Translate the map legend into French, status: backlog}
+              - {title: Translate the elevation lines into French, status: backlog}
+              - {title: Translate the location search into French, status: backlog}
+              - {title: Translate the saved places into French, status: backlog}
+              - {title: Translate the route sharing into French, status: backlog}
+      - name: Lantern
+        projects:
+          - name: Lantern Notes
+            tasks:
+              - {title: Make the pinned notes faster to load, status: backlog}
+              - {title: Make the note colours faster to load, status: backlog}
+              - {title: Make the shared folders faster to load, status: backlog}
+              - {title: Make the voice memos faster to load, status: backlog}
+              - {title: Make the tag suggestions faster to load, status: backlog}
+              - {title: Make the printed notes faster to load, status: backlog}
+              - {title: Write tests for the pinned notes, status: backlog}
+              - {title: Write tests for the note colours, status: backlog}
+              - {title: Write tests for the shared folders, status: backlog}
+              - {title: Write tests for the voice memos, status: backlog}
+              - {title: Write tests for the tag suggestions, status: backlog}
+              - {title: Write tests for the printed notes, status: backlog}
+              - {title: Fix the pinned notes on older phones, status: backlog}
+              - {title: Fix the note colours on older phones, status: backlog}
+              - {title: Fix the shared folders on older phones, status: backlog}
+              - {title: Fix the voice memos on older phones, status: backlog}
+              - {title: Fix the tag suggestions on older phones, status: backlog}
+              - {title: Fix the printed notes on older phones, status: backlog}
+              - {title: Let people hide the pinned notes, status: backlog}
+              - {title: Let people hide the note colours, status: backlog}
+              - {title: Let people hide the shared folders, status: backlog}
+              - {title: Let people hide the voice memos, status: backlog}
+              - {title: Let people hide the tag suggestions, status: backlog}
+              - {title: Let people hide the printed notes, status: backlog}
+              - {title: Translate the pinned notes into French, status: backlog}
+              - {title: Translate the note colours into French, status: backlog}
+              - {title: Translate the shared folders into French, status: backlog}
+              - {title: Translate the voice memos into French, status: backlog}
+              - {title: Translate the tag suggestions into French, status: backlog}
+              - {title: Translate the printed notes into French, status: backlog}
+              - {title: Tidy up the code for the pinned notes, status: backlog}
+              - {title: Tidy up the code for the note colours, status: backlog}
+              - {title: Tidy up the code for the shared folders, status: backlog}
+              - {title: Tidy up the code for the voice memos, status: backlog}
+              - {title: Tidy up the code for the tag suggestions, status: backlog}
+              - {title: Tidy up the code for the printed notes, status: backlog}
+              - {title: Ask for feedback on the pinned notes, status: backlog}
+              - {title: Ask for feedback on the note colours, status: backlog}
+              - {title: Ask for feedback on the shared folders, status: backlog}
+              - {title: Ask for feedback on the voice memos, status: backlog}
+      - name: Juniper
+        projects:
+          - name: Juniper Blog
+            tasks:
+              - {title: Make the comment form faster to load, status: backlog}
+              - {title: Make the photo captions faster to load, status: backlog}
+              - {title: Make the reading list faster to load, status: backlog}
+              - {title: Make the newsletter signup faster to load, status: backlog}
+              - {title: Make the archive page faster to load, status: backlog}
+              - {title: Make the author pages faster to load, status: backlog}
+              - {title: Write tests for the comment form, status: backlog}
+              - {title: Write tests for the photo captions, status: backlog}
+              - {title: Write tests for the reading list, status: backlog}
+              - {title: Write tests for the newsletter signup, status: backlog}
+              - {title: Write tests for the archive page, status: backlog}
+              - {title: Write tests for the author pages, status: backlog}
+              - {title: Fix the comment form on older phones, status: backlog}
+              - {title: Fix the photo captions on older phones, status: backlog}
+              - {title: Fix the reading list on older phones, status: backlog}
+              - {title: Fix the newsletter signup on older phones, status: backlog}
+              - {title: Fix the archive page on older phones, status: backlog}
+              - {title: Fix the author pages on older phones, status: backlog}
+              - {title: Let people hide the comment form, status: backlog}
+              - {title: Let people hide the photo captions, status: backlog}
+              - {title: Let people hide the reading list, status: backlog}
+              - {title: Let people hide the newsletter signup, status: backlog}
+              - {title: Let people hide the archive page, status: backlog}
+              - {title: Let people hide the author pages, status: backlog}
+              - {title: Translate the comment form into French, status: backlog}

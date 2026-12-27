@@ -5,7 +5,7 @@
   const channel = new MessageChannel();
   const port = channel.port1;
   const waiting = new Map();
-  const listeners = { theme: new Set(), assets: new Set() };
+  const listeners = { theme: new Set(), assets: new Set(), file: new Set() };
   let last = 0;
   let theme = null;
 
@@ -26,12 +26,12 @@
     port.postMessage({ id: last, method, params });
   });
 
-  const settle = ({ id, result, error }) => {
+  const settle = ({ id, result, error, code, current }) => {
     const asked = waiting.get(id);
     if (!asked) return;
     waiting.delete(id);
     if (error === undefined) asked.resolve(result);
-    else asked.reject(new Error(error));
+    else asked.reject(Object.assign(new Error(error), { code, current }));
   };
 
   const listen = (event, listener) => {
@@ -45,6 +45,49 @@
     for (const listener of listeners[data.event] ?? []) listener(value);
   };
 
+  // Only an explicit read or a successful save advances this page's base.
+  // A change hint, a conflict and the app's View code reads never do.
+  const bases = new Map();
+  const remember = (path, { text, revision }) => {
+    const newline = text.includes("\r\n") ? "\r\n" : "\n";
+    const indent = text.match(/\n([ \t]+)\S/)?.[1] ?? "";
+    bases.set(path, { revision, newline, indent, final: text.endsWith("\n") });
+    return { text, revision };
+  };
+  const read = async (path) => {
+    try {
+      return remember(path, await call("files.read", { path }));
+    } catch (error) {
+      if (error.code === "NOT_FOUND") bases.set(path, null);
+      throw error;
+    }
+  };
+  const jsonText = (value, base) => {
+    const { indent, newline, final } = base ?? { indent: "  ", newline: "\n", final: true };
+    const text = JSON.stringify(value, null, indent);
+    if (text === undefined) throw new Error("Expected a JSON value.");
+    return text.replaceAll("\n", newline) + (final ? newline : "");
+  };
+  const write = async (path, value, json) => {
+    if (!bases.has(path)) {
+      try { await read(path); }
+      catch (error) { if (error.code !== "NOT_FOUND") throw error; }
+    }
+    const base = bases.get(path);
+    const text = json ? jsonText(value, base) : value;
+    return remember(path, await call("files.write", { path, text, revision: base?.revision ?? null }));
+  };
+
+  const watchFile = (path, listener) => {
+    if (!listeners.file.size) void call("files.watch", { enabled: true });
+    const stop = listen("file", (changed) => {
+      if (changed === null || path === changed || path.startsWith(changed + "/")) listener(path);
+    });
+    return () => {
+      if (stop() && !listeners.file.size) void call("files.watch", { enabled: false });
+    };
+  };
+
   paint(initial.theme);
   Object.defineProperty(window, "build", {
     value: Object.freeze({
@@ -52,6 +95,14 @@
       project: Object.freeze({ name: initial.project.name }),
       get theme() { return theme; },
       onTheme: (listener) => listen("theme", listener),
+      files: Object.freeze({
+        read,
+        readJson: async (path) => JSON.parse((await read(path)).text),
+        write: (path, text) => write(path, text, false),
+        writeJson: (path, value) => write(path, value, true),
+        list: (path = "") => call("files.list", { path }),
+        onChange: watchFile,
+      }),
       assets: Object.freeze({
         list: () => call("assets.list"),
         onChange: (listener) => listen("assets", listener),

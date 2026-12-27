@@ -12,7 +12,7 @@ export const alertsBeneath = (deviceId, taskId) => bubbleAlertsOn(deviceId).filt
   source?.kind === "task" && source.task_id !== taskId && place?.task_ids?.includes(taskId));
 
 export const subtaskAlertRows = (deviceId, alerts) => inAlertOrder(alerts).map((alert) => ({
-  key: alert.id,
+  key: alert.id, alert,
   task: { id: alert.source.task_id, number: alert.source.number, title: alert.title },
   labels: [kindLabel(alert)], preview: alertPlain(deviceId, alert), hasRequest: true,
   unread: 0, alerts: countAlerts([alert]), link: alertLink(deviceId, alert),

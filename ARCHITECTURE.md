@@ -2019,7 +2019,36 @@ the user's press, or another call with its ID or exact name. `get_context` count
 the tasks waiting on the user and names as many of them as fit, as
 `waiting_tasks`. Where every device keeps alerts it also counts the requests
 (`requests_waiting_on_user`), and names the agents asking in their own chats, as
-`waiting_agents`. `send_instruction`
+`waiting_agents`.
+
+`get_context` also says what stands on the screen, from what the app holds, with
+no request to a device. `screen.js` gives `chat_panel` (an agent's chat, a task's
+chat or the project thread), `workspace_area` (the page by the name the user sees,
+what it belongs to, and the open file, commit or revision) and `in_front`: a
+phone shows one of the two, and the other is `open_behind`. A new route needs a
+row in its `PAGES` table. `screenQuestions.js` lists the open asks drawn there as
+`questions_on_screen`: at most five, newest first. Only what the user can see
+counts: the card the alert panel shows while it is unfolded, a message or comment
+in view, a row under Needs you, and a sub-task's question in its parent's strip.
+The panel's other cards and a folded panel are only part of
+`requests_waiting_on_user`. Whatever draws an alert's words marks the element
+that holds only them, not the row or card around it, with the alert's ID.
+`alertsDrawn.js` finds every mark in sight in one look at a pane, so a new way
+to show alerts needs only the mark. Voice's
+answer is made from what is asked and drawn when it is given, after any approval
+and any wait for room, and only the questions in it count as told. The questions
+come before the tasks waiting elsewhere, up to 2 KiB together. One over that, or
+too long to be given whole anywhere else, is cut and marked `request_cut`, while
+its options always come whole. A place on a device that `shareAcrossDevices`
+keeps back is only `{ hidden: true }`, and its questions are left out. Where a
+bridge keeps no alerts the field is missing, because knowing would take a
+request. Being told of a question neither answers it nor marks it as read, and
+one the user has not had time to hear is still refused as `request_not_heard`.
+File contents, terminal output and diffs are never part of the answer. The page
+shows no “Looked up” notice for it (`reportDone: false`), because voice reads it
+before each request. Its permission is that of any other lookup.
+
+`send_instruction`
 needs `agent`; the value `this agent` means the chat that was open while the user
 was speaking. If the open chat changed between then and the call, nothing is sent
 and the model is told to ask which of the two is meant (`open_chat_changed`). The
@@ -2202,21 +2231,96 @@ the proof is limited to the verified lab runtime.
 
 The capture worklet has three 40 ms transfer buffers. It drops samples when the
 pool is exhausted, and the browser discards capture older than 120 ms. The
-bridge allows 26 arriving blocks/s with a 12-block burst but forwards at most
-25.25 blocks/s with a three-block burst. Dropped input advances validated wire
-positions without adding a provider queue. The forwarding rate accommodates a
-capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
-of control headroom.
+bridge allows 26 arriving blocks/s with a 200-block burst, for what a stalled
+connection delivers at once, but forwards at most 25.25 blocks/s with a 12-block
+burst. Dropped input advances validated wire positions without adding a provider
+queue. The forwarding rate accommodates a capture clock 0.1% fast. Browser WSS
+buffering allows 12 KiB of media and 1 KiB of control headroom.
+
+**Late speech (#2002).** Voice goes on after the connection stalls, and speech
+that was held up is dropped, not heard late. `voice.clock.v1` offers this, and a
+page that takes it sends `build.clock` with ID 0 right after `session.created`.
+From then on it gives each block and each `build.input_gate` an `at`: when the
+sound was recorded, in milliseconds on a clock of its own that never jumps. The
+page may also leave out sound that it couldn't send, by moving `start` on.
+
+The two clocks can't be compared, so `page_clock.rs` works out how old sound can
+be at most. The bridge sends `build.clock` with a new ID after each ping and each
+time the microphone opens, and the page answers with that ID and its time. It
+read its clock after the bridge had asked, so a block is no older than the time
+since that question less the time between the two `at`s. The answer from the last
+minute that proves the most counts, so late answers do no harm. A block is late
+when this age is 400 ms or more above the shortest round trip of that minute, of
+which at most 700 ms count. Nothing older than 1.1 s is ever passed on. The
+bridge reads a clock that goes on while the computer sleeps
+(`CLOCK_BOOTTIME` on Linux). When all sound of an open microphone has been late
+or missing for eight seconds, voice ends with `slow_connection`.
+
+With this clock a blocked send may last eight seconds before voice ends, in the
+page, in the desktop app and in the bridge, and the lease is ten seconds instead
+of six. That is much longer than a stall that voice should survive, because a
+connection tries again less and less often: after 3 s without a network, sound
+stayed away for 6 s from real Chromium over WebRTC and for 5.2 s over TCP, and
+the bridge's own SCTP can wait for 7 s. A known limit: over WebRTC with a slow
+upload (2 Mbit/s), a 1 s cut usually loses about 1.5 s of speech, and sometimes
+about 5 s. Without the clock, the bridge allows 12 arriving blocks at once,
+forwards three, takes no gap in `start` and ends voice after a write has been
+blocked for one second.
+
+**Half-heard requests (#2002).** With "don't" lost, "don't send that" becomes an
+instruction. So a request that misses sound may look things up but changes
+nothing, whatever the permissions say. `missed.rs` counts all sound that a page
+with a clock recorded, or should have, and that the model didn't get: sound the
+page left out, late sound, sound that came too fast to forward and sound from
+just before the microphone closed. It keeps the place of the last loss in the
+sound the model did get. Every call is marked `incomplete` until the model
+replies to speech that began at least a second after that place, by the start its
+server reports. If the model may have heard half a request before that, the user
+must also have been told, because the model could still act on that half at the
+next word. So the first request after such a loss can be refused once although
+it is complete. With no start reported, calls stay marked. Results, a spoken
+line, speech or noise that the model passes over, and `build.answer` don't end
+this. While the microphone is open, a call waits for the next frame from the
+microphone, which shows whether sound was lost before it.
+`buildDispatch.js` refuses a marked call with `part_not_heard`, unless its tool is
+in the Look things up row. The refusal tells the model to ask for all of it again
+and not to offer to carry it out. A complete "yes" after that counts as a new
+request.
+
+The bridge sends `build.speech_missed` once for each loss, when it comes to half
+a second or when the model replies to a request that may lack some of it. The app
+then shows "Build may have missed something you said". It is not spoken, because
+the line would talk over the user. Pages without a clock get neither the mark nor
+the frame.
+
+`voiceAgent/chime.js` plays two short falling notes when the microphone goes off
+and two rising ones when it is on again. They go to the speakers beside the
+playback worklet, so they are never part of a reply, its credits or its captions,
+and they don't interrupt one. `controller.js` asks for a sound only when an open
+microphone of a live session really changed: by Mute, or by a fault, which plays
+the falling notes as voice ends. Connecting, Stop, changing the mode and push to
+talk are silent. The rising notes wait until the first block of the microphone's
+sound has been sent. A new sound replaces the one before it. While one sounds,
+the page takes nothing quieter than its echo for the user's voice.
 
 Stop releases the microphone and disconnects both worklets at once, tells them
-to end, and closes the audio context 100 ms later. Chromium never frees a
+to end, and closes the audio context 100 ms later, or when a last sound has
+ended. Chromium never frees a
 context that closes while a worklet is still running.
 
-The bridge paces provider output, and the browser can retain eleven 40 ms
-playback blocks (440 ms) to play a delayed delivery burst in order. Excess
-output is dropped and interruption clears pending playback. The rendered prefix
-stops at the first gap. One second without fresh capture, playback progress
-while audio is queued, or progress on a blocked send ends voice.
+The bridge paces provider output and holds at most 24 blocks. When more waits,
+it leaves out the oldest and keeps 12, so a stalled reply has a gap instead of a
+delay. Wire positions count only the blocks sent; the bridge maps them back to
+the model's own positions when a reply is cut short. The model may send 128
+events/s on average, and eight seconds' worth at once after a stall. The browser
+can retain eleven 40 ms playback blocks (440 ms) to play a delayed delivery burst
+in order. It starts to play once three blocks (120 ms) are waiting, and again once
+three are waiting after it ran dry, so blocks that arrive up to about 80 ms late are not
+heard as gaps. Nothing marks the end of a sound, so one with fewer blocks plays
+160 ms after its first block arrived. Nothing is reported as played while it
+waits. Excess output is dropped and interruption clears pending playback. The rendered prefix
+stops at the first gap. 1.5 seconds without fresh capture or one second without
+playback progress while audio is queued ends voice.
 
 In the desktop app, main owns the voice connection. `bridge-http-voice.mjs`
 requests the ticket and dials the WSS with the same Origin, certificate and
@@ -2224,8 +2328,8 @@ redirect checks as terminals (`bridge-http-websocket.mjs`). The page picks a
 random request ID and `spa/src/core/httpDesktopVoice.js` presents it to
 `wss.js` as a socket. The page receives audio and control frames, an opaque
 takeover ID and one public error code, never the ticket, the token or an
-address. Main holds at most 64 unread frames or 256 KiB for the page and 16 KiB
-unsent to the bridge, and one second without progress in either direction ends
+address. Main holds at most 128 unread frames or 512 KiB for the page and 16 KiB
+unsent to the bridge, and eight seconds without progress in either direction end
 voice. A frame is at most 16 KiB. Page navigation, exit or loss, a changed
 voice offer and Opening retirement end voice. A device token rotation keeps
 it, and ending voice leaves the Opening, events and terminals alone. A routine
@@ -2240,7 +2344,7 @@ until the user turns voice on in App settings.
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
 `voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`,
-`voice.notices.v1`, the `voice` description and
+`voice.notices.v1`, `voice.clock.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
@@ -2309,9 +2413,17 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.78.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.78.0 adds `tasks.commentReads` (#713) for optional comment readers
+  `3.80.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.80.0 adds optional publishing folder information to `project.library`
+  and `project.page`, plus source files on `project.page` (#721). Pages
+  use the existing file operations. The operation list is unchanged.
+  3.79.0 adds `tasks.commentReads` (#713) for optional comment readers
   and the `comment_reads` subscription kind. See [Comment read receipts](#comment-read-receipts).
+  3.78.0 adds `voice.clock.v1` to authorized Voice Openings and a verified peer's
+  greeting (#2002): the app's and the bridge's `build.clock` frames, `at` on sound
+  and on `build.input_gate`, `incomplete` on a call that may come from a half-heard
+  request, `build.speech_missed`, and the end reason `slow_connection`. All of it
+  is only used with an app that sends `build.clock`.
   3.77.0 adds the optional `project.delete_preview` read and a `confirmation`
   on `project.delete` behind `projects.deletePreview` (#697). The opening lists 219 operations.
   3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`
@@ -4300,19 +4412,45 @@ replace it, and once removed it stays removed. A page's version is the library
 revision that published it, so an id never repeats a version, even after a
 removal; the app knows a cached document by its version alone. `buildctl pages skill|init|preview`
 (`bridge/src/page_kit.rs`) gives agents the guide, a starter and a standalone
-preview.
+preview. The `json-editor` template edits a small JSON object and autosaves.
+Its preview uses in-memory sample files that reset on reload.
+
+**A page has the same trust as the agent that made it for project files**
+(#721). Its code lives alongside the app in `.build-pages/<id>/`, tracked
+in Git like any other source. The page tab names the checkout it edits.
+One press on **View code** opens the files in Build's syntax-highlighted
+source viewer, outside the frame. The reader can compare changed files
+with the exact copy published and see that copy even after the folder is
+gone. An older publication with only bundled HTML shows that HTML as code.
+Editing the source takes effect on republishing.
 
 The app asks through three reads. `project.library` lists pages and assets,
 `project.page` answers one page's HTML and `project.asset_read` answers up to
 1 MiB of one version. `project.library_changed` says to read again.
+New publications keep a copy of the manifest and its local files beside
+the versioned HTML. The publisher records the workspace and source it used,
+the project source path when available, and the relative page folder.
+`project.page` returns the saved files and location with the document so
+a cached version keeps its own location while a newer one loads.
 
 `spa/src/core/projectPages/` is the app's side. `records.js` writes answers to
 the cache, `faces.js` turns pages into tabs, and `face.js` mounts one. A page
 runs in the HTML preview shell: a sandboxed frame with an opaque origin and no
 network, storage or navigation. `frame.js` gives it one message port, and
-`methods.js` is everything it can ask: list and preview assets, and, only just
-after the reader presses something on it, open, download, go to the source task
-or open a request. The browser cannot say which frame was pressed, and a page
+`methods.js` defines what it can ask. The additive `window.build.files` API
+reads, lists and writes text and JSON without a permission prompt, file
+allowlist or press. `files.js` supplies the scope for `fs.read`, `fs.tree`,
+`fs.createFile` and `fs.write`. Paths start at the chosen source root.
+When the cached roster confirms the workspace is gone, the app opens a
+fresh frame on the project source. Revisions never cross between checkouts.
+The runtime remembers the revision a page read or saved, plus the JSON
+indentation and line endings. A stale write rejects with `CONFLICT` and
+the latest readable contents. An exclusive create is followed by a
+revision-checked write against the empty file. Files subscriptions and
+successful saves deliver change hints without advancing the page's revision.
+
+The asset methods still list and preview freely. Opening or downloading an
+asset, going to its task and starting a request require a recent press. The browser cannot say which frame was pressed, and a page
 can take the focus for itself, so `pressReporter.js` runs in the page's window
 before the page does and reports real presses on a port the page never holds.
 `pagePresses.js` counts a click or tap there for five seconds, and a key only
@@ -5612,7 +5750,7 @@ decides what belongs in Needs you.
 
 ### Comment read receipts
 
-Wire 3.78.0 (`tasks.commentReads`, #713) adds optional `readers` to
+Wire 3.79.0 (`tasks.commentReads`, #713) adds optional `readers` to
 device comment projections. Each row holds `agent_id`, the saved display
 `name` and a nullable RFC 3339 `read_at`. A new user or agent comment
 captures its task trackers except the author in the comment transaction.
@@ -11307,5 +11445,6 @@ in `spa/test/setup/`. `spa/eslint.config.js` has one rule for `src/`,
 | Change transport or ICE | `bridge/src/rtc.rs`, `bridge/src/rtc/policy.rs`, `spa/src/core/peerLink.js`, `spa/src/connection.js` |
 | Trace an upload refused with `overloaded` | the bridge log line `http_admission_refused` from `bridge/src/http/runtime/admission.rs`; the limits and the large-call wait in `bridge/src/http/limits.rs`; the disconnect watch in `bridge/src/http/listener/peer_close.rs`; the SPA order and resend in `spa/src/core/httpLargeCalls.js` |
 | Trace terminal WSS admission or output | `bridge/src/http/runtime/terminal_tickets.rs`, `bridge/src/http/runtime/terminal.rs` and `terminal/`, `bridge/src/http/terminal_upgrade.rs`, `bridge/src/http/listener/write_progress.rs`, `bridge/src/execution/session/snapshots.rs` and the [v1 fixture](fixtures/api/http/terminal-websocket-v1.json) |
+| Measure how useful voice is, or compare two versions of it | `scripts/voice-evaluation/README.md`: requests in `cases/`, asked through the real app and bridge with a made-up account; scored in `scoring.py` |
 | Trace voice in the desktop app | `spa/src/core/httpDesktopVoice.js`, `spa/src/core/voiceAgent/wss.js`, `desktop/src/preload.cjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/bridge-http-voice.mjs`; the real-app run is under Terminal WSS qualification in `scripts/bridge-http-qualification/README.md` |
 | Trace terminal selection, pane recovery or native retirement | `spa/src/core/httpSession.js`, `spa/src/core/terminalPeerLinks.js`, `spa/src/terminal/webSocketSession.js`, `spa/src/terminal/webSocketBinding.js`, `spa/src/core/terminalWebSocket.js`, `desktop/src/bridge-http-terminal.mjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/main.mjs` |

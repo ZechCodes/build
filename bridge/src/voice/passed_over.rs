@@ -133,6 +133,11 @@ impl PassedOver {
         self.precedes_update
     }
 
+    /// The next reply comes because the model was asked for one.
+    pub(super) fn is_requested(&self) -> bool {
+        self.requested
+    }
+
     pub(super) fn awaits_results(&self) -> bool {
         self.awaits_results
     }

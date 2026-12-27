@@ -5,12 +5,13 @@ export const VOICE_TOOLS_CAPABILITY = "voice.tools.v1";
 export const VOICE_ANNOUNCEMENTS_CAPABILITY = "voice.announcements.v1";
 export const VOICE_CONTEXT_CAPABILITY = "voice.context.v1";
 export const VOICE_NOTICES_CAPABILITY = "voice.notices.v1";
+export const VOICE_CLOCK_CAPABILITY = "voice.clock.v1";
 export const VOICE_PROTOCOL = "build.voice.v1";
 
 /** The options a bridge may offer beside voice itself, by the name each has here. */
 const OPTIONAL_CAPABILITIES = {
   tools: VOICE_TOOLS_CAPABILITY, announcements: VOICE_ANNOUNCEMENTS_CAPABILITY, context: VOICE_CONTEXT_CAPABILITY,
-  notices: VOICE_NOTICES_CAPABILITY,
+  notices: VOICE_NOTICES_CAPABILITY, clock: VOICE_CLOCK_CAPABILITY,
 };
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
@@ -39,9 +40,10 @@ function voiceGreetingSupport(greeting) {
  * The starting map explains the tools' answers, so it never goes without them. */
 export function supportedVoice(support, { tools, startingMap }) {
   const offered = support?.tools && tools?.length ? tools : undefined;
+  const has = (option) => support?.[option] === true;
   return {
-    controls: support?.controls === 2, announcements: support?.announcements === true,
-    notices: support?.notices === true, tools: offered,
+    controls: support?.controls === 2, announcements: has("announcements"), notices: has("notices"), clock: has("clock"),
+    tools: offered,
     startingMap: offered && support.context ? startingMap : undefined,
   };
 }

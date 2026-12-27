@@ -171,7 +171,11 @@ export async function provider(index) {
     return JSON.parse(await readFile(runDir + "/voice-provider.json", "utf8"))[index];
   } catch (error) {
     // The other process may be part way through rewriting the file.
-    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    if (error instanceof SyntaxError) {
+      await sleep(5);
+      return provider(index);
+    }
+    if (error.code !== "ENOENT") throw error;
     return { heardBlocks: 0, playedMs: [] };
   }
 }

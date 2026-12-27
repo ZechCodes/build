@@ -9,7 +9,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.78.0",
+    "api_version": "3.80.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -577,7 +577,7 @@
     ]
   },
   "comment_reads": {
-    "since": "3.78.0",
+    "since": "3.79.0",
     "capabilities": [
       "tasks.commentReads"
     ]

@@ -27,7 +27,10 @@ function servePort(port, answer) {
     try {
       port.postMessage({ id: data.id, result: await answer(data.method, data.params) });
     } catch (error) {
-      port.postMessage({ id: data.id, error: error?.message || "Build could not do that." });
+      const reply = { id: data.id, error: error?.message || "Build could not do that." };
+      if (error?.code === "NOT_FOUND") reply.code = error.code;
+      if (error?.code === "CONFLICT") Object.assign(reply, { code: error.code, current: error.current });
+      port.postMessage(reply);
     }
   };
 }

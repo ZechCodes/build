@@ -18,7 +18,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 });
 
 export const VOICE_TOOLS = Object.freeze([
-  tool("get_context", "What is open on screen now: project, workspace, task, and the agent whose chat is open, with IDs."),
+  tool("get_context", "What is open on screen now: project, workspace, task, and the agent whose chat is open, with IDs. Also the page in the workspace area and the questions the user can see."),
   tool("list_devices", "List the user's devices, the computers that run Build.", { offset }),
   tool("list_environments", "List environments and the device each is on.", { device, offset }),
   tool("list_projects", "List projects and the environment and device each is in.", { query, device, environment, offset }),

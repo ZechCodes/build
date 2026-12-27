@@ -19,23 +19,24 @@ const baseCapabilitiesFingerprint = ["c4d54251", "4aea9f2e", "6fe57678", "b2cb6f
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
 // count, never every same-valued string in a file or namespace. Changed uses
 // must be reviewed, and direct RPC arguments always remain consumers.
-// #410: what a sandboxed page may ask the app, over its own port. None is a bridge method.
-const PAGE_METHODS = ["fa446acc", "da71518e", "c7846c69", "c6d3a10a", "edc611fa", "3d836d5c", "60a2f623", "53cd6d01"].join("");
+// #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
+const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
   // #689: the feature capability beside the four actual RPC methods.
   "core/transcriptionSettings.js": [
     ["transcription.live","LIVE_TRANSCRIPTION = [ [\"transcription.live\"] , \"transcription.live_start\" ,","41a571bee1e5f1417ff2c963f8784b7076bf4831f171afbac844a26870427535"],
   ],
-  // #1888, #1890, #1893, #1941 and #1969: Voice greeting capabilities and WebSocket subprotocol.
+  // #1888, #1890, #1893, #1941, #1969 and #2002: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
     ["voice.tools.v1","const VOICE_TOOLS_CAPABILITY = [\"voice.tools.v1\"] ; export const","c8d680f2ee4dc55baa9c054d7f0b26dd52cea564d2777f7a28d250fe77dba697"],
     ["voice.announcements.v1","const VOICE_ANNOUNCEMENTS_CAPABILITY = [\"voice.announcements.v1\"] ; export const","b8e5409a609503fa33b98443cbed3595dc0b935636373bc6cad53ab5a2a64b25"],
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
     ["voice.notices.v1","const VOICE_NOTICES_CAPABILITY = [\"voice.notices.v1\"] ; export const","3e3d13fb2864b8f2f100579c39ffc11798f8512866b4c39e72646eb05a6d143c"],
+    ["voice.clock.v1","const VOICE_CLOCK_CAPABILITY = [\"voice.clock.v1\"] ; export const","2dae47dfba386d7c6f5b2223be14c7a40d87991a4b3e46dc975ea04d2be71349"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891, #1893, #1941, #1968 and #1969: Media, control, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893, #1941, #1968, #1969 and #2002: Media, control, clock, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
@@ -44,13 +45,17 @@ const metadataUses = {
     ["build.resumed","; } , [\"build.resumed\"] ( frame )","c2cdb1402c11f69f2f91f09905711ab53cdbdb0b1b45af51f840553d55f1f91b"],
     ["build.speech_ignored","; } , [\"build.speech_ignored\"] ( frame )","f4218d89452022760167e39c97d3f4f27c4bef588e0db7b0326fb939900774da"],
     ["build.speech_resumed","; } , [\"build.speech_resumed\"] ( frame )","088a6f6e5b0cd71196f6d32e5faef5c59e1f9853c845cc88eae68178e201fa1d"],
-    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start :","011faf97e856b7009647e3c16661e4aaea725a415ff8d63ce24795616d4fbb3f"],
-    ["build.input_gate","{ kind : [\"build.input_gate\"] , open }","b533d6fea875eb13587d83b92e80719835f439e013b5da94a5288b6fd4c0ee8f"],
+    ["build.speech_missed","; } , [\"build.speech_missed\"] ( frame )","1650cd186e721635530d00ada4507c728de0db8ca5d2d5ce1c2530766d99577d"],
+    ["build.clock","; } , [\"build.clock\"] ( frame ,","d9bb6dd2157b65fc6f38a8e84203f1163be018213e7f40b6e86def2a18841993"],
+    ["build.clock","{ kind : [\"build.clock\"] , id :","553a19e91e3a92e2c33560f97e4eaaa380e288cb4df6be194778451eb99c315f"],
+    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start ,","6eb312ac076f1642a0cf5d19575199e841d94054922d31a0cad345291c88aa5e"],
+    ["build.input_gate","{ kind : [\"build.input_gate\"] , open ,","3f14d03d1a92ed0a0c7fc18bdd74f2663f9f02ee78166a62383de809e1786eee"],
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
-    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","84e1189571d320546618d2ca97f008474d3674ca07153d35044b443edc032d12"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","17a176801fe5e03b31f22d57f943cbc6497ff2630f7fa4ebadab35d2859fd2dd"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
+    ["build.clock","{ kind : [\"build.clock\"] , id :","76d20fe96f067b95b5081945d2b09e12171556364d4117b660c8bb236ce0c501"],
     ["build.notices","{ kind : [\"build.notices\"] } ) ;","2dff3c036171b48ad24d5b34221c7293a5cdbd9210c3b02151eb18f9bbe6b400"],
     ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
   ],
@@ -61,8 +66,16 @@ const metadataUses = {
     ["build.results_too_long","const tooLongKind = [\"build.results_too_long\"] ; const invalid","5b84610d5fe4e1b0729074c9cbc0e543ab452278aa4b4515d5375b574e0a992f"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
+  // #721: View code names the HTML file when there is no source list.
+  "core/projectPages/toolbar.js": [
+    ["index.html","{ path : [\"index.html\"] , text :","bdc6bdf7d3ce0aef825f43914129eaf0b0cbc01d776bc1baac5137549bcf5abb"],
+  ],
   "core/projectPages/methods.js": [
-    ["assets.list","( [ [ [\"assets.list\"] , ( )",PAGE_METHODS],
+    ["files.watch","( [ [ [\"files.watch\"] , ( {",PAGE_METHODS],
+    ["files.read","] , [ [\"files.read\"] , ( {",PAGE_METHODS],
+    ["files.write","] , [ [\"files.write\"] , ( {",PAGE_METHODS],
+    ["files.list","] , [ [\"files.list\"] , ( {",PAGE_METHODS],
+    ["assets.list","] , [ [\"assets.list\"] , ( )",PAGE_METHODS],
     ["assets.preview","] , [ [\"assets.preview\"] , onVersion (",PAGE_METHODS],
     ["assets.open","] , [ [\"assets.open\"] , onPress (",PAGE_METHODS],
     ["assets.download","] , [ [\"assets.download\"] , onPress (",PAGE_METHODS],
@@ -697,11 +710,16 @@ const sourceFingerprintParts = {
   // #410: ask() and its support check moved to core/projectRecords.js unchanged.
   "core/projectDetails/records.js": ["56869ed4", "44f7e932", "1d9bbd11", "8a50415c", "5897d3e5", "53c3bd7d", "82cddd93", "e80bbc9c"],
   "core/projectFilesRpc.js": ["e84ae7b7", "ceffb0cc", "7ff4c6cd", "cfc0c05f", "13a0d831", "079f3b3e", "5dae2e56", "ce4686ac"],
+  // #721: the app selects the folder and calls only fs.read, fs.tree, fs.createFile and fs.write.
+  "core/projectPages/files.js": ["787330cb", "7fa3e846", "456c2876", "8cea969c", "de4e6567", "e9f01cde", "41ccbcb2", "99604329"],
   // #410: a page's own API. These names never reach the bridge.
   // #1957: whether the page was pressed is now a question with a later answer; the methods are unchanged.
-  "core/projectPages/methods.js": ["49ecf0ac", "abdd9fa4", "cf845602", "92978809", "0c14360a", "c30b3ed1", "65b9ec1b", "57f7c890"],
+  // #721: the four files.* names are local to the page port, like assets.* and requests.open.
+  "core/projectPages/methods.js": ["103c9e26", "577f9f74", "9a3198cf", "f66d36fb", "1fe04df8", "0256e834", "cd6b576f", "695a34b8"],
   // #410: reads the library, a page and an asset's bytes through ask(), each method a literal.
   "core/projectPages/records.js": ["2f5a2be8", "51ba75b4", "c4543249", "06049328", "a0506462", "a7e883b6", "3b2feca4", "b7fc07d8"],
+  // #721: the fallback filename is local to View code.
+  "core/projectPages/toolbar.js": ["ee71ded2", "43d1fab2", "ace56f53", "79e9764f", "3b46e3c0", "c9f07fac", "71f6a73a", "e8ba458f"],
   // #410: ask() sends the literal its caller names, once the device is known to have it.
   "core/projectRecords.js": ["0bf30b84", "eb67e94e", "b3d9c716", "719e2c26", "dadbbc6a", "fd16fae0", "8b7db3ce", "a6e04d6b"],
   "core/projectTerminalRpc.js": ["b391c6dc", "aa385e26", "aadfb8b8", "f6ef5cc9", "9a8e7a79", "d9d757bb", "cdd1356c", "867cadea"],
@@ -754,7 +772,8 @@ const sourceFingerprintParts = {
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
   // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
-  "core/shell.js": ["c3baece7", "12202f85", "2df83abb", "04f762ac", "bd7e4d3b", "1c7189d9", "b3244c2e", "35716c6e"],
+  // #2023: voice asks how much of the page the console takes, read from the page; no RPC, alias or producer edge changes.
+  "core/shell.js": ["89fe73cd", "24242cb4", "8e2d4088", "8e42e2d5", "16000579", "c90d586b", "6181c3c5", "1bdd3757"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
@@ -778,7 +797,8 @@ const sourceFingerprintParts = {
   // #467: passes the task chat navigate and the device's model catalog reads, as workspaceTasksTab.js does; context.rpc still reaches only the task chat.
   // #448: only the way in from the agents overview is gone; no RPC, alias or producer edge changes.
   // #1994: a file preview closes when another chat opens; no RPC, alias or producer edge changes.
-  "core/conversationHost.js": ["f8a53a11", "929edeec", "87def671", "b520f8d2", "69359c03", "428f6d68", "a6bb93f3", "de003f8a"],
+  // #2023: says which device, task or agent the open chat is, from what it already holds; no RPC, alias or producer edge changes.
+  "core/conversationHost.js": ["e3f4360b", "759c9b5e", "a360d511", "24e3b3ee", "41339d73", "caa7c00a", "ce3dfcc7", "511c1a6e"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
@@ -901,7 +921,8 @@ const sourceFingerprintParts = {
   "core/voiceAgent/browserAccess.js": ["603d05af", "0f24d9a5", "999cad4a", "621fb7df", "1061c784", "c80d1e5c", "33c54c5d", "b862dbe8"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
-  "core/voiceAgent/descriptor.js": ["f6487068", "b2a3273a", "11b30275", "c5b70237", "d4340eeb", "f700a71b", "dee924bf", "adbf38a3"],
+  // #2002: reads whether it takes the page's time; no method.
+  "core/voiceAgent/descriptor.js": ["5da58622", "bf439f52", "b5171c64", "f8a58041", "ae95c031", "03eeb082", "f7c15819", "9cea6bd2"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
@@ -928,18 +949,20 @@ const sourceFingerprintParts = {
   // #1968: an empty list says what was searched; RPC call sites are unchanged.
   // #1976: fits each lookup to the room there is; RPC call sites are unchanged.
   // #1978: requests come from the alert cache where a device keeps one; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["f5390a56", "30d01c5d", "c1e97e6a", "6b21f693", "3681e3ee", "39b9aeb5", "4a30d494", "a074892b"],
+  // #2023: a lookup names the exact thing it is about, and its answer is made anew when given; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["3f254ca9", "5d700f8f", "d2b81a01", "6f33a64b", "d05b4036", "581b274f", "7d590189", "806668c9"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.
-  "core/voiceAgent/toolFrames.js": ["5d894c88", "98d9c0ae", "78dc4013", "e1b0b5d6", "d2bfe20a", "b1310b7e", "a6cef4d9", "612da30b"],
+  "core/voiceAgent/toolFrames.js": ["ef3b0be2", "e7987ee9", "7a4e885d", "d06da5b2", "9562ffaa", "a38b31d5", "6cd4bde2", "bc22d1b2"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
   // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
   // #1969: reports ignored speech and asks for its answer; the ticket resource is unchanged.
   // #1968: ends a turn that reached a request limit; the ticket resource is unchanged.
   // #1976: passes that on; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["0a35eef6", "150c20ba", "8ec8bc25", "d123567b", "709b6d0c", "f07890f1", "59d9fbb0", "9c53d22a"],
+  // #2002: says when sound was recorded; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["0e9fa930", "1471ed28", "c21c9449", "d97ec170", "d6e0bd30", "90a73f62", "8576ddba", "fefd2048"],
   "core/watchedTaskFollower.js": ["db73789b", "c8ae23ea", "27f615a5", "a0b8a844", "ef91c6a4", "67723fa3", "153b849e", "a648b367"],
   // #425: a device that keeps levels shows a note instead of the switch; the existing calls are unchanged.
   // #575: the note names the bell instead of the menu; the calls are unchanged.
@@ -1033,7 +1056,8 @@ const sourceFingerprintParts = {
   // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
   // #402: only the header comment changed.
   // #410: mounts a project page beside its other faces; it sends nothing itself.
-  "views/projectView.js": ["4046d7f1", "16259b9b", "0e453892", "224cbed6", "a8b5738c", "51aa98cd", "0fd00b93", "e9663506"],
+  // #721: the page now receives workspace updates from the feed. RPC calls are unchanged.
+  "views/projectView.js": ["64ea2707", "4fcb7dcf", "dc4d022f", "27b729cb", "126aaff7", "86387525", "bb59247e", "c29c8667"],
   // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   // #425: rows show alert bubbles from the cache; no RPC edge changed.
@@ -1282,6 +1306,12 @@ const dynamicSites = {
     "context . rpc ( method )",
     "context . rpc ( method )",
     "context . rpc ( method )"
+  ],
+  // #721: fileRpc forwards the four literal fs methods above through the folder's device.
+  "core/projectPages/files.js": [
+    "context . rpc ( method )",
+    "fileRpc ( folder . deviceId )",
+    "rpc ( method )"
   ],
   // #410: project.library, project.page and project.asset_read, each named literally.
   "core/projectPages/records.js": [

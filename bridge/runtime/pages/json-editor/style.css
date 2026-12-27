@@ -1,0 +1,41 @@
+main { max-width: 620px; margin: clamp(4px, 3vw, 32px) auto; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+h1 { font-size: 22px; font-weight: 650; letter-spacing: -.025em; }
+#path, #status, .swatch code { color: var(--build-muted); }
+#status { flex: none; font-size: 13px; }
+#status.saved { color: var(--build-accent); }
+.saved::before { content: "✓"; margin-right: 5px; }
+#error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0; }
+#error button { flex: none; }
+fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+.field {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px;
+  align-items: center; padding: 14px 0; border-top: 1px solid var(--build-border);
+}
+.field > span { font-weight: 550; }
+.field:has(.list) > span { align-self: start; padding-top: 10px; }
+input, button { min-width: 0; min-height: 44px; }
+input { width: 100%; background: var(--build-surface); }
+input[type="number"] { font-variant-numeric: tabular-nums; }
+input[role="switch"] {
+  appearance: none; width: 46px; margin: 0; padding: 0; border: 0;
+  background: transparent; position: relative; cursor: pointer;
+}
+input[role="switch"]::before, input[role="switch"]::after {
+  content: ""; position: absolute; border-radius: 20px; inset: 9px 0;
+  background: var(--build-muted);
+}
+input[role="switch"]::after { inset: 12px 23px 12px 3px; background: var(--build-bg); }
+input[role="switch"]:checked::before { background: var(--build-accent); }
+input[role="switch"]:checked::after { transform: translateX(20px); background: var(--build-on-accent); }
+.swatch, .item { display: flex; align-items: center; gap: 8px; min-width: 0; }
+input[type="color"] { width: 54px; padding: 1px 5px; cursor: pointer; }
+.list { display: grid; gap: 8px; }
+.list > button { color: var(--build-accent); background: transparent; border-style: dashed; }
+.item button { margin-left: auto; min-width: 44px; padding: 0; font-size: 20px; color: var(--build-muted); }
+button:hover { color: var(--build-accent); border-color: currentColor; }
+@media (max-width: 480px) {
+  .field { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 0; }
+  .field:has(> .swatch, > [role="switch"]) { grid-template-columns: minmax(0, 1fr) auto; }
+  .field:has(.list) > span { padding-top: 0; }
+}

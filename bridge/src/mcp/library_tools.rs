@@ -173,4 +173,12 @@ mod tests {
         }
         assert!(refusal(REMOVE_PAGE, json!({})).contains("page_id is required"));
     }
+
+    #[test]
+    fn pages_are_discoverable_for_project_file_editors() {
+        let tool = publish_page_tool();
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains("edit project files"));
+        assert!(description.contains(".build-pages/"));
+    }
 }

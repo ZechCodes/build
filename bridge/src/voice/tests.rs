@@ -111,7 +111,7 @@ fn persistent_input_flood_exhausts_the_separate_arrival_budget() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn interruption_preserves_the_next_turn_and_restarts_its_pacing() {
+async fn interruption_preserves_the_next_turn_and_its_head_start() {
     let mut output = Output::new();
     output.enqueue(1, 0, &[31; 2 * BLOCK_BYTES]);
     output.enqueue(2, 0, &[32; 2 * BLOCK_BYTES]);
@@ -120,16 +120,13 @@ async fn interruption_preserves_the_next_turn_and_restarts_its_pacing() {
     output.sent(first);
 
     output.discard_through(1);
+    output.page_is_empty();
 
-    tokio::time::advance(Duration::from_millis(42)).await;
     let (sequence, resumed) = output.take().unwrap();
     assert_eq!((sequence, resumed.turn, resumed.start), (1, 2, 0));
     assert_eq!(resumed.pcm, vec![32; BLOCK_BYTES]);
     output.sent(resumed);
-    assert_eq!(
-        output.next_at(),
-        Some(Instant::now() + Duration::from_millis(40))
-    );
+    assert!(output.next_at().is_some_and(|at| at <= Instant::now()));
 
     let (sequence, next) = output.take().unwrap();
     assert_eq!(
@@ -507,9 +504,11 @@ async fn browser_controls_generate_silence_in_bridge_and_cut_to_the_partial_pref
         assert_eq!(mic["audio"], pcm);
 
         send_synthetic_response(&mut provider, 35).await;
-        let reply = browser.next().await.unwrap().unwrap();
-        let reply: Value = serde_json::from_slice(&reply.into_data()).unwrap();
-        assert_eq!(reply["kind"], "response.output_audio.delta");
+        for _ in 0..2 {
+            let reply = browser.next().await.unwrap().unwrap();
+            let reply: Value = serde_json::from_slice(&reply.into_data()).unwrap();
+            assert_eq!(reply["kind"], "response.output_audio.delta");
+        }
         browser
             .send(packet(
                 3,

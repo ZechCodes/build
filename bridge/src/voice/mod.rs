@@ -28,6 +28,8 @@ mod missed_speech;
 #[cfg(test)]
 mod own_calls_tests;
 #[cfg(test)]
+mod reply_head_start_tests;
+#[cfg(test)]
 mod result_budget_tests;
 #[cfg(test)]
 mod stalled_replies;
@@ -366,6 +368,7 @@ impl Flow {
                 if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
                     return Err(Failure::Protocol);
                 }
+                self.output.page_is_empty();
                 let said = self.output.said(turn, samples);
                 truncate(peer, input, &cut.interruption, said).await
             }
@@ -653,6 +656,7 @@ impl Flow {
         if turn > sent || samples > self.output.sent_prefix(turn) {
             return Err(Failure::Protocol);
         }
+        self.output.page_is_empty();
         if let Some(active) = provider.interruption_for(turn) {
             let said = self.output.said(turn, samples);
             self.retire(peer, input, active, said).await?;

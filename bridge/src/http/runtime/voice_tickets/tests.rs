@@ -590,10 +590,12 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     );
 
     crate::voice::send_synthetic_response(&mut provider, 97).await;
-    let playback = voice_packet(&mut socket).await;
-    assert_eq!(playback["stream"], stream);
-    assert_eq!(playback["kind"], "response.output_audio.delta");
-    assert_eq!(playback["delta"], STANDARD.encode([97u8; 1920]));
+    for _ in 0..2 {
+        let playback = voice_packet(&mut socket).await;
+        assert_eq!(playback["stream"], stream);
+        assert_eq!(playback["kind"], "response.output_audio.delta");
+        assert_eq!(playback["delta"], STANDARD.encode([97u8; 1920]));
+    }
 
     let narrowed = bridge.patch(&owner, "read").await;
     assert_eq!(narrowed.status(), StatusCode::OK);

@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Duration};
 
 use tokio::time::Instant;
 
@@ -12,6 +12,11 @@ const QUEUE_BLOCKS: usize = 24;
 const KEPT_BLOCKS: usize = 12;
 /// The page is never this many gaps behind what it was sent.
 const GAPS: usize = 16;
+/// How far ahead of playing speed a reply is sent, so that sound which arrives
+/// unevenly leaves no gap. The page can hold more than twice this.
+const HEAD_START_BLOCKS: u32 = 5;
+/// What may still be unplayed when one more block is sent.
+const LEAD: Duration = BLOCK_PERIOD.saturating_mul(HEAD_START_BLOCKS - 1);
 
 pub(super) struct Block {
     pub(super) turn: u64,
@@ -23,7 +28,8 @@ pub(super) struct Block {
 pub(super) struct Output {
     pending: VecDeque<Block>,
     next: u64,
-    pace: Instant,
+    /// When everything sent has been played, if each block is played on arrival.
+    played_at: Instant,
     /// The latest turn sent, and how much of it.
     last_sent: Option<(u64, u64)>,
     /// Where sound of that turn was left out: its place in what was sent, and
@@ -36,7 +42,7 @@ impl Output {
         Self {
             pending: VecDeque::with_capacity(QUEUE_BLOCKS),
             next: 0,
-            pace: Instant::now(),
+            played_at: Instant::now(),
             last_sent: None,
             gaps: VecDeque::new(),
         }
@@ -57,7 +63,7 @@ impl Output {
     }
 
     pub(super) fn next_at(&self) -> Option<Instant> {
-        (!self.pending.is_empty()).then_some(self.pace)
+        (!self.pending.is_empty()).then(|| self.played_at - LEAD)
     }
 
     pub(super) fn take(&mut self) -> Option<(u64, Block)> {
@@ -68,13 +74,8 @@ impl Output {
         self.next += 1;
         let now = Instant::now();
         let new_turn = self.last_sent.is_some_and(|(turn, _)| turn != block.turn);
-        // Keep small delays from accumulating within a reply. Anchor a new
-        // turn or a missed slot to the completed send.
-        self.pace = if new_turn || now.duration_since(self.pace) >= BLOCK_PERIOD {
-            now + BLOCK_PERIOD
-        } else {
-            self.pace + BLOCK_PERIOD
-        };
+        // Time in which nothing was left to play is not made up for.
+        self.played_at = self.played_at.max(now) + BLOCK_PERIOD;
         if new_turn {
             self.gaps.clear();
         }
@@ -115,6 +116,11 @@ impl Output {
             .map_or(self.sent_turn(), |block| block.turn)
     }
 
+    /// The page has thrown away what it had not played.
+    pub(super) fn page_is_empty(&mut self) {
+        self.played_at = Instant::now();
+    }
+
     pub(super) fn discard_through(&mut self, turn: u64) {
         self.pending.retain(|block| block.turn > turn);
     }
@@ -124,7 +130,6 @@ impl Output {
 mod tests {
     use super::*;
     use crate::voice::wire::BLOCK_SAMPLES;
-    use std::time::Duration;
     use tokio::time::advance;
 
     #[tokio::test(start_paused = true)]
@@ -153,7 +158,7 @@ mod tests {
             // A late wakeup on every send, while provider arrivals keep their
             // own real-time clock after the initial lead-in.
             let wake = output.next_at().expect("a queued audio block") + late;
-            advance(wake.duration_since(Instant::now())).await;
+            advance(wake.saturating_duration_since(Instant::now())).await;
             while arrived < BLOCKS && next_delta <= Instant::now() {
                 enqueue(&mut output, arrived);
                 arrived += DELTA_BLOCKS;
@@ -168,22 +173,89 @@ mod tests {
         }
         assert_eq!(arrived, BLOCKS);
         assert_eq!(output.next_at(), None);
-        assert_eq!(Instant::now() - started, BLOCK_PERIOD * (BLOCKS - 1) + late);
+        let at_playing_speed = BLOCKS - HEAD_START_BLOCKS;
+        assert_eq!(
+            Instant::now() - started,
+            BLOCK_PERIOD * at_playing_speed + late
+        );
+    }
+
+    /// Queue this many blocks of a turn, all of it that waits.
+    fn queue(output: &mut Output, turn: u64, blocks: usize) {
+        output.enqueue(turn, 0, &vec![turn as u8; blocks * BLOCK_BYTES]);
+    }
+
+    /// Send whatever is due at this moment, and count it.
+    fn send_due(output: &mut Output) -> usize {
+        let due = |output: &Output| output.next_at().is_some_and(|at| at <= Instant::now());
+        let mut sent = 0;
+        while due(output) {
+            send_next(output);
+            sent += 1;
+        }
+        sent
     }
 
     #[tokio::test(start_paused = true)]
-    async fn restarts_pacing_after_a_stall_without_a_catch_up_burst() {
+    async fn a_reply_starts_with_its_first_200_ms_at_once_and_goes_on_at_playing_speed() {
         let mut output = Output::new();
-        output.enqueue(1, 0, &[0; BLOCK_BYTES * 3]);
-        let (_, block) = output.take().unwrap();
-        output.sent(block);
+        queue(&mut output, 1, 20);
+        assert_eq!(send_due(&mut output), 5);
+        for _ in 5..20 {
+            assert_eq!(output.next_at(), Some(Instant::now() + BLOCK_PERIOD));
+            advance(BLOCK_PERIOD).await;
+            assert_eq!(send_due(&mut output), 1);
+        }
+    }
 
-        advance(Duration::from_millis(300)).await;
-        let (id, block) = output.take().unwrap();
-        assert_eq!(id, 1);
-        output.sent(block);
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_inside_a_reply_builds_up_no_more_than_200_ms() {
+        for pause in [100, 200, 1_000, 60_000] {
+            let mut output = Output::new();
+            queue(&mut output, 1, 5);
+            assert_eq!(send_due(&mut output), 5);
+            advance(Duration::from_millis(pause)).await;
+            let played = usize::try_from(pause / 40).unwrap().min(5);
+            output.enqueue(1, 5 * BLOCK_SAMPLES as u64, &[1; 20 * BLOCK_BYTES]);
+            assert_eq!(send_due(&mut output), played, "after {pause} ms");
+        }
+    }
 
-        assert_eq!(output.next_at(), Some(Instant::now() + BLOCK_PERIOD));
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_that_follows_at_once_does_not_add_to_what_the_page_still_has_to_play() {
+        let mut output = Output::new();
+        queue(&mut output, 1, 5);
+        assert_eq!(send_due(&mut output), 5);
+        queue(&mut output, 2, 12);
+        assert_eq!(send_due(&mut output), 0);
+        advance(BLOCK_PERIOD * 3).await;
+        assert_eq!(send_due(&mut output), 3);
+        advance(Duration::from_secs(1)).await;
+        assert_eq!(send_due(&mut output), 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_reply_after_an_interruption_gets_its_own_head_start() {
+        let mut output = Output::new();
+        queue(&mut output, 1, 12);
+        assert_eq!(send_due(&mut output), 5);
+        output.discard_through(1);
+        output.page_is_empty();
+        queue(&mut output, 2, 12);
+        assert_eq!(send_due(&mut output), 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_stall_no_more_than_the_head_start_is_sent_at_once() {
+        for stall in [300, 480, 2_000] {
+            let mut output = Output::new();
+            queue(&mut output, 1, 24);
+            assert_eq!(send_due(&mut output), 5);
+            let (_, in_flight) = output.take().unwrap();
+            advance(Duration::from_millis(stall)).await;
+            output.sent(in_flight);
+            assert_eq!(1 + send_due(&mut output), 5, "after {stall} ms");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -199,7 +271,7 @@ mod tests {
             output.enqueue(1, start * BLOCK_SAMPLES as u64, &[0; 2 * BLOCK_BYTES]);
         }
         assert_eq!(output.pending.len(), 19, "nothing was left out");
-        assert_eq!(output.next_at(), Some(Instant::now() + BLOCK_PERIOD));
+        assert_eq!(1 + send_due(&mut output), 5);
     }
 
     fn send_next(output: &mut Output) -> (u64, u8) {

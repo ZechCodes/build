@@ -158,6 +158,26 @@ impl AppState {
         notices.audience
     }
 
+    fn notice_assignee(
+        &self,
+        task: &Task,
+        notice: &TaskNotice,
+    ) -> Option<crate::tracker::TaskAgentIdentity> {
+        let assignee = notice.assignee.as_ref()?;
+        if let Some(id) = assignee.agent_id() {
+            return task.identities.get(id).cloned();
+        }
+        if !matches!(assignee, crate::tracker::Assignee::ProjectAgent) {
+            return None;
+        }
+        let project = self.project_by_key(&task.project_path)?;
+        let owner = self.project_snapshot_conversation_run(&project.id)?;
+        let pin = self.project_pin(&owner)?;
+        let mut identity = self.live_task_identity(pin)?;
+        identity.name = self.agent_name(&owner, pin);
+        Some(identity)
+    }
+
     pub(super) fn prepare_tracker_notices(&self, write: &TaskWrite) -> Option<TrackerNotices> {
         let mut readers = self.comment_readers(write, trackers_to_tell(write));
         self.suppress_author_verdict_notice(write, &mut readers.told);
@@ -182,12 +202,7 @@ impl AppState {
             .agent_id()
             .and_then(|id| write.task.identities.get(id))
             .cloned();
-        notice.assignee_identity = notice
-            .assignee
-            .as_ref()
-            .and_then(crate::tracker::Assignee::agent_id)
-            .and_then(|id| write.task.identities.get(id))
-            .cloned();
+        notice.assignee_identity = self.notice_assignee(&write.task, &notice);
         let who = self.actor_words(&write.actor);
         let envelope = notice_envelope(&write.task);
         let holder = write
@@ -327,10 +342,7 @@ impl AppState {
             return None;
         };
         let entity_id = self.entity_of_agent(agent_id)?;
-        self.entity_agents(&entity_id)
-            .ok()?
-            .by_id(agent_id)
-            .and_then(|agent| agent.name.clone())
+        self.agent_name(&entity_id, agent_id)
     }
 
     /// Who a notice says did it, in the words the conversation uses, and
@@ -923,7 +935,7 @@ fn change_phrase(notice: &TaskNotice, holds_it: bool) -> String {
             None => "moved".into(),
         },
         "assigned" if holds_it => "assigned to you".into(),
-        "assigned" => match notice.assignee.as_ref().map(assignee_name) {
+        "assigned" => match assignee_name(notice, "the user") {
             Some(to) => format!("assigned to {to}"),
             None => "assigned".into(),
         },
@@ -946,7 +958,7 @@ pub(super) fn reader_line(notice: &TaskNotice, who: &str) -> String {
             Some(to) => format!("Moved to {} by {who}", column_name(to)),
             None => format!("Moved by {who}"),
         },
-        "assigned" => match notice.assignee.as_ref().map(reader_assignee_name) {
+        "assigned" => match assignee_name(notice, "you") {
             Some(to) => format!("Assigned to {to} by {who}"),
             None => format!("Assigned by {who}"),
         },
@@ -970,20 +982,16 @@ fn column_name(slug: &str) -> &str {
         .unwrap_or(slug)
 }
 
-/// Who got it, to the person whose inbox it is: themselves, said as "you".
-fn reader_assignee_name(assignee: &crate::tracker::Assignee) -> String {
-    match assignee {
-        crate::tracker::Assignee::User => "you".to_string(),
-        other => assignee_name(other),
-    }
-}
-
-fn assignee_name(assignee: &crate::tracker::Assignee) -> String {
-    match assignee {
-        crate::tracker::Assignee::User => "the user".to_string(),
-        crate::tracker::Assignee::ProjectAgent => "the project's agent".to_string(),
-        crate::tracker::Assignee::Agent { agent_id } => agent_id.clone(),
-    }
+fn assignee_name<'a>(notice: &'a TaskNotice, user: &'a str) -> Option<&'a str> {
+    Some(match notice.assignee.as_ref()? {
+        crate::tracker::Assignee::User => user,
+        crate::tracker::Assignee::ProjectAgent => notice
+            .assignee_identity
+            .as_ref()
+            .and_then(|pin| pin.name.as_deref())
+            .unwrap_or("the project's agent"),
+        crate::tracker::Assignee::Agent { agent_id } => agent_id,
+    })
 }
 
 #[cfg(test)]
@@ -1212,6 +1220,26 @@ mod tests {
             "2026-09-20T15:01:00Z",
         );
         assert!(notice_of(&write, None).is_none());
+    }
+
+    #[test]
+    fn a_project_assignment_names_the_coordinator_to_other_readers() {
+        let mut write = write_by(Actor::User);
+        write.task.assignee = Some(crate::tracker::Assignee::ProjectAgent);
+        write.event(
+            &Actor::User,
+            TaskEventKind::Assigned,
+            json!({ "assignee": { "kind": "project_agent" } }),
+            "2026-09-20T15:01:00Z",
+        );
+        let mut notice = notice_of(&write, None).unwrap();
+        let mut pin = super::super::read_identities::unknown_identity("project-pin");
+        pin.project_role = Some(crate::project_roster::ProjectRole::Coordinator);
+        pin.name = Some("Build Bot".into());
+        notice.assignee_identity = Some(pin);
+        assert_eq!(reader_line(&notice, "you"), "Assigned to Build Bot by you");
+        assert_eq!(change_phrase(&notice, false), "assigned to Build Bot");
+        assert_eq!(change_phrase(&notice, true), "assigned to you");
     }
 
     /// An assignment names who got it — and tells the one who got it that they

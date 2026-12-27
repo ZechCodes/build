@@ -1,5 +1,6 @@
 // What voice is given of one task: the requests waiting on the user in full,
 // then as much of its description and latest comments as still fits.
+import { voiceRowName } from "./voiceRows.js";
 import { displayText } from "./displayText.js";
 import { ANSWER_BYTES, leftOut, mostThatFit } from "./listAnswers.js";
 import { commentIn, threadMessage, taskDetail } from "./dataReads.js";
@@ -45,7 +46,7 @@ export async function chatRequestReading(row, ids, lifetime, commit) {
   const cut = notesOnCut([known]).join(" ");
   return (limit) => mostThatFit([{ id: ids.of(row), ...wholeRequest(known) }], (requests) => {
     const { note } = requests.length ? { note: cut } : leftOut(1);
-    return { status: "looked_up", agent: displayText(row.spokenName ?? row.name), requests, ...(note && { note }) };
+    return { status: "looked_up", agent: voiceRowName(row), requests, ...(note && { note }) };
   }, limit);
 }
 

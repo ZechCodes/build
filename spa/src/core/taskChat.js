@@ -154,7 +154,7 @@ export function mountTaskChat(host, options) {
       deviceId: state.deviceId, projectId: state.projectId, domId,
       projectName: projectName(feed, state.projectKey), projectBadge: projectBadgeAt(feed, state.projectKey),
       deviceName: projectDeviceName(state, App.devices),
-      agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
+      agentGroups: groups, agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       replyIndex: commentReplyIndex(state.rows), canSeekComment: Boolean(state.cursor),
       taskFinished: isFinished(state.task), readOnly: readOnly(),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,

@@ -1,6 +1,15 @@
 // Complete cached project rosters replace the legacy pinned-only owner rows.
 // Workspace rows retain their own agents and residence.
+import { projectPin } from "./projectPin.js";
 import { entityIdOf } from "./entityId.js";
+
+/** A complete roster takes precedence over the older pinned-only row. */
+export function cachedProjectPin(project, items = []) {
+  const owner = entityIdOf(project);
+  const row = project?.projectRoster || (owner && items.find(item =>
+    item.projectKey === project.projectKey && entityIdOf(item) === owner));
+  return projectPin(row?.agents || [], row?.pinned_agent_id);
+}
 
 const matchesOwner = (row, project) => entityIdOf(row) === project.projectRoster.entity_id
   && (row.projectKey && project.projectKey

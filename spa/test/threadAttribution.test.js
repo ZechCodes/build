@@ -226,6 +226,7 @@ const USER_MESSAGE_HTML = `<section class="review-thread pane-col">
     <span class="thread-avatar chat-avatar is-user" aria-hidden="true">${ICON_USER}</span>
     <header class="chat-msg-head"><span class="chat-author">You</span></header>
     <div class="thread-comment-card">
+      ${"" /* empty reply slot */}
       
       
       
@@ -497,4 +498,15 @@ describe("a notice Build wrote", () => {
     expect(document.querySelector(".thread-from-build")).toBeNull();
     expect(document.querySelector(".thread-avatar")).not.toBeNull();
   });
+});
+
+it("names a cached project sender only when its roster identifies the coordinator", () => {
+  const label = (role, name) => {
+    document.body.innerHTML = threadWith({ id: "message-15", role: "user", body: "help", from_agent: PROJECT_SENDER },
+      { agentModels: { [PROJECT_SENDER.id]: { project_role: role, name } } });
+    return document.querySelector(".thread-from-topic").textContent;
+  };
+  expect(label("coordinator")).toBe("build Bot");
+  expect(label("coordinator", "Scout")).toBe("Scout");
+  expect(label("worker")).toBe(PROJECT_SENDER.topic);
 });

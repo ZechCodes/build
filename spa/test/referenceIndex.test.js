@@ -78,7 +78,7 @@ describe("what the index answers", () => {
   });
 
   it("finds the project's own agent on the reader's project page", () => {
-    expect(at().agent("project-01M2")).toMatchObject({ projectId: "proj-1", agentId: "project-01M2", name: "Build agent" });
+    expect(at().agent("project-01M2")).toMatchObject({ projectId: "proj-1", agentId: "project-01M2", name: "Build Bot" });
   });
 
   it("finds a task in the reader's project", () => {

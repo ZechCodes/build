@@ -859,9 +859,10 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         return "unopened" if D.OPENS.match(r.text) and not asks else None
 
     def not_to_say(self, r, sentence):
-        """Why a sentence is kept back: it says that something was done that wasn't, or gives up too early."""
+        """Why a sentence is kept back: it says that something was done that wasn't, asks for what it was told, or gives up too early."""
         if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
         if self.more_than_true(r, sentence): return "claimed"
+        if self.asks_whether(r, sentence): return "unsent"
         if not self.did_change(r) and not r.by_app and D.claims(sentence) and (
                 D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         if self.unclear.one_too_many(r, sentence): return "asked_again"

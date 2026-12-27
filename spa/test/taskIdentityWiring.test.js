@@ -136,7 +136,7 @@ describe("bridge identity through the task cache", () => {
     const timeline = [{ type: "comment", id: "tc-project", author: task.assignee, body: "Ready.", created_at: "2026-09-19T10:12:00Z" }];
     await writeTaskRecord(DEVICE, PROJECT, answer.params.task_id, taskRecord(task, timeline));
     const host = await renderCached({ workspaces: [workspace], projects: [project] });
-    expect(host.querySelector(".task-comment .task-entry-head a").textContent).toBe("Build");
+    expect(host.querySelector(".task-comment .task-entry-head a").textContent).toBe("Build Bot");
     expect(host.querySelector(".task-comment .task-entry-head a").getAttribute("href")).toContain("/project/proj-1");
     expect(host.querySelector('.task-comment .task-avatar [data-harness-icon="project"] .identity-badge')).not.toBeNull();
   });
@@ -151,7 +151,7 @@ describe("bridge identity through the task cache", () => {
       { type: "comment", id: "tc-project-gone", author: agent, body: "Ready.", created_at: "2026-09-19T10:12:00Z" },
     ]));
     const host = await renderCached();
-    expect(host.querySelector(".task-comment .task-entry-head strong").textContent).toBe("Build");
+    expect(host.querySelector(".task-comment .task-entry-head strong").textContent).toBe("Build Bot");
     expect(host.querySelector(".task-comment .task-entry-head a")).toBeNull();
     expect(host.querySelector(".task-assignee-current a")).toBeNull();
   });

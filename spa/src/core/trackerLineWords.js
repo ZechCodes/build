@@ -173,7 +173,7 @@ function taggedActorName(actor, reading) {
   if (Object.hasOwn(FIXED_ACTOR_NAMES, actor.kind)) return FIXED_ACTOR_NAMES[actor.kind];
   if (actor.kind !== "agent") return String(actor.kind || "");
   const id = String(actor.agent_id || "");
-  const known = { ...reading, identities: actorIdentities(actor, identities) };
+  const known = { ...reading, projectName: actor.projectName || reading.projectName, identities: actorIdentities(actor, identities) };
   return isProjectActor(actor, known) ? coordinatorLabel(id, known)
     : agentName(id, agentLabels, known.identities);
 }

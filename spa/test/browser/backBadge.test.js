@@ -21,7 +21,7 @@ function installBadgeProbe(selector) {
   const effects = () => button().getAnimations({ subtree: true });
   const arm = () => button().querySelector(".back-badge-arm");
   window.__badge = {
-    publish: (count) => window.__layoutModules.attention.publishUnreadConversations(count),
+    publish: (count, alerts) => window.__layoutModules.attention.publishUnreadConversations(count, alerts),
     read: () => ({ arm: { width: parseFloat(getComputedStyle(arm()).width), height: parseFloat(getComputedStyle(arm()).height) },
       number: button().querySelector(".back-badge-number").textContent,
       opacity: Number(getComputedStyle(button().querySelector(".back-badge-number")).opacity),
@@ -40,9 +40,11 @@ async function openChat(page, basePath, options = {}) {
   await page.evaluate(installBadgeProbe, BACK);
 }
 
-const settledAt = (page, count) => page.evaluate((count) => {
+const settledAt = (page, count) => page.evaluate(async (count) => {
   window.__badge.publish(count);
+  await new Promise(requestAnimationFrame);
   window.__badge.finish();
+  await new Promise(requestAnimationFrame);
 }, count);
 
 describe.each(SIZES)("the Back badge on a %s", (_name, size) => {
@@ -54,11 +56,11 @@ describe.each(SIZES)("the Back badge on a %s", (_name, size) => {
         const { publish, read, frame, hold, finish } = window.__badge;
         const step = () => ({ ...read(), frame: frame() });
         const chevron = step();
-        publish(1); hold(140); const opening = step();
+        publish(1); hold(95); const opening = step();
         finish(); const one = step();
         publish(99); finish(); const most = step();
         publish(100); const over = step();
-        publish(0); hold(140); const closing = step();
+        publish(0); hold(95); const closing = step();
         finish(); const again = step();
         return { chevron, opening, one, most, over, closing, again };
       });
@@ -73,7 +75,7 @@ describe.each(SIZES)("the Back badge on a %s", (_name, size) => {
       expect(seen.one).toMatchObject({ arm: { width: 18, height: 18 }, number: "1", opacity: 1 });
       expect(seen.most).toMatchObject({ arm: { width: 22, height: 18 }, number: "99", opacity: 1 });
       expect(seen.over).toMatchObject({ number: "99", moving: 0, label: "Back to Inbox, 100 unread conversations" });
-      expect(seen.closing.number).toBe("99");
+      expect(seen.closing.label).toBe("Back to Inbox");
       expect(seen.again.arm).toEqual(seen.chevron.arm);
       for (const step of Object.values(seen)) expect(step.frame).toEqual(seen.chevron.frame);
       // The widest bubble stays inside the button.
@@ -125,15 +127,97 @@ describe.each(SIZES)("the Back badge on a %s", (_name, size) => {
   });
 });
 
+it("fits a mark and two digits at 320px, widening and blending in place", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath);
+    await settledAt(page, 0);
+    const seen = await page.evaluate((selector) => {
+      const { publish, read, frame, hold, finish } = window.__badge;
+      const button = document.querySelector(selector);
+      function step() {
+        const arm = button.querySelector(".back-badge-arm");
+        const { left, right } = arm.getBoundingClientRect();
+        const halves = [...button.querySelectorAll(".back-badge-number > span")];
+        const fits = halves.length === 2 && halves.every((part) => {
+          const bounds = part.getBoundingClientRect();
+          return bounds.left >= left && bounds.right <= right && bounds.width > 0;
+        });
+        return { ...read(), fits, frame: frame(), fill: getComputedStyle(arm).backgroundColor };
+      }
+      publish(0, { asks: 1, updates: 1 }); finish(); const ask = step();
+      publish(111, { asks: 1, updates: 1 }); hold(40); const growing = step();
+      finish(); const both = step();
+      publish(111, { asks: 0, updates: 1 }); hold(40); const blending = step();
+      finish(); const update = step();
+      publish(111); finish(); const unread = step();
+      return { ask, growing, both, blending, update, unread };
+    }, BACK);
+    expect(seen.ask.number).toBe("?");
+    expect(seen.growing.arm.width).toBeGreaterThan(seen.ask.arm.width);
+    expect(seen.growing.arm.width).toBeLessThan(seen.both.arm.width);
+    expect(seen.both.number).toBe("?99");
+    expect(seen.both.arm.width).toBeLessThanOrEqual(seen.both.frame.button.width);
+    expect(seen.update.number).toBe("!99");
+    expect(seen.both.fits && seen.update.fits).toBe(true);
+    expect(seen.unread.number).toBe("99");
+    expect(new Set([seen.ask.fill, seen.blending.fill, seen.update.fill, seen.unread.fill]).size).toBe(4);
+    for (const step of Object.values(seen)) expect(step.frame).toEqual(seen.ask.frame);
+  }, { width: 320, height: 640, hasTouch: true });
+});
+
+it("slides a number into the mark and keeps the same control through a mid-change clear", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath);
+    const result = await page.evaluate(async (selector) => {
+      document.documentElement.style.setProperty("--motion-panel", "1000ms");
+      const { publish, finish, hold } = window.__badge;
+      const pill = document.querySelector(selector).querySelector(".back-badge-number");
+      const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      publish(0, { asks: 1 });
+      await frame();
+      finish();
+      await frame();
+      publish(8, { asks: 1 });
+      await frame();
+      hold(300);
+      const opacity = Number(getComputedStyle(pill.lastElementChild).opacity);
+      publish(0);
+      await frame();
+      finish();
+      await frame();
+      publish(9);
+      return { opacity, connected: pill.isConnected, number: pill.textContent };
+    }, BACK);
+    expect(result.opacity).toBeGreaterThan(0);
+    expect(result.opacity).toBeLessThan(1);
+    expect(result).toMatchObject({ connected: true, number: "9" });
+  });
+});
+
+it("settles the chevron without motion while the conversation is off screen", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath);
+    await settledAt(page, 0);
+    await page.locator(BACK).click();
+    await page.locator(BACK).waitFor({ state: "hidden" });
+    const hidden = await page.evaluate(() => {
+      window.__badge.publish(12, { asks: 1 });
+      return window.__badge.read();
+    });
+    expect(hidden).toMatchObject({ moving: 0, number: "?12", arm: { width: 28 } });
+  });
+});
+
 it("changes at once with reduced motion", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { motion: "reduce" });
-    const steps = await page.evaluate(() => [0, 5, 0].map((count) => {
-      window.__badge.publish(count);
+    const steps = await page.evaluate(() => [[0], [5], [5, { asks: 1 }], [0, { updates: 1 }], [0]].map(([count, alerts]) => {
+      window.__badge.publish(count, alerts);
       return window.__badge.read();
     }));
-    expect(steps.map((step) => step.moving)).toEqual([0, 0, 0]);
-    expect(steps.map((step) => step.arm.height > 17)).toEqual([false, true, false]);
+    expect(steps.map((step) => step.moving)).toEqual([0, 0, 0, 0, 0]);
+    expect(steps.map((step) => step.arm.height > 17)).toEqual([false, true, true, true, false]);
+    expect(steps.slice(1, 4).map((step) => step.number)).toEqual(["5", "?5", "!"]);
   });
 });
 

@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { paintBackBadges, followBackBadges } from "../src/core/backBadge.js";
 import { inboxBackHtml, projectsBackHtml } from "../src/core/hostedChatHead.js";
+import { taskChatFrameHtml } from "../src/core/taskChatRender.js";
 import { publishUnreadConversations } from "../src/core/inboxAttention.js";
 
 let stop;
@@ -38,6 +39,29 @@ describe("the Back badge", () => {
     expect(back().title).toBe(label);
   });
 
+  it("keeps the open mark beside the same unread count on both Back buttons", () => {
+    const ask = { asks: 1, updates: 2 };
+    publishUnreadConversations(1, ask);
+    expect(shown()).toMatchObject({ text: "?1", label: "Back to Inbox, 1 question, 1 unread conversation" });
+    publishUnreadConversations(0, ask);
+    expect(shown()).toMatchObject({ text: "?", label: "Back to Inbox, 1 question" });
+    publishUnreadConversations(125, { asks: 0, updates: 2 });
+    expect(shown()).toMatchObject({ text: "!99", label: "Back to Inbox, 2 updates, 125 unread conversations" });
+    expect(document.querySelector("[data-projects-back]").title).toBe(shown().label);
+    publishUnreadConversations(125);
+    expect(shown()).toMatchObject({ text: "99", label: "Back to Inbox, 125 unread conversations" });
+  });
+
+  it("builds a new task chat header with current attention for either return path", () => {
+    publishUnreadConversations(4, { asks: 0, updates: 1 });
+    document.querySelector("#host").innerHTML = taskChatFrameHtml({ hosted: true, inputId: "reply" });
+    for (const selector of ["[data-task-chat-back]", "[data-projects-back]"]) {
+      const button = document.querySelector(selector);
+      expect(button.textContent).toBe("!4");
+      expect(button.getAttribute("aria-label")).toBe("Back to Inbox, 1 update, 4 unread conversations");
+    }
+  });
+
   it("changes the standing buttons, both of them, and keeps focus", () => {
     const [button, bubble] = [back(), icon()];
     button.focus();
@@ -49,10 +73,10 @@ describe("the Back badge", () => {
     expect(document.querySelector("[data-projects-back] .back-badge").textContent).toBe("5");
   });
 
-  it("keeps the last number in the bubble while it turns back into the chevron", () => {
+  it("clears the live count when it turns back into the chevron", () => {
     publishUnreadConversations(12);
     publishUnreadConversations(0);
-    expect(shown()).toEqual({ digits: "0", text: "12", label: "Back to Inbox" });
+    expect(shown()).toEqual({ digits: "0", text: "", label: "Back to Inbox" });
     publishUnreadConversations(3);
     expect(shown().text).toBe("3");
   });

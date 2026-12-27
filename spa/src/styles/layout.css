@@ -150,11 +150,10 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
   color:var(--secondary, var(--ink2)); font:inherit; font-size:13px; cursor:pointer; }
 #conversation-host .rail-head:not([data-chat-header]) { padding-inline-start:var(--chat-head-side, 20px); }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-/* On a phone the chevron alone says Back (its name stays on the button). A head
-   that forms its own controls (core/chatHeader.js) lays itself out. */
+/* Keep Back's 28px for a mark and two digits. A head that forms its own
+   controls (core/chatHeader.js) lays itself out. */
 @media (max-width:520px) {
   #conversation-host .rail-head:not([data-chat-header]) { gap:4px; }
-  #conversation-host .rail-head:not([data-chat-header]) > .chat-back { padding-inline:4px; }
 }
 
 /* ---- the layout menu (core/layoutMenu.js) ----

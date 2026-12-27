@@ -19,6 +19,7 @@ from build_side import CHANGES, UNSURE, Side, letters, only_row, places, unknown
 from chosen import Chosen
 from cut_off import cut_off
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
+from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
 from hearing import Hearing
@@ -94,7 +95,7 @@ class Request:
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
         self.clear, self.did = True, False   # The words ask for something, and something was done or looked up for them.
-        self.peak = 0.0             # How loud they were.
+        self.peak, self.loud_before = 0.0, 0.0   # How loud they were, and those before.
         self.tried = False           # Dory has called something other than `say`, readable or not.
         self.screen, self.said, self.just_said = None, "", ""   # What was on screen, and what voice had just said.
         self.to_ask = None           # The question to read out before an answer to it can count.
@@ -129,7 +130,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen):
+class DoryMode(Pointing, Chosen, Doubt):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.helpers = note, helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory([{"role": "system", "content": ""}, *D.SHOWN]), Hearing(helpers)
@@ -137,6 +138,7 @@ class DoryMode(Pointing, Chosen):
         self.voice = Voice(self.line, helpers.speak, note)
         self.begin_pointing()
         self.begin_choosing()
+        self.begin_doubting()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.prefix, self.held, self.talking = "", "", False
@@ -385,7 +387,8 @@ class DoryMode(Pointing, Chosen):
         self.memory.trim()
         self.memory.news(speaking=True)
         r.message = self.memory.request(r.prefix + r.text)
-        r.answers, r.before = self.asked(), old.before if old and old.open else old.text if old else ""
+        r.answers = self.asked()
+        if old: r.before, r.loud_before = old.before if old.open else old.text, self.loud_until(old)
         self.unclear.begin(r)
         self.prefix, self.held, self.current = "", "", r
         r.task = self.start(self.work(r))
@@ -457,6 +460,7 @@ class DoryMode(Pointing, Chosen):
         """The user only asked for silence, to open one thing by its name, or said which one they mean, so Dory needn't be asked."""
         if D.only_stop(r.text): return self.go_quiet(r)
         if r.runs > 1: return self.open_as_well(r)
+        if sent := self.after_reading_back(r): return sent
         if r.back: return self.take_back(r)
         if shown := self.about_screen(r): return shown
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
@@ -746,7 +750,7 @@ class DoryMode(Pointing, Chosen):
             for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.only_the_message): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
-            for put_right in (self.by_screen, self.by_question, self.by_words): put_right(r, call)   # The IDs aren't for Dory.
+            for put_right in (self.by_screen, self.by_question, self.by_words, self.by_loudness): put_right(r, call)   # The IDs aren't for Dory.
         self.memory.calls.append(call)
         reply.lines.append(call.line)
         if call.instead: pass

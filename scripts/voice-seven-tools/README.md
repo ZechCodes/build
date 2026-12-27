@@ -28,7 +28,7 @@ work as they do today.
   what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,
   `cut_off.py` tells whether words stop in the middle of a phrase, `lag.py` watches how far Parakeet is behind, and `line.py`
   is the bridge's side of the conversation. `near.py` holds back a TV or people further off, and `unclear.py` stops voice from
-  asking back again and again.
+  asking back again and again, and `doubt.py` reads back a message that may have come from the TV.
 - `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question
   that is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for. `chosen.py`
   remembers which of several agents with the same name the user meant, and `own_words.py` keeps "I" and "you" in a message as
@@ -60,6 +60,10 @@ the user's loudness, is held back. What stands by itself between two pauses, suc
 the user is comes from the quietest of their last three requests that led to something; until there is one, everything is heard. A TV
 about as loud as the user is still heard. When words make no sense, voice asks once, then says "I didn't catch that." once, then
 stays quiet until something is asked for clearly.
+
+Right after "What should I tell Relay fixer?" any words count as the message. When they are less than half as loud as the user is,
+voice reads them back first ("Should I tell Relay fixer: ...?"), and only a yes sends them. It asks that once. A user who drops
+their voice to half is asked about one time in four, and one who talks as before about one time in 70.
 
 With every request Dory is told what is on the user's screen: the chat, the page and the questions there. It is fetched at the
 first words and waited for 0.2 seconds at most. "This task" goes by its ID. If nothing like it is open, or it changed while the user

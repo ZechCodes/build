@@ -23,6 +23,7 @@ QUIET = .25         # Quiet is below this share of the loudest since the last ga
 BEFORE = 10         # Blocks before a voice that belong to it: the soft beginning of a word...
 AFTER = 15          # ...and the soft end, or a short stop.
 REQUESTS = 3        # The quietest of as many requests is how loud the user is.
+QUIETER = .5        # Words below this share of that may be someone else's. One in 70 of the user's own are, and most of a TV's.
 
 
 def loudness(sound):
@@ -54,6 +55,10 @@ class Near:
     def was_user(self, loud):
         """A request as loud as that was acted on, so it was the user's."""
         if loud: self.requests.append(loud)
+
+    def is_quieter(self, loud, before):
+        """Is it too quiet for the user? `before`: how loud their last words were, as long as nothing has been acted on."""
+        return 0 < loud < QUIETER * (self.usual or before)
 
     def hear(self, sound, alone=True):
         """What Parakeet gets of this sound, and how many seconds ago the user may have made the last of it; None if this isn't the user.

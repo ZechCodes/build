@@ -81,3 +81,32 @@ it("shows one Rift error and lets the user retry from the failed sheet", async (
     expect(await page.evaluate(() => window.__retriedProject)).toBe("project");
   }, {width:390,height:844});
 }, 30_000);
+
+it("opens a completed project directly from the project-only sheet", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await mountLayout(page, '<button id="opener">New project</button>', {basePath});
+    await loadBrowserModules(page, {progress:"src/core/createWorkspaceProgress.js"}, basePath);
+    await page.evaluate(async () => {
+      const {progress} = window.__layoutModules;
+      const row = {
+        operationId:"attempt", state:"succeeded", request:{method:"environment.create_project"},
+        draft:{projectOnly:true,withoutWorkspace:true}, confirmation:{result:{project:{id:"project",name:"Payments"}}},
+      };
+      const dialog = progress.openCreateWorkspaceProgress({
+        operationId:"attempt", deviceId:"test-device", environmentSupport:{createProject:true,projectOnly:true},
+        targetSummary:"Shared sources · Laptop", autoOpenDelay:0,
+        writeOperations:{readOperations:()=>[row],get:async()=>row,subscribe:()=>()=>{}},
+        onOpenProject:({project})=>{window.__openedProject=project.id;},
+      });
+      await dialog.ready;
+    });
+    const dialog = page.getByRole("dialog", {name:"Done", exact:true});
+    const openProject = dialog.getByRole("button", {name:"Open project"});
+    expect(await dialog.getByRole("listitem").allTextContents()).toEqual([expect.stringContaining("Creating project")]);
+    expect(await openProject.evaluate(button => document.activeElement === button)).toBe(true);
+    await openProject.click();
+    await dialog.waitFor({state:"hidden"});
+    expect(await page.evaluate(() => window.__openedProject)).toBe("project");
+  }, {width:390,height:844});
+}, 30_000);

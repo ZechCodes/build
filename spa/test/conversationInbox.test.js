@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { prepareStatusGroups } from "../src/core/inboxFolds.js";
+import { wipeUiRecords } from "../src/core/localUiStore.js";
 import { createConversationInbox } from "../src/core/conversationInbox.js";
 import { liveFeedSnapshot } from "../src/core/feedMerge.js";
 import { chooseKind, chosenLabel, offered, toggleFilter } from "./fixtures/inboxFilterControls.js";
@@ -31,7 +33,9 @@ function mount(options = {}) {
     renderTask: (_, render) => render(), readPass, ...options });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await wipeUiRecords();
+  await prepareStatusGroups();
   document.body.innerHTML = '<div id="inbox-rail"><div id="inbox-header"></div><div id="inbox-list"></div></div>';
   list = document.querySelector("#inbox-list");
   calls = { redraw: vi.fn(), open: vi.fn(), create: vi.fn() };
@@ -51,6 +55,33 @@ it("lists every device's conversations under one header and opens the row that w
   expect(document.querySelector("#group-unread .conversation-context").textContent).toMatch(/^(Build Laptop|Surf Server) · main$/);
   document.querySelector("#group-unread .conversation-row button").click();
   expect(calls.open).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", route: expect.any(Object), deviceId: expect.any(String) }));
+});
+
+const headingFor = (group) => list.querySelector(`[data-inbox-group="${group}"] .conversation-heading`);
+
+it("keeps all groups folded on the next mount", async () => {
+  mount();
+  update();
+  headingFor("unread").click();
+  inbox.dispose();
+  await prepareStatusGroups();
+  mount();
+  update();
+  expect(list.querySelector(".conversation-heading[aria-expanded=true]")).toBeNull();
+});
+
+it("moves an active row into Unread without opening the group", () => {
+  mount();
+  update();
+  headingFor("unread").click();
+  headingFor("idle").click();
+  const activeKey = list.querySelector("#group-idle .conversation-row").dataset.key;
+  const feed = twoDevices();
+  update({ feed, activeKey });
+  feed.items[0].agents[1].unread_count = 1;
+  update({ feed, activeKey });
+  expect(headingFor("unread").getAttribute("aria-label")).toBe("Unread, 3 conversations");
+  expect(headingFor("unread").getAttribute("aria-expanded")).toBe("false");
 });
 
 it("combines the device, project and type filters, counts them, and resets them together", () => {
@@ -253,6 +284,22 @@ describe("tasks grouped by project (#201)", () => {
   const key = (taskId) => `task:${JSON.stringify(["laptop/project-1", taskId])}`;
   const tasks = () => [taskRow("Open task"), taskRow("Done task", { done: true, doneAtMs: NOW - 1000, statusLabel: "Done" }),
     taskRow("Closed task", { closed: true, closedAtMs: NOW - 1000, statusLabel: "Closed" })];
+
+  it("remembers open Done and Closed when empty, hidden and restored", async () => {
+    mount();
+    extra = { feed: feedWith(tasks()) };
+    update();
+    headingFor("done").click();
+    headingFor("closed").click();
+    update({ feed: feedWith([]) });
+    expect(list.querySelector("[data-inbox-group=closed]").hidden).toBe(true);
+    inbox.dispose();
+    await prepareStatusGroups();
+    mount();
+    update();
+    expect(names("#group-closed")).toEqual(["Closed task"]);
+    expect(names("#group-done")).toEqual(["Done task"]);
+  });
 
   it("lists only active watched tasks beside every agent row, and keeps Done in the status grouping", () => {
     mount();

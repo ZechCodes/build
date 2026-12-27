@@ -39,6 +39,7 @@ async function mountAt(width) {
 
 beforeEach(async () => {
   vi.resetModules();
+  sessionStorage.clear();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = PAGE;
@@ -235,9 +236,13 @@ describe("choosing a layout", () => {
     expect(moved.mock.calls.every(([, , change]) => change.still)).toBe(true);
   });
 
-  it("follows a preference written elsewhere", async () => {
+  it("keeps this tab’s layout through a competing write and a reload", async () => {
     await mountAt(WIDE);
     await uiStore.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: "two" });
-    await vi.waitFor(() => expect(body().dataset.layout).toBe("two"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(body().dataset.layout).toBe("one");
+    layout.disposeLayout();
+    await mountAt(WIDE);
+    expect(body().dataset.layout).toBe("one");
   });
 });

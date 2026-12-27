@@ -5,7 +5,8 @@ use crate::app::AppMutex;
 use crate::timing::LoggedAppLock;
 use crate::workspace::Workspace;
 
-const STALE_PROJECT_IDENTITY: &str = "saved creation project identity is no longer available";
+pub(super) const STALE_PROJECT_IDENTITY: &str =
+    "saved creation project identity is no longer available";
 
 pub(in crate::app) fn execute(state: &Arc<AppMutex>, record: MutationRecord) -> Result<(), String> {
     if matches!(record.state.as_str(), "succeeded" | "failed") {
@@ -61,7 +62,9 @@ fn execute_claimed(
     match result {
         Ok(Some(result)) => {
             #[cfg(test)]
-            tests::at_boundary(tests::Boundary::WorkspaceProvisioned);
+            if workspace_params(&record).is_some() {
+                tests::at_boundary(tests::Boundary::WorkspaceProvisioned);
+            }
             service.clear_progress(&record.operation_id);
             writer
                 .finish_creation(
@@ -123,14 +126,26 @@ fn provision(
         .as_str()
         .ok_or("missing saved project identity")?
         .to_string();
-    let workspace_params = if record.method != "workspace.create" {
-        &project_params(record)["workspace"]
-    } else {
-        &record.params
-    };
+    if let Some(choice) = project_agent_params(record) {
+        super::agent::step(state, writer, record, &mut evidence, &id, choice)?;
+    }
+    let conversation = evidence.get("conversation").cloned();
+    let workspace = workspace_params(record)
+        .map(|params| provision_workspace(state, writer, record, evidence, &id, params))
+        .transpose()?;
+    creation_result(state, record, &id, workspace, conversation).map(Some)
+}
+fn provision_workspace(
+    state: &Arc<AppMutex>,
+    writer: &StoreWriter,
+    record: &MutationRecord,
+    mut evidence: Value,
+    id: &str,
+    params: &Value,
+) -> Result<Value, String> {
     if evidence.get("workspace").is_none() {
         let reserved = claims::lock(state, "creation.reserve_workspace", &evidence)
-            .reserve_creation_workspace(&id, workspace_params)?;
+            .reserve_creation_workspace(id, params)?;
         evidence["workspace"] = json!(reserved);
         writer
             .checkpoint_creation(PRINCIPAL, &record.operation_id, evidence.clone())
@@ -146,13 +161,7 @@ fn provision(
     if let Some(existing) = recovered {
         evidence["workspace"] = json!(existing);
         complete_workspace(state, writer, record, &mut evidence)?;
-        return creation_result(
-            state,
-            record,
-            &id,
-            crate::app::workspaces::workspace_json(&existing),
-        )
-        .map(Some);
+        return Ok(crate::app::workspaces::workspace_json(&existing));
     }
     // Capture proof before Started is written. Replay from durable not_started
     // also excludes older effects; every new Git failure must prove its unwind.
@@ -177,8 +186,7 @@ fn provision(
     )?;
     let mut saved = evidence.lock().unwrap();
     complete_workspace(state, writer, record, &mut saved)?;
-    drop(saved);
-    creation_result(state, record, &id, result).map(Some)
+    Ok(result)
 }
 fn complete_workspace(
     state: &Arc<AppMutex>,
@@ -205,11 +213,27 @@ fn creation_result(
     state: &Arc<AppMutex>,
     record: &MutationRecord,
     id: &str,
-    result: Value,
+    workspace: Option<Value>,
+    conversation: Option<Value>,
 ) -> Result<Value, String> {
     let app = claims::lock(state, "creation.result", &record.execution);
     let project = app.project_for(id)?;
-    let result = if record.method == "environment.create" {
+    let result = if record.method == "workspace.create" {
+        workspace.ok_or("created workspace missing")?
+    } else {
+        project_creation_result(&app, record, project, workspace, conversation)?
+    };
+    crate::api::v1::check_read_result(&record.method, result).map_err(|e| e.message().to_string())
+}
+fn project_creation_result(
+    app: &AppState,
+    record: &MutationRecord,
+    project: &crate::app::projects::Project,
+    workspace: Option<Value>,
+    conversation: Option<Value>,
+) -> Result<Value, String> {
+    let mut result = json!({"project":app.project_json(project)});
+    if record.method == "environment.create" {
         let environments = app.environment_list();
         let environment = environments["environments"]
             .as_array()
@@ -218,14 +242,14 @@ fn creation_result(
                     .find(|e| e["environment_id"] == project.environment_id)
             })
             .ok_or("created environment missing")?;
-        json!({"environment":environment,"project":app.project_json(project),"workspace":result})
-    } else if record.method == "environment.create_project" {
-        json!({"project":app.project_json(project),"workspace":result})
-    } else {
-        result
-    };
-    crate::api::v1::check_read_result(&record.method, result.clone())
-        .map_err(|e| e.message().to_string())?;
+        result["environment"] = environment.clone();
+    }
+    if let Some(workspace) = workspace {
+        result["workspace"] = workspace;
+    }
+    if let Some(conversation) = conversation {
+        result["conversation"] = conversation;
+    }
     Ok(result)
 }
 pub(super) fn project_step(
@@ -323,9 +347,8 @@ pub(super) fn project_step(
     tests::at_boundary(tests::Boundary::ProjectPersisted);
     set_step(&mut evidence, "project", "done", None);
     // Looking up an already landed project must not reset workspace evidence.
-    if evidence["effect_step"] == "project" {
-        evidence["effect_step"] = json!("workspace");
-        evidence["effect_state"] = json!("not_started");
+    if let Some(next) = after_project(record) {
+        advance_effect_step(&mut evidence, "project", next);
     }
     writer
         .checkpoint_creation(PRINCIPAL, &record.operation_id, evidence.clone())
@@ -465,8 +488,7 @@ fn finish_failure(
         .unwrap_or(error)
         .to_owned();
     let error = recorded_error.as_str();
-    // A workspace command captures its existing project's key for authority;
-    // only environment.create_project can have landed a new project step.
+    // A workspace command captures its existing project's key for authority.
     let created_key = record.execution["project_key"]
         .as_str()
         .filter(|_| record.method != "workspace.create");
@@ -475,6 +497,9 @@ fn finish_failure(
     let environment_landed = environment.is_some();
     if let Some(environment) = environment {
         details["environment"] = environment;
+    }
+    if let Some(conversation) = record.execution.get("conversation") {
+        details["conversation"] = conversation.clone();
     }
     let landed = project_landed || environment_landed;
     if !landed
@@ -500,13 +525,21 @@ fn finish_failure(
     if retain_failure(prior, &record, project_landed, environment_landed, error) {
         return retain_nonterminal(state, writer, &record, error);
     }
+    let after_project = after_project(&record);
     let mut evidence = record.execution;
-    checkpoint_landed_steps(&mut evidence, &details, project_landed, environment_landed)?;
+    checkpoint_landed_steps(
+        &mut evidence,
+        &details,
+        project_landed,
+        environment_landed,
+        after_project,
+    )?;
     let step = failed_step(
         &record.method,
         &evidence,
         project_landed,
         environment_landed,
+        after_project,
     );
     details["creation"] = evidence
         .get("source_refusal")
@@ -571,6 +604,7 @@ fn retain_failure(
             !(evidence["effect_state"] == "not_started"
                 || (landed && evidence.get("workspace").is_none()))
         }
+        Some("agent") => !landed || evidence["effect_state"] != "not_started",
         Some("workspace") => evidence["effect_state"] != "not_started",
         _ => true,
     }
@@ -746,8 +780,9 @@ pub(super) fn set_step(evidence: &mut Value, step: &str, status: &str, detail: O
         Some("sources") => 0,
         Some("environment") => 1,
         Some("project") => 2,
-        Some("workspace") => 3,
-        _ => 4,
+        Some("agent") => 3,
+        Some("workspace") => 4,
+        _ => 5,
     });
 }
 pub(super) fn progress(
@@ -785,6 +820,21 @@ fn project_params(record: &MutationRecord) -> &Value {
         &record.params
     }
 }
+pub(super) fn workspace_params(record: &MutationRecord) -> Option<&Value> {
+    if record.method == "workspace.create" {
+        Some(&record.params)
+    } else {
+        project_params(record).get("workspace")
+    }
+}
+fn project_agent_params(record: &MutationRecord) -> Option<&Value> {
+    project_params(record).get("project_agent")
+}
+fn after_project(record: &MutationRecord) -> Option<&'static str> {
+    project_agent_params(record)
+        .map(|_| "agent")
+        .or_else(|| workspace_params(record).map(|_| "workspace"))
+}
 fn created_environment(state: &Arc<AppMutex>, record: &MutationRecord) -> Option<Value> {
     if record.method != "environment.create" {
         return None;
@@ -814,6 +864,7 @@ fn checkpoint_landed_steps(
     details: &Value,
     project: bool,
     environment: bool,
+    after_project: Option<&str>,
 ) -> Result<(), String> {
     if environment {
         set_step(evidence, "environment", "done", None);
@@ -824,19 +875,30 @@ fn checkpoint_landed_steps(
             .as_str()
             .ok_or("landed project identity missing")?);
         set_step(evidence, "project", "done", None);
-        advance_effect_step(evidence, "project", "workspace");
+        if let Some(next) = after_project {
+            advance_effect_step(evidence, "project", next);
+        }
     }
     Ok(())
 }
-fn advance_effect_step(evidence: &mut Value, from: &str, to: &str) {
+pub(super) fn advance_effect_step(evidence: &mut Value, from: &str, to: &str) {
     if evidence["effect_step"] == from {
         evidence["effect_step"] = json!(to);
         evidence["effect_state"] = json!("not_started");
     }
 }
-fn failed_step(method: &str, evidence: &Value, project: bool, environment: bool) -> &'static str {
-    if method == "workspace.create" || project {
+fn failed_step(
+    method: &str,
+    evidence: &Value,
+    project: bool,
+    environment: bool,
+    after_project: Option<&'static str>,
+) -> &'static str {
+    if method == "workspace.create" || (project && evidence["effect_step"] == "workspace") {
         return "workspace";
+    }
+    if project {
+        return after_project.unwrap_or("project");
     }
     if method == "environment.create" && !environment {
         return if evidence["effect_step"] == "sources" {

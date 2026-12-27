@@ -2,7 +2,7 @@ import { loadAlerts, onAlertsChanged } from "./alertStore.js";
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
 import { $ } from "../dom.js";
-import { App } from "../app.js";
+import { App, go } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
 import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { branchDeleteTooOld, entryKeyOf } from "./inbox.js";
@@ -17,7 +17,7 @@ import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
 import { contextFor, whenGreeted } from "./deviceContexts.js";
 import { filterByDevice, rememberDeviceFilter } from "./deviceFilter.js";
 import { accepts, onlyChosen } from "./inboxFilters.js";
-import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
+import { openConversation, openConversationPage, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
 import { taskConversationKey } from "./inboxConversations.js";
 import { mountInboxSearch } from "./toolbar.js";
 import { awayRefusal, creationCall, verbCall } from "./inboxDevices.js";
@@ -272,7 +272,7 @@ export function unmountInboxList() {
 async function openCreateEditor(kind, projectKey, anchor) {
   if (kind === "project") {
     const devices = App.devices.filter(device => accepts(App.deviceFilter, device.id));
-    const screen = openInboxProject({ deviceId: creationDevice(), devices, anchor, navigate: openCreated });
+    const screen = openInboxProject({ deviceId: creationDevice(), devices, anchor, navigate: openCreatedProject });
     await screen.ready.catch(error => notifyError("Could not open New Project", messageOf(error)));
     return;
   }
@@ -298,6 +298,15 @@ function openHeaderCreation(kind, projectKey, anchor) {
 /** What creation made is an explicit open: the page goes to it, and a floating
  *  panel gets out of its way. */
 const openCreated = route => goFromInbox(route);
+
+/** Open the new project with its coordinator and expose the conversation in the Inbox. */
+export async function openCreatedProject(route) {
+  if (!route.agent) return goFromInbox(route);
+  const inbox = conversations;
+  const accepted = await openConversationPage(route, go);
+  if (accepted && inbox === conversations) inbox?.showIdle();
+  return accepted;
+}
 
 /** A row of the Inbox opens its conversation beside the page, which stays put. */
 function openRow(row) {

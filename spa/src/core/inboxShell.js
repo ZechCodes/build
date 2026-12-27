@@ -7,6 +7,8 @@
 import { $ } from "../dom.js";
 import { go } from "../app.js";
 import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from "./inboxView.js";
+import { restoreInboxPanel } from "./inboxPanelState.js";
+import { prepareStatusGroups } from "./inboxFolds.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { bubbleOf, hasAlerts } from "./attentionBubble.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
@@ -113,18 +115,27 @@ export function initInboxRail() {
     return railReady;
   }
   mounted = true;
+  document.body.classList.add("panel-loading");
   const layoutReady = initLayout();
   mountLayoutMenu();
   initConversationHost({ showProjects });
   mountMismatchShade();
   wireOpener();
   watchGrouping();
-  mountInboxList({ onGrouping: chooseView });
   keepLayoutSlotsFilled();
   wireInboxClose();
-  mountPushPrompt($("#push-prompt"));
-  inboxRouteChanged();
-  railReady = Promise.all([layoutReady, viewRecord.ready]);
+  // The optional prompt starts hidden. Leave it there if its settings fail.
+  void mountPushPrompt($("#push-prompt")).ready.catch(() => {});
+  // Saved choices are optional. Wait for each before painting, even when
+  // another read fails, and always mount the list for the next choice.
+  railReady = Promise.allSettled([layoutReady, viewRecord.ready, prepareStatusGroups()]).then(async () => {
+    await restoreInboxPanel().catch(() => {}); // Even recovery can fail if the chat host throws.
+    mountInboxList({ onGrouping: chooseView });
+    inboxRouteChanged();
+  }).finally(() => {
+    void document.body.offsetWidth;
+    document.body.classList.remove("panel-loading");
+  });
   return railReady;
 }
 

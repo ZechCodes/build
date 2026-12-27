@@ -582,26 +582,56 @@ describe("making a project on the way", () => {
     expect(dialog().textContent).toContain("Targets unavailable");
   });
 
-  it("uses the wizard on environment devices, even with no projects, and keeps the route it made", async () => {
-    let scrim;
-    mocks.wizard.mockImplementation(() => {
-      scrim = Object.assign(document.createElement("div"), { id: "create-scrim" });
-      document.body.append(scrim);
-      return { ready: Promise.resolve(), close: vi.fn() };
-    });
-    const getProjects = () => [{ id: "proj-7", name: "Nova", deviceId: "dev-1", projectKey: "dev-1/proj-7" }];
-    await open("agent", { projects: [], environmentNavigation: { creationSupport: { "dev-1": true } }, getProjects });
-    expect(field(".inbox-create-empty").hidden).toBe(false);
-    pick("__new__");
-    expect(mocks.wizard).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false, navigate: expect.any(Function) }));
-    expect(mocks.newRepo).not.toHaveBeenCalled();
+  describe("on an environment device", () => {
+    async function makeProject(kind, { workspaceId, ...options } = {}) {
+      const scrim = Object.assign(document.createElement("div"), { id: "create-scrim" });
+      mocks.wizard.mockImplementationOnce(() => {
+        document.body.append(scrim);
+        return { ready: Promise.resolve(), close: vi.fn() };
+      });
+      await open(kind, { workspaces: [], environmentNavigation: { creationSupport: { "dev-1": true } }, ...options });
+      pick("__new__");
+      expect(mocks.wizard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectOnly: true, navigate: expect.any(Function) }));
+      expect(mocks.newRepo).not.toHaveBeenCalled();
+      const location = { deviceId: "dev-1", projectId: "proj-7" };
+      if (workspaceId) mocks.wizard.mock.calls[0][0].navigate({ ...location, name: "workspace", workspaceId });
+      else mocks.wizard.mock.calls[0][0].navigate({ ...location, name: "project" }, { id: "proj-7", name: "Nova" });
+      scrim.remove();
+      await settle();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+      expect(picker().value).toBe("dev-1/proj-7");
+      expect(picker().selectedOptions[0].textContent).toBe("Nova");
+    }
 
-    mocks.wizard.mock.calls[0][0].navigate({ name: "workspace", deviceId: "dev-1", projectId: "proj-7", workspaceId: "ws-7" });
-    scrim.remove();
-    await settle();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(picker().value).toBe("dev-1/proj-7");
-    expect(picker().selectedOptions[0].textContent).toBe("Nova");
-    expect(field("[name=inbox-create-placement]:checked").value).toBe("workspace");
+    it("adds a project worker after creating the first project with no workspace", async () => {
+      await makeProject("agent", { projects: [] });
+      expect(field("[name=inbox-create-placement]:checked").value).toBe("project");
+      expect(field("[name=inbox-create-placement][value=workspace]").disabled).toBe(true);
+      type("[name=agent-label]", "Keeper");
+      field("form").requestSubmit();
+      await flush();
+      expect(mocks.call.mock.calls).toEqual([
+        ["project.ensure_conversation", { project_id: "proj-7" }],
+        ["agent.add", expect.objectContaining({ entity_id: "run-p", project_role: "worker", name: "Keeper" })],
+      ]);
+      expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ name: "project", deviceId: "dev-1", projectId: "proj-7", agent: "agent-9" });
+    });
+
+    it("files a task after creating a project with no workspace", async () => {
+      await makeProject("task");
+      expect(field(".task-compose").getAttribute("aria-label")).toBe("File a task in Nova");
+      type(".task-compose-title", "Review the notes");
+      field("[data-compose-file]").click();
+      await flush();
+      expect(mocks.call).toHaveBeenCalledExactlyOnceWith("tasks.create", expect.objectContaining({ project_id: "proj-7", title: "Review the notes" }));
+      expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ name: "trackerTask", deviceId: "dev-1", projectId: "proj-7", taskId: "task-1" });
+    });
+
+    it("preselects the workspace a legacy wizard created with the project", async () => {
+      const getProjects = () => [{ id: "proj-7", name: "Nova", deviceId: "dev-1", projectKey: "dev-1/proj-7" }];
+      await makeProject("agent", { projects: [], getProjects, workspaceId: "ws-7" });
+      expect(field("[name=inbox-create-placement]:checked").value).toBe("workspace");
+      expect(field("[name=workspace]").value).toBe("ws-7");
+    });
   });
 });

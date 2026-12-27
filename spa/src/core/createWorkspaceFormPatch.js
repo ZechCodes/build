@@ -71,6 +71,8 @@ function patchNode(live, next) {
     if (live.nodeValue !== next.nodeValue) live.nodeValue = next.nodeValue;
     return;
   }
+  // The picker owns the open menu, including its focus and tentative harness.
+  if (next.hasAttribute('data-project-agent-picker')) return;
   const value = next.value;
   patchAttributes(live, next);
   patchChildren(live, next);

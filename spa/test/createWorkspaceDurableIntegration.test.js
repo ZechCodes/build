@@ -37,7 +37,7 @@ afterEach(async()=>{const cancel=query('[data-create-cancel]');if(cancel&&!cance
 async function bind(flags,refusal){
  mocks.liveFlags=flags;
  await rememberEnvironmentSupport('d1',{environments:{list:true,...flags,addedSources:true}});
- greeting={bridge_epoch:'epoch',journal_incarnation:'journal',capabilities:['bridge.epoch',...(flags.create?['environments.create']:[]),...(flags.createProject?['environments']:[])],ack_confirm_methods:['environment.create','environment.create_project','workspace.create']};
+ greeting={bridge_epoch:'epoch',journal_incarnation:'journal',capabilities:['bridge.epoch',...(flags.create?['environments.create']:[]),...(flags.createProject?['environments']:[]),...(flags.projectOnly?['project_only_creation']:[])],ack_confirm_methods:['environment.create','environment.create_project','workspace.create']};
  raw=vi.fn(async(method,_params,options)=>{
   if(method.startsWith('writes.'))return {journal_incarnation:'journal',operations:[]};
   if(refusal)throw refusal;
@@ -140,9 +140,9 @@ it('retains bounded admission source details in the rejected promise, durable ca
  expect(query('[data-create-advanced]')?.open).toBe(true);expect(query('#create-work-input').value).toBe('Ship');expect(query('[data-folder-value]').value).toContain('extra.git');
 });
 
-async function failedCreation(flags, landed, initialMethod='environment.create') {
- await bind({create:true,createProject:true});
- const options=initialMethod==='environment.create' ? {deviceId:'d1',newEnvironment:true}
+async function failedCreation(flags, landed, initialMethod='environment.create', projectOnly=false) {
+ await bind({create:true,createProject:true,projectOnly});
+ const options=initialMethod==='environment.create' ? {deviceId:'d1',newEnvironment:true,projectOnly}
   : initialMethod==='workspace.create' ? {deviceId:'d1',projectId:'p1',fixedProject:true}
   : {deviceId:'d1',environmentId:'e1',fixedProject:false};
  await open(options);
@@ -344,4 +344,87 @@ it('a reopened failure can retry and still names what landed',async()=>{
  expect(row.request.params).toMatchObject({project_id:'landed-project',continues:before});
  expect(row.draft.landed).toEqual(landed);
  expect(row.draft.landed).toMatchObject({environment:{environment_id:'landed-env',name:'API'},project:{project_id:'landed-project',name:'Ship'},creationOperationId:resumed,environmentCreationOperationId:original});
+});
+
+async function openAgentRepair(projectOnly) {
+ const flags = {create:true, createProject:true, projectOnly:true};
+ const options = {deviceId:'d1', environmentId:'e1', projectOnly};
+ await bind(flags);
+ await open(options);
+ input('#create-work-input','Ship');
+ click('[data-create-go]');
+ await vi.waitFor(() => expect(mocks.progress).toHaveBeenCalled());
+ const operationId = mocks.progress.mock.calls.at(-1)[0].operationId;
+ const {request} = await cache.get(operationId);
+ expect(request.params.project_agent).toEqual({});
+ expect(request.params.workspace).toEqual(projectOnly ? undefined : {name:'Ship'});
+ const project = {project_id:'landed', environment_id:'e1', name:'Ship'};
+ await mocks.service.handleFrame({type:'writes.confirmed', bridge_epoch:'epoch', operation_id:operationId,
+  revision:2, state:'failed', effect:'partial', error:{code:'creation_failed', message:'Agent unavailable',
+   details:{project, creation:{step:'agent'}}}});
+ await screen.close();
+ await mocks.service.close();
+ await bind(flags);
+ const {openCreateWorkspaceProgress} = await vi.importActual('../src/core/createWorkspaceProgress.js');
+ mocks.progress.mockImplementation(config => {
+  const progress = openCreateWorkspaceProgress({...config, autoOpenDelay:0});
+  progressScreens.push(progress);
+  return progress;
+ });
+ await open(options);
+ await progressScreens.at(-1).ready;
+ mocks.legacy.mockResolvedValueOnce({project_id:'landed', entity_id:'owner'})
+  .mockResolvedValueOnce({entity_id:'owner', pinned_agent_id:'pin', agents:[{id:'pin', conversation_id:'thread', project_role:'coordinator'}]});
+ return operationId;
+}
+
+it.each([true, false])('repairs a missing agent on the saved project after reload (projectOnly=%s)', async projectOnly => {
+ const operationId = await openAgentRepair(projectOnly);
+ click('[data-progress-action="retryAgent"]');
+ if(projectOnly) {
+  await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
+   name:'project', projectId:'landed', agent:'pin'})));
+  expect(raw.mock.calls.filter(([method]) => !method.startsWith('writes.'))).toEqual([]);
+ } else {
+  await expectDurable('workspace.create');
+  expect(raw.mock.calls.find(([method]) => method === 'workspace.create')[1]).toMatchObject({project_id:'landed', continues:operationId});
+ }
+ expect(mocks.legacy.mock.calls).toEqual([
+  ['project.ensure_conversation',{project_id:'landed'}],
+  ['agent.list',{entity_id:'owner', include_project_workers:true}],
+ ]);
+ expect(raw.mock.calls.some(([method]) => method.startsWith('environment.'))).toBe(false);
+});
+
+it.each([true,false])('resumes only the missing project after an environment landed (capability=%s)',async supported=>{
+ const flags={create:true,createProject:true,projectOnly:supported};
+ const original=await failedCreation(flags,'environment','environment.create',true);
+ const prior=(await cache.get(original)).request.params.project;
+ expect(prior).toEqual({name:'Ship',project_agent:{}});
+ expect(document.body.textContent).not.toMatch(/workspace/i);
+ const resume=query('[data-progress-action="resume"]');
+ if(!supported) {
+  expect(resume).toBeNull();
+  expect(document.body.textContent).toContain('Update Build');
+  return;
+ }
+ resume.click();
+ await vi.waitFor(()=>expect(raw.mock.calls.some(([method])=>method==='environment.create_project')).toBe(true));
+ const requests=raw.mock.calls.filter(([method])=>!method.startsWith('writes.'));
+ expect(requests).toHaveLength(1);
+ expect(requests[0][1]).toEqual({...prior,environment_id:'landed-env',continues:original});
+});
+
+it('omits discard when a separately repaired agent survives a failed workspace and reload', async () => {
+ const original = await openAgentRepair(false);
+ expect(recoveryActionLabels()).toContain('Discard this project');
+ const id = await failContinuation('retryAgent','checkout refused',{workspace:null},'unapplied');
+ expect((await cache.get(id)).request).toMatchObject({method:'workspace.create',params:{project_id:'landed',continues:original}});
+ expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['project.ensure_conversation','agent.list']);
+ const safeActions = ['Try the workspace again','Keep it'];
+ expect(recoveryActionLabels()).toEqual(safeActions);
+ await reloadFailure();
+ expect(recoveryActionLabels()).toEqual(safeActions);
+ await failWorkspaceRetry('second checkout refused');
+ expect(recoveryActionLabels()).toEqual(safeActions);
 });

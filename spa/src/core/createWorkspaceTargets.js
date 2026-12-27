@@ -11,6 +11,8 @@ import { deviceWriteOperations } from './writeOperationRuntime.js';
 import { deviceCall } from './inboxDevices.js';
 import { stampProject, stampWorkspace } from './feedMerge.js';
 import { upsertSessionRow } from './sessionListCache.js';
+import { cacheCreatedProjectConversation } from './createdProjectConversation.js';
+import { deviceSettingsAddress, deviceModelsAddress } from './settingsRecords.js';
 import { workspaceRoute } from './projectModel.js';
 import { isCreationWrite, creationSupportForMethod, creationMethodForTarget, creationMethodForRecovery } from './writeOperationProgress.js';
 import { readEnvironmentSupport } from './environmentSupport.js';
@@ -22,10 +24,11 @@ const visitsAddress = uiAddress({view:'navigation',kind:'history',sub:'visits'})
 const listAddress = (deviceId,kind) => ({deviceId,entityId:'',kind});
 const cachedList = async (deviceId,kind) => (await readCached(listAddress(deviceId,kind)))?.value || [];
 async function readDeviceTargets(device) {
-  const [projects,environments,workspaces,support,attempts] = await Promise.all([
+  const [projects,environments,workspaces,support,attempts,settings,catalog] = await Promise.all([
     cachedList(device.id,'projects'),readCachedEnvironments(device.id),cachedList(device.id,'workspaces'),readEnvironmentSupport(device.id),deviceWriteOperations(device.id)?.list() || [],
+    readCached(deviceSettingsAddress(device.id)),readCached(deviceModelsAddress(device.id)),
   ]);
-  return { projects:projects.map(row=>stampProject(row,device.id)),
+  return { agentOptions:{settings:settings?.value,catalog:catalog?.value}, projects:projects.map(row=>stampProject(row,device.id)),
     environments:environments.map(row=>({...row,id:row.environment_id || row.id,deviceId:device.id})),
     workspaces:workspaces.map(row=>stampWorkspace(row,device.id)), environmentsSupported:creationSupportForMethod(support,"environment.create_project"),features:support,attempts:attempts.filter(recoverableCreation) };
 }
@@ -44,10 +47,11 @@ export async function readCreateWorkspaceTargets() {
   const rows = await Promise.all(devices.map(readDeviceTargets));
   return { devices, projects:rows.flatMap(row=>row.projects), environments:rows.flatMap(row=>row.environments),
     workspaces:rows.flatMap(row=>row.workspaces), support:Object.fromEntries(rows.map((row,index)=>[devices[index].id,row.environmentsSupported])),
+    agentOptions:Object.fromEntries(rows.map((row,index)=>[devices[index].id,row.agentOptions])),
     features:Object.fromEntries(rows.map((row,index)=>[devices[index].id,row.features])),
     visits:(await readUiRecord(visitsAddress))?.value || [],attempts:rows.flatMap(row=>row.attempts) };
 }
-const targetCacheKinds = new Set(['projects','environments','workspaces','environment-support']);
+const targetCacheKinds = new Set(['projects','environments','workspaces','environment-support','settings','models']);
 function affectsTargetCache({deviceId,entityId,kind,sub}) {
   if (deviceId === undefined) return true; // Full-cache eviction.
   if (entityId || sub) return false;
@@ -69,7 +73,9 @@ export function workspaceCreateParams(input) {
 }
 function environmentProjectParams(input) {
   const added = input.addedSources?.length ? {added_sources:input.addedSources.map(sourceDraftParams)} : {};
-  return {name:input.projectName ?? input.name,workspace:workspaceOptions(input),...added};
+  const workspace = input.withoutWorkspace ? {} : {workspace:workspaceOptions(input)};
+  const agent = input.createProjectAgent ? {project_agent:input.projectAgent || {}} : {};
+  return {name:input.projectName ?? input.name,...workspace,...agent,...added};
 }
 function creationRequest(input) {
   const method=creationMethodForTarget(input.target);
@@ -85,7 +91,7 @@ function creationRequest(input) {
 }
 export function submitCreateWorkspace(input) {
   const service = deviceWriteOperations(input.target.deviceId);
-  if(!service) throw new Error('Sign in before creating a workspace.');
+  if(!service) throw new Error(input.withoutWorkspace ? 'Sign in before creating a project.' : 'Sign in before creating a workspace.');
   const operationId = input.operationId || crypto.randomUUID();
   const completion = service.submit({...creationRequest(input),operationId,draft:input.draft || input});
   // The screen is mounted asynchronously; retain early admission refusals.
@@ -113,7 +119,7 @@ export async function cacheCreatedWorkspace(deviceId,answer) {
   await upsertSessionRow(listAddress(deviceId,'workspaces'),'workspaces',stampWorkspace(workspace,deviceId));
 }
 export async function cacheCreatedResources(deviceId,answer) {
-  if(answer?.project) await upsertSessionRow(listAddress(deviceId,'projects'),'projects',stampProject(answer.project,deviceId));
+  if(answer?.project) await cacheCreatedProjectConversation(deviceId,answer.project,answer.conversation);
   if(answer?.environment) await mergeCachedAtomically(listAddress(deviceId,'environments'),held=>{
     const rows=Array.isArray(held) ? held:[];
     const id=answer.environment.environment_id || answer.environment.id;
@@ -133,6 +139,14 @@ export async function createLegacyWorkspace(input) {
   const route=createdWorkspaceRoute(input.target.deviceId,answer);
   await cacheCreatedWorkspace(input.target.deviceId,answer);
   return route;
+}
+// The project already landed. Repair its idempotent owner, never resubmit
+// the original project creation or mint a second project on a lost reply.
+export async function recoverProjectAgent(deviceId,project,choice) {
+  const call=deviceCall(deviceId,'create the project agent');
+  const owner=await call('project.ensure_conversation',{project_id:project.project_id || project.id,...choice});
+  const roster=await call('agent.list',{entity_id:owner.entity_id,include_project_workers:true});
+  return {...owner,...roster};
 }
 export async function discardCreatedProject({target,project,operationId,record}) {
   const projectId=project.project_id || project.id;

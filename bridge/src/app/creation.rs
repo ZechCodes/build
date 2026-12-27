@@ -1,4 +1,4 @@
-//! One durable command owns the project and its first unpublished workspace.
+//! One durable command owns the project and any requested first workspace.
 use super::AppState;
 use crate::api::writes::{ProgressState, WriteMetadata, WriteProgress};
 use crate::api::ApiError;
@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 pub(in crate::app) const PRINCIPAL: &str = "device_user";
+mod agent;
 mod claims;
 mod environment;
 mod execution;

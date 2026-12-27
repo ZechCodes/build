@@ -9,7 +9,7 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const { bridgeCapabilities, greetBridge, resetChangeEvents } = await import("../src/core/changeEvents.js");
 const { environmentSupportAddress, readEnvironmentSupport, rememberEnvironmentSupport, predatesEnvironments } = await import("../src/core/environmentSupport.js");
 const { readCached } = await import("../src/core/localCache.js");
-const unsupported = { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false };
+const unsupported = { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false };
 const m1 = { ...unsupported, list: true, createProject: true };
 const greet = (capabilities, deviceId = "dev-1") => greetBridge(async (method) =>
   method === "session.hello" ? { ...greetingFixture.result, capabilities } : {}, { deviceId, strict: true });
@@ -53,6 +53,7 @@ it("does not let a retired greeting change the support record", async () => {
 });
 
 it.each([
+  [["project_only_creation"], { projectOnly: true }],
   [["projects.rename"], { projectRename: true, environmentRename: false, archive: false }],
   [["environments.rename"], { projectRename: false, environmentRename: true, archive: false }],
   [["projects.archive"], { projectRename: false, environmentRename: false, archive: true }],

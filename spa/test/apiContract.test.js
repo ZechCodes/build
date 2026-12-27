@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.75.0");
+    expect(versions.current).toBe("3.76.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -568,9 +568,13 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(installed.capabilities).toEqual([...jobs.capabilities, ...engine].sort());
     // 3.74.0 adds live dictation on the chosen device.
     const live = ["transcription.live", "transcription.live_start", "transcription.live_append", "transcription.live_status", "transcription.live_cancel"];
-    expect(manifest.api_version).toBe("3.74.0");
-    expect(manifest.capabilities).toEqual([...installed.capabilities, ...live].sort());
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "thread.replies"].sort());
+    const dictation = readJson(`${apiDirectory}history/verbs-3.74.json`);
+    expect(dictation.api_version).toBe("3.74.0");
+    expect(dictation.capabilities).toEqual([...installed.capabilities, ...live].sort());
+    expect(manifest.api_version).toBe("3.75.0");
+    expect(manifest.capabilities).toEqual([...dictation.capabilities, "thread.replies"].sort());
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "project_only_creation"].sort());
+    expect(v1.capabilitiesOf(hello.result).environments.projectOnly).toBe(true);
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {

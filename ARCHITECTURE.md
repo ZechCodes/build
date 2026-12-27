@@ -10907,7 +10907,7 @@ also clears the floating panel on narrow screens.
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
 tasks have unread messages, up to 99; its accessible name gives the full number.
-Open alerts replace the number with ["?" or "!"](#alerts-and-levels-in-the-app).
+An open alert adds [“?” or “!”](#alerts-and-levels-in-the-app) to the left of that number.
 `inboxGroups.js` counts each unread row once before filters and folding,
 `conversationInbox.js` publishes the count through `inboxAttention.js`, and the
 conversation host paints it onto the standing buttons. CSS transitions turn one
@@ -10983,8 +10983,9 @@ by each device, concatenated in account device order. The cached project
 directory has no cross-device registration timestamp. Groups use device and
 project identity, and row-only projects follow the directory in stable key order.
 A collapsed project ends with one bubble, in place of the count, for everything
-folded away in it, by the usual rule of `attentionBubble.js`: an orange question, a green update, then
-the unread count. Its accessible name says both. An expanded project keeps its
+folded away in it. A folded status group also shows the unread messages in its
+rows alongside any alert. The heading names the conversations, the highest
+priority alert kind and its count, and the unread total. An expanded project keeps its
 count, because its rows show their own bubbles.
 
 Both groupings start from the same watched agent conversations and tasks after
@@ -11147,7 +11148,7 @@ greeting, trying a failed read again with the next read of the alerts.
   pill counting open questions, or updates when there are no questions. Its
   accessible name includes both counts when both are present. Only a press
   animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
-  options of its own. The card is raised and tinted, orange for an ask and green
+  options of its own. The card is raised and tinted, orange for an ask and blue
   for an update.
 - **To its message.** The card has a button to the message or comment the alert
   was raised with (`alertTarget.js`), when that is in the chat or task on
@@ -11190,9 +11191,21 @@ greeting, trying a failed read again with the next read of the alerts.
   `alertActions.js`; the panel's own copies are not live regions. An answer the
   user spoke is told by voice instead, once. When it goes through, words they
   had half-written in the panel stay as a draft, with no `unsent`.
-- **Bubbles.** Orange "?" for an ask, else "!" for an update, else the unread
-  number. The accessible name always says the kind and count. Reading clears
-  only the number.
+- **Bubbles.** `attentionBubble.js` combines two independent facts from the
+  cache. An ask puts “?” on the left and turns the whole pill orange. An
+  update does the same with “!” and blue when no ask is open. Unread messages
+  put their number on the right, alone in mint when no alert remains. Reading
+  clears only the number. The accessible name includes both parts. The Inbox
+  opener, agent rail, workspace groups in the agent menu, Tasks tab and menu
+  trigger, and sub-task filter tabs use 99+ above 99. Back retains its 99
+  limit. All give the exact number in words.
+- **Pill motion.** `attentionPillMotion.js` observes visibility on the row,
+  including when the pill itself is empty. A stable key identifies the same
+  place within a view. A replacement can reclaim the previous face and any
+  running Web Animations during that redraw only. A changed face starts at
+  the current width and colour. First paint, a move, a hidden row, an
+  unchanged face and reduced motion need no new animation. Wrapping task
+  titles have a dedicated slot for the pill on narrow screens.
 - **Inbox.** Every agent and task at `messages` or `alerts` has a row, so each
   "?" and "!" on a heading or the Inbox icon has one that explains it, unless a
   filter hides it. A row with an alert stands in Unread, finished or not, and in
@@ -11467,6 +11480,9 @@ badges contribute no DOM text or accessible name to neighboring labels.
   `--selected-border` and `--selected-text`.
 - `--mint` (`--accent-fill`) fills controls and badges with `#5affc2` in both
   themes. Pair it with `--on-mint` (`--accent-ink`) for legible text.
+- An update uses `--update` (#558fff) with `--on-update` (#131313) in both
+  themes. Its panel uses a tint of the same blue. An ask uses `--ask` and
+  `--on-ask`. The marks distinguish the two without relying on colour.
 
 Controls use `--motion-fast` (120 ms) and moving panels use `--motion-panel`
 (190 ms). Both follow `--motion-ease`. Scripted transitions read these values

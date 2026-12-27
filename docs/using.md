@@ -118,6 +118,18 @@ source configuration.
 For the complete workspace behavior, see
 [`planning/v2/workspaces.md`](../planning/v2/workspaces.md).
 
+### Create a project
+
+Choose **New project** in the Inbox and pick an environment or draft a new
+one. Give the project a name or let Build suggest one. **Project agent**
+starts with the device's preferred harness and model. Open it to choose a
+different harness, model or reasoning effort for this project.
+
+**Create project** opens the new board with its agent ready in the Inbox.
+The harness starts when you send the first message. You can create a
+workspace later from the project. Older devices that require a first
+workspace show **Create project and workspace** before you confirm.
+
 ### Create a workspace
 
 On a device with environments support, **New workspace** in the inbox opens
@@ -127,9 +139,9 @@ by name; when more than one device is listed, rows carry device labels. The
 target you choose determines where the workspace runs. **New workspace in
 this project** starts with that project already selected.
 
-The naming page asks **What are you working on?** A name is required for a new
-line of work in an environment and optional for a workspace in an existing
-project. It previews the branch name, offers isolation, and lists the
+The optional name field previews the branch name. When a new project is
+part of the request you can choose its project agent here too.
+**Advanced** offers isolation and lists the
 directories the workspace will contain. **Create workspace** starts one
 attempt: a workspace in the selected project, a new project and its first
 workspace in the selected environment, or a new environment, project and
@@ -142,24 +154,20 @@ device if more than one is offered, then **Add folder** to select an existing
 folder, or **Add Git remote** and enter its **Git remote URL**. You can add
 several sources, give each a **Folder label**, set **Base branch (optional)**,
 and change **Environment name (optional)** and the environment's **Isolation**.
-A Git URL is cloned on that device when you create the workspace.
+**Use environment** returns you to the form. The environment stays a
+draft until you press Create. Build then clones any Git remotes on the chosen
+device and shows progress for each requested step.
 
-**Next** opens the naming page. Until **Create workspace**, these are only
-drafts: browsing, naming and going back do not register an environment or
-project, clone a repository or create a workspace. Create workspace submits
-one attempt for all three, with **Creating environment**, **Creating project**
-and **Creating workspace** shown in order.
-
-The **Environments** settings page also offers **New environment…**, **New
-project in E…** and **New project with extra folders in E…**, where E is the
-environment's name. Each opens the same wizard and says **Creates a workspace**;
-the extra-folders shortcut opens **Advanced** for you.
+In **Environments** settings, **New project in…** preselects the environment.
+**New project with extra folders in…** also opens **Advanced**.
 
 ### If creation fails
 
 The progress screen shows Creating…, Done, Failed or **Checking…**. Checking
 means Build is finding out what happened; it does not offer a retry that could
-create duplicate work. If the project was created but its workspace failed,
+create duplicate work. If setting up the project agent fails, choose
+**Try project agent again** to use the same project.
+If the project was created but its workspace failed,
 the screen lists what landed, including the environment when it was created
 by this attempt, and offers **Try the workspace again**, **Keep it** and
 **Discard this project**. Retrying creates only the workspace in that project;
@@ -173,8 +181,7 @@ a new environment leaves no environment registered.
 
 If the environment was created but the project was not, progress says **no
 projects yet** and offers **Resume**, **Keep the environment** and **Discard
-the environment**. Resume starts a new attempt for a project and workspace in
-that environment. Discard removes only the empty environment created by that
+the environment**. Resume uses that environment and the choices you already made. Discard removes only the empty environment created by that
 attempt and keeps its source folders; it is refused once projects belong to
 it. A kept empty environment remains labelled **no projects yet** in the
 picker and Environments settings, with **Resume…** to continue later.

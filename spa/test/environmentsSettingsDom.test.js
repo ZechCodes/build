@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({ devices: [{ id: "laptop", name: "Laptop" }, { 
 vi.mock("../src/app.js", () => ({ go: vi.fn(), App: { get devices() { return state.devices; } } }));
 vi.mock("../src/devices.js", () => ({ readCachedDevices: async () => state.devices, onDevicesChanged: fn => { state.changes.add(fn); return () => state.changes.delete(fn); } }));
 vi.mock("../src/core/inboxDevices.js", () => ({ deviceCall: id => (...args) => state.calls.get(id)(...args) }));
+vi.mock("../src/core/inboxView.js", () => ({ openCreatedProject: vi.fn() }));
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: vi.fn() }));
 vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: vi.fn() }));
 vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: id => ({ environments: { list: state.support.get(id), archive: true, projectRename: true, environmentRename: true, deleteEnvironment: true } }),
@@ -467,4 +468,20 @@ it("deletes an environment at successful reply and preserves refusal verbatim ac
   expect(deletes).toHaveLength(2); expect(deletes[1]).toEqual(deletes[0]);
   expect(deletes[0]).toEqual(["environment.delete", { environment_id: "env-1" }, { operationId: expect.any(String) }]);
   expect(await readUiRecord(attemptAddress)).toBeUndefined();
+});
+
+it("uses project-only creation from both New project shortcuts on capable devices", async()=>{
+  const {openCreateWorkspaceWizard}=await import("../src/core/createWorkspaceWizard.js");
+  await seed("laptop",[{...environment(),project_ids:[]}],[]); await seed("desktop",[],[]);
+  await writeCached(address("laptop","environment-support"),{list:true,createProject:true,create:true,addedSources:true,projectOnly:true});
+  await mount();
+  const host=document.querySelector('[data-environments-device="laptop"]');
+  for(const action of ["project","advanced"]){
+    const button=host.querySelector('[data-environment-create="'+action+'"]');
+    expect(button.textContent).not.toContain("Creates a workspace");
+    button.click();
+    expect(openCreateWorkspaceWizard).toHaveBeenLastCalledWith(expect.objectContaining({
+      deviceId:"laptop",environmentId:"env-1",projectOnly:true,navigate:expect.any(Function),advancedExpanded:action==="advanced",
+    }));
+  }
 });

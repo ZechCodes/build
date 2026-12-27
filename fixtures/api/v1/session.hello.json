@@ -1,9 +1,15 @@
 {
+  "project_only_creation": {
+    "since": "3.76.0",
+    "capabilities": ["project_only_creation"],
+    "methods": ["environment.create", "environment.create_project"],
+    "optional_project_fields": ["workspace", "project_agent"]
+  },
   "method": "session.hello",
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.76.0",
+    "api_version": "3.77.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -157,6 +163,7 @@
       "project.set_task_stall_thresholds",
       "project.sync_source",
       "project.update_source",
+      "project_only_creation",
       "projects.addedSources",
       "projects.archive",
       "projects.deleteTasks",

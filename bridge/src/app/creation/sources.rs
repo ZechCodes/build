@@ -54,6 +54,10 @@ pub(super) fn reserve(
             params,
         )
     };
+    if let Some(choice) = project.get("project_agent") {
+        app.validate_creation_project_agent(choice)
+            .map_err(|error| validation_refusal(error, "agent"))?;
+    }
     let extra = project["added_sources"]
         .as_array()
         .cloned()

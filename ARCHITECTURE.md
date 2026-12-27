@@ -357,9 +357,10 @@ verbs; the two stream reads retain their legacy shapes and QA-only gate.
 producer-owned source observations. `environment.list` returns environment
 identity, home and source metadata, isolation, project IDs and the device name.
 `environment.create_project` takes an existing environment, a project name,
-first-workspace options and optional `added_sources`; it requires frame
-`write.operation_id` and returns the project and workspace through the creation
-journal described below.
+an optional `added_sources` list and optional `project_agent` and `workspace` objects. It requires
+frame `write.operation_id`. The creation journal returns the project and any
+requested conversation and workspace. For `environment.create` these options
+live under `project` and the result also includes the new environment.
 `project.list` rows carry `environment_id`, `environment_name`, `project_key`,
 `diverged`, `device`, `open_tasks`, `total_tasks` and `workspaces` counts, and
 `added_sources`; their `path` remains the project home and `sources` lists
@@ -2372,12 +2373,15 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.76.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.76.0 adds `voice.clock.v1` to authorized Voice Openings and a verified peer's
+  `3.77.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.77.0 adds `voice.clock.v1` to authorized Voice Openings and a verified peer's
   greeting (#2002): the app's and the bridge's `build.clock` frames, `at` on sound
   and on `build.input_gate`, `incomplete` on a call that may come from a half-heard
   request, `build.speech_missed`, and the end reason `slow_connection`. All of it
   is only used with an app that sends `build.clock`.
+  3.76.0 adds `project_only_creation` (#695). It permits omitting `workspace`
+  and requesting a silent coordinator with `project_agent` on both durable
+  environment creation methods. The operation list is unchanged.
   3.75.0 adds `thread.replies` (#693). A `thread.post` can name the original
   message ID in `reply_to`. The bridge resolves it within the conversation's
   retained history. The stored message, conversation pages and agent delivery
@@ -4045,7 +4049,10 @@ rows keep the configured non-empty project name; legacy rows without one keep
 the home path's basename. Config projection and reload preserve sibling names.
 Known partial failures retain the project and name it in `error.details.project`.
 `project.discard_unused` requires that attempt's identity and refuses workspaces,
-tasks, and live or retained agent sessions.
+tasks, and live or retained agent sessions. The one exception is an untouched
+coordinator created by this attempt. Discard checks its recorded identity,
+original settings, empty thread and scratch directory, and absence of pending
+work before removing it.
 
 Creation stores completed sub-outcomes, write-ahead effect proof and
 residual-resource evidence in the mutation journal introduced in schema 18,
@@ -4800,19 +4807,37 @@ a home route stored identity by `project_key`, resolved through
 retain the old home path; newly created sibling keys are `project:<uuid>`.
 Filesystem work uses the resolved `home_path` or source path.
 
-Creating a project in an existing environment and its first workspace is one
-journaled attempt in `app/creation/`: it saves the project identity before
-preparing added sources and writing config, then materializes the workspace
-unpublished and records the terminal outcome. Reusing the operation ID recovers
-that attempt. M2.1's staged `environment.create` includes source preparation and
-environment config in the same attempt before the project and workspace steps.
+Creating a project is one journaled attempt in `app/creation/`. The bridge
+saves the project identity before preparing added sources and writing config.
+`environment.create` first prepares sources and publishes the environment.
+With `project_agent`, the bridge then ensures the project's conversation and
+pinned coordinator over its stable scratch directory. The empty object uses
+device settings. Explicit provider, model and effort apply to this pin alone.
+The step posts no message and launches no harness. A restart before the
+checkpoint finds the same owner. On a known failure after project creation,
+the SPA can repeat `project.ensure_conversation` for that project, then resume
+any requested workspace with `workspace.create`.
+
+Only a supplied `workspace` object (including `{}`) runs workspace preflight,
+reservation and materialization. Omitting it creates no checkout or branch.
+Replay compares the saved request, including the presence of those objects,
+and returns the original outcome.
 Creating another workspace in an existing project with frame `write.operation_id`
 uses the same executor without the project step (see
 [Durable write foundation](#durable-write-foundation-739)).
 
 The SPA wizard (`createWorkspaceWizard.js`, with page rendering in
-`createWorkspaceWizardRender.js`) combines selection and optional workspace
-naming on page 1. Search and footer actions stay pinned while targets scroll
+`createWorkspaceWizardRender.js`) has separate New project and New workspace
+drafts. New project lists environments and asks for a project name. New
+workspace still makes a first workspace when an environment is chosen.
+On a device with cached `project_only_creation`, both ways of creating a
+project offer `projectAgentPicker.js` using that device's cached models and
+project agent setting. The write service rechecks the greeting on admission
+and replay. Older environment bridges show **Create project and workspace**
+before submission. Progress uses the retained attempt's steps across reloads.
+On success the SPA caches the conversation with the project, opens the
+project with its agent selected or returns it to the Inbox create window.
+Search and footer actions stay pinned while targets scroll
 in the middle region. Advanced is one native details
 element in the footer: its body stays directly below its summary, has a capped
 height and scrolls independently. The list shrinks to keep pinned controls
@@ -10603,6 +10628,16 @@ The outgoing face becomes inert immediately and stops reporting reads.
 Reversing a transition starts at its current position. Reduced motion
 settles both faces immediately.
 
+On reload, `layoutController.js` and `inboxPanelState.js` restore the tab's
+preferred layout, panel visibility, choice of list or chat, and conversation
+IDs from `sessionStorage`. A fresh tab or reopened app starts from the latest
+choices in the browser's `build-ui` store. Existing tabs keep their own place.
+Before showing the panel, `inboxShell.js` waits for the saved choices and
+the conversation lookup in the cached rosters or task list. A missing
+conversation returns the reader to the Inbox. A new conversation link or
+notification takes precedence. The tab remembers which chat the page URL
+already named so a reload after Back leaves the list in view.
+
 `conversationHost.js` opens a task or an agent from cached records.
 Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
@@ -10622,8 +10657,8 @@ the one they last asked for by opening a chat or moving the page. Hovering,
 scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
 lays a shade over the other side, from the foot of its nav down. `shadeCover.js`
 measures that nav (`#view-head`, or the head of the open chat or task
-discussion) and follows it as it grows or is redrawn. It makes everything else
-in the side inert without unmounting it. The nav stays usable: a press anywhere
+discussion) and follows it as it grows or is redrawn. It makes the covered
+content inert without unmounting it. The nav stays usable: a press anywhere
 on it turns to its side and does what the control pressed does, while focus only
 passing through leaves the sides alone, so the keyboard can reach the shade. The
 shade blurs what it covers, and its tint alone keeps its words readable where
@@ -10637,11 +10672,11 @@ an open list does only that. A change of page, chat and side is answered once,
 after the turn that made it. A phone, and a floating panel under 740 px, show
 one side at a time and are never greyed.
 
-Using a control marked `data-over-shade` is not turning to its side
-(`focusedSide.js`). The desktop voice controls carry the mark from when voice
-starts until it is off, so Mute and Stop take the first press and leave the
-reader where they are (#1967). They stand above the page's shade in the bottom
-bar, spared with the nav (`SPARED`); the connection indicator beside them does not.
+`focusedSide.js` keeps the bottom bar's voice and connection controls
+usable above the shade (`SPARED`). The connection indicator and its menu
+carry `data-over-shade`, as do Mute and Stop during a voice session (#1967).
+Using them leaves the focused side unchanged. The open connection menu
+also clears the floating panel on narrow screens.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
@@ -10675,9 +10710,14 @@ The selected row stays in its expanded group if it would move into a folded
 group or age out, except that terminal tasks leave Unread immediately and
 closed tasks leave Done immediately. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
-`conversationInbox.js` owns these holds, open groups and device, project and type filters
+`conversationInbox.js` owns these holds and the device, project and type filters
 for one mounted rail. The clock wakes on the next deadline. The badge counts
 unread messages on open rows before filtering and the filter banner counts hidden ones.
+
+`inboxFolds.js` reads the browser's saved status groups from `build-ui` before
+the list first appears. By default only Unread is open. Each heading click
+saves just that group's choice. Counts, empty groups and filters leave the
+choice intact. Other tabs pick it up when they next load the Inbox.
 
 **Mark all read** (`inboxMarkAllRead.js`) takes a snapshot of matching unread
 rows and their cached thread sequences or task timeline cursors at each click.

@@ -300,6 +300,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     environments: {
       list: names.has("environments"),
       createProject: names.has("environments"),
+      projectOnly: names.has("project_only_creation"),
       create: names.has("environments.create"),
       addedSources: names.has("projects.addedSources"),
       archive: names.has("projects.archive"),

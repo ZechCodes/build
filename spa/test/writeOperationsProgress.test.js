@@ -250,3 +250,25 @@ describe("creation write progress", () => {
     expect(await cache.get("attempt")).not.toHaveProperty("progress");
   });
 });
+
+it.each([false,true])("never sends a project-only request after downgrade (attempted %s)", async transportAttempted => {
+  await cache.put(intent({state:"queued",acknowledged:false,revision:0,transportAttempted,
+    draft:{projectOnly:true,withoutWorkspace:true},request:{method:"environment.create_project",params:{environment_id:"env",name:"Release"}}}));
+  const session = await bind({status:[{operation_id:"attempt",state:"not_found"}]});
+  const row=await cache.get("attempt");
+  expect(session.callRaw.mock.calls.every(([method])=>method.startsWith("writes."))).toBe(true);
+  if(transportAttempted) expect(row).toMatchObject({state:"queued",checking:true});
+  else {
+    expect(row).toMatchObject({state:"failed",effect:"unapplied"});
+    expect(row.error.message).toContain("project");
+    expect(row.error.message).not.toContain("workspace");
+  }
+});
+
+it("refuses an agent choice on older bridges even for a request with a workspace", async()=>{
+  const session=await bind({raw:async()=>{throw Object.assign(new Error("sent"),{retryable:false,error_code:"sent"});}});
+  const params={environment_id:"env",name:"Release",workspace:{},project_agent:{}};
+  const result=service.submit({operationId:"attempt",method:"environment.create_project",params});
+  await expect(result).rejects.toMatchObject({error_code:"write_unsupported"});
+  expect(session.callRaw.mock.calls.every(([method])=>method.startsWith("writes."))).toBe(true);
+});

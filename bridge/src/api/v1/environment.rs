@@ -1,11 +1,15 @@
 //! Environment reads, creation and forward-looking reference edits.
-use super::board::{ProjectRow, ProjectSourceParams, ProjectSourceRow};
+use super::board::{ProjectConversation, ProjectRow, ProjectSourceParams, ProjectSourceRow};
+use super::lifecycle::RunAgentChoiceParams;
+use super::thread::AgentDigest;
 use super::workspace::WorkspaceRow;
 use super::{answer, Answer, Handler, NoParams, WireParams};
 use crate::api::ApiError;
 use crate::app::AppState;
 use crate::{v1_method, v1_methods};
 use serde::{Deserialize, Serialize};
+
+pub const PROJECT_ONLY_CREATION_CAPABILITY: &str = "project_only_creation";
 
 pub fn methods() -> &'static [(&'static str, Handler)] {
     v1_methods![
@@ -98,7 +102,18 @@ fn environment_list(
 pub struct CreateProjectParams {
     pub environment_id: String,
     pub name: String,
-    pub workspace: CreateWorkspaceParams,
+    #[serde(
+        default,
+        deserialize_with = "provided_workspace",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub workspace: Option<CreateWorkspaceParams>,
+    #[serde(
+        default,
+        deserialize_with = "provided_project_agent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub project_agent: Option<RunAgentChoiceParams>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_sources: Option<Vec<ProjectSourceParams>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,10 +127,29 @@ pub struct CreateWorkspaceParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<String>,
 }
+fn provided_workspace<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CreateWorkspaceParams>, D::Error> {
+    CreateWorkspaceParams::deserialize(deserializer).map(Some)
+}
+fn provided_project_agent<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<RunAgentChoiceParams>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if !value.is_object() {
+        return Err(serde::de::Error::custom("project_agent must be an object"));
+    }
+    super::parse_params(&value)
+        .map(Some)
+        .map_err(|error| serde::de::Error::custom(error.message()))
+}
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CreateProjectResult {
     pub project: ProjectRow,
-    pub workspace: WorkspaceRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<CreatedProjectConversation>,
 }
 fn create_project(
     app: &mut AppState,
@@ -131,7 +165,18 @@ fn create_project(
 #[serde(deny_unknown_fields)]
 pub struct FirstProjectParams {
     pub name: String,
-    pub workspace: CreateWorkspaceParams,
+    #[serde(
+        default,
+        deserialize_with = "provided_workspace",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub workspace: Option<CreateWorkspaceParams>,
+    #[serde(
+        default,
+        deserialize_with = "provided_project_agent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub project_agent: Option<RunAgentChoiceParams>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_sources: Option<Vec<ProjectSourceParams>>,
 }
@@ -152,7 +197,18 @@ pub struct CreateParams {
 pub struct CreateResult {
     pub environment: EnvironmentRow,
     pub project: ProjectRow,
-    pub workspace: WorkspaceRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<CreatedProjectConversation>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CreatedProjectConversation {
+    #[serde(flatten)]
+    pub owner: ProjectConversation,
+    pub pinned_agent_id: String,
+    pub agents: Vec<AgentDigest>,
 }
 fn create(_: &mut AppState, _: CreateParams) -> Result<Answer<CreateResult>, ApiError> {
     Err(ApiError::invalid_params(

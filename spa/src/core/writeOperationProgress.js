@@ -18,13 +18,28 @@ export function creationSendEvidenceMatches(retained, sent) {
     && retained.revision === sent.revision && retained.state === sent.state && retained.acknowledged === sent.acknowledged
     && (retained.creationEvidence || 0) === (sent.creationEvidence || 0);
 }
-export function creationWritesSupported(greeting, method) {
-  const requirement = creationMethods.get(method);
-  return !requirement || greeting?.capabilities?.includes(requirement.capability) === true;
+function projectCreation(method) {
+  return method === "environment.create" || method === "environment.create_project";
 }
 
-export function creationSupportForMethod(support, method) {
+// Gate the persisted request as well as the picker. A reconnect can change
+// what the bridge accepts after an operation has been saved locally.
+export function creationWritesSupported(greeting, method, params) {
   const requirement = creationMethods.get(method);
+  if (!requirement) return true;
+  if (!greeting?.capabilities?.includes(requirement.capability)) return false;
+  return projectRequestSupported(greeting,method,params);
+}
+function projectRequestSupported(greeting,method,params) {
+  if (!params || !projectCreation(method)) return true;
+  const project = method === "environment.create" ? params.project : params;
+  if (project?.workspace && !project.project_agent) return true;
+  return greeting.capabilities.includes("project_only_creation");
+}
+
+export function creationSupportForMethod(support, method, requiresProjectChoice = false) {
+  const requirement = creationMethods.get(method);
+  if (requiresProjectChoice && projectCreation(method) && !support?.projectOnly) return false;
   return Boolean(requirement && support?.[requirement.flag] === true);
 }
 export const environmentWizardSupported = support => creationSupportForMethod(support,"environment.create_project") || creationSupportForMethod(support,"environment.create");
@@ -46,7 +61,7 @@ export function creationMethodForRecovery(action, originalMethod) {
 export function creationRefusalDetails(details) {
   const creation = details?.creation || {};
   const retained = {};
-  if (["sources","environment","project","workspace"].includes(creation.step)) retained.step = creation.step;
+  if (["sources","environment","project","agent","workspace"].includes(creation.step)) retained.step = creation.step;
   if (["environment","project"].includes(creation.source_scope)) retained.source_scope = creation.source_scope;
   return Object.keys(retained).length ? {creation:retained} : undefined;
 }
@@ -55,7 +70,8 @@ export const creationNeverSent = row => row.transportAttempted === false && row.
   && !row.acknowledged && !row.progress?.length;
 
 export function unsupportedCreationOutcome(row) {
-  const error = { code: "write_unsupported", message: "This device needs an update before it can create this workspace. Nothing was created.", retryable: false };
+  const noun = row.draft?.withoutWorkspace ? "project" : "workspace";
+  const error = { code: "write_unsupported", message: `This device needs an update before it can create this ${noun}. Nothing was created.`, retryable: false };
   const confirmation = { type: "writes.confirmed", operation_id: row.operationId, state: "failed", effect: "unapplied", revision: row.revision + 1, error };
   return { ...row, state: "failed", effect: "unapplied", acknowledged: true, overlayActive: false,
     unresolved: false, checking: false, error, confirmation, revision: confirmation.revision };

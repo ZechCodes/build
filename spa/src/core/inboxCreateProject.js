@@ -75,16 +75,13 @@ function watchWizard(wizard, onDone) {
   };
 }
 
-/** A route the wizard opens, as the project the modal should choose. */
-const madeFromRoute = (route) => (route?.projectId && route?.deviceId
-  ? { projectId: route.projectId, deviceId: route.deviceId, workspaceId: route.workspaceId || "" }
-  : null);
-
-function openWizard(deviceId, made) {
+function openWizard({ deviceId, devices }, made) {
   return openCreateWorkspaceWizard({
     deviceId: deviceId || undefined,
-    fixedProject: false,
-    navigate: (route) => made(madeFromRoute(route)),
+    projectOnly: true,
+    navigate: (route, project) => made({ projectId: route?.projectId, deviceId: route?.deviceId,
+      name: project?.name, workspaceId: route?.workspaceId }),
+    onUnsupported: () => openSheet({ deviceId, devices, support: {} }, made),
   });
 }
 
@@ -101,7 +98,7 @@ function openSheet({ deviceId, devices, support }, made) {
 /**
  * Step aside for project creation, then come back.
  *
- * `onMade({deviceId, projectId, workspaceId?, name?})` is called when a project
+ * `onMade({deviceId, projectId, name?, workspaceId?})` is called when a project
  * was made. `onDone()` is called once the creating surface has gone, whether
  * or not anything was made.
  */
@@ -110,7 +107,7 @@ export function startNewProject({ deviceId = "", devices = [], environmentNaviga
   const made = (target) => {
     if (target?.projectId && target?.deviceId) onMade(target);
   };
-  if (offersWizard(support, deviceId)) return watchWizard(openWizard(deviceId, made), onDone);
+  if (offersWizard(support, deviceId)) return watchWizard(openWizard({ deviceId, devices }, made), onDone);
   openSheet({ deviceId, devices, support }, made);
   return whenSurfacesClose(onDone);
 }

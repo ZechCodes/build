@@ -2,6 +2,8 @@ use super::*;
 use crate::app::require_str;
 use serde_json::{json, Value};
 
+mod discard_conversation;
+
 impl AppState {
     pub(in crate::app) fn create_environment_project(
         &mut self,
@@ -115,7 +117,8 @@ impl AppState {
             return Err("creation is still checking or needs cleanup".into());
         }
         self.refuse_pending_creation(&id)?;
-        self.refuse_used_creation_project(&id, &project.project_key)?;
+        let unused_run = self.unused_creation_conversation(&id, &record);
+        self.refuse_used_creation_project(&id, &project.project_key, unused_run)?;
         let mut config =
             self.config_value(&self.projects_dir, self.default_harness, self.isolation);
         config["projects"]
@@ -129,6 +132,9 @@ impl AppState {
             .writer()
             .secrets_retire_project(&id)
             .map_err(|e| e.to_string())?;
+        if let Some(owner) = unused_run {
+            self.discard_creation_conversation(owner)?;
+        }
         self.persist_config(&config)?;
         self.compaction_policies = policies;
         self.projects.remove(&id);
@@ -137,11 +143,20 @@ impl AppState {
         Ok(json!({}))
     }
 
-    fn refuse_used_creation_project(&self, id: &str, key: &str) -> Result<(), String> {
+    fn refuse_used_creation_project(
+        &self,
+        id: &str,
+        key: &str,
+        unused_run: Option<&str>,
+    ) -> Result<(), String> {
+        let other_runs = self
+            .runs
+            .keys()
+            .filter(|owner| Some(owner.as_str()) != unused_run);
         if self
             .plans
             .keys()
-            .chain(self.runs.keys())
+            .chain(other_runs)
             .any(|owner| self.projects.project_id_of(owner) == Some(id))
         {
             return Err("project has a task or agent session".into());
@@ -176,6 +191,7 @@ impl AppState {
             .load_all_run_rosters()
             .map_err(|e| e.to_string())?
             .iter()
+            .filter(|r| Some(r.id.as_str()) != unused_run)
             .any(|r| r.project_path == key || r.project_path == routed)
             || store
                 .load_all_plan_rosters()

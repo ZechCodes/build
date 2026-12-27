@@ -14,13 +14,13 @@
 
 import { $ } from "../dom.js";
 import { GREYED_NAV } from "./focusedSide.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { initialUiState, uiAddress, updateUiState, writeTabUiState } from "./localUiState.js";
 import {
   initialLayout, isLayout, pageCovered, panelFillsScreen, paneVisibility, phonePanel,
   withFace, withOpen, withPreference, withWidth,
 } from "./layoutModel.js";
 
-/** The one thing that survives a reload: which layout the reader asked for. */
+/** The requested layout, independent of the space currently available. */
 export const LAYOUT_ADDRESS = uiAddress({ view: "inbox", kind: "layout", sub: "mode" });
 
 /** Something within the page that stands for the panel, or the nav of a greyed
@@ -34,7 +34,6 @@ let state = fresh();
 let mount = null;
 /** Whether the detail face holds a conversation (core/conversationHost.js). */
 let conversationShown = false;
-let ownWrites = 0;
 let lastWrite = Promise.resolve();
 const subscribers = new Set();
 
@@ -124,17 +123,26 @@ function commit(next, { still = false } = {}) {
 }
 
 function persist(mode) {
-  const record = mount?.record;
-  if (!record) return;
-  ownWrites += 1;
-  lastWrite = record.write({ mode }).finally(() => { ownWrites -= 1; });
+  if (!mount) return;
+  mount.changed = true;
+  writeTabUiState(LAYOUT_ADDRESS, { mode });
+  lastWrite = updateUiState(LAYOUT_ADDRESS, () => ({ mode }));
 }
 
-/** The cache's word on the preference. A choice made here is already on the
- *  page, so its own readback has nothing to add and an older one must not undo it. */
-function restore(saved) {
-  if (ownWrites || !isLayout(saved?.mode)) return;
-  applyPreference(saved.mode, { still: true });
+// Another tab's preference seeds a new window only. Neither another write
+// nor a late first read can move an already chosen layout.
+async function restore(owner) {
+  const { value } = await initialUiState(LAYOUT_ADDRESS).catch(() => ({}));
+  if (owner !== mount || owner.changed) return;
+  if (isLayout(value?.mode)) applyPreference(value.mode, { still: true });
+  writeTabUiState(LAYOUT_ADDRESS, { mode: state.preferred });
+}
+
+/** Discard a broken restore in this tab without changing other tabs' defaults. */
+export function resetPanelLayout() {
+  const next = fresh();
+  commit(withOpen(next, next.effective === "workspace"), { still: true });
+  writeTabUiState(LAYOUT_ADDRESS, { mode: next.preferred });
 }
 
 function applyPreference(mode, options) {
@@ -197,7 +205,7 @@ function onOutsidePress(event) {
 
 /** Mount once. Resolves when the cached preference, if any, is on the page. */
 export function initLayout() {
-  if (mount) return mount.record.ready;
+  if (mount) return mount.ready;
   mount = {
     body: document.body,
     panel: $("#side-panel"),
@@ -205,15 +213,15 @@ export function initLayout() {
     opener: $("#inbox-open"),
     page: $("#view"),
     controls: $("#global-controls"),
-    record: null,
+    ready: null, changed: false,
   };
   state = fresh();
   publishStill();
   window.addEventListener("resize", onResize);
   document.addEventListener("keydown", onEscape);
   document.addEventListener("pointerdown", onOutsidePress);
-  mount.record = watchUiState(LAYOUT_ADDRESS, restore);
-  return mount.record.ready;
+  mount.ready = restore(mount);
+  return mount.ready;
 }
 
 /** Take the controller off the page (tests mount a fresh one per case). */
@@ -222,7 +230,6 @@ export function disposeLayout() {
   window.removeEventListener("resize", onResize);
   document.removeEventListener("keydown", onEscape);
   document.removeEventListener("pointerdown", onOutsidePress);
-  mount.record.dispose({ flushPending: false });
   mount = null;
   state = fresh();
   subscribers.clear();

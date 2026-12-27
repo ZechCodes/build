@@ -82,8 +82,7 @@ const pageRow = (entry, workspace, measuresSizes) => ({
 
 /** Rows use the navigation inventory's ownership and open targets, retaining
  * inbox activity and order alongside the cached management facts. */
-function pageRows(feed, catalog, projectKey, measuresSizes) {
-  const inventory = projectWorkspaceInventory(catalog, projectKey);
+function pageRows(feed, catalog, inventory, measuresSizes) {
   const destinations = new Map(inventory.workspaces.map((destination) => [destination.workspaceKey, destination]));
   const workspaces = (feed?.workspaces || []).map((workspace) => stampWorkspace(workspace, workspace.deviceId));
   const projects = catalog.projects.map((group) => group.destination.project);
@@ -112,7 +111,8 @@ const pageName = (catalog, projectKey, route) =>
 export function projectPageModel(feed, route, sizes) {
   const projectKey = routeProjectKey(route);
   const catalog = navigationCatalog(feed || {});
-  const rows = pageRows(feed, catalog, projectKey, sizes?.measuresSizes === true);
+  const inventory = projectWorkspaceInventory(catalog, projectKey);
+  const rows = pageRows(feed, catalog, inventory, sizes?.measuresSizes === true);
   return {
     projectKey,
     projectId: route?.projectId || null,
@@ -120,6 +120,7 @@ export function projectPageModel(feed, route, sizes) {
     name: pageName(catalog, projectKey, route),
     rows,
     unreadCount: rows.reduce((total, row) => total + row.unreadCount, 0),
+    workspaceListPresent: inventory.present,
     empty: rows.length === 0,
   };
 }

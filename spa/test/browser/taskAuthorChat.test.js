@@ -50,14 +50,7 @@ async function startTask({ fixture, surface, authorKind }) {
         ], deliveredSequence: 1 });
       }
     }
-    const context = contexts.knownDeviceContext(id);
-    const { rpc } = context;
-    // The bridge's side of a comment; every other call goes unanswered as before.
-    context.rpc = (method, params, options) => {
-      if (method !== "tasks.comment") return rpc(method, params, options);
-      window.__commentCalls = [...(window.__commentCalls || []), { deviceId: id, ...params }];
-      return Promise.resolve({ comment: { type: "comment", id: "tc-sent", author: { kind: "user" }, created_at: now, ...params } });
-    };
+    contexts.knownDeviceContext(id);
   }
   const taskId = "task-author-chat";
   const task = {
@@ -88,6 +81,15 @@ async function startTask({ fixture, surface, authorKind }) {
   await feed.startFeed();
   app.initRouter();
   await app.render();
+  // A cached task can accept Send before its device has a session (#683).
+  window.__connectDevices = () => devices.forEach(({ id }) => {
+    const call = (method, params) => {
+      if (method !== "tasks.comment") return new Promise(() => {});
+      window.__commentCalls = [...(window.__commentCalls || []), { deviceId: id, ...params }];
+      return Promise.resolve({ comment: { type: "comment", id: "tc-sent", author: { kind: "user" }, created_at: now, ...params } });
+    };
+    contexts.adoptDeviceSession({ deviceId: id, call });
+  });
   window.__authorChatState = () => ({ route: app.App.route, chat: shell.chosenChat() });
 }
 
@@ -253,7 +255,8 @@ it("sends a comment from the focused composer at 390px once the Inbox is closed"
     await captureLayout(page, "task-composer-focused-390.png");
     await page.keyboard.press("Control+Enter");
     await expect.poll(() => field.inputValue()).toBe("");
-    // The box empties before the comment goes out.
+    expect(await page.evaluate(() => window.__commentCalls)).toBeUndefined();
+    await page.evaluate(() => window.__connectDevices());
     await page.waitForFunction(() => window.__commentCalls?.length);
     expect(await page.evaluate(() => window.__commentCalls)).toMatchObject([
       { deviceId: "task-device", task_id: "task-author-chat", body: "First line\nsecond line" },

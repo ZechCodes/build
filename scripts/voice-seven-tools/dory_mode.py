@@ -8,7 +8,7 @@ Tools run on their own. Dory is told what came of each, and the user can go on t
 Dory is asked in its second place to say what it is doing, while the first one works on. What Build confirms, such as an opened page,
 is said without asking Dory again.
 """
-import asyncio, base64, functools, json, time
+import asyncio, base64, functools, json, math, time
 
 import chime
 import dory_words as D
@@ -29,6 +29,7 @@ from hearing import Hearing
 from lag import Lag
 from line import Line
 from listing import Listing
+from no_choice import NoChoice, question_in
 from own_words import speaks_of, theirs
 from overheard import LeavesAlone
 from pointing import Pointing
@@ -105,6 +106,7 @@ class Request:
         self.news = []               # What has just ended, when that is why voice speaks.
         self.only_waits = False      # All that is left is what waits for the user's approval.
         self.which = None            # The question to ask about a number that was heard in two halves, or about who has a task.
+        self.unchosen = None         # The request that a "yes" couldn't settle, because voice had asked which one.
         self.has_task = None         # The agent that was only named by its task.
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
@@ -140,7 +142,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -163,6 +165,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         self.greeted = False    # The user knows that they can talk.
         self.came_of = None     # What became of the words before this mute.
         self.update, self.updates, self.spare = "", [], {}
+        self.refused_at = -math.inf  # When the page last let a request go no further.
         self.tasks, self.failed = set(), None
         helpers.listen(self.on_words)
 
@@ -252,6 +255,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def take_item(self, item):
         if item.get("type") == "function_call_output": return self.line.answered(item)
+        if self.told_already(): return
         self.update = " ".join(part.get("text", "") for part in item.get("content", []))
 
     # The user has muted or let go of the button. Where the bridge doesn't say so, exact silence means it, which can also be a phone's filter. All of it is just quiet.
@@ -316,12 +320,23 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
+        if self.line.refuse(item): return self.refused()
         noise = self.by_noise()
         self.note("stopped_by_app", noise=noise)
         if self.line.keeps and not noise: self.line.settle(item)
         if self.line.turn and self.line.turn.item == item: return self.interrupt(by_app=True, noise=noise)
         if not self.line.keeps or not noise: return self.stop_all(dropped=not self.line.keeps)
         if self.voice.busy: self.interrupt(by_app=True, noise=True)
+
+    def refused(self):
+        """Voice says itself that it didn't work. The page has a sentence for it too, which is only needed if something had been done."""
+        self.note("request_limit")
+        if self.current and not self.current.changed: self.refused_at = time.monotonic()
+
+    def told_already(self):
+        """Is this the page's sentence about the request that it has just refused?"""
+        since, self.refused_at = time.monotonic() - self.refused_at, -math.inf
+        return since < 1
 
     def stop_all(self, dropped):
         """`dropped`: the bridge has forgotten all calls."""
@@ -341,9 +356,16 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     # Listening
     def asked(self):
         """Was the last thing said a question, just now?"""
-        return self.asking() and time.monotonic() - self.voice.ended_at < QUESTION
+        return self.asking() and self.spoke_lately()
 
-    def asking(self): return bool(self.voice.lately) and self.voice.lately[-1].text.endswith("?")
+    def spoke_lately(self): return time.monotonic() - self.voice.ended_at < QUESTION
+
+    def asking(self): return bool(self.last_question())
+
+    def last_question(self):
+        """The question that the last reply ended with."""
+        said = self.voice.lately
+        return question_in([saying for saying in said if saying.request is said[-1].request])
 
     def is_echo(self, text):
         """Is it our own voice?"""
@@ -461,7 +483,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def begin(self, raw):
         old = self.current
         own = self.without_echo(raw, old)
-        words, alike = self.known.put_right(D.heard(own, self.names), self.voice.lately[-1].text if self.asked() else "")
+        words, alike = self.known.put_right(D.heard(own, self.names), self.last_question() if self.asked() else "")
         r = Request(raw, whom.in_usual_words(words, self.side), own=own)
         r.alike, r.far = alike, self.hearing.only_far
         r.earlier, r.left_off = old.earlier if old and old.open else old, self.left_off
@@ -483,8 +505,8 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         self.memory.trim()
         self.memory.news(speaking=True)
         r.message = self.memory.request(r.prefix + r.text)
-        r.answers = self.asked()
-        if old: r.before, r.loud_before = old.before if old.open else old.text, self.loud_until(old)
+        r.answers = self.asked() or bool(old and old.unchosen and self.spoke_lately())
+        if old: r.before, r.loud_before = old.before if old.open else (old.unchosen or old).text, self.loud_until(old)
         self.unclear.begin(r)
         self.prefix, self.held, self.current, self.left_off = "", "", r, None
         r.task = self.start(self.work(r))
@@ -569,7 +591,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if sent := self.after_reading_back(r): return sent
         if r.back: return self.take_back(r)
         if self.unclear.only_a_rest(r): return self.say_itself(r, BOTH_TALKED)
-        return self.about_screen(r) or self.make_sense_of(r) or self.at_once(r)
+        return self.about_screen(r) or self.still_which(r) or self.make_sense_of(r) or self.at_once(r)
 
     def at_once(self, r):
         """One call that is clear from the words."""
@@ -801,10 +823,11 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def wrong(self, r, reply):
         if reply.held: return reply.held[0]
         text = reply.message["content"]
-        if self.wants_message(r) and not r.sends and not r.back and not text.endswith("?"): return "unsent"
+        asks = text.endswith("?") or bool(question_in(reply.sayings))   # Another reply would only ask again.
+        if self.wants_message(r) and not r.sends and not r.back and not asks: return "unsent"
         if r.tried: return None
         if reply.sayings and len(reply.sayings) < 3 and W.PROMISED.search(text): return "promised"
-        return "unopened" if D.OPENS.match(r.text) and not text.endswith("?") else None
+        return "unopened" if D.OPENS.match(r.text) and not asks else None
 
     def not_to_say(self, r, sentence):
         """Why a sentence is kept back: it says that something was done that wasn't, or gives up too early."""
@@ -928,7 +951,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def by_user(self, r, call):
         """The user's name for who a message is for counts, whatever Dory writes."""
         name = str(call.arguments.get("agent", ""))
-        if call.name != "send_message" or not name: return
+        if call.name != "send_message" or not name or self.has_the_task(r, name): return
         sent = sum(one.name == "send_message" and one.request is r for one in self.memory.calls)
         right = whom.right_name(name, self.naming(r, name, str(call.arguments.get("message", ""))), self.side, sent)
         if right != name: self.note("put_right", what="agent", refused=right is None)

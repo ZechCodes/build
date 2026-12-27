@@ -4,7 +4,7 @@ from unittest import mock
 
 import carry_on as C
 import line
-from stand_ins import LOUD, SOFT, Conversation
+from stand_ins import LOUD, SOFT, TOOLS, Conversation
 
 SENT = {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
 TELL = "Tell Paper Mill to run the tests."
@@ -226,6 +226,56 @@ class Page(Approval):
         self.replies["not_known"] = "I'm not sure."
         await self.mode.from_app({"type": "conversation.item.truncate", "item_id": f"dory-says-{turn}", "content_index": 0, "audio_end_ms": 0})
         await self.until(lambda: not self.mode.line.waiting, 1.0)
+
+
+class RequestLimit(Conversation):
+    """After three refusals in a row the page answers no call of the request, and ends the turn of each."""
+    owns = True
+
+    def refuse(self, given=None):
+        asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.end_turn()))
+
+    async def end_turn(self):
+        turn = max(self.pending.values())
+        self.drop_calls(turn)
+        await self.mode.from_app({"type": "conversation.item.truncate", "item_id": f"dory-says-{turn}", "content_index": 0, "audio_end_ms": 0})
+
+    async def test_the_pages_own_sentence_is_not_said_as_well(self):
+        await self.test_voice_says_that_opening_it_did_not_work()
+        await self.page_says("Read this aloud: Voice stopped without changing anything.")
+        await asyncio.sleep(.3)
+        self.assertEqual(self.helpers.spoken, ["Sorry, that didn't work. Please say it again."])
+
+    async def test_what_the_page_says_later_is_said(self):
+        await self.test_voice_says_that_opening_it_did_not_work()
+        self.mode.refused_at -= 2
+        self.replies["Read this"] = "Relay fixer has finished."
+        await self.page_says("Read this aloud: Relay fixer has finished.")
+        await self.until(lambda: self.helpers.spoken[-1] == "Relay fixer has finished.")
+
+    async def page_says(self, text):
+        await self.mode.from_app({"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}})
+        await self.mode.from_app({"type": "response.create"})
+
+    async def test_voice_says_that_opening_it_did_not_work(self):
+        self.answers["status"] = self.answers["navigate"] = self.refuse
+        await self.ask("Open the harbour chart.")
+        self.assertEqual(self.helpers.spoken, ["Sorry, that didn't work. Please say it again."])
+        self.assertGreaterEqual(self.count("request_limit"), 1)
+
+    async def test_the_next_request_is_a_new_one(self):
+        self.answers["status"] = self.answers["navigate"] = self.refuse
+        await self.ask("Open the harbour chart.")
+        self.answers["status"] = {"rows": []}
+        self.answers["navigate"] = {"status": "opened"}
+        await self.ask("Open Pear.")
+        self.assertEqual(self.helpers.spoken[-1], "Pear is open.")
+
+    async def test_a_lookup_that_dory_wanted_ends_as_well(self):
+        self.replies["projects"] = 'search("project")'
+        self.answers |= dict.fromkeys(TOOLS, self.refuse)
+        await self.ask("What projects do I have?")
+        self.assertEqual(self.helpers.spoken[-1], "Sorry, that didn't work. Please say it again.")
 
 
 if __name__ == "__main__": unittest.main()

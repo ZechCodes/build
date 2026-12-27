@@ -18,7 +18,7 @@ SETTLES = 2.0       # Longest wait for the page to say how a call ended that it 
 AUDIO = {side: {"format": {"type": "audio/pcm", "rate": RATE}} for side in ("input", "output")}
 
 CANCELLED = "edgeinstant.function_calls.cancelled"
-Waiting = namedtuple("Waiting", "turn change answer owner")   # A call: `answer` is a future, `owner` what it was made for.
+Waiting = namedtuple("Waiting", "turn change answer owner silent")   # A call: `answer` is a future, `owner` what it was made for, `silent`: its turn has no sound.
 
 
 class Turn:
@@ -152,6 +152,14 @@ class Line:
         for wait in self.waiting.values():
             if Turn(wait.turn).item == item: self.soon(wait)
 
+    def refuse(self, item):
+        """The page lets this request go no further: it ends the turn of a call that came without any sound. True if that is what happened."""
+        ended = [wait for wait in self.waiting.values() if wait.silent and Turn(wait.turn).item == item]
+        for wait in ended:
+            if wait.change: self.soon(wait)
+            else: self.end(wait, {"error": "request_limit"})
+        return bool(ended)
+
     async def withdraw(self, owner):
         """Takes its calls off the screen. The page still says once how each of them ended."""
         if owner.withdrawn: return
@@ -178,7 +186,7 @@ class Line:
         ids = {**turn.ids, "output_index": len(turn.calls)}
         whole = {"id": item, "type": "function_call", "call_id": call, "name": tool, "arguments": arguments, "status": "completed"}
         answer = asyncio.get_running_loop().create_future()
-        self.waiting[call] = Waiting(turn.number, change, answer, owner)
+        self.waiting[call] = Waiting(turn.number, change, answer, owner, silent=bool(after))
         try:
             await self.tell(*before, {"type": "response.output_item.added", **ids, "item": {**whole, "arguments": "", "status": "in_progress"}},
                             {"type": "response.function_call_arguments.done", **ids, "item_id": item, "call_id": call, "name": tool, "arguments": arguments}, *after)

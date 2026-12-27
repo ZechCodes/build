@@ -73,9 +73,11 @@ class Pointing:
         self.screen.add_to(r.message, self.memory.messages)
 
     async def status_of(self, name):
-        """What Build says of one thing; None if it doesn't answer in time."""
-        answer = await self.line.call("status", json.dumps({"name": name}), WAIT) if "status" in self.offered else None
+        """What Build says of one thing; None if it doesn't answer in time or knows nothing by that name."""
+        answer = await self.look_for(name)
         return None if not answer or unknown(answer) else answer
+
+    async def look_for(self, name): return await self.line.call("status", json.dumps({"name": name}), WAIT) if "status" in self.offered else None
 
     # Without asking Dory
     def about_screen(self, r):

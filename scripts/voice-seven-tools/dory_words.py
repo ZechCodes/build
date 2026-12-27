@@ -40,9 +40,17 @@ def tree(instructions):
 APART = re.compile(r"\b(tasks?|numbers?|reviews?|requests?|approve|reject|open) (\d) (\d\d)\b", re.I)
 STRAY = re.compile(r"\b(task|number|review) (?:to|two|too|2) (\d{3,})\b", re.I)
 
+# "Two one two" is heard as "two onetwo", and "open task" as "okentask".
+NUMBER_WORD = "|".join(sorted([*W.UNITS, *W.TENS, "hundred", "thousand"], key=len, reverse=True))
+RUN_TOGETHER = re.compile(rf"\b(?:{NUMBER_WORD}){{2,}}\b", re.I)
+OPEN_TASK = re.compile(r"^oken ?tas[ks]?\b", re.I)
+ASKED = re.compile(r"^\s*asked(?= (?:the|one of the|my|this|that) (?:\w+ )?agents?\b.* to \w)", re.I)      # "Ask the" sounds the same.
+
 
 def heard(words, names=()):
     """What the user said, the way it would have been typed. Nothing is guessed."""
+    words = OPEN_TASK.sub("open task", RUN_TOGETHER.sub(lambda m: " ".join(re.findall(NUMBER_WORD, m[0], re.I)), words))
+    words = ASKED.sub("ask", words)
     words = W.MISHEARD.sub(lambda m: f"{m[0][0]}ask{m[2] or ''}", W.FILLER.sub("", words)).strip()
     return STRAY.sub(r"\1 \2", APART.sub(r"\1 \2\3", W.tidy(words, names)))
 
@@ -176,6 +184,7 @@ CONFIRMED = {
 # Who or what is asked for again when Build has nothing by the name.
 UNKNOWN = {"send_message": ("agent", "an agent"), "open": ("name", "anything")}
 STUCK = "Sorry, I couldn't work out how to do that. Could you say it another way?"
+NO_MORE = "Sorry, that didn't work. Please say it again."
 MISSED = "Sorry, this computer is busy and I couldn't keep up, so I missed that. Please say it again."
 HEARD_WRONG = "The name was misheard. This is about {name}. Say that name in your answer."
 NOT_HEARD = "I missed some of what you were saying, so I haven't done that."
@@ -239,6 +248,7 @@ TOO_LATE = {"send_message": "It was already sent."}  # What was done can't be ta
 def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
     if result.get("error") == "not_heard": return NOT_HEARD
+    if result.get("error") == "request_limit": return NO_MORE
     if result.get("error") == "ambiguous": return question(result.get("choices") or [])
     if result.get("error") == "no_exact_match" and tool in UNKNOWN: return whom.not_found(given[UNKNOWN[tool][0]], result.get("choices") or [], UNKNOWN[tool][1])
     done = "error" not in result and result.get("note") is None and CONFIRMED.get((tool, result.get("status")))

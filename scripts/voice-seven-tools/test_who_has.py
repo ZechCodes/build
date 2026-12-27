@@ -1,7 +1,7 @@
 import unittest
 
 from stand_ins import Conversation
-from who_has import number_of
+from who_has import ANSWER, digits, number_of
 
 AGENT = {"id": "agent-1", "name": "Paper Mill", "status": "idle", "project": "Pear", "device": "Workshop"}
 TASK = {"id": "task-9", "name": "Fix the gate", "number": 212, "assignee": "Paper Mill", "project": "Pear", "device": "Workshop"}
@@ -19,6 +19,11 @@ class Words(unittest.TestCase):
         for words in ("Ask the agent working on the gate to run the tests.", "Ask Paper Mill to work on task 212.", "Who is working on task 212?", "Tell the agent on Workshop to look at task 212.", "Ask the project agent about task 212.",
                       "Tell the agent on task 212 and Paper Mill to stop."):
             self.assertIsNone(number_of(words), words)
+
+
+    def test_a_number_as_the_answer(self):
+        for words in ("Task 212.", "Yes, task 212.", "#212", "212.", "The one on task 212.", "The agent working on task 212, please.", "To task 212's agent."): self.assertEqual(digits(ANSWER.fullmatch(words)), "212", words)
+        for words in ("2.", "Open task 212.", "Task 212 is done.", "Paper Mill.", "The one with 3 tasks."): self.assertIsNone(ANSWER.fullmatch(words), words)
 
 
 class InAConversation(Conversation):
@@ -47,6 +52,34 @@ class InAConversation(Conversation):
         self.tasks = [TASK]
         await self.ask("Yes.")
         self.assertEqual(self.sent(), [("agent-1", "Run the tests.")])
+
+    async def test_a_number_answers_which_agent(self):
+        self.replies |= {"Ask one of": "Which one do you mean?", "Task 212.": 'send("Paper Mill", "Run the tests.")'}
+        for yes in (0, 1, 2):
+            await self.ask("Ask one of the agents to run the tests.")
+            for _ in range(yes): await self.ask("Yes.")
+            await self.ask("Task 212.")
+            self.assertEqual(self.sent(), [("agent-1", "Run the tests.")] * (yes + 1))
+
+    async def test_a_number_that_no_task_has(self):
+        """ "Task two one two" is often heard as 202."""
+        self.replies |= {"Task 212.": 'send("Paper Mill", "Run the tests.")', "Paper Mill.": 'send("Paper Mill", "Run the tests.")'}
+        for times, answer in enumerate(("Task 212.", "Paper Mill."), 1):
+            self.answers["status"] = {"error": "no_exact_match", "choices": []}
+            await self.ask("Ask the agent working on task 202 to run the tests.")
+            self.assertEqual(self.helpers.spoken[-1], "I can't find task 202. Which task do you mean?")
+            await self.ask("Yes.")
+            self.assertEqual(self.helpers.spoken[-1], "I can't find task 202. Which task do you mean?")
+            self.answers["status"] = self.status
+            await self.ask(answer)
+            self.assertEqual(len(self.sent()), times, answer)
+
+    async def test_a_number_is_no_answer_to_another_question(self):
+        """Then it's what they should be told, or something else."""
+        self.replies |= {"Tell the agent": "What should I tell the agent?", "Task 212.": "Okay."}
+        await self.ask("Tell the agent something.")
+        await self.ask("Task 212.")
+        self.assertEqual((self.sent(), self.count("agent_of_task")), ([], 0))
 
     async def test_nobody_is_guessed(self):
         other = {**AGENT, "id": "agent-2"}

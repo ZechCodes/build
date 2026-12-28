@@ -50,6 +50,7 @@ pub(in crate::app) struct Upload {
     root: PathBuf,
     path: String,
     owner: String,
+    quota_group: Option<String>,
     opening: Opening,
     event_scope: (u64, Option<u64>),
     event_live: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -127,7 +128,13 @@ impl Upload {
             .compare_exchange(ACTIVE, PUBLISHING, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| ApiError::not_found("unknown upload_id"))?;
         if !self.binding_is_live() {
-            self.lifecycle.store(CANCELLED, Ordering::Release);
+            // A signed reconnect may still claim this complete partial.
+            let state = if self.resume.is_some() {
+                ACTIVE
+            } else {
+                CANCELLED
+            };
+            self.lifecycle.store(state, Ordering::Release);
             return Err(ApiError::not_found("unknown upload_id"));
         }
         Ok(())
@@ -197,6 +204,7 @@ impl AppState {
     }
 
     fn take_idle_uploads(&mut self, now: Instant) -> Vec<Upload> {
+        self.expire_receipts(now);
         self.take_uploads(|upload| {
             let idle = now.saturating_duration_since(upload.last_chunk_at);
             if upload.resume.is_some() {
@@ -304,11 +312,13 @@ impl AppState {
                 |_app, ()| Err::<VerbReply, _>(ApiError::not_found("client session has ended")),
             ));
         }
+        let quota_group = caller.upload_quota_group();
         let owned = self
             .uploads
             .values()
             .filter(|upload| {
                 upload.owner == caller.session_id()
+                    || (quota_group.is_some() && quota_group == upload.quota_group)
                     || upload
                         .resume
                         .as_ref()
@@ -347,6 +357,7 @@ impl AppState {
             ready: false,
             target: target.clone(),
             owner: caller.session_id().into(),
+            quota_group,
             opening: caller.opening(),
             event_scope: caller.read_scope(),
             event_live: caller.event_liveness(),
@@ -385,13 +396,16 @@ impl AppState {
     }
 
     fn discard_upload(&mut self, id: String, upload: Upload, error: ApiError) -> VerbReply {
+        // A queued finish can outlive the opening that dispatched it.
+        // A successor shares its file descriptor, never its lifecycle.
         if self
             .uploads
             .get(&id)
-            .is_some_and(|current| current.same(&upload))
+            .is_some_and(|current| !current.same(&upload))
         {
-            self.uploads.remove(&id);
+            return self.defer_file(Vec::new(), || (), |_app, ()| Err::<VerbReply, _>(error));
         }
+        self.uploads.remove(&id);
         upload.cancel();
         self.defer_file(
             vec![upload.root.clone()],
@@ -641,7 +655,9 @@ fn finish_upload(
 ) -> Result<FinishedUpload, UploadFailure> {
     #[cfg(test)]
     super::service_test::service();
-    upload.validate().map_err(|error| (error, true))?;
+    upload
+        .validate()
+        .map_err(|error| (error, upload.resume.is_none()))?;
     if root != upload.root {
         return Err((
             ApiError::invalid_params("upload scope changed since upload began"),
@@ -664,7 +680,9 @@ fn finish_upload(
         .map_err(|error| (error, true))?;
     #[cfg(test)]
     super::service_test::before_publish();
-    upload.claim_publication().map_err(|error| (error, true))?;
+    upload
+        .claim_publication()
+        .map_err(|error| (error, upload.resume.is_none()))?;
     #[cfg(test)]
     super::service_test::after_publish_claim();
     let answer = match (&upload.attachment, &mut active.attachment) {
@@ -720,6 +738,7 @@ mod binding_resources {
             root: root.to_path_buf(),
             path: "finished.txt".into(),
             owner: context.session_id().into(),
+            quota_group: None,
             opening: context.opening(),
             event_scope: context.read_scope(),
             event_live: context.event_liveness(),

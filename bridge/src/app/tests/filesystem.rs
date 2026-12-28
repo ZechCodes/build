@@ -2503,10 +2503,10 @@ fn large_upload_limits_and_attachment_publication() {
         assert_eq!(std::fs::read(&local).unwrap(), b"abcdef");
         let path = if target.get("entity_id").is_some() {
             let path = PathBuf::from(".build/attachments").join(leaf);
-            assert_eq!(
-                std::fs::read(state.runs[&run].worktree.path.join(&path)).unwrap(),
-                b"abcdef"
-            );
+            let checkout = state.runs[&run].worktree.path.join(&path);
+            assert_eq!(std::fs::read(&checkout).unwrap(), b"abcdef");
+            std::fs::write(checkout, b"edited").unwrap();
+            assert_eq!(std::fs::read(&local).unwrap(), b"abcdef");
             path
         } else {
             local
@@ -2553,7 +2553,7 @@ fn large_upload_peak_memory() {
     assert_eq!(begun["ok"], true, "{begun}");
     let id = begun["result"]["upload_id"].as_str().unwrap();
     let mut hash = Sha256::new();
-    let mut chunk = vec![0u8; 256 << 10];
+    let mut chunk = vec![0u8; 1 << 20];
     for offset in (0..SIZE).step_by(chunk.len()) {
         chunk[..8].copy_from_slice(&offset.to_le_bytes());
         hash.update(&chunk);

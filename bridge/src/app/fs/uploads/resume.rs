@@ -71,10 +71,16 @@ impl Resume {
 pub(in crate::app) struct Receipt {
     resume: Resume,
     finished: Instant,
+    attachment: Option<Attachment>,
     reply: Value,
 }
 
 impl AppState {
+    pub(super) fn expire_receipts(&mut self, now: Instant) {
+        self.upload_receipts
+            .retain(|entry| now.saturating_duration_since(entry.finished) < RETENTION);
+    }
+
     pub(super) fn remember_finish(&mut self, upload: &Upload, id: &str, answer: &Value) {
         let Some(resume) = upload.resume.clone() else {
             return;
@@ -82,8 +88,19 @@ impl AppState {
         if self.upload_receipts.len() >= RECEIPTS {
             self.upload_receipts.pop_front();
         }
-        self.upload_receipts.push_back(Receipt{resume,finished:Instant::now(),
-            reply:json!({"upload_id":id,"path":upload.path,"chunk_bytes":UPLOAD_CHUNK_BYTES,"received":upload.size,"completed":answer})});
+        let reply = json!({
+            "upload_id": id,
+            "path": upload.path,
+            "chunk_bytes": UPLOAD_CHUNK_BYTES,
+            "received": upload.size,
+            "completed": answer
+        });
+        self.upload_receipts.push_back(Receipt {
+            resume,
+            finished: Instant::now(),
+            attachment: upload.attachment.clone(),
+            reply,
+        });
     }
 
     pub(super) fn resume_upload(
@@ -95,14 +112,13 @@ impl AppState {
         if !caller.events_are_live() {
             return Err(ApiError::not_found("client session has ended"));
         }
-        self.upload_receipts
-            .retain(|entry| entry.finished.elapsed() < RETENTION);
+        self.expire_receipts(Instant::now());
         if let Some(entry) = self
             .upload_receipts
             .iter()
             .find(|r| r.resume.key == request.key)
         {
-            if entry.resume != *request {
+            if entry.resume != *request || entry.attachment.as_ref() != attachment {
                 return Err(refused());
             }
             return Ok(Some(entry.reply.clone().into()));
@@ -134,19 +150,54 @@ impl AppState {
         // Serialize with any write whose reply was lost. The root guard
         // remains held through settlement, so no old write can straddle
         // the handoff and the offset includes every completed write.
-        Ok(Some(self.prepare_file(held.target.clone(),move |app,_,prepared|{
-            let prepared=prepared?;
+        let target = held.target.clone();
+        let reply = self.prepare_file(target, move |app, _, prepared| {
+            let prepared = prepared?;
             successor.validate()?;
-            successor.validate_scope(app,&prepared.root)?;
-            let current=app.uploads.get_mut(&id).filter(|item|item.same(&original)).ok_or_else(refused)?;
-            if !current.ready || !current.active() {return Err(ApiError::busy("Upload is still settling. Try again."));}
+            successor.validate_scope(app, &prepared.root)?;
+            let settling = || ApiError::busy("Upload is still settling. Try again.");
+            // Finish may have settled while we waited for the root. A new
+            // begin will find the receipt or start fresh after a disk error.
+            let current = app.uploads.get_mut(&id).ok_or_else(settling)?;
+            if !current.same(&original) {
+                return Err(refused());
+            }
+            if !current.ready || !current.active() {
+                return Err(settling());
+            }
             current.try_cancel()?;
-            successor.last_chunk_at=Instant::now();
-            successor.ready=true;
-            successor.root=current.root.clone();
-            successor.received=current.received;
-            *current=successor;
-            Ok(json!({"upload_id":id,"path":current.path,"chunk_bytes":UPLOAD_CHUNK_BYTES,"received":current.received}))
-        })))
+            successor.last_chunk_at = Instant::now();
+            successor.ready = true;
+            successor.root = current.root.clone();
+            successor.received = current.received;
+            *current = successor;
+            Ok(json!({
+                "upload_id": id,
+                "path": current.path,
+                "chunk_bytes": UPLOAD_CHUNK_BYTES,
+                "received": current.received
+            }))
+        });
+        Ok(Some(reply))
     }
+}
+
+#[test]
+fn large_upload_webcrypto_proof_is_bound_to_the_opening() {
+    let fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fixtures/api/v1/fs.uploadBegin.json"
+    )))
+    .unwrap();
+    let session = fixture["large_uploads"]["resume_session_example"]
+        .as_str()
+        .unwrap();
+    let params: FsUploadBeginParams = serde_json::from_value(
+        fixture["examples"].as_array().unwrap().last().unwrap()["params"].clone(),
+    )
+    .unwrap();
+    assert!(Resume::verify(&params, &SessionSender::detached(session))
+        .unwrap()
+        .is_some());
+    assert!(Resume::verify(&params, &SessionSender::detached("other")).is_err());
 }

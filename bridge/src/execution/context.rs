@@ -17,6 +17,7 @@ type Liveness = Arc<dyn Fn() -> bool + Send + Sync>;
 pub struct CallContext {
     session_id: String,
     verified_device: Option<Arc<str>>,
+    http_family: Option<Arc<str>>,
     bridge_epoch: Arc<str>,
     opening: Opening,
     events: EventOutput,
@@ -44,6 +45,15 @@ impl CallContext {
     }
     pub(crate) fn is_verified_device(&self, device: &str) -> bool {
         self.verified_device() == Some(device)
+    }
+
+    // Group outstanding reservations across page reloads. The RTC hint
+    // can only tighten a quota and never authorizes a write or a resume.
+    pub(crate) fn upload_quota_group(&self) -> Option<String> {
+        self.http_family
+            .as_ref()
+            .map(|family| format!("http-{family}"))
+            .or_else(|| self.opening.client_hint().map(|hint| format!("rtc-{hint}")))
     }
 
     pub(crate) fn verified_device(&self) -> Option<&str> {
@@ -146,6 +156,7 @@ impl CallContext {
         Self {
             session_id: session_id.into(),
             verified_device: None,
+            http_family: None,
             bridge_epoch: crate::bridge_epoch::current().into(),
             opening,
             events: Arc::new(move |payload, _| event(payload)),
@@ -177,6 +188,7 @@ impl CallContext {
         Self {
             session_id: session.id().into(),
             verified_device: Some(session.device_id().into()),
+            http_family: session.http_family().map(Into::into),
             bridge_epoch: crate::bridge_epoch::current().into(),
             opening: session.opening().clone(),
             has_events: events.is_some(),

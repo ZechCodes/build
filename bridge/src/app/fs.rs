@@ -156,8 +156,8 @@ fn scope_field(params: &Value, name: &str) -> Result<Option<String>, String> {
 }
 
 /// Source/document previews stay tightly capped. Media is fetched in exact
-/// 1 MiB pages for Blob playback, bounded to 64 MiB in the file viewer: this
-/// covers the 50 MiB agent attachment ceiling while limiting IndexedDB and
+/// 1 MiB pages for Blob playback, bounded to 64 MiB in the file viewer
+/// independently of the upload limit to bound IndexedDB and
 /// phone memory. Each page's base64 JSON stays under the 8 MiB wire limit.
 pub(in crate::app) const FS_READ_MAX_BYTES: u64 = 1_048_576;
 

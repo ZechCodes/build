@@ -19,7 +19,8 @@
     "already_exists",
     "busy",
     "conflict",
-    "internal"
+    "internal",
+    "unavailable"
   ],
   "examples": [
     {
@@ -67,6 +68,52 @@
         "path": "clip.mp4",
         "chunk_bytes": 4194304
       }
+    },
+    {
+      "params": {
+        "attachment": {
+          "entity_id": "run-1",
+          "agent_id": "agent-1",
+          "thread_id": "thread-1"
+        },
+        "name": "clip.mp4",
+        "size": 1073741824,
+        "resume_key": "00000000-0000-4000-8000-000000000001",
+        "resume_public_key": "BB7gYLGYTxXpbWkooHX7WSnjhpfz0KZobQTNp8dvuz/3xBPXGEO+1RYH1rnjmCPGI8MIHC9mnttBd82bkVVGX3U=",
+        "resume_signature": "2ogmK9SpF3FpdJGXsaAdr90ZxJUBa5gKUUoUtO10WUW7uGIIF3KWHCnP8JHzUPbVYXbMSG6QtYNJQjqtx8gv6A=="
+      },
+      "result": {
+        "upload_id": "upload-10",
+        "path": "clip.mp4",
+        "chunk_bytes": 4194304,
+        "received": 1048576
+      }
+    },
+    {
+      "params": {
+        "attachment": {
+          "entity_id": "run-1",
+          "agent_id": "agent-1",
+          "thread_id": "thread-1"
+        },
+        "name": "clip.mp4",
+        "size": 1073741824,
+        "resume_key": "00000000-0000-4000-8000-000000000001",
+        "resume_public_key": "BB7gYLGYTxXpbWkooHX7WSnjhpfz0KZobQTNp8dvuz/3xBPXGEO+1RYH1rnjmCPGI8MIHC9mnttBd82bkVVGX3U=",
+        "resume_signature": "2ogmK9SpF3FpdJGXsaAdr90ZxJUBa5gKUUoUtO10WUW7uGIIF3KWHCnP8JHzUPbVYXbMSG6QtYNJQjqtx8gv6A=="
+      },
+      "result": {
+        "upload_id": "upload-10",
+        "path": "clip.mp4",
+        "chunk_bytes": 4194304,
+        "received": 1073741824,
+        "completed": {
+          "path": ".build/attachments/ab1234567890-clip.mp4",
+          "size": 1073741824,
+          "mime": "video/mp4",
+          "name": "clip.mp4"
+        }
+      }
     }
   ],
   "project_source_path": {
@@ -80,6 +127,8 @@
   "large_uploads": {
     "since": "3.83.0",
     "capability": "fs.largeUploads",
-    "max_bytes": 1073741824
+    "max_bytes": 1073741824,
+    "resume_session_example": "session-2",
+    "idle_seconds": 3600
   }
 }

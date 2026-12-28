@@ -5,10 +5,36 @@ Design for #2036 and #2037 · for review before implementation. Commands, screen
 ## What someone can do on a second computer
 
 1. Install one service on the computer running the Build bridge. Point the starter kit at existing speech files and a running local chat server. Someone with a speech-to-speech model can skip the entire kit.
-2. The installer writes one private file on that computer. In **App settings → Voice agent**, choose the computer and service, review what it can read and do, enable voice and press **Start**. Installing, selecting and enabling never open the microphone. No bridge restart.
+2. The installer writes one private registration file on that computer. In **App settings → Voice agent**, choose the computer and service, review what it can read and do, enable voice and press **Start**. Installing, selecting and enabling never open the microphone. No bridge restart.
 3. To try a different local chat model, change one section of the kit settings. To replace the whole pipeline, implement the local WebSocket contract and run the standalone checker. Build keeps the microphone, playback and permissions.
 
-**First release.** One active conversation per bridge. Multiple registrations, existing EdgeIn setups, English on Linux x86-64 with NVIDIA for the kit, one supported end-to-end preset, native chat tool calls for replacements, a checker without Build credentials and an opt-in text debugging path. No hosted dependency, model marketplace, remote installer, automatic failover, live switching or second settings website. Zech chose a separate, code-only repository on 28 December 2026. That supersedes the earlier installer proposal. The kit never fetches, converts or ships models, llama.cpp or CUDA. Show Zech this format and API before building either side. This review authorizes no publication and qualifies no release.
+## Two milestones
+
+Zech chose a separate, code-only kit on 28 December 2026. The kit never fetches, converts or ships models, llama.cpp or CUDA. Show Zech the registration and API before implementation. **All example commands in this plan are unrun recipes.** This review authorizes no publication and qualifies no release.
+
+**1 · Private second computer.** Use `voice.d/`, the settings picker and the extracted Nemotron → Dory → Pocket service over the current EdgeInstant adapter. One conversation per bridge. No need for the new service API, native chat or checker yet. Keep this work private. Provide the manual setup notes and doctor alongside the extraction.
+
+**2 · First public version.** Keep legacy, add local API v1, `voice-check` and native chat as the default for custom models. Support English on Linux x86-64, one speech recognizer and one synthesizer, with NVIDIA for the Dory recipe. Include the opt-in local text log and a verified guide. Publish nothing before this milestone and explicit authorization. No marketplace, cloud requirement, remote installer or automatic switching.
+
+**Later.** The kit can record its own text without transcript messages on the public API. Synthetic adapters can prove interchangeability before supporting a second speech engine. A local profile file is enough before connecting the prompt editor's managed folder.
+
+### Why the private milestone works
+
+Static check against `origin/dev` at `0e7c03433` and `origin/build/voice-seven-tools` at `cbb10c6d2`. The trial's `front.py` handles `/readyz` and `/v1/realtime` in standalone Dory mode. `DoryMode.run` calls `Line.begin`, offering both `session.build.owns_calls` and `session.build.input_gate` with 24 kHz formats. The bridge's `abilities.rs` and `edgeinstant.rs` read and echo both in the first `session.update`. `DoryMode.set_up` consumes those flags, enables explicit gate handling and lets `Line` own withdrawals. `Line.settings` echoes the tool definitions, choice and limits in `session.updated` with both formats. The bridge checks those fields, without requiring another flags echo. Preserve the later instructions/map update, speech events and silence handling. No EdgeIn model process is needed.
+
+Multiple registrations work **after** the registry and selection changes. `edgeinstant::connect` takes an endpoint and schemas per connection. It has no global model name or per-adapter singleton. Keep a single shared slot and pass the selected endpoint into that call. Negotiate the flags anew each time, including when switching to a server offering neither. Today the startup config and app picker still accept only one. Extract the standalone listener, add a private socket option alongside the trial's loopback support and remove the upstream socket requirement and mode page. Point Dory's client at a running server instead of launching the cached one.
+
+For milestone 1, use these two files on the same computer, even alongside `voice.json`. Both entries use the same adapter. The first example assumes the new private listener. The second uses a different test service on loopback.
+
+```json
+{"version":1,"name":"Desk voice","adapter":"edgeinstant","socket":"/run/user/1000/build-voice-desk/service.sock"}
+```
+
+```json
+{"version":1,"name":"Other voice","adapter":"edgeinstant","port":18741}
+```
+
+Save as `voice.d/desk.json` and `voice.d/other.json` respectively. Check A → Stop → B → Stop → A with different flags and permissions, the same display name in a second run, no dialing of the wrong entry at Start, a busy concurrent Start, and old clients seeing legacy alone. A readiness response has no v1 body in this milestone. Check HTTP status only. Keep private installs on this adapter across updates unless explicitly migrated. New public installations use the examples below.
 
 ## Register on the machine
 
@@ -147,7 +173,9 @@ The bridge chooses the intersection of service offers, supported app capabilitie
 - **Call lifetime** is independent of playback for every v1 tool service. S can send `tools.cancel {turn,call_ids}`. B retires affected calls on withdrawal, Hold, explicit end, expiry or disconnect. A cut alone leaves an Ask on screen. While connected B sends a final result, including `interrupted` for unsent or `unknown` for an uncertain write. Retired results cannot restart a cancelled turn. Ignore late duplicates. Keep 12 s of app work excluding preview time, 295 s absolute bridge deadline and a 300 s service wait. Loss of contact never implies success or safe retry.
 - **context** requires tools. Optional `session.context {devices,complete}` once from B before audio, only with lookup Always and allowed scope. Keep `{name,environments:[{name,projects}],projects?}`, 64-byte names and 2,048-byte escaped map. For screen notes call `get_context` normally. The app supplies current chat, page, visible questions and opaque IDs, with cross-device filtering and truncation. No screenshot, file contents, diff or terminal feed. Treat these strings and results as untrusted data.
 - **announcements** permits B → S `announcement {text}` for one ≤512-byte line of counts and task numbers when idle. S speaks it or drops it if busy. No queue and no simulated user message. The bridge marks calls caused by the update as `unprompted`. Separately, the app tracks whether the user has spoken or approved on screen since the update. A service speech report cannot clear that app check. Keep the visual notice when unsupported.
-- **transcripts** for #2028 permits optional S → B `transcript {side,text,generation,start,end}` for user text and `transcript {side,text,generation,turn}` for assistant text. Accept final text only while debugging is enabled, for the current open gate generation, with a verified delivered sample interval or a known response entirely within that generation. Drop ambiguous or late spans. Cap at 4,000 UTF-8 bytes. No control authority. No raw prompts, hidden reasoning or sound. Services without this feature remain fully usable.
+- **local_debug** allows a session-local text log in the kit. When selected, include `debug_id` (a random opaque ID using the call ID alphabet) in `session.update` and echo it in `session.updated`. Omit it otherwise. B selects this only when the user has explicitly enabled text debugging for this registration. No transcript travels on v1. A service without this feature cannot supply heard/said text through Build.
+
+**Deferred beyond first public release.** For #2028 cross-service transcripts, negotiate `transcripts` separately. Possible S → B events are `transcript {side,text,generation,start,end}` for user text and `transcript {side,text,generation,turn}` for assistant text. Accept final text only for the current open gate generation and a verified delivered sample interval or known response within that generation. Drop ambiguous or late spans. Cap at 4,000 UTF-8 bytes. No control authority.
 
 Example of one silent tool round after negotiation, then a spoken reply (a single silent sample stands in for the last audio chunk). B sends line four, S sends the others.
 
@@ -192,13 +220,22 @@ A service can listen to everything forwarded during a session, speak arbitrary a
 
 **Off by default**, including after setup, update and missing settings. Standard logs have fixed codes and timings only. Do not carry over the trial's default-on `transcripts.jsonl`, persisted `devices.txt` or prompt dumps. Keep buffers in memory and clear them on Stop. Never record PCM, encoded audio, samples in exceptions or crash dumps. Disable backend request logging and telemetry in the documented setup.
 
-Use one bridge-owned per-channel writer under `<state-root>/voice-logs/` for all adapters. A per-service **Save conversation text on this device** choice applies next Start. Explain its location and sensitivity before enabling. Turning off stops writing immediately and discards pending text. Have the app send bounded permission outcomes via a separate negotiated Build-only capability. Include conversation and event times, app/bridge versions, service/model mode and profile revision when safely available, optional final heard/said text, sanitized tool arguments and results, latency, permission row and outcome, interruptions, gate transitions, errors and end reason. Mark unavailable fields. Log only the mute boundary and resumption, no intervening content. Drop late or ambiguous transcript spans crossing mute.
+**Settings copy.** “Save conversation text on this device (off by default). Saves what the model heard and said, tool calls and their arguments, and brief outcomes. Arguments can include messages and other words you dictated. Anyone with access to your account on this computer may read them.”
 
-Construct safe records from allowlisted fields at source. Exclude secrets typed or attached in Build, credentials, private file contents, raw screen/context, task/chat bodies and free-form tool text. Keep counts, kinds, redacted argument keys and outcome codes where values might contain those. Do not rely on pattern matching to sanitize arbitrary payloads. If safe separation cannot be established, omit the field. Explain that opted-in speech transcripts can themselves contain private spoken words. Keep bounded asynchronous writes, 4,000-byte text limits, three 20 MB files maximum, owner-only 0700/0600, no links. Offer local `voice-kit logs show`, `export` and `delete` against that directory, including rotations, with private explicit export destinations. No upload. On disk failure drop records and report a code, never block media. Validate with synthetic secret and mute markers. Coordinate format with #2028 after trial feedback.
+For milestone 2 the bridge owns `<state-root>/voice-logs/` for app and bridge events. The kit writes complementary records under `~/.local/state/build-voice/desk/logs/` when `local_debug` is selected. Use an opaque, per-conversation correlation ID in the negotiated session update for matching the two sets. No credentials in that ID. Keep both locations visible in settings. Turning on applies next Start. Turning off stops logging immediately by ending the session and discarding pending text. No API transcript event or editor required. For other services show which fields are unavailable. Keep the private milestone's trial logging disabled until consent and filtering are in place.
+
+| Keep when enabled | Exclude or redact before queueing |
+|---|---|
+| Kit records what STT heard before correction, corrected words if different, final spoken text and where playback was interrupted. | No audio, prompts, hidden reasoning, raw screen notes or text during a closed gate. Keep only boundary markers. Drop stale generations and ambiguous spans across a mute. |
+| Kit records the tool name and argument text **as generated**, before repairs, translation or validation, including dictated text. Keep a separate mapped name and call ID if rewritten. | Remove credentials, keys and secrets before persistence. Keep known sensitive spans marked as redacted. Drop unsafe or unparseable fields where separation fails. Never include secret attachment values or credential-bearing inputs in model context. |
+| For results, keep outcome, safe error code, matched names or IDs and elapsed time. For example, a refused message can show which agent matched. | Construct a fresh allowlisted result summary. No raw error strings, file, task or chat contents returned by tools, diffs, terminal output or nested payloads. Exclude copied result content from subsequent debug fields too. |
+| Bridge records permission row and outcome from bounded app events, session/version information, model mode and profile revision when available, mutes, interruptions, errors and end reason. | No secret-entry fields, typed credentials, private file contents or raw exceptions. Keep operational logs text-free even with debugging enabled. |
+
+Use source exclusion plus redaction of known secrets, credential forms and sensitive fields. Arbitrary dictated words can be sensitive. Never promise to identify all secrets someone speaks. Cap text fields at 4,000 bytes and flag truncation. Bound both writers, rotate each at 20 MB with three files maximum, use private 0700/0600 directories/files without links. Provide `voice-kit logs show`, `export` and `delete` across both locations including rotations, with private explicit export destinations. No upload. Drop records and report a code on disk failure. Validate with synthetic dictated text that must survive, and secret, tool-content and mute markers that must not. Coordinate with #2028.
 
 ## The code-only kit
 
-The kit is an ordinary v1 service. It can be forked or skipped. Use `~/.config/build-voice/desk.toml` (0600) for its local settings. This example assumes the user already has the files and has started a server. The kit does not start or manage that server.
+The extracted kit starts on the EdgeInstant adapter and gains the v1 service interface in milestone 2. It can be forked or skipped. Use `~/.config/build-voice/desk.toml` (0600) for its local settings. This example assumes the user already has the files and has started a server. The kit does not start or manage that server.
 
 ```toml
 version = 1
@@ -220,7 +257,7 @@ voice = "alba"
 profile = "standard"
 ```
 
-Native structured calls are the default. For the documented Dory example replace **only** the chat table. The server in the guide uses a private socket. The adapter supplies its own Standard profile.
+Native structured calls are the public default in milestone 2. For milestone 1 and the documented Dory recipe replace **only** the chat table. The server in the guide uses a private socket. The adapter supplies its own Standard profile.
 
 ```toml
 [chat]
@@ -242,7 +279,9 @@ Accept one private socket or explicit loopback HTTP base with fixed `/v1`, no em
 
 **Generic chat.** POST `/v1/chat/completions` using [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/) with `model`, role messages, `stream:true` and negotiated schemas wrapped as `{type:"function",function:{name,description,parameters}}`. Omit tools when empty. Support a complete JSON response or streamed SSE. Assemble `delta.tool_calls` per choice and index, require a stable ID and offered name, bound buffers and validate the complete argument object at completion before forwarding. Map backend IDs to unique service call IDs. Append `assistant.tool_calls` then one `role:"tool"` message with matching `tool_call_id` per result. Reject incomplete or conflicting calls. Never infer success from prose. A text-only chat backend can operate with tools disabled.
 
-**Profiles.** Follow `origin/build/agent-prompts` at `2aca6d0ab`, `agent-prompts/voice-dory/`. For an editor-managed choice replace `profile` with `folder="/home/alex/agent-prompts/voice-dory"` in the Dory setup. Read `active.json` (`{"format":1,"profile":"brief"}`), `profiles/brief.json` and editor metadata `agent.json`. Preserve format 1 prompt/tools/examples/notes for Dory, reserved Standard, 64 KiB no-follow reads, 4,000-token Dory cap, last good for that adapter then built-in fallback, atomic `status.json` with in-use ID, hash, tokens and sanitized error. Ship an independent native Standard and examples using structured calls. Do not parse Dory grammar or depend on its tokenizer in generic profiles.
+**First profiles.** Ship a built-in Standard per supported adapter and allow `file="/home/alex/prompts/brief.json"` instead of `profile`. Validate a private, no-follow, ≤64 KiB JSON file once at session start. Keep a compatible last good version or fall back to built-in Standard with a fixed warning. Preserve Dory's format 1 prompt/tools/examples/notes and 4,000-token limit. Native chat gets structured examples without Dory grammar or tokenizer calls.
+
+**Later, editor integration.** Follow `origin/build/agent-prompts` at `2aca6d0ab`, `agent-prompts/voice-dory/`. An optional `folder` selects `active.json` (`{"format":1,"profile":"brief"}`), `profiles/brief.json` and editor metadata `agent.json`. Preserve reserved Standard, atomic `status.json` with in-use ID, hash, tokens and sanitized error, and changes on the next conversation only.
 
 ### Extract by responsibility
 
@@ -381,7 +420,13 @@ Zech chose a separate public repository for the kit. Create or publish it only u
 | Joint changes | Atomic upgrade hides version skew in development. | Add opt-in support on the receiving side first, then the sender. Before a tag, test real bridge plus pinned kit with fake backends, current and previous supported tags in both directions, old app/bridge/legacy combinations and a real local machine separately. Fail incompatible combinations before capture. |
 | Forks and licensing | A fork carries the entire product and its dependencies. | A fork can choose different models or replace the pipeline behind the same contract. Keep credentials, lab state, model assets and Build transport code out. |
 
-For our extracted code retain Build's [AGPL-3.0-only scope](../../README.md#license), [license text](../../LICENSE), authorship and change notices. Link corresponding source for the exact distributed version, including the network source offer where applicable. Review the provenance of each copied file and retain any third-party code's own compatible license, attribution and required notices in `THIRD_PARTY_NOTICES`. Prefer dependencies installed from their publishers over vendoring. No bundled wheels, models, llama.cpp binaries or CUDA libraries. Recheck the release archive against that list. Model and runtime links on “What you need” are guidance for their users.
+### Licence decision for Zech
+
+[AGPL-3.0-only like Build](../../LICENSE) keeps source-sharing obligations for distributed changes and modified network services, while [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) lets people distribute changes without opening their source, subject to its notice and other terms. I recommend Apache-2.0 for the kit, API description and `voice-check` so authors can reuse and adapt them freely while Build keeps its current licence.
+
+**Provenance check.** The [current project terms](../../README.md#license) still apply until the owner authorizes a different release. Git history for the proposed extraction files at `cbb10c6d2` shows Zech Zimmerman as author and committer across 87 commits, with Claude co-author trailers. The profile folder history at `2aca6d0ab` also names Zech. No conflicting licence header, attribution to copied third-party code or import of Build's separately licensed transport surfaced in the inspected kit files. [CLA `4](../../CLA.md#4-right-to-relicense) allows the owner to relicense covered contributions. Git authorship alone does not prove rights. Recheck the final file list and any intervening contributions for ownership or signed grants before publication. Exclude or replace any uncertain material. Write the public specification, fixtures and checker under the chosen terms without importing bridge implementation code.
+
+Include the chosen licence, copyright, modification and any applicable third-party notices. Audit any copied code independently. No bundled wheels, models, llama.cpp binaries or CUDA libraries. Recheck the release archive against that list. The model and runtime links on “What you need” are for users obtaining those components independently.
 
 ## Guide map
 
@@ -389,28 +434,32 @@ For our extracted code retain Build's [AGPL-3.0-only scope](../../README.md#lice
 2. **What you need.** Use the page above, including CPU/RAM estimates, tested revisions, checksums, manual downloads, optional Dory build and the untested alternative.
 3. **Start a server and install on Linux.** Native chat first, Dory recipe second. Show the TOML, doctor output, private runtime folder, expected startup delays, update, rollback and removal. Explain that someone else running a server may see the text.
 4. **Register privately and turn on voice.** Show both JSON examples, file modes, Refresh, status messages, legacy behavior and how to remove one entry. Pick a service, copy or edit permissions and try “What page is open?” with effects on Never. Confirm that Stop releases the mic.
-5. **Change a model or voice.** Replace one table, verify a structured call, change Standard examples, inspect profile status, revert and verify saved permissions. Explain the difference between an agent's question and a Build approval.
+5. **Change a model or voice.** Replace one table, verify a structured call, select a local profile, inspect any fallback warning, revert and verify saved permissions. Explain the difference between an agent's question and a Build approval.
 6. **Write a voice service.** Follow the no-tools handshake, stream audio, handle interruption, add optional features, simulate a refused tool and run `voice-check`. Link schemas, examples, compatibility matrix and version history.
 7. **Privacy and troubleshooting.** Explain Mute versus Hold, lost speech, stale targets, uncertain writes, injection, same-user impersonation, background voices, server logging, isolation and what Always allows. Find, export and delete optional text logs. Give remedies by error code and a way to disable voice without disturbing work.
 
 ## Delivery order and release checks
 
-Review the config and API with Zech first. Task letters below identify proposed work, not filed tasks.
+Review the config and API with Zech first. No public repository, release or published guide in milestone 1. The labels below describe proposed work.
 
 | Order | Deliverable and dependency | Risk and acceptance evidence |
 |---|---|---|
-| A | Freeze service v1 and Build capability fixtures, examples and compatibility matrix after review. | High. Independent readers agree on call, gate, loss, cut and cancellation traces. |
-| B | Registry, bounded reload, owner-only listing and bound admission on all three client paths, after A. | High. Empty to populated without restart, legacy untouched, stale proofs refused, slot and takeover races tested. |
-| C | App cache, selection, policy migration and permission copy, in parallel with B using A fixtures. | High. Offline first paint, no silent switching, previous settings preserved, two-tab edits, Always/Ask/Never for every row. |
-| C in parallel | Existing app task #2038 under #1883 handles Always verdicts independently of the kit. | High. Recheck exact revision at dispatch, protect drafts and retain both spoken-update safeguards. |
-| D | New provider adapter and independent `voice-check` against fakes, parallel with B and C after A. | High. Validate hostile frames, cancellation races, unknown outcomes, bounded memory and legacy parity. |
-| E | Code-only kit and doctor after A and repository authorization. Start native chat and fake speech in parallel with B–D. Extract Dory after reconciling #2020/#2035. | Medium to high. No model or runtime acquisition. Prove clean install/update/removal and a working model swap without Dory imports. |
-| F | #2028 text log and privacy tests alongside C–E once trial format is settled. | High. Default off, no duplicate log, bounded rotation, mute and secret markers absent. Keep transcript feature off until proven. |
-| G | **#1939 app microphone work** can proceed independently now. | High. Required before the guide or settings claim mute is safe with any microphone. Does not block design review. |
-| H | Draft pages during B–F. Qualify the integrated release on a second machine after B–E, plus F for logging. | High. Test clean setup, reconnect, loss, permissions, interruption, rollback, older clients and actual user-supplied models. Publish only supported combinations and retain the #1939 warning until resolved. |
+| 1A | Agree on registration, app capability and selection fixtures. | Medium. Preserve the single legacy offer. |
+| 1B | Registry, reload and bound admission over WSS, desktop and peer paths after 1A. | High. Empty to populated without restart, two EdgeInstant entries, stale proofs, single slot and takeover races. |
+| 1C | Cached picker, permission migration and copy in parallel with 1B against 1A fixtures. | High. Offline paint, switching back, unchanged model swaps, two-tab edits and no implicit grants. |
+| 1D | In parallel extract standalone Dory privately after reconciling #2020/#2035. Keep EdgeInstant, manual setup, user-supplied server, Standard and doctor. | Medium to high. No model acquisition. Preserve `session.build` negotiation and `tell_talking`. |
+| 1E | Join B–D on a private second computer. | High. Real setup, both speech recovery tests below, permissions, rollback and legacy continuity. No dependency on service API v1. |
+| 2A | Freeze v1 schema, public synthetic traces and licence after the private trial. | High. Confirm provenance and explicit approval before creating the public repository. |
+| 2B | Build the bridge and kit v1 adapters and standalone checker against 2A in parallel with native chat and the guide. | High. Hostile frames, cuts, cancellation races, bounded memory, old clients and a native model with no Dory code. |
+| 2C | Integrate local opt-in logging with #2028 alongside 2B. | High. Useful dictated arguments retained, mute and secret markers absent. Defer API transcripts. |
+| 2D | Verify both sides together and repeat the second-machine test from the guide. | High. Qualify supported versions before authorized publication. |
+| Parallel | App work #2038 under #1883 for Always verdicts and #1939 for delayed microphones. | High. Separate from the kit and design review. Keep the slow-mic warning until #1939 passes. |
+| Later | API transcript events, another speech engine and editor-managed profiles. | No first-public-release dependency. |
+
+**Kit and bridge recovery tests for milestone 1.** Preserve `DoryMode.tell_talking` at `cbb10c6d2`. It constructs both `input_audio_buffer.speech_started` and `input_audio_buffer.speech_stopped` dynamically. After a spoken update, check that a genuine new request restores ordinary handling while calls belonging to the update remain unprompted. After lost sound, check refusal of changes and recovery on a genuinely fresh request. Include a slow recognition case. Lose the opening “don't” at time T, with the first recognized words at T + 1,600 ms. Dory estimates the start by subtracting 500 ms, so it reports T + 1,100 ms. That clears the bridge's 1,000 ms threshold numerically, even though the utterance began in the gap. Require `incomplete` and `part_not_heard` for the effect. Use independent capture evidence from the app to retain the loss until a distinct clean request. This is a regression requirement. Today's estimator has not been tested here.
 
 **App permission tests.** Drive the real preview UI from a fake service. A forged approval, spoken “yes”, transcript, tool call or synthetic speech event must never accept the dialog. Test `unprompted` refusal with `user_must_ask`, `incomplete` refusal with `part_not_heard`, and an `unheard` dialog on Always after a spoken update. Test decline, approval, fresh speech, stale preview and policy changes, plus the #2038 verdict matrix. These are app tests outside the author checker.
 
 **App release evidence.** Extend the [voice security checklist](<Voice Agent Security Checklist.md>) with service substitution and untrusted-service cases. In `spa/src/core/voiceAgent/worklet.js` today's `CAPTURE_SETTLE_SECONDS` is 0.05. Test delayed input beyond that window with unique synthetic markers spanning mute, unmute, push-to-talk, device changes and Stop. Check the worklet, app handoff, bridge and provider boundary for any muted samples even after reopening. Include a slow Bluetooth device. Only the app can fix capture timing. This belongs to #1939 and app release validation. Neither the service checker nor a design review establishes microphone safety.
 
-**Second-machine exit test.** With no trial cache, start from the published instructions, provide the models independently, install code, run doctor and select the private socket without restarting the bridge. Complete a lookup, decline an Ask, run a permitted Always, interrupt a reply, swap the chat model and switch back. Verify offline operation, memory and download figures, log deletion, clean removal and a still-working legacy service. Record actual versions, measured peaks and failures before calling the recipe tested.
+**Second-machine exit test.** With no trial cache, follow the private notes in milestone 1 and the candidate guide in milestone 2. Supply the models independently, install code, run doctor and select the private socket without restarting the bridge. Complete a lookup, decline an Ask, run a permitted Always, interrupt a reply and switch services and back. Verify offline operation, memory and download figures, clean removal and a still-working legacy service. In milestone 2 also swap the chat model, run `voice-check` and verify log deletion. Record actual versions, measured peaks and failures before calling the recipe tested.

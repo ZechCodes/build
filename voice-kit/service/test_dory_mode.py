@@ -796,6 +796,8 @@ class DoryModeTest(Conversation):
         self.helpers.heard = 100
         await self.ask("Tell Paper Mill to run the tests.")
         self.assertEqual((self.changes(), self.facts("fell_behind")), (["send_instruction"], [{"seconds": 5.5, "dropped": False}]))
+        await self.mode.close()   # What is written then is read by `voice-kit doctor`.
+        self.assertEqual([(facts["behind"], facts["losses"]) for facts in self.facts("listened")], [(5.5, 1)])
 
     async def test_nothing_is_sent_while_words_may_still_come(self):
         self.message()

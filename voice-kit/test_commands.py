@@ -224,6 +224,23 @@ class Later(OneComputer):
         said = self.fails("The service doesn't run", "doctor", "desk")
         self.assertIn("build-voice-desk.service is missing", said)
 
+    def test_doctor_tells_whether_it_kept_up_with_the_user(self):
+        def heard(behind, losses): (self.folder / "state/log.jsonl").write_text("".join(json.dumps(one) + "\n" for one in (
+            {"event": "listened", "behind": 9.9, "losses": 9}, {"event": "listened", "behind": behind, "losses": losses}, {"event": "ended"})))
+        self.assertIn("ok  Hearing (no conversation yet)", self.works("doctor", "desk"))
+        heard(.6, 0)
+        self.assertIn("ok  Hearing\n", self.works("doctor", "desk"))
+        heard(3.24, 0)
+        self.assertIn("ok  Hearing (up to 3.2 seconds behind in the last conversation, so voice answered late)", self.works("doctor", "desk"))
+        heard(5.1, 2)
+        said = self.fails("up to 5.1 seconds behind in the last conversation, and some of what was said was lost", "doctor", "desk")
+        self.assertIn('See "When something is wrong"', said)
+
+    def test_a_full_log_or_a_line_that_was_cut_off_is_no_trouble(self):
+        (self.folder / "state/log.jsonl.1").write_text('{"event": "listened", "behind": 3.0, "losses": 0}\n')
+        (self.folder / "state/log.jsonl").write_text('{"event": "began"}\n{"event": "listened", "beh')
+        self.assertIn("up to 3.0 seconds behind", self.works("doctor", "desk"))
+
 
 class DoctorBeforeInstall(OneComputer):
     def test_all_is_right(self):

@@ -1,5 +1,5 @@
 """What has to be right before the service can run. Each check raises Trouble, or returns a remark or nothing."""
-import hashlib, os, platform, shutil, stat, subprocess, tarfile
+import hashlib, json, os, platform, shutil, stat, subprocess, tarfile
 from pathlib import Path
 
 from prompts import Broken, read
@@ -10,6 +10,7 @@ from .packages import PARTS
 from .trouble import COMPUTER, INSTALL, PROFILE, REGISTER, SPEECH, WRONG, Trouble
 
 JAIL = Path(__file__).resolve().parent.parent / "service/jail.sh"
+LATE = 1.5     # Seconds behind the user that are worth telling. About half a second is usual.
 MEMORY = 9 << 30   # Nemotron takes 5.5 GB while it is loaded, and 2.5 GB to unpack it.
 # The files that we tried, as sha256sum lists them. Others may work.
 TRIED = {name: checksum for checksum, name in (line.split() for line in """
@@ -96,6 +97,26 @@ def runs(place):
     return "somebody is talking with it" if now["talking"] else None
 
 
+def hearing(place):
+    """Whether it kept up with the user the last time. The service writes that down when a conversation ends."""
+    last = last_heard(place.state)
+    if not last: return "no conversation yet"
+    behind = f"up to {last['behind']:.1f} seconds behind in the last conversation"
+    if last["losses"]: raise Trouble(f"What hears was {behind}, and some of what was said was lost. Other work kept the processor too busy.", WRONG)
+    return f"{behind}, so voice answered late" if last["behind"] >= LATE else None
+
+
+def last_heard(state):
+    for name in ("log.jsonl", "log.jsonl.1"):
+        try: lines = (state / name).read_text().splitlines()
+        except FileNotFoundError: continue
+        for line in reversed(lines):
+            if '"listened"' not in line: continue
+            try: return json.loads(line)
+            except ValueError: continue   # It was cut off.
+    return None
+
+
 def registered(place):
     if not registration.is_ours(place, place.installed()): raise Trouble(f"Build doesn't know this service: {registration.file(place)} is missing, or leads elsewhere.", REGISTER)
 
@@ -104,7 +125,7 @@ BEFORE = (("Computer", computer), ("Sandbox", sandbox))
 FILES = (("Nemotron's file", nemotron), ("Pocket's files", speech), ("Prompt", profile))
 CHAT = ("Chat server", lambda settings: chat.check(settings))
 MEMORY_CHECK = ("Memory", memory)
-AFTER = (("Installed service", installed), ("Running service", runs), ("Build", registered))
+AFTER = (("Installed service", installed), ("Running service", runs), ("Hearing", hearing), ("Build", registered))
 
 
 def run(checks, about):

@@ -35,6 +35,12 @@ In short:
 We tested it with systemd 262, bubblewrap 0.13.1, uv 0.13.4, Python 3.13 for voice-kit, and a 16-core processor with a 16 GB card. The
 Python packages are fixed, with their checksums, in `locks/`.
 
+What hears has to work through each 0.16 s of sound in less than 0.16 s. On that 16-core processor it took 0.13 s at a load of about 20
+(the first number that `uptime` gives), 0.15 s at a load of about 30, and 0.35 to 0.5 s next to programs that keep the memory busy as well.
+When it can't keep up, you notice that voice answers later. At more than 5 seconds behind, it leaves out some of what you said. It then
+changes and sends nothing for that request, and asks you to say it again. If it hasn't caught up 10 seconds later, the conversation ends.
+`./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.
+
 ## The speech files
 
 | File | From | Bytes |
@@ -246,6 +252,7 @@ Start with `./voice-kit doctor desk`. It never records or prints what you say. T
 | "Doesn't run" | `systemctl --user start build-voice-desk`, then `systemctl --user status build-voice-desk`. |
 | It isn't ready right after you log in | Wait a minute or two: Nemotron takes 30 to 70 seconds to load. |
 | "Somebody is talking with it" | End the conversation in the app, then try again. |
-| Voice answers slowly | Something else may be using the card or the chat server. The service goes before other work on the processor; the chat server does too if you start it with `systemd-run --user --scope -p CPUWeight=2000` before its command. |
+| "What hears was up to … seconds behind" | Other programs kept the processor or the memory too busy. Run fewer of them while you talk. See "Your computer" for what it needs. |
+| Voice answers slowly | Look at what doctor says about "Hearing". Otherwise something else may be using the card or the chat server. The service goes before other work on the processor; the chat server does too if you start it with `systemd-run --user --scope -p CPUWeight=2000` before its command. |
 
 To stop it for now: `systemctl --user stop build-voice-desk`. Build then says that voice isn't running, and everything else in Build goes on.

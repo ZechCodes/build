@@ -131,7 +131,7 @@ The Dory and Needle modes hear with Parakeet unless `ears` in the state folder n
 | Size | 120 million weights | 600 million |
 | Ready after | about 14 s | about 30 s, or 45 s while the computer is busy |
 | Memory while running (at most, while it loads) | 0.9 GB (1.6) | 1.5 GB (5.5, and 2.5 on top for the unpacked file) |
-| Processor cores while somebody talks | 0.3 | 1.2, on two threads |
+| Processor cores while somebody talks | 0.3 | 1.8, on three threads |
 | End of a sentence | It says so itself, or a short pause | A short pause |
 | The user's own names | Put right afterwards (`by_ear.py`) | Made likelier while it listens, and put right afterwards |
 

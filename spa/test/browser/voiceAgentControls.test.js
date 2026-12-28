@@ -475,7 +475,7 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting, replies = {}, registry = false, holdMic = false, desktopLegacy = false, shareAcrossDevices = false, cached = false, refusal } = {}) {
+async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting, replies = {}, registry = false, holdMic = false, desktopLegacy = false, shareAcrossDevices = false, cached = false, cachedRegistrationError = false, refusal } = {}) {
   const { app, cache, controller, contexts, events, http, preference, runtime, settingsAccount, toolbar, toolFrames, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = kind === "http"
@@ -558,7 +558,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   const provider = { deviceId, model: support.model };
   if (cached) {
     await cache.writeCached({ deviceId, entityId: account.id, kind: "voice-services" },
-      { ...snapshot(false), registry: true, selectable: true });
+      { ...snapshot(cachedRegistrationError), registry: true, selectable: true });
     await preference.saveVoiceSettings(account, { provider: { ...provider, serviceId: legacy.id, binding: legacy.binding } });
   }
   await preference.saveVoiceSettings(account, { enabled: true, shareAcrossDevices,
@@ -594,7 +594,10 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       return preference.saveVoiceSettings(account, change);
     },
     select: () => providerTools?.selection,
-    finishList({ registrationError = false } = {}) { list.resolve(snapshot(registrationError)); },
+    finishList({ registrationError = false, revision } = {}) {
+      const result = snapshot(registrationError);
+      list.resolve({ ...result, revision: revision ?? result.revision });
+    },
     trackState: () => track?.readyState, state: controller.voiceController.state,
     disable: () => preference.saveVoiceSettings(account, { enabled: false }),
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
@@ -689,6 +692,39 @@ it.each(["ready", "unreadable", "silent"])("waits for the first registry list be
     } else {
       expect(answer).toMatchObject({ error: outcome === "silent" ? "voice_unanswered" : "voice_settings_unreadable",
         stats: { grants: 0, openings: 0 } });
+    }
+  }, { width: 1280, height: 812 });
+}, 30_000);
+
+it.each([false, true])("rechecks unreadable voice settings before Start (still unreadable: %s)", async (registrationError) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { registry: true, cached: true, cachedRegistrationError: true });
+    await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    const evidence = () => page.evaluate(() => {
+      const { state, stats, called, select } = window.__voiceRuntimeEvidence;
+      return { state: state(), stats, listRequests: called.filter(({ method }) => method === "voice.services.list"), selection: select() };
+    });
+    await page.waitForFunction(() => {
+      const { called, state } = window.__voiceRuntimeEvidence;
+      return state().error || called.some(({ method }) => method === "voice.services.list");
+    });
+    expect(await evidence()).toMatchObject({ state: { error: null }, stats: { grants: 0, openings: 0 },
+      listRequests: [{ method: "voice.services.list", params: { check: false } }] });
+    await page.evaluate((registrationError) => window.__voiceRuntimeEvidence.finishList({ registrationError, revision: registrationError ? 2 : 3 }), registrationError);
+    await page.waitForFunction(() => {
+      const { connection, error } = window.__voiceRuntimeEvidence.state();
+      return connection === "live" || error;
+    });
+    const result = await evidence();
+    expect(result.listRequests).toHaveLength(1);
+    if (registrationError) {
+      expect(result).toMatchObject({ state: { error: "voice_settings_unreadable" }, stats: { grants: 0, openings: 0 } });
+    } else {
+      expect(result).toMatchObject({ state: { connection: "live" }, stats: { grants: 1, openings: 1 },
+        selection: { serviceId: "legacy", binding: "00000000-0000-4000-8000-000000002043" } });
     }
   }, { width: 1280, height: 812 });
 }, 30_000);

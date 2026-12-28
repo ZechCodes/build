@@ -963,7 +963,7 @@ const sourceFingerprintParts = {
   // #1976: hears that the results of a reply were too long; no method.
   // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
   // #2043 reads the bound service registry on the current greeted session.
-  "core/voiceAgent/serviceList.js": ["9c6d8ee2", "4e753af4", "14d71f4f", "05d1d216", "1736a1b8", "e424daf0", "60a8b7db", "55b432c9"],
+  "core/voiceAgent/serviceList.js": ["5e0ae9ae", "12241676", "a71e0a68", "622ca3ed", "9708222d", "a6434673", "4f43a282", "55056cb4"],
   "core/voiceAgent/toolFrames.js": ["888c5525", "18407414", "ee14f30b", "57d1bb3d", "72d89943", "0b4b2352", "60f1eb94", "93cd3675"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.

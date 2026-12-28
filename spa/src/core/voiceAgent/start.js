@@ -16,8 +16,14 @@ function permitsStart(settings, initial, provider) {
 }
 
 async function registryProvider({ account, opening, destination, signal }) {
-  const inventory = await waitForVoiceServices(account, destination.deviceId, opening, signal, { fresh: !destination.serviceId });
-  const row = inventory.services.find((service) => matchesService(service, destination));
+  const findService = (inventory) => inventory.services.find((service) => matchesService(service, destination));
+  const inventory = await waitForVoiceServices(account, destination.deviceId, opening, signal, {
+    acceptCached(cached) {
+      const match = destination.serviceId && findService(cached);
+      return Boolean(match && match.state !== "incompatible");
+    },
+  });
+  const row = findService(inventory);
   if (!row && inventory.registration_error) throw new Error("voice_settings_unreadable");
   if (!row) throw new Error(destination.serviceId ? "service_gone" : "destination_changed");
   if (row.state === "incompatible") throw new Error("service_incompatible");
@@ -32,7 +38,7 @@ function matchesService(row, destination) {
 async function explainRegistryRefusal(error, provider, opening, account, signal) {
   const code = error.code ?? error.error_code ?? error.message;
   if (!provider.serviceId || !["service_gone", "destination_changed"].includes(code)) return error;
-  const inventory = await waitForVoiceServices(account, provider.deviceId, opening, signal, { fresh: true }).catch(() => null);
+  const inventory = await waitForVoiceServices(account, provider.deviceId, opening, signal, { acceptCached: () => false }).catch(() => null);
   if (inventory?.registration_error && !inventory.services.some(({ id }) => id === provider.serviceId)) {
     return new Error("voice_settings_unreadable");
   }

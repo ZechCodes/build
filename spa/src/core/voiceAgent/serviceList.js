@@ -79,8 +79,8 @@ export async function refreshVoiceServices(account, deviceId, check = false) {
   }
 }
 
-/** Wait for an inventory of this Opening, including a concurrent Refresh. */
-export async function waitForVoiceServices(account, deviceId, { epoch, current }, signal, { fresh = false } = {}) {
+/** Use an eligible cached inventory or wait for one list on this Opening. */
+export async function waitForVoiceServices(account, deviceId, { epoch, current }, signal, { acceptCached = () => true } = {}) {
   const answer = Promise.withResolvers();
   const stopped = AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]);
   const noAnswer = () => answer.reject(new Error("voice_unanswered"));
@@ -94,7 +94,7 @@ export async function waitForVoiceServices(account, deviceId, { epoch, current }
   try {
     stopped.throwIfAborted();
     const previous = await Promise.race([read(), answer.promise]);
-    if (previous && !fresh) return previous;
+    if (previous && acceptCached(previous)) return previous;
     const finish = async (confirmed) => {
       const latest = await read();
       if (latest && (confirmed || latest.revision !== previous?.revision)) answer.resolve(latest);

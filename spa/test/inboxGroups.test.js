@@ -470,8 +470,11 @@ describe("active-row hold", () => {
 it("lets a selected row leave Unread when its last alert is snoozed", () => {
   const groups = createInboxGroups();
   const options = opts({ activeKey: "a", expanded: new Set(["unread"]) });
-  groups.project([row("a", { alerts: { asks: 1, updates: 0 } })], options);
+  const active = groups.project([row("a", { alerts: { asks: 1, updates: 0 } })], options);
+  expect(active.unreadConversations).toBe(1);
   const result = groups.project([row("a", { hasSnoozedAlert: true })], options);
+  expect(result.unreadConversations).toBe(0);
+  expect(result.unreadRows).toEqual([]);
   expect(keys(result)).toMatchObject({ unread: [], idle: ["a"] });
 });
 
@@ -479,7 +482,8 @@ it("still holds the row after reading an unrelated message beside a snoozed aler
   const groups = createInboxGroups();
   const options = opts({ activeKey: "a", expanded: new Set(["unread"]) });
   const quiet = row("a", { hasSnoozedAlert: true });
-  groups.project([{ ...quiet, unreadCount: 1 }], options);
+  const unread = groups.project([{ ...quiet, unreadCount: 1 }], options);
+  expect(unread.unreadConversations).toBe(1);
   const result = groups.project([quiet], options);
   expect(keys(result)).toMatchObject({ unread: ["a"], idle: [] });
   expect(result.unreadConversations).toBe(0);

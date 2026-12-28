@@ -316,7 +316,7 @@ mod tests {
         let trace = root.path().join("request-methods");
         // This fixture records only the method name and answers one line per
         // request. The trace proves what crossed the guard, including init.
-        let mut child = Command::new("/bin/sh")
+        let mut child = Command::from(crate::core_dump::command("/bin/sh"))
             .args([
                 "-c",
                 r#"

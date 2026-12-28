@@ -18,7 +18,7 @@ EVERYONE = re.compile(r"\b(?:all|every\w*|each|both|them)\b", re.I)
 BUSY, IDLE = re.compile(r"\b(?:working|busy|running|active)\b", re.I), re.compile(r"\b(?:idle|free|inactive|sleeping)\b", re.I)
 DEPENDS = re.compile(r"\b(?:if|when|unless|while|who\w*|that|which|ones?)\b", re.I)
 WHETHER, WHICH = re.compile(r"\b(?:should|shall|may|can) I\b|\b(?:would you like|do you want) me to\b", re.I), re.compile(r"\b(?:which|who\w*|what|or)\b", re.I)
-WHICH_ONE = re.compile(r"\bwhich (?:one|of them|agent|robot)s?\b", re.I)
+WHICH_ONE = re.compile(r"\bwhich (?:one|of them|agent|robot)s?\b|\b(?:all|each|every\w*)\b.*\bor (?:just|only)\b", re.I)   # "All of them, or just one?"
 # "What should I say?" and "What would you like them to know?", but not "What should I do?".
 ASKS_WHAT = re.compile(r"\bwhat (?:[a-z]+ )?(?:(?:should|shall|can|could|may|(?:would|do) you (?:like|want)|you want|you'd like|to)\b[\w' -]{0,30}?\b(?:say|tell|send|ask|write|pass on)"
                        r"|(?:should|(?:would|do) you (?:like|want)) (?:it|them|they|each|all)\b[\w' ]{0,20}?\b(?:do|know|hear))\b|\bwhat(?:'s| is| should be) (?:the|your) message\b(?! (?:about|from))", re.I)

@@ -152,6 +152,7 @@ class InAConversation(Conversation):
         self.assertEqual((len(self.told()), [words for words in self.helpers.spoken if words.endswith("?")]), (3, []))
 
     async def test_the_user_isnt_asked_whether_to(self): await self.is_not_asked("Should I send that to each one?")
+    async def test_the_user_isnt_asked_whether_all_were_meant(self): await self.is_not_asked("Should I tell all of them, or just one?")
     async def test_the_user_isnt_asked_which_of_all(self): await self.is_not_asked("Which agent would you like me to tell? Paper Mill, Shop sign or Hourly rain?")
 
     async def test_the_user_isnt_asked_for_what_they_have_said(self):

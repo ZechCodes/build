@@ -53,9 +53,12 @@ async function inspect(row) {
   if (!head || !head.offsetHeight) return "missing author";
   const paint = getComputedStyle(head, "::before");
   const pieces = head.querySelectorAll(".chat-avatar, .chat-author, .thread-from, .thread-sent-label, time");
-  const visible = Array.from(pieces).every(part => {
+  const controls = row.querySelectorAll(".message-copy svg:first-child, .message-reply svg");
+  const visible = [...pieces, ...controls].every(part => {
     const rect = box(part);
-    return rect.width > 0 && rect.top >= edge && rect.bottom <= box(head).bottom + 1;
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return rect.width > 0 && rect.top >= edge && rect.bottom <= box(head).bottom + 1
+      && (part.closest("button") || part).contains(hit);
   });
   return {
     flush: Math.abs(box(head).top - edge) < 1,

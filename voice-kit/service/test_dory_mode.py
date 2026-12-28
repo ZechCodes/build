@@ -503,13 +503,12 @@ class DoryModeTest(Conversation):
         self.assertTrue(self.facts("first_sound")[0]["nudged"])
 
     REFUSED = {"error": "part_not_heard", "hint": "Nothing was changed."}
-    SORRY = "Sorry, I didn't hear all of that."
+    SORRY = D.HEARD_IN_PART
 
     async def send_that_is_refused(self, takes):
         """Dory is slow to say what came of it."""
         self.message()
         self.answers["send_instruction"], self.takes, self.helpers.says_aside = self.REFUSED, takes, "I'm telling Paper Mill."
-        self.replies["Result of send"] = self.SORRY
         await self.hear("Tell Paper Mill to run the tests.", True)
         await self.until(self.changes)
         self.helpers.thinks = .8
@@ -790,7 +789,7 @@ class DoryModeTest(Conversation):
 
     async def test_nothing_is_asked_for_again_when_nobody_spoke_while_parakeet_was_behind(self):
         self.message()
-        self.mode.hearing.loud_at = time.monotonic() - 7
+        for _ in range(180): await self.mode.from_app(SOFT)
         self.helpers.behind = 5.5
         await asyncio.sleep(.05)
         self.helpers.heard = 100

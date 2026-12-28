@@ -77,6 +77,7 @@ class Doubt:
         """A yes sends it. Other words are dealt with as always, unless they are as quiet: then it isn't asked again."""
         it = self.doubted
         if not it or not r.answers or not self.just_before(it): return None
+        if r.far and (YES.fullmatch(r.text) or NO.fullmatch(r.text)): return self.new_reply(r), []   # It may be someone else, so they are still asked.
         if YES.fullmatch(r.text): return self.call_for(r, written("send_message", {"agent": it.agent, "message": it.message}), {"agent": it.name, "message": it.message})
         if NO.fullmatch(r.text): return self.say_itself(r, "Okay, I won't.")
         return self.say_itself(r, NOT_YOU) if self.is_quiet(r) and not whom.is_message(r.text) else None

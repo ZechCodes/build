@@ -40,6 +40,9 @@ class LagTest(unittest.TestCase):
         self.assertTrue(self.at(40, 6))
         self.assertEqual((self.lag.losses, self.helpers.starts), (2, 2))
 
+    def test_what_came_late_is_dropped_as_well(self):
+        with mock.patch.object(Helpers, "waited", 5.5): self.assertEqual(self.at(0, 9.5), 9.5)
+
     def test_what_piles_up_again_before_it_has_caught_up_is_dropped_too(self):
         self.assertEqual([self.at(0, 5.1), self.at(6, 5.2)], [5.1, 5.2])
         self.assertEqual((self.lag.losses, self.helpers.starts), (1, 2))

@@ -236,6 +236,7 @@ class Listening:
         self.taken, self.told, self.still, self.resting = 0, 0, REST, True  # Samples, samples, seconds.
         self.last, self.recent, self.shrink = "", [], None
         self.new_at = 0  # When the last word came.
+        self.since = 0   # Where there was last sound after a silence.
 
     def take(self, x):
         import numpy as np
@@ -256,6 +257,7 @@ class Listening:
         while sum(map(len, self.recent[1:])) > BEFORE * RATE_IN: self.recent.pop(0)
         if self.still: return None
         x, self.recent, self.resting = np.concatenate(self.recent), [], False
+        self.since = self.taken - len(x)
         self.shrink = soxr.ResampleStream(RATE_IN, RATE, 1, dtype="float32", quality="HQ")
         self.ears.start(0)
         return x
@@ -264,7 +266,7 @@ class Listening:
         begun = time.monotonic()
         for words, ended in self.ears.hear(self.shrink.resample_chunk(x)):
             if words != self.last or ended:
-                self.tell(words=words, end=ended, took=round(time.monotonic() - begun, 3))
+                self.tell(words=words, since=self.since, end=ended, took=round(time.monotonic() - begun, 3))
                 self.new_at = self.taken
             self.last = "" if ended else words
         if self.still >= REST:
@@ -275,7 +277,7 @@ class Listening:
             self.ears.next_sentence()
 
     def end(self):
-        if self.last: self.tell(words=self.last, end=True)
+        if self.last: self.tell(words=self.last, since=self.since, end=True)
         self.last = ""
 
 

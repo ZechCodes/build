@@ -74,8 +74,18 @@ fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
     ] {
         assert_eq!(DynamicModelId::parse(invalid), None, "{invalid:?}");
     }
+}
+
+#[test]
+fn dynamic_catalog_validation_keeps_static_model_ids_scoped() {
+    let long = format!("mock/org/{}", "M".repeat(MAX_ID - "mock/org/".len()));
+    let dynamic_ids = [
+        "mock/org/mock:model",
+        long.as_str(),
+        "openrouter/~anthropic/claude-fable-latest",
+    ];
     for provider in AgentProvider::ALL {
-        for model in [id, &long, alias] {
+        for model in dynamic_ids {
             assert!(
                 ModelChoice {
                     provider,

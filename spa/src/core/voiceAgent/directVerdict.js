@@ -6,7 +6,7 @@ import { voicePermission } from "./permissionRows.js";
 import { refused } from "./refusals.js";
 import { watchVoiceSettings } from "./settings.js";
 
-const policyRefusals = new Set(["ask", "denied", "stale"]);
+const policyRefusals = new Set(["ask", "denied"]);
 const isAlways = (settings) => voicePermission(settings?.permissions, "submit_verdict") === "always";
 const defaultSummary = { approve: "Approved.", request_changes: "Changes requested." };
 
@@ -21,9 +21,14 @@ function reviewerOn(deviceId) {
   return { context, greeting };
 }
 
-function sendScope({ context, greeting }, lifetime, policyCurrent) {
+function policyChange(settings, revision) {
+  if (!settings?.enabled || settings.policyPending || !isAlways(settings)) return "review_permission_changed";
+  return settings.revision === revision ? null : "stale";
+}
+
+function sendScope({ context, greeting }, lifetime, policyError) {
   if (!context.accountActive()) return refused("review_reviewer_unavailable");
-  if (!policyCurrent) return refused("review_permission_changed");
+  if (policyError) return refused(policyError);
   if (!greeting.current()) return refused("review_device_disconnected");
   return lifetime.current() ? null : { error: "stale" };
 }
@@ -39,21 +44,21 @@ function verdictFailure(error, handoffStarted) {
 
 async function postVerdict(reviewer, binding, args, body, lifetime, settings, account) {
   const { context } = reviewer;
-  let policyCurrent = true;
+  let policyError;
   let handoffStarted = false;
   let refusal;
   const stop = watchVoiceSettings(account, (next) => {
-    policyCurrent &&= next?.revision === settings.revision && next.enabled && !next.policyPending && isAlways(next);
+    policyError ??= policyChange(next, settings.revision);
   });
   const assertCurrent = () => {
-    refusal = sendScope(reviewer, lifetime, policyCurrent);
+    refusal = sendScope(reviewer, lifetime, policyError);
     if (refusal) throw new Error(refusal.error);
     handoffStarted = true;
     lifetime.sent();
   };
   const { taskId, snapshot } = binding;
   try {
-    const blocked = sendScope(reviewer, lifetime, policyCurrent);
+    const blocked = sendScope(reviewer, lifetime, policyError);
     if (blocked) return blocked;
     // Once transport takes the verdict, keep listening for its answer even if voice stops.
     await context.rpc("tasks.comment", { task_id: taskId, body, opinion: { snapshot_id: snapshot.id, verdict: args.verdict } }, {
@@ -61,7 +66,8 @@ async function postVerdict(reviewer, binding, args, body, lifetime, settings, ac
     });
     return { status: "verdict_sent", revision: snapshot.number };
   } catch (error) {
-    return refusal || verdictFailure(error, handoffStarted);
+    if (refusal) return handoffStarted ? LATE_CHANGE : refusal;
+    return verdictFailure(error, handoffStarted);
   } finally {
     stop();
   }
@@ -86,5 +92,7 @@ export async function directVerdict({ target, args, lifetime, account, commit, r
     const changed = first.error ? first : sameVerdictRevision(first.binding, fresh);
     return changed || postVerdict(latest, fresh.binding, args, body, lifetime, settings, account);
   });
-  return policyRefusals.has(result.error) ? refused("review_permission_changed") : result;
+  if (result.error === "stale") return refused("stale");
+  if (policyRefusals.has(result.error)) return refused(lifetime.current() ? "review_permission_changed" : "stale");
+  return result;
 }

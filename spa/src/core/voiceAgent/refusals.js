@@ -13,6 +13,7 @@ const REASONS = Object.freeze({
   review_not_read: () => "Build could not read that review just now.",
   review_not_open: () => "That task has no review open for a verdict.",
   review_changed: () => "That review changed before Build could send the verdict, so no verdict was submitted.",
+  stale: () => "Something changed while Build was checking, so no verdict was sent.",
   review_reason_required: () => "Rejecting a review requires a written reason. Ask the user for their reason and include it in the summary.",
   review_reviewer_unavailable: () => "Build could not act as the deciding user on that device, so no verdict was sent.",
   review_permission_changed: () => "Voice no longer has the Always permission for this request, so no verdict was sent.",

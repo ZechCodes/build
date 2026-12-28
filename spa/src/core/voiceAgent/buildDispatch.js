@@ -67,8 +67,8 @@ function unfounded(call) {
 const needsScreen = (call, permission) =>
   permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 
-/** A plan's `change` lists what it acts on and its content. One request makes the
- * same change once, so a repeat is answered before anything is shown or sent. */
+/** A plan's `change` identifies the effect within a spoken request. A repeat is
+ * answered before anything is shown or sent again. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, reportLate, revision, definitions }) {
   return async (call, lifetime) => {
     const unasked = unfounded(call);

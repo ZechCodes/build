@@ -197,7 +197,7 @@ export const ACTION_TOOL_PLANS = {
     return row ? {
       title: `Submit review verdict · ${reviewVerdictLabel(args.verdict)}`, target: row.qualified,
       detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
-      change: [row.key, args.revision, args.verdict, args.summary],
+      change: [row.key, args.revision],
       confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account, directory.confirm),
       execute: (commit) => directVerdict({ target: row.target, args, lifetime, account, commit,
         read: () => readVerdict(row.target, args.revision, lifetime, commit),

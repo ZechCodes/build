@@ -30,7 +30,6 @@ const CHANGES = {
       server.reviews.set("task-7", publishedReview("task-7", 1));
       return server;
     },
-    approve: () => press("#confirm-scrim [data-confirm-ok]"),
     made: ({ comments }) => comments, done: /^Sent review verdict for /u,
   },
   "a new task": {
@@ -51,7 +50,7 @@ const CHANGES = {
 async function started(kind, { transport, server = CHANGES[kind].server(), slowMethod = CHANGES[kind].method, isHeld } = {}) {
   const change = CHANGES[kind];
   voiceSettings().permissions.create = "always";
-  voiceSettings().permissions.verdict = "ask";
+  voiceSettings().permissions.verdict = "always";
   const slow = slowly(server.operations[slowMethod], isHeld ?? change.writes);
   const call = await voiceOn(server, { transport });
   if (change.first) await call.thenUserSpeaks(...change.first);
@@ -66,8 +65,7 @@ async function started(kind, { transport, server = CHANGES[kind].server(), slowM
 const kinds = Object.keys(CHANGES);
 
 it.each(everyTransport(kinds))("over %s, says %s may have been made when its reply is late", async (transport, kind) => {
-  const { answer, approve, done, made, server, slow, tools } = await started(kind, { transport });
-  await approve?.();
+  const { answer, done, made, server, slow, tools } = await started(kind, { transport });
   await slow.asked;
   expect(notices()).toEqual([]);
   tools.timeUp();
@@ -82,8 +80,7 @@ it.each(everyTransport(kinds))("over %s, says %s may have been made when its rep
 });
 
 it.each(kinds)("says %s may have been made when the session's tools are replaced before its reply", async (kind) => {
-  const { answer, approve, done, slow, tools } = await started(kind);
-  await approve?.();
+  const { answer, done, slow, tools } = await started(kind);
   await slow.asked;
   tools.replaced();
   await expect(answer).resolves.toEqual(mayHaveHappened);
@@ -93,8 +90,7 @@ it.each(kinds)("says %s may have been made when the session's tools are replaced
 });
 
 it.each(kinds)("tells the model %s may have been made when the user holds voice, and the page once it is known", async (kind) => {
-  const { answer, approve, done, slow, tools } = await started(kind);
-  await approve?.();
+  const { answer, done, slow, tools } = await started(kind);
   await slow.asked;
   tools.hold();
   await expect(answer).resolves.toEqual(mayHaveHappened);
@@ -106,8 +102,7 @@ it.each(kinds)("tells the model %s may have been made when the user holds voice,
 /** The model withdraws a call, for one because the user said "never mind". It
  * hears whether that was in time. */
 it.each(kinds)("tells the model %s was made when it is withdrawn too late", async (kind) => {
-  const { answer, approve, done, made, server, slow, tools } = await started(kind);
-  await approve?.();
+  const { answer, done, made, server, slow, tools } = await started(kind);
   await slow.asked;
   tools.retired("interrupted");
   slow.release();
@@ -119,8 +114,7 @@ it.each(kinds)("tells the model %s was made when it is withdrawn too late", asyn
 });
 
 it.each(kinds)("doesn't keep the model waiting for how %s ended once it is withdrawn", async (kind) => {
-  const { answer, approve, slow, tools } = await started(kind);
-  await approve?.();
+  const { answer, slow, tools } = await started(kind);
   await slow.asked;
   const withdrawnAt = performance.now();
   tools.retired("interrupted");
@@ -174,8 +168,7 @@ it.each(Object.entries(EARLIER_READ))("says %s ran out of time, and makes it no 
 const settled = () => new Promise((resolve) => { setTimeout(resolve, 60); });
 
 it.each(kinds)("says %s may have been made to a repeat that was waiting for it", async (kind) => {
-  const { again, answer, approve, done, made, server, slow, tools } = await started(kind);
-  await approve?.();
+  const { again, answer, done, made, server, slow, tools } = await started(kind);
   await slow.asked;
   const repeat = again();
   await settled();
@@ -188,8 +181,7 @@ it.each(kinds)("says %s may have been made to a repeat that was waiting for it",
 });
 
 it.each(kinds)("doesn't say %s was never made once the first try was answered with unknown", async (kind) => {
-  const { again, answer, approve, made, server, slow, tools } = await started(kind);
-  await approve?.();
+  const { again, answer, made, server, slow, tools } = await started(kind);
   await slow.asked;
   tools.timeUp();
   await expect(answer).resolves.toEqual(mayHaveHappened);

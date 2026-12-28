@@ -3,6 +3,7 @@ import { normalizeError } from "../src/core/bridgeApi/index.js";
 import { ACTION_TOOL_PLANS } from "../src/core/voiceAgent/actionTools.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
+import { createRequestLimits } from "../src/core/voiceAgent/requestLimits.js";
 import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const bridge = vi.hoisted(() => ({
@@ -50,7 +51,7 @@ beforeEach(() => {
   bridge.readDraft.mockResolvedValue({ drafts: [], summary: "", submission: null });
 });
 
-function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
+function fixture({ preview = vi.fn(async () => true), permissions, revision = () => 1 } = {}) {
   const account = {};
   const settings = { enabled: true, revision: 1, permissions };
   const directory = { heardRequest: () => ({ row }), resolve: () => ({ row }), confirm: async (lifetime, prepare) => {
@@ -61,10 +62,11 @@ function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
   const run = createBuildVoiceDispatch({
     policy: (isCurrent) => createVoicePolicy({ isCurrent, read: () => settings }),
     prepare: (name, args, _, lifetime) => ACTION_TOOL_PLANS[name](args, directory, lifetime, account),
-    preview, report, revision: () => 1,
+    preview, report, revision,
   });
-  const life = steadyCall();
-  return { preview, report, settings, run: (call) => ownRequests(run)(call, life) };
+  const requests = createRequestLimits({ onStop: () => {} });
+  return { preview, report, settings, speak: requests.begin,
+    run: (call) => requests.run(call, (request) => run({ ...call, request }, steadyCall())) };
 }
 
 it("returns and reports the changed request when it disappears before approval", async () => {
@@ -97,8 +99,8 @@ it.each(["ask", "always"])("returns and reports a stale verdict after Build appr
   expect(bridge.submitVerdict).not.toHaveBeenCalled();
 });
 
-function always() {
-  return fixture({ permissions: { verdict: "always" } });
+function always(options) {
+  return fixture({ ...options, permissions: { verdict: "always" } });
 }
 
 function sayVerdict(fields) {
@@ -114,6 +116,36 @@ it("sends a prompted Always verdict straight to its exact revision with only the
   expect(bridge.rpc).toHaveBeenCalledExactlyOnceWith("tasks.comment", {
     task_id: "12", body: "The layout is ready.", opinion: { snapshot_id: "rev-1", verdict: "approve" },
   }, expect.any(Object));
+});
+
+it.each([
+  ["reworded after a successful send", null, { summary: "Looks good." }, "verdict_sent", "already_done"],
+  ["reworded after a lost reply", { uncertain: true }, { summary: "Approved as asked." }, "unknown", "unknown"],
+  ["opposite after a lost reply", { uncertain: true }, { verdict: "request_changes" }, "unknown", "unknown"],
+])("sends only one verdict in a spoken request when the repeat is %s", async (_, loss, repeat, firstStatus, repeatStatus) => {
+  if (loss) bridge.rpc.mockRejectedValueOnce(Object.assign(new Error("Connection dropped"), loss));
+  const { run } = always();
+  await expect(run(sayVerdict({ summary: "Good." }))).resolves.toMatchObject({ status: firstStatus });
+  await expect(run(sayVerdict(repeat))).resolves.toMatchObject({ status: repeatStatus, repeated: true });
+  expect(bridge.rpc).toHaveBeenCalledOnce();
+});
+
+it("allows a refused verdict to be corrected within the spoken request", async () => {
+  const { run } = always();
+  await expect(run(sayVerdict({ verdict: "reject" }))).resolves.toMatchObject({ error: "review_reason_required" });
+  await expect(run(sayVerdict({ verdict: "reject", summary: "Keep the existing layout." })))
+    .resolves.toMatchObject({ status: "verdict_sent" });
+  expect(bridge.rpc).toHaveBeenCalledExactlyOnceWith("tasks.comment", expect.objectContaining({
+    opinion: { snapshot_id: "rev-1", verdict: "reject" },
+  }), expect.any(Object));
+});
+
+it("allows a different verdict after the user speaks again", async () => {
+  const { run, speak } = always();
+  await expect(run(verdict)).resolves.toMatchObject({ status: "verdict_sent" });
+  speak();
+  await expect(run(sayVerdict({ verdict: "request_changes" }))).resolves.toMatchObject({ status: "verdict_sent" });
+  expect(bridge.rpc.mock.calls.map(([, params]) => params.opinion.verdict)).toEqual(["approve", "request_changes"]);
 });
 
 it.each([
@@ -204,15 +236,29 @@ it("refuses to send if the user loses authority on the device during the last re
   expect(bridge.rpc).not.toHaveBeenCalled();
 });
 
-it("refuses to send if Always is revoked during the last read", async () => {
+it.each(["ask", "never"])("refuses to send if Always is changed to %s during the last read", async (permission) => {
   const { run, settings } = always();
   bridge.reviewMetadata.mockResolvedValueOnce(reviewAt(1)).mockImplementationOnce(async () => {
-    settings.permissions.verdict = "ask";
+    settings.permissions.verdict = permission;
     settings.revision += 1;
     return reviewAt(1);
   });
   await expect(run(verdict)).resolves.toEqual({ error: "review_permission_changed", hint: expect.stringContaining("Always") });
   expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+const staleVerdict = { error: "stale", hint: "Something changed while Build was checking, so no verdict was sent." };
+
+it.each(["an unrelated setting changes", "the user opens another page"])("reports a stale verdict if %s during the last read", async (change) => {
+  let contextRevision = 1;
+  const { run, settings } = always({ revision: () => contextRevision });
+  bridge.reviewMetadata.mockResolvedValueOnce(reviewAt(1)).mockImplementationOnce(async () => {
+    if (change === "the user opens another page") contextRevision += 1;
+    else settings.revision += 1;
+    return reviewAt(1);
+  });
+  await expect(run(verdict)).resolves.toEqual(staleVerdict);
   expect(bridge.rpc).not.toHaveBeenCalled();
 });
 
@@ -232,18 +278,31 @@ it("says a direct verdict was not sent if there is no connection at the start", 
   expect(bridge.rpc).not.toHaveBeenCalled();
 });
 
-it("checks permission at transport handoff after the last live read", async () => {
+it.each([
+  [{ policyPending: true }, { error: "review_permission_changed" }],
+  [{ revision: 2 }, staleVerdict],
+])("checks settings at transport handoff after the last live read (%j)", async (edit, outcome) => {
   const { run, settings } = always();
   let updateSettings;
   bridge.watchSettings.mockImplementation((_, listen) => { updateSettings = listen; return () => {}; });
   const send = vi.fn();
   bridge.rpc.mockImplementation(async (_, params, { assertCurrent }) => {
-    updateSettings({ ...settings, policyPending: true });
+    updateSettings({ ...settings, ...edit });
     assertCurrent();
     send(params);
   });
-  await expect(run(verdict)).resolves.toMatchObject({ error: "review_permission_changed" });
+  await expect(run(verdict)).resolves.toMatchObject(outcome);
   expect(send).not.toHaveBeenCalled();
+});
+
+it("reports an unknown outcome when a guard refuses after transport takes the verdict", async () => {
+  bridge.rpc.mockImplementation(async (_, _params, { assertCurrent }) => {
+    assertCurrent();
+    bridge.accountActive.mockReturnValue(false);
+    assertCurrent();
+  });
+  await expect(always().run(verdict)).resolves.toMatchObject({ status: "unknown" });
+  expect(bridge.rpc).toHaveBeenCalledOnce();
 });
 
 it("reports an unknown outcome for a lost verdict reply and never retries it automatically", async () => {

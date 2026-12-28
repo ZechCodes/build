@@ -927,7 +927,7 @@ const sourceFingerprintParts = {
   // #2002: reads whether it takes the page's time; no method.
   "core/voiceAgent/descriptor.js": ["5da58622", "bf439f52", "b5171c64", "f8a58041", "ae95c031", "03eeb082", "f7c15819", "9cea6bd2"],
   // #2038: Always sends one exact-snapshot opinion through the existing tasks.comment resource.
-  "core/voiceAgent/directVerdict.js": ["304ed207", "f029477a", "875716a1", "d61d8c1a", "b0845dc2", "85442b19", "3882f2a8", "9dfd5328"],
+  "core/voiceAgent/directVerdict.js": ["5a96aa98", "f18e5d83", "d640f5e1", "12bdad18", "4a738afc", "62160af6", "33713656", "5d8112e0"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.

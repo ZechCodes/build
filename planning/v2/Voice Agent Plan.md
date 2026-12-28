@@ -544,6 +544,7 @@ visible. `store/tracker_asks.rs` clears all earlier pending asks on a user comme
 and check the pending set before answering. `tasks.comment` has no ACK receipt here. On lost reply,
 inspect the timeline or review state without resubmitting.
 
+One spoken request can send one verdict per review revision. A refusal that sent nothing can be corrected.
 An Always verdict is sent directly on the current connection. The final check reads the draft's saved
 submission, if any, and refuses a new verdict while that submission is still pending. If disconnected
 before sending, say that the verdict was unsent. If the reply was lost, report an unknown outcome

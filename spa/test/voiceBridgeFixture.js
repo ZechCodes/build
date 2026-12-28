@@ -63,7 +63,10 @@ async function connectHttps({ opening, greeting }, answer) {
 
 /** The same greeting, answered over a WebRTC device session. */
 async function connectWebrtc({ greeting }, answer) {
-  const call = async (method, params) => method === "session.hello" ? greeting.result : answer(method, params);
+  const call = async (method, params, options) => {
+    options?.assertCurrent?.();
+    return method === "session.hello" ? greeting.result : answer(method, params);
+  };
   const context = adoptDeviceSession({ deviceId, close() {}, call, bridgeEpoch: { current: () => greeting.result },
     installAdapter: (selection, options) => selection.create(call, options) });
   await greetLiveBridge(context);

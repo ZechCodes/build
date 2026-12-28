@@ -94,6 +94,7 @@ class Request:
         self.not_all_heard = False   # Parakeet missed some of it, so nothing is sent or changed for it.
         self.back = bool(W.TAKEN_BACK.search(own))
         self.message, self.prefix, self.task, self.aside = None, "", None, None
+        self.meanwhile = None        # What is said while they wait: `aside` is Dory writing it.
         self.spoken_at = time.monotonic()
         self.heard_at, self.nudges = None, 0
         self.answering = False       # Dory is writing a sentence that will be said.
@@ -747,6 +748,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def nudge(self):
         r = self.current
         if not r or not r.working or r.far or r.stale or r.back or r.by_app or r.answering or self.voice.busy or r.aside and not r.aside.done(): return
+        if self.was_refused(r) or D.SMALL_TALK.fullmatch(r.text) and not self.wanted(): return
         changes = [call for call in self.wanted() if call.change]
         if any(not call.sent_at for call in changes): return  # It is about to be sent, and waits for silence.
         now, silent_since = time.monotonic(), max(r.spoken_at, self.voice.ended_at)
@@ -761,13 +763,21 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         begun = time.monotonic()
         text = self.on_its_way(r) or await self.write_aside(r, more, begun)
         if text != raw_text.readable(text): text = MOMENT
-        used = text.endswith(".") and not self.voice.busy and self.voice.ended_at < begun  # A short answer may be over by now.
+        used = text.endswith(".") and not self.voice.busy and self.voice.ended_at < begun and not self.was_refused(r)  # A short answer may be over by now.
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
         if not used: return
         if not r.named_task and (text == self.last_aside or self.is_pretend(text)): text = MOMENT
         self.memory.aside = self.last_aside = text
-        self.say(r, text)
+        r.meanwhile = self.say(r, text)
+
+    def was_refused(self, r):
+        """Build didn't make the last change for this request, so there is nothing to announce."""
+        last = next((call for call in reversed(self.memory.calls) if call.change and call.request is r), None)
+        return bool(last and last.outcome and "error" in last.outcome)
+
+    def drop_meanwhile(self, r):
+        if r.meanwhile and self.was_refused(r) and self.voice.drop(r.meanwhile): self.memory.aside = ""
 
     async def write_aside(self, r, more, begun):
         text = ""
@@ -1067,6 +1077,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if "error" not in result:
             call.request.did = True
             self.keep_choice(call)
+        self.drop_meanwhile(call.request)
         self.questions.learn([result, *(result.get("rows") or []), *(result.get("requests") or [])])
         told = in_words(result)
         self.words("result", tool=call.name, line=call.line, result=told)

@@ -19,6 +19,7 @@ class Saying:
         self.turn, self.at, self.whole = None, 0, False
         self.request = None   # What the user asked that this belongs to.
         self.out = None       # What was played of it before it was cut off.
+        self.dropped = False  # It is out of date, and had no sound yet.
 
     def heard(self, turn, samples, pace=PACE):
         """The words of this sentence that were heard when `samples` of `turn` were."""
@@ -72,6 +73,11 @@ class Voice:
         self.news.set()
         return saying
 
+    def drop(self, saying):
+        """It isn't said after all, unless it has begun. Returns whether that was in time."""
+        saying.dropped = saying not in self.lately
+        return saying.dropped
+
     def chime(self, sound):
         """Before anything that is still to be said."""
         self.waiting.insert(0, Saying("", Chime(sound)))
@@ -91,6 +97,7 @@ class Voice:
     async def play(self, saying):
         if saying.gate and not self.line.turn: await saying.gate()
         async for piece, waited in waits(whole(self.reserve.filled(saying.sound, self.line.left) if saying.text else saying.sound)):
+            if saying.dropped: return saying.sound.stop()
             if saying.text and not self.line.turn: await self.line.play(bytes(LEAD * BLOCK * 2))
             self.chiming = not saying.text and (self.chiming or not self.line.turn)
             begins = saying.text and saying not in self.lately

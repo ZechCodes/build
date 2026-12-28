@@ -502,6 +502,46 @@ class DoryModeTest(Conversation):
         self.assertEqual(self.helpers.spoken, ["I'm looking that up.", "I'm the voice of Build."])
         self.assertTrue(self.facts("first_sound")[0]["nudged"])
 
+    REFUSED = {"error": "part_not_heard", "hint": "Nothing was changed."}
+    SORRY = "Sorry, I didn't hear all of that."
+
+    async def send_that_is_refused(self, takes):
+        """Dory is slow to say what came of it."""
+        self.message()
+        self.answers["send_instruction"], self.takes, self.helpers.says_aside = self.REFUSED, takes, "I'm telling Paper Mill."
+        self.replies["Result of send"] = self.SORRY
+        await self.hear("Tell Paper Mill to run the tests.", True)
+        await self.until(self.changes)
+        self.helpers.thinks = .8
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual([said["text"] for event, said in self.kept if event == "said"], [self.SORRY])
+
+    async def test_nothing_is_announced_once_a_change_was_refused(self):
+        await self.send_that_is_refused(.01)
+        self.assertEqual(self.helpers.asides, [])
+
+    async def test_what_was_being_written_is_not_announced_once_a_change_was_refused(self):
+        self.helpers.aside_thinks = .3
+        await self.send_that_is_refused(.2)
+        self.assertEqual((len(self.helpers.asides), self.helpers.spoken), (1, [self.SORRY]))
+
+    async def test_what_had_no_sound_yet_is_not_announced_once_a_change_was_refused(self):
+        with mock.patch.object(Sound, "first", .3): await self.send_that_is_refused(.2)
+        self.assertEqual(self.helpers.spoken, ["I'm telling Paper Mill.", self.SORRY])
+        self.assertNotIn("I'm telling Paper Mill.", self.helpers.read[-1][-1]["content"], "Dory would think that the user heard it.")
+
+    async def test_small_talk_has_no_waiting_sentence(self):
+        self.replies |= {"thanks": "Any time.", "How are": "Shall I go on?", "Yes": "Good."}
+        self.helpers.thinks = .8
+        for words in ("Okay, thanks.", "How are you?", "Yes."): await self.ask(words)
+        self.assertEqual((self.helpers.asides, self.helpers.spoken), ([], ["Any time.", "Shall I go on?", "Good."]))
+
+    async def test_a_lookup_for_a_yes_is_announced(self):
+        self.replies |= {"Hello": "Shall I list who is working?", "Yes": 'search("agent", status="working")', "Result of search": "Paper Mill is."}
+        self.takes = .9
+        for words in ("Hello.", "Yes."): await self.ask(words)
+        self.assertEqual(self.helpers.spoken[1:], ["I'm looking that up.", "Paper Mill is."])
+
     async def test_a_name_from_dorys_examples_is_not_announced(self):
         self.replies |= {"What can": "A lot."}
         self.helpers.thinks, self.helpers.says_aside = .8, "I'm sending a message to Paper Boat."

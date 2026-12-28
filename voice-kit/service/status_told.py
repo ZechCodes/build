@@ -13,7 +13,8 @@ LETTERS_AT_MOST = 150    # That much of their titles together.
 SPOKEN = {"no_task_fits", "task_is_not_that", "task_list_not_loaded", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
 # Dory says that tasks have got another status.
 CLAIM = re.compile(r"^(?:closed|moved|marked)\b|\bI(?:['’]ve| have)?(?: just| now| already| also)* (?:closed|moved|marked|changed|set|put|cancell?ed|updated)\b"
-                   r"|\b(?:has|have) (?:now |all |just |already )*been (?:closed|moved|marked|changed|set|cancell?ed|updated)\b|\b(?:is|are) now (?:closed|done|in|on)\b", re.I)
+                   r"|\b(?:has|have) (?:now |all |just |already )*been (?:closed|moved|marked|changed|set|cancell?ed|updated)\b|\b(?:is|are) now (?:closed|done|in|on)\b"
+                   r"|\b(?:I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |then |go ahead and )*(?:close|move|mark|cancel)\b(?!.* (?:if|when|once|unless|after) )", re.I)
 PART = re.compile(r"\b(agent|project|task)s?\b", re.I)
 
 

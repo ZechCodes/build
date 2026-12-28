@@ -82,6 +82,16 @@ class FirstThing(InAConversation):
         await self.ask("Close all tasks for Mira in Pear.")
         self.assertEqual([{**given, "agent": ""} for given in self.sent()], [{**OPEN, "to": "Closed", "agent": "", "project": "Pear"}])
 
+    async def test_words_that_only_make_sense_with_the_agents_names(self):
+        self.takes = .1
+        await self.ask("In Pear, close whatever Mira still has open.")
+        self.assertEqual(self.sent(), [{"to": "Closed", "agent": "Mira", "status": "unfinished", "project": "Pear"}])
+
+    async def test_names_that_never_come_hold_nothing_up(self):
+        self.answers["list_agents"] = lambda given: None
+        await self.ask("Close task 62.")
+        self.assertEqual(self.sent(), [{"to": "Closed", "task": "#62"}])
+
 
 class AsksFirst(InAConversation):
     async def test_which_project(self):

@@ -55,6 +55,7 @@ BREAKS_OFF = re.compile(r"\b(?<!\bworking )(in|on|for|of|from|by|with|at|the|and
 # What may be said around it when Dory has understood that a change is wanted.
 REASONS = re.compile(r"\b(?:i|we) (?:don't|do not|no longer) (?:need|want)\b|\b(?:is|are|'s|look|looks) (?:all )?(?:fine|good|okay|ok|great|approved)\b|\b(?:any ?more|any longer|clear out|clean up|so|because|since|ahead|go|okay|alright|hey)\b", re.I)
 HAS_FINISHED = r"^(?:the )?{name} (?:is|has|'s)(?: all)? (?:finished|done)(?: with)?(?= (?:in|on|everything|all|the|its|their|with|close|mark|move|so|\w+ing)\b)"
+IS_FINISHED = re.compile(rf"^(?!.*{MANY.pattern}.* (?:is|has)\b)(?:that|(?P<what>.+?))(?: (?:is|has)|'s)(?: (?:all|now|already))* (?:finished|done)(?: with)?(?![\w'])", re.I)   # No status that Build gave it.
 QUESTION = re.compile(rf"(?:did|does|do|is|are|was|were|how|what|why|who|which|when|where|should|has|have|if|whether)\b", re.I)
 NOT_THAT = re.compile(rf"(?:\b(?:don't|do not|never|not|no need to|without|stop|didn't|haven't|won't|shouldn't|can't)) (?:\w+ ){{0,2}}(?:{CLOSES}|{TICKS}|{SETS}|{MOVES}|clos\w+|mark\w+|mov\w+)\b", re.I)
 OTHER_WISH = re.compile(r"\b(?:tell|ask|message|remind|let|create|file|add|make|write|say|open|show|read|approve|reject)\b", re.I)
@@ -228,7 +229,10 @@ def understood(words, agents=(), projects=()):
     around = []
     for part in before:
         for name in agents: part = re.sub(HAS_FINISHED.format(name=spelled(name)), name, part, flags=re.I)
-        around.append(REASONS.sub(" ", part))
+        around.append(REASONS.sub(" ", IS_FINISHED.sub(r"\g<what>", part)))
+    after = [IS_FINISHED.sub(r"\g<what>", part) for part in after]
+    if any(NUMBERS.search(part) or POINTS.search(part) for part in around): which = SPOKEN_OF.sub(" ", which)
+    if NUMBERS.search(which) or POINTS.search(which): after = [SPOKEN_OF.sub(" ", part) for part in after]
     change = told(to, " ".join([which, *around, *after]), agents, projects)
     if change.spoken_of and around and (change.agent or change.project): change = change._replace(spoken_of=False)
     return change

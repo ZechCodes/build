@@ -356,6 +356,15 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         self.answers = {"change_task_status": [no_match()]}
         self.assertEqual((await self.check("change_status", given, look, ("change_task_status", given)))["error"], "no_exact_match")
 
+    async def test_a_number_in_a_title_may_be_written_as_a_word(self):
+        """What was heard is written in figures, before anybody knows that it is a title."""
+        for heard, title in (("tunnel 9", "tunnel nine"), ("9 of the 42 cups", "nine of the forty two cups"), ("route 60", "route sixty")):
+            with self.subTest(heard):
+                look = [("find_tasks", {"project": "Garden", "query": words}) for words in (heard, title)]
+                given = {"to": "Closed", "task": heard, "project": "Garden"}
+                self.answers = {"find_tasks": [found(), found(row("task-0001", f"Clear {title}", status="Backlog"))]}
+                await self.check("change_status", given, *look, ("change_task_status", {**given, "task": "task-0001"}))
+
     async def test_the_only_task_of_an_agent(self):
         given, look = {"to": "Closed", "task": "the only task", "agent": "Mira"}, ("find_tasks", {"agent": "Mira"})
         one, two = row("task-0001", "Fix the soup recipe", status="Backlog"), row("task-0002", "Cook the soup", status="In review")

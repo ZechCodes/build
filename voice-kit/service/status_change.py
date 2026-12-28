@@ -4,7 +4,7 @@ The user's own words say which tasks, never Dory's: it leaves out an "in review"
 words say completely is done at once. What they leave open is asked. If there is a word that isn't understood, nothing is changed.
 What came of it is said by the numbers and titles that Build answered with.
 """
-import re
+import asyncio, re
 
 import status_told as T
 import status_words as S
@@ -14,6 +14,7 @@ from dory_calls import written
 from dory_memory import plain
 
 TOOL = "change_status"
+NAMES_WAIT = .5   # Seconds.
 WHICH_PROJECT, WHICH_TASKS = "In which project?", "Which tasks do you mean?"
 NOT_ASKED = "Nothing was changed, because the user didn't ask for another status in these words. If they want an agent to do it, send that agent a message."
 NOT_CLEAR = "Nothing was changed, because it isn't clear what the user means by \"{rest}\". It is no agent, project or status that Build knows. Ask them what they mean by it, in one short question."
@@ -33,6 +34,12 @@ def described(tasks_from):
 class StatusChange:
     """The part of a conversation that changes the status of tasks."""
     unplaced = None    # The request that lacked only a project, and what it asked for.
+
+    async def know_names(self, r):
+        """The first words of a conversation come before the names of the agents, and "whatever Mira still has" needs them."""
+        if not self.screen.now or "list_agents" not in self.offered or not S.asks(r.text): return
+        try: await asyncio.wait_for(self.known.asked.wait(), NAMES_WAIT)
+        except TimeoutError: self.note("names_late")
 
     def change_statuses(self, r):
         """What is clear from the words is done without asking Dory."""

@@ -78,6 +78,17 @@ class StatusWordsTest(unittest.TestCase):
             "Mira is done converting cups to grams. Close that task in Pear.": {"to": "Closed", "tasks": ("converting cups grams",), "agent": "Mira", "project": "Pear"},
             "Close this task and tell Mira about it.": {"to": "Closed", "tasks": ("this task",)}})
 
+    def test_that_something_is_finished_is_no_status_to_look_for(self):
+        """Its tasks are the ones that Build doesn't call done yet."""
+        self.reads(W.understood, {
+            "This task is finished. Close it.": {"to": "Closed", "tasks": ("this task",)},
+            "Close this task, it's done.": {"to": "Closed", "tasks": ("this task",)},
+            "Task 62 is done. Close it.": {"to": "Closed", "tasks": ("#62",)},
+            "The soup recipe is done. Close that task.": {"to": "Closed", "tasks": ("soup recipe",), "spoken_of": True},
+            "That is done. Close task 62.": {"to": "Closed", "tasks": ("#62",)}})
+        for words in ("Weather watcher has finished everything in Pear. Close all those tasks.", "Weather watcher is finished. Close all their tasks in Pear.", "Task 62 is done. Close all those tasks."):
+            with self.subTest(words): self.assertTrue(W.understood(words, AGENTS, PROJECTS).rest)
+
     def test_what_goes_to_build(self):
         for words, given in {
             "Close all of Mira's tasks in Pear.": {"to": "Closed", "agent": "Mira", "status": "unfinished", "project": "Pear"},

@@ -3,7 +3,7 @@
 A name is only put right where the user says who or what they mean, and never inside a message. When two names fit about equally well,
 none is chosen: the user is asked which one they mean.
 """
-import json, re, time
+import asyncio, json, re, time
 
 from lost_verb import THAT, name_starts
 
@@ -144,6 +144,7 @@ class Known:
 
     def __init__(self, call, note):
         self.call, self.note, self.places, self.agents, self.fetch_at = call, note, [], [], 0.0
+        self.asked = asyncio.Event()   # Build has said once who there is, or won't.
 
     @property
     def names(self): return [row["name"] for row in [*self.places, *self.agents]]
@@ -167,6 +168,7 @@ class Known:
         if begun < self.fetch_at: return
         self.fetch_at = float("inf")
         rows, whole = await self.pages()
+        self.asked.set()
         if rows is None: return
         self.fetch_at = begun + (OFTEN if whole else SOON)
         self.agents = rows or self.agents

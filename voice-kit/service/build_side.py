@@ -14,6 +14,8 @@ import copy
 import json
 import re
 
+from wording import spelled
+
 
 def tool(name, description, required=(), /, **properties):
     return {"type": "function", "name": name, "description": description,
@@ -597,10 +599,11 @@ class Side:
     async def tasks_called(self, title, given):
         """The only task with these words in its title; a question if there are several. One that is finished counts if no other has them."""
         wanted = {key: given[key] for key in ("project", "agent", "status") if key in given}
-        answer = await self.use("find_tasks", wanted if title == ONLY_ONE else {**wanted, "query": title})
-        if "error" in answer: return answer
-        rows = answer.get("rows") or []
-        exact = [row for row in rows if folded(row["name"]) == folded(title)]
+        for words in dict.fromkeys((title, spelled(title))):
+            answer = await self.use("find_tasks", wanted if title == ONLY_ONE else {**wanted, "query": words})
+            if "error" in answer: return answer
+            if rows := answer.get("rows") or []: break
+        exact = [row for row in rows if folded(row["name"]) == folded(words)]
         rows = exact or [row for row in rows if row.get("status") not in FINISHED] or rows
         if len(rows) == 1 and (exact or not answer.get("next_offset")): return {"id": rows[0]["id"]}
         if rows: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks fit. Ask which one.", "choices": rows}

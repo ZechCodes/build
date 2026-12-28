@@ -25,6 +25,13 @@ def figures(text):
     return " ".join(out)
 
 
+def spelled(text):
+    """The figures below a hundred as words, as they may be in a title: "tunnel 9" becomes "tunnel nine"."""
+    units, tens = list(UNITS), list(TENS)
+    def word(n): return units[n] if n < 20 else " ".join([tens[n // 10 - 2], *([units[n % 10]] if n % 10 else [])])
+    return re.sub(r"\b[1-9]?\d\b", lambda found: word(int(found[0])), text)
+
+
 ASKS = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|do(?! not)|did|has|can|any|have (?:i|we|you|they|the|all|any\w*|those|these|there|my|our))\b", re.I)   # "Have Mira run the tests" is a request.
 
 

@@ -66,9 +66,10 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
     const params = { ...item.scope, parent: item.parent, name: item.name, size: item.size };
     if (item.replace) params.replace = true;
     const result = await transferFile(item.file, params, {
-      callRpc: item.callRpc || callRpc, signal: item.controller.signal,
+      callRpc: item.callRpc || callRpc, signal: item.controller.signal, retryHandle: item,
       onBegin: (started) => { item.path = started.path; },
       onProgress: (received) => { item.received = received; announce(); },
+      onWaiting: (waiting) => { item.status = waiting ? "reconnecting" : "uploading"; announce(); },
     });
     // Finish is atomic. If it won a cancellation race, report the saved file.
     Object.assign(item, { path: result.path, size: result.size, received: result.size });

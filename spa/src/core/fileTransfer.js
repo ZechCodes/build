@@ -1,8 +1,17 @@
 import { encodeUploadBytes } from "./fileUploadsModel.js";
+import { isTransientTransportError } from "./transientRead.js";
 
-// A bridge may accept much larger frames. Keep just one small slice per
-// transfer in the channel, so other traffic can pass between acknowledgments.
-const CHUNK_BYTES = 256 * 1024;
+// One acknowledged slice at a time. Larger frames are possible, but each
+// frame occupies the ordered WebRTC channel until all of its parts are sent.
+const CHUNK_BYTES = 1024 ** 2;
+const MAX_STALLS = 8;
+const RETENTION_MS = 60 * 60_000;
+const RETRY_MESSAGES = new Set(["unknown upload_id", "Upload is still settling. Try again.", "client session has ended"]);
+const pendingRetries = new WeakMap();
+class ConnectionLost extends Error {
+  constructor(cause) { super("Connection lost. Retry the upload when your device reconnects.", { cause }); }
+}
+const TRANSPORT_ERRORS = new Set(["network", "network_error", "scope_ended", "timeout"]);
 
 const readUploadBlob = (blob) => {
   if (blob.arrayBuffer) return blob.arrayBuffer();
@@ -14,50 +23,125 @@ const readUploadBlob = (blob) => {
   });
 };
 
-async function sendChunks(file, { upload_id, chunk_bytes }, { signal, callRpc, onProgress }) {
+function checkCount(received, end) {
+  if (received !== end) throw new Error("The upload returned an unexpected byte count. Retry the file.");
+}
+
+async function sendChunks(file, started, { signal, callRpc, onProgress }) {
+  const { upload_id, chunk_bytes, received = 0 } = started;
   if (!Number.isSafeInteger(chunk_bytes) || chunk_bytes <= 0) throw new Error("The upload returned an invalid chunk size.");
+  if (!Number.isSafeInteger(received) || received < 0 || received > file.size) throw new Error("Invalid upload byte count.");
   const step = Math.min(CHUNK_BYTES, chunk_bytes);
-  for (let offset = 0; offset < file.size; offset += step) {
+  onProgress(received);
+  for (let offset = received; offset < file.size; offset += step) {
     signal.throwIfAborted();
     const end = Math.min(file.size, offset + step);
     const buffer = await readUploadBlob(file.slice(offset, end));
     signal.throwIfAborted();
     const params = { upload_id, offset, content_b64: encodeUploadBytes(buffer) };
-    const { received } = await callRpc("fs.uploadChunk", params, { priority: "background", signal });
-    if (received !== end) throw new Error("The upload returned an unexpected byte count. Retry the file.");
-    onProgress(received);
+    // Never cancel a partially sent frame. That would retire the shared channel.
+    const ack = await callRpc("fs.uploadChunk", params, { priority: "background" });
+    checkCount(ack.received, end);
+    onProgress(end);
   }
 }
 
-const interrupted = new Set(["network", "network_error", "scope_ended", "unavailable", "timeout"]);
-
-function uploadFailure(error) {
-  if (interrupted.has(error?.code) || /session closed|channel closed|device went offline|unknown upload_id/i.test(error?.message)) {
-    return new Error("Connection lost. Try again to restart the upload.", { cause: error });
-  }
-  return error;
+function interrupted(error) {
+  // "unavailable" can also be a permanent disk-space refusal.
+  return isTransientTransportError(error) || TRANSPORT_ERRORS.has(error?.code)
+    || RETRY_MESSAGES.has(error?.message);
 }
 
-/** One session, shared by Files and composer drafts. Even a begin that
- * finishes after cancellation must give its staging file back. */
-export async function transferFile(file, params, options) {
-  const { callRpc, signal, onBegin } = options;
+// When an RPC notices the loss before the device supervisor, allow a
+// bounded backoff. Once the device is offline, wait on its registry instead
+// of burning through the retry budget before it can reconnect.
+async function waitForRetry({ signal, callRpc }, attempt, error) {
+  const watch = await callRpc.watch?.();
   signal.throwIfAborted();
-  const started = await callRpc("fs.uploadBegin", params);
-  const id = { upload_id: started.upload_id };
-  let aborting;
+  return new Promise((resolve, reject) => {
+    let away = watch?.away();
+    const finish = (expired = false) => {
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      leave?.();
+      signal.removeEventListener("abort", resume);
+      if (expired) reject(new ConnectionLost(error));
+      else resolve();
+    };
+    const resume = () => finish();
+    const deadline = setTimeout(() => finish(true), RETENTION_MS);
+    const timer = setTimeout(() => { if (!watch?.away()) finish(); }, 250 * 2 ** attempt);
+    const leave = watch?.moved(() => {
+      if (watch.away()) away = true;
+      else if (away) finish();
+    });
+    signal.addEventListener("abort", resume, { once: true });
+  });
+}
+
+// A lost reply can mean the entire chunk or even the finish landed. Only
+// begin is replayed. The bridge owns the offset and any completed descriptor.
+async function resumeUpload(file, params, options, own) {
+  const { signal, callRpc, onWaiting } = options;
+  let frontier = 0;
+  let stalls = 0;
+  const onProgress = received => {
+    if (received > frontier) { frontier = received; stalls = 0; }
+    options.onProgress(received);
+  };
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      const started = await callRpc("fs.uploadBegin", params);
+      if (started.completed) return started.completed;
+      own(started.upload_id);
+      signal.throwIfAborted();
+      onWaiting?.(false);
+      options.onBegin?.(started);
+      await sendChunks(file, started, { signal, callRpc, onProgress });
+      signal.throwIfAborted();
+      return await callRpc("fs.uploadFinish", { upload_id: started.upload_id });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!interrupted(error)) throw error;
+      if (!params.resume_key || stalls >= MAX_STALLS) throw new ConnectionLost(error);
+      onWaiting?.(true);
+      await waitForRetry(options, stalls++, error);
+    }
+  }
+}
+
+function beginFor(file, params, { callRpc, retryHandle }) {
+  // Keep a failed transfer's key in memory only. The same File can be
+  // selected twice, and Retry with Replace is a different request.
+  const saved = pendingRetries.get(retryHandle);
+  pendingRetries.delete(retryHandle);
+  return saved?.file === file && saved.target === JSON.stringify(params)
+    ? saved.begin : callRpc.uploadParameters?.(params) ?? params;
+}
+
+/** Shared by Files and composer drafts. An abort during a pending begin
+ * also cleans up the staging file if that begin succeeds after cancellation. */
+export async function transferFile(file, params, options) {
+  const { callRpc, signal } = options;
+  signal.throwIfAborted();
+  const { retryHandle } = options;
+  const begin = await beginFor(file, params, options);
+  let currentId;
   const abort = () => {
-    aborting ??= Promise.resolve().then(() => callRpc("fs.uploadAbort", id)).catch(() => {});
+    if (!currentId) return;
+    const upload_id = currentId;
+    currentId = null;
+    void Promise.resolve().then(() => callRpc("fs.uploadAbort", { upload_id })).catch(() => {});
   };
   signal.addEventListener("abort", abort, { once: true });
   try {
-    onBegin?.(started);
-    await sendChunks(file, started, options);
-    signal.throwIfAborted();
-    return await callRpc("fs.uploadFinish", id);
+    return await resumeUpload(file, begin, options, id => { currentId = id; });
   } catch (error) {
-    abort();
-    throw uploadFailure(error);
+    if (error instanceof ConnectionLost && begin.resume_key && retryHandle && !signal.aborted) {
+      pendingRetries.set(retryHandle, { begin, file, target: JSON.stringify(params) });
+    } else abort();
+    throw error;
   } finally {
     signal.removeEventListener("abort", abort);
   }

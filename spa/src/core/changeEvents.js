@@ -109,7 +109,7 @@ const NO_CAPABILITIES = Object.freeze({
   changes: Object.freeze({ subscriptions: false, filesHints: false, kinds: Object.freeze([]), projectSources: false }),
   git: Object.freeze({ projectSources: false }),
   term: Object.freeze({ projectSources: false }),
-  fs: Object.freeze({ treePaged: false, projectSources: false, projectSourcePath: false, uploads: false, createDirectory: false, createFile: false }),
+  fs: Object.freeze({ treePaged: false, projectSources: false, projectSourcePath: false, uploads: false, largeUploads: false, createDirectory: false, createFile: false }),
   requests: Object.freeze({ priority: false }),
   rtc: Object.freeze({ clientLanCache: false }),
   errors: Object.freeze({ codes: false }),

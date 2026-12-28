@@ -119,8 +119,11 @@ export const readAsBase64 = (file) => readAsDataUrl(file).then(base64OfDataUrl);
 
 const percent = (entry) => Math.floor(100 * entry.transfer.received / entry.size);
 const CHIP_NOTES = {
-  uploading: (entry) => entry.transfer
-    ? `${percent(entry)}% · ${formatAttachmentSize(entry.transfer.received)} of ${formatAttachmentSize(entry.size)}` : "Attaching…",
+  uploading(entry) {
+    if (!entry.transfer) return "Attaching…";
+    if (entry.transfer.waiting) return `Reconnecting… · ${percent(entry)}%`;
+    return `${percent(entry)}% · ${formatAttachmentSize(entry.transfer.received)} of ${formatAttachmentSize(entry.size)}`;
+  },
   failed: (entry) => entry.error || "Could not attach",
   ready: (entry) => formatAttachmentSize(entry.size),
 };
@@ -386,6 +389,11 @@ async function startUpload(entry, upload) {
   entry.transfer = transfer;
   return upload(entry.file, undefined, {
     signal: transfer.controller.signal,
+    retryHandle: entry.retryHandle ??= {},
+    onWaiting(waiting) {
+      transfer.waiting = waiting;
+      transfer.paint?.();
+    },
     onProgress(received) {
       transfer.received = received;
       transfer.paint?.();

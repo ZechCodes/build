@@ -4134,7 +4134,9 @@ function mountRailOnContext(host, context, swap) {
         if (resettingConversation) throw new Error("Choose the fresh conversation before attaching files");
         const call = chatRepository.currentCall();
         const entityId = await ensureEntity(call);
-        return uploadAttachment(context.deviceId, call, {
+        // currentCall() is pinned to the adopting session for posts. A
+        // resumable transfer instead follows this device through reconnects.
+        return uploadAttachment(context.deviceId, transfer ? context.call : call, {
           entity_id: entityId, agent_id: controller.identity.agentId, ...threadGenerationParam(controller.identity.threadId),
         }, file, contentBase64, transfer);
       },

@@ -3226,12 +3226,17 @@ export function wireThreadComposer(root, {
       hasText: hasText(), hasAttachments: hasAttachments(),
     });
   };
+  const uploadingNote = "A file is still attaching. Press Send again when it finishes.";
+  const attachmentsChanged = () => {
+    if (hint?.textContent === uploadingNote && !tray?.busy()) say("");
+    queueMicrotask(paintAction);
+  };
   tray = mountThreadAttachments(root, upload, {
     ids,
     readAttachments,
     writeAttachments,
     onError: say,
-    onChange: () => queueMicrotask(paintAction),
+    onChange: attachmentsChanged,
     secretAttachable,
     onSecret: () => secrets.open(),
     extraChipsHtml: () => secrets.chipsHtml(),
@@ -3304,7 +3309,7 @@ export function wireThreadComposer(root, {
   };
 
   const attachmentProblem = () => {
-    if (tray?.busy()) return "A file is still attaching…";
+    if (tray?.busy()) return uploadingNote;
     return tray?.failure() || "";
   };
 

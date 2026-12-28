@@ -1,0 +1,150 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { transferFile } from "../src/core/fileTransfer.js";
+
+const file = new File(["abcdef"], "movie.mp4");
+const params = { parent: "docs", name: file.name, size: file.size };
+const key = crypto.randomUUID();
+const descriptor = { path: "docs/movie.mp4", size: 6 };
+
+function rpc({ interrupted, received = 4 }) {
+  let begins = 0;
+  const caller = vi.fn(async (method, input) => {
+    if (method === "fs.uploadBegin") return { upload_id: String(++begins), chunk_bytes: 2, received: begins === 1 ? 0 : received };
+    if (method === "fs.uploadFinish") return descriptor;
+    if (method !== "fs.uploadChunk") return {};
+    if (begins === 1 && input.offset === 2) throw interrupted;
+    return { received: input.offset + atob(input.content_b64).length };
+  });
+  caller.uploadParameters = async params => ({ ...params, resume_key: key });
+  return caller;
+}
+
+const makeOptions = callRpc => ({
+  callRpc, onProgress: vi.fn(), onWaiting: vi.fn(), signal: new AbortController().signal,
+});
+const calls = (call, method) => call.mock.calls.filter(([verb]) => verb === method).map(([, input]) => input);
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+it.each([
+  ["a lost ACK", new Error("session closed"), 4, [0, 2, 4]],
+  ["a lost chunk", Object.assign(new Error("timed out"), { timedOut: true }), 2, [0, 2, 2, 4]],
+  ["a new opening without the partial", new Error("unknown upload_id"), 0, [0, 2, 0, 2, 4]],
+])("continues after %s at the offset confirmed by the bridge", async (_, interrupted, received, offsets) => {
+  const options = makeOptions(rpc({ interrupted, received }));
+  const result = transferFile(file, params, options);
+  await vi.runAllTimersAsync();
+  await expect(result).resolves.toEqual(descriptor);
+  expect(calls(options.callRpc, "fs.uploadBegin")).toEqual(Array(2).fill({ ...params, resume_key: key }));
+  expect(calls(options.callRpc, "fs.uploadChunk").map(chunk => chunk.offset)).toEqual(offsets);
+  expect(calls(options.callRpc, "fs.uploadAbort")).toEqual([]);
+  expect(calls(options.callRpc, "fs.uploadFinish")).toEqual([{ upload_id: "2" }]);
+  expect(options.onWaiting).toHaveBeenCalledWith(true);
+  expect(options.onWaiting).toHaveBeenLastCalledWith(false);
+});
+
+it("cancels while waiting without another begin", async () => {
+  const options = makeOptions(rpc({ interrupted: new Error("the channel closed") }));
+  const controller = new AbortController();
+  const result = transferFile(file, params, { ...options, signal: controller.signal });
+  const rejected = expect(result).rejects.toHaveProperty("name", "AbortError");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(options.onWaiting).toHaveBeenCalledWith(true);
+  controller.abort();
+  await vi.runAllTimersAsync();
+  await rejected;
+  expect(calls(options.callRpc, "fs.uploadBegin")).toHaveLength(1);
+  expect(calls(options.callRpc, "fs.uploadAbort")).toEqual([{ upload_id: "1" }]);
+});
+
+it("keeps a disk-space refusal intact and does not retry", async () => {
+  const interrupted = Object.assign(new Error("Not enough space on this computer."), { code: "unavailable" });
+  const options = makeOptions(rpc({ interrupted }));
+  await expect(transferFile(file, params, options)).rejects.toBe(interrupted);
+  expect(calls(options.callRpc, "fs.uploadBegin")).toHaveLength(1);
+  expect(calls(options.callRpc, "fs.uploadAbort")).toHaveLength(1);
+});
+
+it("gives up clearly after repeated interruptions with no progress", async () => {
+  const callRpc = rpc({});
+  callRpc.mockImplementation(async () => { throw new Error("session closed"); });
+  const result = expect(transferFile(file, params, makeOptions(callRpc))).rejects.toThrow(/Connection lost/);
+  await vi.runAllTimersAsync();
+  await result;
+  expect(calls(callRpc, "fs.uploadBegin").length).toBeGreaterThan(1);
+  expect(calls(callRpc, "fs.uploadBegin").length).toBeLessThan(20);
+});
+
+it("accepts a completed descriptor after a lost finish ACK without publishing twice", async () => {
+  const callRpc = rpc({});
+  callRpc.mockResolvedValueOnce({ upload_id: "1", chunk_bytes: 8, received: file.size })
+    .mockRejectedValueOnce(new Error("session closed"))
+    .mockResolvedValueOnce({ upload_id: "1", chunk_bytes: 8, received: file.size, completed: descriptor });
+  const pending = transferFile(file, params, makeOptions(callRpc));
+  await vi.runAllTimersAsync();
+  await expect(pending).resolves.toEqual(descriptor);
+  expect(calls(callRpc, "fs.uploadFinish")).toHaveLength(1);
+  expect(calls(callRpc, "fs.uploadChunk")).toHaveLength(0);
+});
+
+it.each([-1, 7, "3", 1.5])("rejects an invalid resume offset %s before reading a slice", async received => {
+  const callRpc = rpc({});
+  callRpc.mockResolvedValueOnce({ upload_id: "1", chunk_bytes: 8, received });
+  await expect(transferFile(file, params, makeOptions(callRpc))).rejects.toThrow(/byte count/);
+  expect(calls(callRpc, "fs.uploadChunk")).toHaveLength(0);
+  expect(calls(callRpc, "fs.uploadAbort")).toHaveLength(1);
+});
+
+it("never automatically repeats an old bridge's unkeyed write", async () => {
+  const callRpc = rpc({ interrupted: new Error("session closed") });
+  delete callRpc.uploadParameters;
+  await expect(transferFile(file, params, makeOptions(callRpc))).rejects.toThrow(/Connection lost/);
+  expect(calls(callRpc, "fs.uploadBegin")).toEqual([params]);
+});
+
+it.each(["Upload is still settling. Try again.", "client session has ended"])("waits when begin reports %s", async message => {
+  const callRpc = rpc({});
+  callRpc.mockRejectedValueOnce(new Error(message)).mockResolvedValueOnce({ completed: descriptor });
+  const pending = transferFile(file, params, makeOptions(callRpc));
+  const checking = expect(pending).resolves.toEqual(descriptor);
+  await Promise.all([checking, vi.runAllTimersAsync()]);
+  expect(calls(callRpc, "fs.uploadBegin")).toHaveLength(2);
+});
+
+function disconnect(callRpc) {
+  let offline = true;
+  const leave = vi.fn();
+  let moved;
+  callRpc.watch = () => ({
+    away: () => offline,
+    moved: fn => { moved = fn; return leave; },
+  });
+  return { leave, reconnect: () => { offline = false; moved(); } };
+}
+
+it("waits without polling while offline and resumes on a reachable session 50 minutes later", async () => {
+  const options = makeOptions(rpc({ interrupted: new Error("session closed") }));
+  const device = disconnect(options.callRpc);
+  const result = transferFile(file, params, options);
+  const checking = expect(result).resolves.toEqual(descriptor);
+  await vi.advanceTimersByTimeAsync(50 * 60_000);
+  expect(calls(options.callRpc, "fs.uploadBegin")).toHaveLength(1);
+  device.reconnect();
+  await checking;
+  expect(device.leave).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("limits offline waits to one hour and keeps the original key for a manual retry", async () => {
+  const options = { ...makeOptions(rpc({ interrupted: new Error("session closed") })), retryHandle: {} };
+  const { callRpc } = options;
+  const device = disconnect(callRpc);
+  const failed = expect(transferFile(file, params, options)).rejects.toThrow(/Connection lost/);
+  await Promise.all([failed, vi.advanceTimersByTimeAsync(60 * 60_000)]);
+  expect(device.leave).toHaveBeenCalledOnce();
+  expect(calls(callRpc, "fs.uploadAbort")).toHaveLength(0);
+  callRpc.uploadParameters = vi.fn(async params => ({ ...params, resume_key: crypto.randomUUID() }));
+  device.reconnect();
+  await expect(transferFile(file, params, options)).resolves.toEqual(descriptor);
+  expect(calls(callRpc, "fs.uploadBegin")).toEqual(Array(2).fill({ ...params, resume_key: key }));
+});

@@ -50,6 +50,9 @@ more. While a television talks all the time, it asks again every 20 to 30 second
 it hasn't caught up 10 seconds later, the conversation ends.
 `./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.
 
+If you say only "don't", "do not" or "never" and nothing was asked or is being sent, the answer comes 4 seconds later: it waits for the rest
+of the sentence.
+
 ## The speech files
 
 | File | From | Bytes |

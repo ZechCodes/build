@@ -127,7 +127,21 @@ class Kept(Conversation):
         await self.ask("How many agents are there?")
         await self.is_not_taken("there are twenty agents don't", 1)
         await self.is_not_taken("I can see eight", 2)
-        await self.is_a_request("Tell Mira to stop.", "Don't Tell Mira to stop.")
+        await self.is_a_request("Tell Mira to stop.", "Don't tell Mira to stop.")
+
+    async def test_a_no_beside_an_echo_is_the_beginning_of_what_comes_next(self):
+        await self.ask("How many agents are there?")
+        await self.hear("there are twenty agents no please don't", True)
+        await asyncio.sleep(1.5)
+        await self.is_a_request("Tell Mira to stop.", "No please don't tell Mira to stop.")
+
+    async def test_our_words_beside_a_lone_no_are_still_ours_after_the_wait(self):
+        await self.ask("How many agents are there?")
+        await self.hear("there are twenty agents no please don't", True)
+        await self.until(lambda: self.mode.hesitated)
+        self.mode.since_voice = lambda: 9   # A noise, so that an echo of what voice said would be too late by now.
+        await self.until(lambda: len(self.heard()) > 1)
+        self.assertEqual((self.heard()[-1], self.mode.hesitated), ("No please don't.", None))
 
     async def test_a_misheard_word_of_ours_is_not_kept_once_voice_is_heard_going_on(self):
         self.replies["agents"], self.helpers.lasts = "There are twenty agents and I can see eight so far.", 2.0

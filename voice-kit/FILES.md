@@ -59,6 +59,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/lag.py` | moved, then changed |
 | `service/line.py` | moved, unchanged |
 | `service/listing.py` | moved, unchanged |
+| `service/lone_no.py` | written for this folder |
 | `service/lost_verb.py` | moved, unchanged |
 | `service/near.py` | moved, then changed |
 | `service/no_choice.py` | moved, unchanged |
@@ -111,6 +112,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_lag.py` | moved, then changed |
 | `service/test_line.py` | moved, unchanged |
 | `service/test_listing.py` | moved, then changed |
+| `service/test_lone_no.py` | written for this folder |
 | `service/test_lost_verb.py` | moved, unchanged |
 | `service/test_near.py` | moved, then changed |
 | `service/test_no_choice.py` | moved, then changed |

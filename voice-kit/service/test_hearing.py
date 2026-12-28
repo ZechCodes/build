@@ -123,7 +123,21 @@ class Mutes(unittest.TestCase):
                 self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
                 self.hearing.on_words("okay", True)
                 self.hearing.skip("okay", aside=True)
-                if said: self.hearing.forget_asides()
+                if said: self.hearing.answered()
+                self.hearing.on_words("stop there", True)
+                self.assertEqual(self.hearing.text, whole)
+
+    def test_what_was_kept_from_a_request_is_only_for_words_that_were_begun_before_the_answer(self):
+        echo, words = ("", "the shop", False), ("tell", "", False)
+        for skipped, late, whole in (((), 0, "don't stop there"), ((), 2, "stop there"), ((echo,), 2, "stop there"), ((words,), 2, "don't tell stop there")):
+            with self.subTest(skipped=skipped, late=late), mock.patch("hearing.time.monotonic", return_value=100) as now:
+                self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+                self.hearing.keep("don't")
+                self.hearing.answered()
+                for users, ours, apart in skipped:
+                    self.hearing.on_words(users or ours, True)
+                    self.hearing.skip(users, ours, aside=apart)
+                now.return_value += late
                 self.hearing.on_words("stop there", True)
                 self.assertEqual(self.hearing.text, whole)
 

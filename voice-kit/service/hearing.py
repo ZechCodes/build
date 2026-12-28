@@ -1,5 +1,5 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
-import time
+import dataclasses, math, time
 
 from began import Began, Talk
 from cut_off import Before
@@ -17,6 +17,7 @@ SURE = 1.0          # The same, before anything is said in reply.
 QUIET = 1.6         # Seconds of quiet before anything is sent or changed...
 QUIET_WORDS = 2.2   # ...or without new words, where it is never quiet.
 GOES_ON = 4.0       # Seconds of silence in the middle of a sentence after which more words may still be the rest of it.
+WRITTEN = 1.2       # Seconds from the beginning of a word until it is written, at most.
 SETTLED = .6        # A word can still come this long after the last one.
 SECOND = 48_000     # Bytes.
 MUCH = SECOND // 2   # More than this at once came late.
@@ -176,7 +177,7 @@ class Hearing:
         self.began.words(self.milliseconds - 1000 * self.ears.span, self.place, self.talk.since)
         if self.only_far: return
         before, self.before = self.before, Before()
-        if before.words and self.said_at - before.at < GOES_ON:
+        if before.words and self.said_at - before.at < GOES_ON and self.said_at < before.until:
             self.resumed = before
             self.began.go_on()
 
@@ -209,9 +210,16 @@ class Hearing:
         self.before = before.without(ours).then(users, self.said_at, aside)
         return text
 
-    def forget_asides(self):
-        """Voice says something, so an "okay" from before belongs to nothing that comes next."""
-        if self.before.aside: self.before = Before()
+    def keep(self, words):
+        """A request was made of these words, and more of the same sentence may still come."""
+        now = time.monotonic()
+        self.before = Before(words, now, until=now + GOES_ON)
+
+    def answered(self):
+        """Voice says something, so an "okay" from before belongs to nothing that comes next. What was kept is only for words that the user
+        had begun by now."""
+        until = min(self.before.until, time.monotonic() + WRITTEN) if self.before.until < math.inf else math.inf
+        self.before = Before() if self.before.aside else dataclasses.replace(self.before, until=until)
 
     def take(self):
         """What was said is dealt with. Parakeet says the words since its last end mark again together with the next ones."""

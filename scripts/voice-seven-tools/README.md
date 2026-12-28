@@ -72,7 +72,11 @@ is talking stays a guess, so a wrong one must do no harm:
   so it can't be the rest of a sentence that the question cut in two. In a room that is never quiet, an answer during the question is lost.
 - A question that was cut short doesn't count.
 
-One thing can't be noticed: speech so soft that it is no louder than a quiet room and hasn't given a single word yet.
+Two things can't be noticed:
+
+- Speech so soft that it is no louder than a quiet room and hasn't given a single word yet.
+- A sentence that ends in words of the question while the question is said, such as "say it again". Those are taken for the question's own
+  echo, so the sentence may seem to have stopped earlier than it did.
 
 The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
 reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it

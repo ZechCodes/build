@@ -18,7 +18,7 @@ pub(in crate::app) use service::AlertSender;
 
 use super::tracker::TaskReadContext;
 use super::AppState;
-use crate::alert::AlertState;
+use crate::alert::{Alert, AlertState};
 use crate::api::v1::alerts::{self as wire, AlertResolved, AlertsListParams, AlertsListed};
 use crate::api::ApiError;
 use crate::store::{AlertEnding, AlertFilter, AlertPageBounds, AlertRefusal, CarriedAlerts};
@@ -139,6 +139,22 @@ impl AppState {
             .map_err(ApiError::classify)?
             .read_task_projection(|read| Ok(list(read, &projects, params)))
             .map_err(ApiError::classify)?
+    }
+
+    pub(crate) fn set_alert_snooze(
+        &self,
+        alert_id: &str,
+        snooze: Option<crate::snooze::Snooze>,
+    ) -> Result<Alert, ApiError> {
+        let alert = self
+            .tracker_store()
+            .map_err(ApiError::classify)?
+            .set_alert_snooze(alert_id, snooze)
+            .map_err(refused)?;
+        self.device_signals
+            .snoozes()
+            .record(alert_id, alert.snooze.clone());
+        Ok(alert)
     }
 
     /// Answer or clear an alert for the user. A retry gets the same result

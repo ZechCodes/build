@@ -43,6 +43,8 @@
     "alerts_answer",
     "alerts_clear",
     "alerts_list",
+    "alerts_snooze",
+    "alerts_unsnooze",
     "conversation_set_level",
     "tasks_set_level",
     "voice_services_list",

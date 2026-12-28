@@ -14,7 +14,7 @@
     "scope": "verified voice transport"
   },
   "result": {
-    "api_version": "3.82.0",
+    "api_version": "3.84.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -35,6 +35,8 @@
       "alerts.answer",
       "alerts.clear",
       "alerts.list",
+      "alerts.snooze",
+      "alerts.unsnooze",
       "alerts.v1",
       "archived.list",
       "board.conversationSessions",

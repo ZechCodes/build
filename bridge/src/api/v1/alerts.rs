@@ -40,6 +40,13 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!("alerts.list", list, AlertsListParams, AlertsListed),
         v1_method!("alerts.answer", answer, AlertsAnswerParams, AlertResolved),
         v1_method!("alerts.clear", clear, AlertsClearParams, AlertResolved),
+        v1_method!("alerts.snooze", snooze, AlertSnoozeParams, AlertSnoozed),
+        v1_method!(
+            "alerts.unsnooze",
+            unsnooze,
+            AlertUnsnoozeParams,
+            AlertSnoozed
+        ),
         v1_method!(
             "conversation.set_level",
             conversation_set_level,
@@ -100,6 +107,24 @@ pub struct AlertsAnswerParams {
 pub struct AlertsClearParams {
     pub alert_id: String,
     pub operation_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AlertSnoozeParams {
+    pub alert_id: String,
+    /// A future RFC3339 time, or explicit null to snooze indefinitely.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub until: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AlertUnsnoozeParams {
+    pub alert_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AlertSnoozed {
+    pub alert: Alert,
 }
 
 /// The alert as it now stands. Losing a race is an answer, not an error.
@@ -175,6 +200,22 @@ fn clear(app: &mut AppState, params: AlertsClearParams) -> Result<Answer<AlertRe
     typed(resolved)
 }
 
+fn snooze(app: &mut AppState, params: AlertSnoozeParams) -> Result<Answer<AlertSnoozed>, ApiError> {
+    require_enabled()?;
+    let snooze = app.requested_snooze(params.until.as_deref())?;
+    let alert = app.set_alert_snooze(&params.alert_id, Some(snooze))?;
+    typed(AlertSnoozed { alert })
+}
+
+fn unsnooze(
+    app: &mut AppState,
+    params: AlertUnsnoozeParams,
+) -> Result<Answer<AlertSnoozed>, ApiError> {
+    require_enabled()?;
+    let alert = app.set_alert_snooze(&params.alert_id, None)?;
+    typed(AlertSnoozed { alert })
+}
+
 fn conversation_set_level(
     app: &mut AppState,
     params: ConversationSetLevelParams,
@@ -240,7 +281,10 @@ mod tests {
 
     #[test]
     fn the_fixtures_match_the_typed_verbs() {
-        for method in ALERT_METHODS {
+        for method in ALERT_METHODS
+            .into_iter()
+            .chain(["alerts.snooze", "alerts.unsnooze"])
+        {
             fixture_round_trips(methods(), method);
         }
     }

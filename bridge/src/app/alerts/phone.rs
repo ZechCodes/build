@@ -6,7 +6,7 @@ use crate::app::{AppMutex, AppState};
 use crate::notify::content::{
     conversation_url, needs_you_url, task_url, ConversationPlace, PushContent,
 };
-use crate::snooze::Snooze;
+use crate::snooze::{Snooze, SnoozeGate};
 use crate::store::{AlertPush, Store, UnsentAlert};
 use crate::timing::LoggedAppLock;
 use std::collections::BTreeMap;
@@ -23,16 +23,19 @@ pub(super) fn send_due(state: &AppMutex, store: &Store) -> Result<(), String> {
             .claim_alert_pushes(unsent)
             .map_err(|error| error.to_string())?;
         let mut app = LoggedAppLock::lock_device_read(state, "alerts.phone");
-        for alerts in together(due) {
+        for alerts in together(due, app.device_signals.snoozes()) {
             app.notify_of_alerts(&alerts);
         }
     }
 }
 
-fn together(due: Vec<UnsentAlert>) -> Vec<Vec<Alert>> {
+fn together(due: Vec<UnsentAlert>, snoozes: &SnoozeGate) -> Vec<Vec<Alert>> {
     let mut sends = Vec::new();
     let mut returned = BTreeMap::<String, Vec<Alert>>::new();
     for UnsentAlert { alert, push } in due {
+        if snoozes.silences(alert.snooze.as_ref()) {
+            continue;
+        }
         match push {
             AlertPush::Raised => sends.push(vec![alert]),
             AlertPush::Returned => {
@@ -72,10 +75,17 @@ impl AppState {
             return;
         }
         let content = PushContent::new(&title(first), &body(alerts), self.alert_url(first));
+        let departure = snoozes
+            .departure(source_id(&first.source))
+            .carrying_alerts(alerts.iter().map(|alert| alert.id.clone()));
+        // The claims came from outside the app lock. A snooze can land in between.
+        if departure.is_silenced() {
+            return;
+        }
         self.spawn_notify(
             subject.entity_id,
             subject.kind,
-            snoozes.departure(source_id(&first.source)),
+            departure,
             content.map(Into::into),
         );
     }

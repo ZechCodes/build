@@ -2058,9 +2058,25 @@ test("voice service discovery is an optional named POST with shared wire example
   assert.deepEqual(post.responses["200"].content["application/json"].examples.empty.value.result, voices.empty.result);
 });
 
+test("single-alert snooze uses optional PUT and DELETE resources", async () => {
+  const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/http/${path}`, root), "utf8"));
+  const [manifest, openapi, optional] = await Promise.all([
+    read("resource-manifest.json"), read("openapi.json"), read("optional-operations.json"),
+  ]);
+  const path = "/v1/alerts/{alert_id}/snooze";
+  for (const [method, verb] of [["snooze", "PUT"], ["unsnooze", "DELETE"]]) {
+    const operation = manifest.operations.find(({ operationId }) => operationId === `alerts_${method}`);
+    assert.equal(operation?.verb, verb);
+    assert.equal(operation.path, path);
+    assert.deepEqual(operation.pathParams, ["alert_id"]);
+    assert.ok(optional.bridge_withheld.includes(operation.operationId));
+  }
+  assert.deepEqual(openapi.paths[path].put.requestBody.content["application/json"].example, { until: null });
+});
+
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /220 explicit resource routes; generated artifacts current/);
+  assert.match(output, /222 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2087,7 +2103,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 220);
+  assert.equal(manifest.operations.length, 222);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

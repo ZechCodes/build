@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["c4d54251", "4aea9f2e", "6fe57678", "b2cb6f5b", "6f03c78a", "680008a6", "50bfd87f", "ec6b2cc6"].join("");
+const baseCapabilitiesFingerprint = ["c145e235", "4d66b912", "53f579b5", "0c9d6984", "f63ab9d7", "e8666b81", "edab446b", "d5dfc97e"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -150,6 +150,7 @@ const metadataUses = {
     ["fs.createDirectory",". has ( [\"fs.createDirectory\"] ) , createFile",baseCapabilitiesFingerprint],
     ["fs.createFile",". has ( [\"fs.createFile\"] ) , }",baseCapabilitiesFingerprint],
     ["requests.priority",". has ( [\"requests.priority\"] ) } ,",baseCapabilitiesFingerprint],
+    ["models.dynamicCatalog",". has ( [\"models.dynamicCatalog\"] ) } ,",baseCapabilitiesFingerprint],
     ["rtc.clientLanCache",". has ( [\"rtc.clientLanCache\"] ) } ,",baseCapabilitiesFingerprint],
     ["errors.codes",". has ( [\"errors.codes\"] ) } ,",baseCapabilitiesFingerprint],
     ["diffs.perFile",". has ( [\"diffs.perFile\"] ) } ,",baseCapabilitiesFingerprint],
@@ -548,7 +549,8 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  "core/bridgeApi/v1/index.js": ["3be79a90", "67c9ec16", "ae6de35d", "379747ab", "ea076fb1", "52334ec4", "c2b6694c", "bd35ae30"],
+  // #2059: models.dynamicCatalog is a capability flag; adapter dispatch is unchanged.
+  "core/bridgeApi/v1/index.js": ["12b22f49", "2ef4d3e6", "ded37108", "4b19046d", "c99c752b", "1c865807", "f80fc038", "d1ca61b7"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],

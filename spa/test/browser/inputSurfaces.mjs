@@ -45,6 +45,7 @@ export const INPUT_SOURCES = {
   "core/thread.js": "sending message editor",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
+  "core/trackerPaneChrome.js": "Tasks search (covered by taskReviewSummaryLayout)",
   "core/trackerTaskInfo.js": "task controls / Task info labels",
   "core/transcriptionPanel.js": "transcription settings",
   "core/webhookRotateDialog.js": "webhook rotation one-time credential (covered by webhookSettings browser test)",
@@ -98,6 +99,7 @@ export const INPUT_FILE_SOURCES = {
 export const INPUT_RADIO_SOURCES = {
   "core/composerSettingsOptions.js": "model and reasoning choices (covered by composerSettings)",
   "core/inboxCreateAgentForm.js": "agent placement (covered by groupedInbox)",
+  "core/inboxHeader.js": "Inbox grouping (covered by groupedInbox)",
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
   "core/webhookRotateDialog.js": "rotation revoke-now or overlap choices (covered by webhookSettings browser test)",
 };

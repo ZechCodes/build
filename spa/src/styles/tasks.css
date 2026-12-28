@@ -24,12 +24,7 @@
 .task-search:focus-within { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
 .task-search span { display:flex; }
 .task-search svg { width:16px; height:16px; }
-.task-search input {
-  flex:1; min-width:0; width:100%; color:var(--ink); background:transparent;
-  border:0; padding:7px 0; font:inherit; outline:none;
-}
-.task-search input:focus { box-shadow:none; outline:none; }
-.task-search input::placeholder { color:var(--ink2); }
+.task-search input { flex:1; min-width:0; width:100%; }
 .task-new { margin-left:auto; display:inline-flex; align-items:center; gap:5px; }
 .task-head .scope-link { margin-left:auto; }
 .task-head .scope-link + .task-new { margin-left:0; }

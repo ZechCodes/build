@@ -79,8 +79,8 @@ Nobody has shown any of these.
 - **5.** A real microphone and a real phone. With #1939, two kinds of microphone **can still send the last
   moment of a mute**. One is more than about 0.3 s late and the browser hasn't reported its delay by the
   time it opens, as on the first press of push to talk or just after switching microphones. Safari and
-  Firefox never report it. The other has a reported delay longer than the 2 s limit. How late Bluetooth
-  microphones are has not been measured. The wait starts again after a phone call because sound from
+  Firefox never report it. The other has a reported delay close to or beyond the 2 s limit: test
+  microphones sent a little from 1.99 s on. How late Bluetooth microphones are has not been measured. The wait starts again after a phone call because sound from
   before the call might arrive when it ends. That has not been seen on real hardware.
 - **6.** Echo in a room.
 - **7.** Terminal echo and sync timings beside live voice. The WebRTC cycle test since #1937.

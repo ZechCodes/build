@@ -147,14 +147,6 @@
   color: #1a1a1a;
   background: #f8f8f8;
 }
-.draft::after, .stream.writing::after {
-  content: "";
-  display: inline-block;
-  height: 1em;
-  width: 2px;
-  vertical-align: -.14em;
-  background: var(--green);
-}
 .composer i {
   position: absolute;
   width: 9.23cqw;

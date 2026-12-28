@@ -50,7 +50,7 @@ function conversation() {
   }
 
   function type(time) {
-    const text = prompt.slice(0, Math.floor(time / 28));
+    const text = prompt.slice(0, Math.floor(time / 28)) + "▏";
     if (draft.textContent !== text) draft.textContent = text;
     streams.forEach((line, i) => {
       const elapsed = time - starts[i];
@@ -58,9 +58,9 @@ function conversation() {
       if (i && elapsed >= 0 && !line.firstChild.textContent) {
         line.firstChild.textContent = i === 1 ? "Codex" : "Claude Code";
       }
-      const value = lines[i].slice(0, count);
+      const caret = elapsed >= 0 && count < lines[i].length ? "▏" : "";
+      const value = lines[i].slice(0, count) + caret;
       if (messages[i].data !== value) messages[i].data = value;
-      line.classList.toggle("writing", elapsed >= 0 && count < lines[i].length);
     });
   }
   return { start, type, animations };
@@ -189,7 +189,11 @@ function mount() {
       chat.start();
       control.hidden = false;
     }
-    chat.animations.forEach(a => play ? a.play() : a.pause());
+    // play() on an already finished effect would restart it at zero.
+    for (const animation of chat.animations) {
+      if (play && animation.playState === "paused") animation.play();
+      if (!play && animation.playState === "running") animation.pause();
+    }
     if (play) frame = requestAnimationFrame(tick);
   }
 

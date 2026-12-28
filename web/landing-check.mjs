@@ -90,6 +90,13 @@ async function checkDispatch() {
   assert.equal(await draft.textContent(), paused);
   await resume.press("Enter");
   await page.waitForFunction(text => document.querySelector(".draft").textContent !== text, paused);
+  // Resuming the reply must never replay the send action.
+  const composer = page.locator(".composer");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".composer")).opacity === "0");
+  await control.press("Space");
+  await resume.press("Enter");
+  await page.waitForTimeout(65);
+  assert.equal(await composer.evaluate(el => getComputedStyle(el).opacity), "0");
   const count = page.locator(".active-count");
   assert.equal(await count.count(), 1);
   assert.equal(await count.textContent(), "5");

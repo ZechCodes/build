@@ -53,6 +53,8 @@ it("closes capture first and rechecks controller intent at the final audio send"
   session.capture(false);
   expect(pending()).toBe(false);
   expect(calls).toEqual([["gate", true], ["capture", true], ["capture", false], ["gate", false]]);
+  // The bridge is told when the sound starts, not when the microphone was opened.
+  expect(stream.setInputGate.mock.calls).toEqual([[true, 0.4], [false]]);
 });
 
 it("does not open voice if Stop wins while the tool schema is being read", async () => {

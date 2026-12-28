@@ -119,3 +119,68 @@ async fn discovery_distinguishes_settled_empty_failed_and_unsettled() {
         .await;
     assert!(matches!(client.discover().await, Err(Error::Request)));
 }
+
+#[test]
+fn startup_rejects_a_fifo_without_waiting_for_a_writer() {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::Path;
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let binary = root.path().join("executable-fifo");
+    assert!(crate::core_dump::command("/usr/bin/mkfifo")
+        .arg(&binary)
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success());
+
+    let path = root.path().to_owned();
+    let test_binary = binary.clone();
+    let (report, result) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let error = runtime
+            .block_on(super::OpenCode::start(
+                &test_binary,
+                &path,
+                Path::new("/bin/false"),
+            ))
+            .err();
+        let _ = report.send(error);
+    });
+
+    let result = result.recv_timeout(Duration::from_secs(2));
+    if result.is_err() {
+        // Release a regressed blocking open so the fixture can also exit.
+        // No writer is present during the bounded validation.
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(binary);
+    } else {
+        worker.join().unwrap();
+    }
+    assert_eq!(result, Ok(Some(Error::Unavailable)));
+}
+
+#[test]
+fn late_validation_cannot_spawn_a_supervisor() {
+    use std::time::{Duration, Instant};
+
+    let mut command = crate::core_dump::command("/bin/true");
+    let deadline = Instant::now() - Duration::from_millis(1);
+    // Model filesystem validation returning once its caller has timed out.
+    match super::spawn_supervisor(&mut command, deadline) {
+        Err(error) => assert_eq!(error, Error::TimedOut),
+        Ok(mut child) => {
+            let _ = child.wait();
+            panic!("the expired launch spawned a supervisor");
+        }
+    }
+}

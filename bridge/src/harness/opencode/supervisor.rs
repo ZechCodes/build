@@ -5,11 +5,11 @@ use std::io::{self, Read};
 use std::net::SocketAddrV4;
 use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::process::{Child, ChildStdin, ExitStatus};
+use std::process::{Child, ChildStdin, ChildStdout};
 use std::time::{Duration, Instant};
 
 use rustix::event::{poll, PollFd, PollFlags};
-use tokio::sync::oneshot;
+use tokio::sync::watch;
 
 use super::{startup_address, Error};
 
@@ -22,46 +22,67 @@ const STARTUP_LIMIT: usize = 512;
 
 pub(super) struct Lease {
     input: ChildStdin,
-    reaped: oneshot::Receiver<io::Result<ExitStatus>>,
+    reaped: watch::Receiver<Option<Result<(), Error>>>,
 }
 
 impl Lease {
     pub(super) fn read_startup(
         mut child: Child,
-        timeout: Duration,
+        deadline: Instant,
     ) -> Result<(Self, SocketAddrV4), Error> {
         let input = child.stdin.take().expect("supervisor stdin was piped");
         let mut output = child.stdout.take().expect("supervisor stdout was piped");
-        let address = read_address(&mut output, timeout);
-        let (notify, reaped) = oneshot::channel();
-        std::thread::spawn(move || {
-            // Draining goes nowhere. In particular, plugin stdout is not
-            // retained, and closing our caller never causes OpenCode SIGPIPE.
-            let _ = io::copy(&mut output, &mut io::sink());
-            let _ = notify.send(child.wait());
-        });
-        let lease = Self { input, reaped };
-        address.map(|address| (lease, address))
-    }
-
-    pub(super) async fn shutdown(self) -> Result<(), Error> {
-        drop(self.input);
-        match self.reaped.await {
-            Ok(Ok(status)) if status.success() => Ok(()),
-            _ => Err(Error::Startup),
+        match read_address(&mut output, deadline) {
+            Ok(address) => {
+                let reaped = reap_after_output(child, output);
+                Ok((Self { input, reaped }, address))
+            }
+            Err(error) => {
+                // In particular, a late placement leaves no readiness budget.
+                // Close the lease before handing off the reap.
+                drop(input);
+                reap_after_output(child, output);
+                Err(error)
+            }
         }
     }
 
-    pub(super) fn is_running(&mut self) -> bool {
-        matches!(
-            self.reaped.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        )
+    pub(super) async fn shutdown(mut self) -> Result<(), Error> {
+        drop(self.input);
+        let result = self
+            .reaped
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| Error::Startup)?;
+        (*result).ok_or(Error::Startup)?
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        // Inspect the one terminal update without marking it seen. Shutdown
+        // still needs the outcome after any number of health checks.
+        matches!(self.reaped.has_changed(), Ok(false))
     }
 }
 
-fn read_address(output: &mut (impl Read + AsFd), timeout: Duration) -> Result<SocketAddrV4, Error> {
-    let deadline = Instant::now() + timeout;
+fn reap_after_output(
+    mut child: Child,
+    mut output: ChildStdout,
+) -> watch::Receiver<Option<Result<(), Error>>> {
+    let (notify, reaped) = watch::channel(None);
+    std::thread::spawn(move || {
+        // Draining goes nowhere. Plugin stdout is discarded, and closing
+        // our caller never causes OpenCode SIGPIPE.
+        let _ = io::copy(&mut output, &mut io::sink());
+        let result = match child.wait() {
+            Ok(status) if status.success() => Ok(()),
+            _ => Err(Error::Startup),
+        };
+        let _ = notify.send(Some(result));
+    });
+    reaped
+}
+
+fn read_address(output: &mut (impl Read + AsFd), deadline: Instant) -> Result<SocketAddrV4, Error> {
     let mut line = Vec::new();
     while line.len() < STARTUP_LIMIT {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -225,5 +246,62 @@ fn reap_tree(server: &mut Child) -> io::Result<()> {
         // Only this supervisor reaps these PIDs, so a PID cannot be reused
         // between reading its number and sending the signal.
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Stdio;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn shutdown_after_repeated_failed_health_checks_keeps_exit_status() {
+        let child = crate::core_dump::command("/bin/sh")
+            .args([
+                "-c",
+                "printf '%s\\n' '{\"url\":\"http://127.0.0.1:34567\"}'; exit 1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let (lease, _) =
+            Lease::read_startup(child, Instant::now() + Duration::from_secs(3)).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while lease.is_running() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("supervisor exit is observed");
+        assert!(!lease.is_running());
+        assert_eq!(lease.shutdown().await, Err(Error::Startup));
+    }
+    #[tokio::test]
+    async fn an_expired_readiness_budget_closes_the_lease() {
+        let root = tempfile::tempdir().unwrap();
+        let closed = root.path().join("lease-closed");
+        let child = crate::core_dump::command("/bin/sh")
+            .args(["-c", "cat >/dev/null; : > \"$1\"", "fixture"])
+            .arg(&closed)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        // The placement has returned after the original launch deadline.
+        // The fixture never writes a readiness line, even after EOF.
+        let result = Lease::read_startup(child, Instant::now() - Duration::from_millis(1));
+        assert!(matches!(result, Err(Error::TimedOut)));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !closed.is_file() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the expired launch closes its stdin lease");
     }
 }

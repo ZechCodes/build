@@ -7,7 +7,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     extract::State,
@@ -595,8 +595,11 @@ async fn live_four_servers_share_storage_with_ordinary_opencode() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let (ordinary_lease, address) =
-        super::super::supervisor::Lease::read_startup(ordinary, Duration::from_secs(10)).unwrap();
+    let (ordinary_lease, address) = super::super::supervisor::Lease::read_startup(
+        ordinary,
+        Instant::now() + Duration::from_secs(10),
+    )
+    .unwrap();
     let ordinary =
         super::super::Client::new(address, paths.project.to_str().unwrap().into(), &password)
             .unwrap();
@@ -718,8 +721,11 @@ async fn live_delayed_gate_release_starts_one_server() {
         .unwrap()
         .write_all(b"go\n")
         .unwrap();
-    let (lease, address) =
-        super::super::supervisor::Lease::read_startup(child, Duration::from_secs(10)).unwrap();
+    let (lease, address) = super::super::supervisor::Lease::read_startup(
+        child,
+        Instant::now() + Duration::from_secs(10),
+    )
+    .unwrap();
     let client =
         super::super::Client::new(address, paths.project.to_str().unwrap().into(), &password)
             .unwrap();

@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -99,10 +99,10 @@ impl OpenCode {
         if std::env::var_os("OPENCODE_CONFIG_CONTENT").is_some_and(|content| !content.is_empty()) {
             return Err(Error::InlineConfig);
         }
-        let binary = native_executable(binary)?;
-        let directory = directory.canonicalize().map_err(|_| Error::Unavailable)?;
-        let location = directory.to_str().ok_or(Error::Unavailable)?.to_owned();
+        let binary = binary.to_owned();
+        let directory = directory.to_owned();
         let bridge_exe = bridge_exe.to_owned();
+        let deadline = Instant::now() + STARTUP_TIMEOUT;
         let password = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -111,7 +111,13 @@ impl OpenCode {
         let child_password = password.clone();
         // Placement can wait for a local service manager. The blocking job
         // owns its child and lease until the async caller takes them.
-        let (child, address) = tokio::task::spawn_blocking(move || {
+        let startup = tokio::task::spawn_blocking(move || {
+            let binary = native_executable(&binary)?;
+            let directory = directory.canonicalize().map_err(|_| Error::Unavailable)?;
+            let location = directory.to_str().ok_or(Error::Unavailable)?.to_owned();
+            if Instant::now() >= deadline {
+                return Err(Error::TimedOut);
+            }
             let gate = Gate::open().map_err(|_| Error::Startup)?;
             let mut command = crate::core_dump::command(&bridge_exe);
             environment(&mut command);
@@ -129,7 +135,7 @@ impl OpenCode {
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null());
-            let mut child = command.spawn().map_err(|_| Error::Startup)?;
+            let mut child = spawn_supervisor(&mut command, deadline)?;
             let placed =
                 ChildPlacement::current().place(gate, ChildKind::Agent, child.id(), &mut || {
                     matches!(child.try_wait(), Ok(None))
@@ -139,10 +145,14 @@ impl OpenCode {
                 let _ = child.wait();
                 return Err(Error::Startup);
             }
-            supervisor::Lease::read_startup(child, STARTUP_TIMEOUT)
-        })
-        .await
-        .map_err(|_| Error::Startup)??;
+            let (child, address) = supervisor::Lease::read_startup(child, deadline)?;
+            Ok((child, address, location))
+        });
+        let (child, address, location) =
+            tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), startup)
+                .await
+                .map_err(|_| Error::TimedOut)?
+                .map_err(|_| Error::Startup)??;
         let client = Client::new(address, location, &password)?;
         client.verify().await?;
         Ok(Self {
@@ -220,7 +230,7 @@ impl OpenCode {
         self.child.shutdown().await
     }
 
-    fn check_running(&mut self) -> Result<(), Error> {
+    fn check_running(&self) -> Result<(), Error> {
         if !self.child.is_running() {
             return Err(Error::Startup);
         }
@@ -271,14 +281,28 @@ impl Drop for PermissionMonitor {
     }
 }
 
+fn spawn_supervisor(
+    command: &mut std::process::Command,
+    deadline: Instant,
+) -> Result<std::process::Child, Error> {
+    if Instant::now() >= deadline {
+        return Err(Error::TimedOut);
+    }
+    command.spawn().map_err(|_| Error::Startup)
+}
+
 fn native_executable(binary: &Path) -> Result<String, Error> {
     use std::io::Read;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
     if !binary.is_absolute() {
         return Err(Error::Unavailable);
     }
-    let mut file = std::fs::File::open(binary).map_err(|_| Error::Unavailable)?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(binary)
+        .map_err(|_| Error::Unavailable)?;
     let mode = file.metadata().map_err(|_| Error::Unavailable)?;
     if !mode.is_file() || mode.permissions().mode() & 0o111 == 0 {
         return Err(Error::Unavailable);

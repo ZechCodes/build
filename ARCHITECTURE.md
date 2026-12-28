@@ -7096,8 +7096,10 @@ unavailability and catalog overflow have their own messages. The app displays
 The Linux transport takes an absolute path to an installed native OpenCode
 binary. The bridge starts one supervised `serve --stdio` process per agent
 with an ephemeral IPv4 loopback port and a unique environment password.
-OpenCode removes that password before spawning tools. A bounded startup
-announcement provides the address. The client verifies that unauthenticated
+OpenCode removes that password before spawning tools. The bridge validates
+the opened executable descriptor in a blocking job with a nonblocking open.
+Validation, placement and the bounded readiness announcement share one
+startup deadline. The client verifies that unauthenticated
 requests are refused and checks the authenticated server version. Local
 requests use a fixed origin with redirects and proxies disabled.
 

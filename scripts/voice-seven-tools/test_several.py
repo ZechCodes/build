@@ -1,6 +1,7 @@
 import unittest
 
 from build_side import Side
+from dory_words import promises
 from several import Agent, group, how_it_went, says_told, who_for
 from stand_ins import Conversation
 
@@ -40,6 +41,11 @@ class Words(unittest.TestCase):
         self.assertEqual(how_it_went([a, b], [c], []), "I've sent that to A and B. I'm not sure whether it reached C.")
         self.assertEqual(how_it_went([Agent(str(n)) for n in range(7)], [], [a], 8), "I've sent that to 7 agents. I haven't told 9 others.")
         self.assertEqual(how_it_went([], [], [a]), "I haven't sent that to anyone yet.")
+
+    def test_what_is_promised(self):
+        for sentence, what in {"Frame robot is idle, so I'll ask it to help.": "send", "I will now tell both.": "send", "Let me check their details.": "do", "I'm going to open it.": "do"}.items(): self.assertEqual(promises(sentence), what, sentence)
+        for sentence in ("I'll let you know.", "I'll tell you when it's done.", "Say who it's for and I'll send it.", "If you like, I'll ask it.", "I'll send it once you approve it.", "Should I ask it?", "I'll need to know who.", "It says it will check that."):
+            self.assertFalse(promises(sentence), sentence)
 
 
 class InAConversation(Conversation):
@@ -128,6 +134,26 @@ class InAConversation(Conversation):
 
     async def test_the_user_isnt_asked_whether_to(self): await self.is_not_asked("Should I send that to each one?")
     async def test_the_user_isnt_asked_which_of_all(self): await self.is_not_asked("Which agent would you like me to tell? Paper Mill, Shop sign or Hourly rain?")
+
+    async def test_a_promise_to_tell_somebody_is_kept(self):
+        self.replies |= {"Which project": SEARCH, "Result of search": "Pear has the most. Let me ask its project agent what's left.", "called no tool": send("Paper Mill")}
+        await self.ask("Which project has the most agents working? Ask its project agent what's left.")
+        self.assertEqual((self.told(), self.facts("corrected")), (["Paper Mill"], [{"why": "promised"}]))
+
+    async def test_a_promise_that_isnt_kept_is_taken_back(self):
+        self.replies |= {"Which project": SEARCH, "Result of search": "Pear has the most. Let me ask its project agent what's left.", "called no tool": "I'll ask its project agent."}
+        await self.ask("Which project has the most agents working? Ask its project agent what's left.")
+        self.assertEqual((self.told(), self.helpers.spoken[-1]), ([], "Sorry, nothing was sent."))
+
+    async def test_what_was_done_isnt_done_again(self):
+        self.replies |= {"Tell Paper Mill": send("Paper Mill"), "Result of send": "I'll let them know."}
+        await self.ask("Tell Paper Mill to stop.")
+        self.assertEqual((self.told(), self.facts("corrected")), (["Paper Mill"], []))
+
+    async def test_a_promise_after_a_question_waits_for_the_answer(self):
+        self.replies |= {"Which project": SEARCH, "Result of search": "Is it Pear or Plum? I'll ask its project agent."}
+        await self.ask("Which project has the most agents working? Ask its project agent what's left.")
+        self.assertEqual(self.facts("corrected"), [])
 
     async def test_a_question_that_may_be_needed_is_asked(self):
         for request, question in {"Tell all agents on the footer in Pear to stop.": "Should I send that to all three?", "Tell every agent in Pear to stop.": "Which project do you mean?"}.items():

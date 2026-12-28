@@ -267,6 +267,17 @@ def is_clear(words):
     return wants_change(words) or bool(OPENS.match(words) or BEGINS_CLEARLY.match(words) or ASIDE.fullmatch(words)) or words.rstrip().endswith("?")
 
 
+TO_SEND = r"ask|tell|send|message|pass|let"
+PROMISES = re.compile(rf"(?<!and )(?<!then )\b(?:let me|I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |first |then |quickly |start |go )*(?:({TO_SEND})|check|look|search|find|open|count|do|give|read|move|show)\b(?! you\b| me\b)", re.I)
+WAITS = re.compile(r"\b(?:if|when|once|unless|until|as soon as) (?:you|that|it|they|we|there)\b|\bbefore I\b|\?$", re.I)
+
+
+def promises(sentence):
+    """Does it say that something is about to be done? "send" if that's a message, "do" if it's anything else."""
+    found = not WAITS.search(sentence) and PROMISES.search(sentence)
+    return found and ("send" if found[1] else "do")
+
+
 def claims(sentence): return bool(CLAIMS.search(sentence)) and not DENIES.search(sentence) and not sentence.endswith("?")
 
 

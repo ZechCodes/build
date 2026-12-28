@@ -31,6 +31,7 @@ from hearing import Hearing
 from lag import Lag
 from line import Line
 from listing import Listing
+from lone_no import is_lone, joined
 from no_choice import NoChoice, question_in
 from own_words import speaks_of, theirs
 from overheard import LeavesAlone
@@ -170,7 +171,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         self.known = Known(self.line.call, self.note)
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.last_aside = None   # What was said last while the user waited.
-        self.prefix, self.held, self.talking = "", "", False
+        self.prefix, self.held, self.talking, self.hesitated = "", "", False, None   # What `may_go_on` waits with, and the user's part of it.
         self.unclear = Unclear()
         self.echo = Echo()
         self.began_at, self.ready = time.monotonic(), None   # `ready`: when Parakeet first took in sound.
@@ -386,9 +387,11 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def without_echo(self, raw, old):
         """The user's words in this, if some of it is our own voice."""
-        more = goes_on(raw, old.raw) if old and old.open else ""
+        before, *owns = self.hesitated or ((old.raw, old.own, old.kept) if old and old.open else ("",))
+        if self.hesitated and raw == before: return owns[0]
+        more = goes_on(raw, before) if before else ""
         own = self.echo.without(more or raw, self.voice.maybe_said(), self.since_voice())
-        return " ".join(filter(None, (old.own, old.kept, own))) if more else own
+        return " ".join(filter(None, (*owns, own))) if more else own
 
     def ignore(self, why, text=None, r=None):
         """`text`: our own voice after the request `r`, or a word that was said over a reply. Words of the user's among them are kept for what
@@ -456,7 +459,18 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if self.is_echo(new): return self.ignore("echo")
         short = D.HUMS.fullmatch(new) or D.ASIDE.fullmatch(new) and "thank" not in new.lower()
         if short and not self.asked(): return self.ignore("aside") if self.hearing.sure() else None
-        self.begin(text)
+        if not self.may_go_on(text): self.begin(text)
+
+    def may_go_on(self, text):
+        """The user said only "don't". Where it answers nothing, the rest of it is waited for."""
+        own = self.without_echo(text, self.current)
+        waits = self.hearing.no_words() < H.GOES_ON and not self.may_be_told_no() and is_lone(own)
+        if waits: self.hesitated = text, own   # Later it is harder to tell which words are ours.
+        return waits
+
+    def may_be_told_no(self):
+        """Has voice asked something, or is it doing anything?"""
+        return self.asked() or bool(self.current and self.current.working) or any(call.change for call in self.memory.pending())
 
     def when_silent(self, text):
         """Voice says nothing. The words may still be the last ones, if a noise stopped the reply before any of it was heard."""
@@ -495,8 +509,8 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
     # Requests
     def begin(self, raw):
         old = self.current
-        own = self.without_echo(raw, old)
-        words, alike = self.known.put_right(D.heard(own, self.names), self.last_question() if self.asked() else "")
+        own, self.hesitated = self.without_echo(raw, old), None
+        words, alike = self.known.put_right(D.heard(joined(own, [*self.names, *self.side.names.values()]), self.names), self.last_question() if self.asked() else "")
         r = Request(raw, whom.in_usual_words(words, self.side), own=own)
         r.alike, r.far = alike, self.hearing.only_far
         r.earlier, r.left_off = old.earlier if old and old.open else old, self.left_off
@@ -559,6 +573,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
             users = " ".join(filter(None, (r.kept, new_in(self.hearing.text, r.raw))))   # What came just now isn't in the request.
             self.hearing.take()
             r.peak = self.hearing.peak
+            if is_lone(r.own): self.hearing.keep(r.own)
             if users: self.hearing.skip(users)
 
     async def work(self, r):
@@ -958,7 +973,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def sounded(self, r, now):
         self.close_request(r)
-        self.hearing.forget_asides()
+        self.hearing.answered()
         if r.carried: self.prefix = ""   # They hear the rest after all.
         if not r.heard_at:
             r.now_doing(None)

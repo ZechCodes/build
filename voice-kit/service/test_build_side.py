@@ -2,6 +2,7 @@
 import unittest
 
 from build_side import NEEDS, SEVEN, Side
+from whole_list import CHANGED
 from wording import spelled
 
 MAP = ('The names, as JSON.\n{"devices":[{"name":"Laptop","environments":[{"name":"Garden","projects":["Garden","Tundra Backup"]}]},'
@@ -375,7 +376,7 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
     async def test_another_task_with_the_title_may_be_further_down_the_list(self):
         first, look = found(task(1, "Soup"), total=2, next_offset=1), {"project": "Garden", "query": "soup"}
         looks = ("find_tasks", look), ("find_tasks", {**look, "offset": 1})
-        for second, why in ((found(task(2, "Soup")), "ambiguous"), ({"error": "failed"}, "failed")):
+        for second, why in ((found(task(2, "Soup"), total=2), "ambiguous"), ({"error": "failed"}, "failed")):
             with self.subTest(why):
                 self.answers = {"find_tasks": [first, second]}
                 self.assertEqual((await self.check("change_status", {"to": "Closed", "title": "soup", "project": "Garden"}, *looks))["error"], why)
@@ -434,6 +435,15 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
     async def test_tasks_of_an_agent_are_listed(self):
         await self.check("search", {"kind": "task", "agent": "Mira", "status": "in review"}, ("find_tasks", {"status": "in review", "agent": "Mira"}))
         await self.check("search", {"kind": "task", "agent": "Orchard's agent"}, ("find_tasks", {"agent": "Project agent for Orchard"}))
+
+    async def test_a_list_that_changed_while_it_was_read_may_lack_something(self):
+        """It is read a second time. If that doesn't fit either, voice says so."""
+        first, moved, last = ({**found(*(task(n, "Gate") for n in numbers)), "total": 4, **more} for numbers, more in (((1, 2), {"next_offset": 2}), ((2, 3), {}), ((3, 4), {})))
+        for pages, whole in (([first, moved, first, last], True), ([first, moved, first, moved], False)):
+            with self.subTest(whole=whole):
+                self.answers = {"find_tasks": pages}
+                result = await self.side.do("search", {"kind": "task", "agent": "Mira", "status": "unfinished"})
+                self.assertEqual((len(self.answers["find_tasks"]) <= 1, CHANGED in result.get("note", "")), (True, not whole))
 
     async def test_unfinished_tasks_are_picked_from_all_of_them(self):
         """Build's lists know one status at a time. "In progress" alone said that an agent with a task in review had nothing open."""

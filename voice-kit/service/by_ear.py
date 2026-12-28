@@ -5,7 +5,7 @@ none is chosen: the user is asked which one they mean.
 """
 import asyncio, json, math, re, time
 
-from build_side import GAPS
+from whole_list import read_all
 from lost_verb import THAT, name_starts
 
 SURE, LIKELY = .87, .7   # How well a name has to fit what was heard: to be taken for it, and to be asked about.
@@ -147,9 +147,9 @@ class Known:
 
     def __init__(self, call, note):
         self.call, self.note, self.places, self.agents, self.fetch_at = call, note, [], [], 0.0
-        self.seen, self.projects = {}, set()   # Every agent that Build has named, also those that have finished, and every project.
+        self.seen, self.projects = {}, {}   # Every agent that Build has named, also those that have finished, and every project.
         self.whole = False                     # Build has just given all of the agents that it lists, and all of the projects.
-        self.fetching, self.looked = asyncio.Lock(), {}   # `looked`: when an agent of that name was last looked for among those that have finished.
+        self.fetching = asyncio.Lock()
 
     @property
     def names(self): return [row["name"] for row in [*self.places, *self.agents]]
@@ -167,11 +167,11 @@ class Known:
         """The agents that a name which Build doesn't know may stand for."""
         return [one.row for _, one in Names(self.agents).best(name, LIKELY)]
 
-    async def fetch(self, again=False):
-        """Now and then, or `again` if names were missing; never again in this conversation once Build has refused it."""
+    async def fetch(self, fresh=False):
+        """Now and then, or in any case if they have to be `fresh`; never again in this conversation once Build has refused it."""
         async with self.fetching:
             begun = time.monotonic()
-            if begun < self.fetch_at and (self.whole or not again or self.fetch_at == math.inf): return
+            if begun < self.fetch_at and (not fresh or self.fetch_at == math.inf): return
             self.whole = False
             rows, all_agents = await self.pages("list_agents")
             if rows is None:
@@ -182,7 +182,7 @@ class Known:
             self.fetch_at = begun + (OFTEN if self.whole else SOON)
             self.agents = rows if all_agents else list({row["id"]: row for row in [*self.agents, *rows]}.values())
             self.seen.update((row["id"], row) for row in rows)
-            self.projects = {row["name"] for row in projects or ()} | (set() if all_projects else self.projects)
+            self.projects = {**({} if all_projects else self.projects), **{row["id"]: row for row in projects or ()}}
             self.note("agents_known", agents=len(self.agents), whole=self.whole, seconds=time.monotonic() - begun)
 
     async def finished(self, names):
@@ -194,22 +194,14 @@ class Known:
         if len(queries) > SEARCHES: return False
         async with self.fetching:
             for query in queries:
-                begun = time.monotonic()
-                if begun < self.looked.get(query, -math.inf) + OFTEN: continue
                 rows, whole = await self.pages("list_agents", ENDED_PAGES, query=query, status="ended")
                 self.seen.update((row["id"], row) for row in rows or ())
                 if not whole: return False
-                self.looked[query] = begun
         return True
 
     async def pages(self, tool, most=PAGES, **only):
         """What Build lists, and whether that is all of it; None if it won't."""
-        rows, offset, whole = [], 0, True
-        for _ in range(most):
-            answer = await self.call(tool, json.dumps({"offset": offset, **only}), ANSWER)
-            if not answer or "error" in answer:   # The user talked over a reply, or Build is busy.
-                return None if not rows and answer and answer["error"] in REFUSED else rows, False
-            rows += [row for row in answer.get("rows") or [] if row.get("id") and row.get("name")]
-            whole = whole and not GAPS.search(str(answer.get("note", "")))
-            if not (offset := answer.get("next_offset")): return rows, whole and len(rows) >= (answer.get("total") or 0)
-        return rows, False
+        listed = await read_all(lambda offset: self.call(tool, json.dumps({"offset": offset, **only}), ANSWER), most)
+        if not listed.rows and listed.error.get("error") in REFUSED: return None, False
+        rows = [row for row in listed.rows if row.get("id") and row.get("name")]
+        return rows, listed.whole and len(rows) == len(listed.rows)

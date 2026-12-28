@@ -196,7 +196,7 @@ class Several:
         ends = any(call.outcome.get("error") in THE_END for call in self.sends(r))
         if not ends and (not found or left or more): return False
         self.memory.news()
-        self.say_itself(r, how_it_went(self.told(r), self.unsure(r), left, more))
+        self.say_itself(r, self.and_no_change(r, self.sends(r), how_it_went(self.told(r), self.unsure(r), left, more)))
         return True
 
     def wanted_still(self, r): return [call for call in self.wanted() if call.request is r and not call.done]
@@ -212,7 +212,7 @@ class Several:
     def sum_up(self, r):
         """What Dory has left out, once it has finished: said if it said nothing after sending, or doesn't name those who are left."""
         told, (left, more) = self.told(r), self.left(r)
-        said = " ".join(saying.text for saying in r.replies[-1].sayings) if r.replies else ""
+        said = " ".join(saying.text for reply in (r.replies if self.for_status(r) else r.replies[-1:]) for saying in reply.sayings)   # Dory's last reply isn't said then.
         if said.endswith("?") or not told and not self.unsure(r): return
         if said and not (self.group(r) and (left or more)) or said and left and not more and all(letters(one.name) in letters(said) for one in left): return
-        self.say_itself(r, how_it_went(told, self.unsure(r), left, more))
+        self.say_itself(r, self.and_no_change(r, self.sends(r), how_it_went(told, self.unsure(r), left, more)))

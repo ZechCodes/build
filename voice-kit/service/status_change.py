@@ -7,7 +7,7 @@ it. Words that were put right, because they may have been misheard, are only goo
 The meaning has to be the same with and without the words that may have been voice's own, and a name only counts once Build has said all the
 names there are. In such a request code writes everything that voice says (`for_status`).
 """
-import asyncio, re
+import re
 from typing import NamedTuple
 
 import dory_words as D
@@ -16,18 +16,22 @@ import status_told as T
 import status_words as S
 import whom
 from build_side import COUNTED, UNFINISHED, by_number, folded
+from doubt import NO
 from dory_calls import written
 from dory_memory import plain
+from status_names import ChecksNames, TOOL, by_itself
+from status_told import NO_NAMES
 from withdrawal import in_a_sentence
 
-TOOL = "change_status"
-NAMES_WAIT = 3.0   # Seconds.
 WHICH_TASK = "Which task do you mean?"
 SEVERAL = "I haven't changed anything, because that could mean more than one thing. Which task do you mean?"
-NO_NAMES = "I haven't changed anything, because I can't check the names right now. You can still say a task's number."
 SAY_AGAIN = "I was still talking, so I may have got that wrong and haven't changed anything. Please say it again."
+SAY_ALL = "I haven't changed anything, because I didn't get that. Please say the whole request again."
+NOT_NOW = "All right, I haven't changed anything."
 NOT_SURE_WHICH = "I haven't changed anything, because I'm not sure which tasks you mean. You can say a task's number, or all tasks of an agent or a project."
-NO_STATUS = "I haven't changed the status of any task."
+NO_STATUS = "I haven't changed any task."
+THIS_TIME = "This time, I haven't changed any task."
+NOT_SENT = "I haven't sent that, and I haven't changed any task."
 NOT_THIS = "I haven't done that."
 NOT_ASKED = "Nothing was changed, because the user didn't ask for another status in these words. If they want an agent to do it, send that agent a message."
 NOT_CLEAR = "Nothing was changed, because these words don't say clearly enough which tasks. Tell the user that nothing was changed, and ask them to say only that, such as \"Close task 12 in Pear\"."
@@ -56,11 +60,6 @@ def only(found): return next(iter(found)) if len(found) == 1 else None
 def shown(call):
     """What Dory reads of its arguments: the words that it could have written."""
     return {"task" if key == "title" else key: value for key, value in call.items() if key != "whole"}
-
-
-def by_itself(meaning):
-    """Do these words need no name? A status may be one too, as long as Build hasn't said what everybody is called."""
-    return not (meaning.agent or meaning.status or meaning.title or meaning.unknown) and meaning.project in ("", G.HERE) and bool(meaning.task or meaning.which)
 
 
 def completed(meaning, part, row):
@@ -102,42 +101,13 @@ class Asked(NamedTuple):
         return found and completed(self.meaning, self.lacks, found)
 
 
-class StatusChange:
+class StatusChange(ChecksNames):
     """The part of a conversation that changes the status of tasks."""
     awaited = None    # The request that voice has asked about, the question, and what was open.
 
-    async def know_names(self, r):
-        """A name only counts once Build has said all of them, because the same words may name something else as well."""
-        found, asked = self.understood(r) or self.nearly(r), self.open_question(r)
-        if not found and not asked and not S.asks(r.text) or found and all(map(by_itself, found)): return
-        words = {way(text) for text in (r.heard, r.cleaned, r.text) for way in (str, G.with_tasks)}
-        said = {name.lower() for text in words for rule in ("said", *(["answer"] if asked else [])) for name in G.names_in(text, *self.names_known(), rule)}
-        try:
-            async with asyncio.timeout(NAMES_WAIT):
-                if self.screen.fetching: await asyncio.wait([self.screen.fetching])   # Only the screen shows whether voice may look names up.
-                if not self.sees_names(): return
-                await self.known.fetch(again=True)
-                r.checked = self.known.whole and await self.known.finished(said)
-        except TimeoutError: self.note("names_late")
-
-    def sees_names(self): return bool(self.screen.now) and {"list_agents", "list_projects"} <= set(self.offered)
-
-    def names_known(self):
-        """The names of the agents and of the projects."""
-        return {row["name"] for row in self.known.seen.values()}, {place["name"] for place in self.projects()} | self.known.projects
-
-    def projects(self): return [place for place in self.side.places if place["kind"] == "project"]
-
-    def understood(self, r): return G.readings(r.heard, *self.names_known())
-
-    def nearly(self, r):
-        """What it may mean if some words were misheard or were voice's own, or with a name that Build doesn't have."""
-        names = self.names_known()
-        return next(filter(None, (G.readings(r.text, *names), G.readings(r.cleaned, *names), G.tests_for_tasks(r.heard, *names), G.unknown_names(r.heard, *names))), set())
-
     def in_doubt(self, r, found):
         """What to say if these words aren't certainly the user's, or if someone else may be called that."""
-        ways = [G.readings(words, *self.names_known()) for words in (r.whole, r.heard, r.cleaned)]
+        ways = self.ways(r)
         if any(way != ways[0] for way in ways): return SAY_AGAIN
         return None if r.checked or all(map(by_itself, found)) else NO_NAMES
 
@@ -145,20 +115,27 @@ class StatusChange:
         """What the words say is done or asked about, without asking Dory."""
         if r.which: return self.whole_number_first(r)
         found = self.understood(r)
-        if doubt := self.in_doubt(r, found or self.nearly(r)): return self.say_itself(r, doubt)
+        if doubt := self.in_doubt(r, found or self.nearly(r)): return self.start_over(r, doubt)
         return self.decide(r, found) if found else self.ask(r, self.may_mean(r))
 
     def for_status(self, r):
-        """Does it ask for another status? Then code writes everything that is said."""
+        """May it ask for another status, was a change tried, or does it answer a question about one? Then code writes everything that is said.
+        Only what is a question and nothing else, such as "Which tasks are closed?", is left to Dory."""
         if r.by_app: return any(self.for_status(call.request) for call in r.news)
-        if r.wants or self.awaited and self.awaited[0] is r: return True
-        if S.asks(r.text) and not FILES_ONE.search(r.text) or self.understood(r) or G.readings(r.cleaned, *self.names_known()): return True
-        other = r.text.endswith("?") or S.QUESTION.match(r.text) or D.OPENS.match(r.text) or self.wants_message(r) or D.wants_change(r.text)
-        return bool(self.open_question(r)) and not other
+        if r.wants or self.awaited and self.awaited[0] is r or self.tried_change(r): return True
+        if S.may_change(r.text) or S.asks(r.heard) or self.understood(r) or G.readings(r.cleaned, *self.names_known()): return True
+        return bool(r.asked or r.answers and r.earlier and self.for_status(r.earlier)) and not self.asks_else(r)
+
+    def tried_change(self, r): return any(call.name == TOOL and call.request is r for call in self.memory.calls)
+
+    def asks_else(self, r):
+        """Is it no answer, but something new?"""
+        return bool(S.only_asks(r.text) or D.OPENS.match(r.text) or D.only_stop(r.text) or D.SMALL_TALK.fullmatch(r.text)) or self.wants_message(r) or D.wants_change(r.text)
 
     def decide(self, r, found):
         if asked := self.unclear_in(r, found): return self.ask(r, asked)
         r.wants = only(found)
+        self.keep_meaning(r)
         given = r.wants.given()
         return self.call_for(r, written(TOOL, shown(given)), given)
 
@@ -167,7 +144,13 @@ class StatusChange:
         self.wait_for_answer(r, asked)
         return self.say_itself(r, asked.sentence)
 
-    def wait_for_answer(self, r, asked): self.awaited = r, asked, self.what_is_open(r)
+    def wait_for_answer(self, r, asked):
+        self.keep_meaning(r)
+        self.awaited = r, asked, self.what_is_open(r)
+
+    def start_over(self, r, sentence):
+        """Voice asks for the whole request again. What it was about is forgotten, so what comes next completes nothing."""
+        return self.ask(r, Asked(sentence, G.Meaning()))
 
     @staticmethod
     def what_is_open(r):
@@ -176,19 +159,24 @@ class StatusChange:
 
     def open_question(self, r):
         """What voice asked about a change right before these words, if the same is still open."""
-        if not self.awaited or not r.answers: return None
-        before, asked, opened = self.awaited
+        before, asked, opened = self.awaited or (None, None, None)
+        if not asked or asked.sentence.endswith("?") and not r.answers: return None
         return asked if before.message in self.memory.requests[-2:-1] and opened == self.what_is_open(r) and asked.sentence in r.just_said else None
 
     def answer_for_status(self, r):
-        """ "Orchard", "task 4" or "yes" right after voice asked about a change. A new request that is whole counts by itself."""
-        asked = self.open_question(r)
+        """ "Orchard", "task 4" or "yes" right after voice asked about a change. All of the words have to be that, also those that may have been voice's own.
+        A new request that is whole counts by itself."""
+        asked = r.asked
         if not asked or r.which or self.understood(r): return None
-        meaning, without_ours = (asked.answered(words, self.names_known()) for words in (r.heard, r.cleaned))
-        if meaning != without_ours: return self.ask(r, asked._replace(sentence=SAY_AGAIN))
-        if not meaning: return None
-        named = not asked.choices and not G.agrees(r.heard) and any(getattr(meaning, part) not in (getattr(asked.meaning, part), G.HERE) for part in ("agent", "status", "title", "project"))
-        return self.ask(r, asked._replace(sentence=NO_NAMES)) if named and not r.checked else self.decide(r, {meaning})
+        found, *others = self.ways(r)
+        if any(way != found for way in others): return self.start_over(r, SAY_AGAIN)
+        if not found: return self.no_answer(r)
+        r.completes = self.awaited[0]
+        return self.decide(r, found) if r.checked or all(map(by_itself, found)) else self.ask(r, asked._replace(sentence=NO_NAMES))
+
+    def no_answer(self, r):
+        if self.asks_else(r): return None
+        return self.say_itself(r, NOT_NOW) if NO.fullmatch(r.text) else self.start_over(r, SAY_ALL)
 
     def whole_number_first(self, r):
         """ "Do you mean task 212?" is asked elsewhere. A "yes" is for the words with that number."""
@@ -248,6 +236,7 @@ class StatusChange:
             self.refuse(call, "not_clear", f"Nothing was changed. Ask the user: {asked.sentence}")
         else:
             r.wants = only(found)
+            self.keep_meaning(r)
             call.arguments = r.wants.given()
 
     def refuse(self, call, why, hint):
@@ -291,12 +280,23 @@ class StatusChange:
         """What came of a request for another status, if code hasn't said that yet. Dory's own sentences about it aren't said."""
         if r.told_by_code or not self.for_status(r): return
         if self.awaited and self.awaited[0] is r: return self.say_itself(r, self.awaited[1].sentence)
-        news = [*r.news, *self.memory.news()]   # Or Dory would get a turn of its own for it.
-        calls = [call for call in self.memory.calls if call.change and call.outcome and (call.request is r or call in news)]
+        before = [*r.news, *(call for call in self.memory.news() if call.request is not r)]   # Or Dory would get a turn of its own for it.
+        calls = [call for call in [*before, *(call for call in self.memory.calls if call.request is r)] if call.change and call.outcome]
         if r.by_app and not calls: return
-        unclear = NOT_SURE_WHICH if r.checked else NO_NAMES
         said = [self.confirmation(call) or (in_a_sentence(call) if call.sent_as else NOT_THIS) for call in calls]
-        self.say_itself(r, " ".join([*said, *([] if any(call.name == TOOL for call in calls) else [NO_STATUS if calls else unclear])]))
+        self.say_itself(r, self.and_no_change(r, calls, *said))
+
+    def and_no_change(self, r, calls, *said):
+        """What came of these calls, and that no task was changed, if this request changed none and nothing says so."""
+        return " ".join([*said, *self.no_change(r, calls)])
+
+    def no_change(self, r, calls):
+        if r.by_app or not self.for_status(r) or any(call.name == TOOL and call.request is r for call in calls): return []
+        if any(call.name == TOOL for call in calls): return [THIS_TIME]
+        asked = S.asks(r.text) and (not FILES_ONE.search(r.text) or S.AND_THEN.search(r.text))
+        if calls: return [NO_STATUS] if asked or self.tried_change(r) else []
+        if asked: return [NOT_SURE_WHICH if r.checked else NO_NAMES]
+        return [NOT_SENT if self.wants_message(r) else NO_STATUS]
 
     def statuses_before(self):
         """What to say to "never mind" right after a change of status: what came of each task."""

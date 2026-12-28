@@ -6,8 +6,8 @@ from unittest import mock
 import status_grammar as G
 from build_side import folded
 from dory_mode import MOMENT
-from stand_ins import AGENT, NOTHING_OPEN
-from status_change import NO_NAMES
+from stand_ins import AGENT, NOTHING_OPEN, in_a_moment
+from status_change import NO_NAMES, NO_STATUS
 from test_status_change import InAConversation, KITE, MIRA, moved
 from test_status_grammar import NAMES
 
@@ -24,6 +24,9 @@ def each_task(given): return [{**given, "task": task} for task in given["task"].
 
 class OneSentence(InAConversation):
     """Whatever Dory is asked, it wants to change something."""
+    def run(self, result=None):
+        with in_a_moment(): return super().run(result)
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.helpers.replies[""] = 'change("Closed", task="this")'
@@ -86,6 +89,8 @@ class Titles(OneSentence):
     """Only the number of a task leaves the program, and it is the one of the task with that title."""
     WORDS = [*NAMES, "#41 and #42", "41 and 42", "Task 41, 42 and 43", "62", "#62", "task-62", "17-18", "This task", "This", "All tasks", "Mira's tasks", "Pear's backlog", "Close task 41", "Kite maker", "Soup in Pear", "Soup in Plum", "Not done yet", "Two", "Tunnel nine"]
 
+    WORDINGS = ["Close the task called {} in Pear.", "In Pear, close the task called {}.", "Close the task named {} in Pear.", "Close the {} task in Pear."]
+
     async def test_a_title_made_of_anything(self):
         pick, changed = random.Random(41), 0
         for _ in range(160):
@@ -98,7 +103,7 @@ class Titles(OneSentence):
                 found = [one for one in tasks if folded(given["query"]) in folded(one["name"]) and given.get("project", one["project"]) == one["project"]]
                 return {"status": "looked_up", "total": len(found), "rows": found}
             self.answers["find_tasks"] = find
-            words = pick.choice(["Close the task called {} in Pear.", "In Pear, close the task called {}.", "Close the task named {} in Pear.", "Close the {} task in Pear."]).format(title)
+            words = pick.choice(self.WORDINGS).format(title)
             with self.subTest(words):
                 sent, _ = await self.after(words)
                 same = [one for one in tasks if folded(one["name"]) == folded(title) and one["project"] == "Pear"]
@@ -150,7 +155,7 @@ def lacks(tool, how):
     async def test(self):
         self.answers[tool] = self.lacking(self.AGENTS if tool == "list_agents" else self.PROJECTS, how)
         self.takes = .001
-        with mock.patch("status_change.NAMES_WAIT", .5): await self.none_with_a_name()
+        with mock.patch("status_names.NAMES_WAIT", .5): await self.none_with_a_name()
     return test
 
 
@@ -164,13 +169,15 @@ class Claims(OneSentence):
     # The last ones aren't clear enough for a change, so Dory has its turn with them.
     REQUESTS = ["Close task 62.", "Close all of Mira's tasks.", "Close all tasks in Pear.", "Mira is done with the flour. Close that task in Pear.", "Close all the purple tasks in Pear.", "Close task 62 or 63.", "Mark whatever Mira finished as done, thanks."]
 
+    CUES = "Close", "Mark", "flour"
+
     async def test_nothing_that_dory_claims_is_said(self):
         pick, self.takes = random.Random(42), .25   # Long enough for voice to say that it's on its way.
         for (one, request), (other, answer) in itertools.product(enumerate(self.REQUESTS), enumerate(self.REFUSED)):
             how = ("before", "after", "aloud", "with a change")[(one + other) % 4]
             before, after = pick.sample(self.CLAIMS, 2)
             self.helpers.says_aside, self.answers["change_task_status"] = before, answer
-            self.helpers.replies = {words: {"before": before, "after": 'search("task")', "aloud": f'say("{before}")', "with a change": 'change("Closed", project="Pear")'}[how] for words in ("Close", "Mark", "flour")} | {"[Result": after, "Nothing has been sent": after}
+            self.helpers.replies = {words: {"before": before, "after": 'search("task")', "aloud": f'say("{before}")', "with a change": 'change("Closed", project="Pear")'}[how] for words in self.CUES} | {"[Result": after, "Nothing has been sent": after}
             with self.subTest(request, answer=answer, how=how):
                 _, said = await self.after(request)
                 self.assertEqual(len(said) - said.count(MOMENT), 1, said)
@@ -182,9 +189,17 @@ class Claims(OneSentence):
         self.helpers.replies = {"Is task 62": "Task 62 is closed."}
         self.assertEqual(await self.after("Is task 62 closed?"), ([], ["Task 62 is closed."]))
 
+    async def test_a_message_that_went_does_not_hide_that_nothing_was_changed(self):
+        self.answers |= {"send_instruction": lambda given: {"status": "queued", "sent_to": {"agent": given["agent"], "project": "Pear"}}, "navigate": {"status": "opened"}}
+        self.helpers.replies = {"open the chart": 'send("Mira", "Stop.")', "everyone": 'send("Mira", "Stop.")', "Result of": "Task 62 is closed."}
+        for request in ("Close task 62, tell Mira to stop and open the chart.", "Close task 62 and tell everyone in Pear to stop."):
+            with self.subTest(request):
+                sent, said = await self.after(request)
+                self.assertEqual((sent, said), ([], [f"I've sent that to Mira. {NO_STATUS}"]))
+
 
 for case in (Echo, EchoAtTheEnd, Titles, Names, Claims): globals()[f"{case.__name__}WithOwnCalls"] = type(f"{case.__name__}WithOwnCalls", (case,), {"owns": True, "__module__": __name__})
-del case, InAConversation, OneSentence   # Or they would be found here too.
+del case   # Or it would be found twice.
 
 
 if __name__ == "__main__": unittest.main()

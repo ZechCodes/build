@@ -15,6 +15,7 @@ import copy
 import json
 import re
 
+from whole_list import CHANGED, read_all
 from wording import spelled
 
 
@@ -92,9 +93,8 @@ OPEN_TASK = re.compile(r"(?:this|the current|the open) task")
 CUT_FROM = 117       # Bytes. Build cuts a longer title in its lists.
 NUMBERS = re.compile(r"#?\d+(?:(?:,| and|, and) #?\d+)*")
 PAGES = 5            # Of the tasks that a title may be found among.
-GAPS = re.compile(r"may be missing|not loaded")   # What Build says of a list that it doesn't have all of.
 NO_PROJECT = {"task_not_in_open_project", "missing_target"}   # Build doesn't know which project a task is in.
-STOPPED = {"interrupted", "not_shared", "not_asked", "already_done", "not_heard", "cut_off", "not_known", *NO_PROJECT}
+STOPPED = {"interrupted", "not_shared", "not_asked", "already_done", "not_heard", "cut_off", "not_known", "names_not_read", "names_changed", *NO_PROJECT}
 REASON_LEFT_OUT = "The reason is left out,"   # What Build says instead of its reason about a device that voice may not use any more.
 FINISHED = {"Done", "Closed"}
 UNFINISHED = "unfinished"   # Every other status. Build changes such tasks by this word, but its lists have none for them.
@@ -547,12 +547,14 @@ class Side:
 
     async def pages(self, called, wanted, whole):
         """What Build lists, with the pages after the first if the user wants all of it."""
-        answer = await self.use(called, wanted)
-        while whole and answer.get("next_offset") and len(answer["rows"]) < MOST_OF_ALL:
-            more = await self.use(called, {**wanted, "offset": answer["next_offset"]})
-            if not more.get("rows"): break
-            answer = {**answer, "rows": [*answer["rows"], *more["rows"]], "next_offset": more.get("next_offset"), "note": more.get("note", "")}
-        return {key: value for key, value in answer.items() if key != "next_offset" or value}
+        if not whole: return await self.use(called, wanted)
+        start = wanted.get("offset", 0)
+        listed = await self.whole_list(called, wanted, MOST_OF_ALL, MOST_OF_ALL, start)
+        if listed.error and not listed.answer: return listed.error
+        return {**listed.answer, "rows": listed.rows, **({"note": f"{CHANGED} {listed.answer.get('note', '')}".strip()} if listed.changed else {})}
+
+    async def whole_list(self, called, wanted, *limits):
+        return await read_all(lambda offset: self.use(called, {**wanted, "offset": offset} if offset else wanted), *limits)
 
     async def agent_called(self, name):
         """What an agent with this name is doing, if there is one: "Has Relay fixer finished?" sounds like a question about a task."""
@@ -680,15 +682,9 @@ class Side:
 
     async def every_task(self, wanted):
         """All tasks that Build finds, and its last answer, or why some of them can't be seen. Another one may have the same title."""
-        rows, offset = [], {}
-        for _ in range(PAGES):
-            answer = await self.use("find_tasks", {**wanted, **offset})
-            rows += answer.get("rows") or []
-            if "error" in answer: return rows, answer
-            if GAPS.search(str(answer.get("note", ""))): break
-            if not answer.get("next_offset"): return rows, answer
-            offset = {"offset": answer["next_offset"]}
-        return rows, {"error": "task_list_not_read", "hint": "Nothing was changed, because I can't see every task right now, so another one may be called that. You can still say the task's number."}
+        listed = await self.whole_list("find_tasks", wanted, PAGES)
+        if listed.whole or listed.error: return listed.rows, listed.error or listed.answer
+        return listed.rows, {"error": "task_list_not_read", "hint": "Nothing was changed, because I can't see every task right now, so another one may be called that. You can still say the task's number."}
 
     async def as_numbered(self, row, given):
         """Its number and its project, because a title may also read as a number. If no project was said, it has to be in the open one."""

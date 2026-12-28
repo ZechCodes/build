@@ -78,12 +78,13 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/sandbox.sh` | moved, then changed |
 | `service/serve.py` | written for this folder |
 | `service/settles.py` | moved, unchanged |
-| `service/several.py` | moved, unchanged |
+| `service/several.py` | moved, then changed |
 | `service/speech.py` | moved, then changed |
 | `service/split_number.py` | moved, unchanged |
 | `service/stand_ins.py` | moved, then changed |
 | `service/status_change.py` | written for this folder |
 | `service/status_grammar.py` | written for this folder |
+| `service/status_names.py` | written for this folder |
 | `service/status_told.py` | written for this folder |
 | `service/status_words.py` | written for this folder |
 | `service/taken.py` | written for this folder |
@@ -130,6 +131,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_serve.py` | written for this folder |
 | `service/test_several.py` | moved, then changed |
 | `service/test_split_number.py` | moved, unchanged |
+| `service/test_status_answers.py` | written for this folder |
 | `service/test_status_change.py` | written for this folder |
 | `service/test_status_grammar.py` | written for this folder |
 | `service/test_status_rules.py` | written for this folder |
@@ -141,12 +143,14 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_voice.py` | moved, then changed |
 | `service/test_which.py` | moved, then changed |
 | `service/test_who_has.py` | moved, then changed |
+| `service/test_whole_list.py` | written for this folder |
 | `service/test_whom.py` | moved, then changed |
 | `service/test_withdrawal.py` | moved, unchanged |
 | `service/unclear.py` | moved, unchanged |
 | `service/voice.py` | moved, then changed |
 | `service/which.py` | moved, then changed |
 | `service/who_has.py` | moved, unchanged |
+| `service/whole_list.py` | written for this folder |
 | `service/whom.py` | moved, then changed |
 | `service/withdrawal.py` | moved, then changed |
 | `service/wording.py` | split out of `needle_words.py` |

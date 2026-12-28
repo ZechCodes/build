@@ -14,7 +14,10 @@ OTHER_PROJECT = "I haven't changed anything, because that task isn't in the proj
 WHICH_PROJECT = "In which project?"
 NO_TASK_OPEN = "I see no task open on your screen. Which task do you mean?"
 TO_DORY = re.compile(r"Ask which (\w+) they mean\b.*", re.S)   # What a reason of Build ends with if the user has to say more.
+NO_NAMES = "I haven't changed anything, because I can't check the names right now. You can still say a task's number."
+NAMES_CHANGED = "I haven't changed anything, because the names in Build have just changed. Please say it again."
 TURNED_DOWN = {"declined": "All right, I haven't changed anything.", "denied": "I haven't changed anything, because voice isn't allowed to change the status of tasks.",
+               "names_not_read": NO_NAMES, "names_changed": NAMES_CHANGED,
                **dict.fromkeys(("interrupted", "cut_off", "not_asked"), "I haven't changed anything."), "already_done": "That was already done."}
 NOT_DONE = "I haven't changed anything, because that didn't work just now."
 NOT_SURE = "I'm not sure whether {what} changed. The task list will show it."

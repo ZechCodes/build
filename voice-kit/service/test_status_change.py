@@ -128,9 +128,8 @@ class FirstThing(InAConversation):
     async def test_a_promise_is_kept_back_whatever_the_user_said(self):
         for number, untrue in enumerate(("I'll move Water the roses to the backlog.", "I'm moving Water the roses to the backlog.", "I moved Water the roses to the backlog.")):
             self.helpers.replies[f"nobody has {number}"] = untrue
-            self.helpers.replies["Nothing has been sent or changed"] = "Nothing was moved."
             await self.ask(f"The tasks here that nobody has {number} should all go in the backlog.")
-            self.assertEqual((self.sent(), self.said()[-1]), ([], "Nothing was moved."))
+            self.assertEqual((self.sent(), self.said()[-1]), ([], "I haven't changed any task."))
             self.assertNotIn(untrue, self.said())
 
     async def test_dory_announces_nothing(self):

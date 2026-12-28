@@ -101,7 +101,7 @@ class Fetching(unittest.IsolatedAsyncioTestCase):
         return known
 
     async def test_every_page_is_fetched_once(self):
-        known = await self.fetch({"rows": [FIXER], "next_offset": 1}, {"rows": [{**FIXER, "id": "agent-3", "name": "Relay fixers"}]})
+        known = await self.fetch({"rows": [FIXER], "total": 2, "next_offset": 1}, {"rows": [{**FIXER, "id": "agent-3", "name": "Relay fixers"}], "total": 2})
         self.assertEqual(self.asked, [("list_agents", '{"offset": 0}'), ("list_agents", '{"offset": 1}'), ("list_projects", '{"offset": 0}')])
         self.assertEqual(len(known.agents), 2)
 
@@ -116,7 +116,7 @@ class Fetching(unittest.IsolatedAsyncioTestCase):
             self.assertLess(known.fetch_at, float("inf"))
 
     async def test_no_words_are_logged(self):
-        known = await self.fetch({"rows": [FIXER]})
+        known = await self.fetch({"rows": [FIXER], "total": 1})
         known.put_right("Tell really fix her that it is down.")
         self.assertEqual([event for event, _ in self.notes], ["agents_known", "name_put_right"])
         self.assertFalse([value for _, facts in self.notes for value in facts.values() if isinstance(value, str)])

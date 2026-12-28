@@ -134,11 +134,13 @@ class Request:
         self.refused = set()         # The calls that Dory was told it can't make.
         self.reminded = 0            # How many had been told when Dory was last reminded of the others.
         self.heard = ""              # The words as they were heard: only figures and capitals are put right. Nothing else may change a task's status.
-        self.cleaned = self.whole = ""   # The same without what may be our own voice, and with what was taken for it right before them.
+        self.cleaned = self.whole = self.front = ""   # The same without what may be our own voice, and with what was taken for it right before them: `front`.
         self.checked = False         # Build has said every name that there is.
         self.put_together = ()       # A number that was heard in two halves, and the whole one.
         self.told_by_code = False    # Code has said what came of it.
         self.wants = None            # The change of status that they ask for.
+        self.meant = None            # What that meant when it was decided or asked about, and whose names are in it.
+        self.asked = self.completes = None   # What voice had asked about a change, and the request that this answer completes.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.finished = False        # Nothing is left to do but to say the rest.
         self.carried = 0             # How often it went on after a noise.
@@ -537,8 +539,8 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         names = [*self.names, *self.side.names.values()]
         words, alike = self.known.put_right(D.heard(joined(own, names), self.names), self.last_question() if self.asked() else "")
         r = Request(raw, whom.in_usual_words(words, self.side), own=own)
-        front = "" if old and old.open else self.just_thrown(self.hearing.began.at)
-        r.heard, r.cleaned, r.whole = (W.tidy(joined(words)) for words in (raw, own, f"{front} {raw}".strip()))
+        r.front = old.front if old and old.open else self.just_thrown(self.hearing.began.at)
+        r.heard, r.cleaned, r.whole = (W.tidy(joined(words)) for words in (raw, own, f"{r.front} {raw}".strip()))
         r.alike, r.far = alike, self.hearing.only_far
         r.earlier, r.left_off = old.earlier if old and old.open else old, self.left_off
         r.spoken_at, r.prefix = self.hearing.last_sound(), self.prefix
@@ -690,7 +692,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if not wanted or not sent or sent.request is not r or sent.name != "send_message" or letters(wanted["name"]) in letters(sent.arguments["message"]): return None
         done = self.confirmation(sent)
         if not done or "error" in sent.outcome: return None
-        reply, _ = self.say_itself(r, done)
+        reply, _ = self.say_itself(r, self.and_no_change(r, [sent], done))
         call = self.call(r, reply, f"open({', '.join(map(json.dumps, wanted.values()))})")
         reply.put()
         return reply, [call]
@@ -799,7 +801,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         sentence = self.confirmation(call)
         if not sentence: return False
         self.memory.news()
-        self.say_itself(r, sentence)
+        self.say_itself(r, self.and_no_change(r, [call], sentence))
         return True
 
     def confirmation(self, call): return call.done and call.outcome and D.confirmation(call.name, {**call.arguments, "for_task": self.for_task(call)}, call.outcome)
@@ -910,7 +912,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def correct(self, r, reply, calls):
         """Dory called nothing, and what it wrote instead can't be right. It gets one more chance."""
-        why = not calls and not reply.ours and not self.is_left_alone(r) and not self.for_status(r) and self.wrong(r, reply)
+        why = not calls and not reply.ours and not self.is_left_alone(r) and (self.unsent(r, reply) if self.for_status(r) else self.wrong(r, reply))
         if not why: return False
         if why == "asked_again": return self.leave(r, reply)
         if why in ("raw", "claimed", "unkept") and self.wanted() or why == "claimed" and self.told(r): return False   # What Build says decides.
@@ -928,6 +930,10 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         own = {"raw": lambda r: NOT_READABLE, "unsent": self.nobody_told, "asked_what": self.has_said_what, "unsettled": lambda r: SETTLE, "claimed": self.not_claimed}.get(why, lambda r: None)     # Not for a profile to change.
         self.memory.add("user", own(r) or self.memory.profile.note(why.replace("_", "-")))
         return True
+
+    def unsent(self, r, reply):
+        """Nothing that Dory wrote was said, but a message was asked for. If it has asked something, it would only ask again."""
+        return "unsent" if self.wants_message(r) and not (r.sends or r.back or r.corrected or "question" in reply.held or self.tried_change(r)) else None
 
     def leave(self, r, reply):
         """Dory would ask again, though it had to ask just before."""
@@ -1002,7 +1008,9 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
         if not sentence: return
-        if self.for_status(r): return self.words("held_back", why="status", text=sentence)
+        if self.for_status(r):
+            if sentence.endswith("?") and not (self.asks_for_message(r, sentence) or self.asks_for_nothing(r, sentence)): reply.held.append("question")
+            return self.words("held_back", why="status", text=sentence)
         given_up = next((why for why in ("gave_up", "unsent", "asked_what", "unsettled") if why in reply.held), None)  # What it says after that belongs to it.
         why = given_up or self.not_to_say(r, sentence)
         if why or sentence.endswith("?"): self.without_promises(r, reply)
@@ -1233,7 +1241,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
         await self.finished(call)
         if await self.replace(r, call): await self.finished(call)
-        if self.dropped(call): return TAKEN_OFF
+        if error := await self.names_hold(call, functools.partial(self.may_send, call)) or self.dropped(call) and TAKEN_OFF: return error
         for why, hint in (("not_heard", r.not_all_heard and D.NOT_HEARD), ("cut_off", self.cut_off(r) and CUT_OFF)):
             if not hint: continue
             self.note("not_changed", tool=tool, why=why)
@@ -1251,7 +1259,9 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         return r.far and (r.answers or not D.wants_change(r.text))
 
     async def finished(self, call):
-        while not call.request.not_all_heard and not self.settled(call.request) and not self.dropped(call): await asyncio.sleep(TICK)
+        while not self.may_send(call): await asyncio.sleep(TICK)
+
+    def may_send(self, call): return call.request.not_all_heard or self.settled(call.request) or self.dropped(call)
 
     def dropped(self, call):
         """One call may change several tasks. The rest of them are left alone if the user has taken it back or gone on to something else."""

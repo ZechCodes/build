@@ -45,18 +45,18 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
 
     def test_new_names_are_passed_on_once(self):
         it = self.made("nemotron")
-        for names in (["Goblin", "Relay fixer", "Goblin"], ["Goblin"], ["Relay fixer", "Attic"]): it.favour(names)
+        for names in (["Laptop", "Relay fixer", "Laptop"], ["Laptop"], ["Relay fixer", "Attic"]): it.favour(names)
         sent, told = io.BytesIO(it.ears.stdin.getvalue()), []
         while head := sent.read(4):
             size, = struct.unpack("<I", head)
             self.assertTrue(size & NAMES)
             told.append(json.loads(sent.read(size & ~NAMES)))
-        self.assertEqual(told, [["Goblin", "Relay fixer"], ["Relay fixer", "Attic"]])
+        self.assertEqual(told, [["Laptop", "Relay fixer"], ["Relay fixer", "Attic"]])
         self.assertEqual(self.notes, [("names_favoured", {"names": 2})] * 2)
 
     def test_parakeet_gets_no_names(self):
         it = self.made()
-        it.favour(["Goblin"])
+        it.favour(["Laptop"])
         self.assertEqual((it.ears.stdin.getvalue(), self.notes), (b"", []))
 
     def test_what_was_held_back_and_comes_at_once_is_not_a_delay(self):

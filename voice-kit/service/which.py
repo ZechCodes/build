@@ -66,7 +66,7 @@ def about(choices, words):
 
 
 def picked(choices, answer):
-    """The choices that an answer such as "the one on Goblin" leaves; none if it is about anything else, or fits them all."""
+    """The choices that an answer such as "the one on Laptop" leaves; none if it is about anything else, or fits them all."""
     if undecided(answer): return []
     theirs = [words_of(choice) for choice in choices]
     said = told_by(answer, theirs)

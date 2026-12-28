@@ -46,8 +46,8 @@ class Now(unittest.TestCase):
     def test_an_answer_in_the_place_of_another_word(self): self.assertFalse(Echo().is_it("quarry maps lantern no", "You have Quarry Maps, Lantern Sync and Copper Ledger."))
 
     def test_each_letter_that_comes_in(self):
-        spoken = "On Goblin, you have Kettle Recipes, Kettle Timer, Saffron Search, Tundra Backup, and Violet Player."
-        heard = "on goblin you have kettle recipes kettle timer saffron search thunderbackup and violet player"
+        spoken = "On Laptop, you have Kettle Recipes, Kettle Timer, Saffron Search, Tundra Backup, and Violet Player."
+        heard = "on laptop you have kettle recipes kettle timer saffron search thunderbackup and violet player"
         self.assertEqual([heard[:n] for n in range(3, len(heard) + 1) if not Echo().is_it(heard[:n], spoken)], [])
 
     def test_an_answer_that_voice_did_not_say(self): self.assertFalse(self.is_echo("No, adding gift cards"))
@@ -86,12 +86,12 @@ class Around(unittest.TestCase):
 
     def test_ours_come_first(self):
         self.assertEqual(self.own("you have seventeen projects tell builds agent to run the tests", self.LIST, 3.5), "tell builds agent to run the tests")
-        self.assertEqual(self.own("i'm telling the build agent to run the tests i'm telling the build agent to run the tests the beast", self.TOLD), "the beast")
+        self.assertEqual(self.own("i'm telling the build agent to run the tests i'm telling the build agent to run the tests the tower", self.TOLD), "the tower")
 
-    def test_ours_come_last(self): self.assertEqual(self.own("the beast i'm sorry i didn't get", "I'm sorry, I didn't get to list them.", 1.0), "the beast")
+    def test_ours_come_last(self): self.assertEqual(self.own("the tower i'm sorry i didn't get", "I'm sorry, I didn't get to list them.", 1.0), "the tower")
 
     def test_the_user_repeats_a_part_of_ours(self):
-        for text in ("tell the build agent to run the tests on the beast", "you have seventeen pears", "no tell the build agent to run the lint"):
+        for text in ("tell the build agent to run the tests on the tower", "you have seventeen pears", "no tell the build agent to run the lint"):
             self.assertEqual(self.own(text, "Should I tell the Build agent to run the tests? You have 17 projects."), text)
 
     def test_a_whole_sentence_later_is_the_users(self):
@@ -99,9 +99,9 @@ class Around(unittest.TestCase):
         self.assertEqual(self.own(text, self.LIST, 3.0), text)
 
     def test_the_user_talked_over_the_beginning_of_ours(self):
-        goblin = "You have 17 projects. On Goblin, you have Kettle Recipes, Kettle Timer, Saffron Search,"  # Up to two words more than were heard, as when it stops isn't exact.
-        self.assertEqual(self.own("tell bill's agent to run the tests kettle recipes kettle timer saffron", goblin, .8), "tell bill's agent to run the tests")
-        self.assertEqual(self.own("the beast sending a message to bill's agent", "I'm sending a message to Bill's agent.", 1.0), "the beast")
+        laptop = "You have 17 projects. On Laptop, you have Kettle Recipes, Kettle Timer, Saffron Search,"  # Up to two words more than were heard, as when it stops isn't exact.
+        self.assertEqual(self.own("tell bill's agent to run the tests kettle recipes kettle timer saffron", laptop, .8), "tell bill's agent to run the tests")
+        self.assertEqual(self.own("the tower sending a message to bill's agent", "I'm sending a message to Bill's agent.", 1.0), "the tower")
 
     def test_the_user_ends_with_words_of_ours(self):
         asked = "Should I tell the Build agent to run the tests?"

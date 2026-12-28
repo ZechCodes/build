@@ -93,7 +93,7 @@ def says_nothing(text, agent, words):
 
 
 def name_in(phrase, side):
-    """The name in "the shop builder agent"; None for "it", for "the one on Goblin", and for the agent of a project that Build doesn't list."""
+    """The name in "the shop builder agent"; None for "it", for "the one on Laptop", and for the agent of a project that Build doesn't list."""
     phrase = re.sub(r"^(?:the|my|an?) ", "", phrase, flags=re.I)
     if UNNAMED.fullmatch(phrase): return None
     if own := side.project_agent(phrase, by_project=False): return own
@@ -213,7 +213,7 @@ def in_answer(words, name, side):
 
 
 def only_a_place(words, side):
-    """ "The Beast." says where, not who."""
+    """ "The Tower." says where, not who."""
     only = ONLY_A_NAME.fullmatch(in_line(words))
     return bool(only) and any(side.known(only["name"], kind) for kind in ("device", "environment")) and not side.known(only["name"], "project")
 

@@ -73,7 +73,7 @@ class WordsTest(unittest.TestCase):
 
 class NamesTest(unittest.TestCase):
     def test_a_name_is_favoured_as_written_and_in_small_letters(self):
-        self.assertEqual(ears.as_heard(["Relay fixer", "goblin", "", " ", "🦊", "x" * 61, "Relay fixer"]), ["Relay fixer", "relay fixer", "goblin"])
+        self.assertEqual(ears.as_heard(["Relay fixer", "laptop", "", " ", "🦊", "x" * 61, "Relay fixer"]), ["Relay fixer", "relay fixer", "laptop"])
         self.assertLessEqual(len(ears.as_heard([f"Agent {n}" for n in range(1000)])), 2 * ears.MOST)
 
     def made(self, kind):
@@ -88,17 +88,17 @@ class NamesTest(unittest.TestCase):
         made = self.made(ears.Nemotron)
         with mock.patch.object(ears, "favour") as favour:
             made.text = "open"
-            made.favour(["Goblin"])
+            made.favour(["Laptop"])
             list(made.hear(np.zeros(1, "float32")))
             favour.assert_not_called()
             made.next_sentence()
             for _ in range(2): list(made.hear(np.zeros(1, "float32")))
-            favour.assert_called_once_with("model", ["Goblin", "goblin"])
+            favour.assert_called_once_with("model", ["Laptop", "laptop"])
 
     def test_parakeet_hears_as_it_did(self):
         made = self.made(ears.Parakeet)
         with mock.patch.object(ears, "favour") as favour:
-            made.favour(["Goblin"])
+            made.favour(["Laptop"])
             list(made.hear(np.zeros(1, "float32")))
             favour.assert_not_called()
 

@@ -1,6 +1,6 @@
 """Whom the user has already said they mean: which of several agents with the same name, and who "the project agent" is.
 
-Being asked "On The Beast or on Goblin?" for every message is what makes people give up. An answer holds until they name another device.
+Being asked "On The Tower or on Laptop?" for every message is what makes people give up. An answer holds until they name another device.
 """
 import re
 

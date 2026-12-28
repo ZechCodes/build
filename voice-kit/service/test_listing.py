@@ -18,11 +18,11 @@ class WordsTest(unittest.TestCase):
         for words in ("Who is busy?", "What's in review?", "Which agents are free?", "What are my agents doing?", "What tasks are open?", "Which ones are still running?",
                       "What's left to do?", "Which tasks are finished?", "Who's idle?", "What's in the backlog?", "What needs me?", "What are you working on?", "Is anything blocked?"):
             self.assertTrue(means_a_status(words), words)
-        for words in ("What agents do I have?", "List my agents.", "List all my tasks on Goblin.", "How many agents are there?", "And on Goblin?", "Which agents are on The Beast?"):
+        for words in ("What agents do I have?", "List my agents.", "List all my tasks on Laptop.", "How many agents are there?", "And on Laptop?", "Which agents are on The Tower?"):
             self.assertFalse(means_a_status(words), words)
 
     def test_words_that_ask_for_all(self):
-        for words in ("List all my projects.", "Name every agent.", "Read me the whole list.", "Give me the rest.", "Can you name all the agents on Goblin?", "What are all my projects?",
+        for words in ("List all my projects.", "Name every agent.", "Read me the whole list.", "Give me the rest.", "Can you name all the agents on Laptop?", "What are all my projects?",
                       "Show me all of them.", "All of them, please.", "Read out the full list of tasks.", "And the others?", "I want to hear them all."):
             self.assertTrue(wants_all(words), words)
         for words in ("What agents do I have?", "All right, what projects do I have?", "Do I have any agents at all?", "Are all my agents idle?", "How many projects do I have in all?", "Is that all?",
@@ -43,7 +43,7 @@ class AsAskedTest(unittest.TestCase):
 
     def test_a_status_that_nobody_said_is_left_out_with_the_place_in_its_list(self):
         self.assertEqual(self.given(request("List my agents."), {"kind": "agent", "status": "idle", "offset": "8"}).arguments, {"kind": "agent"})
-        self.assertEqual(self.given(request("What tasks do I have on Goblin?"), {"kind": "task", "status": "in progress", "place": "Goblin"}).arguments, {"kind": "task", "place": "Goblin"})
+        self.assertEqual(self.given(request("What tasks do I have on Laptop?"), {"kind": "task", "status": "in progress", "place": "Laptop"}).arguments, {"kind": "task", "place": "Laptop"})
 
     def test_all_begins_at_the_start_but_the_rest_goes_on(self):
         self.assertEqual(self.given(request("List all my agents."), {"kind": "agent", "offset": "8"}).arguments, {"kind": "agent"})
@@ -52,9 +52,9 @@ class AsAskedTest(unittest.TestCase):
 
     def test_a_status_that_was_meant_stays(self):
         working = {"kind": "agent", "status": "working"}
-        for r in (request("Who is busy?"), request("And on Goblin?", before="Who is working?"), request("Yes.", answers=True, just_said="Do you want the ones that are working?")):
+        for r in (request("Who is busy?"), request("And on Laptop?", before="Who is working?"), request("Yes.", answers=True, just_said="Do you want the ones that are working?")):
             self.assertEqual(self.given(r, dict(working)).arguments, working, r.text)
-        self.assertEqual(self.given(request("What about The Beast?", before="And on Goblin?"), dict(working), working).arguments, working)
+        self.assertEqual(self.given(request("What about The Tower?", before="And on Laptop?"), dict(working), working).arguments, working)
 
     def test_a_list_that_is_asked_for_anew_doesnt_keep_the_status_of_the_last_one(self):
         self.assertEqual(self.given(request("What agents do I have?", before="Who is working?"), {"kind": "agent", "status": "working"}, {"kind": "agent", "status": "working"}).arguments, {"kind": "agent"})

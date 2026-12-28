@@ -645,7 +645,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         return self.call_for(r, written("open", {"name": row["name"]}), {"name": row["id"]}) if row else None
 
     def send_there(self, r):
-        """ "No, on Goblin" right after something was sent to The Beast: the same message is for the agent on Goblin."""
+        """ "No, on Laptop" right after something was sent to The Tower: the same message is for the agent on Laptop."""
         last, named = self.last_change(r), D.elsewhere(r.text)
         sent = last and last.name == "send_message" and self.just_before(last) and last.outcome.get("sent_to")
         if sent and self.is_the_one(named, sent): return self.say_itself(r, f"Yes, it went to {in_speech(sent['agent'])}" + (f" on {sent['device']}." if sent.get("device") else "."))
@@ -657,7 +657,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         return self.call_for(r, written("send_message", {**last.arguments, "agent": f"{sent['agent']} on {device}"}))
 
     def finish_with(self, r):
-        """ "On Goblin" says which of several things the last call was for. It is made again for that one, but "not Goblin" never picks what is changed."""
+        """ "On Laptop" says which of several things the last call was for. It is made again for that one, but "not Laptop" never picks what is changed."""
         last = self.memory.calls and self.memory.calls[-1]
         if not last or not last.outcome or last.outcome.get("error") != "ambiguous": return None
         choices, wanted = last.outcome.get("choices") or [], NAMED[last.name]

@@ -48,7 +48,7 @@ class TellsTest(unittest.TestCase):
                 ("Backup runner", "If the backup is done, tell it to stop.", "Stop.", "Backup runner"), ("Door robot", "If Frame robot is idle, ask it to help Door robot.", "Help out.", None),
                 ("Frame robot", "If Frame robot is idle, ask it to help Door robot.", "Help Door robot.", "Frame robot"), ("Backup runner", "No, if Backup runner is done, tell Mail helper to start.", "Start.", "Mail helper"),
                 ("Night crew", f"{BACKUP} No, sorry, Night crew.", "Wait until tomorrow.", "Night crew"), ("Backup runner", f"{BACKUP} No, sorry, Night crew.", "Wait until tomorrow.", None),
-                ("Mail helper", "If the backup is done, tell Mail helper on Goblin to go.", "Go.", "Mail helper on Goblin"), ("Pump crew", "The pump is done, so tell Rail crew to go.", "Go.", "Rail crew")):
+                ("Mail helper", "If the backup is done, tell Mail helper on Laptop to go.", "Go.", "Mail helper on Laptop"), ("Pump crew", "The pump is done, so tell Rail crew to go.", "Go.", "Rail crew")):
             with self.subTest(f"{name}: {words}"): self.assertEqual(whom.right_name(name, words, self.side, 0, text), right)
 
     def test_dory_is_told_who_it_is_for(self):

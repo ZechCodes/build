@@ -96,7 +96,7 @@ class ScreenTest(unittest.TestCase):
             self.assertTrue(asks_status(words), words)
         for words in ("What's the status of this task and who has it", "What's the status of Retry uploads"): self.assertFalse(asks_status(words), words)
         for words in ("What's going on here", "So what's happening here right now"): self.assertTrue(asks_what_goes_on(words), words)
-        self.assertFalse(asks_what_goes_on("What's going on here on Goblin"))
+        self.assertFalse(asks_what_goes_on("What's going on here on Laptop"))
         for words in ("What's this?", "Okay, what's on my screen right now?", "What am I looking at?", "Where am I?"): self.assertTrue(asks_what_this_is(words), words)
         for words in ("What's this agent doing?", "What's that?", "What's this about the invoices?"): self.assertFalse(asks_what_this_is(words), words)
 

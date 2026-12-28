@@ -1,5 +1,7 @@
 import unittest
+from unittest import mock
 
+import dory_mode
 from build_side import Side
 from dory_words import promises
 from several import ASKS_WHAT, Agent, group, how_it_went, says_told, who_for
@@ -57,6 +59,10 @@ class Words(unittest.TestCase):
 class InAConversation(Conversation):
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        for wait in ("NUDGE", "NUDGE_SENT"):   # No "I'm looking that up." on a busy computer.
+            kept = mock.patch.object(dory_mode, wait, 10)
+            kept.start()
+            self.addCleanup(kept.stop)
         self.answers["list_agents"] = lambda given: {"rows": [row for row in ROWS if given.get("status", row["status"]) == row["status"]], "total": len([row for row in ROWS if given.get("status", row["status"]) == row["status"]])}
         self.answers["send_instruction"] = self.sent
         self.replies |= {"Tell every": SEARCH, "Result of search": send("Paper Mill")}

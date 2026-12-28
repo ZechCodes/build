@@ -3,12 +3,12 @@ import unittest
 
 from build_side import NEEDS, SEVEN, Side
 
-MAP = ('The names, as JSON.\n{"devices":[{"name":"Goblin","environments":[{"name":"Garden","projects":["Garden","Tundra Backup"]}]},'
-       '{"name":"Beast","environments":[{"name":"Work","projects":["Orchard"]}]}]}')
+MAP = ('The names, as JSON.\n{"devices":[{"name":"Laptop","environments":[{"name":"Garden","projects":["Garden","Tundra Backup"]}]},'
+       '{"name":"Tower","environments":[{"name":"Work","projects":["Orchard"]}]}]}')
 
 
 def row(ident, name, **more):
-    return {"id": ident, "name": name, "project": "Garden", "environment": "Garden", "device": "Goblin", **more}
+    return {"id": ident, "name": name, "project": "Garden", "environment": "Garden", "device": "Laptop", **more}
 
 
 def found(*rows, **more):
@@ -41,7 +41,7 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_place_goes_where_build_takes_it(self):
         for kind, place, call in (
                 ("agent", "Orchard", ("list_agents", {"project": "Orchard"})),
-                ("agent", "the Goblin device", ("list_agents", {"device": "Goblin"})),
+                ("agent", "the Laptop device", ("list_agents", {"device": "Laptop"})),
                 ("task", "Garden", ("find_tasks", {"project": "Garden"})),
                 ("project", "Garden", ("list_projects", {"environment": "Garden"})),
                 ("task", "project-ab12", ("find_tasks", {"project": "project-ab12"})),
@@ -50,11 +50,11 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
                 ("task", "Orchid", ("find_tasks", {"project": "Orchard"})),
                 ("task", "Nowhere", ("find_tasks", {"project": "Nowhere"})),
                 ("project", "Orchard", ("list_projects", {"query": "Orchard"})),
-                ("task", "Garden on Goblin", ("find_tasks", {"project": "Garden", "device": "Goblin"})),
-                ("task", "Goblin on Garden", ("find_tasks", {"project": "Garden", "device": "Goblin"})),
-                ("agent", "Orchard on Work on Beast", ("list_agents", {"project": "Orchard", "environment": "Work", "device": "Beast"})),
-                ("agent", "Orchid on Beast", ("list_agents", {"project": "Orchard", "device": "Beast"})),
-                ("task", "all projects on Beast", ("find_tasks", {"device": "Beast"})),
+                ("task", "Garden on Laptop", ("find_tasks", {"project": "Garden", "device": "Laptop"})),
+                ("task", "Laptop on Garden", ("find_tasks", {"project": "Garden", "device": "Laptop"})),
+                ("agent", "Orchard on Work on Tower", ("list_agents", {"project": "Orchard", "environment": "Work", "device": "Tower"})),
+                ("agent", "Orchid on Tower", ("list_agents", {"project": "Orchard", "device": "Tower"})),
+                ("task", "all projects on Tower", ("find_tasks", {"device": "Tower"})),
                 ("task", "Garden on Nowhere", ("find_tasks", {"project": "Garden on Nowhere"})),
                 ("device", None, ("list_devices", {}))):
             with self.subTest(kind=kind, place=place):
@@ -103,7 +103,7 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         self.answers = {"status": [found(row("agent-2222", "Mira"))]}
         await self.check("read", {}, ("status", {}))
         await self.check("read", {"name": "Mira", "what": "messages"}, ("recent_messages", {"agent": "Mira"}))
-        await self.check("read", {"name": "Goblin"}, ("list_environments", {"device": "Goblin"}))
+        await self.check("read", {"name": "Laptop"}, ("list_environments", {"device": "Laptop"}))
 
     async def test_a_task_that_cannot_be_read_still_has_its_status(self):
         self.answers = {"status": [found(row("task-1111", "Fix the gate"))], "read_task": [{"error": "task_not_read", "hint": "Later."}]}
@@ -244,11 +244,11 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
 
     # What the model is told
     async def test_a_long_list_is_cut_and_says_so(self):
-        self.answers = {"list_agents": [found(*(row(f"agent-{n:04}", f"Agent {n}", device="Goblin") for n in range(20)), note="4 finished ones are left out.")]}
+        self.answers = {"list_agents": [found(*(row(f"agent-{n:04}", f"Agent {n}", device="Laptop") for n in range(20)), note="4 finished ones are left out.")]}
         result = await self.side.do("search", {"kind": "agent", "offset": 10})
         self.assertEqual((len(result["rows"]), result["next_offset"]), (8, 18))
         self.assertEqual(result["note"], "2 more not shown. Ask again with offset 18. 4 finished ones are left out.")
-        self.assertEqual((result["project"], result["device"]), ("Garden", "Goblin"))
+        self.assertEqual((result["project"], result["device"]), ("Garden", "Laptop"))
         self.assertEqual(result["rows"][0], {"id": "agent-0000", "name": "Agent 0"})
 
     async def test_a_note_about_the_rest_is_replaced(self):
@@ -260,7 +260,7 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         def page(first, last, **more): return {**found(*(row(f"agent-{n:04}", f"Agent {n}", workspace="w", task="t") for n in range(first, last))), "total": 45, **more}
         self.answers = {"list_agents": [page(0, 20, next_offset=20, note="25 more not shown. Ask again with offset 20."), page(20, 40, next_offset=40), page(40, 45)]}
         self.side.whole = True
-        result = await self.side.do("search", {"kind": "agent", "place": "Goblin"})
+        result = await self.side.do("search", {"kind": "agent", "place": "Laptop"})
         self.assertEqual((len(result["rows"]), result["next_offset"], result["whole"]), (40, 40, True))
         self.assertEqual(result["rows"][39], {"id": "agent-0039", "name": "Agent 39"})
         self.answers["list_agents"] = [page(20, 40, next_offset=40, note="5 more"), page(40, 45, note="Attic is offline.")]
@@ -282,8 +282,8 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_projects_agent_is_found_however_it_is_called(self):
         agent = "Project agent for Orchard"
         for name, meant in (("Orchard", agent), ("Orchard's agent", agent), ("Orchards agent", agent), ("the agent for Orchard", agent), ("the project agent on Orchard", agent),
-                            ("Orchard project agent", agent), ("Orchard's project agent on the Beast", agent + " on Beast"),
-                            ("agent for the Orchard project on Beast", agent + " on Beast"), ("Orchard on Beast", agent + " on Beast")):
+                            ("Orchard project agent", agent), ("Orchard's project agent on the Tower", agent + " on Tower"),
+                            ("agent for the Orchard project on Tower", agent + " on Tower"), ("Orchard on Tower", agent + " on Tower")):
             with self.subTest(name=name):
                 self.answers = {tool: [no_match(), {"status": "looked_up"}] for tool in ("recent_messages", "send_instruction")}
                 await self.check("read", {"name": name, "what": "messages"}, ("recent_messages", {"agent": name}), ("recent_messages", {"agent": meant}))
@@ -292,8 +292,8 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_project_whose_agent_a_sentence_is_about(self):
         self.side.places += [{"kind": "project", "name": name} for name in ("Pear", "Pear Tree")]
-        for words, meant in (("What did Pear's agent say?", "Pear"), ("Tell pears agent on the Beast to go on.", "Pear on Beast"), ("What did the project agent for Pear say?", "Pear"), ("Tell the Pear agent to go on.", "Pear"),
-                             ("Tell the agent on Pear Tree to go on.", "Pear Tree"), ("Ask Pear's agent on the Beast if it is done.", "Pear on Beast"),
+        for words, meant in (("What did Pear's agent say?", "Pear"), ("Tell pears agent on the Tower to go on.", "Pear on Tower"), ("What did the project agent for Pear say?", "Pear"), ("Tell the Pear agent to go on.", "Pear"),
+                             ("Tell the agent on Pear Tree to go on.", "Pear Tree"), ("Ask Pear's agent on the Tower if it is done.", "Pear on Tower"),
                              ("What is Pear about?", None), ("Tell Pear's agent and Orchard's agent to stop.", None), ("What did the agent say?", None)):
             with self.subTest(words): self.assertEqual(self.side.project_agent_in(words), meant and f"Project agent for {meant}")
 
@@ -313,18 +313,18 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
 
     # Several with the same name
     async def test_the_one_in_the_open_project_counts_for_looking_up_only(self):
-        both = {"error": "ambiguous", "choices": [row("agent-1", "Finder"), row("agent-2", "Finder", project="Orchard", environment="Work", device="Beast")]}
-        here = found({"id": "project-1", "name": "Orchard", "environment": "Work", "device": "Beast"})
+        both = {"error": "ambiguous", "choices": [row("agent-1", "Finder"), row("agent-2", "Finder", project="Orchard", environment="Work", device="Tower")]}
+        here = found({"id": "project-1", "name": "Orchard", "environment": "Work", "device": "Tower"})
         self.answers = {"recent_messages": [both, {"status": "looked_up"}], "status": [here], "send_instruction": [both]}
         result = await self.check("read", {"name": "Finder", "what": "messages"}, ("recent_messages", {"agent": "Finder"}), ("status", {"name": "this project"}),
                                   ("recent_messages", {"agent": "agent-2"}))
-        self.assertEqual((result["name"], result["device"]), ("Finder", "Beast"))
+        self.assertEqual((result["name"], result["device"]), ("Finder", "Tower"))
         result = await self.check("send_message", {"agent": "Finder", "message": "Go"}, ("send_instruction", {"agent": "Finder", "text": "Go"}))
         self.assertEqual(result["error"], "ambiguous")
 
     async def test_the_open_project_settles_nothing_if_none_or_two_are_in_it(self):
         two = {"error": "ambiguous", "choices": [row("agent-1", "Finder"), row("agent-2", "Finder"), row("agent-3", "Finder", project="Plum")]}
-        for project, device in (("Garden", "Goblin"), ("Orchard", "Beast")):
+        for project, device in (("Garden", "Laptop"), ("Orchard", "Tower")):
             with self.subTest(project=project):
                 self.answers = {"recent_messages": [two], "status": [found({"id": "project-1", "name": project, "environment": project, "device": device})]}
                 result = await self.check("read", {"name": "Finder", "what": "messages"}, ("recent_messages", {"agent": "Finder"}), ("status", {"name": "this project"}))

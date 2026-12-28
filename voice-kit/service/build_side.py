@@ -360,7 +360,7 @@ class Side:
         return found.pop() if len(found) == 1 else None
 
     def device_after(self, words):
-        """ " on goblin", if that is what comes next."""
+        """ " on laptop", if that is what comes next."""
         devices = (folded(place["name"]) for place in self.places if place["kind"] == "device")
         return next((f" on {device}" for device in devices if re.match(rf" (?:on|in|at) (?:the )?{re.escape(re.sub('^the ', '', device))}\b", words)), "")
 
@@ -410,7 +410,7 @@ class Side:
         return {found["kind"]: found["name"]}
 
     def where(self, name, within):
-        """The places that a lookup is limited to: "Garden" is one of them, and "Garden on Goblin" is two."""
+        """The places that a lookup is limited to: "Garden" is one of them, and "Garden on Laptop" is two."""
         if not name or not within or EVERYWHERE.fullmatch(folded(name)):
             return {}
         parts = WITH_PLACE.fullmatch(name)

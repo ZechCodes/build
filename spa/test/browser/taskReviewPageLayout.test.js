@@ -91,6 +91,40 @@ async function mountReviewTask(page, basePath, legacy = false, status = "open") 
   await page.waitForSelector(`[data-review-path="${path}"]`);
 }
 
+async function assertReviewLayout(page, phone) {
+  const header = page.locator(".task-review-header");
+  const controls = header.locator("[data-review-snapshot], [data-review-reviewer], [data-review-verdict]:visible, [data-review-more] > summary");
+  const centres = await controls.evaluateAll(nodes => nodes.map(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.y + rect.height / 2;
+  }));
+  expect(Math.max(...centres) - Math.min(...centres)).toBeLessThan(phone ? 54 : 3);
+  const tabs = page.locator(".task-review-views");
+  const background = (name) => tabs.getByRole("button", { name }).evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(await background("Changes")).not.toBe(await background("Files"));
+  const line = page.getByRole("button", { name: "Comment on new line 1" });
+  const gutter = await line.evaluate(el => ({
+    border: getComputedStyle(el).borderWidth,
+    font: getComputedStyle(el).fontFamily,
+    code: getComputedStyle(el.closest("tr").querySelector(".code")).fontFamily,
+    height: el.getBoundingClientRect().height,
+  }));
+  expect(gutter.border).toBe("0px");
+  expect(gutter.font).toBe(gutter.code);
+  expect(gutter.height).toBeGreaterThanOrEqual(phone ? 32 : 24);
+  const marker = () => line.evaluate(el => getComputedStyle(el, "::before").opacity);
+  expect(await marker()).toBe("0");
+  await line.hover();
+  expect(await marker()).toBe("1");
+  await page.mouse.move(0, 0);
+  await page.getByRole("button", { name: "Comment on old line 1" }).focus();
+  await page.keyboard.press("Tab");
+  expect(await marker()).toBe("1");
+  await page.keyboard.press("Enter");
+  await page.locator("[data-review-inline-composer] textarea").waitFor();
+  await page.locator("[data-review-composer-close]").click();
+}
+
 async function assertNoOverflow(page) {
   const size = await page.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.scrollWidth }));
   expect(size.page, JSON.stringify(size)).toBeLessThanOrEqual(size.viewport + 1);
@@ -110,15 +144,17 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       expect(await page.locator(".task-review-title").textContent()).toContain("Make review navigation useful");
       const bar = page.locator("[data-task-comment-bar]");
       await bar.locator("[data-task-composer]").waitFor();
-      const primary = bar.getByRole("button", { name: "Approve", exact: true });
-      await primary.waitFor();
+      const primary = page.getByRole("button", { name: "Approve", exact: true });
+      await page.locator('[data-task-comment-review]:not([hidden])').waitFor({ state: "attached" });
+      expect(await primary.count()).toBe(1);
+      expect(await bar.getByRole("button", { name: "Approve" }).count()).toBe(phone ? 1 : 0);
       const headerApprove = page.locator('.task-review-header [data-review-verdict="approve"]');
       expect(await primary.isEnabled()).toBe(await headerApprove.isEnabled());
       await primary.click();
       const confirmation = page.locator("#confirm-scrim");
       await confirmation.getByRole("button", { name: "Approve", exact: true }).waitFor();
       expect(await headerApprove.isDisabled()).toBe(true);
-      expect(await primary.isDisabled()).toBe(true);
+      expect(await primary.first().isDisabled()).toBe(true);
       await confirmation.locator("[data-confirm-cancel]").click();
       await confirmation.waitFor({ state: "detached" });
       expect(await page.locator(".task-review-comments [data-review-pending]").count()).toBe(1);
@@ -147,6 +183,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       const expansion = page.locator(`[data-review-path="${path}"] [data-review-expand]`);
       if (await expansion.getAttribute("aria-expanded") === "false") await expansion.click();
       await page.waitForSelector('tr[data-side="new"]');
+      await assertReviewLayout(page, phone);
       await assertNoOverflow(page);
       await captureLayout(page, `review-page-all-${label}.png`);
 

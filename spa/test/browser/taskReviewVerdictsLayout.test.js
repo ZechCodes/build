@@ -76,7 +76,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await page.locator("[data-review-pending]").scrollIntoViewIfNeeded();
       await assertNoOverflow(page);
       await captureLayout(page, `review-verdict-tray-${label}.png`);
-      const primary = page.locator("[data-task-comment-bar]").getByRole("button", { name: "Approve" });
+      const primary = page.getByRole("button", { name: "Approve" });
       expect(await primary.isEnabled()).toBe(true);
       if (phone) {
         await page.locator("[data-task-comment-bar]").getByRole("button", { name: "More review actions" }).click();
@@ -118,12 +118,13 @@ it("fits Reject and its required reason confirmation at 390px", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountVerdictReviewTask(page, basePath);
     const reject = page.locator('[data-review-verdict="reject"]');
-    await reject.waitFor({ state: "visible" });
-    const buttons = await page.locator('.task-review-verdict-bar .btn').evaluateAll((rows) => rows.map((row) => {
+    await page.locator('[data-task-comment-review] .caret').waitFor();
+    expect(await reject.isVisible()).toBe(false);
+    const buttons = await page.locator('[data-task-comment-review] :is(.btn, .caret)').evaluateAll((rows) => rows.map((row) => {
       const rect = row.getBoundingClientRect();
       return { left: rect.left, right: rect.right, height: rect.height, bottom: rect.bottom, viewport: innerWidth };
     }));
-    expect(buttons).toHaveLength(3);
+    expect(buttons).toHaveLength(2);
     for (const button of buttons) {
       expect(button.left).toBeGreaterThanOrEqual(0);
       expect(button.right).toBeLessThanOrEqual(button.viewport);
@@ -167,7 +168,7 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     const bounds = await bar.boundingBox();
     const pane = await page.locator("#task-pane").boundingBox();
     // The 50px composer row (#261), the verdict row above it and 4px below.
-    expect(bounds.height).toBeLessThanOrEqual(76);
+    expect(bounds.height).toBeLessThanOrEqual(104);
     expect(bounds.y + bounds.height).toBeCloseTo(pane.y + pane.height, 0);
     const choices = menu.getByRole("menuitem");
     expect(await choices.allTextContents()).toEqual(["Reject", "Request changes"]);

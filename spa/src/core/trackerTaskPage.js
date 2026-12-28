@@ -97,7 +97,7 @@ import { trackDraftInput } from "./draftEdits.js";
 import { createTaskTimelineVisit, createTaskViewportRead, unreadJumpBelow, taskReadingViewport, taskTimelineLandingTop, taskTimelineLandingSpace, clearTaskTimelineLanding } from "./taskTimelineReading.js";
 import { mountTaskCommentBar } from "./taskCommentBar.js";
 import { mountTaskVoice } from "./taskVoice.js";
-import { mountTaskCommentReviewActions } from "./taskCommentReviewActions.js";
+import { createReviewConversation } from "./taskReviewConversation.js";
 import { mountNewMessagesPill } from "./newMessagesPill.js";
 import { scrollWithin } from "./scrollWithin.js";
 import { createTaskBodyWrites } from "./taskBodyWrites.js";
@@ -430,7 +430,6 @@ export function mountTaskPage(host, options) {
    *  caret, and the height of every picture in it, with it (#153). */
   const held = { main: new Map(), body: new Map(), timeline: new Map() };
   let commentBar = null;
-  let commentReviewActions = null;
   /** Whether the host holds the task page's frame, or something else (the
    *  missing notice, or nothing yet). */
   let framed = false;
@@ -461,7 +460,12 @@ export function mountTaskPage(host, options) {
     field.scrollTop = snapshot.scrollTop;
   };
 
+  const conversation = createReviewConversation({
+    host, deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId,
+    callRpc: options.callRpc, onChange: () => paint(),
+  });
   const pageContext = () => ({
+    conversation: conversation.read(state.review, [...state.anchorRows, ...state.rows], state.reviewSupport),
     route: options.route,
     columns: state.columns,
     agentLabels: agentLabels(groups()),
@@ -512,8 +516,6 @@ export function mountTaskPage(host, options) {
     header.dispose();
     headerScroll.unmount();
     bodyDisclosure.dispose();
-    commentReviewActions?.dispose();
-    commentReviewActions = null;
     leaveVoice();
     alertPanel.dispose();
     commentBar?.dispose();
@@ -554,7 +556,6 @@ export function mountTaskPage(host, options) {
       syncCommentStatus = mountTaskCommentStatus(field, state, {
         readOnly: archiveView.readOnly, reviewSupport: () => state.reviewSupport, openStatus: header.openStatus, refresh,
       });
-      commentReviewActions = mountTaskCommentReviewActions(host, bar.querySelector("[data-task-comment-review]"));
       wireComposer();
     }
     reads.mark();
@@ -565,6 +566,7 @@ export function mountTaskPage(host, options) {
     const main = host.querySelector(".task-page-main");
     const width = main.getBoundingClientRect().width;
     continuingReviewComments = host.scrollTop > 0 || composerOwnsPlace();
+    headerScroll.unmount();
     migrateReviewComments(main);
     page.classList.add("review-task-template");
     if (continuingReviewComments) {
@@ -732,7 +734,8 @@ export function mountTaskPage(host, options) {
     syncHeaderTitles(head, state.task.title);
     patchInnerHtml(head.querySelector("[data-task-head-work]"), taskHeadWorkHtml(state.task, context));
     header.sync(state.task, context);
-    if (mounted) headerScroll.mount(head);
+    if (reviewTemplate) head.querySelector(".task-page-title").dataset.number = "#" + state.task.number;
+    else if (mounted) headerScroll.mount(head);
   }
 
   function syncHeaderTitles(head, value) {
@@ -1567,7 +1570,7 @@ export function mountTaskPage(host, options) {
     reviewPage = mountTaskReviewPage(host.querySelector('[data-task-review]'), {
       ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate,
       initialView: continuingReviewComments || state.commentId ? "comments" : null,
-      feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
+      task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
       generationOf: () => deviceSession(state.deviceId),
       keepReadingPlace: paintReviewKeepingPlace,
     });
@@ -1575,7 +1578,6 @@ export function mountTaskPage(host, options) {
 
   function syncCommentBar() {
     timelineNavigation.sync();
-    commentReviewActions?.sync();
     commentBar?.sync();
   }
 
@@ -1721,6 +1723,7 @@ export function mountTaskPage(host, options) {
       bodySecrets.dispose();
       secretComment.dispose();
       releaseSyncTask();
+      conversation.dispose();
       stopPreview();
       openingHistory.dispose();
       replyNavigation.dispose();
@@ -1760,7 +1763,6 @@ export function mountTaskPage(host, options) {
       host.classList.remove("task-opening-position");
       clearTaskTimelineLanding(host);
       timelineNavigation.dispose();
-      commentReviewActions?.dispose();
       leaveVoice();
       alertPanel.dispose();
       commentBar?.dispose();

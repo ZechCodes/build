@@ -464,20 +464,17 @@ it.each([false, true])("opens on the cached unread boundary and handles earlier 
   });
 }, 30_000);
 
-it.each([true, false])("opens Changes first on a phone and lands when Comments is selected (unread=%s)", async (unread) => {
+it.each([true, false])("opens Conversation first on a phone and lands in the timeline (unread=%s)", async (unread) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
     await page.bringToFront();
     await page.evaluate(seedTask, { unread, review: reviewFixture.result.review });
     await page.evaluate(acknowledgeTaskRead);
-    await page.evaluate(startCachedShell, taskHash);
-    await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
-    expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
-    await frames(page);
-    expect(await page.evaluate(() => window.__taskReads)).toEqual([]);
     await observeTaskFrames(page);
-    await page.locator('button[data-review-view="comments"]').tap();
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator('[data-review-view="comments"][aria-pressed="true"]').waitFor();
+    expect(await page.locator("#comment-tc-30").isVisible()).toBe(true);
     expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
     if (unread) await page.waitForFunction(() => window.__taskReads.length > 0);
     await growImage(page, basePath, unread);

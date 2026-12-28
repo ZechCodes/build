@@ -52,7 +52,7 @@ export function taskReadingViewport(host) {
 }
 
 function readingTop(host, paneTop) {
-  const header = host.querySelector(".task-page-head")?.getBoundingClientRect();
+  const header = (host.querySelector(".review-task-template .task-review-views") || host.querySelector(".task-page-head"))?.getBoundingClientRect();
   return Math.max(paneTop + host.clientTop, header?.bottom ?? paneTop);
 }
 

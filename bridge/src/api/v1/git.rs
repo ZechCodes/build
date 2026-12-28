@@ -363,12 +363,40 @@ pub struct FsCreateDirectoryParams {
     pub name: String,
 }
 
+/// A composer names an owner, never a filesystem path. The bridge resolves
+/// the same destination and generation as tasks.attach or thread.attach.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum AttachmentTarget {
+    Task {
+        project_id: String,
+    },
+    Thread {
+        entity_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conversation_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+    },
+}
+
 /// Reserve a destination and stage bytes without publishing a partial file.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct FsUploadBeginParams {
     #[serde(flatten)]
     pub scope: SourceScopeParams,
-    pub parent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<AttachmentTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_public_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_signature: Option<String>,
     pub name: String,
     /// Exact decoded byte count expected when the upload finishes.
     pub size: u64,
@@ -846,6 +874,10 @@ pub struct FsUploadBeginResult {
     pub path: String,
     /// The largest decoded chunk the caller may send (4 MiB).
     pub chunk_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed: Option<FsUploadFinishResult>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -858,6 +890,10 @@ pub struct FsUploadChunkResult {
 pub struct FsUploadFinishResult {
     pub path: String,
     pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

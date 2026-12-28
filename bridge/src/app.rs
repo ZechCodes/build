@@ -535,6 +535,7 @@ pub struct AppState {
     term_shell: String,
     streams: HashMap<String, StreamState>,
     uploads: HashMap<String, self::fs::uploads::Upload>,
+    upload_receipts: std::collections::VecDeque<self::fs::uploads::Receipt>,
     /// Every live PTY the daemon owns — human shells and agent sessions — keyed
     /// by (canonical worktree root, tab id). One
     /// registry over one id space: there is no second place a terminal can be,
@@ -1033,6 +1034,7 @@ impl AppState {
             term_shell: resolve_term_shell(),
             streams: HashMap::new(),
             uploads: HashMap::new(),
+            upload_receipts: Default::default(),
             session_registry,
             delivery_queue: Default::default(),
             watch_agent_filed_tasks: false,

@@ -37,6 +37,36 @@
         "path": "assets/sample.bin",
         "chunk_bytes": 4194304
       }
+    },
+    {
+      "params": {
+        "attachment": {
+          "project_id": "proj-1"
+        },
+        "name": "clip.mp4",
+        "size": 1073741824
+      },
+      "result": {
+        "upload_id": "upload-9",
+        "path": "clip.mp4",
+        "chunk_bytes": 4194304
+      }
+    },
+    {
+      "params": {
+        "attachment": {
+          "entity_id": "run-1",
+          "agent_id": "agent-1",
+          "thread_id": "thread-1"
+        },
+        "name": "clip.mp4",
+        "size": 1073741824
+      },
+      "result": {
+        "upload_id": "upload-10",
+        "path": "clip.mp4",
+        "chunk_bytes": 4194304
+      }
     }
   ],
   "project_source_path": {
@@ -46,5 +76,10 @@
       "source_path"
     ],
     "refused_with": "conflict"
+  },
+  "large_uploads": {
+    "since": "3.83.0",
+    "capability": "fs.largeUploads",
+    "max_bytes": 1073741824
   }
 }

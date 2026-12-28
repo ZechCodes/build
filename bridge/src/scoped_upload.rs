@@ -9,6 +9,14 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+mod space;
+pub(crate) use space::check_space;
+pub(crate) const MAX_UPLOAD_BYTES: u64 = 1 << 30;
+
+pub(crate) fn is_staging_name(name: &str) -> bool {
+    CString::new(name).is_ok_and(|name| staging_id(&name).is_some())
+}
+
 pub(crate) struct Destination {
     directory: File,
     /// Where `directory` was opened, for the upload's ownership marker.
@@ -124,7 +132,7 @@ impl Destination {
             libc::openat(
                 self.directory.as_raw_fd(),
                 temp_name.as_ptr(),
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+                libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC | libc::O_NOFOLLOW,
                 0o600,
             )
         };
@@ -140,6 +148,7 @@ impl Destination {
             file,
             replace,
             marker,
+            space: None,
         };
         let created = stat_file(&staged.file)
             .ok_or_else(|| ApiError::internal("cannot inspect upload file"))?;
@@ -162,9 +171,57 @@ pub(crate) struct StagedFile {
     replace: bool,
     /// Dropped after the staging name is settled, which removes the marker.
     marker: Marker,
+    space: Option<space::Reservation>,
 }
 
 impl StagedFile {
+    /// Probe the empty pair at admission. A successful probe lets both copies
+    /// share extents at finish while keeping later edits independent.
+    pub(crate) fn mirror(&self, copy: &mut StagedFile, size: u64) -> Result<bool, ApiError> {
+        #[cfg(target_os = "linux")]
+        {
+            match rustix::fs::ioctl_ficlone(&copy.file, &self.file) {
+                Ok(()) => Ok(true),
+                Err(_) if size == 0 => Ok(false),
+                Err(error) => Err(ApiError::unavailable(format!(
+                    "Cannot clone attachment into the checkout: {error}"
+                ))),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (copy, size);
+            Ok(false)
+        }
+    }
+
+    pub(crate) fn reserve(&mut self, size: u64) -> Result<(), ApiError> {
+        self.space = Some(space::Reservation::new(&self.destination.directory, size)?);
+        Ok(())
+    }
+
+    pub(crate) fn sync(&self) -> Result<(), ApiError> {
+        self.file
+            .sync_all()
+            .map_err(|error| ApiError::internal(format!("cannot sync upload: {error}")))
+    }
+
+    /// Attachments acquire their content-addressed leaf only after the final chunk.
+    pub(crate) fn set_name(&mut self, name: &str) -> Result<(), ApiError> {
+        let leaf = plain_component(name)?;
+        if staging_id(&leaf).is_some() {
+            return Err(ApiError::invalid_params(
+                "name is reserved for upload staging",
+            ));
+        }
+        self.destination.name = leaf;
+        self.destination.path = Path::new(&self.destination.path)
+            .with_file_name(name)
+            .to_string_lossy()
+            .into_owned();
+        Ok(())
+    }
+
     pub(crate) fn finish(&mut self, size: u64) -> Result<String, ApiError> {
         if !entry_matches(&self.destination.directory, &self.temp_name, &self.file) {
             return Err(ApiError::invalid_params("upload staging file changed"));
@@ -176,9 +233,7 @@ impl StagedFile {
         if metadata.len() != size {
             return Err(ApiError::invalid_params("upload staging size changed"));
         }
-        self.file
-            .sync_all()
-            .map_err(|error| ApiError::internal(format!("cannot sync upload: {error}")))?;
+        self.sync()?;
         self.destination.check_target(self.replace)?;
         self.publish()?;
         self.destination.directory.sync_all().map_err(|error| {
@@ -242,7 +297,11 @@ impl StagedFile {
         self.file
             .seek(SeekFrom::Start(offset))
             .and_then(|_| self.file.write_all(bytes))
-            .map_err(|error| ApiError::internal(format!("cannot write upload chunk: {error}")))
+            .map_err(|error| ApiError::internal(format!("cannot write upload chunk: {error}")))?;
+        if let Some(space) = &mut self.space {
+            space.written(bytes.len() as u64);
+        }
+        Ok(())
     }
 }
 

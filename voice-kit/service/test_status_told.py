@@ -76,7 +76,7 @@ class StatusToldTest(unittest.TestCase):
                   (BULK, {"status": "unknown", "repeated": True}, "I'm not sure whether that was changed. The task list will show it."))
 
     def test_dorys_own_claims(self):
-        for sentence in ("I closed two tasks.", "I've marked it as done.", "All of them have been closed.", "They are now in review.", "I'll close all three tasks in Orchard.", "I will mark it as done."): self.assertTrue(CLAIM.search(sentence), sentence)
+        for sentence in ("I closed two tasks.", "Let me close them all.", "I've marked it as done.", "All of them have been closed.", "They are now in review.", "I'll close all three tasks in Orchard.", "I will mark it as done."): self.assertTrue(CLAIM.search(sentence), sentence)
         for sentence in ("Mira has two tasks in review.", "Should I close them?", "The window closed task is open.", "I'll close them if you say so.", "I'll look at the closed ones."): self.assertFalse(CLAIM.search(sentence), sentence)
 
 

@@ -45,6 +45,16 @@ class Sentences(unittest.TestCase):
         for words, given in CHANGES.items():
             with self.subTest(words): self.assertEqual(only(words), given)
 
+    def test_the_apostrophe_may_be_missing(self):
+        """Parakeet writes "Mira's", "Miras" and "Miras'"."""
+        for words, given in CHANGES.items():
+            for other in ("s", "s'"):
+                with self.subTest(said := words.replace("'s", other)): self.assertEqual(only(said), given)
+        self.assertIsNone(only("Close all of Miras tasks.", AGENTS | {"Miras"}))
+        self.assertIsNone(only("Close all of Miras' tasks.", AGENTS | {"Miras"}))
+        self.assertIn(("agent", "dock crew"), {one.unknown for one in G.unknown_names("close all of dock crews tasks", AGENTS, PROJECTS)})
+        self.assertFalse(G.unknown_names("close all of this tasks", AGENTS, PROJECTS))
+
     def test_an_added_word_changes_nothing_or_what_it_means(self):
         """Nobody has to have thought of the word: whatever isn't in the grammar ends the matter."""
         for words in CHANGES:
@@ -134,8 +144,8 @@ class GeneratedNames(unittest.TestCase):
         status = pick.choice(list(KINDS))
         meant["status"] = status or "unfinished"
         if kind == 2: return SAID[to].format(f"all {KINDS[status]}tasks{there}"), {**meant, "agent": "anyone"}
-        agent = pick.choice(agents)
-        return SAID[to].format(pick.choice([f"all of {agent}'s {KINDS[status]}tasks{there}", f"all {KINDS[status]}tasks for {agent}{there}"])), {**meant, "agent": agent}
+        agent, its = pick.choice(agents), pick.choice(["'s", "s"])
+        return SAID[to].format(pick.choice([f"all of {agent}{its} {KINDS[status]}tasks{there}", f"all {KINDS[status]}tasks for {agent}{there}"])), {**meant, "agent": agent}
 
     def test_nothing_else_than_what_the_sentence_was_made_of(self):
         pick, understood = random.Random(2040), 0

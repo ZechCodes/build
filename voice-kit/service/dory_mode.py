@@ -42,7 +42,7 @@ from settles import SETTLE, Settles
 from several import SHORTLY, Several
 from split_number import JoinsNumbers
 from status_change import StatusChange
-from status_told import CLAIM, part_of
+from status_told import CLAIM, PROMISE, part_of
 from status_words import asks
 from taken import goes_on, new_in
 from unclear import BOTH_TALKED, Unclear
@@ -942,10 +942,14 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if self.asks_for_message(r, sentence): return "asked_what"
         if self.unsettled(r, sentence): return "unsettled"
         if not self.did_change(r) and not r.by_app and D.claims(sentence) and (
-                D.wants_change(r.text) or asks(r.text) and CLAIM.search(sentence) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
+                D.wants_change(r.text) or self.of_a_status(r, sentence) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         if self.unclear.one_too_many(r, sentence): return "asked_again"
         if r.tried or r.corrected or r.by_app: return None
         return "gave_up" if D.GAVE_UP.search(sentence) or D.OFFERS.search(sentence) and self.side.other_project(sentence, r.text) else None
+
+    def of_a_status(self, r, sentence):
+        """Does it say that a task gets another status? This request changed none. What was changed before it may be told, unless that was the question."""
+        return bool(PROMISE.search(sentence)) or bool(CLAIM.search(sentence)) and (asks(r.text) or not self.last_change(r))
 
     def last_change(self, r):
         """What was sent or changed last before this request; None if that didn't work."""

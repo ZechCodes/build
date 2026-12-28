@@ -16,10 +16,11 @@ NO_TASK_OPEN = "I see no task open on your screen. Which task do you mean?"
 TO_DORY = re.compile(r"Ask which (\w+) they mean\b.*", re.S)   # What a reason of Build ends with if the user has to say more.
 TURNED_DOWN = {"declined": "All right, I haven't changed anything.", "denied": "I haven't changed anything, because voice isn't allowed to change the status of tasks."}
 NOT_SURE = "I'm not sure whether {what} changed. The task list will show it."
-# Dory says that tasks have got another status.
+# Dory says that tasks will get another status, or have got it.
+PROMISE = re.compile(r"\b(?:let me|I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |then |go ahead and )*(?:close|move|mark|cancel)\b(?!.* (?:if|when|once|unless|after) )", re.I)
 CLAIM = re.compile(r"^(?:closed|moved|marked)\b|\bI(?:['’]ve| have)?(?: just| now| already| also)* (?:closed|moved|marked|changed|set|put|cancell?ed|updated)\b"
                    r"|\b(?:has|have) (?:now |all |just |already )*been (?:closed|moved|marked|changed|set|cancell?ed|updated)\b|\b(?:is|are) now (?:closed|done|in|on)\b"
-                   r"|\b(?:I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |then |go ahead and )*(?:close|move|mark|cancel)\b(?!.* (?:if|when|once|unless|after) )", re.I)
+                   rf"|{PROMISE.pattern}", re.I)
 PART = re.compile(r"\b(agent|project|task)s?\b", re.I)
 
 

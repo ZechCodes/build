@@ -53,7 +53,8 @@ kinds    = | <kind> <kinds>
 kind     = <owner> | <known agent> | <known project> | unassigned {{agent=nobody}}
          | [in] review {{status=In review}} | [in] progress {{status=In progress}} | backlog {{status=Backlog}} | ready {{status=Ready}}
          | (open | unfinished) {{status=unfinished}} | (done | finished) {{status=Done}} | closed {{status=Closed}}
-owner    = (<agent> | <project>) ('s | ') | this project 's {{project=this project}}
+owner    = (<agent> | <project>) <'s> | this project 's {{project=this project}}
+'s       = 's ['] | '
 details  = | <detail> <details>
 detail   = <place> | <at> | that (is | are | 's) <state> | that (isn't | aren't) (done | finished) {{status=unfinished}}
          | (assigned to | for | of) <agent> | [that] <agent> (<has> | put <at>)
@@ -71,7 +72,7 @@ told     = <many> can [all] (be closed {{to=Closed}} | be (marked [as] | set to 
          | <agent> has finished everything <place> <pause> <them>
          | <agent> is finished <place> <pause> close all (their | its | his | her) tasks {{to=Closed}}
          | <many> (is | are) (good | fine) <pause> <them>
-         | clear out <project> 's backlog <pause> close everything in it {{to=Closed; status=Backlog}}
+         | clear out <project> <'s> backlog <pause> close everything in it {{to=Closed; status=Backlog}}
 pause    = . | , | : | ;
 
 place    = (in | on | from | for) <project> | (in | on | from | for) this project {{project=this project}} | here {{project=this project}}
@@ -114,7 +115,7 @@ class Meaning(NamedTuple):
 def rules(text):
     """The grammar as nested tuples: ("any", …), ("all", …), ("word", …), ("rule", …) and ("means", …)."""
     found = {}
-    for name, body in re.findall(r"^(\w[\w ]*?) *= (.*(?:\n +.*)*)", text, re.M):
+    for name, body in re.findall(r"^(['\w][\w ]*?) *= (.*(?:\n +.*)*)", text, re.M):
         parts = re.findall(r"<[^>]+>|\{[^}]*\}|[\[\]()|]|[^\s\[\]()|<>{}]+", body)
         found[name] = one_of(parts)
         assert not parts, f"{name}: {parts}"
@@ -139,6 +140,7 @@ def one_of(parts):
 
 RULES = rules(GRAMMAR)
 WORD = re.compile(r"'s\b|\d+(?:[.,]\d+)+|[^\W_]+(?:'(?!s\b)[^\W_]+)*|\S")
+PLURAL = re.compile(r"\w.*[^\Ws]s")
 ENDS = set(".!?:;…\"")                # No name or title goes on after these.
 # Build takes these for the task on screen or for a number, so voice asks which task has such a title.
 NO_TITLE = re.compile(r"#? ?\d+|this|(?:this|the current|the open) task|(?:task|agent|project)-\w+", re.I)
@@ -155,8 +157,11 @@ class Reading:
 
     def __init__(self, words, agents, projects, guessing=False):
         self.words, self.guessing = re.sub(r"(?<=\w)-(?=\w)", " ", words.replace("’", "'")), guessing
-        found = list(WORD.finditer(self.words))
-        self.marks, self.at = [one[0].lower() for one in found], [one.span() for one in found]
+        # Parakeet may leave out the apostrophe: "builders" is that word, or "builder" and "'s". `cut`: where such a word was taken apart.
+        found = [(one[0].lower(), *one.span()) for one in WORD.finditer(self.words)]
+        parts = [part for word, start, end in found for part in ([(word[:-1], start, end - 1, word), ("s", end - 1, end, word)] if PLURAL.fullmatch(word) else [(word, start, end, word)])]
+        self.marks, self.at, self.whole = [one[0] for one in parts], [one[1:3] for one in parts], [one[3] for one in parts]
+        self.cut = {at for at, one in enumerate(parts) if one[0] != one[3] and one[0] == "s"}
         self.names = {"agent": self.by_letters(agents), "project": self.by_letters(projects)}
         self.of = functools.cache(self.of)
 
@@ -181,7 +186,7 @@ class Reading:
     def of(self, rule, start):
         """Where this rule may end if it begins at `start`, each with what it means."""
         kind, what = rule
-        if kind == "word": return {(start + 1, ())} if self.marks[start:start + 1] == [what] else set()
+        if kind == "word": return {(end, ()) for end in self.word(what, start)}
         if kind == "means": return {(start, what)}
         if kind == "any": return {one for way in what for one in self.of(way, start)}
         if kind == "rule": return self.of(RULES[what], start) if what in RULES else set(self.named(what, start))
@@ -189,13 +194,19 @@ class Reading:
         for part in what: ends = {(end, both) for at, before in ends for end, after in self.of(part, at) if (both := joined(before, after)) is not None}
         return ends
 
+    def word(self, what, start):
+        if start in self.cut: return [start + 1] if what == "'s" else []
+        if start + 1 in self.cut and self.whole[start] == what: return [start + 2]
+        return [start + 1] if self.marks[start:start + 1] == [what] else []
+
     def named(self, what, start):
         """The places where a number, a title or a name that begins at `start` may end."""
+        if start in self.cut: return ()
         if "NUMBER" in what or what == "COUNT": return self.numbers(what, start)
         ends = range(start + 1, 1 + next((end for end in range(start, len(self.marks)) if self.marks[end] in ENDS), len(self.marks)))
         parts = [(end, self.words[self.at[start][0]:self.at[end - 1][1]]) for end in ends]
         if what == "TITLE": return ((end, (("which", "one") if NO_TITLE.fullmatch(said) else ("task", (said,)),)) for end, said in parts)
-        return ((end, meant) for end, said in parts[:NAME] for meant in self.called(what, said, self.marks[start:end]))
+        return ((end, meant) for end, said in parts[:2 * NAME] for meant in self.called(what, said, set(self.whole[start:end])))
 
     def numbers(self, what, start):
         if what == "ONE NUMBER":
@@ -203,11 +214,11 @@ class Reading:
                 if GROUPS.fullmatch(" ".join(self.marks[start:end])): yield end, (("task", (f"#{re.sub('oh?', '0', ''.join(self.marks[start:end]))}",)),)
         if self.marks[start:start + 1] and self.marks[start].isdecimal(): yield start + 1, () if what == "COUNT" else (("task", (f"#{int(self.marks[start])}",)),)
 
-    def called(self, what, said, marks):
+    def called(self, what, said, words):
         """Who or what these words may name."""
         kind = "agent" if what in ("AGENT", "KNOWN AGENT") else "project"
         for name in self.names[kind].get(squeezed(said), ()): yield ("agent", f"Project agent for {name}") if what == "PROJECT'S AGENT" else (kind, name),
-        if self.guessing and what in ("AGENT", "PROJECT") and len(marks) <= 4 and not NO_NAME & set(marks): yield ("unknown", (kind, said)), (kind, said)
+        if self.guessing and what in ("AGENT", "PROJECT") and len(words) <= 4 and not NO_NAME & words: yield ("unknown", (kind, said)), (kind, said)
 
 
 def joined(before, after):

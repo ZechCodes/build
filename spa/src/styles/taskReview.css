@@ -107,7 +107,8 @@
 .task-review-commit > span { font-size: 12px; color: var(--secondary); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
 .task-review-range[aria-pressed="true"], .task-review-commit[aria-pressed="true"] { background: var(--accent-soft, var(--hover)); box-shadow: inset 2px 0 var(--accent); }
 .task-review-range:hover, .task-review-commit:hover { background: var(--hover); }
-.task-review-phone-commits, .task-review-sheet-close, .task-review-comments-tab { display: none; }
+.task-review-phone-commits, .task-review-sheet-close { display: none; }
+.task-review-comments-tab { display: none; align-items: center; justify-content: center; gap: 4px; }
 .task-review-views { display: flex; gap: 4px; margin-bottom: 12px; }
 .task-review-views .btn { font-size: 13px; padding: 7px 12px; color: var(--secondary); border-color: transparent; }
 .task-review-views .btn[aria-pressed="true"], .task-review-views .btn[aria-pressed="true"]:hover {

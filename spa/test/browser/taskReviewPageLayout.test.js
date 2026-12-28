@@ -103,6 +103,17 @@ async function assertReviewLayout(page, phone) {
   }));
   expect(Math.max(...centres) - Math.min(...centres)).toBeLessThan(phone ? 54 : 3);
   const tabs = page.locator(".task-review-views");
+  if (phone) {
+    const labelCentres = await tabs.locator("button:visible").evaluateAll(buttons => buttons.map(button => {
+      // Measure the label itself, excluding the pending count and button padding.
+      const range = document.createRange();
+      range.selectNodeContents(button.firstChild);
+      const rect = range.getBoundingClientRect();
+      return rect.y + rect.height / 2;
+    }));
+    expect(labelCentres).toHaveLength(3);
+    expect(Math.max(...labelCentres) - Math.min(...labelCentres)).toBeLessThanOrEqual(1);
+  }
   const background = (name) => tabs.getByRole("button", { name }).evaluate(el => getComputedStyle(el).backgroundColor);
   expect(await background("Changes")).not.toBe(await background("Files"));
   const line = page.getByRole("button", { name: "Comment on new line 1" });

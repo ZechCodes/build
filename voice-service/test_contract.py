@@ -25,12 +25,36 @@ class VoiceContract(unittest.TestCase):
         for vector in vectors:
             with self.subTest(vector=vector["name"]):
                 if "reject" not in vector:
-                    self.contract.trace(vector["steps"], vector["setup"])
+                    state = self.contract.trace(vector["steps"], vector["setup"])
+                    if "observe" in vector:
+                        expected = vector["observe"]
+                        self.assertEqual(
+                            state.overflow_turns, expected["overflow_turns"]
+                        )
+                        self.assertEqual(
+                            state.forwarded,
+                            list(map(tuple, expected["forwarded_audio"])),
+                        )
                     continue
                 with self.assertRaises(ContractError) as result:
                     self.contract.trace(vector["steps"], vector["setup"])
                 self.assertEqual(result.exception.kind, vector["reject"]["kind"])
                 self.assertEqual(result.exception.step, vector["reject"]["step"])
+
+    def test_duplicate_overflow_is_inert(self):
+        vector = next(
+            v
+            for v in self.contract.vectors
+            if v["name"] == "round_overflow_after_final"
+        )
+        steps = vector["steps"]
+        report = next(
+            i for i, step in enumerate(steps) if step["event"]["type"] == "error"
+        )
+        repeated = [*steps[:report], steps[report], *steps[report:]]
+        state = self.contract.trace(repeated, vector["setup"])
+        self.assertEqual(state.overflow_turns, [1])
+        self.assertEqual(state.forwarded, [(2, 0)])
 
     def test_transport_bodies(self):
         for vector in read_json(ROOT / "transport.json")["readiness"]:

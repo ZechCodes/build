@@ -236,6 +236,7 @@ class Trace:
         self.calls = {}
         self.pending = set()
         self.forwarded = []
+        self.overflow_turns = []
         self.closed = False
 
     def negotiate(self, event):
@@ -373,16 +374,20 @@ class Trace:
                     self.responses[turn].retired = True
 
     def retire(self, event):
+        self.response(event).retired = True
+
+    def overflow(self, event):
+        turn = event["turn"]
         response = self.response(event)
-        if event["type"] == "error":
-            require(
-                "tools" in self.features
-                and not response.retired
-                and (not response.done or response.calls & self.pending),
-                "round error outside tool round",
-            )
-            response.done = True
+        require(
+            "tools" in self.features and response.calls,
+            "round error outside tool round",
+        )
+        if response.retired or turn != self.turn:
+            return
+        response.done = True
         response.retired = True
+        self.overflow_turns.append(turn)
 
     def call(self, event):
         response = self.active(event)
@@ -452,7 +457,7 @@ HANDLERS = {
     "tools.cancel": Trace.withdraw,
     "session.context": Trace.receive_context,
     "announcement": Trace.announcement,
-    "error": Trace.retire,
+    "error": Trace.overflow,
 }
 
 

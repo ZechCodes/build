@@ -5,13 +5,13 @@
   "license": "Apache-2.0",
   "sha256": {
     "LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-    "README.md": "2fd14204324265d97ee5ab0721740c45d077bc4ebaaba1ca3054d8585790add4",
-    "VECTORS.md": "bca3c797dce2d9a4ea7b091903d437660d332c4d5a004208e4dea0887b0a4eb4",
+    "README.md": "83b7cf31b151a4a2747ce7da1957581f924d5c3d45dbb1f7d3108a6b8b39def9",
+    "VECTORS.md": "14c09ba07987b25cd0e2dd198f5f3dabed8bf96332ddef18085cd4e726e5d0f7",
     "messages.schema.json": "3addb71501580c8fb60d86e44d862aab80be97e03387831e8b0fef07f31428f5",
     "readiness.schema.json": "c813e04ea80c29d511143fc8a4348fd8d9b8e1b5750eb3164626594417822dc4",
-    "test_contract.py": "97dd8800349c06f9b88365ee11b7447ebcaa0f91a4980c6ad2706dc7cb591eaa",
+    "test_contract.py": "b352c7c89d36b1f45f9772dbfcb6866abf91b20cc7a625ce1657ba6669b7c310",
     "transport.json": "c15ebff24672d75a5a69b29ea4aeb30295bb90d3be56b79103cdb7bde65962d7",
-    "validate.py": "795d5df2d20025cfb04c179a116775fedbe73f4378acd442e3f1747c8e3b0920",
-    "vectors.json": "0aa2937a76cd02cf4f8122e140c2439c25f937bf1610481d2cc6d6e4b7435413"
+    "validate.py": "b9f3e7710abff0a3b3217aa7499d135e68dd323b36cce7ce3df1a0b6485dd1c9",
+    "vectors.json": "9b6a57656ff57a0ad81983d9e06814bb2ae8e9d89ed395e697095f5b805a1b5e"
   }
 }

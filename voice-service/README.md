@@ -26,12 +26,12 @@ root. This example registers a loopback listener.
 ```
 
 The ID matches `[a-z][a-z0-9_-]{0,31}` and `legacy` is reserved. The name is 1–64 ASCII letters,
-digits, spaces, dots, dashes or underscores after trimming. The directory is owner-only (0700)
-and files are regular, single-link, effective-UID-owned, 0600 or 0400, at most 4,096 bytes.
+digits, spaces, dots, dashes or underscores and must already be trimmed. The directory is
+owner-only (0700) and files are regular, single-link, effective-UID-owned, 0600 or 0400, at most 4,096 bytes.
 Symlinks, unknown or duplicate fields, other endpoint types and null endpoints are refused.
-Build allows 32 directory registrations and scans at most 128 directory entries excluding dot
-entries. Each registration identifies one configured service. Select it explicitly in Build and
-press Start to start a conversation.
+Build allows 32 directory registrations and scans at most 128 directory entries. Only `.` and
+`..` are excluded from the entry count. Each registration identifies one configured service.
+Select it explicitly in Build and press Start to start a conversation.
 
 | Listener | Request Host |
 | --- | --- |
@@ -278,11 +278,17 @@ on this API.
 
 ## Failures and compatibility
 
-With `tools` selected, S MAY send `error {code:"results_too_long",turn}` during generation or
-while the round has outstanding results. It seals and retires that round in place of done if it was open.
-If done already arrived, retire the outstanding work without emitting another done. B retains
-other rounds and the session, signals the app and settles retired calls as appropriate. Only
-the service can send this error.
+With `tools` selected, S may send `error {code:"results_too_long",turn}` once for its latest
+non-retired turn that has made at least one call. S can detect the limit during generation,
+while waiting for results, or while processing the final result after done. The reporting
+window ends when S starts the next response or the round retires.
+
+An accepted report seals and retires only the named round. It replaces done if generation is
+open. If done already arrived, send no second done. B signals the app once and settles any
+outstanding calls as appropriate. Neither those settlements nor a repeated report can cause
+a continuation of the retired round. A report naming a known retired or superseded tool round
+is inert, including when a newer round is already running. Keep the session open for fresh input.
+Only S can send this error.
 
 Either side may send `error {code}` with one of the following terminal codes and then close.
 Keep error frames and close reasons free of payloads and raw exception text.

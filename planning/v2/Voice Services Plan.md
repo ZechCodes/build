@@ -169,8 +169,9 @@ stay with the app-to-bridge contract.
 - A cut trims playback history to the rendered sample prefix and preserves accepted calls.
   Hold retires all open calls and response cancel retires its own round. Late settlements are
   tied to their original call and turn. They cannot reopen retired work.
-- Only the service can report `results_too_long` for a round. Opaque local debug IDs require
-  selection and explicit opt-in. v1 sends no transcript or approval events.
+- Only the service can report `results_too_long`. It can report after the final result until it
+  starts a newer turn or the round retires. Opaque local debug IDs require selection and
+  explicit opt-in. v1 sends no transcript or approval events.
 
 See the [vector conventions and checker scenarios](../../voice-service/VECTORS.md) for exact
 comparisons, runtime IDs, sample units and the limits of a standalone conformance result.

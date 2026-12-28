@@ -284,6 +284,43 @@
       ]
     },
     {
+      "name": "round_overflow_after_final",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"lookup_final","name":"get_context","arguments":{}}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"lookup_final","output":"{\"waiting_tasks\":[]}"}}},
+        {"from":"service","event":{"type":"error","code":"results_too_long","turn":1}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":960},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":2,"start":0},"pcm":"tail"},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}}
+      ],
+      "observe":{"overflow_turns":[1],"forwarded_audio":[[2,0]]}
+    },
+    {
+      "name": "round_overflow_after_continuation",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"lookup_old","name":"get_context","arguments":{}}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"lookup_old","output":"{\"waiting_tasks\":[]}"}}},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":2,"call_id":"lookup_new","name":"get_context","arguments":{}}},
+        {"from":"service","event":{"type":"error","code":"results_too_long","turn":1}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"lookup_new","output":"{\"waiting_tasks\":[]}"}}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":2,"start":0},"pcm":"tail"},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}}
+      ],
+      "observe":{"overflow_turns":[],"forwarded_audio":[[2,0]]}
+    },
+    {
       "name": "wrong_field_type",
       "setup": "minimal",
       "steps": [

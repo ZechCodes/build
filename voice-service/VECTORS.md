@@ -20,6 +20,9 @@ service protocol.
   schema failures. `ordering` covers structurally valid messages rejected by session state
   or a relationship to a prior message, including echo mismatches and invalid references.
   Both are protocol failures on the wire. Negative conversations run on separate connections.
+- Optional `observe` gives Build-side assertions for race traces. `overflow_turns` lists the
+  turn IDs for which Build gives a round overflow notice, in order. `forwarded_audio` lists
+  pairs of turn and sample start for deltas Build forwards toward playback.
 - The transport file contains readiness status/body fixtures and request Host/Origin examples.
   A request row without a status is a valid authority for either route. Match the status
   for rows with one. A negative readiness row gives the local checker's failure classification.
@@ -56,7 +59,8 @@ point. Transport can deliver frames sent before receipt afterward.
 | `cut_during_and_after`, `cut_race` | Cut a still-open turn, then cut an already completed turn. The first gets one cancelled done and the second gets no extra done. Require silence for both retired turns when controls take effect. In-flight deltas belong to the old turn. Rust and SPA tests can assert those deltas never reach the player and the next turn is unaffected. |
 | `hold_and_cancel` | Hold mid-reply with a pending call and keep listening. Release after a held input block. End a later silent tool round with cancel and supply its late settlement. Require no old output, action or continuation after retirement. The next response is from fresh input. |
 | `reverse_results`, `policy_denial`, `withdraw_and_cut` | Match both results by ID in reverse order, including the result before done. Verify a decline and a policy denial as outcomes. After a pure cut the pending calls can still settle. Withdraw only the named call, then supply an uncertain result for the other. The mock reports the uncertainty once and does not resubmit an effect. |
-| `round_overflow` | Only S can report the round-size error. Retire that round, settle outstanding calls as needed and keep the connection available for fresh input. |
+| `round_overflow`, `round_overflow_after_final` | Only S can report the round-size error. Accept it before the result, or after the last result while no newer response has started. Give one notice, retire the round and preserve the next fresh response. |
+| `round_overflow_after_continuation` | A synthetic S deliberately reports an old tool round while its continuation is open. Build gives no overflow notice or retirement for the old report. The continuation's own call settles and its audio still plays. |
 | `context_announcement_debug`, `new_debug_session` | Accept the optional map before input and do not turn map strings into calls. Speak or drop an idle announcement. Drop a busy announcement without queuing it or simulating user speech. Echo the supplied debug ID and use a different one on a new session. No debug ID appears when consent is off. |
 | Reject vectors | End with a protocol failure for invalid structure or phase, with no later output or effects from that session. Also exercise a message fragmented beyond 32 KiB, binary input, a setup timeout and a blocked writer. |
 

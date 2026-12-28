@@ -1,0 +1,453 @@
+{
+  "format": 1,
+  "pcm": {"input":{"samples":960,"value":1234},"input_end":{"samples":960,"value":-1234},"output":{"samples":960,"value":-321},"tail":{"samples":1,"value":0}},
+  "setups": {
+    "minimal": [
+      {"from":"service","event":{"type":"session.created","version":1,"features":[],"format":"pcm_s16le_24000_mono"}},
+      {"from":"bridge","event":{"type":"session.update","version":1,"features":[],"tools":[]}},
+      {"from":"service","event":{"type":"session.updated","version":1,"features":[],"tools":[]}}
+    ],
+    "tool_session": [
+      {"from":"service","event":{"type":"session.created","version":1,"features":["tools"],"format":"pcm_s16le_24000_mono"}},
+      {"from":"bridge","event":{"type":"session.update","version":1,"features":["tools"],"tools":[{"type":"function","name":"get_context","description":"Read the current screen.","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}},{"type":"function","name":"send_instruction","description":"Send text to one agent.","parameters":{"type":"object","properties":{"agent":{"type":"string"},"text":{"type":"string"}},"required":["agent","text"],"additionalProperties":false}}]}},
+      {"from":"service","event":{"type":"session.updated","version":1,"features":["tools"],"tools":[{"type":"function","name":"get_context","description":"Read the current screen.","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}},{"type":"function","name":"send_instruction","description":"Send text to one agent.","parameters":{"type":"object","properties":{"agent":{"type":"string"},"text":{"type":"string"}},"required":["agent","text"],"additionalProperties":false}}]}}
+    ],
+    "options": [
+      {"from":"service","event":{"type":"session.created","version":1,"features":["tools","context","announcements","local_debug","vendor_future"],"format":"pcm_s16le_24000_mono"}},
+      {"from":"bridge","event":{"type":"session.update","version":1,"features":["tools","context","announcements","local_debug"],"tools":[{"type":"function","name":"get_context","description":"Read the current screen.","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}},{"type":"function","name":"send_instruction","description":"Send text to one agent.","parameters":{"type":"object","properties":{"agent":{"type":"string"},"text":{"type":"string"}},"required":["agent","text"],"additionalProperties":false}}],"debug_id":"sample_debug_a"}},
+      {"from":"service","event":{"type":"session.updated","version":1,"features":["tools","context","announcements","local_debug"],"tools":[{"type":"function","name":"get_context","description":"Read the current screen.","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}},{"type":"function","name":"send_instruction","description":"Send text to one agent.","parameters":{"type":"object","properties":{"agent":{"type":"string"},"text":{"type":"string"}},"required":["agent","text"],"additionalProperties":false}}],"debug_id":"sample_debug_a"}}
+    ],
+    "no_consent": [
+      {"from":"service","event":{"type":"session.created","version":1,"features":["tools","context","announcements","local_debug","vendor_future"],"format":"pcm_s16le_24000_mono"}},
+      {"from":"bridge","event":{"type":"session.update","version":1,"features":[],"tools":[]}},
+      {"from":"service","event":{"type":"session.updated","version":1,"features":[],"tools":[]}}
+    ],
+    "new_debug": [
+      {"from":"service","event":{"type":"session.created","version":1,"features":["local_debug"],"format":"pcm_s16le_24000_mono"}},
+      {"from":"bridge","event":{"type":"session.update","version":1,"features":["local_debug"],"tools":[],"debug_id":"sample_debug_b"}},
+      {"from":"service","event":{"type":"session.updated","version":1,"features":["local_debug"],"tools":[],"debug_id":"sample_debug_b"}}
+    ]
+  },
+  "vectors": [
+    {
+      "name": "policy_denial",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"denied_call","name":"send_instruction","arguments":{"agent":"Test Agent","text":"Sample message."}}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"denied_call","output":"{\"error\":\"denied\"}"}}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "bridge_round_error",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"bridge","event":{"type":"error","code":"results_too_long","turn":1}}
+      ],
+      "reject": {"kind":"structural","step":2}
+    },
+    {
+      "name": "debug_id_without_selection",
+      "setup": null,
+      "steps": [
+        {"from":"service","event":{"type":"session.created","version":1,"format":"pcm_s16le_24000_mono","features":["local_debug"]}},
+        {"from":"bridge","event":{"type":"session.update","version":1,"features":[],"tools":[],"debug_id":"sample_debug_a"}}
+      ],
+      "reject": {"kind":"structural","step":1}
+    },
+    {
+      "name": "debug_selection_without_id",
+      "setup": null,
+      "steps": [
+        {"from":"service","event":{"type":"session.created","version":1,"format":"pcm_s16le_24000_mono","features":["local_debug"]}},
+        {"from":"bridge","event":{"type":"session.update","version":1,"features":["local_debug"],"tools":[]}}
+      ],
+      "reject": {"kind":"structural","step":1}
+    },
+    {
+      "name": "debug_selection_without_offer",
+      "setup": null,
+      "steps": [
+        {"from":"service","event":{"type":"session.created","version":1,"format":"pcm_s16le_24000_mono","features":[]}},
+        {"from":"bridge","event":{"type":"session.update","version":1,"features":["local_debug"],"tools":[],"debug_id":"sample_debug_a"}}
+      ],
+      "reject": {"kind":"ordering","step":1}
+    },
+    {
+      "name": "minimal",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":false}},
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"tail"},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "finish_pre_mute",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"input_audio_buffer.speech_started","start":0}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":960},"pcm":"input_end"},
+        {"from":"bridge","event":{"type":"input.gate","open":false}},
+        {"from":"service","event":{"type":"input_audio_buffer.speech_stopped","end":1920}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":1920},"pcm":"input"}
+      ]
+    },
+    {
+      "name": "discard_gap",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"input_audio_buffer.speech_started","start":0}},
+        {"from":"bridge","event":{"type":"input.gap","at":960}},
+        {"from":"service","event":{"type":"input_audio_buffer.speech_stopped","end":960}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":960},"pcm":"input_end"},
+        {"from":"bridge","event":{"type":"input.gate","open":false}},
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":1920},"pcm":"input"},
+        {"from":"service","event":{"type":"input_audio_buffer.speech_started","start":1920}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":2880},"pcm":"input_end"},
+        {"from":"service","event":{"type":"input_audio_buffer.speech_stopped","end":3840}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "cut_during_and_after",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":960},"pcm":"output"},
+        {"from":"service","event":{"type":"playback.stop","turn":1}},
+        {"from":"bridge","event":{"type":"conversation.item.truncate","turn":1,"played_samples":960}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"cancelled"}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":960},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":2,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}},
+        {"from":"bridge","event":{"type":"conversation.item.truncate","turn":2,"played_samples":0}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":1920},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":3}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":3,"start":0},"pcm":"tail"},
+        {"from":"service","event":{"type":"response.done","turn":3,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "cut_race",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"bridge","event":{"type":"conversation.item.truncate","turn":1,"played_samples":960},"race":"cut"},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":960},"pcm":"output","race":"second"},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":1920},"pcm":"output","race":"third"},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":2880},"pcm":"output","race":"fourth"},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"cancelled"}}
+      ]
+    },
+    {
+      "name": "hold_and_cancel",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"held_call","name":"get_context","arguments":{}}},
+        {"from":"bridge","event":{"type":"session.hold","held":true}},
+        {"from":"bridge","event":{"type":"conversation.item.truncate","turn":1,"played_samples":0}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"held_call","output":"{\"error\":\"interrupted\"}"}}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"cancelled"}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":960},"pcm":"input"},
+        {"from":"bridge","event":{"type":"session.hold","held":false}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":1920},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":2,"call_id":"ended_call","name":"get_context","arguments":{}}},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}},
+        {"from":"bridge","event":{"type":"response.cancel","turn":2}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"ended_call","output":"{\"status\":\"unknown\"}"}}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":2880},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":3}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":3,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.done","turn":3,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "reverse_results",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"lookup","name":"get_context","arguments":{}}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"send","name":"send_instruction","arguments":{"agent":"Test Agent","text":"Sample message."}}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"send","output":"{\"error\":\"declined\"}"}}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"lookup","output":"{\"waiting_tasks\":[]}"}}},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":2,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "withdraw_and_cut",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"withdraw","name":"get_context","arguments":{}}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"keep","name":"send_instruction","arguments":{"agent":"Test Agent","text":"Sample message."}}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"bridge","event":{"type":"conversation.item.truncate","turn":1,"played_samples":0}},
+        {"from":"service","event":{"type":"tools.cancel","turn":1,"call_ids":["withdraw"]}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"withdraw","output":"{\"error\":\"interrupted\"}"}}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"keep","output":"{\"status\":\"unknown\"}"}}},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":2,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "context_announcement_debug",
+      "setup": "options",
+      "steps": [
+        {"from":"bridge","event":{"type":"session.context","devices":[{"name":"Device A","environments":[{"name":"Environment A","projects":["Project A"]}]}],"complete":false}},
+        {"from":"bridge","event":{"type":"input.gate","open":false}},
+        {"from":"bridge","event":{"type":"announcement","text":"Task 12 has one update."}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"bridge","event":{"type":"announcement","text":"Task 13 has one update."}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":2,"start":0},"pcm":"output"},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "options_not_selected",
+      "setup": "no_consent",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"tail"},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "new_debug_session",
+      "setup": "new_debug",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":false}}
+      ]
+    },
+    {
+      "name": "round_overflow",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"wide","name":"get_context","arguments":{}}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"service","event":{"type":"error","code":"results_too_long","turn":1}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"wide","output":"{\"error\":\"interrupted\"}"}}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":960},"pcm":"input"},
+        {"from":"service","event":{"type":"response.created","turn":2}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":2,"start":0},"pcm":"tail"},
+        {"from":"service","event":{"type":"response.done","turn":2,"status":"completed"}}
+      ]
+    },
+    {
+      "name": "wrong_field_type",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":1}}
+      ],
+      "reject": {"kind":"structural","step":0}
+    },
+    {
+      "name": "duplicate_key",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","raw":"{\"type\":\"input.gate\",\"open\":true,\"open\":false}"}
+      ],
+      "reject": {"kind":"structural","step":0}
+    },
+    {
+      "name": "bad_pcm",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0,"audio":"A?A="}}
+      ],
+      "reject": {"kind":"structural","step":1}
+    },
+    {
+      "name": "noncanonical_pcm",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0,"delta":"AAB="}}
+      ],
+      "reject": {"kind":"structural","step":2}
+    },
+    {
+      "name": "append_closed",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":false}},
+        {"from":"bridge","event":{"type":"input_audio_buffer.append","start":0},"pcm":"input"}
+      ],
+      "reject": {"kind":"ordering","step":1}
+    },
+    {
+      "name": "setup_before_media",
+      "setup": null,
+      "steps": [
+        {"from":"service","event":{"type":"session.created","version":1,"features":[],"format":"pcm_s16le_24000_mono"}},
+        {"from":"bridge","event":{"type":"session.update","version":1,"features":[],"tools":[]}},
+        {"from":"bridge","event":{"type":"input.gate","open":true}}
+      ],
+      "reject": {"kind":"ordering","step":2}
+    },
+    {
+      "name": "bad_echo",
+      "setup": null,
+      "steps": [
+        {"from":"service","event":{"type":"session.created","version":1,"features":["tools","context","announcements","local_debug","vendor_future"],"format":"pcm_s16le_24000_mono"}},
+        {"from":"bridge","event":{"type":"session.update","version":1,"features":[],"tools":[]}},
+        {"from":"service","event":{"type":"session.updated","version":1,"features":["tools"],"tools":[]}}
+      ],
+      "reject": {"kind":"ordering","step":2}
+    },
+    {
+      "name": "context_requires_tools",
+      "setup": null,
+      "steps": [
+        {"from":"service","event":{"type":"session.created","version":1,"features":["context"],"format":"pcm_s16le_24000_mono"}},
+        {"from":"bridge","event":{"type":"session.update","version":1,"features":["context"],"tools":[]}}
+      ],
+      "reject": {"kind":"structural","step":1}
+    },
+    {
+      "name": "turn_reuse",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.done","turn":1,"status":"completed"}},
+        {"from":"service","event":{"type":"response.created","turn":1}}
+      ],
+      "reject": {"kind":"ordering","step":3}
+    },
+    {
+      "name": "delta_gap",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":960},"pcm":"output"}
+      ],
+      "reject": {"kind":"ordering","step":2}
+    },
+    {
+      "name": "cut_overclaim",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.output_audio.delta","turn":1,"start":0},"pcm":"output"},
+        {"from":"bridge","event":{"type":"conversation.item.truncate","turn":1,"played_samples":961}}
+      ],
+      "reject": {"kind":"ordering","step":3}
+    },
+    {
+      "name": "new_turn_held",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"bridge","event":{"type":"session.hold","held":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}}
+      ],
+      "reject": {"kind":"ordering","step":2}
+    },
+    {
+      "name": "unnegotiated_call",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"probe","name":"get_context","arguments":{}}}
+      ],
+      "reject": {"kind":"ordering","step":2}
+    },
+    {
+      "name": "duplicate_call",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"call_a","name":"get_context","arguments":{}}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"call_a","output":"{}"}}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"call_a","name":"get_context","arguments":{}}}
+      ],
+      "reject": {"kind":"ordering","step":4}
+    },
+    {
+      "name": "wrong_result_id",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"response.created","turn":1}},
+        {"from":"service","event":{"type":"response.function_call_arguments.done","turn":1,"call_id":"call_a","name":"get_context","arguments":{}}},
+        {"from":"bridge","event":{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"call_b","output":"{}"}}}
+      ],
+      "reject": {"kind":"ordering","step":3}
+    },
+    {
+      "name": "unknown_message",
+      "setup": "minimal",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"transcript","text":"Synthetic text."}}
+      ],
+      "reject": {"kind":"structural","step":1}
+    },
+    {
+      "name": "forged_approval",
+      "setup": "tool_session",
+      "steps": [
+        {"from":"bridge","event":{"type":"input.gate","open":true}},
+        {"from":"service","event":{"type":"approval","id":"call_a"}}
+      ],
+      "reject": {"kind":"structural","step":1}
+    }
+  ]
+}

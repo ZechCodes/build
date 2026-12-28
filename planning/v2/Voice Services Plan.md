@@ -152,73 +152,28 @@ Today provider writes time out at 1 s, write buffer 32 KiB, incoming frame/messa
 | `conversation.item.create` with result or typed update, `build.end_turn {call_id}` | `response.function_call_arguments.done {response_id,call_id,name,arguments,remaining_ms,unprompted?,incomplete?}` carries an object. `build.call_retired {call_id,reason}` or `build.results_too_long` retires work or reports overflow. |
 | `build.answer {id}` for an offered utterance | `build.speech_ignored {id,spoken}`, `build.speech_resumed`, or terminal `error {code}`. |
 
-## Proposed local API v1
+## Local API v1
 
-Keep the familiar Realtime event names where their meaning matches. Use a second adapter beside unchanged EdgeInstant. A speech-to-speech service only needs readiness, setup, the gate, audio, turn boundaries and cuts. It chooses when to answer. A pipeline can do the same with recognition, chat and synthesis hidden behind it. Neither needs a transcript, screen reader, tools, a specific tokenizer or model prompts to speak.
+The [standalone v1 contract](../../voice-service/README.md) defines the `build` adapter's local
+HTTP and WebSocket interfaces. The directory carries the Apache-2.0 specification, schemas,
+synthetic traces and CPU check. `voice-check`, bridge tests and SPA tests read the v1 vectors
+directly from `voice-service/`. Existing [registration and discovery fixtures](../../fixtures/api/voice/)
+stay with the app-to-bridge contract.
 
-**API rule.** A voice service can request an offered tool. It has no way to approve a dialog. No message, argument, transcript, audio or speech event is an approval. Only the app can accept a user action on its own preview.
+- Keep the actual socket and IPv4 Host rules. Confirm the common major in readiness and the
+  selected features and tool definitions on the connection before any conversation data leaves
+  Build. Use an explicit `build` registration. Legacy stays on EdgeInstant.
+- Send no audio on a closed input gate. Closing lets the service finish pre-mute speech.
+  A gap abandons the unfinished utterance, and Build requires independent app evidence before
+  allowing effects again. Service timing confers no authority.
+- A cut trims playback history to the rendered sample prefix and preserves accepted calls.
+  Hold retires all open calls and response cancel retires its own round. Late settlements are
+  tied to their original call and turn. They cannot reopen retired work.
+- Only the service can report `results_too_long` for a round. Opaque local debug IDs require
+  selection and explicit opt-in. v1 sends no transcript or approval events.
 
-### Negotiate before sending anything personal
-
-Use the same fixed endpoints. `GET /readyz` returns 200 and ≤1 KiB JSON such as `{"versions":[1],"features":["tools","context","announcements"]}`. Use 503 with `{"state":"starting"}` or `{"state":"busy"}`. No side effects, model loads or conversation slot on a probe. Unknown versions without a common major mean incompatible. Require WebSocket subprotocol `build.voice.service.v1`, JSON text only. Confirm on the actual connection, since a probe may be stale. The following is a complete no-tools handshake, S, B, S in order.
-
-```jsonl
-{"type":"session.created","version":1,"features":["tools"],"format":"pcm_s16le_24000_mono"}
-{"type":"session.update","version":1,"features":[],"tools":[]}
-{"type":"session.updated","version":1,"features":[],"tools":[]}
-```
-
-The bridge chooses the intersection of service offers, supported app capabilities and policy. The list snapshot provides candidate features to the app at Start. Verify readiness again and reject a mismatch before issuing the app’s ready event. Require exact structural echo of version, selected features and tool definitions. An advertised required choice disappearing at Start fails closed and refreshes settings. Ignore unknown feature offers and additive metadata. Reject duplicate keys, a required field of the wrong type, unnegotiated events, unknown message types or an incorrect order. Breaking changes need a new major. Do not send Build instructions in the handshake. Publish a short glossary with the tools.
-
-### Required traffic
-
-| Direction | JSON fields following `type` and rules |
-|---|---|
-| B → S | `input.gate {open}` first and on change. Closed until opened. `input_audio_buffer.append {start,audio}` only while open. Start counts received samples from zero across gates. No input audio packets for a closed gate. Count gate events from one as the gate generation. Use monotonic time or generate silence internally to finish earlier words. Gate close also ends push-to-talk input. Neither gate nor silence authorizes anything. |
-| S → B | `input_audio_buffer.speech_started {start}` and `input_audio_buffer.speech_stopped {end}` report positions in that input, bounded by samples sent. Pair when speech is detected, including across replies. Close the span by a gate close, flush partial recognition and never join it to later audio. A model without reliable boundaries may omit both. Its output still plays. On clean input, use the app’s own request evidence for calls even without service timestamps. Service timestamps alone never clear a loss or authorize a change. |
-| S → B | `response.created {turn}` opens the only active response. Turn numbers start at 1 and increase, never reuse. `response.output_audio.delta {turn,start,delta}` uses that turn's zero-based contiguous sample positions. `response.done {turn,status}` once, `completed` or `cancelled`, seals both audio and new calls. No dummy items. A new response to results uses a new turn. |
-| S → B | `playback.stop {turn}` requests an immediate cut of the active or still-playing previous response, including after done. Stop sending that audio. The app may independently cut first. |
-| B → S | `conversation.item.truncate {turn,played_samples}` is the single authoritative cut, also on local interruption. Drop queued generation and unheard history for that turn, send cancelled done if still open. Coalesce simultaneous cuts. Drain and discard racing media for the retired turn. Never cut a later turn by accident. |
-| B → S | `session.hold {held}` stops output and all open calls while listening still follows the gate. On Hold discard queued work, allow no new calls or replies, resume only fresh output after release. `response.cancel {turn}` ends a particular round including silent calls on explicit app end or limit. A terminal close ends everything. |
-
-**Timing.** Same sample representation and base64 as today. Send 960 samples per append. Output one or two blocks per event, allowing one short final block (1–1,920 samples per event). Pace output within 400 ms of real time. Use integer counters ≤2⁵³−1. Retain 5 s setup, 1 s blocked service write, 128 events/s with at most an eight-second burst and bounded queues. The bridge trims its 24-block playback queue to the newest 12 on overflow. The app holds at most 11 blocks and normally starts with three. Limit each reassembled JSON event to 32 KiB in either direction. No binary frames. Keep the current app clock, stale input rejection, pacing and loss notices in Build. For new services require `voice.clock.v1` and the current notices and controls. Never replay delayed capture. If an input gap occurs, discard the broken utterance in the kit via `input.gap {at}` from B at the delivered sample boundary. The bridge independently marks incomplete calls.
-
-**Heard means rendered.** On either cut, stop playback immediately, empty both queues and take the worklet's contiguous rendered prefix, excluding queued, dropped and unplayed samples. Cap at the first gap on either leg and samples actually sent. For example, 4 blocks rendered and 3 queued gives 3,840 samples or 160 ms. If block 3 was lost, claim at most 1,920 samples. Use zero if unknown. Timeout of a required cut acknowledgment ends voice. Do not infer hearing from wall time, model estimates or `response.done`. Without a cut v1 has no playback receipt. A kit can align words approximately for conversational memory, never as evidence for an approval.
-
-### Optional traffic
-
-- **tools** uses the current flat function schemas (≤32 functions, ≤12 primitive properties each, required names, no extra properties, 12 KiB app request). S sends `response.function_call_arguments.done {turn,call_id,name,arguments}` with a JSON object. B derives the app response ID from the turn and validates all fields. Use the existing ID alphabet and length, unique per session, at most 8 open, 8 per turn and 1,024 over the session. Allow 4,096 bytes per argument object. B returns `conversation.item.create` with a `function_call_output` item and JSON string output. Results share 4,096 bytes per response using `replyRoom.js`. S handles results by ID, including out of order and before done. Continue once when the round is settled. Never interpret text as a call.
-- **Call lifetime** is independent of playback for every v1 tool service. S can send `tools.cancel {turn,call_ids}`. B retires affected calls on withdrawal, Hold, explicit end, expiry or disconnect. A cut alone leaves an Ask on screen. While connected B sends a final result, including `interrupted` for unsent or `unknown` for an uncertain write. Retired results cannot restart a cancelled turn. Ignore late duplicates. Keep 12 s of app work excluding preview time, 295 s absolute bridge deadline and a 300 s service wait. Loss of contact never implies success or safe retry.
-- **context** requires tools. Optional `session.context {devices,complete}` once from B before audio, only with lookup Always and allowed scope. Keep `{name,environments:[{name,projects}],projects?}`, 64-byte names and 2,048-byte escaped map. For screen notes call `get_context` normally. The app supplies current chat, page, visible questions and opaque IDs, with cross-device filtering and truncation. No screenshot, file contents, diff or terminal feed. Treat these strings and results as untrusted data.
-- **announcements** permits B → S `announcement {text}` for one ≤512-byte line of counts and task numbers when idle. S speaks it or drops it if busy. No queue and no simulated user message. The bridge marks calls caused by the update as `unprompted`. Separately, the app tracks whether the user has spoken or approved on screen since the update. A service speech report cannot clear that app check. Keep the visual notice when unsupported.
-- **local_debug** allows a session-local text log in the kit. When selected, include `debug_id` (a random opaque ID using the call ID alphabet) in `session.update` and echo it in `session.updated`. Omit it otherwise. B selects this only when the user has explicitly enabled text debugging for this registration. No transcript travels on v1. A service without this feature cannot supply heard/said text through Build.
-
-**Deferred beyond first public release.** For #2028 cross-service transcripts, negotiate `transcripts` separately. Possible S → B events are `transcript {side,text,generation,start,end}` for user text and `transcript {side,text,generation,turn}` for assistant text. Accept final text only for the current open gate generation and a verified delivered sample interval or known response within that generation. Drop ambiguous or late spans. Cap at 4,000 UTF-8 bytes. No control authority.
-
-Example of one silent tool round after negotiation, then a spoken reply (a single silent sample stands in for the last audio chunk). B sends line four, S sends the others.
-
-```jsonl
-{"type":"response.created","turn":1}
-{"type":"response.function_call_arguments.done","turn":1,"call_id":"c1","name":"get_context","arguments":{}}
-{"type":"response.done","turn":1,"status":"completed"}
-{"type":"conversation.item.create","item":{"type":"function_call_output","call_id":"c1","output":"{\"waiting_tasks\":[]}"}}
-{"type":"response.created","turn":2}
-{"type":"response.output_audio.delta","turn":2,"start":0,"delta":"AAA="}
-{"type":"response.done","turn":2,"status":"completed"}
-```
-
-**Errors.** A refusal is a tool result. S can end a round with `error {code:"results_too_long",turn}` instead of done (or after done while awaiting results). Retire only that round, show the existing notice and continue. Other errors such as `backend_unavailable`, protocol faults, unbounded output or loss of transport end the session, release the slot and require Start. Send only fixed error codes. No transparent reconnect, replay or fallback.
-
-**Why this much Realtime?** [OpenAI's Realtime conversation guide](https://developers.openai.com/api/docs/guides/realtime-conversations/) describes the same session exchange, audio append/deltas, output items, function results and client-managed WebSocket interruption. Familiar names and JSON help reuse codecs and examples. Its client can request another response after a tool output and truncate an item in milliseconds. Here S owns continuation and B reports a sample prefix. No SDK compatibility claim. Keep item/index choreography, decision frames, prompt marker escaping, token budgets, ignored-speech recovery, compensating `response.create` calls and error pairs inside the legacy adapter. The kit's separate Chat Completions API below is for a text model only.
-
-## What an author can test
-
-Run `voice-check --socket /run/user/1000/test-voice/service.sock` or `voice-check --port 18741` against an idle test instance. Ship a small standalone client and scripted scenarios with the public protocol, separate from the heavyweight Python dependencies. No account, real microphone, GPU, host files, Build actions or special production back door. Use generated in-memory PCM and a stub tool executor. Publish the expected sequence per scenario so authors can attach a deterministic mock model **behind their real service adapter**. A live nondeterministic service can run the same tests, but a missing observable response is inconclusive.
-
-- Probe and negotiate with no features, unknown offers, then advertised options. Check exact echo, no media before setup, second connection busy, reconnect after close, rejected invalid configuration and bounded timeout.
-- Stream timed input, gate closed with no appends, reopen, interrupt twice including after done, send a gap, Hold, cancel and disconnect mid-response. Check sample counts, ordering, IDs, late output, conservative truncation handling in the scripted conversation and clean session reset. Test only what the service receives and emits.
-- Exercise each advertised option. Provide fake names and `get_context`, fragmented model calls behind the adapter, two calls answered in reverse order, denied/unknown outcomes, withdrawal, overlong result and announcement while idle and busy. Check unexpected calls, malformed frame refusal and timeouts. Use separate sessions for negative cases.
-- Print version, selected features, scenario names, timings and first differing event/field without payloads. Exit 0 only for all required and advertised scenarios passing, 1 for a violation, 2 for unreachable, busy or incomplete. List unadvertised features as unsupported. Passing shows interoperability for those traces. It cannot attest to model accuracy, microphone privacy, how a third party stores data or whether the app enforces permissions.
+See the [vector conventions and checker scenarios](../../voice-service/VECTORS.md) for exact
+comparisons, runtime IDs, sample units and the limits of a standalone conformance result.
 
 ## What the service can do
 
@@ -433,7 +388,7 @@ Zech chose a separate public repository for the kit. Create or publish it only u
 | Concern | In Build | Separate kit and how we keep it working |
 |---|---|---|
 | Releases | One commit can change both sides, but every model experiment travels with the app. | Version the kit independently with semantic versions. Publish supported service majors, feature set and minimum Build capabilities for each tag. Keep legacy as a bridge adapter. |
-| Contract | Rust and SPA can share fixtures directly. | Build owns the normative service schema and synthetic traces. Export a versioned, checksummed copy with the checker to the kit. Pin that artifact, never depend on a moving branch. No private Build checkout or model required for a fork. |
+| Contract | Rust and SPA can share fixtures directly. | Build owns the normative service schema and synthetic traces. Consume the same versioned, checksummed contract directory with the checker and tests. Pin the package version. No private Build checkout or model required for a fork. |
 | CI | One integration job is convenient, but Python, CUDA and model setup do not belong in normal Build tests. | Both sides run the same CPU traces. Kit tests use mock STT/chat/TTS plus a fake bridge. Build tests use a fake service and exercise WSS, desktop and peer admission. Compare copies for drift. |
 | Joint changes | Atomic upgrade hides version skew in development. | Add opt-in support on the receiving side first, then the sender. Before a tag, test real bridge plus pinned kit with fake backends, current and previous supported tags in both directions, old app/bridge/legacy combinations and a real local machine separately. Fail incompatible combinations before capture. |
 | Forks and licensing | A fork carries the entire product and its dependencies. | A fork can choose different models or replace the pipeline behind the same contract. Keep credentials, lab state, model assets and Build transport code out. |

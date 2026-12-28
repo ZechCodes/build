@@ -4,14 +4,23 @@
   "fixture_format": 1,
   "license": "Apache-2.0",
   "sha256": {
+    "CHECKER.md": "d4d1e0d7bae2504f709ad46faf601515f37c8ebb8be6e9cb0077aadd3bd0e4f9",
     "LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-    "README.md": "83b7cf31b151a4a2747ce7da1957581f924d5c3d45dbb1f7d3108a6b8b39def9",
+    "README.md": "645f556f3e94074e303f184ee26714ccbf1039d247e5e126d6f2898fc2a89827",
     "VECTORS.md": "14c09ba07987b25cd0e2dd198f5f3dabed8bf96332ddef18085cd4e726e5d0f7",
+    "check_cases.py": "662224353cddc33c4592fcba5b2f11017447cf90ce414f7cc9f71dc37ccb82dd",
+    "check_peer.py": "ff16e9d92809faf8ccb99e75d11bf8ba224786f25cbeed024abe2b03d64ea147",
+    "check_runner.py": "434c55f027a56d7768cff343c34ddce755d7462fe5a0ab710992bac0c114211e",
+    "check_session.py": "1b9ec33f07f5b62626617cd6f48ca30a6c21a96afff67a54fbeaaa917dc88208",
+    "check_wire.py": "0d2e27b2e4ed8f56dddfbadf771daeb307870c305a1b367c55fb93adc31769a7",
     "messages.schema.json": "3addb71501580c8fb60d86e44d862aab80be97e03387831e8b0fef07f31428f5",
     "readiness.schema.json": "c813e04ea80c29d511143fc8a4348fd8d9b8e1b5750eb3164626594417822dc4",
+    "test_check_wire.py": "a1caa0a15892b19c01341d7c6f68a4d5f56a2a2af490bec2fbbc49be4b10e7b3",
     "test_contract.py": "b352c7c89d36b1f45f9772dbfcb6866abf91b20cc7a625ce1657ba6669b7c310",
+    "test_voice_check.py": "f836ee31909e338dddb59dd4a5c71d38d41f0f57a7f586b559486c4d644ae710",
     "transport.json": "c15ebff24672d75a5a69b29ea4aeb30295bb90d3be56b79103cdb7bde65962d7",
     "validate.py": "b9f3e7710abff0a3b3217aa7499d135e68dd323b36cce7ce3df1a0b6485dd1c9",
-    "vectors.json": "9b6a57656ff57a0ad81983d9e06814bb2ae8e9d89ed395e697095f5b805a1b5e"
+    "vectors.json": "9b6a57656ff57a0ad81983d9e06814bb2ae8e9d89ed395e697095f5b805a1b5e",
+    "voice-check": "1441b73f71e536d4afba61466d67fa5d0511ed70bc9fe95f8cdd14199ad7410e"
   }
 }

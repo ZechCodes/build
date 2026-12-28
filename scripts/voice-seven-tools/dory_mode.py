@@ -16,6 +16,7 @@ import hearing as H
 import needle_words as W
 import raw_text
 import whom
+from asks_again import AsksAgain
 from build_side import CHANGES, Side, letters, only_row, places, unknown
 from by_ear import Known
 from carry_on import CarryOn
@@ -152,7 +153,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several, Settles):
+class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several, Settles):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -176,7 +177,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         self.came_of = None     # What became of the words before this mute.
         self.update, self.updates, self.spare = "", [], {}
         self.refused_at = -math.inf  # When the page last let a request go no further.
-        self.repeat = None      # What the user is told when they are asked for all of it again, and the request that it belongs to.
+        self.begin_asking_again()
         self.tasks, self.failed = set(), None
         helpers.listen(self.on_words)
 
@@ -312,41 +313,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if talking or self.voice.busy: self.note("ready", notes=False, **facts)
         else: self.play_notes(chime.RISING, "ready", notes=True, **facts)
 
-    def on_words(self, words, ended): self.hearing.on_words(words, ended)
-
-    def missed(self, seconds):
-        """Parakeet was too far behind, so what was said in the last seconds isn't heard, and what it belongs to is dropped."""
-        text, lost = self.hearing.text, self.hearing.missed(seconds)
-        self.note("fell_behind", seconds=round(seconds, 1), dropped=lost)
-        if not lost: return
-        self.throw_away(text, "fell_behind")
-        self.repeat = D.MISSED, None
-        self.held, r = "", self.current
-        if r: r.not_all_heard = True
-        if r and r.open: self.drop(r)
-
-    def say_missed(self):
-        """The user is asked for all of it again, but never while they talk: the question would cut what they say in two, and the rest of
-        "don't send it" would be a request of its own. So what is heard until the question's first sound is lost as well."""
-        def may_not(): return self.lag.lost_at or self.hearing.talking()
-        async def hold():
-            while may_not(): await asyncio.sleep(TICK)
-            self.hearing.ask_again()
-        if may_not() or self.voice.busy: return
-        text, r = self.repeat
-        self.voice.say(text, first=lambda at: r and self.sounded(r, at), hold=hold)
-
-    def is_halved(self, text):
-        """May this be the rest of something that the user was saying when voice asked again? Our own voice comes back as soon as that."""
-        if not text or not self.hearing.began.halved or self.hearing.only_far or self.is_echo(text): return False
-        return self.hearing.paused() or not self.voice.playing or not self.echo.may_be_one(text, self.voice.maybe_said())
-
-    def ask_once_more(self, text):
-        """All that they say until their next pause is dropped, and then voice asks for it once more."""
-        self.note("halved", words=len(text.split()))
-        self.throw_away(text, "halved")
-        self.hearing.lose()
-        if self.voice.playing: self.interrupt()
+    def on_words(self, words, ended): self.hearing.on_words(words, ended, own=self.is_question(words))
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
@@ -436,7 +403,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def step(self):
         if seconds := self.lag.lost(): self.missed(seconds)
-        if self.hearing.lost: self.say_missed()
+        if self.hearing.lost: self.see_to_question()
         if not self.greeted: self.greet()
         text, r = self.for_us(self.new_words()), self.current
         if self.is_halved(text): return self.ask_once_more(text)
@@ -618,8 +585,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if self.is_left_alone(r): return True
         self.words("by_code", text=D.HEARD_IN_PART)
         self.close_request(r)
-        self.hearing.lose()
-        self.repeat = D.HEARD_IN_PART, r
+        self.ask_for_it(D.HEARD_IN_PART, r)
         return True
 
     def stuck(self, r, calls):

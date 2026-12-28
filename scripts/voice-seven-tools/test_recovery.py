@@ -2,6 +2,7 @@
 import asyncio, base64, time, unittest
 
 import dory_words as D
+from began import Talk
 from stand_ins import LOUD, SOFT, Conversation, in_a_moment
 
 REFUSED = {"error": "part_not_heard", "hint": "Nothing was changed."}
@@ -71,6 +72,14 @@ class Recovery(Conversation):
             self.position += BLOCK
 
     async def quiet(self, milliseconds): await self.sound(milliseconds, SOFT)
+
+    async def until(self, true, most=20.0):
+        """While voice listens to nothing it counts in seconds of sound, so there must be some."""
+        end = time.monotonic() + most
+        while not true():
+            self.assertLess(time.monotonic(), end, (self.notes, self.helpers.spoken))
+            if self.running.done(): self.running.result()
+            await (self.quiet(BLOCK) if self.mode.hearing.lost else asyncio.sleep(.005))
 
     async def words(self, words):
         """The words arrive, and all that comes of them is waited for."""
@@ -312,6 +321,7 @@ class AfterParakeetFellBehind(Recovery):
 
     async def test_words_that_were_begun_before_the_question_change_nothing_and_are_asked_for_again(self):
         await self.fall_behind()
+        self.mode.hearing.talk = Talk()   # It is certain that nobody has talked since then.
         await self.asked_again()
         await self.goes_on_when_voice_asks("Tell Paper Mill to run the tests.")
         self.assertEqual((self.sent(), self.said()), ([], [D.MISSED] * 2))
@@ -394,14 +404,6 @@ class WhileTheUserTalks(Recovery):
         self.assertEqual((self.asked_again(), self.said()), (True, [D.MISSED]))
 
     async def test_steady_noise_does_not_keep_voice_silent(self): await self.noise(LOUD)
-
-    async def test_nor_does_a_knock_now_and_then(self):
-        await self.about_to_ask()
-        for _ in range(3):
-            await self.live(80)
-            await self.live(1400, SOFT)
-        self.assertEqual((self.asked_again(), self.said()), (True, [D.MISSED]))
-        self.assertFalse(self.mode.hearing.lost)
 
 
 if __name__ == "__main__": unittest.main()

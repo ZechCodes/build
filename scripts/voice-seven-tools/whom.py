@@ -14,6 +14,10 @@ ASKED_FOR = r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:s
 NO_MESSAGE = re.compile(rf"{ASKED_FOR} to "
                         r"(?!.*\b(?:that|saying|say|about|ask|asking|telling)\b)(?P<to>[\w'-]+(?: [\w'-]+){0,2})\W*", re.I)
 
+# The same for those who have no name in it: "Send a message to all the working agents in Nightjar".
+FOR_SOME = re.compile(rf"{ASKED_FOR} to (?!.*\b(?:that|saying|say|about|ask|asking|telling|to|if|when)\b)(?:every(?:one|body)|(?:[\w'-]+ ){{0,4}}(?:{NOUNS})s?)"
+                      r"(?: (?:in|on|at|from|for|of) [\w'-]+(?: [\w'-]+){0,2})?\W*", re.I)
+
 # "Tell them to do it" leaves open what, and after "no, wait" the message may be another one.
 SAYS_LITTLE = set("a about again all also and ask asking do does for how i if in it just know of on please same say saying so something tell telling that the them these thing things this those to us what whether you".split())
 TAKEN_BACK = re.compile(r"\b(?:no|nope|nah|not that|wait|hang on|hold on|actually|sorry|oops|i mean|i meant|never ?mind|forget|cancel|scratch|instead)\b", re.I)
@@ -84,6 +88,7 @@ def only_names(words, agent):
 
 def says_nothing(text, agent, words):
     """Is this message only who it is for, or that one should be sent? `words`: what the user said, who may ask an agent to send a message."""
+    if FOR_SOME.fullmatch(in_line(words)) and not " ".join(folded(words).split()).endswith(" ".join(folded(text).split())): return True
     return only_names(text, agent) or bool(re.fullmatch(ASKED_FOR, in_line(text), re.I)) and not is_message(words)
 
 

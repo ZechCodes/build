@@ -845,7 +845,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             return False
         self.note("corrected", why=why)
         r.corrected = why
-        own = {"raw": lambda r: NOT_READABLE, "unsent": self.nobody_told, "asked_what": self.has_said_what, "unsettled": lambda r: SETTLE}.get(why, lambda r: None)     # Not for a profile to change.
+        own = {"raw": lambda r: NOT_READABLE, "unsent": self.nobody_told, "asked_what": self.has_said_what, "unsettled": lambda r: SETTLE, "claimed": self.not_claimed}.get(why, lambda r: None)     # Not for a profile to change.
         self.memory.add("user", own(r) or self.memory.profile.note(why.replace("_", "-")))
         return True
 
@@ -1060,6 +1060,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         side.project_alone, side.several = self.may_be_a_project(call, name), lambda name: len(self.known.meant(name)) > 1
         side.whole = call.whole
         result = self.still_ambiguous(call) or self.fits_several(call, name) or await side.do(call.name, call.arguments)
+        if one := self.of_the_list(call, result): result = await side.do(call.name, {**call.arguments, "agent": one})
         if unknown(result): result = await self.by_sound(call, side, name) or self.near(call, name, result)
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result

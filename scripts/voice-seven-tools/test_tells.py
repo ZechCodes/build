@@ -126,6 +126,16 @@ class InAConversation(Conversation):
         await self.ask("If the nightly backup is done, tell Mail helper to start.")
         self.assertEqual((self.told(), self.helpers.spoken), ([], ["The backup is still in review, so I haven't told Mail helper."]))
 
+    async def test_what_it_only_says_it_did_isnt_done_without_looking(self):
+        self.replies |= {"Result of search": "I've told Mail helper to start.", "wants the message sent if what they said is so": "The backup is still in review."}
+        await self.ask("If the nightly backup is done, tell Mail helper to start.")
+        self.assertEqual((self.told(), self.helpers.spoken), ([], ["The backup is still in review."]))
+
+    async def test_it_doesnt_end_as_if_it_was_sent(self):
+        self.replies |= {"Result of search": "Asking Mail helper to wait.", "Nothing has been sent": "The backup is in review. Asking Mail helper to wait."}
+        await self.ask(BACKUP)
+        self.assertEqual((self.told(), self.helpers.spoken[-1]), ([], "I haven't sent that yet. Should I?"))
+
     async def test_it_may_ask_which_and_once_more(self):
         self.replies["Result of search"] = "There are two backups. Which one do you mean?"
         await self.ask(BACKUP)

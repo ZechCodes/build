@@ -10,7 +10,6 @@ from tells import tells
 
 SETTLE = ("[Nothing has been sent. The user wants the message sent if what they said is so, and doesn't want to be asked. If a result above shows that it is so, call send now."
           " If a result shows that it isn't, send nothing and say that in one short sentence. If no result shows it yet, look it up now.]")
-DOING = re.compile(r"^(?:(?:okay|ok|so|now)[, ]+)*(?:asking|telling|letting|messaging) (?!(?:me|you|us)\b)", re.I)     # "Asking Mira to stop."
 LOOKS = re.compile(r"\b(?:let me|I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |first |then |quickly |go )*(?:check|search|look|find|see)\b", re.I)
 LISTS = re.compile(r"^(?:there are|there['’]re|i (?:see|found|have)|you have) (?:\d+|two|three|four|five|six|seven|eight|nine|ten) (?:other |more )?(?:tasks|agents|requests|things)\b|\bfirst few\b", re.I)    # Read out, but nobody asked for a list.
 
@@ -26,7 +25,11 @@ class Settles:
         if r.corrected or r.sends or r.back or r.by_app: return False
         if ASKS_WHAT.search(sentence): return any(one.after for one in waiting(r.text))
         asks = sentence.endswith("?") and WHETHER.search(sentence) and not WHICH.search(sentence)
-        return bool((asks or promises(sentence) or DOING.search(sentence) or LISTS.search(sentence)) and waiting(r.text))
+        return bool((asks or promises(sentence) or LISTS.search(sentence)) and waiting(r.text))
+
+    def not_claimed(self, r):
+        """What Dory hears when it says that somebody was told and nobody was; None if it has only to do it. It may have said so without looking whether it is so."""
+        return SETTLE if waiting(r.text) and not self.did_change(r) else None
 
     def stops_short(self, r, reply):
         """Is "Let me check." the last that is said?"""

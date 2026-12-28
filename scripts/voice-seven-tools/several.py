@@ -105,9 +105,23 @@ class Several:
         """Has Build done something for this request, or had it been done before?"""
         return any(call.request is r and call.change and call.outcome and (was_done(call) or call.outcome.get("error") == "already_done") for call in self.memory.calls)
 
+    def lists(self, r):
+        """What Build answered when Dory looked up agents for this request."""
+        return [call for call in self.memory.calls if call.request is r and call.name == "search" and call.outcome and call.arguments.get("kind") == "agent" and "rows" in call.outcome]
+
+    def of_the_list(self, call, answer):
+        """The ID of the one that is meant, where Build knows two agents with a name. "Tell everyone in Lantern to stop" says in which project."""
+        lists = self.lists(call.request) if call.name == "send_message" and answer.get("error") == "ambiguous" and self.group(call.request) else []
+        if not lists or not whom.shares_a_word(str(lists[-1].arguments.get("place", "")), call.request.text): return None
+        found, name = lists[-1].outcome, letters(str(call.arguments["agent"]))
+        where = lambda row: (letters(row["name"]), *((row.get(key) or found.get(key)) for key in ("project", "device")))
+        listed = [where(row) for row in found["rows"]]
+        same = [row["id"] for row in answer.get("choices") or [] if letters(row["name"]) == name and where(row) in listed]
+        return same[0] if len(same) == 1 else None
+
     def found(self, r):
         """The agents in the last list that Dory looked up for this request, and how many more there are."""
-        lists = [call for call in self.memory.calls if call.request is r and call.name == "search" and call.outcome and call.arguments.get("kind") == "agent" and "rows" in call.outcome]
+        lists = self.lists(r)
         asked = lambda call: {key: value for key, value in call.arguments.items() if key != "offset"}
         parts = [call.outcome for call in lists if asked(call) == asked(lists[-1])]
         rows = [(row, Agent(row["name"], row.get("project") or part.get("project") or "")) for part in parts for row in part["rows"]]

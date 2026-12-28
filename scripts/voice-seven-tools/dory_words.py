@@ -268,12 +268,13 @@ def is_clear(words):
 
 
 PROMISES = re.compile(r"(?<!and )(?<!then )\b(?:let me|I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |first |then |quickly |go )*(?:ask|tell|send|message|pass|let)\b(?! you\b| me\b| again\b)", re.I)
+DOING = re.compile(r"^(?:(?:okay|ok|so|now)[, ]+)*(?:asking|telling|letting|messaging) (?!(?:me|you|us)\b)", re.I)     # "Asking Mira to stop."
 WAITS = re.compile(r"\b(?:if|when|once|unless|until|as soon as) (?:you|that|it|they|we|there)\b|\?$", re.I)
 
 
 def promises(sentence):
     """Does it say that somebody is about to be told something?"""
-    return bool(PROMISES.search(sentence)) and not WAITS.search(sentence)
+    return bool(PROMISES.search(sentence) or DOING.search(sentence)) and not WAITS.search(sentence)
 
 
 def claims(sentence): return bool(CLAIMS.search(sentence)) and not DENIES.search(sentence) and not sentence.endswith("?")

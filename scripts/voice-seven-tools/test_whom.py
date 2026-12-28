@@ -120,6 +120,13 @@ class WhomTest(unittest.TestCase):
             with self.subTest(text): self.assertFalse(whom.says_nothing(text, "Relay fixer", "To Relay fixer."))
         self.assertFalse(whom.says_nothing("Send a message.", "Relay fixer", "Tell Relay fixer to send a message."))
 
+    def test_a_message_that_the_user_didnt_give(self):
+        for words in ("Send a message to all the working agents in Nightjar.", "Please send a message to the agent on the payment page.", "Can you write a note to everyone?"):
+            with self.subTest(words): self.assertTrue(whom.says_nothing("Hey, what's up?", "Relay fixer", words))
+        for words, text in {"Send a message to all the agents in Nightjar lunch is ready.": "Lunch is ready.", "Send a message to all the agents in Nightjar stop now.": "Stop now.", "Send a message to every agent saying stop.": "Stop.", "Send a message to the working agents, lunch is ready.": "Lunch is here.",
+                            "Send a message to the working agents about lunch.": "It's lunch time.", "Tell every agent to stop.": "Stop.", "Lunch is ready.": "Lunch is ready."}.items():
+            with self.subTest(words): self.assertFalse(whom.says_nothing(text, "Relay fixer", words))
+
     def test_another_name_after_an_unknown_one(self):
         for words, name in {"No, Relay fixer.": "Relay fixer", "I meant Relay fixer": "Relay fixer", "It's called Relay fixer.": "Relay fixer", "Sorry, the Relay fixer agent.": "Relay fixer",
                             "No.": None, "Never mind.": None, "No, thanks.": None, "What is Mira doing?": None, "No, the other one.": None, "No, what's waiting for me?": None}.items():

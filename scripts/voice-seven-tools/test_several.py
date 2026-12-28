@@ -68,6 +68,18 @@ class InAConversation(Conversation):
 
     def told(self): return [given["agent"] for name, given in self.called() if name == "send_instruction"]
 
+    async def test_one_of_two_with_the_same_name(self):
+        """The project that the user named says which. Without one, they are asked."""
+        mills = [ROWS[0], {**ROWS[0], "id": "agent-9", "project": "Plum"}]
+        self.answers["send_instruction"] = lambda given: {"error": "ambiguous", "choices": mills} if given["agent"] == "Paper Mill" else {"status": "queued", "sent_to": mills[0] | {"agent": "Paper Mill"}}
+        self.replies |= {"Tell the working": 'search("agent", status="working")'}
+        for request, told in {"Tell every working agent in Pear to stop.": ["Paper Mill", "agent-1"], "Tell the working agents to stop.": ["Paper Mill"]}.items():
+            with self.subTest(request):
+                self.replies |= {"Not told yet": "I've told Paper Mill.", "wrong": "Okay."}
+                before = len(self.told())
+                await self.ask(request)
+                self.assertEqual(self.told()[before:], told)
+
     async def test_it_goes_on_after_the_first(self):
         self.replies["Not told yet: Shop sign, Hourly rain."] = f"{send('Shop sign')}\n{send('Hourly rain')}"
         await self.ask(TELL_ALL)

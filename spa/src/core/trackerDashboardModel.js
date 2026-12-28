@@ -2,13 +2,13 @@
 // already held by the client. Missing detail means an unknown timeline, not
 // proof that a task was completed or that a comment was read.
 
-import { attentionGroups, attentionReasonLabel } from "./trackerAttentionModel.js";
+import { taskAttentionById, attentionReasonLabel } from "./trackerAttentionModel.js";
 import { agentLabels, assignableAgents, projectName } from "./trackerAssignee.js";
 import { actorName } from "./trackerLineWords.js";
 import { firstLine } from "./activityDigest.js";
-import { taskStatus, columnName } from "./trackerModel.js";
+import { taskStatus, columnName, isFinished, isLaterItem } from "./trackerModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskReadinessGroups, tasksByPriority } from "./trackerTaskReadiness.js";
-import { isFinished } from "./trackerAgentTasks.js";
+import { sortTasks } from "./trackerFilters.js";
 import { parentIdOf, subtaskProgress } from "./trackerSubtaskProgress.js";
 import { subtaskAsk } from "./taskSubtaskAskModel.js";
 import { branchUnreadSources, isReviewChild, subtaskBranches, sumUnread } from "./taskSubtaskUnread.js";
@@ -213,9 +213,7 @@ function dashboardRoot(task, tasksById, rootsById) {
   return root;
 }
 
-function dashboardRollups(tasks, projectTasks) {
-  // A task drawn from the selected query can be newer than its catalogue row.
-  const tasksById = new Map([...projectTasks, ...tasks].map((task) => [task.id, task]));
+function dashboardRollups(tasks, tasksById) {
   const rootsById = new Map();
   const selectedRoots = new Set(tasks.map(({ id }) => dashboardRoot(tasksById.get(id), tasksById, rootsById)));
   const families = new Map([...tasksById.values()].filter((task) => selectedRoots.has(task)).map((task) => [task, []]));
@@ -244,7 +242,7 @@ function bestOpenChild(children, attentionById) {
   let best = null;
   let bestRank = ACTIVITY_GROUPS.length;
   for (const task of children) {
-    if (isFinished(task)) continue;
+    if (task.later || isFinished(task)) continue;
     const group = childActivityGroup(task, attentionById.get(task.id).holdingAgent);
     const rank = ACTIVITY_GROUPS.indexOf(group);
     if (rank === 0) return { task, group };
@@ -264,9 +262,10 @@ function childAsks(children, { attentionById, unreadOf, detailById, askOptions }
 
 function rollupRow(task, children, context) {
   const { selectedIds, attentionById, unreadOf, rollupUnreadOf } = context;
-  const selectedChildren = children.filter((child) => selectedIds.has(child.id));
+  const selectedChildren = children.filter((child) => selectedIds.has(child.id) && !isLaterItem(child));
   const childAttention = childAsks(selectedChildren, context);
-  const directAsks = children.filter((child) => parentIdOf(child) === task.id && attentionById.get(child.id).needsYou).length;
+  const directAsks = children.filter((child) =>
+    parentIdOf(child) === task.id && !isLaterItem(child) && attentionById.get(child.id).needsYou).length;
   const branches = isReviewChild(task) ? [] : [...subtaskBranches(task.id, children).values()];
   const unreadSources = [
     { task, total: unreadOf(task) },
@@ -276,15 +275,16 @@ function rollupRow(task, children, context) {
   // outside it still keeps the parent visible when no selected child is open.
   const openChild = bestOpenChild(selectedChildren, attentionById) || bestOpenChild(children, attentionById);
   const unread = sumUnread(unreadSources);
-  const laterRoot = task.later === true && !parentIdOf(task);
-  return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task, directAsks) };
+  return { task, childAttention, openChild, unread, unreadSources, progress: subtaskProgress(task, directAsks) };
 }
 
 function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf, alertsOf, reading }) {
   const selected = tasks || [];
-  const rollups = subtaskSupport?.listSubtasks === true ? dashboardRollups(selected, projectTasks) : null;
+  // A task drawn from the selected query can be newer than its catalogue row.
+  const tasksById = new Map([...projectTasks, ...selected].map((task) => [task.id, task]));
+  const rollups = subtaskSupport?.listSubtasks === true ? dashboardRollups(selected, tasksById) : null;
   const attentionTasks = rollups ? [...rollups].flatMap(([task, children]) => [task, ...children]) : selected;
-  const { attentionById } = attentionGroups(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport, alertsOf });
+  const attentionById = taskAttentionById(attentionTasks, { feed, projectKey, detailById, askedOnly, reviewSupport, alertsOf });
   const rollupUnreadOf = (task) => taskUnreadCount(task, detailById.get(task.id));
   const selectedIds = new Set(selected.map((task) => task.id));
   const rollupContext = {
@@ -293,7 +293,7 @@ function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewS
   };
   const rows = rollups ? [...rollups].map(([task, children]) => rollupRow(task, children, rollupContext))
     : selected.map((task) => ({ task }));
-  return { rows, attentionById };
+  return { rows, attentionById, later: laterEntries(selected, tasksById, detailById) };
 }
 
 function agentWorkingRow(row, holding, reading, activityOf) {
@@ -335,7 +335,7 @@ function activePlacement(row, attentionById, reading, activityOf, columns) {
 /** One stable priority pass uses cached readiness and child activity. */
 function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
   const buckets = { working: [], assigned: [], blocked: [], backlog: [] };
-  const tasks = rows.filter(({ task, openChild, laterRoot }) => !laterRoot && (openChild || belongsInActiveOrBacklog(task)))
+  const tasks = rows.filter(({ task, openChild }) => !task.later && (openChild || belongsInActiveOrBacklog(task)))
     .map(({ task }) => task);
   const rowById = new Map(rows.map((row) => [row.task.id, row]));
   for (const task of tasksByPriority(tasks)) {
@@ -355,7 +355,18 @@ function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
   return { active: activeGroups.flatMap((group) => group.entries), activeGroups, backlog, ...(backlogGroups ? { backlogGroups } : {}) };
 }
 
-/** Four sections of the same cached task list. Active and Backlog put the
+// Later links to the immediate parent, even when the dashboard rolls up
+// several generations. Ignore an older parent digest after a move.
+function laterEntries(tasks, tasksById, detailById) {
+  return sortTasks(tasks.filter(isLaterItem)).map((task) => {
+    const id = parentIdOf(task);
+    const digest = detailById.get(task.id)?.task?.parent;
+    const parent = tasksById.get(id) || (digest?.id === id ? digest : null);
+    return { task, parent };
+  });
+}
+
+/** Four tabs of the same cached task list. Active and Backlog put the
  *  most pressing first within their groups.
  * `activityByAgent` contains optional text read from cached conversations,
  * keyed by agent id. No feed digest provides a latest activity snippet.
@@ -381,19 +392,19 @@ export function dashboardSections(tasks, options = {}) {
     agentGroups, agentLabels: agentLabels(agentGroups),
     projectName: projectName(feed, projectKey),
   };
-  const { rows, attentionById } = dashboardRows(tasks, { ...options, feed, projectKey, detailById, reading });
+  const { rows, attentionById, later } = dashboardRows(tasks, { ...options, feed, projectKey, detailById, reading });
   const placement = activeAndBacklog(rows, attentionById, reading, activityReader(activityByAgent, projectKey), columns);
   const needsYou = options.alerts || needsYouTasks(rows, attentionById);
   const done = doneEntries(rows, { detailById, nowMs, doneCutoffMs });
   return {
-    ...placement, needsYou,
+    ...placement, needsYou, later,
     done, doneGroups: doneGroups(done, { nowMs, sessionStartedMs }),
   };
 }
 
 const needsYouTasks = (rows, attentionById) => rows.flatMap((row) => {
   const { reasons } = attentionById.get(row.task.id);
-  if (isFinished(row.task)) return (row.childAttention || []).map(needsYouChild);
+  if (row.task.later || isFinished(row.task)) return (row.childAttention || []).map(needsYouChild);
   return reasons.length || row.childAttention?.length ? [needsYouRow(row, reasons)] : [];
 });
 
@@ -415,7 +426,7 @@ function doneEntries(rows, { detailById, nowMs, doneCutoffMs }) {
     ? (task) => doneMoveToday(task, detailById.get(task.id), nowMs)
     : (task) => doneSince(task, doneCutoffMs);
   return rows.flatMap((row) => {
-    if (row.laterRoot || row.openChild) return [];
+    if (row.openChild) return [];
     const { task } = row;
     const movedAt = movedAtOf(task);
     return movedAt ? [{ ...row, movedAt, sha: task.links?.commits?.at(-1) || null }] : [];

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-// Real board/list pickers, mutation cache writes, detail feed and attention.
+// Search result picker, mutation cache writes, detail feed and attention.
 // Only the bridge wire is scripted: a partial assignment must not make an
 // old timeline permanently current or admit a detail read begun before it.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => { pane?.dispose(); detailFeed?.dispose(); vi.restoreAllMocks(); });
 
-it.each([["board", ""], ["list", ""], ["board", "none"], ["list", "none"]])("refreshes the %s picker partial response timeline after a fenced concurrent mention read (assignee filter %s)", async (view, assigneeFilter) => {
+it.each(["", "none"])("refreshes a search picker’s partial timeline after a fenced mention read (assignee filter %s)", async (assigneeFilter) => {
   vi.spyOn(Date, "now").mockReturnValue(123456);
   const tracker = await import("../src/core/trackerCache.js");
   const { nextTaskRead } = await import("../src/core/taskReadOrder.js");
@@ -52,11 +52,11 @@ it.each([["board", ""], ["list", ""], ["board", "none"], ["list", "none"]])("ref
   const mentioned = { ...old, updated_at: "2026-10-13T12:01:00Z", unread_count: 1 };
   const assigned = { ...mentioned, assignee: { kind: "project_agent" } };
   const mention = comment({ id: "tc-02", task_id: old.id, author: { kind: "agent", agent_id: "agent" }, mentions_user: true });
-  await tracker.writeTasksRecord(DEVICE, PROJECT, tracker.tasksRecord([old], columns(), await nextTaskRead()));
+  await tracker.writeTasksRecord(DEVICE, PROJECT, tracker.tasksRecord([mentioned], columns(), await nextTaskRead()));
   await seedDetail(tracker, old.id, tracker.taskRecord(old, []));
   await rememberNeedsYouRule(DEVICE, { tasks: { commentUserNotifies: true } });
   await writeUiRecord(uiAddress({ deviceId: DEVICE, entityId: PROJECT, view: `tasks:${DEVICE}|${PROJECT}`, kind: "filters" }),
-    { view, filters: { assignee: assigneeFilter } });
+    { term: "mention", filters: { assignee: assigneeFilter } });
   const details = [];
   let assignmentLanded = false;
   const call = vi.fn((method, params) => {
@@ -69,7 +69,7 @@ it.each([["board", ""], ["list", ""], ["board", "none"], ["list", "none"]])("ref
   });
   const host = document.querySelector("#tasks");
   pane = mountTasksPane(host, { deviceId: DEVICE, projectId: PROJECT, projectKey: `${DEVICE}|${PROJECT}`,
-    view, callRpc: call, catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
+    callRpc: call, catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
   await vi.waitFor(() => expect(details).toHaveLength(1));
   host.querySelector("[data-task-assign]").click();
   const select = document.querySelector("[data-assignee-select]");
@@ -98,7 +98,7 @@ it.each([["board", ""], ["list", ""], ["board", "none"], ["list", "none"]])("ref
   if (assigneeFilter) await vi.waitFor(() => expect(host.querySelector("[data-task-assign]")).toBeNull());
   else {
     await vi.waitFor(() => expect(host.querySelector(".task-unread")?.textContent).toBe("1"));
-    if (view === "list") expect(host.querySelector('[data-task-group="needsYou"]')?.textContent).toContain("Concurrent mention");
+    expect(host.querySelector(".task-title")?.textContent).toBe("Concurrent mention");
   }
 });
 

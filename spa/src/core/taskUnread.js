@@ -12,7 +12,7 @@
 // A snoozed task has none until its snooze ends (#343), whatever its records say.
 //
 // Where the count is worn:
-//   • the task's own bubble, on the board, the list and the dashboard;
+//   • the task's own bubble, on the dashboard and in search results;
 //   • the Tasks tab: the project's carries every watched task's, a
 //     workspace's only those its agents hold;
 //   • the rail: a task an agent holds counts on that agent's workspace row,
@@ -79,7 +79,7 @@ export function unreadBubbleHtml(count, { showUnit = false, description = "", al
 
 /** One task's bubble: `unreadOf` is the count the listing surface keeps
  *  (the Tasks pane reads its cached timelines), the list's own otherwise. */
-export const taskBubbleHtml = (task, unreadOf = taskUnreadCount, alertsOf = () => NO_ALERTS, view = "list") =>
+export const taskBubbleHtml = (task, unreadOf = taskUnreadCount, alertsOf = () => NO_ALERTS, view = "search") =>
   unreadBubbleHtml(unreadOf(task), { alerts: alertsOf(task), key: `${view}:${task.id}` });
 
 /** Whether a task's unread goes into a total (#183): a Done or closed one

@@ -22,7 +22,7 @@ beforeEach(async () => {
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
-  document.body.innerHTML = '<div id="list"></div><div id="board"></div>';
+  document.body.innerHTML = '<div id="list"></div>';
   cache = await import("../src/core/localCache.js");
   tracker = await import("../src/core/trackerCache.js");
   contexts = await import("../src/core/deviceContexts.js");
@@ -44,23 +44,24 @@ it("paints Legacy chips from compact summaries on a cold cache without review pr
   const createReviewRepository = vi.spyOn(repository, "createTaskReviewRepository");
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   const rpc = vi.fn(() => Promise.reject(new Error("Offline")));
-  for (const view of ["list", "board"]) {
-    panes.push(mountTasksPane(document.querySelector(`#${view}`), {
-      deviceId, projectId: project.id, projectKey: project.projectKey, projectName: project.name,
-      defaultView: view, callRpc: rpc, catalog: () => ({ providers: [] }),
-      feed: () => ({ projects: [project], items: [], workspaces: [] }), navigate: vi.fn(),
-    }));
-  }
+  const host = document.querySelector("#list");
+  panes.push(mountTasksPane(host, {
+    deviceId, projectId: project.id, projectKey: project.projectKey, projectName: project.name,
+    callRpc: rpc, catalog: () => ({ providers: [] }),
+    feed: () => ({ projects: [project], items: [], workspaces: [] }), navigate: vi.fn(),
+  }));
+  const search = host.querySelector("[data-task-search]");
+  search.value = ordinary.title;
+  search.dispatchEvent(new Event("input"));
   const { followWatchedTasks } = await import("../src/core/watchedTaskFollower.js");
   const { inboxRowHtml } = await import("../src/core/inbox.js");
   follower = followWatchedTasks({ onChange() {} });
   follower.follow([project]);
   await vi.waitFor(() => {
     expect(document.querySelector('#list .task-row[data-task="ordinary"]')).not.toBeNull();
-    expect(document.querySelector('#board .task-card[data-task="ordinary"]')).not.toBeNull();
     expect(follower.entries()).toHaveLength(1);
   });
-  expect(document.querySelectorAll(".task-review-summary")).toHaveLength(2);
+  expect(document.querySelectorAll(".task-review-summary")).toHaveLength(1);
   expect(inboxRowHtml(follower.entries()[0])).toContain("Legacy review");
   expect(rpc.mock.calls.filter(([method]) => method === "tasks.review.get")).toEqual([]);
   expect(createReviewRepository).not.toHaveBeenCalled();
@@ -73,7 +74,6 @@ it("paints Legacy chips from compact summaries on a cold cache without review pr
   });
   await vi.waitFor(() => {
     expect(document.querySelector("#list .task-review-summary")?.textContent).toBe("Legacy review");
-    expect(document.querySelector("#board .task-review-summary")?.textContent).toBe("Legacy review");
     expect(inboxRowHtml(follower.entries()[0])).toContain("Legacy review");
   });
   expect(rpc.mock.calls.filter(([method]) => method === "tasks.review.get")).toEqual([]);

@@ -1,16 +1,14 @@
-// The Tasks tab's filters. They match `tasks.list`'s params one for one — a
-// filter is a param, not a client-side pass over everything — and the same
-// narrowing is applied locally to the cached list while the read is in flight.
+// Task query selectors and local search over cached lists.
 
 import { describe, expect, it } from "vitest";
 import {
   ANY_ASSIGNEE,
-  DEFAULT_FILTERS,
   NO_FILTERS,
   assigneesOf,
   filterTasks,
   filterOptions,
-  filtersAreSet,
+  searchResults,
+  queryFilters,
   taskListParams,
   taskListCacheParams,
   labelsOf,
@@ -107,13 +105,6 @@ describe("the same narrowing, over the cached list", () => {
   });
 
   // Which tells "nothing here yet" from "nothing matches what you asked for".
-  // Narrowed means narrowed beyond what the tab opens on (#33), so asking for
-  // everything — closed tasks included — is itself a narrowing.
-  it("says whether anything is narrowed", () => {
-    expect(filtersAreSet(DEFAULT_FILTERS)).toBe(false);
-    expect(filtersAreSet({ ...DEFAULT_FILTERS, label: "bug" })).toBe(true);
-    expect(filtersAreSet(NO_FILTERS)).toBe(true);
-  });
 });
 
 describe("what the bar offers", () => {
@@ -146,7 +137,7 @@ describe("what the bar offers", () => {
   it("names each assignee through the caller, which knows this project's agents", () => {
     const options = filterOptions(tasks, null, () => "Agent 1");
     expect(options.assignees.map((one) => one.label)).toEqual([
-      "Anyone", "Anyone assigned", "Unassigned", "You", "Agent 1",
+      "Assignee", "Anyone assigned", "Unassigned", "You", "Agent 1",
     ]);
     expect(options.assignees.at(-1).group).toBe("No longer in this project");
   });
@@ -219,11 +210,6 @@ describe("a filter that holds several", () => {
     expect(narrowsTheRead({ label: [] })).toBe(false);
   });
 
-  it("calls the bar set once a selection differs from the default", () => {
-    expect(filtersAreSet({ state: ["open"] })).toBe(false);
-    expect(filtersAreSet({ state: ["open"], label: ["bug"] })).toBe(true);
-    expect(filtersAreSet({ state: [] })).toBe(true);
-  });
 });
 
 describe("the order the list answers in", () => {
@@ -239,45 +225,26 @@ describe("the order the list answers in", () => {
   });
 });
 
-// #33. The maintainer, deciding the open/closed question #28 raised: "If
-// closed means done we shouldn't show them in the default view."
-describe("what the tab opens on", () => {
-  it("is Open, not everything", () => {
-    expect(DEFAULT_FILTERS.state).toBe("open");
-    expect(DEFAULT_FILTERS).toEqual({ state: "open", status: "", assignee: "", label: "" });
-  });
+it("keeps Later out of individual columns and treats completed Later tasks as Done", () => {
+  const rows = [
+    task({ number: 1, status: "ready", later: true }),
+    task({ number: 2, status: "ready" }),
+    task({ number: 3, status: "done", later: true }),
+  ];
+  const numbers = (status) => searchResults(rows, { status }, "").map((one) => one.number);
+  expect(numbers("ready")).toEqual([2]);
+  expect(numbers("later")).toEqual([1]);
+  expect(numbers("done")).toEqual([3]);
+});
 
-  // NO_FILTERS is still "nothing narrowed" — it is what the WHOLE list is read
-  // with, which is what the filter menus are built from. A menu offering only
-  // the labels of open tasks could not offer Closed at all.
-  it("leaves the unnarrowed read unnarrowed", () => {
-    expect(NO_FILTERS.state).toBe("");
-  });
-
-  it("uses the canonical state selector only when the bridge advertises Closed", () => {
-    expect(taskListParams("proj-1", DEFAULT_FILTERS)).toEqual({ project_id: "proj-1" });
-    expect(taskListParams("proj-1", DEFAULT_FILTERS, [{ id: "closed" }]))
-      .toEqual({ project_id: "proj-1", state: "open" });
-  });
-
-  // "Narrowed" has to mean "narrowed beyond the default", or the Clear press
-  // would never go away and an empty project would read as an empty filter.
-  it("does not call the default a narrowing", () => {
-    expect(filtersAreSet(DEFAULT_FILTERS)).toBe(false);
-    expect(filtersAreSet({ ...DEFAULT_FILTERS, state: "" })).toBe(true);
-    expect(filtersAreSet({ ...DEFAULT_FILTERS, state: "closed" })).toBe(true);
-    expect(filtersAreSet({ ...DEFAULT_FILTERS, label: "bug" })).toBe(true);
-  });
-
-  // A tab standing on the default never asked for closed tasks, so it never
-  // has any to hide; one that asked for everything shows them.
-  it("keeps closed tasks out of the default list and lets them in when asked", () => {
-    const tasks = [
-      task({ number: 1, state: "open" }),
-      task({ number: 2, state: "closed" }),
-    ];
-    expect(filterTasks(tasks, DEFAULT_FILTERS).map((one) => one.number)).toEqual([1]);
-    expect(filterTasks(tasks, { ...DEFAULT_FILTERS, state: "" }).map((one) => one.number)).toEqual([1, 2]);
-    expect(filterTasks(tasks, { ...DEFAULT_FILTERS, state: "closed" }).map((one) => one.number)).toEqual([2]);
-  });
+it("applies multiple choices to a broad cached search without narrowing the shared query", () => {
+  const rows = [
+    task({ number: 1, labels: ["bug"], assignee: null }),
+    task({ number: 2, labels: ["ui"], assignee: { kind: "user" } }),
+    task({ number: 3, labels: ["other"], assignee: null }),
+    task({ number: 4, labels: ["bug"], assignee: { kind: "agent", agent_id: "a" } }),
+  ];
+  const filters = { label: ["ui", "bug"], assignee: ["none", "user"] };
+  expect(searchResults(rows, filters, "").map(({ number }) => number)).toEqual([1, 2]);
+  expect(filterTasks(rows, queryFilters(filters))).toEqual(rows);
 });

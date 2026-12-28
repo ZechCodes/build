@@ -1,10 +1,8 @@
-// The small marks a task wears, wherever it is drawn: on a list row, on a
-// kanban card, and at the head of its own page.
+// The small marks a task wears, wherever it is drawn: in search results and at the head of its own page.
 //
 import { esc, humanAge } from "./text.js";
 import {
   columnName,
-  priorityIsMarked,
   priorityIsPressing,
   priorityLabel,
   taskOutcomeLabel,
@@ -45,7 +43,7 @@ export const reviewerWords = (task, reading) => {
 
 /** Its labels, in the order the record carries them. Free strings the user
  *  typed, so every one of them is escaped and none of them is interpreted. */
-export const labelsHtml = (labels) =>
+const labelsHtml = (labels) =>
   (labels || []).map((label) => `<span class="task-label">${esc(label)}</span>`).join("");
 
 /** How many labels a row shows before it stops counting them out (#45). Three
@@ -95,16 +93,6 @@ export const priorityMarkHtml = (priority) =>
     ? `<span class="task-priority-mark task-priority-mark-${esc(priority)}" role="img" aria-label="${esc(priorityLabel(priority))} priority" title="${esc(priorityLabel(priority))} priority">${PRIORITY_MARKS[priority]}</span>`
     : "";
 
-/** Its priority, as a chip — the board card's form. A board where every card
- *  wears a chip says nothing with one, so `none` and `low` wear none. */
-export const priorityChipHtml = (priority) =>
-  priorityIsMarked(priority)
-    ? `<span class="task-priority task-priority-${esc(priority)}">${esc(priorityLabel(priority))}</span>`
-    : "";
-
-/** Who holds it. Unassigned is a state worth showing rather than a blank: on a
- *  card and on the task's own page, where one task is the subject and "who
- *  has this" is a question being answered. */
 const assigneeProvider = (assignee, reading) => {
   const id = assignee?.agent_id;
   return reading.identities?.[id]?.provider || reading.agentProviders?.[id] || "";
@@ -113,7 +101,7 @@ const assigneeProvider = (assignee, reading) => {
 const isProjectAssignee = (assignee) =>
   assignee?.kind === "project_agent" || Boolean(assignee?.agent_id?.startsWith("project-"));
 
-// Only Board/List opt in: their agent names can be truncated, unlike the task page.
+// Search rows can truncate agent names.
 const assigneeNameTitle = (assignee, label, enabled) =>
   enabled && (assignee?.kind === "agent" || assignee?.kind === "project_agent")
     ? ` title="${esc(label)}"` : "";

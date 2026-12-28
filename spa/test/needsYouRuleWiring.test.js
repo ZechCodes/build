@@ -62,7 +62,6 @@ function mount(rpc, feed = () => ({ workspaces: [], items: [], projects: [] })) 
     catalog: () => ({ providers: [] }),
     refreshCatalog: async () => ({ providers: [] }),
     feed,
-    defaultView: "dashboard",
     navigate: () => {},
   });
 }

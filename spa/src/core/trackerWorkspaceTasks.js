@@ -9,7 +9,7 @@
 //
 // This file used to hold the grouping the #16 overlay drew as well. The
 // overlay is gone (#29) — the tasks are a tab of the workspace now, drawn by
-// the tracker's own list and board — so what is left is the counts.
+// the shared task dashboard — so what is left is the counts.
 //
 // No DOM, no app imports.
 

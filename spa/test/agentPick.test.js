@@ -30,7 +30,7 @@ beforeEach(() => {
   host.openConversation.mockReturnValue(true);
 });
 
-const TASK_PAGES = [["the task list", BUILD], ["the task board", `${BUILD}?view=board`], ["a task", `${BUILD}/tasks/t-1`]];
+const TASK_PAGES = [["the task dashboard", BUILD], ["a legacy link", `${BUILD}?view=board`], ["a task", `${BUILD}/tasks/t-1`]];
 const OTHER_PROJECT_PAGES = [["files", `${BUILD}/files`], ["changes", `${BUILD}/changes`],
   ["settings", `${BUILD}/settings`], ["a settings section", `${BUILD}/settings/workspaces`], ["a page of its own", `${BUILD}/page/notes`]];
 const WORKSPACE_PAGES = [["changes", `${PAY}/changes`], ["files", `${PAY}/files`], ["tasks", `${PAY}/tasks`],

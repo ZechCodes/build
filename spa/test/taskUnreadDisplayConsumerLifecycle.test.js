@@ -140,7 +140,7 @@ async function countReportedDraws() {
 async function mountActualPane() {
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(document.querySelector("#consumer-pane"), { ...scope,
-    projectKey: project.projectKey, projectName: project.name, defaultView: "list",
+    projectKey: project.projectKey, projectName: project.name,
     callRpc: () => new Promise(() => {}), catalog: () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }) });
   await vi.waitFor(() => expect(document.querySelector("#consumer-pane .task-unread")?.textContent).toBe("3"), WAIT);

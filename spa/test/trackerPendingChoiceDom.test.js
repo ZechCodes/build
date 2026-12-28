@@ -61,7 +61,10 @@ beforeEach(async () => {
   });
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(host, { deviceId: "device", projectId: "project", projectKey: "device|project",
-    callRpc: call, feed: () => feed, catalog: () => ({ providers: [] }), defaultView: "list", navigate() {} });
+    callRpc: call, feed: () => feed, catalog: () => ({ providers: [] }), navigate() {} });
+  const search = host.querySelector("[data-task-search]");
+  search.value = "saved delivery";
+  search.dispatchEvent(new Event("input"));
   await expectShown(true);
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", { project_id: "project" }), { timeout: 10_000 });
 });

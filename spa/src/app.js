@@ -204,7 +204,7 @@ function acceptWorkRoute(hash, { newEntry = false, automaticReviewOpening = fals
     return;
   }
   if (location.hash !== hash) {
-    // Ordinary app moves keep their replacement contract. A destination picker
+    // Ordinary app moves keep their replacement contract. Picking a search result
     // explicitly adds one entry so Back restores the work it switched away from.
     acceptedHash = hash;
     if (newEntry) location.hash = hash;
@@ -609,7 +609,7 @@ function activateRouteLink(link, route) {
     openChatRoute(route, { preservePageRoute: true });
     return;
   }
-  void go(isProjectSettings(route.route) ? route.route : route, { trigger: link });
+  void go(isProjectSettings(route.route) ? route.route : route, { trigger: link, newEntry: link.hasAttribute("data-task-search-result") });
 }
 
 function routeLinkHash(link) {

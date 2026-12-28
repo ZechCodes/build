@@ -4,19 +4,8 @@ import { projectColumnsAddress, readProjectColumns } from "./projectColumnsCache
 import { registerScopedSync, projectSyncScope } from "./scopedSyncRegistry.js";
 import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
-// The Tasks tab, mounted: the list and the board over one set of tasks, the
-// filters that narrow them, and the two presses that change something.
-//
-// Cache-first, like every other surface here. The project's whole list is on
-// disk (core/trackerCache.js, kept warm by core/trackerSync.js on every pass),
-// so the tab paints before the bridge is asked — and the filters are applied
-// locally to that paint while the same filters go out as `tasks.list` params.
-// Two readings of one rule; core/trackerFilters.js holds both.
-//
-// The push is the project's own: `{scope:{kind:"entity",id:project_id},
-// kinds:["tasks"]}`. An item says which tasks moved and nothing more, so the
-// answer is to read the list again.
-
+// Project and workspace Tasks share the dashboard and its search. Menu
+// selectors can narrow the tracked query. The search term never does.
 import { messageOf } from "./text.js";
 import { hashFromRoute } from "./router.js";
 import { bridgeCapabilities, watchChanges } from "./changeEvents.js";
@@ -36,14 +25,16 @@ import {
 } from "./trackerCache.js";
 import { cachedSubKeys, subscribeCache } from "./localCache.js";
 import { foldTasksPage, pagesTasks, pullTaskPages } from "./trackerPages.js";
-import { nextTaskRead, noteWritten } from "./taskReadOrder.js";
+import { nextTaskRead } from "./taskReadOrder.js";
 import { captureTaskContentRead, observeTaskContent, retireTaskContent } from "./taskContentAuthority.js";
 import { createReadRetry } from "./transientRead.js";
 import { trailingRead } from "./trailingRead.js";
 import { deviceSession, deviceWatch } from "./deviceReconnect.js";
 import {
   chosenOf,
-  DEFAULT_FILTERS,
+  NO_FILTERS,
+  queryFilters,
+  searchResults,
   filterTasks,
   filterOptions,
   taskListParams,
@@ -51,14 +42,11 @@ import {
   narrowsTheRead,
   sortTasks,
 } from "./trackerFilters.js";
-import { isPullRequestTask, supportsClosedStatus, taskStatus, taskStatusChoices } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
-import { boardColumns, movedTaskFields, nextColumn, withMovedTask, writeTaskStatus } from "./trackerBoardModel.js";
 import { projectBadgeAt } from "./environmentIdentity.js";
 import { agentLabels, assigneeOptions, projectName, selectedOptionId, assignableAgents } from "./trackerAssignee.js";
-import { BOARD_VIEW, DASHBOARD_VIEW, LATER_VIEW, LIST_VIEW, mountTasksChrome } from "./trackerPaneChrome.js";
-import { paintGroupedTaskRows, paintTaskBoard } from "./trackerTasksBody.js";
-import { attentionGroups, NEEDS_YOU_GROUP, REST_GROUP, taskAttention, WORKING_GROUP } from "./trackerAttentionModel.js";
+import { mountTasksChrome } from "./trackerPaneChrome.js";
+import { paintTaskRows } from "./trackerTasksBody.js";
 import { dashboardSections, doneSessionStart, doneSinceCutoff } from "./trackerDashboardModel.js";
 import { readUserSession, userSessionAddress, writeListedUserSession } from "./userSessionCache.js";
 import { readReviewSupport, reviewSupportAddress } from "./taskReviewSupport.js";
@@ -86,7 +74,6 @@ import { alertsAt } from "./attentionBubble.js";
 import { createNeedsYouRows, needsYouAlerts } from "./needsYouAlerts.js";
 
 export const TASK_PAGE_SIZE = 25;
-const VIEW_IDS = new Set([DASHBOARD_VIEW, LIST_VIEW, BOARD_VIEW, LATER_VIEW]);
 /** The control under a press inside `element` matching `selector`, the
  *  press claimed for it; null when the press was elsewhere. */
 function pressedIn(element, event, selector) {
@@ -96,8 +83,6 @@ function pressedIn(element, event, selector) {
   return control;
 }
 
-const retireTaskRowHeader = (tasks, taskId) => (tasks || []).map((task) =>
-  task.id === taskId ? retireTaskContent(task, "header") : task);
 const LEGACY_QUERY_FIELDS = new Set(["project_id", "state", "status", "label", "assignee"]);
 const LEGACY_QUERY_KEY_LIMIT = 32;
 const LEGACY_QUERY_RECORD_LIMIT = 8;
@@ -151,34 +136,18 @@ async function readCachedPaneQuery(deviceId, projectId, params, visibilityPrevie
   return current ? { cached: current, params } : legacy;
 }
 
-const defaultFiltersFor = (view) => ({ ...DEFAULT_FILTERS, state: view === LIST_VIEW ? DEFAULT_FILTERS.state : "" });
-
-function restorePaneFilters(view, saved) {
-  const filters = { ...defaultFiltersFor(view), ...saved.filters };
-  const [column = ""] = chosenOf(filters.status);
-  const [visibility = ""] = chosenOf(filters.state);
-  // A saved column takes precedence over the legacy visibility selection.
-  filters.status = column || (visibility === "closed" ? "closed" : "");
-  filters.state = filters.status ? "" : visibility;
-  const statusFilterTouched = Boolean(saved.statusFilterTouched ?? (saved.stateFilterTouched || filters.status));
-  return { filters, statusFilterTouched };
-}
-
 export function mountTasksPane(host, options) {
-  const initialView = VIEW_IDS.has(options.view) ? options.view : options.defaultView || DASHBOARD_VIEW;
   const state = {
     ...options,
     unscoped: [], // the whole list before a workspace's live roster narrows it
     unscopedShown: [], // the active filter-addressed projection before that roster narrows it
     all: [], // the project's whole list, which the filter menus are built from
-    shown: [], // the narrowed list, which is what is painted
+    shown: [], // cached query rows in this workspace, before the local search pass
     visibleCount: TASK_PAGE_SIZE,
-    collapsedGroups: new Set(),
     dashboardTab: DEFAULT_DASHBOARD_TAB,
     columns: [],
-    filters: defaultFiltersFor(initialView),
-    statusFilterTouched: false,
-    view: initialView,
+    filters: NO_FILTERS,
+    term: "",
     disposed: false,
     picker: null,
     composer: null,
@@ -192,15 +161,15 @@ export function mountTasksPane(host, options) {
     reviewFacts: new Map(),
     askedOnly: false, // the device's cached Needs you rule (#144)
   };
-  const uiScope = { deviceId: state.deviceId, entityId: state.projectId, view: `tasks:${state.projectKey || "project"}` };
+  const searching = () => Boolean(state.term.trim()) || narrowsTheRead(state.filters);
+  const selectors = () => queryFilters(state.filters);
+  const scope = state.workspaceId ? `workspace:${state.workspaceId}` : state.projectKey || "project";
+  const uiScope = { deviceId: state.deviceId, entityId: state.projectId, view: `tasks:${scope}` };
   const uiSnapshot = () => ({
-    view: state.view,
+    term: state.term,
     filters: state.filters,
-    statusFilterTouched: state.statusFilterTouched,
-    collapsedGroups: [...state.collapsedGroups],
     dashboardTab: state.dashboardTab,
     visibleCount: state.visibleCount,
-    ...subtasks.snapshot(),
   });
   let uiRecord;
   const saveUi = () => { if (uiRecord) void uiRecord.write(uiSnapshot()); };
@@ -232,23 +201,15 @@ export function mountTasksPane(host, options) {
     state.all = kept(state.unscoped);
     state.shown = kept(state.unscopedShown);
   };
-  // Top-level tasks on the Board and List, a parent's progress on its card,
-  // and the children a card was opened on (#1224).
   const subtasks = createSubtaskPaneFeed({
-    deviceId: state.deviceId, projectId: state.projectId,
-    onChange: () => paint(), onSave: () => saveUi(),
+    deviceId: state.deviceId, onChange: () => paint(),
   });
-  const listed = () => subtasks.listed(state.shown);
-  // The project's Later list (#1228), drawn where the bridge has sub-tasks.
   const later = createLaterView({
     deviceId: state.deviceId, projectId: state.projectId, call: (...args) => state.callRpc(...args),
     support: () => subtasks.support(), narrowed: Boolean(state.only), onChange: () => paint(),
   });
-  /** The view drawn: a saved Later falls back to the List where it is not
-   *  offered. */
-  const drawnView = () => (state.view === LATER_VIEW && !later.available() ? LIST_VIEW : state.view);
   const previewQuery = () => {
-    state.unscopedShown = filterTasks(state.unscoped, state.filters);
+    state.unscopedShown = filterTasks(state.unscoped, selectors());
     rescope();
     syncTaskDetails();
   };
@@ -265,8 +226,7 @@ export function mountTasksPane(host, options) {
 
   /** What the tab does when a read fails because the wire went away rather
    *  than because the bridge said no: keeps the list that is already on screen,
-   *  marks when it was read, and reads again when the machine is back. The
-   *  list and the board share it — they are two drawings of one read. */
+   *  marks when it was read, and reads again when the machine is back. */
   const reads = createReadRetry({
     host,
     watch: deviceWatch(state.deviceId),
@@ -283,23 +243,16 @@ export function mountTasksPane(host, options) {
   const chrome = mountTasksChrome(host, {
     scopeLink: state.scopeLink || null,
     menuAddressOf: (name) => uiAddress({ ...uiScope, kind: "menu", sub: name }),
-    onView: (view) => {
-      if (state.view === view) return;
-      state.view = view;
-      if (!state.statusFilterTouched) state.filters.state = defaultFiltersFor(view).state;
+    onNew: () => fileTask(),
+    onSearch: (term) => {
+      state.term = term;
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
-    },
-    onNew: () => fileTask(),
-    onShowSubtasks: (shown) => {
-      state.visibleCount = TASK_PAGE_SIZE;
-      subtasks.setShowSubtasks(shown);
     },
     onFilter: (name, chosen) => {
       if (name === "status") {
         const [status = ""] = chosenOf(chosen);
         state.filters = { ...state.filters, state: status === "open" ? "open" : "", status: status === "open" ? "" : status };
-        state.statusFilterTouched = true;
       } else {
         state.filters = { ...state.filters, [name]: chosen };
       }
@@ -307,10 +260,8 @@ export function mountTasksPane(host, options) {
       saveUi();
     },
     onClear: () => {
-      // Back to what the tab opens on, not to everything: Clear undoes the
-      // reader's narrowing, and closed tasks were never part of it.
-      state.filters = defaultFiltersFor(state.view);
-      state.statusFilterTouched = false;
+      state.filters = NO_FILTERS;
+      state.term = "";
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
     },
@@ -319,7 +270,7 @@ export function mountTasksPane(host, options) {
     scope: { deviceId: state.deviceId, projectId: state.projectId }, host,
     callRpc: state.callRpc, capabilities: () => bridgeCapabilities(state.deviceId)?.tasks,
     sessionOf: () => deviceSession(state.deviceId),
-    enabled: () => !state.only && state.view !== DASHBOARD_VIEW,
+    enabled: () => !state.only,
     active: () => !state.disposed,
     onChange: () => paint(),
     onError: (error) => notifyError("Could not read task filter choices", messageOf(error)),
@@ -337,7 +288,7 @@ export function mountTasksPane(host, options) {
     eligible: () => Boolean(state.composer?.isOpen()),
     createList: (task) => ({
       columns: state.columns,
-      query: filterTasks([task], state.filters).length ? queryParams() : null,
+      query: filterTasks([task], selectors()).length ? queryParams() : null,
     }),
     onAccepted: async (answer, attempt, current) => {
       state.focusTask = answer.task.id;
@@ -369,21 +320,6 @@ export function mountTasksPane(host, options) {
   const alertWatchers = [onAlertsChanged(paintForDevice), onAlertDraftsChanged(paintForDevice)];
   const unwatchAlerts = () => alertWatchers.forEach((unwatch) => unwatch());
 
-  function activeChildAsks() {
-    const counts = new Map();
-    if (subtasks.support().listSubtasks !== true || state.view === DASHBOARD_VIEW) return counts;
-    const tasks = [...new Map([...state.unscoped, ...state.shown].map((task) => [task.id, task])).values()];
-    const detailById = details.read();
-    const options = { askedOnly: state.askedOnly, reviewSupport: state.reviewSupport, alertsOf: alertPlacement() };
-    for (const task of tasks) {
-      const parentId = task.links?.parent_task_id;
-      if (parentId && taskAttention(task, { ...options, detail: detailById.get(task.id) }).needsYou) {
-        counts.set(parentId, (counts.get(parentId) || 0) + 1);
-      }
-    }
-    return counts;
-  }
-
   const paintContext = () => ({
     columns: state.columns,
     reviewSupport: state.reviewSupport,
@@ -396,24 +332,8 @@ export function mountTasksPane(host, options) {
     agentModels: agentModelsFromFeed(state.feed(), state.projectKey),
     workspaces: (state.feed()?.workspaces || []).filter((workspace) => workspace.projectKey === state.projectKey),
     ...reading(),
-    filters: state.filters,
     href: hrefOf,
-    subtaskSupport: subtasks.support(),
-    subtasksExpanded: subtasks.isExpanded,
-    subtaskChildren: subtasks.children,
-    activeChildAsks: activeChildAsks(),
-    paging: {
-      total: listed().length,
-      more: () => {
-        state.visibleCount += TASK_PAGE_SIZE;
-        saveUi();
-      },
-    },
-    onToggleGroup: (id) => {
-      if (state.collapsedGroups.has(id)) state.collapsedGroups.delete(id);
-      else state.collapsedGroups.add(id);
-      saveUi();
-    },
+    later,
     dashboardTab: state.dashboardTab,
     doneSinceLeft: carriesDoneSinceLeft(),
     onDashboardTab: (id) => {
@@ -432,11 +352,6 @@ export function mountTasksPane(host, options) {
     return state.userSession !== null;
   }
 
-  const groupLabels = [
-    [WORKING_GROUP, "In progress with an agent"],
-    [NEEDS_YOU_GROUP, "Needs you"],
-    [REST_GROUP, "Other tasks"],
-  ];
   let details;
   let familyDetails;
   let activity;
@@ -449,7 +364,7 @@ export function mountTasksPane(host, options) {
     try { await unreadDisplay.updateTasks(state.shown); }
     catch (error) { if (!error.superseded) reportReadFailure(error.cause ?? error); }
   }
-  /** Each watched task's unread, as the bubble on its row, card or dashboard
+  /** Each watched task's unread, as the bubble on its search result or dashboard
    *  line says it (#104): off the cached timeline while it is current, and
    *  the list's own count otherwise (core/taskUnread.js). */
   function unreadCounter() {
@@ -482,27 +397,13 @@ export function mountTasksPane(host, options) {
     const selected = new Set(state.shown.map((task) => task.id));
     // Filtering changes placement. The row still accounts for the same
     // family as its task page, including cached read marks outside the filter.
-    const outside = state.view === DASHBOARD_VIEW
+    const outside = !searching()
       ? state.unscoped.filter((task) => task.watched === true && !selected.has(task.id))
       : [];
     void familyDetails?.updateTasks(outside);
   }
 
   const dashboardDetails = () => new Map([...familyDetails.read(), ...details.read()]);
-
-  const groupedRows = () => {
-    const attention = attentionGroups(listed(), {
-      feed: state.feed(), projectKey: state.projectKey, detailById: details?.read(), askedOnly: state.askedOnly, reviewSupport: state.reviewSupport,
-      alertsOf: alertPlacement(),
-    });
-    let remaining = state.visibleCount;
-    return groupLabels.map(([id, title]) => {
-      const tasks = attention[id];
-      const page = tasks.slice(0, remaining);
-      remaining -= page.length;
-      return { id, title, tasks: page, count: tasks.length, collapsed: state.collapsedGroups.has(id) };
-    });
-  };
 
   function dashboardEntries() {
     const detailById = dashboardDetails();
@@ -520,67 +421,72 @@ export function mountTasksPane(host, options) {
     });
   }
 
-  /** The drawings of one read, each as what it paints, what it paints from
-   *  and what has to be wired onto an entry it had to make. Chosen by name
-   *  rather than asked about: a view is a thing this tab HAS, not a branch. */
-  const VIEWS = {
-    [DASHBOARD_VIEW]: {
-      entries: dashboardEntries,
-      paint(body, sections, context) {
-        paintTaskDashboard(body, sections, context);
-        const visible = !body.closest("[hidden]");
-        if (visible) rememberDashboardUnread(sections[context.dashboardTab]);
-        const asks = visible && context.dashboardTab === DEFAULT_DASHBOARD_TAB
-          ? sections.needsYou.flatMap((row) => row.childAttention || []) : [];
-        details.setDetailDemand(asks.filter((ask) => ask.hasRequest).map((ask) => ask.task.id));
+  function paintDashboard(context) {
+    const sections = dashboardEntries();
+    paintTaskDashboard(chrome.body, sections, context);
+    const visible = !chrome.body.closest("[hidden]");
+    if (visible) rememberDashboardUnread(sections[context.dashboardTab]);
+    const asks = visible && context.dashboardTab === DEFAULT_DASHBOARD_TAB
+      ? sections.needsYou.flatMap((row) => row.childAttention || []) : [];
+    details.setDetailDemand(asks.filter((ask) => ask.hasRequest).map((ask) => ask.task.id));
+  }
+
+  function paintResults(context) {
+    details.setDetailDemand([]);
+    const results = searchResults(state.shown, state.filters, state.term);
+    context.paging = {
+      total: results.length,
+      more: () => {
+        state.visibleCount += TASK_PAGE_SIZE;
+        saveUi();
       },
-    },
-    [LIST_VIEW]: { paint: paintGroupedTaskRows, entries: groupedRows, wire: wireRow },
-    [BOARD_VIEW]: { paint: paintTaskBoard, entries: () => boardColumns(state.columns, listed()), wire: wireCard },
-    [LATER_VIEW]: { paint: (body, _entries, context) => later.paint(body, context), entries: () => null },
-  };
+    };
+    paintTaskRows(chrome.body, results.slice(0, state.visibleCount), context, wireRow);
+  }
+
+  function menuOptions() {
+    const agents = groups();
+    const options = remoteChoices.options(filterOptions(state.all, state.columns, nameActor, agents),
+      filterOptions([], state.columns, nameActor, agents), state.filters, nameActor);
+    if (subtasks.support().subtasks && !options.statuses.some(({ value }) => value === "later")) {
+      options.statuses.push({ value: "later", label: "Later" });
+    }
+    return options;
+  }
 
   const snoozes = createSnoozeClock(() => paint());
 
   const paint = () => {
     if (state.disposed) return;
     snoozes.follow([...state.shown, ...state.unscoped]);
-    const shown = drawnView();
-    if (shown !== DASHBOARD_VIEW) details?.setDetailDemand([]);
-    later.showing(shown === LATER_VIEW);
-    chrome.update({
-      view: shown,
-      // The menus are built from the project's WHOLE list and from the feed:
-      // the labels its tasks wear, and every agent standing on one of its
-      // workspaces, grouped the way the assignee picker groups them (#44).
-      options: remoteChoices.options(filterOptions(state.all, state.columns, nameActor, groups()),
-        filterOptions([], state.columns, nameActor, groups()), state.filters, nameActor),
-      filters: state.filters,
-      subtasks: { offered: subtasks.support().listSubtasks, shown: subtasks.showingSubtasks(), later: later.available() },
-    });
+    chrome.update({ term: state.term, searching: searching(), filters: state.filters, options: menuOptions() });
     remoteChoices.paintContinuation();
     // Keep the previous task frame until its next rows' retained display
     // notes are ready. Independent metadata paints may finish first.
     if (unreadDisplay.hydrating()) return;
-    const view = VIEWS[shown] || VIEWS[LIST_VIEW];
     paintedUnread.clear();
-    subtasks.drawing(listed());
-    view.paint(chrome.body, view.entries(), paintContext(), view.wire);
+    if (searching()) paintResults(paintContext());
+    else paintDashboard(paintContext());
     rememberPaintedUnread();
-    wireColumnDrops();
     focusPendingTask();
   };
 
+  let appliedFilters = JSON.stringify(NO_FILTERS);
   uiRecord = watchUiState(uiAddress({ ...uiScope, kind: "filters" }), (saved) => {
-    if (state.disposed || !saved) return;
-    const priorView = state.view;
-    state.view = VIEW_IDS.has(saved.view) ? saved.view : state.view;
-    Object.assign(state, restorePaneFilters(state.view, saved));
-    state.collapsedGroups = new Set(saved.collapsedGroups || []);
+    // Retired layout records included implicit filters, such as the old
+    // List's open state. Treat those as a first visit to the dashboard.
+    if (state.disposed || !saved || saved.view) return;
+    state.filters = { ...NO_FILTERS, ...saved.filters };
+    state.term = typeof saved.term === "string" ? saved.term : "";
     state.dashboardTab = dashboardTabIds.includes(saved.dashboardTab) ? saved.dashboardTab : DEFAULT_DASHBOARD_TAB;
     state.visibleCount = Number(saved.visibleCount) || TASK_PAGE_SIZE;
-    subtasks.restore(saved);
-    if (priorView !== state.view) state.onViewChange?.(state.view);
+    // Term, paging and tab changes reuse the current projection. Even a
+    // filtered cache record can be newer than the whole project catalogue.
+    const next = JSON.stringify(state.filters);
+    if (next === appliedFilters) return paint();
+    appliedFilters = next;
+    // Initial restore precedes the first cache read and scope registration.
+    if (watchedQueryIdentity === null) return;
     previewQuery();
     void hydrateUnreadTasks().finally(paint);
     paint();
@@ -590,15 +496,19 @@ export function mountTasksPane(host, options) {
 
   function focusPendingTask() {
     if (!state.focusTask) return;
+    // A hidden filing may surface much later, while the reader is searching.
+    if (host.ownerDocument.activeElement?.closest(".task-head, .task-filters")) {
+      state.focusTask = null;
+      return;
+    }
     const taskId = state.focusTask;
-    const focused = state.view === BOARD_VIEW ? focusCard(taskId)
-      : state.view === DASHBOARD_VIEW ? focusDashboardRow(taskId) : focusRow(taskId);
+    const focused = searching() ? focusRow(taskId) : focusDashboardRow(taskId);
     if (focused) state.focusTask = null;
   }
 
   /** The active wire read has its own cache record. It is separate from the
    *  project's whole list so a filtered answer can never empty the menus. */
-  const queryParams = () => taskListCacheParams(taskListParams(state.projectId, state.filters, state.columns));
+  const queryParams = () => taskListCacheParams(taskListParams(state.projectId, selectors(), state.columns));
   const scopedQueryOwnsList = () => {
     const { project_id: _projectId, ...selected } = queryParams();
     return scopedSyncOwns(state.deviceId, projectSyncScope(state.projectId, selected));
@@ -630,7 +540,7 @@ export function mountTasksPane(host, options) {
       return [{ ...params, status: "done" }, { ...params, state: "open", status: "done" }];
     }
     if (selectedVisibility) return [{ ...params, state: selectedVisibility }];
-    return params.status || state.view === BOARD_VIEW ? [{ ...params, state: "open" }] : [];
+    return params.status ? [{ ...params, state: "open" }] : [];
   }
 
   async function readPaneQuery(params, selectedStatus, selectedVisibility) {
@@ -649,7 +559,7 @@ export function mountTasksPane(host, options) {
     queryLoaded = true;
     state.queryAsked = listAskedAt(cached);
     state.unscopedShown = wholeListIsNewer()
-      ? filterTasks(state.unscoped, state.filters)
+      ? filterTasks(state.unscoped, selectors())
       : sortTasks(filterQueryRows(record.tasks));
     state.shown = kept(state.unscopedShown);
     state.displayAddress = wholeListIsNewer() ? tasksAddress(state.deviceId, state.projectId)
@@ -669,7 +579,7 @@ export function mountTasksPane(host, options) {
   }
 
   function filterQueryRows(tasks) {
-    const { state: visibility, status } = state.filters;
+    const { state: visibility, status } = selectors();
     return visibility || status ? filterTasks(tasks, { state: visibility, status }) : tasks;
   }
 
@@ -677,7 +587,7 @@ export function mountTasksPane(host, options) {
     const params = queryParams();
     const identity = JSON.stringify(params);
     if (identity === watchedQueryIdentity) {
-      // A view change can need the cached query again while an earlier
+      // A filter change can need the cached query again while an earlier
       // unread-display hydration is still waiting to establish its catalogue.
       void paintFromQuery(params);
       return;
@@ -715,7 +625,7 @@ export function mountTasksPane(host, options) {
     state.all = kept(state.unscoped);
     state.wholeAsked = listAskedAt(cached);
     if (!queryLoaded || wholeListIsNewer()) {
-      state.unscopedShown = filterTasks(state.unscoped, state.filters);
+      state.unscopedShown = filterTasks(state.unscoped, selectors());
       state.shown = kept(state.unscopedShown);
       state.displayAddress = tasksAddress(state.deviceId, state.projectId);
     }
@@ -751,7 +661,7 @@ export function mountTasksPane(host, options) {
     const session = await readUserSession(state.deviceId);
     if (state.disposed) return;
     state.userSession = session;
-    if (state.view === DASHBOARD_VIEW) paint();
+    if (!searching()) paint();
   }
   const userSessionWatcher = subscribeCache(userSessionAddress(state.deviceId), () => {
     void paintUserSession();
@@ -819,9 +729,9 @@ export function mountTasksPane(host, options) {
   async function readList() {
     if (state.disposed) return;
     void remoteChoices.ensure();
-    const filters = state.filters;
+    const filters = selectors();
     const selection = JSON.stringify(filters), serial = querySerial;
-    const stillSelected = () => querySerial === serial && JSON.stringify(state.filters) === selection;
+    const stillSelected = () => querySerial === serial && JSON.stringify(selectors()) === selection;
     try {
       const params = taskListParams(state.projectId, filters, state.columns);
       const { project_id: _projectId, ...selected } = params;
@@ -898,88 +808,6 @@ export function mountTasksPane(host, options) {
       },
     });
   }
-
-  // ---- moving a card -------------------------------------------------------
-
-  /**
-   * Move one task to one column.
-   *
-   * Optimistically: the card moves now and the column repaints from the push.
-   * A refused move puts it back where it was and says why — a card that stayed
-   * put with no word is a card the reader will drag again.
-   */
-  function moveTask(taskId, status) {
-    const task = state.shown.find((candidate) => candidate.id === taskId);
-    if (!task || taskStatus(task) === status) return;
-    if (isPullRequestTask(task) && !taskStatusChoices(task, state.columns).some((column) => column.id === status)) {
-      notifyError("Use the review controls to change this task’s status.");
-      return;
-    }
-    return wrapTaskMutationCall(state.deviceId, "tasks.update", () => writeMovedTask(task, status),
-      { projectId: state.projectId, taskId });
-  }
-
-  async function writeMovedTask(task, status) {
-    const taskId = task.id;
-    const scope = { deviceId: state.deviceId, projectId: state.projectId };
-    const heldQuery = state.unscopedShown;
-    const heldCatalogue = state.unscoped;
-    const movedQuery = retireTaskRowHeader(withMovedTask(heldQuery, taskId, status), taskId);
-    const movedCatalogue = retireTaskRowHeader(withMovedTask(heldCatalogue, taskId, status), taskId);
-    state.focusTask = taskId;
-    const moved = [tasksQueryAddress(state.deviceId, state.projectId, queryParams()), tasksAddress(state.deviceId, state.projectId)];
-    // Newer than any page still out, in this tab or another: one landing
-    // after this does not put the card back (core/taskReadOrder.js), and
-    // both lists carry that number, so neither reads as older than the other.
-    const movedAs = await noteWritten(moved, [taskId]);
-    await Promise.all([
-      writeTasksQueryRecord(state.deviceId, state.projectId, queryParams(), tasksRecord(movedQuery, state.columns, movedAs)),
-      writeTasksRecord(state.deviceId, state.projectId, tasksRecord(movedCatalogue, state.columns, movedAs)),
-      writeSummaryTask(scope, { id: taskId, ...movedTaskFields(status) }, movedAs),
-    ]);
-    let reopenedStatus;
-    try {
-      await writeTaskStatus(state.callRpc, task, status, state.columns, (confirmed) => { reopenedStatus = confirmed; });
-    } catch (error) {
-      if (state.disposed) return;
-      state.focusTask = taskId;
-      const restoredAs = await noteWritten(moved, [taskId]);
-      const restore = (tasks) => retireTaskRowHeader(reopenedStatus ? withMovedTask(tasks, taskId, reopenedStatus) : tasks, taskId);
-      const restoredFields = reopenedStatus ? movedTaskFields(reopenedStatus) : { status: task.status, state: task.state };
-      await Promise.all([
-        writeTasksQueryRecord(state.deviceId, state.projectId, queryParams(), tasksRecord(restore(heldQuery), state.columns, restoredAs)),
-        writeTasksRecord(state.deviceId, state.projectId, tasksRecord(restore(heldCatalogue), state.columns, restoredAs)),
-        writeSummaryTask(scope, { id: taskId, ...restoredFields }, restoredAs),
-      ]);
-      notifyError("Could not move this task", messageOf(error));
-      void refresh();
-    }
-  }
-
-  /** Keep the keyboard where it was. A repaint replaces the card that was
-   *  focused, so the new one is found and focused again — by a scan rather than
-   *  a selector, because an id is data and a selector is a language. */
-  const focusCard = (taskId) => {
-    if (state.disposed) return;
-    for (const card of host.querySelectorAll(".task-card")) {
-      if (card.dataset.task === taskId) {
-        card.focus();
-        return true;
-      }
-    }
-    return false;
-  };
-
-  /** The keyboard's half of dragging. Left and right through the columns, and
-   *  a stop at each end: wrapping from Done to Backlog is never what a repeated
-   *  press meant. */
-  function moveByKey(card, key) {
-    const steps = key === "ArrowRight" ? 1 : -1;
-    const column = nextColumn(state.columns, card.dataset.status, steps);
-    if (column) void moveTask(card.dataset.task, column.id);
-  }
-
-  // ---- the two presses -----------------------------------------------------
 
   function openPicker(taskId) {
     const task = state.shown.find((candidate) => candidate.id === taskId);
@@ -1124,45 +952,12 @@ export function mountTasksPane(host, options) {
     element.onclick = (event) => {
       const assign = pressedIn(element, event, "[data-task-assign]");
       if (assign) openPicker(assign.dataset.taskAssign);
-      const disclosure = pressedIn(element, event, "[data-subtasks-toggle]");
-      if (disclosure) subtasks.toggleExpanded(disclosure.dataset.subtasksToggle);
     };
-  }
-
-  /** A card is a row that can also be moved — dragged, or walked left and
-   *  right from the keyboard. Neither is the accessible afterthought of the
-   *  other, so both are wired on every card. */
-  function wireCard(card) {
-    wireRow(card);
-    card.ondragstart = (event) => event.dataTransfer?.setData("text/plain", card.dataset.task);
-    card.onkeydown = (event) => {
-      // The card's own keys: an arrow on a child's link or the disclosure
-      // inside it (#1224) is that control's, not a move.
-      if (event.target !== card) return;
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      moveByKey(card, event.key);
-    };
-  }
-
-  /** The other half of the drag: where a card can be let go of. The columns
-   *  outlive their cards — the board's frame is patched, not rebuilt — so this
-   *  runs per paint and writes the same two handlers onto the same lists. The
-   *  list has none of these, and finds none. */
-  function wireColumnDrops() {
-    host.querySelectorAll("[data-column-drop]").forEach((column) => {
-      column.ondragover = (event) => event.preventDefault();
-      column.ondrop = (event) => {
-        event.preventDefault();
-        const taskId = event.dataTransfer?.getData("text/plain");
-        if (taskId) void moveTask(taskId, column.dataset.columnDrop);
-      };
-    });
   }
 
   // ---- lifecycle -----------------------------------------------------------
 
-  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready, later.ready,
+  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready,
     loadAlerts([state.deviceId]), loadAlertDrafts([state.deviceId])]).then(() => {
     if (state.disposed) return;
     paint();

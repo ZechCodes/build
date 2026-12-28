@@ -9,7 +9,6 @@
 .task-review-icon svg { display:block; width:13px; height:13px; }
 .task-review-summary[data-review-status="changes_requested"] .task-review-icon { color:var(--amber); }
 .task-review-summary[data-review-status="closed"] .task-review-icon { color:var(--dim); }
-.task-card-status { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .task-page-marks { flex-wrap:wrap; }
 .inbox-entry[data-key^="tracker_task:"] .inbox-facts { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 

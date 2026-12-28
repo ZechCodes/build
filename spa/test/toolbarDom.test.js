@@ -323,8 +323,8 @@ describe("task ancestry from the URL", () => {
   it.each([
     [{ name: "trackerTask", deviceId: "dev-1", projectId: "p1", taskId: "hosted-task" },
       { name: "project", deviceId: "dev-1", projectId: "p1", tab: "tasks" }],
-    [{ name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", taskId: "hosted-task", view: "board" },
-      { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", view: "board" }],
+    [{ name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", taskId: "hosted-task" },
+      { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks" }],
   ])("keeps task ancestry with the heading and preserves its URL host (%j)", (route, parent) => {
     App.route = route;
     toolbarRouteChanged();

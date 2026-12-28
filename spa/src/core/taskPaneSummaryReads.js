@@ -1,6 +1,5 @@
-// Canonical menu memberships remain independent of the pane's task read and
-// filters. The grouped list/board retain their complete legacy source until
-// exact group complements and filtered totals have a bounded contract.
+// The choice menus page independently of task results. A selection
+// narrows the visible tasks without narrowing the menu's next page.
 import { createTaskFilterChoicesReader, filterChoicesAddress } from "./taskFilterChoices.js";
 import { subscribeCache } from "./localCache.js";
 import { chosenOf } from "./trackerFilters.js";

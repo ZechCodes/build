@@ -7,7 +7,7 @@
 // you must close before you can do anything else, and closing it is leaving the
 // task. A tab is a place you can stand.
 //
-// Everything inside it is the tracker's own: the same list and board
+// Everything inside it is the tracker's own: the same dashboard and search
 // (core/trackerTasksPane.js), the same task page with its timeline, composer
 // and rail fields (core/trackerTaskPage.js). This file is the narrowing and
 // the wiring, and nothing else — a second copy of any of that is how the two
@@ -71,8 +71,7 @@ export const projectTasksRoute = (route) => ({
 });
 
 /**
- * Mount the tab: one task's page when the route names one, the list or the
- * board when it does not.
+ * Mount the tab: one task's page when the route names one, the dashboard otherwise.
  *
  * `feed` is read at mount and again on every feed move rather than captured,
  * because a workspace gains and loses agents while the tab stands there — an
@@ -118,12 +117,9 @@ export function mountWorkspaceTasksTab(body, { route, context, feed, selection, 
   return mountTasksPane(body.querySelector(".workspace-tasks-pane"), {
     ...shared,
     projectName: route.projectId,
-    view: route.view,
-    defaultView: "list",
     scopeLink: { label: "All project tasks", href: hashFromRoute(projectTasksRoute(route)) },
     workspaceId: route.workspaceId,
     only: (task) => heldHere(task, agentIdsOfWorkspace(feed(), projectKey, route.workspaceId)),
     taskRoute: (task) => workspaceTaskRoute(route, task.id),
-    onViewChange: (view) => navigate?.({ ...workspaceTasksPlace(route), view }),
   });
 }

@@ -62,12 +62,15 @@ describe("a Done task carrying unread_count", () => {
     expect(button.title).toBe("Tasks in this workspace");
   });
 
-  it.each(["list", "board"])("still wears its own bubble on the %s", async (view) => {
-    const projectId = `pane-${view}`;
+  it("keeps a finished task’s own bubble in Done search results", async () => {
+    const projectId = "pane-done";
+    const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+    await updateUiState(uiAddress({ deviceId: DEVICE, entityId: projectId, view: `tasks:${projectId}`, kind: "filters" }),
+      () => ({ filters: { status: "done" } }));
     await list(projectId, finished);
     const host = document.querySelector("#tasks");
     const pane = mountTasksPane(host, {
-      deviceId: DEVICE, projectId, projectName: "Build", projectKey: projectId, view,
+      deviceId: DEVICE, projectId, projectName: "Build", projectKey: projectId,
       callRpc: () => new Promise(() => {}), catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }),
     });
     disposers.push(() => pane.dispose());

@@ -28,17 +28,6 @@ for (const width of [390, 1280]) {
       expect(await groupIds(page, ".task-dashboard [data-backlog-group]")).toEqual(["blocked", "ready"]);
       expect(await taskIds(page, '[data-backlog-group="blocked"] [data-task]')).toEqual(["backlog-blocked-high", "backlog-blocked-low"]);
       expect(await taskIds(page, '[data-backlog-group="ready"] [data-task]')).toEqual(["backlog-ready-high", "backlog-ready-low"]);
-      await page.locator('[data-task-view="board"]').click();
-      // The board can paint the dashboard's rows before the open-state
-      // filter commits. Group headings also exist in that intermediate frame.
-      await page.waitForFunction((expected) => {
-        const rows = [...document.querySelectorAll('[data-column="backlog"] [data-task]')].map((row) => row.dataset.task);
-        return JSON.stringify(rows) === JSON.stringify(expected);
-      }, ["blocked-running", "backlog-blocked-high", "blocked-user", "blocked-missing",
-        "blocked-new-workspace", "backlog-blocked-low", "backlog-ready-high", "backlog-ready-low"]);
-      expect(await groupIds(page, '[data-column="backlog"] [data-backlog-group]')).toEqual(["blocked", "ready"]);
-      expect(await page.locator('[data-column="backlog"] a[href*="missing-blocker"]').count()).toBe(6);
-      expect(await page.locator('[data-column="done"]').count()).toBe(1);
       expect(await page.locator('#blocked-agent-rail .surface-task').allTextContents()).toEqual(expect.arrayContaining([
         expect.stringContaining("Blocked"), expect.stringContaining("Working"), expect.stringContaining("In review")]));
       expect(await page.locator('#blocked-agent-rail a[href*="missing-blocker"]').count()).toBe(1);
@@ -86,9 +75,6 @@ it("legacy cache keeps flat Backlog and hides absent Blocked groups", async () =
     expect(await page.locator('[data-active-group="blocked"]').count()).toBe(0);
     await page.locator('[data-dashboard-tab="backlog"]').click();
     expect(await page.locator(".task-dashboard [data-backlog-group]").count()).toBe(0);
-    await page.locator('[data-task-view="board"]').click();
-    await page.locator('[data-column="backlog"]').waitFor();
-    expect(await page.locator('[data-column="backlog"] [data-backlog-group]').count()).toBe(0);
   });
 }, 30_000);
 it("blocked-user attention retains questions and restores assignment on cached unblock", async () => {

@@ -432,21 +432,6 @@ describe("the project's two tabs", () => {
     expect(mountAgentRail).not.toHaveBeenCalled();
   });
 
-  it("keeps a board link a board link", async () => {
-    App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "tasks", view: "board" };
-    await openProject();
-    await flush();
-    expect(mountTasksPane.mock.calls[0][1].view).toBe("board");
-  });
-
-  it("writes the view the tab moved to into the hash", async () => {
-    App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "tasks" };
-    await openProject();
-    await flush();
-    mountTasksPane.mock.calls[0][1].onViewChange("board");
-    expect(location.hash).toBe("#/device/dev-1/project/proj-1?view=board");
-  });
-
   it("takes the Tasks tab down with the page", async () => {
     App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "tasks" };
     await openProject();

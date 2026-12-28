@@ -1,26 +1,7 @@
-// The Tasks tab's filters: status, assignee and label. Open and Done uses
-// canonical state where the bridge advertises Closed and a local pass otherwise.
-//
-// They match `tasks.list`'s params one for one, so a filter is a PARAM and not
-// a client-side pass over everything — the bridge answers the narrowed list.
-// The local pass below is for the other half of the same act: the cache holds
-// the project's whole list (core/trackerCache.js), so the first paint applies
-// the same filters to what is already on disk while the narrowed read is still
-// in flight. Two readings of one rule, so they are written once here.
-//
-// Since #44 a filter holds a LIST. `tasks.list` still takes one label and one
-// assignee, so a selection of several is narrowed here, over the whole list the
-// cache already holds — exactly, not approximately, because that list is the
-// project's whole list and the sync layer keeps it so. The param goes out only
-// when exactly one thing is chosen, which keeps a one-of narrowing a real read
-// rather than a read plus a pass.
-//
-// Every reader below takes a list OR the single string filters were before it,
-// so a caller that has not grown a menu yet is not a caller that broke.
-//
-// No DOM, no app imports.
-
-import { UNASSIGNED, assigneeFromKey, assigneeKey, columnsOf, supportsClosedStatus, taskStatus } from "./trackerModel.js";
+// Match supported selectors against the cached list while tasks.list is in
+// flight. A single label or assignee can narrow that read. Multiple choices,
+// search text and Later are handled locally.
+import { UNASSIGNED, assigneeFromKey, assigneeKey, columnsOf, isFinished, isLaterItem, supportsClosedStatus, taskStatus } from "./trackerModel.js";
 import { taskHasUndeliveredAssignment } from "./trackerTaskReadiness.js";
 import { canonicalSummaryFilters } from "./taskSummaryQuery.js";
 
@@ -34,10 +15,6 @@ import { canonicalSummaryFilters } from "./taskSummaryQuery.js";
 export const chosenOf = (value) =>
   Array.isArray(value) ? value.filter((one) => one !== "" && one != null) : value ? [String(value)] : [];
 
-/** Whether two selections are the same selection. */
-const sameChoice = (left, right) =>
-  left.length === right.length && left.every((value, index) => value === right[index]);
-
 /** The one value a param can carry, or nothing. `tasks.list` narrows on ONE
  *  label and ONE assignee, so two chosen is not a narrower read — it is a
  *  wider one, narrowed here afterwards. */
@@ -50,10 +27,6 @@ const onlyOne = (value) => {
  *  WHOLE list is read with — the menus are built from it, and a menu offering
  *  only what the current narrowing left could not offer Closed at all. */
 export const NO_FILTERS = Object.freeze({ state: "", status: "", assignee: "", label: "" });
-
-/** The list starts with Open and Done. Clear restores that default.
- *  The board starts with Any status. */
-export const DEFAULT_FILTERS = Object.freeze({ ...NO_FILTERS, state: "open" });
 
 /** The word that means "held by somebody, no matter who", including a saved
  *  pending delivery. `tasks.list` takes it beside actor shapes and `"none"`. */
@@ -135,32 +108,37 @@ const matches = (task, filters) =>
  *  until the bridge's own answer lands. */
 export const filterTasks = (tasks, filters = {}) => (tasks || []).filter((task) => matches(task, filters));
 
-/**
- * Whether the reader has narrowed anything BEYOND the default.
- *
- * Which is what tells an empty list "nothing here yet" from "nothing matches
- * what you asked for", and what decides whether the Clear press is offered at
- * all. Measured against the default rather than against nothing: with Open as
- * the starting point (#33) every list would otherwise read as narrowed, the
- * Clear press would never go away, and a project with no tasks in it would
- * be reported as a filter that matched none.
- */
-export const filtersAreSet = (filters = {}, baseline = DEFAULT_FILTERS) =>
-  Object.keys(baseline).some((name) => !sameChoice(chosenOf(filters[name]), chosenOf(baseline[name])));
+/** Keep local selections out of the query shared with other readers. */
+export const queryFilters = (filters) => ({
+  ...filters,
+  status: filters.status === "later" ? "" : filters.status,
+  label: onlyOne(filters.label),
+  assignee: onlyOne(filters.assignee),
+});
 
-/**
- * Whether this read asks the bridge for less than the project's whole list.
- *
- * A different question from `filtersAreSet`, and the two stopped agreeing when
- * Open became the default (#33): the default narrows the READ — it asks for
- * open tasks only — while narrowing nothing the READER chose.
- *
- * What depends on it is where the filter menus come from. They are built from
- * the whole list so that choosing a label never empties the menu it was chosen
- * from, and so that switching to Closed can still offer the labels only closed
- * tasks wear. A read that narrowed anything is not that list, and the cache's
- * copy stands in for it.
- */
+function matchesSearchStatus(task, status) {
+  if (status === "later") return isLaterItem(task);
+  if (isLaterItem(task)) return false;
+  return status ? taskStatus(task) === status : !isFinished(task);
+}
+
+export function searchResults(tasks, filters, term) {
+  const needle = term.trim().toLowerCase();
+  const number = needle.replace(/^#/, "");
+  // Multiple choices share the broad cache record. Apply them on every
+  // paint, including a newer answer that supersedes the initial preview.
+  const local = {};
+  for (const name of ["label", "assignee"]) {
+    if (chosenOf(filters[name]).length > 1) local[name] = filters[name];
+  }
+  return tasks.filter((task) => {
+    if (!matchesSearchStatus(task, filters.status) || !matches(task, local)) return false;
+    if (!needle || String(task.number) === number) return true;
+    return [task.title, ...(task.labels || []), task.body]
+      .some((text) => typeof text === "string" && text.toLowerCase().includes(needle));
+  });
+}
+
 export const narrowsTheRead = (filters = {}) =>
   Object.keys(NO_FILTERS).some((name) => chosenOf(filters[name]).length > 0);
 
@@ -174,7 +152,7 @@ export const sortTasks = (tasks) =>
  *  one, so choosing a label never empties the menu it was chosen from.
  *
  *  A blank label is dropped: it is nothing a reader can ask for, and the empty
- *  string is already spoken for by "Any label" — two offers with one value is
+ *  string is reserved for clearing the selection — two offers with one value is
  *  a menu whose second entry can never be reached. */
 export const labelsOf = (tasks) =>
   [...new Set((tasks || []).flatMap((task) => task.labels || []).filter(Boolean))].sort();
@@ -192,14 +170,6 @@ export const assigneesOf = (tasks) => {
 };
 
 /**
- * What the filter bar offers, one list per control.
- *
- * `states` and `statuses` are what the vocabulary holds — every column is
- * offered whether or not a task stands in it, because a filter is a question
- * about the project and not a summary of it. `labels` and `assignees` are what
- * the project's tasks actually carry: there is no closed set to offer.
- */
-/**
  * Who the Tasks tab can narrow by.
  *
  * The three standing answers, then You, then every agent of the project
@@ -213,7 +183,7 @@ export const assigneesOf = (tasks) => {
  * answers and everybody the tasks name.
  */
 const STANDING_ASSIGNEES = Object.freeze([
-  { value: "", label: "Anyone" },
+  { value: "", label: "Assignee" },
   { value: ANY_ASSIGNEE, label: "Anyone assigned" },
   { value: UNASSIGNED, label: "Unassigned" },
   { value: "user", label: "You" },
@@ -249,11 +219,11 @@ export function assigneeFilterOptions(tasks, labelFor = () => "", groups = []) {
 export function filterOptions(tasks, columns, labelFor = () => "", groups = []) {
   return {
     statuses: [
-      { value: "", label: "Any status" },
-      { value: "open", label: "Open and Done" },
+      { value: "", label: "Status" },
+      { value: "open", label: "Open" },
       ...columnsOf(columns).map((column) => ({ value: column.id, label: column.name })),
     ],
     assignees: assigneeFilterOptions(tasks, labelFor, groups),
-    labels: [{ value: "", label: "Any label" }, ...labelsOf(tasks).map((label) => ({ value: label, label }))],
+    labels: [{ value: "", label: "Labels" }, ...labelsOf(tasks).map((label) => ({ value: label, label }))],
   };
 }

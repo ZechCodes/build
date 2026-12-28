@@ -1,7 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it } from "vitest";
 import { inboxRowHtml } from "../src/core/inbox.js";
-import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { taskHeadHtml, timelineHtml } from "../src/core/trackerTaskRender.js";
 import { timelineRows } from "../src/core/trackerTimeline.js";
@@ -10,12 +9,11 @@ import { columns, event, task } from "./trackerWireFixture.js";
 
 const STALLED_AT = "2026-08-21T12:00:00Z";
 const context = { columns: columns(), href: () => "#/task" };
-const card = (record) => taskCardHtml(record, context);
 const row = (record) => taskRowHtml(record, context);
 const header = (record) => taskHeadHtml(record, context);
 const openTask = (fields) => task({ status: "in_progress", ...fields });
 
-describe.each([["board card", card], ["list row", row], ["page header", header]])("%s", (_name, render) => {
+describe.each([["search result", row], ["page header", header]])("%s", (_name, render) => {
   it("renders the cached stalled marker and removes it when the field clears", () => {
     const record = openTask({ stalled: STALLED_AT });
     const host = document.createElement("div");

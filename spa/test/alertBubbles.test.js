@@ -13,7 +13,6 @@ import { liveFeedSnapshot } from "../src/core/feedMerge.js";
 import { subscribeInboxAttentionCount } from "../src/core/inboxAttention.js";
 import { paintDirectoryRail, paintFaceCount, WORKSPACE_TABS } from "../src/core/directoryRail.js";
 import { entryHtml } from "../src/core/globalSearchRows.js";
-import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { unreadBadgeHtml } from "../src/core/toolbarRender.js";
 import { alertsBeneath, subtaskAlertRows } from "../src/core/taskSubtaskAlerts.js";
@@ -277,11 +276,11 @@ describe("tasks", () => {
     return document.querySelector(".task-unread");
   };
 
-  it.each([["row", taskRowHtml], ["card", taskCardHtml]])("wears an alert raised beneath it on its %s", async (_name, html) => {
+  it("shows an alert raised beneath a task on its search result", async () => {
     await hold(taskAlert());
-    const parent = drawn(html(wireTask({ id: "task-1", number: 1, watched: true }), context()));
+    const parent = drawn(taskRowHtml(wireTask({ id: "task-1", number: 1, watched: true }), context()));
     expect([parent.textContent, parent.getAttribute("aria-label")]).toEqual(["?3", "1 question, 3 unread"]);
-    expect(drawn(html(wireTask({ id: "task-9", number: 9, watched: true }), context())).textContent).toBe("3");
+    expect(drawn(taskRowHtml(wireTask({ id: "task-9", number: 9, watched: true }), context())).textContent).toBe("3");
   });
 
   it.each([[false, "?5"], [true, "?2"]])("keeps a child's unread beside its alert (finished %s)", async (finished, text) => {

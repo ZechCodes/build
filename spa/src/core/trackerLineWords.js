@@ -12,7 +12,7 @@
 // for it and it fell through to four characters of its id.
 //
 // Since #63 this is also the tracker's only naming function: the task page,
-// the board, the list and the rail all read an actor through `actorName`, so
+// the dashboard, search results and the rail all read an actor through `actorName`, so
 // the project's agent cannot be "Build agent" on a notice line and "Agent
 // 01M2" on its own comment two panes away.
 //

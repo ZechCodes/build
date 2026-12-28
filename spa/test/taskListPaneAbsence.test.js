@@ -57,7 +57,7 @@ it("passes actual pre-RPC absence proof for empty Pane replies to both replicas 
     dispatched.resolve(); return fresh ? { tasks: [] } : response.promise;
   });
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
-  pane = mountTasksPane(document.querySelector("#pane-host"), { ...scope, projectKey: "pane-absence|proj-1", defaultView: "dashboard",
+  pane = mountTasksPane(document.querySelector("#pane-host"), { ...scope, projectKey: "pane-absence|proj-1",
     callRpc: rpc, feed: () => ({ items: [], projects: [], workspaces: [] }), catalog: () => ({ providers: [] }), navigate() {} });
   await dispatched.promise;
   const afterDispatch = await order.nextTaskRead();

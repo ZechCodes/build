@@ -3,7 +3,7 @@ import { captureLayout, loadBrowserModules, withLayoutPage } from "./layoutHarne
 import { COMMENT_TEXT, dragInteractionText, mountInteractionFixture } from "./interactionFixture.mjs";
 import { closeTaskInfo, openTaskInfo } from "./taskHeaderControls.mjs";
 
-const chrome = [".tb-leaf .tb-name", ".task-page-state", ".tabs .t", ".task-row", ".task-card", ".task-column-head", ".task-assign", ".task-meta-label", ".file td.ln", ".markdown label"];
+const chrome = [".tb-leaf .tb-name", ".task-page-state", ".tabs .t", ".task-row", ".task-assign", ".task-meta-label", ".file td.ln", ".markdown label"];
 const content = [".task-page-title", ".task-page-body", ".task-comment-body", ".file td.code", "#task-comment", "#interaction-readonly", "#interaction-editor"];
 
 for (const theme of ["light", "dark"]) {
@@ -24,7 +24,7 @@ for (const theme of ["light", "dark"]) {
       expect(fields.map((field) => field.type)).toEqual(expect.arrayContaining(["text", "checkbox", "hidden", "file", "textarea", "select"]));
       for (const field of fields) expect(field.select, field.type).toBe("text");
       await closeTaskInfo(page);
-      const cursors = [[".tb-sel", "pointer"], [".tabs .t", "pointer"], [".task-row", "default"], [".task-row-open", "pointer"], [".task-card", "grab"], [".task-page-state", "default"], [".task-composer button:disabled", "default"]];
+      const cursors = [[".tb-sel", "pointer"], [".tabs .t", "pointer"], [".task-row", "default"], [".task-row-open", "pointer"], [".task-page-state", "default"], [".task-composer button:disabled", "default"]];
       for (const [selector, cursor] of cursors) expect(await page.locator(selector).first().evaluate((node) => getComputedStyle(node).cursor), selector).toBe(cursor);
       expect(await dragInteractionText(page, ".tb-leaf .tb-name", { clickCount: 3 })).toBe("");
       await captureLayout(page, `interaction-header-${theme}.png`);

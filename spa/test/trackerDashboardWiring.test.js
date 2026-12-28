@@ -44,7 +44,6 @@ it("wires a mounted tasks pane to cached dashboard tabs and live counts", async 
     projectId: "dashboard-project",
     projectName: "Build",
     projectKey: "dashboard-project",
-    defaultView: "dashboard",
     callRpc: () => new Promise(() => {}),
     catalog: () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }),
@@ -77,7 +76,6 @@ it("moves a mounted task between Active groups when the cached feed changes", as
     projectId: "dashboard-project",
     projectName: "Build",
     projectKey: "dashboard-project",
-    defaultView: "dashboard",
     callRpc: () => new Promise(() => {}),
     catalog: () => ({ providers: [] }),
     feed: () => feed,
@@ -113,7 +111,7 @@ it("repaints from cached sub-task support, with parent unread, progress and a di
   const writeList = (nextChild) => writeTasksRecord(deviceId, projectId, tasksRecord([parent, nextChild, later], columns()));
   await writeList(child);
   pane = mountTasksPane(host, {
-    deviceId, projectId, projectName: "Build", projectKey: projectId, defaultView: "dashboard",
+    deviceId, projectId, projectName: "Build", projectKey: projectId,
     callRpc: () => new Promise(() => {}),
     catalog: () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }),
@@ -126,7 +124,7 @@ it("repaints from cached sub-task support, with parent unread, progress and a di
 
   await rememberSubtaskSupport(deviceId, { tasks: { listSubtasks: true } });
   await awaitPaint(() => expect(row()?.dataset.task).toBe(parent.id));
-  expect(host.querySelector("[data-task-show-subtasks]").hidden).toBe(true);
+  expect(host.querySelector("[data-task-show-subtasks]")).toBeNull();
   expect(tab("needsYou").textContent.trim()).toBe("Needs you1");
   expect(tab("active").textContent.trim()).toBe("Active1");
   expect(tab("backlog").textContent.trim()).toBe("Backlog0");
@@ -148,7 +146,7 @@ it("repaints from cached sub-task support, with parent unread, progress and a di
   await awaitPaint(() => expect(row()?.querySelector(".task-unread")?.textContent).toBe("1"));
 
   await rememberSubtaskSupport(deviceId, { tasks: {} });
-  await awaitPaint(() => expect(tab("backlog").textContent.trim()).toBe("Backlog2"));
+  await awaitPaint(() => expect(tab("backlog").textContent.trim()).toBe("Backlog1"));
 });
 
 it("accounts for unread activity under a parent with 29 sub-tasks and three asks", async () => {
@@ -172,7 +170,7 @@ it("accounts for unread activity under a parent with 29 sub-tasks and three asks
   await writeTasksRecord(deviceId, projectId, tasksRecord([parent, ...asking, ...finished], columns()));
   await rememberSubtaskSupport(deviceId, { tasks: { listSubtasks: true } });
   pane = mountTasksPane(host, {
-    deviceId, projectId, projectKey: projectId, defaultView: "dashboard",
+    deviceId, projectId, projectKey: projectId,
     callRpc: () => new Promise(() => {}), catalog: () => ({}), feed: () => ({ items: [] }),
   });
   const row = () => host.querySelector('[data-task="parent"]');
@@ -256,7 +254,7 @@ function openSecondProjectComposer(context) {
   const callRpc = vi.fn(() => new Promise(() => {}));
   pane = mountTasksPane(host, {
     deviceId: context.deviceId, projectId: project.id, projectName: project.name, projectKey: project.projectKey,
-    defaultView: "dashboard", callRpc,
+    callRpc,
     catalog: () => context.modelCatalog(),
     feed: () => ({ projects, items: [], workspaces: [] }),
   });

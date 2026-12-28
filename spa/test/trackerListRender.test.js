@@ -11,7 +11,6 @@
 import { describe, expect, it } from "vitest";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { paintTaskRows } from "../src/core/trackerTasksBody.js";
-import { DEFAULT_FILTERS } from "../src/core/trackerFilters.js";
 import { columns, task } from "./trackerWireFixture.js";
 
 const NOW = Date.parse("2026-08-21T12:00:00Z");
@@ -65,9 +64,6 @@ describe("the first line", () => {
     expect(mark.classList.contains("task-priority-mark-urgent")).toBe(true);
   });
 
-  // Only high and urgent. A list where most rows carry a mark has no marks in
-  // it, so medium — the ordinary case — says nothing here, even though the
-  // board card still chips it.
   it("marks nothing at medium and below", () => {
     for (const priority of ["none", "low", "medium"]) {
       expect(render({ priority }).querySelector(".task-priority-mark")).toBeNull();
@@ -215,18 +211,17 @@ describe("the assignee", () => {
 });
 
 describe("the list around the rows", () => {
-  const paintInto = (host, tasks, filters = DEFAULT_FILTERS) =>
+  const paintInto = (host, tasks) =>
     paintTaskRows(host, tasks, {
       columns: columns(),
       agentLabels: {},
       href: (one) => `#/tasks/${one.id}`,
-      filters,
       nowMs: NOW,
     });
 
-  const paint = (tasks, filters) => {
+  const paint = (tasks) => {
     const host = document.createElement("div");
-    paintInto(host, tasks, filters);
+    paintInto(host, tasks);
     return host;
   };
 
@@ -252,15 +247,13 @@ describe("the list around the rows", () => {
     const wired = [];
     const wire = (element) => wired.push(element.dataset.task);
     const host = document.createElement("div");
-    paintTaskRows(host, [task({ number: 11, id: "i11" })], { columns: columns(), agentLabels: {}, href: () => "#", filters: DEFAULT_FILTERS, nowMs: NOW }, wire);
-    paintTaskRows(host, [task({ number: 12, id: "i12" }), task({ number: 11, id: "i11" })], { columns: columns(), agentLabels: {}, href: () => "#", filters: DEFAULT_FILTERS, nowMs: NOW }, wire);
+    paintTaskRows(host, [task({ number: 11, id: "i11" })], { columns: columns(), agentLabels: {}, href: () => "#", nowMs: NOW }, wire);
+    paintTaskRows(host, [task({ number: 12, id: "i12" }), task({ number: 11, id: "i11" })], { columns: columns(), agentLabels: {}, href: () => "#", nowMs: NOW }, wire);
     expect(wired).toEqual(["i11", "i12"]);
   });
 
-  it("says the project is empty, and says a filter is why when one is set", () => {
-    expect(paint([]).querySelector(".task-empty h2").textContent).toBe("No tasks yet");
-    expect(paint([], { ...DEFAULT_FILTERS, state: "closed" }).querySelector(".task-empty").textContent)
-      .toContain("No task matches these filters");
+  it("identifies an empty result set even for a term without filters", () => {
+    expect(paint([]).querySelector(".task-empty").textContent).toBe("No tasks match your search.");
   });
 
   it("takes the empty line away once there is a row, and puts it back", () => {

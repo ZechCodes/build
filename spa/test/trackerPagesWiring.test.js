@@ -139,21 +139,24 @@ async function boot(hello) {
   sync.startCacheSync();
 }
 
-function mountPane(defaultView = "dashboard") {
+async function mountPane(state = "") {
   document.body.innerHTML = '<div id="tasks"></div>';
-  return import("../src/core/trackerTasksPane.js").then(({ mountTasksPane }) => {
-    pane = mountTasksPane(document.querySelector("#tasks"), {
-      projectId: "p1",
-      projectName: "build",
-      deviceId: "dev-1",
-      projectKey: "dev-1|p1",
-      callRpc: (method, params) => bridge.call(method, params),
-      catalog: () => ({ providers: [] }),
-      refreshCatalog: async () => ({ providers: [] }),
-      feed: () => ({ workspaces: [], items: [], projects: [] }),
-      defaultView,
-      navigate: () => {},
-    });
+  if (state) {
+    const { updateUiState, uiAddress } = await import("../src/core/localUiState.js");
+    await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "p1", view: "tasks:dev-1|p1", kind: "filters" }),
+      () => ({ filters: { state } }));
+  }
+  const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
+  pane = mountTasksPane(document.querySelector("#tasks"), {
+    projectId: "p1",
+    projectName: "build",
+    deviceId: "dev-1",
+    projectKey: "dev-1|p1",
+    callRpc: (method, params) => bridge.call(method, params),
+    catalog: () => ({ providers: [] }),
+    refreshCatalog: async () => ({ providers: [] }),
+    feed: () => ({ workspaces: [], items: [], projects: [] }),
+    navigate: () => {},
   });
 }
 
@@ -208,7 +211,7 @@ describe("a tracker synced from a bridge that pages", () => {
       if (options.params.state === "open") mountedWalks.push(completed);
       return completed;
     });
-    await mountPane("list");
+    await mountPane("open");
     const newerHost = document.querySelector("#tasks");
     await vi.waitFor(() => expect(mountedWalks).toHaveLength(1), { timeout: 5000 });
     expect(await mountedWalks[0]).toBe(true);
@@ -352,7 +355,7 @@ describe("a tracker synced from a bridge that pages", () => {
     });
     // The Open list's second page is held: asked now, answered later.
     holdNext = (params) => params.state === "open" && params.cursor === cursorFor(151);
-    await mountPane("list");
+    await mountPane("open");
     await called(bridge.call, () => held !== null);
     const olderPane = pane;
     const olderRead = lastRead;
@@ -376,7 +379,7 @@ describe("a tracker synced from a bridge that pages", () => {
     const openList = trackerCache.tasksQueryAddress("dev-1", "p1", { project_id: "p1", state: "open" });
     const openRows = async () => (await cache.readCached(openList))?.value?.tasks || [];
     try {
-      await mountPane("list");
+      await mountPane("open");
       await called(delay, () => continuationAsked);
       const newerRead = lastRead;
       // The continuation is asked only after the first page has folded.

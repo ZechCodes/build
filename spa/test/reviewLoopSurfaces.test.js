@@ -1,7 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it } from "vitest";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
-import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { taskHeadHtml } from "../src/core/trackerTaskRender.js";
 import { taskReviewSummaryHtml } from "../src/core/taskReviewSummaryRender.js";
 import { inboxRowHtml } from "../src/core/inbox.js";
@@ -17,7 +16,7 @@ const context = { columns: columns(), href: () => "#/task", reviewSupport: suppo
 const one = (status = "rejected", fields = {}) => task({ watched: true, status: "in_review", assignee: { kind: "user" }, review_summary: { mode: "pull_request", status }, ...fields });
 const entry = (value, extra = {}) => watchedTaskEntries([{ project, tasks: [value], reviewSupport: support, askedOnly: true, ...extra }])[0];
 const renderers = {
-  list: (value) => taskRowHtml(value, context), board: (value) => taskCardHtml(value, context),
+  list: (value) => taskRowHtml(value, context),
   head: (value) => taskHeadHtml(value, context), inbox: (value) => inboxRowHtml(entry(value)),
 };
 

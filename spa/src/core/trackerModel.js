@@ -8,7 +8,7 @@
 // never share a record.
 //
 // No DOM, no app imports: every renderer and every view reads its labels here,
-// so the same task reads the same way on a row, on a card and on its page.
+// so the same task reads the same way in search results and on its page.
 
 const reviewFinalStatus = Object.freeze({ merged: "done", closed: "closed", rejected: "closed" });
 
@@ -24,7 +24,9 @@ export function taskStatus(task) {
 
 export const isFinished = (task) => ["done", "closed"].includes(taskStatus(task));
 
-/** The built-in task columns, in order — what a board draws before
+export const isLaterItem = (task) => task?.later === true && !isFinished(task);
+
+/** The built-in task columns, in order — what the UI draws before
  *  `tasks.columns` has answered, and what it falls back to for a bridge that
  *  does not serve the verb. `status` is a slug string rather than an enum
  *  precisely so a later per-project column set is a record change, so nothing
@@ -52,17 +54,6 @@ export function columnsOf(columns) {
   return listed.some(({ id }) => id === "closed") ? listed : [...listed, CLOSED_COLUMN];
 }
 
-const COLUMN_NOTES = Object.freeze({
-  backlog: "Filed, not started. Assigning it to an agent moves it to In progress.",
-  ready: "Ready to pick up. Assigning it to an agent moves it to In progress.",
-  in_progress: "Work has started.",
-  in_review: "Ready for review.",
-  done: "The work was completed.",
-  closed: "The task was discarded without completing the work.",
-});
-
-export const columnNote = (_columns, status) => COLUMN_NOTES[status] || "";
-
 /** What to call the column a status names. A task standing in a column the
  *  bridge no longer offers still says where it is: the slug is shown rather
  *  than nothing, because "somewhere this client cannot name" is worse than the
@@ -85,14 +76,6 @@ export const PRIORITIES = Object.freeze([
 export const priorityLabel = (priority) =>
   PRIORITIES.find((candidate) => candidate.id === priority)?.label || PRIORITIES[0].label;
 
-/** Whether a priority is worth a mark of its own. `none` and `low` are the
- *  quiet ones: a board where every card wears a chip says nothing with one. */
-export const priorityIsMarked = (priority) => priority === "medium" || priority === "high" || priority === "urgent";
-
-/** Whether a priority is pressing enough to say on a LIST ROW (#45). A quieter
- *  bar than the board card's: a row is read a dozen at a time down a column,
- *  and a mark most of them wear is a mark none of them makes. Medium is the
- *  ordinary case and says nothing here. */
 export const priorityIsPressing = (priority) => priority === "high" || priority === "urgent";
 
 export const taskOutcomeLabel = (task) => isFinished(task) ? columnName(null, taskStatus(task)) : "Open";

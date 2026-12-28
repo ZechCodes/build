@@ -4,7 +4,7 @@ import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { openTaskInfo } from "./taskHeaderControls.mjs";
 
-it.each(["list", "board"])("opens the mounted %s assignment picker before and after its cached target disappears", async (view) => {
+it("opens the assignment picker in search results before and after its cached target disappears", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountLayout(page, '<main id="tasks"></main>', {
       basePath, styles: `@import url("${basePath}src/styles/tasks.css"); body{display:block}`,
@@ -12,19 +12,20 @@ it.each(["list", "board"])("opens the mounted %s assignment picker before and af
     await loadBrowserModules(page, {
       cache: "src/core/trackerCache.js", tasksPane: "src/core/trackerTasksPane.js",
     }, basePath);
-    await page.evaluate(async ({ fixture, view }) => {
+    await page.evaluate(async (fixture) => {
       const { cache, tasksPane } = window.__layoutModules;
       const task = structuredClone(fixture.result.task);
       const workspace = { id: "ws-3f2a91c4", workspace_id: "ws-3f2a91c4", name: "spa-flaky-tests", projectKey: "dev-1/proj-1" };
       const feed = { projects: [{ id: "proj-1", name: "Build", projectKey: "dev-1/proj-1" }], workspaces: [workspace], items: [] };
       await cache.writeTasksRecord("dev-1", "proj-1", { tasks: [task], columns: [] });
       const pane = tasksPane.mountTasksPane(document.querySelector("#tasks"), {
-        deviceId: "dev-1", projectId: "proj-1", projectKey: "dev-1/proj-1", view,
+        deviceId: "dev-1", projectId: "proj-1", projectKey: "dev-1/proj-1",
         feed: () => feed, callRpc: () => new Promise(() => {}),
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
       });
       window.__assignmentMounted = { pane, feed, workspace };
-    }, { fixture: answer, view });
+    }, answer);
+    await page.locator("[data-task-search]").fill(`#${answer.result.task.number}`);
 
     const press = page.locator("#tasks [data-task-assign]");
     await press.waitFor();
@@ -50,11 +51,11 @@ it.each(["list", "board"])("opens the mounted %s assignment picker before and af
   }, { plugins: [deviceShim] });
 }, 30_000);
 
-it("opens each unwatched identity from mounted task, list, board and notice, then removes deleted routes", async () => {
+it("opens each unwatched identity from mounted task, search results and notice, then removes deleted routes", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await mountLayout(page, '<main id="task"></main><main id="list"></main><main id="board"></main><main id="notice"></main>', {
+    await mountLayout(page, '<main id="task"></main><main id="list"></main><main id="notice"></main>', {
       basePath,
       styles: `@import url("${basePath}src/styles/tasks.css"); body{display:block} main{margin:12px}`,
     });
@@ -93,8 +94,7 @@ it("opens each unwatched identity from mounted task, list, board and notice, the
       await cache.writeTaskRecord("dev-1", "proj-1", task.id, cache.taskRecord(task, timeline));
       await cache.writeTasksRecord("dev-1", "proj-1", { tasks: [task], columns: [] });
       const page = taskPage.mountTaskPage(document.querySelector("#task"), { ...common, taskId: task.id });
-      const list = tasksPane.mountTasksPane(document.querySelector("#list"), { ...common, view: "list" });
-      const board = tasksPane.mountTasksPane(document.querySelector("#board"), { ...common, view: "board" });
+      const list = tasksPane.mountTasksPane(document.querySelector("#list"), common);
       const renderNotice = () => {
         document.querySelector("#notice").innerHTML = notice.taskNoticeLineHtml({
           task_id: task.id, number: task.number, action: "assigned",
@@ -103,22 +103,21 @@ it("opens each unwatched identity from mounted task, list, board and notice, the
         }, { place: common, projectName: "Build", workspaces: feed.workspaces });
       };
       renderNotice();
-      window.__identityMounted = { feed, page, list, board, renderNotice, references };
+      window.__identityMounted = { feed, page, list, renderNotice, references };
     }, answer);
 
+    await page.locator("[data-task-search]").fill(`#${answer.result.task.number}`);
     await page.waitForFunction(() => document.querySelector("#task .task-comment .task-entry-head a[href*='agent=']") &&
-      document.querySelector("#list .task-assignee-link[href*='agent=']") &&
-      document.querySelector("#board .task-assignee-link[href*='agent=']"));
+      document.querySelector("#list .task-assignee-link[href*='agent=']"));
     await openTaskInfo(page, "#task");
     for (const selector of [
       "#task .task-comment .task-entry-head a", "#task .task-page-body a",
       "#task-info-scrim .task-assignee-current a", "#task .task-event a[href*='agent=']",
-      "#list .task-assignee-link", "#board .task-assignee-link",
+      "#list .task-assignee-link",
       "#notice a.thread-task-by", "#notice a.thread-task-to",
     ]) expect(await page.locator(selector).first().getAttribute("href"), selector).toContain("agent=");
     expect(await page.locator("#notice a.thread-task-number").getAttribute("href")).toContain("/tasks/task-mounted");
     expect(await page.locator("#list .task-assign[data-task-assign]").count()).toBe(1);
-    expect(await page.locator("#board .task-assign[data-task-assign]").count()).toBe(1);
 
     await page.evaluate(() => {
       const mounted = window.__identityMounted;
@@ -126,14 +125,12 @@ it("opens each unwatched identity from mounted task, list, board and notice, the
       mounted.references.holdReferenceSources({ feed: { ...mounted.feed }, tasks: {} });
       mounted.page.feedMoved();
       mounted.list.feedMoved();
-      mounted.board.feedMoved();
       mounted.renderNotice();
     });
     await page.waitForFunction(() => !document.querySelector("#task .task-comment .task-entry-head a") &&
       !document.querySelector("#task .task-page-body a") &&
       !document.querySelector("#task-info-scrim .task-assignee-current a") &&
       !document.querySelector("#list .task-assignee-link") &&
-      !document.querySelector("#board .task-assignee-link") &&
       !document.querySelector("#notice a[href*='agent=']"));
     expect(await page.locator("#task .task-comment .task-entry-head").textContent()).toContain("spa-flaky-tests · Fix drag");
     expect(await page.locator("#notice a.thread-task-number").getAttribute("href")).toContain("/tasks/task-mounted");
@@ -141,7 +138,6 @@ it("opens each unwatched identity from mounted task, list, board and notice, the
     await page.evaluate(() => {
       window.__identityMounted.page.dispose();
       window.__identityMounted.list.dispose();
-      window.__identityMounted.board.dispose();
     });
   }, { plugins: [deviceShim] });
 }, 30_000);

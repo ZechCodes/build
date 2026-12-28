@@ -18,7 +18,7 @@ export async function mountInteractionFixture(page, basePath, { theme = "light",
     toolbar: "src/core/toolbarRender.js", task: "src/core/trackerTaskRender.js",
     taskHeader: "src/core/trackerTaskHeader.js", taskInfo: "src/core/trackerTaskInfo.js",
     tabs: "src/core/tabshell.js", rows: "src/core/trackerListRender.js",
-    board: "src/core/trackerBoardRender.js", diff: "src/core/diffRender.js",
+    diff: "src/core/diffRender.js",
   }, basePath);
   await page.evaluate(({ theme, extras, header, comment }) => {
     document.documentElement.dataset.theme = theme;
@@ -73,7 +73,6 @@ export async function mountInteractionFixture(page, basePath, { theme = "light",
       <div class="crow ahead" tabindex="0">Ahead commit</div>
       <div class="crow unpushed" tabindex="0">Unpushed commit</div>
       <div class="crow sel" tabindex="0">Selected commit</div>
-      ${m.board.boardFrameHtml([{ id: "in_progress", name: "In progress", tasks: [task] }], rowContext)}
       ${m.diff.diffFileHtml({ path: "src/interaction.js", status: "M", add: 1, del: 0, rows: [{ t: "add", n: 1, text: "const copyable = true;" }] }, { fold: "open" })}
       <pre class="bridge-update-command">curl https://build.example/install | sh</pre>
       ${m.task.taskBodyHtml({ ...task, body: "- [ ] Verify native controls" }, context)}
@@ -82,7 +81,6 @@ export async function mountInteractionFixture(page, basePath, { theme = "light",
       <input id="interaction-readonly" readonly value="Saved diagnostic text">
       <div id="interaction-editor" contenteditable="true" role="textbox">Editable native content</div>
       <div id="interaction-terminal" class="termpane"></div>`;
-    extra.querySelector(".task-column-cards").innerHTML = m.board.taskCardHtml(task, rowContext);
     content.appendChild(extra);
   }, { theme, extras, header: HEADER_TEXT, comment: COMMENT_TEXT });
   await page.evaluate(() => document.fonts.ready);

@@ -64,7 +64,7 @@ export async function mountWaitingJourney(page, basePath) {
     host.id = "journey-dashboard";
     document.body.appendChild(host);
     fixture.dashboard = pane.mountTasksPane(host, { deviceId, projectId, projectKey, projectName: "Build",
-      defaultView: "dashboard", callRpc: fixture.context.rpc,
+      callRpc: fixture.context.rpc,
       feed: () => ({ projects: [{ id: projectId, name: "Build", projectKey }],
         workspaces: [{ id: "journey-workspace", entity_id: "journey-run", projectKey, name: "Journey" }],
         items: [{ run_id: "journey-run", projectKey, agents: [{ id: "journey-agent", name: "Implementer", working: true }] }] }),

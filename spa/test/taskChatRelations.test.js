@@ -149,6 +149,18 @@ describe("what a panel lists", () => {
     expect(words()).toEqual(["#207 Linked 207 | In progress"]);
   });
 
+  it("returns to the project cache when the bridge drops scoped sub-task lists", async () => {
+    const { rememberSubtaskSupport } = await import("../src/core/taskSubtaskSupport.js");
+    await trackerCache.writeTasksRecord(DEVICE, PROJECT, trackerCache.tasksRecord([child(3)], columns()));
+    await writeChildren([child(4)]);
+    update();
+    pill("subtasks").click();
+    await vi.waitFor(() => expect(words()).toEqual(["#4 Step 4 | Ready"]));
+    await rememberSubtaskSupport(DEVICE, { tasks: { subtasks: true } });
+    await vi.waitFor(() => expect(words()).toEqual(["#3 Step 3 | Ready"]));
+    expect(scopes.held).toEqual([]);
+  });
+
   it("reads further dependents on request and keeps them listed", async () => {
     await trackerCache.writeTaskRecord(DEVICE, PROJECT, TASK, { task: task(related), timeline: [] });
     blocks.mockImplementation(({ cursor }) => waitingCache.cacheTaskWaitingOnBlocks(DEVICE, PROJECT, TASK,

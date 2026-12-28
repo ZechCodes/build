@@ -60,7 +60,7 @@ it("B3 task_route_host", async () => {
     expect(await page.locator("#toolbar [data-tasks-parent], #toolbar .tb-leaf").count()).toBe(0);
     await page.locator("[data-tasks-parent]").click({ timeout: 5000 });
     await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
-    expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "workspace", workspaceId: "current", tab: "tasks", view: "board" });
+    expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "workspace", workspaceId: "current", tab: "tasks" });
   }, { width: 320, height: 740, hasTouch: true });
 }, 30_000);
 for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {

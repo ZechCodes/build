@@ -287,7 +287,7 @@ describe("current breadcrumb and picker destinations", () => {
 
   it.each([
     { name: "workspace", deviceId: "device", projectId: "project", workspaceId: "workspace", tab: "files", sourceId: "docs", file: "README.md", line: 12 },
-    { name: "workspace", deviceId: "device", projectId: "project", workspaceId: "workspace", tab: "tasks", taskId: "task", view: "board" },
+    { name: "workspace", deviceId: "device", projectId: "project", workspaceId: "workspace", tab: "tasks", taskId: "task" },
   ])("closes a Current picker row without navigating or dropping context (%j)", async (standing) => {
     state.App.route = standing;
     const hash = hashFromRoute(standing);

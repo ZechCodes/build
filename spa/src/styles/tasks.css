@@ -1,14 +1,10 @@
-/* The task tracker: the Tasks tab (dashboard, list and board) and one task's page.
+/* The task tracker: the Tasks tab (dashboard and search results) and one task's page.
 
    Every colour here is a theme token from styles.css — a rule with a hex in it
    is a rule that only works in one theme. The vocabulary is the one the rest of
    the app already speaks: --panel slabs on the --bg ground, --panel2 for the
    step inside one, --line2 for a seam, --row-hover for the pointer, and the
-   .btn / .chip / .empty families for the controls.
-
-   The one layout rule that is not shared: the board SCROLLS SIDEWAYS rather
-   than reflowing. A column that wraps under another is not a column, and on a
-   phone the reader would lose the only thing the layout is for. */
+   .btn / .chip / .empty families for the controls. */
 
 @import "./taskCommentReplies.css";
 @import "./taskReadReceipts.css";
@@ -20,8 +16,20 @@
   display:flex; align-items:center; gap:10px;
   padding:12px var(--pane-gutter) 0;
 }
-.task-views { display:flex; gap:4px; }
-.task-view.active { background:var(--accent-soft); border-color:var(--accent-soft); color:var(--accent); }
+.task-search {
+  flex:1 1 10rem; min-width:0; display:flex; align-items:center;
+  gap:8px; padding:0 10px; background:var(--panel); border:1px solid var(--line2);
+  border-radius:var(--radius, 8px); color:var(--ink2);
+}
+.task-search:focus-within { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
+.task-search span { display:flex; }
+.task-search svg { width:16px; height:16px; }
+.task-search input {
+  flex:1; min-width:0; width:100%; color:var(--ink); background:transparent;
+  border:0; padding:7px 0; font:inherit; outline:none;
+}
+.task-search input:focus { box-shadow:none; outline:none; }
+.task-search input::placeholder { color:var(--ink2); }
 .task-new { margin-left:auto; display:inline-flex; align-items:center; gap:5px; }
 .task-head .scope-link { margin-left:auto; }
 .task-head .scope-link + .task-new { margin-left:0; }
@@ -96,22 +104,11 @@
   font-size:11px; font-weight:600; color:var(--ink2); background:var(--panel2);
   border:1px solid var(--line2); border-radius:999px; padding:1px 7px; white-space:nowrap;
 }
-.task-label {
-  font-size:11px; color:var(--ink2); background:var(--line2);
-  border:1px solid var(--line2); border-radius:999px; padding:1px 8px; white-space:nowrap;
-}
-.task-priority {
-  font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
-  border-radius:999px; padding:1px 7px; background:var(--line2); color:var(--ink2);
-}
-.task-priority-medium { background:var(--panel2); color:var(--ink2); }
-.task-priority-high { background:var(--amber-bg); color:var(--amber); }
-.task-priority-urgent { background:var(--red-bg); color:var(--red); }
 .task-age, .task-when { color:var(--dim); font-size:11px; white-space:nowrap; }
 .task-assignee { font-size:11px; color:var(--ink2); white-space:nowrap; }
 .task-unassigned { color:var(--dim); font-style:italic; }
 
-/* ---- the list ------------------------------------------------------------
+/* ---- search results ------------------------------------------------------
 
    #45: "the task list still feels cluttered." The row keeps every fact
    it had and the order it had them in; what changed is how much each one
@@ -123,18 +120,6 @@
 
 .task-rows { list-style:none; margin:0; padding:0; }
 .task-paging { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 10px; color:var(--dim); font-size:12px; }
-.task-group { border-top:1px solid var(--line2); }
-.task-group-heading {
-  width:100%; display:flex; align-items:center; justify-content:space-between; gap:12px;
-  padding:10px; border:0; background:transparent; color:var(--ink2);
-  font:inherit; font-size:12px; font-weight:650; text-align:left; cursor:pointer;
-}
-.task-group-heading:hover { background:var(--panel2); }
-.task-group-heading:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.task-group-heading::before { content:"▾"; color:var(--dim); font-size:12px; }
-.task-group-heading[aria-expanded="false"]::before { content:"▸"; }
-.task-group-heading span:first-child { flex:1; }
-.task-group-count { color:var(--dim); font-weight:500; }
 /* Two lines, stacked at every width: `#12 Title` on the first with the full
    row to itself, and every other fact on the second. 6px of padding on each
    side puts 12px between one row's words and the next's, with the rule in the
@@ -191,8 +176,7 @@
    its title rather than losing them. */
 .task-labels { display:inline-flex; align-items:center; gap:7px; min-width:0; }
 .task-labels .task-label {
-  font-size:11px; color:var(--dim);
-  background:none; border:0; border-radius:0; padding:0;
+  font-size:11px; color:var(--dim); white-space:nowrap;
 }
 .task-labels .task-label-more { color:var(--dim); opacity:.8; }
 
@@ -255,7 +239,7 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 .task-dashboard-number { color:var(--dim); font-size:11px; }
 .task-dashboard-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-size:12px; }
 .task-dashboard-detail { grid-column:2; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink2); font-size:11px; }
-.task-dashboard-progress { grid-column:2; margin-top:2px; }
+.task-dashboard-progress { grid-column:2; margin-top:2px; display:flex; flex-direction:column; gap:5px; min-width:0; }
 .task-dashboard-row > .subtask-ask-list { padding:0 14px 10px 33px; }
 .subtask-ask-list { list-style:none; display:grid; gap:4px; margin:0; padding:0; }
 .subtask-ask { min-width:0; }
@@ -279,50 +263,6 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 .task-dashboard-link .task-unread { grid-column:3; grid-row:1; align-self:center; }
 .task-dashboard-empty { margin:0; padding:17px 14px; color:var(--dim); font-size:12px; }
 
-/* ---- the board ----------------------------------------------------------- */
-
-.task-board {
-  display:flex; align-items:flex-start; gap:12px;
-  overflow-x:auto; overscroll-behavior-x:contain;
-  padding-bottom:10px;
-  scrollbar-width:thin;
-}
-.task-column {
-  flex:0 0 260px; min-width:0;
-  background:var(--panel2); border-radius:12px; padding:10px;
-}
-.task-column-head { display:flex; align-items:center; gap:8px; padding:0 4px 8px; }
-.task-column-head h3 { margin:0; font-size:12px; font-weight:650; color:var(--ink2); }
-.task-column-count {
-  margin-left:auto; font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums;
-}
-.task-column-cards {
-  list-style:none; margin:0; padding:0;
-  display:flex; flex-direction:column; gap:8px; min-height:44px;
-}
-.task-card {
-  background:var(--panel); border:1px solid var(--line2); border-radius:10px;
-  padding:9px 10px; display:flex; flex-direction:column; gap:6px; cursor:grab;
-  transition:border-color var(--motion-fast), box-shadow var(--motion-fast);
-}
-.task-card:hover { border-color:var(--line3); }
-.task-card:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-.task-card:active { cursor:grabbing; }
-.task-card-head { display:flex; align-items:center; gap:7px; }
-.task-card-head .task-priority { margin-left:auto; }
-/* A watched task's unread (#104) closes the head at its far edge, past the
-   priority when there is one. */
-.task-card-head .task-unread { flex:none; margin-left:auto; }
-.task-card-head .task-priority ~ .task-unread { margin-left:0; }
-.task-card-title { color:var(--ink); text-decoration:none; font-weight:550; line-height:1.35; }
-.task-card-title:hover { text-decoration:underline; }
-.task-card-labels { display:flex; flex-wrap:wrap; gap:4px; }
-/* Who an In review card is with (#144). A long agent name ends in an ellipsis
-   rather than widening the column. */
-.task-card-status { display:flex; min-width:0; }
-.task-card-status .task-status { overflow:hidden; text-overflow:ellipsis; }
-.task-card .task-assign { margin:0; align-self:flex-start; padding:2px 6px; }
-.task-card-subtasks { display:flex; flex-direction:column; gap:5px; min-width:0; }
 .task-progress-count {
   flex:none; min-width:3ch; font-size:11px; color:var(--ink2); font-variant-numeric:tabular-nums;
 }
@@ -331,34 +271,11 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 .task-subtask-hint { color:var(--green); }
 .task-subtask-review { color:var(--violet); }
 .task-subtask-asks { color:var(--amber); }
-.task-subtask-toggle {
-  margin:0; align-self:flex-start; padding:1px 7px; font:inherit; font-size:11px;
-  background:none; border:1px solid transparent; border-radius:7px; cursor:pointer; color:var(--ink2);
-  transition:background var(--motion-fast), border-color var(--motion-fast);
-}
-.task-subtask-toggle:hover { background:var(--panel2); border-color:var(--line2); }
-.task-subtask-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-.task-subtask-toggle::before { content:"\25B8"; display:inline-block; margin-right:4px; }
-.task-subtask-toggle[aria-expanded="true"]::before { content:"\25BE"; }
-.task-card-children {
-  list-style:none; margin:0; padding:4px 0 0; border-top:1px solid var(--line2);
-  display:flex; flex-direction:column; gap:4px; font-size:12px;
-}
-.task-card-children li { display:flex; align-items:center; gap:6px; min-width:0; }
 .task-subtask-link {
   display:flex; gap:5px; min-width:0; flex:1; color:var(--ink); text-decoration:none;
 }
 .task-subtask-link:hover .task-subtask-title { text-decoration:underline; }
 .task-subtask-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.task-card-children .task-status { flex:none; }
-.task-subtask-later { flex:none; font-size:10px; color:var(--dim); }
-.task-subtask-empty { color:var(--dim); }
-
-/* The Later tab (#1228) draws without the filter bar, and offers its press
-   only where the bridge has sub-tasks; `[hidden]` is restated because the
-   displays above would beat it. */
-.task-filters[hidden], .task-view[hidden] { display:none; }
-
 /* ---- Sub-tasks strip and sheet ------------------------------------------- */
 .task-subtasks-host[hidden], .task-subtasks[hidden], .task-subtasks [hidden],
 .task-subtasks-sheet [hidden] { display:none; }
@@ -449,25 +366,23 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 .task-event-task { color:var(--accent); text-decoration:none; }
 .task-event-task:hover { text-decoration:underline; }
 
-/* ---- the Tasks tab's Later list (#1228) ----------------------------------- */
-.task-later { padding:0 0 12px; }
-.task-later-lede { margin:4px 0 10px; color:var(--ink2); font-size:12px; }
+/* ---- Later under Backlog ------------------------------------------------ */
+.task-later { margin-top:20px; }
 .task-later-rows { list-style:none; margin:0; padding:0; }
 .task-later-row {
-  display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0;
-  padding:8px 10px; border-bottom:1px solid var(--line2);
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 10px;
+  padding:10px 14px; font-size:12px;
 }
-.task-later-row:last-child { border-bottom:0; }
-.task-later-link { display:flex; gap:7px; flex:1 1 240px; min-width:0; color:var(--ink); text-decoration:none; }
-.task-later-link:hover .task-later-title { text-decoration:underline; }
-.task-later-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.task-later-parent { display:flex; gap:4px; min-width:0; max-width:40%; color:var(--ink2); font-size:12px; text-decoration:none; }
-.task-later-parent:hover .task-later-parent-title { text-decoration:underline; }
-.task-later-parent-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.task-later-row .task-status { flex:none; }
-.task-later-empty { color:var(--dim); font-size:12px; }
+.task-later-row + .task-later-row { border-top:1px solid var(--line2); }
+.task-later-link, .task-later-parent { display:flex; gap:7px; min-width:0; color:var(--ink); text-decoration:none; }
+.task-later-link { grid-column:1 / -1; }
+.task-later-origin { min-width:0; }
+.task-later-parent { color:var(--ink2); font-size:11px; }
+.task-later-row .task-number { flex:none; font-size:11px; }
+.task-later-link:hover .task-later-title, .task-later-parent:hover .task-later-parent-title { text-decoration:underline; }
+.task-later-title, .task-later-parent-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.task-later-row button { grid-area:2 / 2; }
 .task-later-error { margin:8px 0 0; color:var(--red); font-size:12px; }
-.task-later-error[hidden] { display:none; }
 
 /* ---- one task's page ---------------------------------------------------- */
 
@@ -683,11 +598,11 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-assignee-entry .task-assign { flex:none; white-space:nowrap; font-size:10px; padding:1px 3px; color:var(--dim); }
 /* Shrink only the name: the harness and Change control remain readable, even
    when an unavailable agent leaves the whole assignee inside the button. */
-.task-card > .task-assign, .task-row-facts > .task-assign { min-width:0; max-width:100%; }
+.task-row-facts > .task-assign { min-width:0; max-width:100%; }
 @media (width > 760px) {
-  .task-card .task-assignee, .task-row-facts .task-assignee { display:flex; align-items:center; min-width:0; }
+  .task-row-facts .task-assignee { display:flex; align-items:center; min-width:0; }
 }
-.task-card .task-assignee-name, .task-row-facts .task-assignee-name {
+.task-row-facts .task-assignee-name {
   min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
 .task-assignee .task-avatar { display:inline-flex; width:16px; height:16px; flex:none; vertical-align:-3px; margin-right:5px; font-size:9px; }
@@ -826,17 +741,7 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .thread-task-links a { color:var(--ink2); text-decoration:none; font-size:11px; }
 .thread-task-links a:hover { color:var(--accent); text-decoration:underline; }
 
-/* ---- narrow ---------------------------------------------------------------
-   The board keeps its sideways scroll — with the gutter bled into it, so a column
-   can sit flush against the edge and read as "there is more this way". */
-
 @media (max-width: 760px) {
-  .task-board {
-    margin:0 calc(var(--pane-gutter) * -1);
-    padding:0 var(--pane-gutter) 10px;
-    scroll-snap-type:x proximity;
-  }
-  .task-column { flex-basis:78vw; max-width:300px; scroll-snap-align:start; }
   .task-head, .task-filters { padding-left:var(--pane-gutter); padding-right:var(--pane-gutter); }
   /* A phone has no room for the way out beside the views and New task, so
      it takes the line under them rather than pushing New task off screen. */
@@ -874,8 +779,8 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
   .task-assign { font-size:11px; padding:1px 2px; }
   .task-assign-cue { opacity:1; }
   .task-assignee, .task-unassigned { white-space:normal; }
-  /* A phone has no hover tooltip: keep the full name readable in the card. */
-  .task-card .task-assignee-name, .task-row-facts .task-assignee-name {
+  /* A phone has no hover tooltip: keep the full name readable in the row. */
+  .task-row-facts .task-assignee-name {
     overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:anywhere;
   }
 }
@@ -965,36 +870,6 @@ a.thread-task-action:focus-visible, a.thread-task-notice:focus-visible {
   .task-comment-target .task-comment-card { animation:none; }
 }
 
-/* ---- what a column means -------------------------------------------------
-   A `title` answers a pointer; this glyph answers everything without one. The
-   note opens in flow rather than as a floating tooltip: a column is already a
-   narrow scrolling strip, and a popover inside one is a popover half off the
-   screen on a phone. */
-
-.task-column-why { position:relative; flex:none; }
-.task-column-why > summary {
-  display:flex; align-items:center; justify-content:center;
-  width:14px; height:14px; border-radius:50%;
-  list-style:none; cursor:pointer;
-  font-size:9.5px; font-weight:700; font-style:italic;
-  color:var(--dim); border:1px solid var(--line3);
-  transition:color var(--motion-fast), border-color var(--motion-fast);
-}
-.task-column-why > summary::-webkit-details-marker { display:none; }
-.task-column-why > summary:hover { color:var(--ink2); border-color:var(--ink2); }
-.task-column-why > summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.task-column-why[open] > summary { color:var(--accent); border-color:var(--accent); }
-.task-column-note {
-  margin:6px 0 0; padding:7px 9px;
-  border-radius:7px; background:var(--panel); border:1px solid var(--line2);
-  font-size:11px; font-weight:400; line-height:1.45; letter-spacing:0;
-  text-transform:none; color:var(--ink2);
-}
-/* The note belongs to the column head but sits under the whole head, so it
-   does not squeeze the name and the count into nothing while it is open. */
-.task-column-head { flex-wrap:wrap; }
-.task-column-head .task-column-note { flex-basis:100%; }
-
 .rail-reset-choice label { display:grid; grid-template-columns:max-content minmax(0, 1fr); align-items:center; gap:12px; width:100%; }
 .rail-reset-choice select { width:100%; }
 .rail-reset-choice .rail-harness-choice { height:var(--select-height); padding:0 6px; gap:4px; white-space:nowrap; }
@@ -1030,8 +905,7 @@ a.thread-task-action:focus-visible, a.thread-task-notice:focus-visible {
 }
 
 
-/* Readiness headings and linked cached blockers share the task surfaces. */
-.task-backlog-group-title { margin:12px 0 8px; color:var(--ink2); font-size:11px; font-weight:600; }
+/* Linked cached blockers. */
 .task-waiting { display:block; min-width:0; color:var(--ink2); font-size:11px; overflow-wrap:anywhere; }
 .task-dashboard-row > .task-waiting { padding:0 12px 10px 48px; }
 .task-blocker-link { color:var(--ink2); text-decoration:underline; text-underline-offset:2px; }

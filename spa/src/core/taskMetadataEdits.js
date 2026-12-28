@@ -2,7 +2,7 @@
 // canonical record while the optimistic view continues to paint queued fields.
 // The projection belongs to this browser tab, so reopening after a lost
 // session starts from canonical data without replaying unconfirmed edits.
-import { movedTaskFields, writeTaskStatus } from "./trackerBoardModel.js";
+import { movedTaskFields, writeTaskStatus } from "./trackerStatusWrite.js";
 import { randomToken } from "./idbRecords.js";
 import { DELETE_CACHED_RECORD, mergeCachedRecordsTogether, readCanonicalCached } from "./localCache.js";
 import { createTaskReadQueue } from "./serialTaskReads.js";

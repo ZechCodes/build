@@ -97,7 +97,6 @@ async function mountWith(hello) {
     catalog: () => ({ providers: [] }),
     refreshCatalog: async () => ({ providers: [] }),
     feed: () => ({ workspaces: [], items: [], projects: [] }),
-    defaultView: "dashboard",
     navigate: () => {},
   });
   await vi.waitFor(() => expect(doneTab()).not.toBeNull());
@@ -228,7 +227,6 @@ it("paints Done since you left off the cache before any bridge answers", async (
     catalog: () => ({ providers: [] }),
     refreshCatalog: async () => ({ providers: [] }),
     feed: () => ({ workspaces: [], items: [], projects: [] }),
-    defaultView: "dashboard",
     navigate: () => {},
   });
   expect(bridgeCapabilities(deviceId).tasks.doneSinceLeft).toBe(false);

@@ -1,6 +1,6 @@
 // Capture the review images for #104 in a real Chromium against the production
 // app: unread counts in Inbox, status dots on Projects, the project and workspace
-// Tasks tabs, and the per-task bubble on the dashboard, list and board.
+// Tasks tabs, and the per-task bubble on the dashboard and in search.
 // One scripted machine answers the tracker; everything else is the app's own.
 // Run from spa/: node test/browser/captureTaskUnread.mjs [output directory]
 import { expandInboxGroup, groupInboxBy, projectGroup, inboxTaskSelector } from "./inboxGrouping.mjs";
@@ -188,13 +188,15 @@ await withLayoutPage(async ({ page, basePath }) => {
 }, { width: 1280, height: 820 });
 
 // ---- the project's Tasks tab, and the bubble on each view -------------------
-for (const [view, query] of [["dashboard", ""], ["list", "?view=list"], ["board", "?view=board"]]) {
+for (const view of ["dashboard", "search"]) {
   await withLayoutPage(async ({ page, basePath }) => {
-    await open(page, basePath, { hash: `#/device/${DEVICE}/project/p-1${query}` });
+    await open(page, basePath, { hash: `#/device/${DEVICE}/project/p-1` });
     await expectText(page.locator('#dir-rail [data-tab="tasks"] .dirtab-count'), "6", "project Tasks tab");
     if (view === "dashboard") {
       await expectText(page.locator('[data-task="task-7"] .task-unread'), "2", "dashboard bubble");
     } else {
+      await page.locator('[data-filter-menu="status"] .fmenu-press').click();
+      await page.locator('[data-filter-menu="status"] [data-value="open"]').click();
       await expectText(page.locator('[data-task="task-12"] .task-unread'), "3", `${view} bubble`);
       if (await page.locator('[data-task="task-9"] .task-unread').count()) throw new Error(`${view}: an unwatched task wears a bubble`);
     }
@@ -217,6 +219,7 @@ await withLayoutPage(async ({ page, basePath }) => {
   const face = page.locator("#dir-rail [data-tab=tasks]");
   // #12 alone: the one watched task an agent of this workspace holds.
   await expectText(face.locator(".dirtab-count"), "3", "workspace Tasks face");
+  await page.locator('[data-dashboard-tab="active"]').click();
   await expectText(page.locator('[data-task="task-12"] .task-unread'), "3", "workspace tab bubble");
   await page.waitForTimeout(300);
   await page.mouse.move(0, 0);

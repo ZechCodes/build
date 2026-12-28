@@ -23,9 +23,6 @@ try {
         await page.locator('[data-dashboard-tab="backlog"]').click();
         await page.locator('.task-dashboard [data-backlog-group="blocked"]').waitFor();
         await capture(page, "backlog");
-        await page.locator('[data-task-view="board"]').click();
-        await page.locator('[data-column="backlog"] [data-backlog-group="blocked"]').waitFor();
-        await capture(page, "board");
       }, { width, height: 1000 });
       await session.withPage(async ({ page, basePath }) => {
         await mountBlockedInbox(page, basePath, { theme, question: true });

@@ -10,7 +10,7 @@ import { deviceId } from "./voiceBridgeFixture.js";
 import { columns, task as wireTask } from "./trackerWireFixture.js";
 import { App } from "../src/appState.js";
 import { deviceKey } from "../src/core/deviceKey.js";
-import { movedTaskFields } from "../src/core/trackerBoardModel.js";
+import { movedTaskFields } from "../src/core/trackerStatusWrite.js";
 import { writeTasksRecord } from "../src/core/trackerCache.js";
 
 const TITLES = ["Ads", "No ads", "The ads", "Ads task", "Task ads", "Open", "Task", "The", "No", "Log", "Log in", "1", "2", "Task 2", "No. 1", "The 2",

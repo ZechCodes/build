@@ -132,6 +132,18 @@ it("archived project view shows the banner with restore", async () => {
   expect(callRpc).toHaveBeenCalledWith("project.restore", { project_id: projectId });
   await vi.waitFor(() => expect(document.querySelector("[data-project-sync-base]").disabled).toBe(false));
 });
+it("keeps task search available but prevents queueing a Later task in an archived project", async () => {
+  const host = document.querySelector("#root");
+  host.innerHTML = '<input type="search" data-task-search><button data-later-queue="child">Queue</button>';
+  extraViews.push(mountArchivedProjectLock(host, { deviceId, projectId }));
+  const queue = host.querySelector("[data-later-queue]");
+  await vi.waitFor(() => expect(host.dataset.projectArchiveState).toBe("archived"));
+  expect(host.querySelector("[data-task-search]").disabled).toBe(false);
+  expect(queue.disabled).toBe(true);
+  await cacheProject({ ...project, archived_at: null });
+  await vi.waitFor(() => expect(queue.disabled).toBe(false));
+});
+
 it("archived project settings lock a workspace's Done and Reclaim", async () => {
   runtime.feed.workspaces = [{
     id: "ws-1", workspace_id: "ws-1", workspaceKey: `${deviceId}/ws-1`, name: "Old work", deviceId, project_id: projectId,

@@ -1,5 +1,4 @@
-// Greetings write what the bridge says about sub-tasks; the board paints from
-// this cached fact, so an old bridge keeps today's flat board (#1224).
+// A device's cached greeting controls sub-task features across the SPA.
 import { mergeCachedAtomically, readCached } from "./localCache.js";
 
 export const NO_SUBTASK_SUPPORT = Object.freeze({ subtasks: false, listSubtasks: false });

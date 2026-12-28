@@ -32,16 +32,20 @@ const mount = (projectId, view) => {
     projectId,
     projectName: "Build",
     projectKey: projectId,
-    view,
     callRpc: () => new Promise(() => {}),
     catalog: () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }),
   });
+  if (view === "search") {
+    const field = host.querySelector("[data-task-search]");
+    field.value = "o";
+    field.dispatchEvent(new Event("input"));
+  }
 };
 
 const bubbleOf = (taskId) => host.querySelector(`[data-task="${taskId}"] .task-unread`)?.textContent ?? null;
 
-describe.each(["list", "board", "dashboard"])("the %s", (view) => {
+describe.each(["search", "dashboard"])("the %s", (view) => {
   const projectId = `wiring-${view}`;
   const asked = task({
     id: "asked", number: 4, title: "Look at this", status: "ready", assignee: { kind: "user" },
@@ -53,6 +57,7 @@ describe.each(["list", "board", "dashboard"])("the %s", (view) => {
     await writeTasksRecord(DEVICE, projectId, tasksRecord([asked, quiet], columns()));
     mount(projectId, view);
     await vi.waitFor(() => expect(bubbleOf("asked")).toBe("2"));
+    expect(host.querySelector(view === "search" ? ".task-rows" : ".task-dashboard")).not.toBeNull();
     expect(host.querySelector('[data-task="quiet"]')).not.toBeNull();
     expect(bubbleOf("quiet")).toBeNull();
 

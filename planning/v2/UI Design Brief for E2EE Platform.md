@@ -245,18 +245,29 @@ reviewed child tasks.
 
 ## 4. The Surfaces
 
-### 4.1 Board (home)
+### 4.1 Tasks dashboard and search
 
-The board answers one question: **what needs me, and what doesn't?**
+Tasks opens the dashboard. Keep **New task** beside the search field and
+**Status**, **Assignee** and **Labels** below it. The dashboard has four
+sections with counts — Needs you, Active, Backlog and Done. Keep the same
+controls in a workspace, scope the tasks to its agents and provide an
+**All project tasks** link.
 
-- Tasks grouped by *attention state*, not lifecycle state. Two buckets, in this order:
-  - **Needs you** — plan_review, review, blocked, failed, idle_unreported
-  - **Working** — planning, building (and a collapsed "Done" section: merged/abandoned)
-- A task card shows: title/goal, project + branch, phase chip, time-in-state, and a one-line payload (the `done` summary, the blocked reason, or for working tasks a quiet progress fact: "7 files changed · last activity 2m ago").
-- Build shows Stalled on task cards, task lines, and page headers when the cached task carries a stall marker. The timeline shows when Build marked or cleared the task.
-- Cards in **Needs you** are visually loud (accent color, top of screen). Cards in **Working** are visually quiet — almost greyed. The design should make an empty "Needs you" bucket feel like an achievement: *nothing needs you, go live your life.*
-- No terminal previews, no streaming text on any card.
-- Primary action on the board: **New Task** (prominent, fast).
+The project's Backlog ends with **Later** when there are open tasks set
+aside and the bridge supports sub-tasks. Keep them out of Backlog's count
+and rows. Show only the number and title on line one. On line two, link
+the parent if known and align **Queue** to the right. Queue acts immediately,
+blocks duplicate presses and restores the row with an error on refusal.
+Omit this section in workspaces.
+
+Typing or choosing a single filter shows a flat list, including matching
+sub-tasks. Match numbers with or without a leading #, titles, labels and
+bodies already in the list, ignoring case. Results default to open tasks
+outside Later. Choose **Open** for that list without a term, or select
+**Done**, **Closed** or **Later** under Status. Show “No tasks match your
+search.” when empty. Preserve selections and text on Back. Clearing the
+last criterion returns to the same dashboard section. Cache updates leave
+the caret, keyboard focus and open menus in place.
 
 ### 4.2 Dispatch (new task)
 
@@ -267,7 +278,7 @@ A sheet, not a page — dispatching should feel lightweight:
 - Harness + credential chip — shows detected class inline: "Claude Code · Max plan (plan limits)" with a tap-to-expand detail panel (mode, billing bucket, re-check). Defaults do the steering; details are one tap away; override is never buried.
 - **Quick task toggle** — skips the plan phase for trivial work (goal → build → review). The toggle copy should set expectations: "Skips planning. Best for small, unambiguous changes."
 - One YOLO disclosure line with an info link (first dispatch per project expands it fully; after that it's a quiet footer line). Honest, not nagging.
-- Submit → card appears in **Working · planning**. The sheet closes immediately. Nothing asks the user to wait.
+- Submit → the dashboard reflects the newly filed task. The sheet closes immediately. Nothing asks the user to wait.
 
 ### 4.3 Task view — the two core tabs
 
@@ -534,13 +545,13 @@ These patterns repeat across surfaces and must be designed once, consistently:
 
 | | Phone | Desktop |
 |---|---|---|
-| Board | Primary surface; triage and dispatch | Same, denser |
+| Tasks | Dashboard sections, task search and New task | Same controls and more room for results |
 | Plan review | Full capability — reading + notes are phone-native | Same + side-by-side with diff |
 | Diff review | Workable for small/medium diffs; viewed-marks and collapse carry the weight | The heavy-review home; split plan/diff |
 | Terminal | Full-screen overlay; usable, not optimized | Drawer; fully capable |
 | Notifications | The main entry point into the app | Secondary |
 
-The phone story we're designing for: *triage on the board, approve a plan in line at the store, answer a blocked card from the couch, review a small diff at the playground, drop into a terminal only when something's weird.*
+The phone story we're designing for: *triage on the dashboard, approve a plan in line at the store, answer a blocked card from the couch, review a small diff at the playground, drop into a terminal only when something's weird.*
 
 ---
 
@@ -548,7 +559,7 @@ The phone story we're designing for: *triage on the board, approve a plan in lin
 
 Every surface needs designed states for:
 
-- Board: empty (no tasks ever — first-run), all-quiet (nothing needs you), mixed
+- Cover empty and populated dashboard sections, Later with and without parents, pending and refused Queue actions, search results and no matches.
 - Task: planning, plan_review (incl. out-of-scope flag variant), building, review, re-review (changed-since markers), blocked, failed, idle_unreported, merging, merged, abandoned
 - Diff: empty (no changes yet), small (single file), large (50+ files — collapse/virtualization strategy needed)
 - Terminal: attached/live, session released (warm-cap LRU or post-merge — scrollback preserved, "session ended" banner)

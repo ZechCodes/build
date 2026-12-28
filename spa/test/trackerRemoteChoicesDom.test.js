@@ -42,7 +42,7 @@ const mount = async (options = {}) => {
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(host, { ...scope, projectKey: "choice-device|choice-project", callRpc: call,
     feed: () => ({ projects: [], items: [], workspaces: [] }), catalog: () => ({ providers: [] }),
-    defaultView: "list", navigate() {}, ...options });
+    navigate() {}, ...options });
   await vi.waitFor(() => expect(call.mock.calls.some(([method]) => method === "tasks.list")).toBe(true), { timeout: 10_000 });
 };
 const refreshChoices = async () => {
@@ -83,7 +83,7 @@ beforeEach(async () => {
 });
 afterEach(() => pane?.dispose());
 
-it("loads independent first choice pages without changing legacy list grouping, totals, or pagination", async () => {
+it("loads independent first choice pages without changing search totals or pagination", async () => {
   await mount();
   await vi.waitFor(() => expect(choiceCalls()).toHaveLength(3), { timeout: 10_000 });
   expect(choiceCalls().map(([, params]) => params.dimension).sort()).toEqual(["assignee", "label", "status"]);
@@ -92,37 +92,14 @@ it("loads independent first choice pages without changing legacy list grouping, 
   expect(labels("label")).not.toContain("cached-only");
   expect(choiceCalls().every(([, params]) => params.limit === 100 && !params.cursor)).toBe(true);
   expect(call.mock.calls.filter(([method]) => method === "tasks.list").every(([, params]) => params.summary === undefined)).toBe(true);
-  expect(host.querySelector(".task-group-count").textContent).toBe("0");
-  expect(host.querySelector('[data-task-group="rest"] .task-group-count').textContent).toBe("30");
+  const search = host.querySelector("[data-task-search]");
+  search.value = "Task";
+  search.dispatchEvent(new Event("input"));
+  await vi.waitFor(() => expect(titles()).toHaveLength(25));
   expect(host.querySelector(".task-paging").textContent).toContain("Showing 25 of 30");
   host.querySelector("[data-task-more]").click();
   await vi.waitFor(() => expect(titles()).toHaveLength(30), { timeout: 10_000 });
   expect(choiceCalls()).toHaveLength(3);
-});
-
-it.each(["initial", "refresh"])("readmits choice pages after switching away during %s pages", async (phase) => {
-  if (phase === "refresh") {
-    await mount();
-    await vi.waitFor(async () => expect((await choices.readFilterChoices(scope, "label"))?.next_cursor).toBe("label-next"));
-  }
-  const waiting = new Map();
-  remote = ({ dimension }) => new Promise((resolve) => waiting.set(dimension, resolve));
-  if (phase === "initial") await mount();
-  else watchers.find(({ entity }) => entity === scope.projectId).refresh();
-  await vi.waitFor(() => expect(waiting.size).toBe(3));
-  const requested = choiceCalls().length;
-  host.querySelector('[data-task-view="dashboard"]').click();
-  await vi.waitFor(() => expect(host.querySelector('[data-task-view="dashboard"]').getAttribute("aria-pressed")).toBe("true"));
-  for (const [dimension, resolve] of waiting) resolve(page(dimension, ["obsolete"]));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await choices.readFilterChoices(scope, "label"); // wait behind the rejected page transactions
-  remote = async ({ dimension }) => page(dimension, dimension === "label" ? ["returned"] : []);
-  host.querySelector('[data-task-view="list"]').click();
-  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(requested + 3), { timeout: 10_000 });
-  await open("label");
-  await vi.waitFor(() => expect(labels("label")).toContain("returned"));
-  expect(labels("label")).not.toContain("obsolete");
-  expect((await choices.readFilterChoices(scope, "label")).refreshing).toBe(false);
 });
 
 it("advances only the chosen menu, including a sparse empty choice page", async () => {
@@ -147,7 +124,7 @@ describe.each(["click", "Enter"])("remote opaque choices with %s", (gesture) => 
     await vi.waitFor(() => expect(labels("label")).toEqual(["remotelabel", replacementLabel]), { timeout: 10_000 });
     select("label", 0, gesture);
     await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", {
-      project_id: scope.projectId, state: "open", label: nulLabel,
+      project_id: scope.projectId, label: nulLabel,
     }), { timeout: 10_000 });
     await vi.waitFor(() => expect(titles()).toEqual(["Task 30"]), { timeout: 10_000 });
     expect(menu("label").querySelector(".fmenu-press-label").textContent).toBe(nulLabel);
@@ -160,7 +137,7 @@ describe.each(["click", "Enter"])("remote opaque choices with %s", (gesture) => 
     const index = rows("assignee").findIndex((row) => row.dataset.key === `option:agent:${nulActor.agent_id}`);
     select("assignee", index, gesture);
     await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", {
-      project_id: scope.projectId, state: "open", assignee: nulActor,
+      project_id: scope.projectId, assignee: nulActor,
     }), { timeout: 10_000 });
     await vi.waitFor(() => expect(titles()).toEqual(["Task 30"]), { timeout: 10_000 });
     expect(rows("assignee").find((row) => row.dataset.key === `option:agent:${replacementActor.agent_id}`)
@@ -200,7 +177,7 @@ it("uses the remote label representative for every ASCII-equivalent task without
   await vi.waitFor(() => expect(labels("label")).toContain("API"), { timeout: 10_000 });
   rows("label")[labels("label").indexOf("API")].click();
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", {
-    project_id: scope.projectId, state: "open", label: "API",
+    project_id: scope.projectId, label: "API",
   }), { timeout: 10_000 });
   await vi.waitFor(() => expect(titles()).toEqual(["Upper API", "Lower api"]), { timeout: 10_000 });
 });
@@ -234,7 +211,7 @@ it("keeps a remote pending-only any choice canonical through assignment and unas
   expect(rows("assignee").some((row) => row.dataset.key === `option:agent:${nulActor.agent_id}`)).toBe(false);
   rows("assignee")[labels("assignee").indexOf("Anyone assigned")].click();
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", {
-    project_id: scope.projectId, state: "open", assignee: "any",
+    project_id: scope.projectId, assignee: "any",
   }), { timeout: 10_000 });
   await vi.waitFor(() => expect(titles()).toEqual(["Pending delivery"]), { timeout: 10_000 });
   tasks = [{ ...tasks[0], assignee: nulActor, deferred_assignment: null, updated_at: "2026-08-21T10:01:00Z" }];
@@ -261,8 +238,8 @@ it("rejects an old-session choice continuation after a new first-page generation
   expect(more("label").hidden).toBe(true);
 });
 
-it.each(["dashboard", "workspace"])("retains the %s compatibility path without bounded row or choice activation", async (mode) => {
-  await mount(mode === "dashboard" ? { defaultView: "dashboard" } : { only: () => true });
+it("keeps workspace choices scoped to the local roster and task list", async () => {
+  await mount({ only: () => true });
   await open("label");
   await vi.waitFor(() => expect(labels("label")).toContain("cached-only"), { timeout: 10_000 });
   expect(choiceCalls()).toHaveLength(0);

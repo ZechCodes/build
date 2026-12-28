@@ -91,24 +91,23 @@ it("animates just the visible row's changes and carries on through redraw and in
     expect(await pill.textContent()).toBe("!12");
   }, viewport), 40_000);
 
-it("keeps long task titles in place through a change in a list and on a board at 320px", () =>
+it("keeps long task titles in place through a change in task search results at 320px", () =>
   withLayoutPage(async ({ page, basePath }) => {
-    await mountLayout(page, '<ul class="task-rows"></ul><ul class="task-column-cards"></ul>', { basePath, preserveDocument: true,
-      styles: `@import url("${basePath}src/styles/tasks.css"); body { display:block; } .task-column-cards { padding:0; }` });
-    await loadBrowserModules(page, { list: "src/core/trackerListRender.js", board: "src/core/trackerBoardRender.js" }, basePath);
+    await mountLayout(page, '<ul class="task-rows"></ul>', { basePath, preserveDocument: true,
+      styles: `@import url("${basePath}src/styles/tasks.css"); body { display:block; }` });
+    await loadBrowserModules(page, { list: "src/core/trackerListRender.js" }, basePath);
     const paint = (counts) => page.evaluate(async counts => {
-      const { list, board } = window.__layoutModules;
+      const { list } = window.__layoutModules;
       const task = { id: "task", number: 4523, title: "Make the accessibility labels fit on even the narrowest of phones ".repeat(2),
         status: "in_progress", state: "open", priority: "high", labels: [] };
       const context = { columns: [{ id: "in_progress", name: "In progress" }], href: () => "#details",
         alertsOf: () => counts, unreadOf: () => counts.unread };
       document.querySelector(".task-rows").innerHTML = list.taskRowHtml(task, context);
-      document.querySelector(".task-column-cards").innerHTML = board.taskCardHtml(task, context);
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const effects = document.getAnimations().filter(a => a.effect.target.closest("attention-pill"));
       const sizes = [0, 80, 190].map(t => {
         for (const a of effects) { a.pause(); a.currentTime = t; }
-        return [...document.querySelectorAll(".task-title,.task-card-title")].map(el => el.getBoundingClientRect().toJSON());
+        return [...document.querySelectorAll(".task-title")].map(el => el.getBoundingClientRect().toJSON());
       });
       return { sizes, effects: effects.length, badges: Array.from(document.querySelectorAll(".task-unread"), el => el.textContent),
         width: document.documentElement.scrollWidth };
@@ -116,8 +115,8 @@ it("keeps long task titles in place through a change in a list and on a board at
     const before = await paint({ asks: 1 });
     const after = await paint({ updates: 1, unread: 12345 });
     expect(before.effects).toBe(0);
-    expect(after.effects).toBeGreaterThan(1);
-    expect(after.badges).toEqual(["!12345", "!12345"]);
+    expect(after.effects).toBeGreaterThan(0);
+    expect(after.badges).toEqual(["!12345"]);
     expect(after.sizes).toEqual(before.sizes);
     expect(after.width).toBeLessThanOrEqual(320);
     expect(await page.locator(".task-row-open").evaluate(el => {

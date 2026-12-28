@@ -160,7 +160,7 @@ describe("the workspace area", () => {
   it.each([
     ["nothing", { name: "inbox" }, null],
     ["the tasks", { name: "project", ...PROJECT, tab: "tasks" }, { page: "Tasks", ...RELAY, view: "dashboard" }],
-    ["the board", { name: "project", ...PROJECT, tab: "tasks", view: "board" }, { page: "Tasks", ...RELAY, view: "board" }],
+    ["a retired board link", { name: "project", ...PROJECT, tab: "tasks", view: "board" }, { page: "Tasks", ...RELAY, view: "dashboard" }],
     ["a file", { name: "project", ...PROJECT, tab: "files", file: "src/upload/retry.js", line: 40 },
       { page: "Files", ...RELAY, file: "src/upload/retry.js", line: 40 }],
     ["a commit", { name: "project", ...PROJECT, tab: "changes", commit: "4be1c02" }, { page: "Changes", ...RELAY, commit: "4be1c02" }],

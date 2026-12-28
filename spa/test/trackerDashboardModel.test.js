@@ -118,7 +118,7 @@ describe("Dashboard sub-task roll-up", () => {
     expect(sections.done[0].progress.bar).toEqual({ done: 1, required: 1 });
     expect(sections.active).toEqual([]);
     expect(ids(dashboardSections(tasks, options).done)).toEqual([doneChild.id, parent.id]);
-    expect(ids(dashboardSections(tasks, options).backlog)).toContain(later.id);
+    expect(ids(dashboardSections(tasks, options).backlog)).not.toContain(later.id);
   });
 
   it("finds a filtered child's real parent in the cached project list", () => {
@@ -165,12 +165,37 @@ describe("Dashboard sub-task roll-up", () => {
     expect(sections.backlog).toEqual([]);
   });
 
-  it("shows a Later task's own assignment in Needs you even without a child ask", () => {
-    const later = task("later-root", { later: true, assignee: { kind: "user" } });
-    const sections = dashboardSections([later], { subtaskSupport: support, askedOnly: true });
+  it.each([{}, { subtasks: true }, support])("reserves open Later tasks for their own section with support %o", (subtaskSupport) => {
+    const parent = task("parent");
+    const later = task("later-root", { number: 3, later: true, assignee: { kind: "user" } });
+    const orphan = child("later-orphan", "missing", { number: 5, later: true });
+    const deferred = child("later-child", parent.id, { number: 2, later: true, status: "in_review" });
+    const finished = task("later-done", { number: 6, later: true, status: "done" });
+    const sections = dashboardSections([later, parent, deferred, orphan, finished], { subtaskSupport });
+    expect(sections.later).toEqual([
+      { task: orphan, parent: null }, { task: later, parent: null }, { task: deferred, parent },
+    ]);
+    expect(ids(sections.backlog)).toEqual([parent.id]);
+    expect(sections.needsYou).toEqual([]);
+    expect(sections.active).toEqual([]);
+  });
 
-    expect(ids(sections.needsYou)).toEqual([later.id]);
-    expect(sections.needsYou[0]).toMatchObject({ reasonLabels: ["Assigned to you"], childAttention: [] });
+  it("links a Later task to a cached parent even while the dashboard query lacks it", () => {
+    const parent = task("parent", { number: 1, title: "The ask" });
+    const later = child("later", parent.id, { later: true });
+    const options = { subtaskSupport: support };
+    expect(dashboardSections([later], { ...options, projectTasks: [parent] }).later[0].parent).toEqual(parent);
+    const detailById = new Map([[later.id, { task: { ...later, parent } }]]);
+    expect(dashboardSections([later], { ...options, detailById }).later[0].parent).toEqual(parent);
+    const moved = child("later", "another", { later: true });
+    expect(dashboardSections([moved], { ...options, detailById }).later[0].parent).toBeNull();
+  });
+
+  it("keeps a finished parent out of Backlog when its only open child is set aside", () => {
+    const parent = task("parent", { status: "done" });
+    const later = child("later", parent.id, { later: true });
+    const sections = dashboardSections([parent, later], { subtaskSupport: support });
+    expect(ids(sections.later)).toEqual([later.id]);
     expect(sections.active).toEqual([]);
     expect(sections.backlog).toEqual([]);
     expect(sections.done).toEqual([]);
@@ -183,13 +208,8 @@ describe("Dashboard sub-task roll-up", () => {
       subtaskSupport: support, askedOnly: true, doneCutoffMs: NOW - 7_200_000,
     });
 
-    if (status === "backlog") {
-      expect(ids(sections.needsYou)).toEqual([later.id]);
-      expect(sections.needsYou[0].childAttention).toMatchObject([{ task: ask, labels: ["Assigned to you"] }]);
-    } else {
-      expect(ids(sections.needsYou)).toEqual([ask.id]);
-      expect(sections.needsYou[0].reasonLabels).toEqual(["Assigned to you"]);
-    }
+    expect(ids(sections.needsYou)).toEqual([ask.id]);
+    expect(sections.needsYou[0].reasonLabels).toEqual(["Assigned to you"]);
     expect(sections.active).toEqual([]);
     expect(sections.backlog).toEqual([]);
     expect(sections.done).toEqual([]);

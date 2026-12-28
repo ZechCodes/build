@@ -427,7 +427,7 @@ describe("a mentioned creation on a cold reload", () => {
     pane = modules.tasksPane.mountTasksPane(host, {
       projectId: PROJECT, projectName: "Build", deviceId: DEVICE, projectKey: project.projectKey,
       callRpc: call, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
-      feed: () => ({ workspaces: [], items: [], projects: [] }), defaultView: "dashboard", navigate: () => {},
+      feed: () => ({ workspaces: [], items: [], projects: [] }), navigate: () => {},
     });
     const needsYou = () => [...host.querySelectorAll('[data-dashboard-section="needsYou"] .task-dashboard-row')]
       .map((row) => row.dataset.task);
@@ -469,7 +469,7 @@ describe("Turning Watch off on a task an agent asked the user about (#144)", () 
     pane = modules.tasksPane.mountTasksPane(host, {
       projectId: PROJECT, projectName: "Build", deviceId: DEVICE, projectKey: project.projectKey,
       callRpc: call, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
-      feed: () => ({ workspaces: [], items: [staleRow], projects: [] }), defaultView: "dashboard", navigate: () => {},
+      feed: () => ({ workspaces: [], items: [staleRow], projects: [] }), navigate: () => {},
     });
     return () => [...host.querySelectorAll('[data-dashboard-section="needsYou"] .task-dashboard-row')]
       .map((row) => row.dataset.task);
@@ -501,8 +501,8 @@ describe("Turning Watch off on a task an agent asked the user about (#144)", () 
   describe("with the Dashboard's own answer newer than the whole list", () => {
     beforeEach(async () => {
       const { nextTaskRead } = await import("../src/core/taskReadOrder.js");
-      const { DEFAULT_FILTERS, taskListParams } = await import("../src/core/trackerFilters.js");
-      const dashboardParams = taskListParams(PROJECT, { ...DEFAULT_FILTERS, state: "" });
+      const { taskListParams } = await import("../src/core/trackerFilters.js");
+      const dashboardParams = taskListParams(PROJECT);
       await modules.tracker.writeTasksRecord(DEVICE, PROJECT, modules.tracker.tasksRecord([asked], [], await nextTaskRead()));
       await modules.tracker.writeTasksQueryRecord(DEVICE, PROJECT, dashboardParams,
         modules.tracker.tasksRecord([asked], [], await nextTaskRead()));

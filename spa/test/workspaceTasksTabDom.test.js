@@ -100,7 +100,12 @@ const mount = async (over = {}) => {
 };
 
 const titles = () => [...body.querySelectorAll(".task-title")].map((one) => one.textContent);
-const numbers = () => [...body.querySelectorAll(".task-number")].map((one) => one.textContent);
+async function searchHeld() {
+  const field = body.querySelector("[data-task-search]");
+  field.value = "Held";
+  field.dispatchEvent(new Event("input"));
+  await flush();
+}
 
 beforeEach(async () => {
   vi.resetModules();
@@ -156,7 +161,7 @@ it("leaves the workspace through navigation when a review acquires its dedicated
   expect(location.hash).toBe(original);
 });
 
-describe("the list", () => {
+describe("workspace task search", () => {
   it("pages the workspace-scoped cached list", async () => {
     const tasks = Array.from({ length: 28 }, (_, index) => held(HERE, {
       id: `held-${28 - index}`, number: 28 - index, title: `Held ${28 - index}`,
@@ -164,6 +169,7 @@ describe("the list", () => {
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks, columns: columns() });
     call = vi.fn(() => new Promise(() => {}));
     await mount();
+    await searchHeld();
     expect(titles()).toHaveLength(25);
     body.querySelector("[data-task-more]").click();
     await painted(holds(() => expect(titles()).toHaveLength(28)), body);
@@ -172,6 +178,7 @@ describe("the list", () => {
 
   it("shows only the tasks this workspace's agents are holding", async () => {
     await mount();
+    await searchHeld();
     // Newest number first, the same order the project's own Tasks tab uses.
     expect(titles()).toEqual(["Held by another agent here", "Held by an agent here"]);
   });
@@ -181,6 +188,7 @@ describe("the list", () => {
   // what belongs to it.
   it("asks the bridge for the project's list, not for one agent's", async () => {
     await mount();
+    await searchHeld();
     const [, params] = call.mock.calls.find(([method]) => method === "tasks.list");
     expect(params.project_id).toBe("proj-1");
     expect(params.assignee).toBeUndefined();
@@ -188,15 +196,16 @@ describe("the list", () => {
 
   it("opens each task inside the workspace, not on the project's own page", async () => {
     await mount();
+    await searchHeld();
     const row = [...body.querySelectorAll(".task-row")].find((one) => one.dataset.task === "i1");
     const href = row.querySelector(".task-row-open").getAttribute("href");
     expect(href).toBe("#/device/dev-1/project/proj-1/workspace/ws-1/tasks/i1");
   });
 
-  it("draws the board over the same narrowed set", async () => {
+  it("opens old links on the workspace dashboard", async () => {
     await mount({ route: { view: "board" } });
-    expect(numbers().sort()).toEqual(["#1", "#2"]);
-    expect(body.querySelector(".task-board")).not.toBeNull();
+    expect(body.querySelector("[data-dashboard-tab=active] .task-dashboard-count").textContent).toBe("2");
+    expect(body.querySelector("[data-task-view]")).toBeNull();
   });
 
   // A workspace gains and loses agents while the tab stands there, and the
@@ -204,12 +213,14 @@ describe("the list", () => {
   it("re-reads the agents rather than capturing them", async () => {
     feed.items[0].agents = [{ id: HERE, ordinal: 1 }];
     await mount();
+    await searchHeld();
     expect(titles()).toEqual(["Held by an agent here"]);
   });
 
   it("re-derives workspace tasks when an initially empty cached roster arrives", async () => {
     feed.items[0].agents = [];
     await mount();
+    await searchHeld();
     expect(titles()).toEqual([]);
 
     feed.items[0].agents = [{ id: HERE, ordinal: 1 }, { id: ALSO, ordinal: 2 }];
@@ -220,6 +231,7 @@ describe("the list", () => {
 
   it("shows nothing at all for a workspace whose agents hold nothing", async () => {
     await mount({ route: { workspaceId: "ws-9" } });
+    await searchHeld();
     expect(titles()).toEqual([]);
   });
 });
@@ -248,8 +260,8 @@ describe("one task, opened inside the tab", () => {
 describe("the way out to the project's tasks", () => {
   it("links the list to the project's Tasks view", async () => {
     const { routeFromHash } = await import("../src/core/router.js");
-    mountTab();
-    await painted(holds(() => expect(titles()).toEqual(["Held by another agent here", "Held by an agent here"])), body);
+    await mount();
+    expect(body.querySelector("[data-dashboard-tab]")).toBeTruthy();
     const out = body.querySelector(".task-head a.scope-link.task-scope-out");
     expect(out.textContent.trim()).toBe("All project tasks");
     expect(out.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();

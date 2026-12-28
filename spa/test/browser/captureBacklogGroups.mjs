@@ -24,7 +24,7 @@ await withLayoutPage(async ({ page, basePath }) => {
     const { changes, tasksPane } = window.__layoutModules;
     const agent = (id, workspace, name) => ({ [id]: { agent_id: id, name, ordinal: 1, workspace_name: workspace, available: true } });
     const waiting = [
-      [168, "Board: keyboard moves between columns", "backlog", "none", null],
+      [168, "Keyboard navigation in task search", "backlog", "none", null],
       [167, "Chat composer keeps its draft across reloads", "ready", "high",
         { kind: "agent", agent_id: "agent-a" }, agent("agent-a", "composer-draft", "Draft keeper")],
       [166, "Files explorer remembers expanded folders", "ready", "medium", null],
@@ -46,7 +46,7 @@ await withLayoutPage(async ({ page, basePath }) => {
     await changes.greetBridge(call, { deviceId: "dev-1" });
     tasksPane.mountTasksPane(document.querySelector("#tasks"), {
       deviceId: "dev-1", projectId: "proj-1", projectName: "Build", projectKey: "dev-1|proj-1",
-      defaultView: "dashboard", feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: call,
+      feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: call,
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
   }, hello);

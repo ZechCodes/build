@@ -77,9 +77,9 @@ describe("returning to a project's rail", () => {
     expect(await projectReturnRoute({ id: "other", deviceId: "one" })).toEqual({ name: "project", deviceId: "one", projectId: "other" });
   });
 
-  it("remembers a later Tasks face and its layout without retaining a Files location", async () => {
+  it("remembers Tasks without retaining a Files location", async () => {
     await rememberProjectRailRoute({ name: "project", deviceId: "d", projectId: "p", tab: "files", sourceId: "docs", file: "a.md" });
     await rememberProjectRailRoute({ name: "project", deviceId: "d", projectId: "p", tab: "tasks", view: "board", sourceId: "docs", file: "a.md" });
-    expect(await projectReturnRoute({ id: "p", deviceId: "d" })).toEqual({ name: "project", deviceId: "d", projectId: "p", tab: "tasks", view: "board" });
+    expect(await projectReturnRoute({ id: "p", deviceId: "d" })).toEqual({ name: "project", deviceId: "d", projectId: "p", tab: "tasks" });
   });
 });

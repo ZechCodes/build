@@ -53,9 +53,11 @@ if (!earlier(previousVersion, current)) {
 }
 
 const fixtureAt = (name) => JSON.parse(git("show", `${previous}:fixtures/api/v1/${name}`));
-const capabilities = [...fixtureAt("session.hello.json").result.capabilities].sort();
+const greeting = fixtureAt("session.hello.json");
+const capabilities = [...greeting.result.capabilities].sort();
 // Private fixture registrations are not part of a published wire inventory.
-const advertised = new Set(capabilities);
+// Verified Voice transports announce their scoped verbs outside the base greeting.
+const advertised = new Set([...capabilities, ...(greeting.voice_services?.capabilities ?? [])]);
 const verbs = git("ls-tree", "--name-only", `${previous}:fixtures/api/v1/`)
   .split("\n")
   .filter((name) => name.endsWith(".json"))

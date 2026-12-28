@@ -79,11 +79,16 @@ async function connectDevice() {
 async function enableVoice() {
   await openRoute("#/account/settings/voice-agent");
   await wait(() => evaluate("document.querySelector('[data-browser-unsupported]')?.hidden === true"), "the voice settings");
-  await clickUntil("#voice-agent-enabled", () => evaluate("document.querySelector('#voice-agent-enabled').checked"),
-    "voice to be turned on");
   await wait(() => evaluate(`Boolean(document.querySelector("#voice-agent-device option[value='${deviceId}']"))`), "the voice device");
   await choose("#voice-agent-device", deviceId);
-  await wait(() => evaluate("Boolean(document.querySelector('#voice-agent-model').value)"), "the voice model");
+  let service;
+  await wait(async () => {
+    service = await evaluate("document.querySelector(`#voice-agent-model option:not([value='']):enabled`)?.value");
+    return service;
+  }, "an available voice service on the device");
+  await choose("#voice-agent-model", service);
+  await clickUntil("#voice-agent-enabled", () => evaluate("document.querySelector('#voice-agent-enabled').checked"),
+    "voice to be turned on");
   await wait(() => evaluate("Boolean(document.querySelector('[data-voice-action=start]:not([disabled])'))"), "the Start voice button");
 }
 

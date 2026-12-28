@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { turnOnVoice } from "./voice-service.mjs";
 
 const { chromium, _electron: electron } = createRequire(resolve(process.cwd(), "spa/package.json"))("playwright-core");
 const fixture = JSON.parse(await readFile(process.env.BUILD_HTTP_QUALIFICATION_FIXTURE, "utf8"));
@@ -196,9 +197,8 @@ function waitForDeviceOption({ offered }) {
 }
 
 async function chooseDevice() {
-  if (!await page.isChecked("#voice-agent-enabled")) await page.check("#voice-agent-enabled");
-  await page.selectOption("#voice-agent-device", deviceId);
-  await page.waitForFunction((name) => document.querySelector("#voice-agent-model")?.value === name, model);
+  const service = await turnOnVoice(page, deviceId);
+  assert.ok(service.includes(model), `the service is ${service}, not ${model}`);
   await page.screenshot({ path: resolve(runDir, "voice-settings.png") });
   console.log(`PASS the device can be chosen, with ${model}`);
 }

@@ -8,6 +8,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { turnOnVoice } from "../bridge-http-qualification/voice-service.mjs";
 
 const { chromium } = createRequire(resolve(process.cwd(), "spa/package.json"))("playwright-core");
 const { issuer, email, caFile, runDir, bridges, silence } = JSON.parse(process.env.VOICE_EVALUATION);
@@ -65,7 +66,7 @@ async function connect() {
   await page.goto(appUrl);
   await devices;
   for (const bridge of bridges) await addDevice(bridge);
-  await turnOnVoice(bridges[0].id);
+  await enableVoice(bridges[0].id);
   await devicesListed();
 }
 
@@ -88,12 +89,11 @@ async function addDevice({ id, origin }) {
   await greeting;
 }
 
-async function turnOnVoice(deviceId) {
+async function enableVoice(deviceId) {
   await page.goto(`${appUrl}#/account/settings/voice-agent`);
   await page.waitForFunction((id) => document.querySelector(`#voice-agent-device option[value="${id}"]`)?.disabled === false,
     deviceId, { timeout: LOADED });
-  await page.check("#voice-agent-enabled");
-  await page.selectOption("#voice-agent-device", deviceId);
+  await turnOnVoice(page, deviceId, LOADED);
   await page.check("#voice-agent-share");
 }
 

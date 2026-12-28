@@ -125,10 +125,19 @@
 }
 
 .project-agent-picker-harnesses button {
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
   width: 44px;
   padding: 0;
+}
+
+.project-agent-picker-harness-name {
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .project-agent-picker-models button {

@@ -61,6 +61,42 @@ async function sentProjectAgent(page) {
   return page.evaluate(() => JSON.parse(window.projectRequests[0]).project_agent);
 }
 
+async function expectVisibleText(container, text) {
+  const label = container.getByText(text, { exact: true });
+  await label.waitFor({ timeout: 4000 });
+  const box = await label.boundingBox();
+  expect(box.width).toBeGreaterThan(4);
+  expect(box.height).toBeGreaterThan(8);
+  expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+}
+
+it("distinguishes Pi TUI and Pi by visible text before and after choosing their defaults on mobile", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openProjectWizard(page, basePath);
+    const trigger = page.locator(".project-agent-picker-trigger");
+    const legacy = page.getByRole("button", { name: "Pi TUI", exact: true });
+    const pi = page.getByRole("button", { name: "Pi", exact: true });
+    await trigger.tap();
+    await expectVisibleText(legacy, "Pi TUI");
+    await expectVisibleText(pi, "Pi");
+    await captureLayout(page, "project-agent-pi-harness-names-mobile.png");
+
+    await legacy.tap();
+    await page.getByRole("button", { name: "Default", exact: true }).and(page.locator("[data-agent-picker-model]")).tap();
+    expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+    await expectVisibleText(trigger, "Pi TUI · Default");
+    await captureLayout(page, "project-agent-pi-tui-default-mobile.png");
+
+    await trigger.press("Enter");
+    await pi.press("Enter");
+    await page.getByRole("button", { name: "Use harness default", exact: true }).press("Enter");
+    expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+    await expectVisibleText(trigger, "Pi · Default");
+    await captureLayout(page, "project-agent-pi-default-mobile.png");
+    expect(await sentProjectAgent(page)).toStrictEqual({ provider: "pi_rpc" });
+  }, { width: 390, height: 844, hasTouch: true });
+}, 45_000);
+
 it("keeps the saved choice on Escape and commits loading Pi's default with Enter", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openProjectWizard(page, basePath);

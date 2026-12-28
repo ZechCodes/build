@@ -11,6 +11,7 @@ import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicMod
 
 const PROVIDER_BUTTON = "[data-agent-picker-provider]";
 const MODEL_BUTTON = "[data-agent-picker-model]";
+const NAMED_HARNESSES = new Set(["pi", "pi_rpc"]);
 const mountedPickers = new WeakMap();
 let pickerCount = 0;
 
@@ -75,8 +76,9 @@ function pickerHtml(id) {
 }
 
 function providerButton({ id, label }, chosen) {
+  const name = NAMED_HARNESSES.has(id) ? `<span class="project-agent-picker-harness-name">${esc(label)}</span>` : "";
   return `<button type="button" data-agent-picker-provider="${esc(id)}" aria-pressed="${id === chosen}"
-    aria-label="${esc(label)}" title="${esc(label)}">${harnessIconHtml(id)}</button>`;
+    aria-label="${esc(label)}" title="${esc(label)}">${harnessIconHtml(id)}${name}</button>`;
 }
 
 function modelButton({ id, label }, chosen) {
@@ -215,8 +217,12 @@ export function mountProjectAgentPicker(host, options = {}) {
     const model = activeModelLabel(catalog, providerId, selected.model) || "Default";
     const label = selected.effort ? `${model} · ${selected.effort}` : model;
     const harness = providerId ? providerLabel(providerId) : "Default harness";
-    value.innerHTML = `${harnessIconHtml(providerId)}<span class="sr-only">${esc(harness)} </span><span title="${esc(label)}">${esc(label)}</span>`;
-    trigger.title = `${harness} · ${label}`;
+    const fullLabel = `${harness} · ${label}`;
+    const showHarness = NAMED_HARNESSES.has(providerId);
+    const hiddenHarness = showHarness ? "" : `<span class="sr-only">${esc(harness)} </span>`;
+    const visibleLabel = esc(showHarness ? fullLabel : label);
+    value.innerHTML = `${harnessIconHtml(providerId)}${hiddenHarness}<span title="${visibleLabel}">${visibleLabel}</span>`;
+    trigger.title = fullLabel;
   }
 
   function show() {

@@ -27,21 +27,35 @@ function checkCount(received, end) {
   if (received !== end) throw new Error("The upload returned an unexpected byte count. Retry the file.");
 }
 
+// A message can follow an upload frame but cannot interrupt it. Reduce
+// the next frame when sending takes over half a second. Leave headroom for
+// ordinary RTT variation, then ramp back up on a faster network.
+function nextChunkSize(step, elapsed, ceiling) {
+  if (elapsed < 200) return Math.min(step * 2, ceiling);
+  if (elapsed <= 500) return step;
+  const smaller = elapsed > 1000 ? step / 4 : step / 2;
+  return Math.min(ceiling, Math.max(64 * 1024, Math.floor(smaller)));
+}
+
 async function sendChunks(file, started, { signal, callRpc, onProgress }) {
   const { upload_id, chunk_bytes, received = 0 } = started;
   if (!Number.isSafeInteger(chunk_bytes) || chunk_bytes <= 0) throw new Error("The upload returned an invalid chunk size.");
   if (!Number.isSafeInteger(received) || received < 0 || received > file.size) throw new Error("Invalid upload byte count.");
-  const step = Math.min(CHUNK_BYTES, chunk_bytes);
+  const ceiling = Math.min(CHUNK_BYTES, chunk_bytes);
+  let step = ceiling;
   onProgress(received);
-  for (let offset = received; offset < file.size; offset += step) {
+  for (let offset = received; offset < file.size;) {
     signal.throwIfAborted();
     const end = Math.min(file.size, offset + step);
     const buffer = await readUploadBlob(file.slice(offset, end));
     signal.throwIfAborted();
     const params = { upload_id, offset, content_b64: encodeUploadBytes(buffer) };
     // Never cancel a partially sent frame. That would retire the shared channel.
+    const sent = performance.now();
     const ack = await callRpc("fs.uploadChunk", params, { priority: "background" });
     checkCount(ack.received, end);
+    offset = end;
+    step = nextChunkSize(step, performance.now() - sent, ceiling);
     onProgress(end);
   }
 }

@@ -148,3 +148,20 @@ it("limits offline waits to one hour and keeps the original key for a manual ret
   await expect(transferFile(file, params, options)).resolves.toEqual(descriptor);
   expect(calls(callRpc, "fs.uploadBegin")).toEqual(Array(2).fill({ ...params, resume_key: key }));
 });
+
+it("shortens queued frames on a slow link and grows them again after recovery", async () => {
+  const KiB = 1024;
+  const movie = new File([new Uint8Array(3 * 1024 * KiB)], "slow.mp4");
+  const chunks = [];
+  const callRpc = async (method, params) => {
+    if (method === "fs.uploadBegin") return { upload_id: "u", chunk_bytes: 4 * 1024 * KiB };
+    if (method === "fs.uploadFinish") return { size: movie.size };
+    const length = atob(params.content_b64).length;
+    chunks.push(length / KiB);
+    vi.advanceTimersByTime(chunks.length === 1 ? 1200 : 100);
+    return { received: params.offset + length };
+  };
+  const result = await transferFile(movie, { name: movie.name, size: movie.size }, makeOptions(callRpc));
+  expect(result.size).toBe(movie.size);
+  expect(chunks).toEqual([1024, 256, 512, 1024, 256]);
+});

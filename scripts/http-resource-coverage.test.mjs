@@ -447,7 +447,7 @@ const stagedConsumerExclusions = {};
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
   "core/streamDownload.js": ["8b436549", "caefcf0f", "585b5c72", "9664e982", "5e3dc8b0", "f00e0463", "9cadc339", "8b68c80d"],
-  "core/fileTransfer.js": ["479449db", "70de9651", "e39eda78", "3c21d757", "774dbcb9", "c9e4a813", "cc152b06", "522e9730"],
+  "core/fileTransfer.js": ["04adfb96", "aa0dbc99", "1b40cee9", "e5d2fa22", "2c61a844", "8d409f95", "ba61242a", "eb87c8a2"],
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
   // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.

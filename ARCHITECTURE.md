@@ -9187,8 +9187,9 @@ from that queue in a collapsible card inside the preview pane. Account reset
 and device retirement cancel and clear the queue; a reload restores only recent
 metadata, never file bytes or live upload sessions.
 
-`fileTransfer.js` sends one acknowledged 1 MiB slice per transfer at background
-priority. The same loop drives chat and task attachments above 5 MiB. Older
+`fileTransfer.js` sends one slice at a time per transfer at background priority.
+Slices start at 1 MiB, shrink to as little as 64 KiB on slow connections and
+grow again as acknowledgments speed up. The same loop drives chat and task attachments above 5 MiB. Older
 bridges keep their 5 MiB attachment and 256 MiB Files limits. While uploads
 are pending, task forms disable Submit. Chat explains the wait when Send or
 Enter is pressed and keeps the draft intact. Completion

@@ -57,15 +57,18 @@ def parsed(path):
     return found if isinstance(found, dict) else None
 
 
-def version_of(place):
-    """The version that it leads to, or None if it isn't ours. The user may have changed the name."""
+def leads_to(place, *made):
+    """Is it as we made it for one of these? The user may have changed the name."""
     found = parsed(file(place))
-    return next((one for one in place.whole() if found and {**found, "name": ""} == {**content(one), "name": ""}), None)
+    return bool(found) and any({**found, "name": ""} == {**content(one), "name": ""} for one in made)
+
+
+def is_ours(place): return leads_to(place, *place.whole())
 
 
 def is_free(place):
     """Can we write it? Not if somebody put something of their own there."""
-    return not file(place).exists(follow_symlinks=False) or version_of(place) is not None
+    return not file(place).exists(follow_symlinks=False) or is_ours(place)
 
 
 def check_put(place, version):
@@ -86,7 +89,7 @@ def put(place, version):
 def remove(place):
     """False if there is a file that isn't ours: that stays."""
     check_folder(place.bridge)
-    if version_of(place): file(place).unlink()
+    if is_ours(place): file(place).unlink()
     drop_halves(file(place))
     drop_if_empty(file(place).parent)
     return not file(place).exists(follow_symlinks=False)
@@ -96,7 +99,7 @@ def check(place):
     """Does Build know the version in use?"""
     check_folder(place.bridge)
     check_room(place, place.bridge, spare=0)
-    if version_of(place) != place.installed(): raise Trouble(f"Build doesn't know this service: {file(place)} is missing, or leads elsewhere.", REGISTER)
+    if not leads_to(place, place.installed()): raise Trouble(f"Build doesn't know this service: {file(place)} is missing, or leads elsewhere.", REGISTER)
     about = os.stat(file(place), follow_symlinks=False)
     if about.st_uid != os.getuid() or stat.S_IMODE(about.st_mode) not in (0o600, 0o400) or about.st_nlink != 1:
         raise Trouble(f"Build doesn't take {file(place)}: it has to be a file of yours alone, without a second name. Run: chmod 600 '{file(place)}'", REGISTER)

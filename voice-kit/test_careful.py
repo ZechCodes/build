@@ -382,6 +382,12 @@ class DoctorAndTheBridge(Careful):
             self.works("doctor", "desk")
             self.assertTrue((dev / "voice.d/desk.json").exists())
 
+    def test_after_an_update_and_back_to_the_same_address(self):
+        self.works("install", "desk")
+        for command in ("update", "update", "back"):
+            self.works(command, "desk")
+            self.assertIn("Everything is right.", self.works("doctor", "desk"))
+
     def test_a_name_that_is_taken(self):
         self.entry.parent.mkdir(mode=0o700)
         self.entry.write_text("{}")

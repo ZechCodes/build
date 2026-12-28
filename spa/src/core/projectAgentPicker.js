@@ -35,7 +35,7 @@ function supportedEfforts(provider, model) {
 
 function clampChoice(catalog, choice, defaultChoice) {
   const provider = offeredProvider(catalog, choice.provider);
-  if (isDynamicHarness(choice.provider || defaultChoice.provider)) return choice;
+  if (isDynamicHarness(choice.provider || defaultChoice?.provider)) return choice;
   if (choice.provider && !provider) return NO_AGENT_CHOICE;
   const offer = providerFor(catalog, provider, defaultChoice);
   const model = matchCatalogModel(offer.models, choice.model);
@@ -46,11 +46,21 @@ function clampChoice(catalog, choice, defaultChoice) {
 /** The selected override; omitted fields let the device supply its defaults. */
 export function projectAgentParams(catalog, choice, defaultChoice) {
   if (!choice) return {};
-  if (!catalog) return isDynamicHarness(choice.provider) ? modelParams([], choice.model, choice.effort, choice.provider) : {};
+  if (!catalog) {
+    const harness = dynamicOverrideHarness(choice, defaultChoice?.provider);
+    return harness ? modelParams([], choice.model, choice.effort, harness) : {};
+  }
   const offered = installedCatalog(catalog);
   const selected = clampChoice(offered, choice, defaultChoice);
   const provider = providerFor(offered, selected.provider, defaultChoice);
-  return modelParams(provider.models || [], selected.model, selected.effort, selected.provider);
+  const harness = selected.provider || dynamicOverrideHarness(selected, provider.id);
+  return modelParams(provider.models || [], selected.model, selected.effort, harness);
+}
+
+function dynamicOverrideHarness(choice, fallback) {
+  const harness = choice.provider || fallback;
+  if (isDynamicHarness(harness) && (choice.provider || choice.model || choice.effort)) return harness;
+  return "";
 }
 
 function pickerHtml(id) {

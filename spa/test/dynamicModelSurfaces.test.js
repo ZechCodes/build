@@ -67,6 +67,7 @@ it("uses a dynamic model's levels in browser defaults and the project creation p
   choose(document.querySelector("dynamic-model-picker select"), exactModel);
   expect(onChange).toHaveBeenLastCalledWith(selection);
   expect(projectAgentParams(catalog(), { ...selection, model: absentModel }, selection)).toMatchObject({ model: absentModel });
+  expect(projectAgentParams(catalog(), { ...selection, provider: "" }, selection)).toEqual(selection);
   expect(creationWritesSupported({ capabilities: ["environments", "project_only_creation"] },
     "environment.create_project", { project_agent: selection })).toBe(false);
   expect(creationWritesSupported({ capabilities: ["environments", "project_only_creation", "models.dynamicCatalog"] },

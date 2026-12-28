@@ -68,8 +68,12 @@ def aloud(sentence):
 
 
 # Said while listening; it doesn't ask for the word.
-ASIDE = re.compile(r"((mm+|hm+|mhm|uh|um|huh|ah|oh|yeah|yep|yes|okay|ok|right|sure|cool|nice|great|good|got it|i see|alright|all right|wow|thanks|thank you)[\s,.!?-]*)+", re.I)
+LISTENS = r"mm+|hm+|mhm|uh|um|huh|ah|oh|yeah|yep|yes|okay|ok|right|sure|cool|nice|great|good|got it|i see|alright|all right|wow|thanks|thank you"
+ASIDE = re.compile(rf"(({LISTENS})[\s,.!?-]*)+", re.I)
 HUMS = re.compile(r"((mm+|hm+|mhm|uh|um|huh|ah|oh)[\s,.!?-]*)+", re.I)
+# Asks for nothing that takes a while, unless it answers a question.
+SMALL_TALK = re.compile(rf"(?:(?:{LISTENS}|hi|hello|hey|bye|goodbye|see you(?: later| soon)?|good (?:morning|afternoon|evening|night)|how are you(?: doing| today)*|how['’]?s it going|"
+                        r"(?:so|very) much|a lot|for (?:that|your help|the help)|that['’]?s (?:all|it|great|good|perfect|fine)|perfect|no|for now|you too)\b[\s,.!?-]*)+", re.I)
 # Asks for silence and nothing else.
 STOP = re.compile(r"(?=.*\b(?:wait|stop|on|enough|quiet|shush|pause)\b)(?:(?:okay|ok|oh|no|please|just|hey|thanks|thank you|wait|stop(?: talking| it| that| there)?|(?:hold|hang) on|(?:a|one|just a) (?:second|sec|moment|minute)|"
                   r"that['’]s enough|enough|be quiet|quiet|shush|pause)[\s,.!?-]*)+", re.I)

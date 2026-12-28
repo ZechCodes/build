@@ -39,7 +39,7 @@ class Nemotron:
     ALONE = 2          # How much more readily it hears a word that comes after a pause. At 0 it misses every second "no" of real people.
     READY = 0          # While somebody is speaking, more than this only adds words that nobody said.
     CONTEXT = [70, 1]  # Frames of .08 s before and after: like Parakeet, it takes steps of .16 s.
-    THREADS = 2
+    THREADS = 3        # Two fall behind the user while the computer is busy. Four are hardly faster, and take a quarter more of the processor.
     MARKS, FAVOURS = False, True
     INSIDE = re.compile(r"(?<=[a-z])(?=[A-Z])|[^\w\s'.,]")  # "OpenTask"; hyphens.
     AROUND = re.compile(r"(?<!\d)[.,]|[.,](?!\d)|(?<=\d),")

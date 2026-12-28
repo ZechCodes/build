@@ -3,7 +3,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 const mocks=vi.hoisted(()=>({read:vi.fn(),submit:vi.fn(),progress:vi.fn(),call:vi.fn(),consume:vi.fn()}));
 vi.mock('../src/app.js',()=>({go:vi.fn()}));
-vi.mock('../src/core/inboxDevices.js',()=>({deviceCall:()=>mocks.call}));
+vi.mock('../src/core/inboxDevices.js',async original=>({...await original(),deviceCall:()=>mocks.call}));
 vi.mock('../src/core/createWorkspaceTargets.js',()=>({readCreateWorkspaceTargets:mocks.read,followCreateWorkspaceTargets:()=>()=>{},submitCreateWorkspace:mocks.submit,taskCountText:()=> '0 tasks',createLegacyWorkspace:vi.fn(),cacheCreatedResources:vi.fn(),createdWorkspaceRoute:vi.fn(),discardCreatedProject:vi.fn(),discardCreatedEnvironment:vi.fn(),consumeCreateWorkspaceAttempt:mocks.consume}));
 vi.mock('../src/core/createWorkspaceProgress.js',()=>({openCreateWorkspaceProgress:mocks.progress}));
 vi.mock('../src/core/motion.js',()=>({reveal:async el=>{el.hidden=false;},hide:async el=>{el.hidden=true;},settleHidden:()=>{}}));

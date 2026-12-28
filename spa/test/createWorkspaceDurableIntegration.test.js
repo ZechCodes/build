@@ -6,7 +6,7 @@ vi.mock('../src/core/changeEvents.js',async original=>({...await original(),brid
 vi.mock('../src/app.js',()=>({go:mocks.navigate}));
 vi.mock('../src/devices.js',()=>({onDevicesChanged:()=>()=>{}}));
 vi.mock('../src/core/writeOperationRuntime.js',async original=>({...await original(),deviceWriteOperations:()=>mocks.service}));
-vi.mock('../src/core/inboxDevices.js',()=>({deviceCall:()=>mocks.legacy}));
+vi.mock('../src/core/inboxDevices.js',async original=>({...await original(),deviceCall:()=>mocks.legacy}));
 vi.mock('../src/core/createWorkspaceProgress.js',()=>({openCreateWorkspaceProgress:mocks.progress}));
 vi.mock('../src/core/motion.js',()=>({reveal:async el=>{el.hidden=false;},hide:async el=>{el.hidden=true;},settleHidden:()=>{}}));
 import {App} from '../src/appState.js';

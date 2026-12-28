@@ -19,9 +19,20 @@ it("ships one self-contained page with the server slots and same-origin assets",
   for (const [, path] of html.matchAll(/(?:src|srcset|href|data-phone-film|data-film)="\/landing\/([^"?#]+)/g)) {
     assert.ok(existsSync(new URL(path, landing)), path);
   }
-  assert.match(html, /property="og:image" content="https:\/\/getbuild.ing\/landing\/assets\/social-preview.png"/);
   assert.ok(html.includes('href="/docs"'));
   assert.ok(html.includes('href="{{repository_url}}"'));
+});
+
+it("shares the same 1200 by 630 walking image on Open Graph and Twitter", () => {
+  const path = "assets/build-anywhere.png";
+  const url = `https://getbuild.ing/landing/${path}`;
+  assert.ok(html.includes(`property="og:image" content="${url}"`));
+  assert.ok(html.includes(`name="twitter:image" content="${url}"`));
+  const png = readFileSync(new URL(path, landing));
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(png.readUInt32BE(16), 1200);
+  assert.equal(png.readUInt32BE(20), 630);
+  assert.ok(png.length < 300_000);
 });
 
 it("shows a responsive still before opting into silent playback", () => {

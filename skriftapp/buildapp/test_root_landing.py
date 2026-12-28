@@ -79,7 +79,7 @@ MEDIA_TYPES = (
     ("brand-mark.svg", "image/svg+xml"),
     ("favicon.svg", "image/svg+xml"),
     ("favicon.png", "image/png"),
-    ("assets/social-preview.png", "image/png"),
+    ("assets/build-anywhere.png", "image/png"),
     ("content.json", "application/json"),
     ("fonts/inter-400-latin.woff2", "font/woff2"),
 )

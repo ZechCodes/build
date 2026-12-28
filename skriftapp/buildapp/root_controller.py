@@ -58,6 +58,8 @@ EMAIL_ASSET_CACHE_CONTROL = "public, max-age=31536000"
 #: Litestar's session-middleware opt-out key (its configs' default ``exclude_opt_key``).
 SKIP_SESSION = "skip_session"
 
+LANDING_FILMS = frozenset({"generated/day.mp4", "generated/day-phone.mp4"})
+
 LANDING_MEDIA_TYPES = {
     ".js": "text/javascript",
     ".css": "text/css",
@@ -200,10 +202,16 @@ class RootController(Controller):
         range_header: Annotated[str | None, HeaderParameter(name="Range")] = None,
         if_range: Annotated[str | None, HeaderParameter(name="If-Range")] = None,
     ) -> Response:
-        resolved = (LANDING_DIR / asset_path.lstrip("/")).resolve()
-        if not resolved.is_relative_to(LANDING_DIR.resolve()) or not resolved.is_file():
+        root = LANDING_DIR.resolve()
+        name = asset_path.lstrip("/")
+        requested = root / name
+        resolved = requested.resolve()
+        if not resolved.is_relative_to(root) or not resolved.is_file():
             raise NotFoundException()
-        if resolved.suffix == ".mp4":
+        if requested.suffix.lower() == ".mp4" or resolved.suffix.lower() == ".mp4":
+            # Both the URL and its filesystem target must name the same shipped film.
+            if name not in LANDING_FILMS or resolved != requested:
+                raise NotFoundException()
             # No validator to match against If-Range, so send a fresh copy in that case.
             return _film_response(resolved, "" if if_range else range_header or "")
         media_type = LANDING_MEDIA_TYPES.get(resolved.suffix, "application/octet-stream")

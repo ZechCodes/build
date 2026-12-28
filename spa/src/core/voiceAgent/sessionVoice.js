@@ -2,6 +2,7 @@ import { httpFailure } from "../httpEndpoint.js";
 import { createPeerVoiceLine } from "../peerVoiceLine.js";
 import { supportedVoice, voicePeerSupport } from "./descriptor.js";
 import { openPeerVoice } from "./peerVoice.js";
+import { voiceSelectionFields } from "./serviceIdentity.js";
 import { createSoleVoice } from "./soleVoice.js";
 
 /**
@@ -24,16 +25,18 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
 
   return {
     voiceSupport,
+    voiceOffered: () => accepted,
     voiceNeedsReconnect,
     async openVoice(options) {
       if (voiceNeedsReconnect()) throw new Error("voice_reconnect");
       const support = voiceSupport();
       if (!support) throw httpFailure("voice_unavailable");
+      const selection = voiceSelectionFields(options.selection, support);
       return sole.open(options, (session) => {
         line ??= createPeerVoiceLine({ channel: link.voiceChannel(), codec });
         return openPeerVoice({
           line, deviceId, sessionId, bridgeEpoch: bridgeEpoch.current()?.bridge_epoch,
-          signal: session.signal, isCurrent: session.isCurrent,
+          signal: session.signal, isCurrent: session.isCurrent, selection,
           ...supportedVoice(support, session),
           onAudio: session.onAudio, onCut: session.onCut, onEnd: session.onEnd,
           onToolCall: session.onToolCall, onToolRetired: session.onToolRetired,

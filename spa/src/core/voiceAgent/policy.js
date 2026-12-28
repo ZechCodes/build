@@ -7,11 +7,11 @@ const denied = Object.freeze({ status: "denied" });
 
 /** Every disclosure or effect uses the committed policy at its last synchronous
  * boundary. The app supplies the preview revision only from its approval UI. */
-export function createVoicePolicy({ account, isCurrent = () => true, read = () => readVoiceSettings(account) }) {
+export function createVoicePolicy({ account, isCurrent = () => true, selected = () => true, read = () => readVoiceSettings(account) }) {
   async function currentSettings() {
     if (!isCurrent()) return null;
     const settings = await Promise.resolve().then(read).catch(() => null);
-    return isCurrent() && settings?.enabled && !settings.policyPending ? settings : null;
+    return isCurrent() && settings?.enabled && !settings.policyPending && selected(settings) ? settings : null;
   }
 
   async function offered(names) {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as transport from "@build/secure-transport";
 // What the real bridge adds to its `session.hello` reply on a peer connection.
 // bridge/src/rtc/voice/tests.rs holds the bridge to it.
+import serviceContract from "../../fixtures/api/voice/services.json";
 import offered from "../../fixtures/api/voice/peer-greeting.json";
 import { definitions as tools } from "../../fixtures/api/voice/tools.json";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
@@ -86,6 +87,24 @@ async function talking(options) {
   const admitted = await admit(stood.peer);
   return { ...stood, ...voice, ...admitted, stream: await voice.ready };
 }
+
+it("puts the selected service in the sealed peer proof and reports binding refusal", async () => {
+  const offered = serviceContract.greetings.peer_only;
+  const { session, peer } = await greeted({ ...greeting, ...offered, voice: undefined,
+    capabilities: ["bridge.epoch", ...offered.capabilities] });
+  const { binding, service_id: serviceId } = serviceContract.start.proof;
+  const voice = start(session, { selection: { serviceId, binding } });
+  try {
+    await vi.waitFor(() => expect(peer.channels).toHaveLength(1));
+    peer.channel().open();
+    const { attempt } = await peer.waitFor("voice_begin_v1");
+    await peer.say({ domain: "voice_challenge_v1", attempt, ...CHALLENGE });
+    expect(await peer.waitFor("voice_proof_v1")).toMatchObject({ service_id: serviceId, binding });
+    await peer.say({ domain: "voice_end_v1", attempt, code: "destination_changed" });
+    await expect(voice.ready).rejects.toThrow("destination_changed");
+    expect(voice.onAudio).not.toHaveBeenCalled();
+  } finally { session.close(); }
+});
 
 describe("what a peer session offers", () => {
   it("takes the bridge's own greeting for voice, and makes no channel for it", async () => {

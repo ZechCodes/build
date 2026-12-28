@@ -170,11 +170,13 @@ const reportMissed = () => notifyError("Build may have missed something you said
 const selectionItem = () => App.viewingContext.snapshot()?.items.find((item) =>
   item.kind === "selection" && !item.unsaved && !isDotenvPath(item.path));
 
+const canReadSettings = (settings, selected) => settings?.enabled && !settings.policyPending && selected(settings);
+
 function canShareOn(deviceId, settings) {
   return deviceId === settings.provider?.deviceId || settings.shareAcrossDevices;
 }
 
-function bindSelection(account, context, liveSession) {
+function bindSelection(account, context, liveSession, selected) {
   const available = () => Boolean(liveSession() && voiceController.state().connection === "live" && selectionItem());
   const stillHere = (session, revision) => session === liveSession() && context.revision() === revision;
   return bindVoiceSelectionSharing({
@@ -186,7 +188,7 @@ function bindSelection(account, context, liveSession) {
       const revision = context.revision();
       const deviceId = App.route?.deviceId;
       const settings = await readVoiceSettings(account).catch(() => null);
-      if (!settings?.enabled || !stillHere(session, revision)) return;
+      if (!canReadSettings(settings, selected) || !stillHere(session, revision)) return;
       if (!canShareOn(deviceId, settings)) {
         notifyError("Voice can only share a selection from the inference device");
         return;
@@ -197,7 +199,7 @@ function bindSelection(account, context, liveSession) {
   });
 }
 
-export function mountBuildVoiceTools(account) {
+export function mountBuildVoiceTools(account, selected = () => true) {
   const context = createVoiceContext();
   const { preview, confirm } = createVoiceConfirmations(account);
   const filings = createVoiceFilingRecovery(account);
@@ -205,7 +207,7 @@ export function mountBuildVoiceTools(account) {
   const stopReconciling = onBridgeGreeted(reconcile);
   reconcile();
   let session;
-  const stopSelection = bindSelection(account, context, () => session);
+  const stopSelection = bindSelection(account, context, () => session, selected);
   const prepare = async (name, args, settings, lifetime) => {
     const held = session;
     if (!held || !lifetime.current() || !Object.hasOwn(toolPlans, name)) return { error: "unavailable" };
@@ -219,19 +221,19 @@ export function mountBuildVoiceTools(account) {
     }
     return lifetime.current() ? toolPlans[name](args, directory, lifetime, account, filings) : { error: "stale" };
   };
-  const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent }),
+  const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent, selected }),
     prepare, preview, report, reportLate, revision: context.revision, definitions });
   const tools = async ({ signal }) => {
     const held = { ids: voiceTargetIds(), remembered: new Map(), memory: createRequestMemory(), revision: context.revision() };
     session = held;
     signal.addEventListener("abort", () => { if (session === held) session = null; }, { once: true });
-    const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted });
+    const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted, selected });
     const offered = await policy.offered([...definitions.keys()]);
     return offered.map((name) => definitions.get(name));
   };
   /** Names the user lets voice look up without asking, and otherwise none. */
   const mapForModel = async ({ signal }) => {
-    const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted });
+    const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted, selected });
     const { value } = await policy.dispatch("get_context", async (settings) => startingMap(await context.directory(settings)));
     return value;
   };

@@ -1,43 +1,23 @@
-import { uiAddress, updateUiState } from "../localUiState.js";
-import { readUiRecord, subscribeUiRecords } from "../localUiStore.js";
-import { isVoiceModelName } from "./descriptor.js";
-import { validVoicePermissions, VOICE_PERMISSION_ROWS } from "./permissionRows.js";
-import { spokenUpdateChoices, validSpokenUpdates } from "./updateRows.js";
+import { uiAddress } from "../localUiState.js";
+import { readUiValues, subscribeUiRecords, updateUiRecords } from "../localUiStore.js";
+import { editVoiceRecord, legacySettings, migrateLegacyPolicy, providerChoice, serviceSettings } from "./serviceSettings.js";
 
-const VERSION = 1;
-const initialPermissions = Object.fromEntries(VOICE_PERMISSION_ROWS.map(({ key, initial }) => [key, initial]));
 const pending = new Map();
 const pendingListeners = new Set();
 
 export const voiceSettingsAddress = (accountId) =>
   uiAddress({ view: "account", entityId: accountId, kind: "voice-agent" });
 
-function providerChoice(provider) {
-  const { deviceId, model } = provider ?? {};
-  if (typeof deviceId !== "string" || !deviceId || deviceId.length > 128 || !isVoiceModelName(model)) return null;
-  return { deviceId, model };
-}
+export const voiceServiceSettingsAddress = (accountId) =>
+  uiAddress({ view: "account", entityId: accountId, kind: "voice-agent-services" });
 
-const savedRevision = (value) => Number.isSafeInteger(value) && value > 0 ? value : 0;
-
-function settingsFrom(value) {
-  const saved = value?.version === VERSION ? value : {};
-  return {
-    version: VERSION,
-    revision: savedRevision(saved.revision),
-    enabled: saved.enabled === true,
-    provider: providerChoice(saved.provider),
-    shareAcrossDevices: saved.shareAcrossDevices === true,
-    announcements: spokenUpdateChoices(saved.announcements),
-    permissions: validVoicePermissions(saved.permissions),
-  };
-}
+const settingsAddresses = (id) => [voiceSettingsAddress(id), voiceServiceSettingsAddress(id)];
 
 export async function readVoiceSettings(account) {
   if (!account?.current()) return null;
-  const record = await readUiRecord(voiceSettingsAddress(account.id), { strict: true });
+  const [old, saved] = await readUiValues(settingsAddresses(account.id));
   if (!account.current()) return null;
-  const settings = settingsFrom(record?.value);
+  const settings = saved === undefined ? legacySettings(old) : serviceSettings(saved);
   return withPending(account.id, settings);
 }
 
@@ -56,21 +36,21 @@ export function watchVoiceSettings(account, listener) {
     generation += 1;
     listener(last && withPending(id, last));
   };
-  const unsubscribe = subscribeUiRecords(voiceSettingsAddress(account.id), refresh);
+  const subscriptions = settingsAddresses(account.id).map((address) => subscribeUiRecords(address, refresh));
   pendingListeners.add(pendingHere);
   void refresh();
-  return () => { generation += 1; unsubscribe(); pendingListeners.delete(pendingHere); };
+  return () => { generation += 1; subscriptions.forEach((stop) => stop()); pendingListeners.delete(pendingHere); };
 }
 
 function withPending(id, settings) {
   const holds = pending.get(id);
   if (!holds?.size) return { ...settings, policyPending: false };
-  return { ...settings, enabled: settings.enabled && ![...holds].some((edit) => edit.enabled === false), policyPending: true };
+  return { ...settings, enabled: settings.enabled && ![...holds].some((edit) => edit.stopsVoice), policyPending: true };
 }
 
 function beginEdit(id, edit) {
   const holds = pending.get(id) ?? new Set();
-  const token = { enabled: edit.enabled };
+  const token = { stopsVoice: edit.enabled === false || Object.hasOwn(edit, "provider") };
   holds.add(token);
   pending.set(id, holds);
   for (const listener of pendingListeners) listener(id, false);
@@ -85,14 +65,19 @@ export async function saveVoiceSettings(account, edit, { useInitialPermissions =
   if (!account?.current()) return false;
   const finishEdit = beginEdit(account.id, edit);
   try {
-    return await updateUiState(voiceSettingsAddress(account.id), (value) => {
-      const held = settingsFrom(value);
-      const defaults = useInitialPermissions && !held.revision ? initialPermissions : {};
-      return settingsFrom({ ...held, ...edit, version: VERSION, revision: held.revision + 1,
-        announcements: { ...held.announcements, ...validSpokenUpdates(edit.announcements) },
-        permissions: { ...defaults, ...held.permissions, ...validVoicePermissions(edit.permissions) } });
-    }, account.current);
+    return await updateUiRecords(settingsAddresses(account.id), (values) =>
+      editVoiceRecord(values, edit, useInitialPermissions), account.current);
   } finally {
     finishEdit();
   }
+}
+
+export async function migrateVoiceService(account, provider, current = account.current) {
+  const selected = providerChoice(provider);
+  if (!current() || !account.current() || selected?.serviceId !== "legacy") return false;
+  return updateUiRecords(settingsAddresses(account.id), ([old, saved]) => {
+    if (saved) return null;
+    const migrated = migrateLegacyPolicy(legacySettings(old), selected);
+    return migrated ? [undefined, migrated] : null;
+  }, () => current() && account.current());
 }

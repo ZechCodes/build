@@ -517,7 +517,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       if (method === "tasks.file") return { receipt_incarnation: "voice-fixture-store", task: null };
       return replies[method] ?? {};
     },
-    voiceSupport: () => offered, bridgeEpoch: { current: () => epoch },
+    voiceSupport: () => offered, voiceOffered: () => offered, bridgeEpoch: { current: () => epoch },
     async openVoice(options) {
       providerTools = options;
       frames = toolFrames.createToolFrames({ ...options, live: () => true });

@@ -149,13 +149,16 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
 
    If you work on Build itself and run the dev bridge, its file is
    `~/.local/state/build-dev/voice.json` and its service is `build-bridge-dev.service`.
-3. In Build, open **App settings → Voice agent**. Turn on **Enable experimental voice**, then choose
-   the **Inference device** and its model.
-4. Check **Permissions** on the same page. **Always** acts without asking, **Ask** shows you a preview
+3. In Build, open **App settings → Voice agent** and choose the **Computer** and **Service**. A
+   device's service list shows its last known readiness, including when the device is offline.
+4. Review **Permissions** on the same page. Each service keeps its own choices. Use **Copy
+   permissions from** if you want to reuse another service's choices. **Always** acts without asking, **Ask** shows you a preview
    to confirm, and **Never** blocks the action. Looking things up and opening pages start as
    **Always**. Everything that changes something starts as **Ask**, because small models sometimes
    act on the wrong thing or without being asked. While looking things up is **Always**, the model is
    given the names of your devices, environments and projects as each session starts.
+5. Turn on **Enable experimental voice**. The microphone opens only when you press **Start**.
+   A slow microphone, such as many Bluetooth microphones, can send the last moment of a mute.
 
 ## Use it
 

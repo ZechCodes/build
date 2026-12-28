@@ -44,6 +44,24 @@ stores. Mark inaccessible logs unverified. Never attach credentials, payloads or
 Include both human checks and the release scans. Keep failing combinations off. Stop affected
 sessions, preserve accepted actions and repeat failed tests after fixes.
 
+## Registered voice services
+
+- Select a service from the cached list with its computer offline. A failed refresh retains the last
+  successful observation. An empty list, a replacement binding or an incompatible adapter must
+  leave the affected selection unavailable for Start. Selecting or enabling a service must make
+  zero microphone requests.
+- Test a binding substitution on the browser ticket, desktop IPC and sealed peer proof. The bridge
+  must refuse it before sending audio or context to the service. Check that old clients can still
+  start the legacy offer on their own Opening and that an unknown conflict is shown as a generic
+  Start failure.
+- Migrate a saved policy only to the matching legacy service. Verify that duplicate names, a
+  replaced binding and another account inherit none of its grants. Copying permissions walks every
+  current row using a safe choice for missing rows. A stale settings tab must not change the new
+  selection's permissions or enable it. Verify that a running service cannot use grants from a
+  newly selected service.
+- Use a stand-in service to exercise the automatic end when a selection changes. Keep the
+  slow-microphone warning until #1939 passes and record real-device checks separately.
+
 ## Results so far
 
 First recorded on 24 December 2026 for V6 (#1895), which holds the runs and timings, and brought up to

@@ -294,6 +294,7 @@ export async function openSession({
       return true;
     },
     voiceSupport: voice.voiceSupport,
+    voiceOffered: voice.voiceOffered,
     voiceNeedsReconnect: voice.voiceNeedsReconnect,
     openVoice: voice.openVoice,
     /** Offer voice on the peer link this session rides. */

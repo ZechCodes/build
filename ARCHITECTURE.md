@@ -8967,6 +8967,21 @@ and fade its rows while keeping the conversation at the reader's position.
 Opening a thread, toggling a fold by hand and using reduced motion draw the
 resulting preview immediately.
 
+Voice agent settings paint each paired computer's last successful service inventory. The
+inventory is scoped by account and device. A refresh needs a current greeting with
+`voice.services.list` and `voice.services.v1`, plus the operation on HTTPS. Failed refreshes keep
+the last observations. A complete empty list removes them. A refresh while voice is off reads
+only the registrations and observations. A visible Voice agent panel can request readiness
+checks while voice is enabled.
+
+The local voice settings store keeps policies by account, device, service ID and binding. The
+saved name is for display. The bridge supplies the binding and rechecks it at Start. The
+matching legacy offer can migrate an existing policy once. A replacement binding requires
+explicit selection and starts with its own default policy. Settings edits commit individually
+in IndexedDB and a scoped edit checks the selection again inside its write transaction.
+Changing the selected service ends the session. Start rechecks the current transport and policy
+before it can send audio or context.
+
 Environment lists live in per-device `environments` records, independently of
 device-journal projections. `environmentCache.js` reserves an
 `environment-list-order` token before each pull or carried board push; only

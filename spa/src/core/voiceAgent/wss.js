@@ -26,7 +26,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const ticketShape = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u;
-const failures = new Set(["busy", "provider_unavailable", "model_not_ready", "slow_peer", "slow_connection"]);
+const failures = new Set(["busy", "provider_unavailable", "model_not_ready", "service_incompatible", "service_gone", "destination_changed", "slow_peer", "slow_connection"]);
 const pageTime = () => Math.round(performance.now());
 const badFrame = () => { throw new Error("protocol"); };
 
@@ -285,7 +285,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   const live = () => !closed && !signal?.aborted && isCurrent();
   const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live });
   const abort = () => finish("scope_ended");
-  const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : "connection_lost");
+  const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : event?.detail || "connection_lost");
   const watch = () => {
     clearTimeout(watchdog);
     watchdog = setTimeout(lost, clock ? LEASE_MS.timed : LEASE_MS.untimed);

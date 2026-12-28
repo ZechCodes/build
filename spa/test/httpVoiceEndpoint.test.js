@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrowserHttpEndpoint } from "../src/core/httpBrowserEndpoint.js";
+import services from "../../fixtures/api/voice/services.json";
 import voiceTools from "../../fixtures/api/voice/tools.json";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 
@@ -107,6 +108,29 @@ describe("HTTPS voice endpoint", () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     await expect(endpoint.openVoice(held, voiceOptions())).rejects.toMatchObject({ code });
     expect(createWebSocket).not.toHaveBeenCalled();
+    await endpoint.close();
+  });
+
+  it.each(services.start.conflicts)("reports the fixture conflict $client_code for a bound Start", async (refusal) => {
+    const held = { session_id: "session", ...services.greetings.opening_with_legacy };
+    const { endpoint, fetchImpl } = setup({ held });
+    const opening = await endpoint.open("range");
+    fetchImpl.mockReset().mockResolvedValueOnce(json(refusal.body, refusal.status))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const { service_id: serviceId, binding } = services.start.ticket;
+    await expect(endpoint.openVoice(opening, { ...voiceOptions(), selection: { serviceId, binding } }))
+      .rejects.toMatchObject({ code: refusal.client_code });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual(services.start.ticket);
+    await endpoint.close();
+  });
+
+  it("never sends an unbound ticket for a saved service on a legacy Opening", async () => {
+    const { endpoint, fetchImpl } = setup();
+    const opening = await endpoint.open("range");
+    const { service_id: serviceId, binding } = services.start.ticket;
+    await expect(endpoint.openVoice(opening, { ...voiceOptions(), selection: { serviceId, binding } }))
+      .rejects.toThrow("service_incompatible");
+    expect(fetchImpl).toHaveBeenCalledOnce();
     await endpoint.close();
   });
 

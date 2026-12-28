@@ -24,9 +24,22 @@ const errors = new Map(Object.entries({
   protocol: "The voice provider returned an invalid response.",
   authentication: "The selected device could not authorize voice.",
   voice_forbidden: "The selected device refused voice access.",
+  service_gone: "The selected voice service is no longer installed. Choose a service in App settings.",
+  service_incompatible: "This voice service is incompatible with this version of Build.",
+  voice_start_failed: "Couldn’t start voice. Try again.",
   destination_changed: "The voice destination changed. Review it and try again.",
 }));
 
 export function voiceErrorMessage(code) {
   return code ? (errors.get(code) ?? "Voice ended. Press Start to try again.") : "";
+}
+
+const conflicts = new Set(["busy", "destination_changed", "service_gone", "service_incompatible",
+  "model_not_ready", "provider_unavailable", "takeover_stale"]);
+
+export const voiceConflictCode = (code) => conflicts.has(code) ? code : "voice_start_failed";
+
+export function voicePeerEndCode(code) {
+  if (!code) return null;
+  return errors.has(code) ? code : "voice_start_failed";
 }

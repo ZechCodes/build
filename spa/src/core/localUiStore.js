@@ -16,7 +16,7 @@
 // again whenever another tab — one still running such a build — announces a
 // `ui-*` write there. The replica upgrade keeps them until they are carried.
 
-import { createIdbDatabase, putOrAbort } from "./idbDatabase.js";
+import { abortForError, createIdbDatabase, putOrAbort } from "./idbDatabase.js";
 import { addressOfParts, createAnnouncer, partsOfKey, prefixRange, recordKey, writeStamp } from "./idbRecords.js";
 import { cachedUiRecords, deleteCachedIfUnwritten, recordWriteOf, subscribeCache } from "./localCache.js";
 
@@ -221,6 +221,18 @@ export async function readUiRecord(address, { strict = false } = {}) {
   return outcome.result;
 }
 
+/** Read related settings in one snapshot, with the same failure semantics as a strict read. */
+export async function readUiValues(addresses) {
+  await watchReplica();
+  let values;
+  const outcome = await database.transact("readonly", (store) => {
+    withValues(store, addresses, (held) => { values = held; });
+    return null;
+  }, false);
+  if (!outcome.committed) throw new Error("Local settings could not be read.");
+  return values;
+}
+
 /** Capture this device's drafts before asking for their owners. Never infer
  * deletion from the absence of a replica: only the sync layer's successful
  * ownership lists may decide which of these candidates can go. */
@@ -316,6 +328,34 @@ export async function updateUiRecord(address, update, active = () => true) {
   });
   if (committed && applied) announce(partsOfKey(key));
   return Boolean(committed && applied);
+}
+
+/** Update related settings atomically. An undefined entry keeps its record. */
+export async function updateUiRecords(addresses, update, active) {
+  const started = wipes;
+  await watchReplica();
+  const keys = addresses.map(recordKey);
+  let updated = [];
+  const committed = await database.write((store) => {
+    updated = [];
+    withValues(store, addresses, (values) => {
+      if (started !== wipes || !active()) return;
+      try {
+        const changes = update(values) ?? [];
+        for (const [index, value] of changes.entries()) {
+          if (value === undefined) continue;
+          const key = keys[index];
+          if (!putOrAbort(store, { ...writeStamp(), value }, key)) return;
+          updated.push(key);
+        }
+      } catch (error) {
+        abortForError(store, error);
+      }
+    });
+    return null;
+  });
+  if (committed) for (const key of updated) announce(partsOfKey(key));
+  return Boolean(committed && updated.length);
 }
 
 /** Clear a sent draft only while the write captured before sending is still

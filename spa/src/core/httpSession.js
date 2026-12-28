@@ -99,6 +99,7 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
   const voiceSupport = () => accepted && current() && endpoint.voiceCurrent?.(opening) ? accepted : null;
   return {
     voiceSupport,
+    voiceOffered: () => accepted,
     async openVoice(options) {
       const support = voiceSupport();
       if (!support) throw httpFailure("voice_unavailable");
@@ -108,7 +109,9 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
     acceptGreeting(greeting, options) {
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
       sole.retire();
-      accepted = voiceOpeningSupport(opening, greeting);
+      const support = voiceOpeningSupport(opening, greeting);
+      accepted = support?.services && endpoint.voiceBoundSelection === false
+        ? { ...support, boundSelection: false } : support;
       return true;
     },
   };

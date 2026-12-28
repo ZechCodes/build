@@ -1,4 +1,5 @@
 import { nativeVoiceApi, voiceProofBrowser } from "../config.js";
+import { voiceSelectionFields } from "./voiceAgent/serviceIdentity.js";
 import { httpFailure } from "./httpEndpoint.js";
 import { supportedVoice, VOICE_PROTOCOL, voiceOpeningSupport } from "./voiceAgent/descriptor.js";
 
@@ -78,9 +79,9 @@ class NativeVoiceSocket extends EventTarget {
   }
 }
 
-function voiceRequest({ opening_generation }, { tools }, { takeover }) {
+function voiceRequest({ opening_generation }, { tools }, { takeover }, selection) {
   return {
-    opening_generation,
+    opening_generation, ...selection,
     ...(takeover != null && { takeover }),
     ...(tools && { tools }),
   };
@@ -118,8 +119,10 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
   async function dial(held, options, { signal, isCurrent, release }) {
     const { attachVoiceSocket } = await import("./voiceAgent/wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
-    const supported = supportedVoice(voiceOpeningSupport(held), options);
-    const request = voiceRequest(held, supported, options);
+    const support = voiceOpeningSupport(held);
+    const selected = voiceSelectionFields(options.selection, api.voiceServiceSelection === 1 ? support : { model: support?.model });
+    const supported = supportedVoice(support, options);
+    const request = voiceRequest(held, supported, options, selected);
     const socket = new NativeVoiceSocket(api);
     const abandon = () => socket.close();
     signal.addEventListener("abort", abandon, { once: true });

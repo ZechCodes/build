@@ -34,6 +34,8 @@ const metadataUses = {
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
     ["voice.notices.v1","const VOICE_NOTICES_CAPABILITY = [\"voice.notices.v1\"] ; export const","3e3d13fb2864b8f2f100579c39ffc11798f8512866b4c39e72646eb05a6d143c"],
     ["voice.clock.v1","const VOICE_CLOCK_CAPABILITY = [\"voice.clock.v1\"] ; export const","2dae47dfba386d7c6f5b2223be14c7a40d87991a4b3e46dc975ea04d2be71349"],
+    ["voice.services.list","const VOICE_SERVICES_LIST = [\"voice.services.list\"] ; export const","c41911a9e4f4ea6b234767e1de78ccc65409c661ccafe2a52bc1af60f1446d46"],
+    ["voice.services.v1","const VOICE_SERVICES_CAPABILITY = [\"voice.services.v1\"] ; export const","f3c2a977d0ef2e29bd350e6f16de8a3bd8bc8cffcb085a9251c2e6af5e24c2b4"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
   // #1888, #1891, #1893, #1941, #1968, #1969 and #2002: Media, control, clock, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
@@ -487,7 +489,7 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
-  "connection.js": ["83720118", "64f962cc", "38e97215", "5ade6193", "c970a713", "2c001fa2", "746a61ca", "6ac303a2"],
+  "connection.js": ["6ebdb083", "4715c914", "368e9a2f", "bcab6c66", "20c1009d", "134cd805", "8c7a5c7c", "1057e928"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -647,7 +649,7 @@ const sourceFingerprintParts = {
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
-  "core/httpSession.js": ["8fc06b05", "e8272897", "65fcaca0", "584c8a16", "0ceb65bb", "11c952f1", "cb29c02d", "42482332"],
+  "core/httpSession.js": ["b8993f61", "e6245942", "31048ddd", "d9556c83", "e52e61b7", "ed2f34bc", "ea7e9480", "94a53d71"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -767,7 +769,7 @@ const sourceFingerprintParts = {
   "core/taskSecretDrafts.js": ["e12799df", "d1c00ac5", "5a6e3e6b", "6bbcaea2", "f41187ec", "146e94c2", "feb6e49b", "6a0a56f2"],
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
-  "core/session.js": ["f960f60e", "885eedda", "abd35cf3", "04c4bf09", "2a0cfb1c", "c7b4f674", "3b53f7bc", "2b5302ba"],
+  "core/session.js": ["9441c7f2", "39be476f", "283af8ef", "84282ee9", "637a782c", "aec90467", "ba27e71a", "bc964bdc"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
   "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
@@ -921,11 +923,11 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
-  "core/voiceAgent/browserAccess.js": ["603d05af", "0f24d9a5", "999cad4a", "621fb7df", "1061c784", "c80d1e5c", "33c54c5d", "b862dbe8"],
+  "core/voiceAgent/browserAccess.js": ["899fb4fb", "26a212f3", "919a4421", "39eeae86", "355ed0a6", "a617c5ba", "a861e96c", "27da44de"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
-  "core/voiceAgent/descriptor.js": ["5da58622", "bf439f52", "b5171c64", "f8a58041", "ae95c031", "03eeb082", "f7c15819", "9cea6bd2"],
+  "core/voiceAgent/descriptor.js": ["efcf8918", "385d2d2a", "aa657927", "76de0d0e", "3c6177b5", "3e0b8064", "15cb8a45", "b1feaa54"],
   // #2038: Always sends one exact-snapshot opinion through the existing tasks.comment resource.
   "core/voiceAgent/directVerdict.js": ["5a96aa98", "f18e5d83", "d640f5e1", "12bdad18", "4a738afc", "62160af6", "33713656", "5d8112e0"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
@@ -960,6 +962,8 @@ const sourceFingerprintParts = {
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.
   // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
+  // #2043 reads the bound service registry on the current greeted session.
+  "core/voiceAgent/serviceList.js": ["0e87dba5", "aba00ce9", "ebbc954a", "742a8cbe", "7dcad111", "843fbbef", "83c0b5a5", "9d878021"],
   "core/voiceAgent/toolFrames.js": ["888c5525", "18407414", "ee14f30b", "57d1bb3d", "72d89943", "0b4b2352", "60f1eb94", "93cd3675"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
@@ -969,7 +973,7 @@ const sourceFingerprintParts = {
   // #1976: passes that on; the ticket resource is unchanged.
   // #2002: says when sound was recorded; the ticket resource is unchanged.
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
-  "core/voiceAgent/wss.js": ["e4570444", "3159a04b", "b0248793", "908ee291", "225d8fc5", "0fb12858", "8d68fdfa", "eff0ace9"],
+  "core/voiceAgent/wss.js": ["216dca48", "cee693db", "fbd8d033", "36117361", "2946f98d", "9528e106", "87c2b44e", "ce5a5870"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
   // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
   "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],

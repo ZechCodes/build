@@ -17,6 +17,8 @@
 
 import * as transport from "@build/secure-transport";
 import { RELAY_URL, voiceProofBrowser } from "./config.js";
+import { captureSettingsAccount } from "./core/settingsAccount.js";
+import { forgetVoiceServices, refreshVoiceServices } from "./core/voiceAgent/serviceList.js";
 import { rememberVoiceProvider } from "./core/voiceAgent/providerCache.js";
 import { createRelayRendezvous } from "./core/rendezvous.js";
 import { createRendezvousLifecycle } from "./core/rendezvousLifecycle.js";
@@ -778,6 +780,7 @@ export function deviceWentAway(deviceId) {
  * machine the account no longer has.
  */
 export function retireDevice(deviceId) {
+  forgetVoiceServices(captureSettingsAccount(), deviceId);
   attemptedSelections.delete(deviceId);
   void forgetHttpConnection(deviceId).catch(() => {});
   // A dial in flight at this machine is called off first: whatever it lands or
@@ -889,7 +892,9 @@ export function greetLiveBridge(context, {
       const adapter = session.installAdapter(selection, { writeOperations: context.writeOperations });
       adoptBridgeSelection(context, selection, adapter, greetingAuthority);
       if (voiceProofBrowser()) {
-        void rememberVoiceProvider(session.deviceId, session.voiceSupport?.(), () => isCurrent() && context.adapter === adapter);
+        void rememberVoiceProvider(session.deviceId, session.voiceOffered?.(), () => isCurrent() && context.adapter === adapter);
+        const account = captureSettingsAccount();
+        if (account && adapter) void refreshVoiceServices(account, session.deviceId).catch(() => {});
       }
       return adapter;
     },

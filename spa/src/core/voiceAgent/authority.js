@@ -17,10 +17,10 @@ export function captureVoiceAuthority(deviceId, destination) {
   const greeting = captureDeviceGreeting(context);
   const support = session.voiceSupport?.();
   if (!greeting || support?.controls !== 2) throw new Error("voice_unavailable");
-  if (!matchesDestination(session, support, destination)) throw new Error("destination_changed");
+  const selection = selectionFor(session, support, destination);
   const current = () => greeting.current() && context.accountActive() && context.adapter === adapter
     && session.voiceSupport() === support && providerStillPaired(deviceId, destination.transportKey);
-  return { current, support, open: (options) => openVoice(context, session, current, options) };
+  return { current, support, open: (options) => openVoice(context, session, current, { ...options, selection }) };
 }
 
 function requireAnswer(context) {
@@ -30,10 +30,21 @@ function requireAnswer(context) {
   if (!captureDeviceGreeting(context, { allowLegacy: true })) throw new Error("voice_unanswered");
 }
 
-function matchesDestination(session, support, destination) {
+function selectionFor(session, support, destination) {
+  if (!matchesDestination(session, destination)) throw new Error("destination_changed");
+  const bound = support.services && support.boundSelection !== false;
+  if (destination.serviceId) {
+    if (!bound) throw new Error("service_incompatible");
+    return { serviceId: destination.serviceId, binding: destination.binding };
+  }
+  if (bound || support.model !== destination.model) throw new Error("destination_changed");
+  return null;
+}
+
+function matchesDestination(session, destination) {
   // Only an HTTPS session names the selection it was opened for.
   return destination && (session.transportSelectionKey ?? webrtcSelection.key) === destination.transportKey
-    && session.transportHostname === destination.hostname && support.model === destination.model;
+    && session.transportHostname === destination.hostname;
 }
 
 const providerStillPaired = (deviceId, transportKey) => App.devices.some((device) => device.id === deviceId)

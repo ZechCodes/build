@@ -15,9 +15,13 @@ it("uses the safe default for a permission missing from a migration or copy sour
 
 it("keeps the old offer independent of the service picked by a registry client", () => {
   const { greetings, list, start, permissions } = contract;
-  expect(voicePeerSupport(greetings.peer_with_legacy)).toEqual(voicePeerSupport(legacy));
+  const legacyOffer = voicePeerSupport(legacy);
+  expect(legacyOffer).not.toHaveProperty("services");
+  expect(voicePeerSupport(greetings.peer_with_legacy)).toEqual({ ...legacyOffer, services: true });
   expect(voicePeerSupport(greetings.peer_with_legacy).model).toBe(registrations.valid.legacy.model);
-  expect(voicePeerSupport(greetings.peer_only)).toBeNull();
+  const registryOnly = voicePeerSupport(greetings.peer_only);
+  expect(registryOnly).toMatchObject({ controls: 2, services: true });
+  expect(registryOnly).not.toHaveProperty("model");
 
   const { accountId, deviceId, serviceId, binding } = permissions.selected;
   const row = list.result.services.find(({ id }) => id === serviceId);
@@ -27,7 +31,7 @@ it("keeps the old offer independent of the service picked by a registry client",
     expect(request).toMatchObject({ service_id: serviceId, binding });
   }
   const opening = greetings.opening_with_legacy;
-  expect(voiceOpeningSupport(opening)).toEqual(voicePeerSupport(legacy));
+  expect(voiceOpeningSupport(opening)).toEqual({ ...legacyOffer, services: true });
   expect(start.legacy_ticket).toEqual({ opening_generation: opening.opening_generation });
   expect(start.ticket.opening_generation).toBe(opening.opening_generation);
   expect(start.conflicts.find(({ body }) => body.error_code === "future_conflict")).toMatchObject({

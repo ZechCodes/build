@@ -53,6 +53,11 @@ pub mod inventory;
 mod live_model;
 #[cfg(test)]
 mod mcp_surface_tests;
+#[cfg(target_os = "linux")]
+pub mod opencode;
+#[cfg(not(target_os = "linux"))]
+#[path = "opencode/unsupported.rs"]
+pub mod opencode;
 pub(crate) mod pi;
 pub mod pi_compaction;
 pub mod pi_telemetry;

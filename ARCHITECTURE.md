@@ -7093,6 +7093,52 @@ Matched models still offer their own effort levels. Known sign-out,
 unavailability and catalog overflow have their own messages. The app displays
 `pi_rpc` as Pi and `pi` as Pi TUI.
 
+#### Private OpenCode transport (#2061)
+
+The Linux transport takes an absolute path to an installed native OpenCode
+binary. The bridge starts one supervised `serve --stdio` process per agent
+with an ephemeral IPv4 loopback port and a unique environment password.
+OpenCode removes that password before spawning tools. The bridge validates
+the opened executable descriptor in a blocking job with a nonblocking open.
+Validation, placement and the bounded readiness announcement share one
+startup deadline. The client verifies that unauthenticated
+requests are refused and checks the authenticated server version. Local
+requests use a fixed origin with redirects and proxies disabled.
+
+The supervisor lives in the bridge’s child placement, holds an stdin lease
+from the bridge, and reaps the OpenCode tree. It observes the lease while
+waiting for the placement release, so a bridge crash can end startup
+before OpenCode runs. Lease closure also ends the live server on abrupt
+bridge death. The supervisor adopts orphaned descendants and cleans up
+processes that started another process group. OpenCode stderr is discarded
+and stdout after startup is drained to a sink.
+
+Build attaches its stdio MCP adapter through the authenticated OpenCode
+client MCP socket. The namespace is refused if an existing configured server
+could claim it. Startup checks the child identity and its tool list before
+admitting sessions. The scoped Build token is passed only to the Build MCP
+child, which also exits with the bridge. OpenCode exposes the tool through
+Code Mode as `tools.build.post_thread_message`. The relay requires the exact
+OpenCode session metadata on each tool call. The child forwards accepted
+actions to the bound Build Unix socket with its existing owner and token.
+OpenCode loads project and user config through its normal rules. Inline
+environment config is refused because this release can pass that content to
+child processes.
+
+Permission reconciliation polls pending requests for Build-owned sessions,
+so a missed event cannot strand a request. The server evaluates user rules
+first. Build replies `once` to requests that remain pending. It surfaces
+unexpected forms or reconciliation failures and stops polling on interrupt.
+
+The catalog waits for the initial plugin inventory, then reads the model,
+provider and integration snapshots. It retains display metadata, exact IDs,
+model-specific variants and typed states. An empty initial snapshot and a
+timed-out discovery have separate outcomes. Providers can add models after
+initial activation, so absence is unresolved in the private catalog, even
+when the sanitizer discarded no rows. Publishing this distinction is part
+of the public catalog rollout. Harness registration and model publication
+belong to the later rollout.
+
 ### Messages to agents
 
 A post owns its acceptance receipt and any secret binding through the same

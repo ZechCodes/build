@@ -6003,27 +6003,34 @@ published revision still refuses the stale opinion.
 
 The SPA gives every task with a `review_summary`, `legacy_review` marker or a
 cached `task-review` record a review template, including legacy snapshot reviews.
-`taskReviewPage.js` owns its header, revision picker, directory switcher and
-commit rail; `trackerTaskPage.js` places the existing task timeline beside it.
-Desktop has commits, Changes/Files and comments in three columns. At widths up
-to 640px, Changes, Files and Comments become tabs and the header opens the
-commit rail as a sheet. PR lifecycle, merge and reclaim controls remain
-under More; legacy reviews offer only Close legacy review there. More stays
-hidden until a review is cached. When the first read of an uncached review
-fails, `coldReviewRead.js` asks again a bounded number of times, since the page
-cannot offer a verdict without a saved revision. Device review support cached
-after the page opens starts that read again, replacing any retry already
-running. In PR reviews,
-clicking a Changes or Files line opens an inline comment composer;
-inline threads offer Reply. The Comments column starts with the pending tray,
-whose drafts can be edited, removed or opened at their original line. The
-PR header offers Request changes and Approve, pinned to the phone's bottom edge;
-the Comments tab carries the pending count. Task description and body remain accessible in the header's
-Description disclosure.
+The task route imports `trackerTaskPage.js`, `taskReviewPage.js` and the review
+styles through static imports. The title and number stay in the task header.
+`taskReviewLayout.js` adds the state, author, copyable branch names and a sticky
+row of counted tabs. Its measured height sets the offset for sticky comment
+headers. The review sidebar shows the reviewer, verdict, parent task, revision
+and workspace. Below 800px of available width it moves into Details alongside
+the review actions. Details appears once the review is cached. If the first
+read fails, `coldReviewRead.js` retries a bounded number of times. Newly cached
+device capabilities restart that read, replacing any retry already running.
+
+Conversation opens first unless the URL selects another view. The task body
+forms the opening post. The task timeline keeps its own comment cards, replies,
+attachments, asks, unread tracking and composer. `taskReviewConversation.js`
+reads saved commit lists and loads excerpts near visible line comments from
+the shared patch cache. `taskReviewTimeline.js` interleaves revision publications,
+distinct commits, opinions and the merge with the task history. A missing
+excerpt leaves the link to the original file and line usable.
+
+`taskReviewDecision.js` places the current verdict and merge controls after the
+timeline. The Review changes dialog in Files changed hosts the same verdict
+controls and feedback controller, including the saved summary and pending
+comments. A pending comment can be edited, removed or reopened at its line.
+Clicking a line opens an inline composer, and existing threads offer Reply.
+The dialog returns the controls to Conversation when it closes.
 
 `router.js` and `taskReviewSelection.js` address the reading place as
 `#/device/<d>/project/<p>/tasks/<id>/review/r<N>/<all|since|commit/<sha>>/<directory>/<path>?side=new&line=42`.
-The optional `view=files|comments` query retains the selected tab. Selection
+The optional `view=files|comments|commits` query retains the selected view. Selection
 lives in the URL; in-page selections replace the current URL through
 `markRoute` while keeping the mounted task and its reading place. An embedded
 workspace task uses its ordinary navigator to leave for the dedicated review
@@ -6036,13 +6043,16 @@ revision stays pinned when a newer one arrives. Timeline anchor chips and
 Unavailable commits fall back to All changes; unavailable revisions leave the
 comment accessible in the timeline with an explanation.
 
-The rail offers All changes, Since my review when the user's last opinion
-establishes an earlier retained baseline, and paginated commits with author, relative
-time and change counts. Cached capability flags independently gate the newer
-reads; an older bridge keeps All changes and the saved Changes/Files views.
-`taskReviewChanges.js` reuses the diff renderer and per-file body cache for
-whole-range, commit and since comparisons, preserving viewed marks, `.env`
-masking and the 1,000-file listing notice. `taskReviewFiles.js` reads the saved
+Commits pages through the selected directory's saved commits with author,
+relative time and change counts. Files changed offers a revision picker and
+a comparison selector with All changes, Since my last review when an earlier
+opinion supplies a retained baseline, and Browse files. Cached capabilities
+gate the available comparisons. `taskReviewChanges.js` shares the diff renderer
+and body cache across whole-range, commit and since comparisons, preserving
+viewed marks, `.env` masking and the 1,000-file listing notice. Unviewed files
+with up to 500 changed lines open by default. `taskReviewDiffViewport.js`
+requests their patches within 480px of the viewport. An explicit file or line
+target can open a collapsed diff. `taskReviewFiles.js` reads the saved
 head, with non-Git directories still explicitly live. `taskReviewInline.js`
 renders cached anchored comments and replies under their matching lines;
 comparison commit identity keeps range and per-commit threads distinct. Since
@@ -6051,10 +6061,10 @@ appear only when the bridge falls back to that revision's base.
 
 When the first review arrives while someone is reading ordinary task history,
 the task page migrates its mounted timeline into the review template,
-retaining its rows, text and loaded attachments. It keeps Comments
+retaining its rows, text and loaded attachments. It keeps Conversation
 visible at the existing reading width until the reader explicitly selects a
 review view, revision or commit. That temporary width is bounded by the
-viewport; a cold review still opens with the usual responsive columns or tabs.
+viewport. A cold review opens at the responsive page width.
 
 The comment bar mounts once beside the task page frame and stays aligned to
 the reading column as the page switches layouts. It shares the chat composer
@@ -6062,11 +6072,8 @@ surface and controls (see [The message composer](#the-message-composer)). The
 bar measures its height for the
 scroller's bottom padding and uses `visualViewport` to lift above the phone
 keyboard. The padding also accounts for any part of the pane that the keyboard
-covers. The jump pill floats above the bar without taking up room inside it.
-Desktop reviews show verdicts in the review header. On phones the comment bar
-shows Approve and a menu for the remaining verdicts. They mirror the state of
-the header controls and invoke them directly. The header yields its place
-only while this group is available.
+covers. The jump pill floats above the ordinary task bar. Reviews place
+the jump button beside the composer and keep verdicts in the scrolling page.
 
 **Review comment batches (#970).** A batch is the reviewer's anchored task
 comments on one saved revision, posted since their previous verdict on that
@@ -6188,9 +6195,10 @@ and `tasks.review.verdictDelivery` flags independently gate the new surfaces.
 Rejected and Legacy review chips share the search, task and Inbox renderers.
 Legacy chips use the compact `legacy_review` marker, with cached review metadata
 as a fallback for older bridges; ordinary tasks are never probed with review-get
-to discover their identity. The PR header names the author and deciding reviewer
-(plus the user), reusing the ordinary assignee picker. It shows the last journaled verdict’s delivery state;
-failed delivery offers the independently negotiated `tasks.review.retryDelivery`
+to discover their identity. The PR header names the author. The sidebar
+uses the task assignee picker for the deciding reviewer. The user can always
+decide as well. The header shows the last journaled verdict’s delivery state.
+Failed delivery offers the independently negotiated `tasks.review.retryDelivery`
 operation with only that verdict’s comment identity. Cache publication updates
 the state; rendering does not wait for transport or infer it from connectivity.
 
@@ -6198,10 +6206,10 @@ Non-deciding agent opinions are marked Advisory in the timeline and inline
 threads. Timeline revision dividers follow chronological events, including late
 replies to an earlier revision. Marked Build delivery failures have plain labels.
 A newer revision leaves the reading place and drafts pinned; View what changed
-selects the latest revision and Since my review from the user’s latest retained
+selects the latest revision and Since my last review from the user’s latest retained
 verdict, falling back to All changes without a baseline or since capability.
 The banner adds a commit count when a matching cached observation supplies it.
-Manual merge, lifecycle and reclaim actions remain under More.
+Manual merge sits in the decision box. Lifecycle and reclaim actions live in Details.
 
 **Workspace creation (#971).** The Changes header, workspace menu and toolbar
 all offer Request review and open the same form. It retains title, description,
@@ -6212,7 +6220,7 @@ an eligible task linked to the workspace. Its independent
 `tasks.review.pullRequests` show “Update the bridge to request reviews”.
 Published reviews offer View review. Task-side snapshot creation/update and the
 workspace snapshot dialog are removed. Legacy reviews retain read-only saved
-Changes/Files and the explicit Close legacy review action under More.
+diffs and files and the explicit Close legacy review action under Details.
 
 `tasks.review.open` and MCP `open_review` accept optional `for_task_id`, naming
 a same-project, open work task, including one with a legacy snapshot review.
@@ -6607,7 +6615,7 @@ Finish/deletion remain separate; removing a workspace retains review metadata.
 The legacy review template shows “Legacy review (read-only)” without a verdict
 bar, Merge & Push panel or Mark complete form. “Request a review from @workspace”
 opens the workspace review form with this legacy task selected as `for_task_id`.
-More offers the explicit Close legacy review action through the retained RPC.
+Details offers the explicit Close legacy review action through the retained RPC.
 Anchored/inline review comments, the pending tray and verdicts are read-only; the
 ordinary task timeline's plain comment composer remains available.
 MCP agents create reviews with `open_review` and retain the shared reading tools;

@@ -171,7 +171,7 @@ async function observeTaskFrames(page) {
       const newest = pane?.querySelector("#comment-tc-30");
       if (!newest?.getClientRects().length || getComputedStyle(newest).visibility === "hidden") return null;
       const viewport = pane.getBoundingClientRect();
-      const head = pane.querySelector(".task-page-head");
+      const head = pane.querySelector(".task-review-views") || pane.querySelector(".task-page-head");
       const top = Math.max(viewport.top, head?.getBoundingClientRect().bottom ?? viewport.top);
       const line = pane.querySelector(".task-unread-line");
       const lineBox = line?.getBoundingClientRect(), newestBox = newest.getBoundingClientRect();
@@ -535,11 +535,22 @@ it("opens an explicitly linked saved revision at the review", async () => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
     await page.evaluate(seedTask, { unread: true, review: reviewFixture.result.review });
-    await observeTaskFrames(page);
+    await page.evaluate(() => {
+      window.__firstReviewFrame = new Promise(resolve => {
+        function sample() {
+          const pane = document.querySelector("#task-pane");
+          const active = pane?.querySelector('.task-review-views [aria-pressed="true"]');
+          if (!active?.getClientRects().length) return requestAnimationFrame(sample);
+          resolve({ view: active.dataset.reviewView, scrollTop: pane.scrollTop });
+        }
+        requestAnimationFrame(sample);
+      });
+    });
     const directoryId = reviewFixture.result.review.snapshots[0].directories[0].id;
     await page.evaluate(startCachedShell, `${taskHash}/review/r2/all/${directoryId}`);
-    await page.locator("#comment-tc-30").waitFor();
-    expect((await page.evaluate(() => window.__firstTaskFrame)).scrollTop).toBe(0);
+    await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
+    expect(await page.evaluate(() => window.__firstReviewFrame)).toEqual({ view: "changes", scrollTop: 0 });
+    expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
   });
 }, 30_000);
 
@@ -571,7 +582,7 @@ const row = (id) => `#comment-tc-${id}`;
 async function readingPosition(page, index) {
   return page.locator(row(index)).evaluate((item) => {
     const pane = document.querySelector("#task-pane");
-    const head = pane.querySelector(".task-page-head");
+    const head = pane.querySelector(".task-review-views") || pane.querySelector(".task-page-head");
     const bar = pane.querySelector("[data-task-comment-bar]");
     const readingTop = Math.max(pane.getBoundingClientRect().top, head.getBoundingClientRect().bottom);
     const line = pane.querySelector(".task-unread-line");

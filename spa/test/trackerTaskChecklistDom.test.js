@@ -48,9 +48,10 @@ const wire = (body = BODY) => ({
   task: task({ id: TASK, number: 347, body }),
   timeline: [comment({ id: "tc-347", task_id: TASK, body: "- [x] Reviewed\n- [ ] Discuss" })],
 });
-const mount = async () => {
+const mount = async (reviewRoute) => {
   const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
   page = mountTaskPage(host, {
+    reviewRoute,
     deviceId: DEVICE, projectId: PROJECT, projectKey: `${DEVICE}|${PROJECT}`, taskId: TASK,
     callRpc: call, catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }),
   });
@@ -555,10 +556,13 @@ it("can clear the body", async () => {
 it("edits a review task in its visible opening post", async () => {
   const review = { ...saved, task: { ...saved.task, review_summary: { status: "open" } } };
   await cache.writeTaskRecord(DEVICE, PROJECT, TASK, review);
-  await mount();
+  await mount({ revision: 1, mode: "all" });
+  const template = host.querySelector(".review-task-template");
+  await vi.waitFor(() => expect(template.dataset.reviewView).toBe("changes"));
   const description = host.querySelector(".task-review-description");
   expect(description.querySelector(".task-entry-head")).toBeTruthy();
   editBody();
+  expect(template.dataset.reviewView).toBe("comments");
   expect(description.contains(bodyDraft())).toBe(true);
   typeBody("Review description updated");
   saveBody().click();

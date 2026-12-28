@@ -136,7 +136,7 @@ for (const width of [390, 1280]) {
           await mountChatMenu(page, basePath, width === 390 ? "phone" : "desktop", { theme: "dark" });
         } else if (surface === "review") {
           await mountVerdictReviewTask(page, basePath);
-          if (width <= 640) await page.locator('[data-review-view="comments"]').click();
+          if (width <= 640) await page.locator('button[data-review-view="comments"]').click();
         } else {
           await mountTask(page, basePath);
           await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });

@@ -127,8 +127,12 @@ export function mountTaskReviewPage(host, options) {
   function selectReview(changes) {
     leaveReadingLayout();
     choose(changes);
+    if (tabs && !changes.line) tabs.restoreScroll();
+  }
+
+  function selectComparison(changes) {
+    selectReview(tabs ? { ...changes, view: "changes" } : changes);
     if (!tabs) setSheet(false);
-    else if (!changes.line) tabs.restoreScroll();
   }
 
   function legacyWorkspaceId() {
@@ -274,10 +278,10 @@ export function mountTaskReviewPage(host, options) {
     if (disposed) return;
     setHtml(node("rail"), reviewRailHtml({ support, selection, commits, baseline: baseline() }));
     node("rail").querySelectorAll('[data-review-range]').forEach((button) => {
-      button.onclick = () => { selectReview({ mode: button.dataset.reviewRange, view: "changes" }); };
+      button.onclick = () => selectComparison({ mode: button.dataset.reviewRange });
     });
     node("rail").querySelectorAll('[data-review-commit]').forEach((button) => {
-      button.onclick = () => { selectReview({ mode: "commit", commit: button.dataset.reviewCommit, view: "changes" }); };
+      button.onclick = () => selectComparison({ mode: "commit", commit: button.dataset.reviewCommit });
     });
     const more = node("rail").querySelector('[data-review-more-commits]');
     if (more) more.onclick = () => void commitsReader?.more();
@@ -553,6 +557,9 @@ export function mountTaskReviewPage(host, options) {
     ready,
     whenPainted: () => cachePaint,
     feedMoved: paint,
+    showConversation() {
+      if (dedicated && selection.view !== "comments") selectReview({ view: "comments" });
+    },
     // Reconnect refreshes comparison failures/latest rails through the shared
     // cache service. A task invalidation only needs fresh review metadata.
     refresh() { void repository.refresh(); },

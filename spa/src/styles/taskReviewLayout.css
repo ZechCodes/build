@@ -111,11 +111,16 @@
 .review-task-template ~ .task-comment-dock .task-comment-bar { flex:1; min-width:0; }
 .review-task-template ~ .task-comment-dock .new-messages-dock { position:static; order:1; height:auto; padding-bottom:8px; }
 .review-task-template ~ .task-comment-dock .timeline-edge-pill {
-  transform:none; padding:0; width:42px; height:42px; font-size:0; box-shadow:none;
+  position:relative; transform:none; padding:0; width:42px; height:42px; font-size:0; box-shadow:none;
 }
 .review-task-template ~ .task-comment-dock .timeline-edge-pill::before {
   content:""; display:block; margin:auto; width:19px; height:19px; background:currentColor;
   mask:url("lucide-static/icons/arrow-down.svg") center / contain no-repeat;
+}
+
+.review-task-template ~ .task-comment-dock .timeline-edge-pill[data-unread]::after {
+  content:attr(data-unread); position:absolute; top:-5px; right:-2px; padding:0 4px;
+  border-radius:99px; font:600 11px/16px var(--sans); background:var(--selected); color:var(--selected-text);
 }
 
 @container (max-width:799px) {

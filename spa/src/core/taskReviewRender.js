@@ -38,7 +38,7 @@ export function reviewHeadHtml(review, snapshot, support, { task = {}, scope = {
     </div><div class="task-review-header-facts">${sinceCountHtml(sinceCount)}${workTaskHtml(task, scope)}${facts}</div>`;
 }
 
-const completionHtml = (review) => review?.completion ? `<p class="task-review-completion">Completed: ${esc(review.completion.description)}</p>` : "";
+export const completionHtml = (review) => review?.completion ? `<p class="task-review-completion">Completed: ${esc(review.completion.description)}</p>` : "";
 const reviewStatusHtml = (review, support) => review.pull_request?.status === "rejected" && !support.reject ? "" : `<span class="task-review-summary" data-review-pr-status="${esc(review.pull_request?.status)}">${esc(taskReviewStatusLabel(review.pull_request?.status))}</span>`;
 const revisionTime = (value) => {
   const date = new Date(value);

@@ -313,7 +313,11 @@ export function mountTaskPage(host, options) {
       ...createTaskMetadataActions({ state, readOnly: () => archiveView.readOnly(), dispatch: dispatchMetadata }),
       subtasks: subtasks.open,
       level: level.pick,
-      editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
+      editBody: (opener) => {
+        if (archiveView.readOnly()) return;
+        reviewPage?.showConversation?.();
+        bodyEditor.open(opener);
+      },
     },
   });
   const headerScroll = createTaskHeaderScroll(host, header.prepareScrollLayout, () => {

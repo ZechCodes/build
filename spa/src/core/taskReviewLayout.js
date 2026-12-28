@@ -7,7 +7,7 @@ import { branchCopyButtonHtml } from "./copyButton.js";
 import { ICON_COMMENT, ICON_GIT_COMMIT, ICON_FILE_CODE, ICON_CHEVRON_DOWN, ICON_HISTORY,
   ICON_WORKSPACE, ICON_SQUARE_CHECK, ICON_USER } from "./icons.js";
 import { taskReviewSummaryHtml, taskReviewStatusLabel } from "./taskReviewSummaryRender.js";
-import { reviewAuthorLabel, reviewDeliveryHtml, snapshotPickerHtml } from "./taskReviewRender.js";
+import { completionHtml, reviewAuthorLabel, reviewDeliveryHtml, snapshotPickerHtml } from "./taskReviewRender.js";
 
 const tab = (view, icon, name) => `<button type="button" data-review-view="${view}">${icon}${name}<span data-tab-count hidden></span></button>`;
 
@@ -58,9 +58,14 @@ function branchPair(review, dir) {
 
 const actionLabel = status => status === "merged" ? "merged" : ["closed", "rejected"].includes(status) ? "proposed merging" : "wants to merge";
 
+function legacyHeader(review, support) {
+  const refresh = support.get ? '<button class="btn" type="button" data-review-refresh>Refresh</button>' : "";
+  return refresh + completionHtml(review);
+}
+
 function byline(review, task, support, dir, count) {
   if (!review) return `${taskReviewSummaryHtml(task.review_summary, support)}<span role="status">Loading review…</span>`;
-  if (review.mode !== "pull_request") return support.get ? '<button class="btn" type="button" data-review-refresh>Refresh</button>' : "";
+  if (review.mode !== "pull_request") return legacyHeader(review, support);
   const status = review.pull_request?.status;
   const state = taskReviewSummaryHtml({ status }, support);
   const names = branchPair(review, dir);

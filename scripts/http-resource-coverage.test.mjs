@@ -872,7 +872,7 @@ const sourceFingerprintParts = {
   "core/taskReviewFiles.js": ["87d28ba2", "f7ef6886", "cc70fc93", "2d3c4056", "435516f0", "dabe162e", "27a344f5", "17902466"],
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
-  "core/taskReviewPage.js": ["2e26d9b5", "857884e8", "74aa6df4", "db74f112", "4ed95097", "2ae0fde8", "66ec378b", "ae2f09a3"],
+  "core/taskReviewPage.js": ["9bb71047", "ffa2dfad", "20d6ae9b", "ca4b0b8d", "d48b1f24", "bc91b7e2", "ff3fa43f", "a9c07447"],
   // #1978: refusedByBridge moved to bridgeApi; RPC call sites are unchanged.
   "core/taskReviewSend.js": ["9258d021", "a893ef6c", "2f7ac287", "2126d81b", "cd53f31e", "50ab70e9", "d3551301", "52fa6b81"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
@@ -905,7 +905,7 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["15851c66", "78332be7", "03b18caf", "985464a2", "e91c2de4", "3d8eaeda", "00c57b62", "42f87909"],
+  "core/trackerTaskPage.js": ["13a13564", "02f10519", "11e96a29", "56fcf0a2", "31f149c2", "6b60ac36", "92a982d2", "5cf5cd42"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.

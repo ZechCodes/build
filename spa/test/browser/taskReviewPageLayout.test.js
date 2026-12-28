@@ -29,7 +29,7 @@ const detail = {
   ],
 };
 
-async function mountReviewTask(page, basePath, legacy = false, status = "open", lines = 2) {
+async function mountReviewTask(page, basePath, { legacy = false, status = "open", lines = 2, review = saved, taskDetail = detail } = {}) {
   await mountLayout(page, '<div id="shell"><div id="view"><header id="toolbar">Build · Review</header><div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>', {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); #shell{height:100vh;box-sizing:border-box} #view-body,#root,#tabbody,#task-pane{min-width:0} #task-pane{height:100%;overflow:auto}`,
@@ -88,7 +88,7 @@ async function mountReviewTask(page, basePath, legacy = false, status = "open", 
       navigate: (route) => { window.__reviewNavigation.push(route); },
       markReviewRoute: (route) => { window.__reviewNavigation.push(route); },
     });
-  }, { saved, detail, commit, path, legacy, status, lines });
+  }, { saved: review, detail: taskDetail, commit, path, legacy, status, lines });
   await page.waitForSelector(".review-task-template");
   await page.waitForSelector(`[data-review-commit="${commit}"]`, { state: "attached" });
   await page.waitForSelector(`[data-review-path="${path}"]`, { state: "attached" });
@@ -218,7 +218,8 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
 
 it("keeps legacy review history read-only and the plain task composer available", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountReviewTask(page, basePath, true);
+    await mountReviewTask(page, basePath, { legacy: true, review: { ...saved, completion: { description: "Superseded by #777" } } });
+    expect(await page.locator(".task-review-completion").textContent()).toContain("Superseded by #777");
     expect(await page.locator('[data-review-legacy-read-only]').textContent()).toBe('Legacy review (read-only)');
     expect(await page.locator('[data-review-comment-unavailable]').isVisible()).toBe(false);
     expect(await page.locator('[data-review-request-legacy]').count()).toBe(1);
@@ -257,7 +258,7 @@ it("enables verdicts only on the latest revision and disables them during submis
 it.each(["closed", "rejected", "merged"])("disables feedback on a %s review", async (status) => {
   await withLayoutPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
-    await mountReviewTask(page, basePath, false, status);
+    await mountReviewTask(page, basePath, { status });
     const header = page.locator('[data-review-verdict="approve"]');
     expect(await header.isVisible()).toBe(false);
     expect(await header.isDisabled()).toBe(true);
@@ -291,7 +292,7 @@ for (const width of [320, 390, 768, 1024, 1440]) {
   it(`keeps tabs accessible above long task comments and diffs at ${width}px`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(6000);
-      await mountReviewTask(page, basePath, false, "open", 60);
+      await mountReviewTask(page, basePath, { lines: 60 });
       await page.evaluate(async () => {
         const { tasks } = window.__layoutModules;
         const scope = ["review-layout", "p1", "task-1"];
@@ -338,3 +339,27 @@ for (const width of [320, 390, 768, 1024, 1440]) {
     }, { width, height: 844, hasTouch: width < 500, plugins: [deviceShim] });
   }, 45_000);
 }
+
+it("keeps long branch names copyable and directory navigation reachable without a reviewer", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    const review = structuredClone(saved);
+    const [directory] = review.snapshots[1].directories;
+    directory.branch = "review/" + "offline-maps-".repeat(12);
+    directory.name = "maps-service-".repeat(12);
+    review.snapshots[1].directories.push({ ...directory, id: "docs", branch: "docs", name: "Documentation" });
+    const taskDetail = { ...detail, task: { ...detail.task, title: "Cache".repeat(25), assignee: null } };
+    await mountReviewTask(page, basePath, { review, taskDetail });
+    await assertNoOverflow(page);
+    await page.getByRole("button", { name: "Copy head branch" }).click();
+    expect(await page.evaluate(() => window.__copied)).toBe(directory.branch);
+    await page.locator("[data-review-more] summary").first().click();
+    expect(await page.locator("[data-review-reviewer]").textContent()).toContain("Choose reviewer");
+    await page.keyboard.press("Escape");
+    await page.locator('button[data-review-view="changes"]').click();
+    await assertNoOverflow(page);
+    await page.getByRole("tab", { name: "Documentation" }).click();
+    await expect.poll(() => page.locator(".review-branch code").last().textContent()).toBe("docs");
+    await assertNoOverflow(page);
+  }, { width: 320, height: 844, hasTouch: true, plugins: [deviceShim] });
+}, 30_000);

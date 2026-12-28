@@ -451,6 +451,7 @@ async fn opening_advertises_stream_bound_resources_once_streams_are_mounted() {
         .iter()
         .filter(|operation| {
             !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+                && operation.method != crate::api::v1::voice_services::METHOD
         })
         .map(|operation| operation.operation_id.as_str())
         .collect::<Vec<_>>();
@@ -464,7 +465,8 @@ async fn opening_withholds_the_operations_the_greeting_withholds() {
     let advertised = opening["transport"]["operation_ids"].as_array().unwrap();
     let manifest = super::super::super::routes::manifest();
     for operation in &manifest.operations {
-        let withheld = crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str());
+        let withheld = crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+            || operation.method == crate::api::v1::voice_services::METHOD;
         let listed = advertised.contains(&json!(operation.operation_id));
         assert_eq!(listed, !withheld, "{} listed={listed}", operation.method);
     }

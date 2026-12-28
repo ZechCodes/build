@@ -2,6 +2,8 @@
 //! with a synthetic voice model behind it. Nothing leaves the machine.
 
 use std::future::Future;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::Path;
 use std::sync::atomic::AtomicU64;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -23,7 +25,7 @@ use crate::rtc::testing::{
 };
 use crate::rtc::{IcePolicy, WebrtcPeerFactory};
 use crate::transport;
-use crate::voice::synthetic_provider_sequence;
+use crate::voice::{synthetic_provider_sequence, synthetic_provider_sequence_with};
 
 type Provider = WebSocketStream<TcpStream>;
 
@@ -34,7 +36,7 @@ struct Bridge {
     intake: Arc<FrameIntake>,
     voice: Arc<VoiceService>,
     providers: mpsc::Receiver<Provider>,
-    _state: tempfile::TempDir,
+    state: tempfile::TempDir,
 }
 
 impl Bridge {
@@ -47,6 +49,44 @@ impl Bridge {
         let tools = serde_json::from_value(tools).unwrap();
         let (port, providers) = synthetic_provider_sequence(tools).await;
         let voice = Arc::new(VoiceService::for_test(port));
+        Self::with_voice(state, voice, providers, voice_offered)
+    }
+
+    fn registry() -> Self {
+        let state = tempfile::tempdir().unwrap();
+        let voice_d = state.path().join("voice.d");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(voice_d)
+            .unwrap();
+        let voice = Arc::new(VoiceService::load(state.path()));
+        Self::with_voice(state, voice, mpsc::channel(1).1, true)
+    }
+
+    fn register(&self, id: &str, port: u16) {
+        write_registration(
+            &self.state.path().join("voice.d").join(format!("{id}.json")),
+            json!({"version":1,"adapter":"edgeinstant","name":"Test voice","port":port}),
+        );
+    }
+
+    fn register_legacy(&self, model: &str, port: u16) {
+        write_registration(
+            &self.state.path().join("voice.json"),
+            json!({"enabled":true,"adapter":"edgeinstant","model":model,"port":port}),
+        );
+    }
+
+    fn unregister(&self, id: &str) {
+        std::fs::remove_file(self.state.path().join("voice.d").join(format!("{id}.json"))).unwrap();
+    }
+
+    fn with_voice(
+        state: tempfile::TempDir,
+        voice: Arc<VoiceService>,
+        providers: mpsc::Receiver<Provider>,
+        voice_offered: bool,
+    ) -> Self {
         let context =
             HarnessContext::resolved(state.path().join("mcp.sock"), state.path().to_path_buf())
                 .unwrap();
@@ -72,17 +112,25 @@ impl Bridge {
             intake,
             voice,
             providers,
-            _state: state,
+            state,
         }
     }
 
     async fn session(&self, session_id: &str) -> Relay {
+        self.open_session(session_id, true).await
+    }
+
+    async fn open_session(&self, session_id: &str, verified: bool) -> Relay {
         let key = transport::generate_session_key();
         let (carrier, mut outbound) = CarrierHandle::open();
         let init = session_init(session_id, self.intake.transport_public_key(), &key);
-        self.intake
-            .open_verified_relay(session_id, &init, &carrier, DEVICE_ID)
-            .unwrap();
+        if verified {
+            self.intake
+                .open_verified_relay(session_id, &init, &carrier, DEVICE_ID)
+                .unwrap();
+        } else {
+            self.intake.open(session_id, &init, &carrier).unwrap();
+        }
         let accept = within_patience(outbound.recv()).await;
         transport::verify_session_accept(&key, accept.envelope(), session_id).unwrap();
         let (replied, replies) = mpsc::unbounded_channel();
@@ -133,6 +181,17 @@ impl Bridge {
             .await
             .expect("the voice slot is free again");
     }
+}
+
+fn write_registration(path: &Path, registration: Value) {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .unwrap();
+    serde_json::to_writer(file, &registration).unwrap();
 }
 
 /// The relay session a browser signals over.
@@ -259,11 +318,22 @@ impl Talker {
     }
 
     async fn conversing_with(&mut self, tools: Option<Value>) -> Conversation {
+        self.conversing_with_selection(tools, None).await
+    }
+
+    async fn conversing_with_selection(
+        &mut self,
+        tools: Option<Value>,
+        row: Option<&Value>,
+    ) -> Conversation {
         let attempt = fresh_token();
         let challenge = self.challenged(&attempt).await;
         let mut proof = self.proof(&challenge);
         if let Some(tools) = tools {
             proof["tools"] = tools;
+        }
+        if let Some(row) = row {
+            choose(&mut proof, row);
         }
         self.voice.send_payload(proof).await;
         let created = self.frame(&attempt).await;
@@ -353,6 +423,11 @@ impl Talker {
             assert_eq!(answered["ok"], true, "{answered}");
         }
     }
+}
+
+fn choose(proof: &mut Value, row: &Value) {
+    proof["service_id"] = row["id"].clone();
+    proof["binding"] = row["binding"].clone();
 }
 
 struct Conversation {
@@ -484,6 +559,10 @@ fn voice_part(greeting: &Value) -> Value {
     })
 }
 
+fn registry_contract() -> Value {
+    serde_json::from_str(include_str!("../../../../fixtures/api/voice/services.json")).unwrap()
+}
+
 /// The app's tests read the same file, so what they accept is what this
 /// bridge really answers.
 #[tokio::test(flavor = "multi_thread")]
@@ -495,7 +574,16 @@ async fn a_browser_on_a_peer_is_offered_the_voice_channel() {
 
     let greeting = Bridge::start().await.greeting().await;
 
-    assert_eq!(voice_part(&greeting), expected);
+    let mut advertised = voice_part(&greeting);
+    assert_eq!(
+        advertised,
+        registry_contract()["greetings"]["peer_with_legacy"]
+    );
+    advertised["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|cap| !cap.as_str().unwrap().starts_with("voice.services."));
+    assert_eq!(advertised, expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -506,6 +594,156 @@ async fn a_bridge_without_a_voice_model_offers_none() {
         voice_part(&greeting),
         json!({"capabilities": [], "voice": null, "voice_datachannel": null})
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_greeted_app_channel_can_list_a_peer_registry_as_it_changes() {
+    let bridge = Bridge::registry();
+    let relay = bridge.session("s-registry").await;
+    let mut peer =
+        browser_peer_with(&relay.session_id, &relay.key, &relay, BrowserIce::default()).await;
+    let method = "voice.services.list";
+    assert_eq!(peer.app.call(method, json!({})).await["ok"], false);
+    let term = peer.term.call("session.hello", json!({})).await;
+    assert_eq!(term["result"]["voice_datachannel"], Value::Null);
+    assert_eq!(peer.app.call(method, json!({})).await["ok"], false);
+    let greeting = peer.app.call("session.hello", json!({})).await;
+    let mut expected = registry_contract()["greetings"]["peer_only"].clone();
+    expected["voice"] = Value::Null;
+    assert_eq!(voice_part(&greeting["result"]), expected);
+    assert_eq!(peer.term.call(method, json!({})).await["ok"], false);
+    assert_eq!(relay.call(method, json!({})).await["ok"], false);
+    assert_eq!(
+        peer.app.call(method, json!({"check": null})).await["error_code"],
+        "invalid_params"
+    );
+    let empty = peer.app.call(method, json!({})).await["result"].clone();
+    assert_eq!(empty["services"], json!([]));
+    bridge.register("test", 18741);
+    let filled = peer.app.call(method, json!({"check": false})).await["result"].clone();
+    assert_eq!(filled["services"][0]["id"], "test");
+    assert_eq!(filled["services"][0]["state"], "unchecked");
+    assert!(empty["revision"].as_u64().unwrap() < filled["revision"].as_u64().unwrap());
+    bridge.unregister("test");
+    let gone = peer.app.call(method, json!({})).await["result"].clone();
+    assert_eq!(gone["services"], json!([]));
+    assert!(filled["revision"].as_u64().unwrap() < gone["revision"].as_u64().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_without_verified_device_authority_cannot_discover_voice() {
+    let bridge = Bridge::registry();
+    let relay = bridge.open_session("s-unverified", false).await;
+    let mut peer =
+        browser_peer_with(&relay.session_id, &relay.key, &relay, BrowserIce::default()).await;
+    let greeting = peer.app.call("session.hello", json!({})).await;
+    assert_eq!(greeting["ok"], true, "{greeting}");
+    assert_eq!(
+        voice_part(&greeting["result"]),
+        json!({
+            "capabilities": [], "voice": null, "voice_datachannel": null
+        })
+    );
+    assert_eq!(
+        peer.app.call("voice.services.list", json!({})).await["ok"],
+        false
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_peer_models_keep_independent_flags_and_share_one_slot() {
+    let bridge = Bridge::registry();
+    let flags = json!({"owns_calls": true, "input_gate": true});
+    let (desk_port, mut desk_sockets) =
+        synthetic_provider_sequence_with(Default::default(), flags).await;
+    let (lab_port, mut lab_sockets) = synthetic_provider_sequence(Default::default()).await;
+    bridge.register("desk", desk_port);
+    bridge.register("lab", lab_port);
+    let mut first = bridge.talker("s-first-selection").await;
+    let mut second = bridge.talker("s-second-selection").await;
+    let list = first.peer.app.call("voice.services.list", json!({})).await;
+    let rows = list["result"]["services"].as_array().unwrap();
+    let [desk, lab] = rows.as_slice() else {
+        panic!("{rows:?}")
+    };
+
+    assert_eq!(refuse_peer_start(&mut second, None).await, "service_gone");
+    let held = first.conversing_with_selection(None, Some(desk)).await;
+    let desk_socket = within_patience(desk_sockets.recv()).await;
+    let mut stale_lab = lab.clone();
+    stale_lab["binding"] = json!("3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8");
+    assert_eq!(
+        refuse_peer_start(&mut second, Some(&stale_lab)).await,
+        "destination_changed"
+    );
+    assert_eq!(refuse_peer_start(&mut second, Some(lab)).await, "busy");
+    first.end(&held.attempt).await;
+    bridge.idle().await;
+    drop(desk_socket);
+
+    let lab_session = first.conversing_with_selection(None, Some(lab)).await;
+    let lab_socket = within_patience(lab_sockets.recv()).await;
+    first.end(&lab_session.attempt).await;
+    bridge.idle().await;
+    drop(lab_socket);
+
+    let back = first.conversing_with_selection(None, Some(desk)).await;
+    let _desk_socket = within_patience(desk_sockets.recv()).await;
+    bridge.unregister("desk");
+    assert_eq!(
+        refuse_peer_start(&mut second, Some(desk)).await,
+        "service_gone"
+    );
+    let ended = first.ended().await;
+    assert_eq!(ended["attempt"], back.attempt);
+    assert_eq!(ended["code"], "service_gone");
+    bridge.idle().await;
+    first.app_and_terminal_still_answer().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_peer_greeting_cannot_retarget_a_pending_legacy_proof() {
+    let bridge = Bridge::registry();
+    let (port, mut providers) = synthetic_provider_sequence(Default::default()).await;
+    bridge.register_legacy("Earlier", port);
+    let mut talker = bridge.talker("s-legacy-proof").await;
+    let list = talker.peer.app.call("voice.services.list", json!({})).await;
+    assert_eq!(list["result"]["services"][0]["name"], "Earlier");
+    let greeting = talker.peer.app.call("session.hello", json!({})).await;
+    assert_eq!(greeting["result"]["voice"]["model"], "Earlier");
+    let attempt = fresh_token();
+    let challenge = talker.challenged(&attempt).await;
+
+    bridge.register_legacy("New", port);
+    let list = talker.peer.app.call("voice.services.list", json!({})).await;
+    assert_eq!(list["result"]["services"][0]["name"], "New");
+    let greeting = talker.peer.app.call("session.hello", json!({})).await;
+    assert_eq!(greeting["result"]["voice"]["model"], "New");
+    talker.voice.send_payload(talker.proof(&challenge)).await;
+    assert_eq!(
+        talker.heard().await,
+        json!({
+            "domain": "voice_end_v1", "attempt": attempt, "code": "destination_changed"
+        })
+    );
+    let active = talker.conversing().await;
+    let _provider = within_patience(providers.recv()).await;
+    talker.end(&active.attempt).await;
+    bridge.idle().await;
+}
+
+async fn refuse_peer_start(talker: &mut Talker, row: Option<&Value>) -> Value {
+    let attempt = fresh_token();
+    let challenge = talker.challenged(&attempt).await;
+    let mut proof = talker.proof(&challenge);
+    if let Some(row) = row {
+        choose(&mut proof, row);
+    }
+    talker.voice.send_payload(proof).await;
+    let refused = talker.heard().await;
+    assert_eq!(refused["domain"], "voice_end_v1", "{refused}");
+    assert_eq!(refused["attempt"], attempt);
+    refused["code"].clone()
 }
 
 #[tokio::test(flavor = "multi_thread")]

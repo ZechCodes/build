@@ -12,7 +12,7 @@ use tokio::time::Instant;
 
 use crate::carrier::voice_codec::VoiceCodec;
 use crate::rtc::binding::{fresh_token, validate_token};
-use crate::voice::{ToolDefinitions, TOOL_REQUEST_BYTES};
+use crate::voice::{ToolDefinitions, VoiceDestination, VoiceSelection, TOOL_REQUEST_BYTES};
 
 const PROOF_LIFETIME: Duration = Duration::from_secs(5);
 
@@ -22,17 +22,7 @@ pub(super) enum ClientMessage {
     #[serde(rename = "voice_begin_v1")]
     Begin { attempt: String },
     #[serde(rename = "voice_proof_v1")]
-    Proof {
-        role: String,
-        device_id: String,
-        session_id: String,
-        bridge_epoch: String,
-        attempt: String,
-        challenge: String,
-        peer: String,
-        #[serde(default)]
-        tools: Option<Value>,
-    },
+    Proof(Box<Proof>),
     /// One `build.voice.v1` message, exactly as the HTTPS socket carries it.
     #[serde(rename = "voice_frame_v1")]
     Frame { attempt: String, frame: String },
@@ -40,6 +30,24 @@ pub(super) enum ClientMessage {
     Pong { attempt: String },
     #[serde(rename = "voice_end_v1")]
     End { attempt: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Proof {
+    role: String,
+    device_id: String,
+    session_id: String,
+    bridge_epoch: String,
+    attempt: String,
+    challenge: String,
+    peer: String,
+    #[serde(default)]
+    tools: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    service_id: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    binding: Option<Value>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -72,6 +80,8 @@ pub(super) fn read(codec: &VoiceCodec, text: &str) -> Option<ClientMessage> {
 pub(super) struct Admitted {
     pub(super) attempt: String,
     pub(super) tools: ToolDefinitions,
+    pub(super) destination: Option<VoiceDestination>,
+    pub(super) legacy: Option<VoiceSelection>,
 }
 
 pub(super) enum Step {
@@ -91,6 +101,7 @@ struct Pending {
     attempt: String,
     challenge: String,
     expires: Instant,
+    legacy: Option<VoiceSelection>,
 }
 
 /// Admission on one peer allocation, between voice sessions.
@@ -126,10 +137,11 @@ impl Admission {
         message: ClientMessage,
         codec: &VoiceCodec,
         now: Instant,
+        legacy: Option<&VoiceSelection>,
     ) -> Step {
         match message {
-            ClientMessage::Begin { attempt } => self.begin(attempt, now),
-            ClientMessage::Proof { .. } => self.prove(message, codec, now),
+            ClientMessage::Begin { attempt } => self.begin(attempt, now, legacy.cloned()),
+            ClientMessage::Proof(proof) => self.prove(*proof, codec, now),
             ClientMessage::End { attempt } => {
                 self.pending.take_if(|pending| pending.attempt == attempt);
                 Step::Nothing
@@ -138,7 +150,7 @@ impl Admission {
         }
     }
 
-    fn begin(&mut self, attempt: String, now: Instant) -> Step {
+    fn begin(&mut self, attempt: String, now: Instant, legacy: Option<VoiceSelection>) -> Step {
         if validate_token(&attempt).is_err() {
             return Step::Malformed;
         }
@@ -146,14 +158,15 @@ impl Admission {
             attempt,
             challenge: fresh_token(),
             expires: now + PROOF_LIFETIME,
+            legacy,
         });
         Step::Challenge
     }
 
     /// Any proof spends the challenge, whether or not it fits.
-    fn prove(&mut self, message: ClientMessage, codec: &VoiceCodec, now: Instant) -> Step {
+    fn prove(&mut self, proof: Proof, codec: &VoiceCodec, now: Instant) -> Step {
         let pending = self.pending.take();
-        let ClientMessage::Proof {
+        let Proof {
             role,
             device_id,
             session_id,
@@ -162,11 +175,10 @@ impl Admission {
             challenge,
             peer,
             tools,
-        } = message
-        else {
-            return Step::Malformed;
-        };
-        let answers = pending.is_some_and(|pending| {
+            service_id,
+            binding,
+        } = proof;
+        let answers = pending.as_ref().is_some_and(|pending| {
             pending.attempt == attempt && pending.challenge == challenge && now < pending.expires
         });
         let bound = role == "voice"
@@ -177,11 +189,25 @@ impl Admission {
         if !answers || !bound {
             return Step::Refuse { attempt };
         }
-        match read_tools(tools) {
-            Some(tools) => Step::Admit(Admitted { attempt, tools }),
-            None => Step::Refuse { attempt },
+        match (
+            read_tools(tools),
+            VoiceDestination::parse(service_id.as_ref(), binding.as_ref()),
+        ) {
+            (Some(tools), Ok(destination)) => Step::Admit(Admitted {
+                attempt,
+                tools,
+                destination,
+                legacy: pending.and_then(|pending| pending.legacy),
+            }),
+            _ => Step::Refuse { attempt },
         }
     }
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 fn read_tools(tools: Option<Value>) -> Option<ToolDefinitions> {

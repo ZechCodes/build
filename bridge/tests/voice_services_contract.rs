@@ -1,5 +1,8 @@
 //! Milestone 1 examples shared with spa/test/voiceServicesContract.test.js.
-//! Check the links between fixtures before there is a registry to run them against.
+//! Check the registry's discovery wire contract against the shared examples.
+use build_bridge::api::v1::voice_services::{ListParams, CAPABILITY, METHOD};
+use build_bridge::api::{capabilities, v1, API_VERSION};
+use serde_json::json;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -47,5 +50,39 @@ fn registered_endpoints_are_selected_by_id_and_binding_only() {
             .unwrap();
         assert_ne!(selected["id"], "legacy");
         assert_eq!(selected["binding"], start["binding"]);
+    }
+}
+
+#[test]
+fn discovery_is_typed_and_advertised_only_on_voice_transports() {
+    let contract = fixture("services.json");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/api/v1");
+    let hello: Value =
+        serde_json::from_slice(&std::fs::read(root.join("session.hello.json")).unwrap()).unwrap();
+    assert_eq!(hello["voice_services"]["since"], API_VERSION);
+    assert_eq!(
+        hello["voice_services"]["capabilities"],
+        json!([METHOD, CAPABILITY])
+    );
+    assert!(!capabilities(false).contains(&METHOD));
+    assert!(!capabilities(false).contains(&CAPABILITY));
+    let (_, handler) = v1::methods()
+        .iter()
+        .find(|(name, _)| *name == METHOD)
+        .unwrap();
+    for sample in [&contract["list"], &contract["empty"]] {
+        handler.parse_params(&sample["params"]).unwrap();
+        assert_eq!(
+            handler.round_trip_result(&sample["result"]).unwrap(),
+            sample["result"]
+        );
+    }
+    assert!(!v1::parse_params::<ListParams>(&json!({})).unwrap().check);
+    for invalid in [
+        json!({"check": null}),
+        json!({"check": "true"}),
+        json!({"port": 1234}),
+    ] {
+        assert!(handler.parse_params(&invalid).is_err());
     }
 }

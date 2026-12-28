@@ -45,6 +45,7 @@
     "alerts_list",
     "conversation_set_level",
     "tasks_set_level",
+    "voice_services_list",
     "webhooks_calls",
     "webhooks_delete",
     "webhooks_list",

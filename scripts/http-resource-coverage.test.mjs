@@ -647,7 +647,7 @@ const sourceFingerprintParts = {
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
-  "core/httpSession.js": ["5a1fa0af", "e08310ed", "d519fe2e", "5865d0a0", "b0cf5ce1", "09bf6fd2", "067d319e", "712e32cc"],
+  "core/httpSession.js": ["8fc06b05", "e8272897", "65fcaca0", "584c8a16", "0ceb65bb", "11c952f1", "cb29c02d", "42482332"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -2005,9 +2005,28 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
   assert.deepEqual(openapi.paths[path].post.requestBody.content["application/json"].example, { limit: 2, timeline_anchor: "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F" });
 });
 
+test("voice service discovery is an optional named POST with shared wire examples", async () => {
+  const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/${path}`, root), "utf8"));
+  const [manifest, openapi, optional, voices] = await Promise.all([
+    read("http/resource-manifest.json"), read("http/openapi.json"),
+    read("http/optional-operations.json"), read("voice/services.json"),
+  ]);
+  const operation = manifest.operations.find(({ method }) => method === voices.list.method);
+  assert.ok(operation);
+  assert.equal(operation.operationId, "voice_services_list");
+  assert.equal(operation.verb, "POST");
+  assert.equal(operation.path, "/v1/voice-service-queries");
+  assert.equal(operation.requires_events, false);
+  assert.ok(optional.bridge_withheld.includes(operation.operationId));
+  const post = openapi.paths[operation.path].post;
+  assert.deepEqual(post.requestBody.content["application/json"].examples.wire.value, voices.list.params);
+  assert.deepEqual(post.responses["200"].content["application/json"].examples.wire.value.result, voices.list.result);
+  assert.deepEqual(post.responses["200"].content["application/json"].examples.empty.value.result, voices.empty.result);
+});
+
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /219 explicit resource routes; generated artifacts current/);
+  assert.match(output, /220 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2034,7 +2053,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 219);
+  assert.equal(manifest.operations.length, 220);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

@@ -31,7 +31,10 @@ async fn voice_is_offered_by_the_opening_and_not_by_the_greeting_after_it() {
     let (status, reply) = greeting_request(&app, session_id, Some(&subscription)).await;
 
     assert_eq!(status, StatusCode::OK, "{reply}");
-    assert_eq!(opening["greeting"]["voice"]["model"], voice.model());
+    assert_eq!(
+        opening["greeting"]["voice"]["model"],
+        voice.legacy_model().unwrap()
+    );
     assert_eq!(opening["transport"]["voice_websocket"]["version"], 1);
     let greeting = &reply["result"];
     assert_eq!(

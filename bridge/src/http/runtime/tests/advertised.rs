@@ -8,11 +8,12 @@ const OPTIONAL_OPERATIONS: &str =
 /// Asserts an opening lists exactly the manifest operations this bridge
 /// advertises, in manifest order. The ones it withholds must be among the
 /// `bridge_withheld` operations the SPA and desktop clients treat as optional.
-/// Since alerts were turned on (#426) it withholds none.
+/// These test Openings omit the scoped voice service operation.
 pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
     let manifest = super::super::super::routes::manifest();
     let (expected, omitted): (Vec<_>, Vec<_>) = manifest.operations.iter().partition(|operation| {
         !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+            && operation.method != crate::api::v1::voice_services::METHOD
     });
     let ids = |operations: Vec<&crate::http::routes::ResourceOperation>| {
         operations
@@ -29,7 +30,7 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
         omitted.iter().all(|id| withheld.contains(id)),
         "{omitted:?}"
     );
-    assert_eq!(omitted, Vec::<String>::new());
+    assert_eq!(omitted, [crate::api::v1::voice_services::OPERATION_ID]);
     assert_eq!(operation_ids.as_array().unwrap().len(), 219);
-    assert_eq!(manifest.operations.len(), 219);
+    assert_eq!(manifest.operations.len(), 220);
 }

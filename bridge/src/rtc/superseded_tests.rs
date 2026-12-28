@@ -316,6 +316,7 @@ pub(super) fn webrtc_peer(session_id: &str) -> WebrtcPeer {
         negotiation: Arc::new(tokio::sync::Mutex::new(None)),
         ice: Arc::default(),
         voice: None,
+        peer_voice: Mutex::default(),
     }
 }
 

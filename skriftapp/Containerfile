@@ -67,10 +67,8 @@ WORKDIR /build/repo/landing
 COPY landing/package.json landing/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY landing/ ./
-# The hero's notification field draws the harness marks from the SPA's own
-# files (HeroField.astro imports them ?raw), one source for both. Every
-# import outside landing/ needs its COPY here; landing/test/image-context.test.mjs
-# fails when one is missing.
+# The landing page imports the SPA's harness marks directly. Keep the paths
+# in sync with landing/test/image-context.test.mjs.
 COPY spa/src/assets/harnesses/ /build/repo/spa/src/assets/harnesses/
 RUN npm run build
 # → emits /build/repo/skriftapp/buildapp/landing/generated/ (astro outDir).

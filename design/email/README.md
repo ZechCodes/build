@@ -9,7 +9,7 @@ declares each image's display size.
 | --- | --- | --- |
 | `brand-mark.png` | 80 × 32 (1x, `srcset`) | `skriftapp/buildapp/landing/brand-mark.svg` |
 | `brand-mark@2x.png` | 80 × 32 (the `src`) | the same SVG |
-| `laptop-front.png` | 560 × 339, the layout's full width | `laptop-screen.png` on the landing's MacBook |
+| `laptop-front.png` | 560 × 339, the layout's full width | `laptop-screen.png` on the laptop in `build-devices.blend` |
 
 The images are cached for a year under stable names. A replacement image may not show on a
 client that has already fetched the old one until that year runs out. If the change must reach
@@ -43,37 +43,26 @@ Then recompress both with oxipng, as above.
 
 ## Laptop
 
-`laptop-screen.png` is the landing capture fixture's `ui14-git` scene: the Changes view of the
-demonstration workspace `archive-search`, at the MacBook profile (3024 × 1964, dark theme). The
-fixture draws the SPA's own markup with its shipped stylesheets, so this is the app as it currently
-renders. It uses only demonstration data, with the host named `dev-mbp` (see
-`design/landing-captures/README.md`).
+The renderer needs two files in this directory. Both are independent of the website.
 
-1. Capture the screen. Serve the repository root with Vite, then capture only this scene:
+- `laptop-screen.png` is the original 3024 × 1964 dark Changes view of the
+  `archive-search` demonstration workspace. To update the screen, supply a new
+  app capture of the same dimensions with sample data.
+- `build-devices.blend` contains Build’s original device geometry, materials and
+  packed textures. Keep the scene intact. The script hides the tablet and phone,
+  replaces the laptop display in memory and sets the camera and studio lights.
+  The screen faces the viewer with a 4° lid tilt.
 
-   ```sh
-   spa/node_modules/.bin/vite . --port 4178
-   CAPTURE_ORIGIN=http://localhost:4178 CAPTURE_SCENES=ui14-git CAPTURE_PROFILES=macbook \
-     CHROMIUM_PATH=/usr/bin/chromium node design/landing-captures/capture.mjs
-   cp design/landing-captures/masters/ui14-git-macbook.png design/email/laptop-screen.png
-   git checkout -- design/landing-captures skriftapp/buildapp/landing/assets/screens
-   ```
-
-   The capture script also rewrites the landing's master, WebP and results file. The checkout
-   puts them back, so that an email change does not also change the landing.
-
-2. Render it on the landing's laptop. This opens `build-devices.blend` without saving it, and
-   uses the landing generator's studio lights, camera fit and screen mapping. The camera sits
-   just below the display's centre and the lid leans 4° toward it, so the display faces the
-   viewer and the keyboard deck is a thin band. It takes about 5 s:
+1. Render the laptop with Blender 4.5 LTS from the repository root. This leaves
+   the source scene unchanged.
 
    ```sh
-   blender --background design/landing/build-devices.blend \
+   blender --background design/email/build-devices.blend \
      --python design/email/render_laptop.py -- \
      --screen design/email/laptop-screen.png --out /tmp/laptop-render.png
    ```
 
-3. Compose the email image. This crops the render to the hardware, lays it on the email's
+2. Compose the email image. This crops the render to the hardware, lays it on the email's
    `#030604` background, scales it to 1200 px wide and remaps it to a dithered 256-colour
    palette (about 120 KB, about 106 KB after oxipng; the budget is 250 KB):
 
@@ -82,7 +71,7 @@ renders. It uses only demonstration data, with the host named `dev-mbp` (see
      /tmp/laptop-render.png skriftapp/buildapp/landing/email/laptop-front.png
    ```
 
-4. Recompress it with oxipng, as above.
+3. Recompress it with oxipng, as above.
 
 If the composed height changes, update `LAPTOP_IMAGE` in `email_template.py`.
 `test_email_assets.py` fails when a file's aspect ratio no longer matches its declared size.

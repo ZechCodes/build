@@ -9,13 +9,19 @@ module serves that document and fills the only two values that cannot be static.
 import asyncio
 import re
 from pathlib import Path
+from typing import Annotated
 
 from litestar import Controller, get
 from litestar.di import Provide
 from litestar.enums import MediaType
 from litestar.exceptions import NotFoundException
+from litestar.params import HeaderParameter
 from litestar.response import Response
-from litestar.status_codes import HTTP_503_SERVICE_UNAVAILABLE
+from litestar.status_codes import (
+    HTTP_206_PARTIAL_CONTENT,
+    HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+    HTTP_503_SERVICE_UNAVAILABLE,
+)
 
 from buildapp import releases
 from buildapp.build_channel import BuildChannel, provide_build_channel
@@ -37,13 +43,6 @@ from buildapp.landing_content import (
 #: The Astro build output. Gitignored, like the SPA's bundle: built by the node stage
 #: in skriftapp/Containerfile, or by `cd landing && npm run build` in a checkout.
 GENERATED_PAGE = LANDING_DIR / "generated" / "index.html"
-#: The build's unlisted lab pages (landing/src/pages/lab/): tuning previews sent to a
-#: person as a link, each emitted as ``lab/<name>/index.html``. Linked from nowhere.
-GENERATED_LAB_DIR = LANDING_DIR / "generated" / "lab"
-#: The names Astro gives them, so a request can never name another file.
-LAB_PAGE_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-#: Every lab answer keeps crawlers out, as each page's own meta tag does.
-LAB_HEADERS = {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-cache"}
 #: What `/` says when the build never ran. One sentence, no verb prefix — it is read
 #: by a person in a browser, not by a log.
 UNBUILT_LANDING_MESSAGE = "The landing page has not been built yet."
@@ -59,13 +58,15 @@ EMAIL_ASSET_CACHE_CONTROL = "public, max-age=31536000"
 #: Litestar's session-middleware opt-out key (its configs' default ``exclude_opt_key``).
 SKIP_SESSION = "skip_session"
 
+LANDING_FILMS = frozenset({"generated/day.mp4", "generated/day-phone.mp4"})
+
 LANDING_MEDIA_TYPES = {
     ".js": "text/javascript",
     ".css": "text/css",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".webp": "image/webp",
-    ".glb": "model/gltf-binary",
+    ".mp4": "video/mp4",
     ".json": "application/json",
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
@@ -107,6 +108,42 @@ def landing_cache_headers(asset: Path) -> dict[str, str]:
     return {}
 
 
+def _film_range(value: str, size: int) -> tuple[int, int] | None:
+    """Inclusive offsets for one byte range. Ignore malformed and multipart requests."""
+    match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", value, re.IGNORECASE)
+    if not match:
+        return None
+    first, last = match.groups()
+    if not first:
+        return (max(0, size - int(last)), size - 1) if last else None
+    start = int(first)
+    if last and int(last) < start:
+        return None
+    return start, min(int(last), size - 1) if last else size - 1
+
+
+def _film_response(asset: Path, requested: str) -> Response:
+    """Serve a browser's playback probe or seek without reading the entire film."""
+    headers = {**landing_cache_headers(asset), "Accept-Ranges": "bytes"}
+    media_type = LANDING_MEDIA_TYPES[".mp4"]
+    size = asset.stat().st_size
+    offsets = _film_range(requested, size)
+    if offsets is None:
+        return Response(asset.read_bytes(), media_type=media_type, headers=headers)
+    start, end = offsets
+    if start >= size:
+        headers["Content-Range"] = f"bytes */{size}"
+        return Response(
+            b"", media_type=media_type, headers=headers,
+            status_code=HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+        )
+    with asset.open("rb") as film:
+        film.seek(start)
+        data = film.read(end - start + 1)
+    headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return Response(data, media_type=media_type, headers=headers, status_code=HTTP_206_PARTIAL_CONTENT)
+
+
 class RootController(Controller):
     path = ""
     dependencies = {
@@ -135,13 +172,6 @@ class RootController(Controller):
         html = await asyncio.to_thread(render_privacy_page)
         return Response(html, media_type=MediaType.HTML)
 
-    @get("/lab/{name:str}", sync_to_thread=True)
-    def lab_page(self, name: str) -> Response:
-        page = GENERATED_LAB_DIR / name / "index.html"
-        if not LAB_PAGE_NAME.fullmatch(name) or not page.is_file():
-            raise NotFoundException()
-        return Response(page.read_text(), media_type=MediaType.HTML, headers=LAB_HEADERS)
-
     @get(releases.INSTALL_SCRIPT_PATH)
     async def install_script(self, build_channel: BuildChannel) -> Response:
         return await self._installer(releases.INSTALL_SCRIPT_FILE, build_channel)
@@ -166,10 +196,24 @@ class RootController(Controller):
     # (the sign-in page's fonts while a passkey ceremony runs) would overwrite the
     # rotation and fail the ceremony's next step; assets never read the session.
     @get("/landing/{asset_path:path}", sync_to_thread=True, opt={SKIP_SESSION: True})
-    def landing_asset(self, asset_path: str) -> Response:
-        resolved = (LANDING_DIR / asset_path.lstrip("/")).resolve()
-        if not resolved.is_relative_to(LANDING_DIR.resolve()) or not resolved.is_file():
+    def landing_asset(
+        self,
+        asset_path: str,
+        range_header: Annotated[str | None, HeaderParameter(name="Range")] = None,
+        if_range: Annotated[str | None, HeaderParameter(name="If-Range")] = None,
+    ) -> Response:
+        root = LANDING_DIR.resolve()
+        name = asset_path.lstrip("/")
+        requested = root / name
+        resolved = requested.resolve()
+        if not resolved.is_relative_to(root) or not resolved.is_file():
             raise NotFoundException()
+        if requested.suffix.lower() == ".mp4" or resolved.suffix.lower() == ".mp4":
+            # Both the URL and its filesystem target must name the same shipped film.
+            if name not in LANDING_FILMS or resolved != requested:
+                raise NotFoundException()
+            # No validator to match against If-Range, so send a fresh copy in that case.
+            return _film_response(resolved, "" if if_range else range_header or "")
         media_type = LANDING_MEDIA_TYPES.get(resolved.suffix, "application/octet-stream")
         return Response(
             resolved.read_bytes(), media_type=media_type, headers=landing_cache_headers(resolved)

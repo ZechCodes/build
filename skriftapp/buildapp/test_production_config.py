@@ -113,7 +113,7 @@ def test_production_rate_limiting_enabled():
 @pytest.mark.asyncio
 async def test_landing_assets_have_an_independent_bounded_browser_budget():
     rate_limit = RateLimitConfig(**load_config("app.yaml")["rate_limit"])
-    landing_policy = rate_limit.resolve("/landing/assets/devices/tablet.glb", "GET")
+    landing_policy = rate_limit.resolve("/landing/generated/day.mp4", "GET")
     root_policy = rate_limit.resolve("/", "GET")
     auth_policy = rate_limit.resolve("/auth/login", "GET")
     limiter = RateLimiter(redis_client=None)

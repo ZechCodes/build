@@ -1,0 +1,33 @@
+---
+// Real SPA captures. Reserve each pane's native aspect ratio before it loads.
+const sizes = {
+  board: [3392, 1040, 780, 1000],
+  project: [940, 1064, 780, 1136],
+  dashboard: [1180, 780, 780, 900],
+  alerts: [780, 1152],
+  voice: [780, 330],
+  review: [1844, 764, 714, 1572],
+  editor: [1872, 1200, 720, 1410],
+};
+interface Props { name: keyof typeof sizes; alt: string; }
+const { name, alt } = Astro.props;
+const [width, height, phoneWidth, phoneHeight] = sizes[name];
+const base = `/landing/generated/app/${name}`;
+---
+<a class:list={["capture", name]} href={`${base}.webp`} aria-label={`Enlarge — ${alt}`}>
+  <picture>
+    {phoneWidth && <source media="(max-width: 760px)" srcset={`${base}-phone.webp`} width={phoneWidth} height={phoneHeight} />}
+    <img src={`${base}.webp`} width={width} height={height} alt={alt} loading="lazy" decoding="async" />
+  </picture>
+</a>
+
+<script>
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(".capture")) {
+    const image = link.querySelector("img")!;
+    const pointToCapture = () => {
+      if (image.currentSrc) link.href = image.currentSrc;
+    };
+    image.addEventListener("load", pointToCapture);
+    pointToCapture();
+  }
+</script>

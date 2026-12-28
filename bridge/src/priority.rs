@@ -444,7 +444,7 @@ pub struct Gate {
 static GATES: AtomicU64 = AtomicU64::new(0);
 
 impl Gate {
-    fn open() -> io::Result<Gate> {
+    pub(crate) fn open() -> io::Result<Gate> {
         let dir = gates_dir()?;
         let fifo = dir.join(format!(
             "gate-{}-{}",

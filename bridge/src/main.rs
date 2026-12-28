@@ -85,6 +85,11 @@ use build_bridge::{identity, pairing, service, transport};
 fn main() {
     build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
     match std::env::args().nth(1).as_deref() {
+        Some(build_bridge::harness::opencode::supervisor::COMMAND) => {
+            if build_bridge::harness::opencode::supervisor::run().is_err() {
+                std::process::exit(1);
+            }
+        }
         Some(command) if command != "serve" => run_main_runtime(dispatch(command)),
         _ => {
             let config = bridge_config();
@@ -150,6 +155,11 @@ async fn dispatch(command: &str) {
         }
         return;
     }
+    if command == build_bridge::harness::opencode::supervisor::MCP_COMMAND
+        && build_bridge::harness::opencode::supervisor::bind_mcp_lifetime().is_err()
+    {
+        std::process::exit(1);
+    }
     // Every dev command, including MCP, validates paths before accessing state.
     let dev_config = match config::Channel::resolve(std::env::var("BRIDGE_CHANNEL").ok().as_deref())
     {
@@ -159,6 +169,7 @@ async fn dispatch(command: &str) {
     };
     match command {
         "mcp" => mcp_stdio(dev_config.as_ref()),
+        build_bridge::harness::opencode::supervisor::MCP_COMMAND => mcp_stdio(dev_config.as_ref()),
         "provision" => provision(),
         "pair" => pair().await,
         "backup" => backup(),

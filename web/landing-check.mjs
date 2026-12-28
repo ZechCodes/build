@@ -146,7 +146,30 @@ async function visit(page, position) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+async function checkOutputStability(page) {
+  const shifts = await page.evaluate(async () => {
+    const scene = document.querySelector(".dispatch");
+    const top = scrollY + scene.getBoundingClientRect().top;
+    const height = scene.querySelector(".stage").offsetHeight;
+    const entries = [];
+    const observer = new PerformanceObserver(list => entries.push(...list.getEntries()));
+    observer.observe({ type: "layout-shift" });
+    for (const [start, end] of [[5.99, 6.58], [8.96, 9.58]]) {
+      for (let p = start; p < end; p += .025) {
+        scrollTo(0, top + (2.1 + p) * height);
+        await new Promise(requestAnimationFrame);
+      }
+    }
+    await new Promise(requestAnimationFrame);
+    entries.push(...observer.takeRecords());
+    observer.disconnect();
+    return entries.map(entry => entry.value);
+  });
+  assert.deepEqual(shifts, [], "revealing output and diff lines should never shift layout");
+}
+
 async function checkJourney(page, width) {
+  if (width === 390 || width === 1440) await checkOutputStability(page);
   const height = viewport(width).height;
   for (const [at, name] of [
     [0, "dashboard"], [1.75, "alerts"], [2.15, "selected"], [2.67, "answered"],

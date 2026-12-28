@@ -1,0 +1,7 @@
+---
+const { name, alt, width, height } = Astro.props;
+const source = `/landing/generated/app/${name}.webp`;
+---
+<a class:list={["capture", name]} href={source} aria-label={`Enlarge — ${alt}`}>
+  <img src={source} width={width} height={height} alt={alt} loading="lazy" decoding="async" />
+</a>

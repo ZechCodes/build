@@ -61,13 +61,15 @@ function rememberChoice(key, onChange) {
   };
 }
 
-// Sample the panel edge even when the expanded activity list covers it.
+// A single hit test at the panel edge finds the sticky speaker without
+// scanning the transcript. Look through any open menus in the same spot.
 function speakerAtEdge(scroller) {
   const head = scroller.parentElement.querySelector(".rail-head");
   const { left, width, top } = scroller.getBoundingClientRect();
+  if (!head || !width) return null;
   const edge = Math.max(top, head.getBoundingClientRect().bottom);
   const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 1);
-  return stack.find(el => el.matches(".thread-speaker") && scroller.contains(el));
+  return stack.find(el => el.matches(".thread-speaker") && scroller.contains(el)) ?? null;
 }
 
 // Leave room for one speaker above the pill. Ease into that space over
@@ -79,7 +81,7 @@ function trackActivity(host) {
   const scroller = host.parentElement.querySelector(".rail-body");
   if (!scroller || typeof ResizeObserver !== "function") return null;
   const layer = host.querySelector(".floating-panels-layer");
-  let pinned;
+  let pinned = null;
   function sync() {
     const speaker = speakerAtEdge(scroller);
     if (speaker !== pinned) {
@@ -87,7 +89,7 @@ function trackActivity(host) {
       pinned = speaker;
       pinned?.setAttribute("data-pinned", "");
     }
-    layer.style.top = `${Math.min(SPEAKER_ROOM, Math.max(0, scroller.scrollTop))}px`;
+    if (!host.hidden) layer.style.top = `${Math.min(SPEAKER_ROOM, Math.max(0, scroller.scrollTop))}px`;
   }
   const observer = new ResizeObserver(entries => {
     const activity = entries.find(entry => entry.target === layer);

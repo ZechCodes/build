@@ -2626,7 +2626,8 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   bottom:-4px; background:var(--chat); border-bottom:1px solid var(--line); animation:none;
 }
 .rail-head:has(+ .floating-panels + .rail-body .thread-speaker[data-pinned]) {
-  border-bottom-color:transparent;
+  border-bottom-color:transparent; background:var(--chat);
+  -webkit-backdrop-filter:none; backdrop-filter:none;
 }
 .chat-msg > :is(.chat-avatar, .chat-issue-icon) { grid-column:1; grid-row:1; align-self:center; }
 .chat-avatar { display:grid; place-items:center; width:16px; height:16px; overflow:hidden;

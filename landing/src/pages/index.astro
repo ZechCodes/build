@@ -10,7 +10,8 @@ import pi from "../../../spa/src/assets/harnesses/pi.svg?raw";
 
 const title = "Build — Build software from anywhere";
 const description = "Run coding agents on your own machines. Assign tasks, answer questions and review code from your laptop or phone.";
-const socialImage = "https://getbuild.ing/landing/assets/social-preview.png";
+const socialImage = "https://getbuild.ing/landing/assets/build-anywhere.png";
+const socialAlt = "Build software from anywhere. A hand of light holds a phone showing the Build inbox on a woodland path.";
 const activity = "{{activity_section}}";
 const repository = "{{repository_url}}";
 const repositoryTitle = "Build’s source code on GitHub";
@@ -30,12 +31,14 @@ const repositoryTitle = "Build’s source code on GitHub";
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:image" content={socialImage} />
+    <meta property="og:image:alt" content={socialAlt} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={socialImage} />
+    <meta name="twitter:image:alt" content={socialAlt} />
     <script type="module" src="/landing/generated/waitlist-boot.js" is:inline></script>
   </head>
   <body>
